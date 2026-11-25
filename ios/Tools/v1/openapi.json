@@ -168,6 +168,10 @@
      "agent": {
       "$ref": "#/components/schemas/MemberRef"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel of the post that woke it (as agent.wake's): the agent's latest channel on its node from now on."
+     },
      "eyes": {
       "$ref": "#/components/schemas/PostRef",
       "description": "After it ends (as agent.wake's)."
@@ -181,10 +185,6 @@
      },
      "text": {
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on."
      }
     },
     "required": [
@@ -278,6 +278,10 @@
       },
       "type": "array"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel the posts are in."
+     },
      "client": {
       "description": "Its client: claude, codex, or one a manifest adds (client.install).",
       "type": "string"
@@ -347,10 +351,6 @@
      },
      "session": {
       "$ref": "#/components/schemas/AgentWakeParamsSession"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread the posts are in: its first post."
      }
     },
     "required": [
@@ -633,7 +633,7 @@
      },
      "reply": {
       "$ref": "#/components/schemas/Post",
-      "description": "your answer, posted in the thread"
+      "description": "your answer, posted in the channel"
      }
     },
     "type": "object"
@@ -1351,6 +1351,33 @@
     },
     "type": "object"
    },
+   "ArchiveChannelRequest": {
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "type": "object"
+   },
+   "ArchiveChannelResponse": {
+    "description": "What ArchiveChannel answers: the channel, archived, with the summaries of what it links.",
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/Channel"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
    "ArchiveProjectRequest": {
     "properties": {
      "project": {
@@ -1374,33 +1401,6 @@
      },
      "project": {
       "$ref": "#/components/schemas/Project"
-     }
-    },
-    "type": "object"
-   },
-   "ArchiveThreadRequest": {
-    "properties": {
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread."
-     },
-     "workspace": {
-      "$ref": "#/components/schemas/WorkspaceRef"
-     }
-    },
-    "required": [
-     "thread"
-    ],
-    "type": "object"
-   },
-   "ArchiveThreadResponse": {
-    "description": "What ArchiveThread answers: the thread, archived, with the summaries of what it links.",
-    "properties": {
-     "linked": {
-      "$ref": "#/components/schemas/Linked"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/Thread"
      }
     },
     "type": "object"
@@ -1527,13 +1527,13 @@
    },
    "AskMcpServerRequest": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel you're working in: the decision goes there."
+     },
      "server": {
       "description": "The server: one of the workspace's by name, or \"claude.ai <a connector's name>\". Or an extension in the workspace's catalogue, by its id (find_extensions gives it): the card says \"Add <name>\", and once added you install it (install_extension); one that signs in is signed in by the person who added it.",
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread you're working in: the decision goes there."
      },
      "why": {
       "description": "What it's for, in a line.",
@@ -1544,7 +1544,7 @@
      }
     },
     "required": [
-     "thread"
+     "channel"
     ],
     "type": "object"
    },
@@ -1552,7 +1552,7 @@
     "properties": {
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The decision, in the thread."
+      "description": "The decision, in the channel."
      },
      "server": {
       "description": "What it asked for, as its full name (\"claude.ai Google Drive\").",
@@ -1661,6 +1661,10 @@
    },
    "AskSecretRequest": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel you're working in: the card goes there."
+     },
      "fields": {
       "description": "The values you need by name, for a login with several (MB-926): the card's form starts with these rows (the person may add more), and the item is sealed as one record, {\"kind\":\"env\",\"vars\":{NAME: value},\"plain\":[…]}, for its extension: stored, it isn't shared with you. Names are unique, like URL, EMAIL, PASSWORD; at most 12.",
       "items": {
@@ -1672,10 +1676,6 @@
       "$ref": "#/components/schemas/SecretRef",
       "description": "What the vault calls it, like GRAFANA_API_KEY."
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread you're working in: the card goes there."
-     },
      "why": {
       "description": "What it's for, in a line.",
       "type": "string"
@@ -1686,7 +1686,7 @@
     },
     "required": [
      "secret",
-     "thread"
+     "channel"
     ],
     "type": "object"
    },
@@ -1694,7 +1694,7 @@
     "properties": {
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The ask, in the thread."
+      "description": "The ask, in the channel."
      },
      "stored": {
       "description": "It's in the vault already: this asks to use it.",
@@ -1708,7 +1708,7 @@
     "type": "string"
    },
    "AskedItem": {
-    "description": "What's been asked of you, lower than Needs you (MB-849): an agent's question or request that @mentions you, or a post that names you (needs), that you haven't answered in its thread or cleared. What the Inbox's \"Asked of you\" lists, oldest first, in orange. NeedsYouItem's shape, so the apps read either the same way.",
+    "description": "What's been asked of you, lower than Needs you (MB-849): an agent's question or request that @mentions you, or a post that names you (needs), that you haven't answered in its channel or cleared. What the Inbox's \"Asked of you\" lists, oldest first, in orange. NeedsYouItem's shape, so the apps read either the same way.",
     "properties": {
      "kind": {
       "$ref": "#/components/schemas/NeedsYouItemKind",
@@ -1730,7 +1730,7 @@
       "type": "string"
      },
      "activity": {
-      "description": "What it's doing now: a run's activity, else its newest doing in that thread.",
+      "description": "What it's doing now: a run's activity, else its newest doing in that channel.",
       "type": "string"
      },
      "agent": {
@@ -1767,9 +1767,6 @@
      },
      "state": {
       "$ref": "#/components/schemas/AtWorkState"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -1873,18 +1870,13 @@
       "format": "date-time",
       "type": "string"
      },
-     "inThreadAt": {
-      "description": "When they last posted in the thread you asked about.",
-      "format": "date-time",
-      "type": "string"
-     },
      "lastActiveAt": {
       "format": "date-time",
       "type": "string"
      },
      "lastPost": {
       "$ref": "#/components/schemas/AvailableLastPost",
-      "description": "Where they last posted in a channel."
+      "description": "Where they last posted."
      },
      "machine": {
       "$ref": "#/components/schemas/MachineRef",
@@ -1928,9 +1920,6 @@
      },
      "channel": {
       "$ref": "#/components/schemas/ChannelRef"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -2030,6 +2019,39 @@
     },
     "type": "object"
    },
+   "BrowseChannelsRequest": {
+    "properties": {
+     "page": {
+      "$ref": "#/components/schemas/PageRequest"
+     },
+     "query": {
+      "description": "Words in its name or topic; unset: every channel you're not in.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "BrowseChannelsResponse": {
+    "properties": {
+     "channels": {
+      "description": "the newest first",
+      "items": {
+       "$ref": "#/components/schemas/Channel"
+      },
+      "type": "array"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
    "Call": {
     "properties": {
      "agents": {
@@ -2038,6 +2060,10 @@
        "$ref": "#/components/schemas/MemberRef"
       },
       "type": "array"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "Its channel: its card is a post there, and only those who can see the channel may join (VOICE-15)."
      },
      "endReason": {
       "$ref": "#/components/schemas/CallEndReason",
@@ -2075,7 +2101,7 @@
      },
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "Its card: a post in its thread, live while the call is, then with its transcript once it has ended."
+      "description": "Its card: a post in its channel, live while the call is, then with its transcript once it has ended."
      },
      "shares": {
       "description": "Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.",
@@ -2093,10 +2119,6 @@
      },
      "state": {
       "$ref": "#/components/schemas/CallState"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15)."
      },
      "waiting": {
       "description": "Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.",
@@ -2240,7 +2262,7 @@
     "type": "object"
    },
    "CallRef": {
-    "description": "A call in a thread, hosted by one machine's node (VOICE-16).",
+    "description": "A call in a channel, hosted by one machine's node (VOICE-16).",
     "properties": {
      "id": {
       "description": "Core's id: call_412. It never changes.",
@@ -2645,7 +2667,7 @@
      },
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The post it made in the call's thread."
+      "description": "The post it made in the call's channel."
      }
     },
     "required": [
@@ -2666,12 +2688,13 @@
      "call": {
       "$ref": "#/components/schemas/CallRef"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "Its channel."
+     },
      "startedBy": {
       "$ref": "#/components/schemas/MemberRef",
       "description": "Who started it."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      },
      "waitForPeople": {
       "description": "How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it, 10 minutes when an agent did (VOICE-25). Unset: 60 s.",
@@ -2686,7 +2709,7 @@
     "required": [
      "call",
      "workspace",
-     "thread"
+     "channel"
     ],
     "type": "object"
    },
@@ -2695,8 +2718,11 @@
     "type": "string"
    },
    "CallSummary": {
-    "description": "What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.",
+    "description": "What a call's chip draws (MB-659): its channel, its state, who's in it now (or was, once it's ended) and when.",
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "endReason": {
       "$ref": "#/components/schemas/CallEndReason"
      },
@@ -2720,9 +2746,6 @@
      },
      "state": {
       "$ref": "#/components/schemas/CallState"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -2749,16 +2772,16 @@
      "agent": {
       "$ref": "#/components/schemas/MemberRef"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "run": {
       "$ref": "#/components/schemas/RunRef",
-      "description": "The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way."
+      "description": "The run it's finishing, and that run's channel; unset once the run has just ended and its join is on its way."
      },
      "since": {
       "format": "date-time",
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -2848,54 +2871,86 @@
     "type": "string"
    },
    "Channel": {
+    "description": "A list of posts, each with its thread (MB-822): what was a thread before, with the same id. Open to its workspace, or a DM, seen only by its members.",
     "properties": {
      "archivedAt": {
+      "description": "Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new name, until a person restores it. Unset: open.",
       "format": "date-time",
       "type": "string"
      },
+     "archivedBy": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "Who archived it."
+     },
+     "createdAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "createdBy": {
+      "$ref": "#/components/schemas/MemberRef"
+     },
+     "group": {
+      "$ref": "#/components/schemas/GroupRef",
+      "description": "yours: your group it's in"
+     },
      "id": {
       "type": "string"
+     },
+     "item": {
+      "$ref": "#/components/schemas/ObjectRef",
+      "description": "the task, epic or project it's for"
+     },
+     "joined": {
+      "description": "you're in it: it's in your sidebar, and a person's post here wakes an agent",
+      "type": "boolean"
      },
      "kind": {
       "$ref": "#/components/schemas/ChannelKind"
      },
      "lastPost": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "its newest post: who, the start of it, when (Linked)"
+      "description": "its newest post or reply: who, the start of it, when (Linked)"
      },
      "lastPostAt": {
+      "description": "its newest post or reply",
       "format": "date-time",
       "type": "string"
      },
-     "latestThread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "the thread with the newest post"
-     },
      "members": {
-      "description": "who a DM is with, besides you; a channel is open to the workspace",
+      "description": "a DM: who it's with, besides you; a channel's: ListChannelMembers",
       "items": {
        "$ref": "#/components/schemas/MemberRef"
       },
       "type": "array"
      },
      "mentions": {
-      "description": "unread posts that @mention you",
+      "description": "yours: unread posts that @mention you",
       "format": "int32",
       "type": "integer"
      },
      "name": {
-      "description": "channels have one; a DM is named by its members",
+      "description": "Up to 200 characters, as written: names repeat, so its id tells it apart. A DM has none and is named by its members.",
       "type": "string"
      },
-     "threadCount": {
+     "postCount": {
+      "description": "posts in the channel itself: replies in threads aren't counted",
       "format": "int32",
       "type": "integer"
      },
+     "readThrough": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "yours: the last post you've read: open at the one after"
+     },
+     "sync": {
+      "$ref": "#/components/schemas/ChannelSync",
+      "description": "A folder or file on a machine that posts into it whenever it changes: its row's folder line."
+     },
      "topic": {
+      "description": "What it's for, in a line.",
       "type": "string"
      },
      "unread": {
-      "description": "threads with posts from others you haven't read",
+      "description": "yours: posts from others you haven't read",
       "format": "int32",
       "type": "integer"
      },
@@ -2905,19 +2960,72 @@
     },
     "type": "object"
    },
+   "ChannelFile": {
+    "description": "A file posted in a channel or its threads, at the version its post attached: what swiping through the channel's media pages over.",
+    "properties": {
+     "file": {
+      "$ref": "#/components/schemas/FileRef"
+     },
+     "number": {
+      "description": "that version's number",
+      "format": "int32",
+      "type": "integer"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostRef"
+     },
+     "timecode": {
+      "description": "a note's moment, when the post is a note on a video",
+      "pattern": "^-?\\d+(\\.\\d+)?s$",
+      "type": "string"
+     },
+     "version": {
+      "$ref": "#/components/schemas/FileVersionRef"
+     }
+    },
+    "type": "object"
+   },
    "ChannelKind": {
     "description": "Known values: KIND_UNSPECIFIED, KIND_CHANNEL, KIND_DM",
     "type": "string"
    },
+   "ChannelMember": {
+    "description": "Someone in a channel (ListChannelMembers): who, and since when. A DM's members are always in it.",
+    "properties": {
+     "joinedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "member": {
+      "$ref": "#/components/schemas/MemberRef"
+     }
+    },
+    "type": "object"
+   },
+   "ChannelPin": {
+    "description": "A link pinned to a channel for everyone in it: `/pin <link> [title]` in the channel pins one, `/unpin` takes it off.",
+    "properties": {
+     "pinnedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "pinnedBy": {
+      "$ref": "#/components/schemas/MemberRef"
+     },
+     "title": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "ChannelRef": {
-    "description": "A channel.",
+    "description": "A channel: a list of posts, each with its thread. By id only, since names repeat (MB-822).",
     "properties": {
      "id": {
       "description": "Core's id: ch_412. It never changes.",
-      "type": "string"
-     },
-     "name": {
-      "description": "Its name, with no #: general; a past one finds it too.",
       "type": "string"
      }
     },
@@ -2937,6 +3045,22 @@
     },
     "type": "object"
    },
+   "ChannelSync": {
+    "properties": {
+     "id": {
+      "description": "Stopping it: DeleteSync.",
+      "type": "string"
+     },
+     "path": {
+      "description": "The folder or file, inside the machine's watched folder.",
+      "type": "string"
+     },
+     "paused": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
    "Chart": {
     "properties": {
      "annotations": {
@@ -2949,7 +3073,7 @@
       "$ref": "#/components/schemas/ChartData"
      },
      "description": {
-      "description": "what VoiceOver reads, and what an agent reading the thread sees",
+      "description": "what VoiceOver reads, and what an agent reading the channel sees",
       "type": "string"
      },
      "encoding": {
@@ -3375,7 +3499,7 @@
       "description": "The visit: its id from CreateEngagement."
      },
      "readToEnd": {
-      "description": "They saw its last post (a thread) or the end of it (a task).",
+      "description": "They saw its last post (a channel) or the end of it (a task).",
       "type": "boolean"
      },
      "workspace": {
@@ -3505,7 +3629,7 @@
      },
      "extension": {
       "$ref": "#/components/schemas/ExtensionRef",
-      "description": "An extension's own command (MB-276): its machine answers in the thread."
+      "description": "An extension's own command (MB-276): its machine answers in the channel."
      },
      "name": {
       "description": "without the /",
@@ -3672,7 +3796,7 @@
     "properties": {
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The post whose side thread you follow."
+      "description": "The post whose thread you follow."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -3990,21 +4114,52 @@
    },
    "CreateChannelRequest": {
     "properties": {
+     "blocks": {
+      "description": "Its first post's blocks, if it has one: its words are a text block. A decision that's a person's is an Ask block with a choice, as in CreatePost.",
+      "items": {
+       "$ref": "#/components/schemas/Block"
+      },
+      "type": "array"
+     },
+     "expect": {
+      "description": "Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.",
+      "pattern": "^-?\\d+(\\.\\d+)?s$",
+      "type": "string"
+     },
+     "item": {
+      "$ref": "#/components/schemas/ItemRef",
+      "description": "The task, epic or project it's for: its id or ref (MB-12)."
+     },
      "name": {
-      "description": "Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).",
+      "description": "Its name, up to 200 characters, as you write it. Names repeat: its id tells it apart.",
+      "type": "string"
+     },
+     "needs": {
+      "description": "People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they post in the channel, replies in its threads included.",
+      "items": {
+       "$ref": "#/components/schemas/MemberRef"
+      },
+      "type": "array"
+     },
+     "requestId": {
+      "description": "The same id on a retry answers with the channel it made the first time, never a second one.",
       "type": "string"
      },
      "topic": {
       "description": "What it's for, in a line.",
       "type": "string"
      },
+     "waitingOn": {
+      "description": "Whom you're waiting on, by handle or id: the channel's status shows it.",
+      "items": {
+       "$ref": "#/components/schemas/MemberRef"
+      },
+      "type": "array"
+     },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
      }
     },
-    "required": [
-     "name"
-    ],
     "type": "object"
    },
    "CreateChannelResponse": {
@@ -4045,6 +4200,10 @@
    },
    "CreateEngagementRequest": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel."
+     },
      "query": {
       "description": "The search, when source is search.",
       "type": "string"
@@ -4056,10 +4215,6 @@
      "task": {
       "$ref": "#/components/schemas/TaskRef",
       "description": "The task: its id or ref (MB-14)."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -4236,7 +4391,7 @@
     "properties": {
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The post whose side thread to follow: one in its thread's main stream."
+      "description": "The post whose thread to follow: one in a channel, not a reply."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -4316,20 +4471,24 @@
    },
    "CreateGithubWatchRequest": {
     "properties": {
-     "pr": {
-      "description": "The PR: its link, owner/repo#123, or #123 in a PR's own thread or a channel that follows one repo.",
-      "type": "string"
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it's asked in."
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread the result comes to."
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The thread it's asked in, by its first post: the result is a reply there. Unset: a post in the channel."
+     },
+     "pr": {
+      "description": "The PR: its link, owner/repo#123, or #123 in a channel that follows one repo.",
+      "type": "string"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
      }
     },
     "required": [
-     "thread"
+     "channel"
     ],
     "type": "object"
    },
@@ -4344,7 +4503,30 @@
      },
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The note it posted in the thread."
+      "description": "The note it posted, where it was asked."
+     }
+    },
+    "type": "object"
+   },
+   "CreateGroupRequest": {
+    "properties": {
+     "name": {
+      "description": "Its name.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "CreateGroupResponse": {
+    "properties": {
+     "group": {
+      "$ref": "#/components/schemas/Group"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
      }
     },
     "type": "object"
@@ -4379,6 +4561,10 @@
    },
    "CreateJobRequest": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "An extension's command: the channel its result is posted in. (A built-in kind's own params say where it posts.)"
+     },
      "job": {
       "$ref": "#/components/schemas/Job",
       "description": "The job: its kind, what it's given, and the machine it's for."
@@ -4388,12 +4574,8 @@
       "type": "string"
      },
      "split": {
-      "description": "A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `thread`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.",
+      "description": "A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `channel`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.",
       "type": "boolean"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "An extension's command: the thread its result is posted in. (A built-in kind's own params say where it posts.)"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -4684,6 +4866,10 @@
    },
    "CreatePermissionRequest": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel the card goes in."
+     },
      "list": {
       "$ref": "#/components/schemas/PermissionList",
       "description": "Which list in the machine's settings file; unset: permissions.allow for a Claude Code rule, autoMode.allow for one in words."
@@ -4696,10 +4882,6 @@
       "description": "A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.",
       "type": "string"
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread the card goes in."
-     },
      "why": {
       "description": "What it's for, in a line.",
       "type": "string"
@@ -4709,7 +4891,7 @@
      }
     },
     "required": [
-     "thread"
+     "channel"
     ],
     "type": "object"
    },
@@ -4725,15 +4907,15 @@
      },
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "Its card, in the thread."
+      "description": "Its card, in the channel."
      }
     },
     "type": "object"
    },
    "CreatePostRequest": {
     "properties": {
-     "alsoInThread": {
-      "description": "With a side thread: shown in the main stream too.",
+     "alsoInChannel": {
+      "description": "A reply in a thread: shown in the channel too.",
       "type": "boolean"
      },
      "asExtension": {
@@ -4747,10 +4929,18 @@
       },
       "type": "array"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel: its id (ch_2800). An MCP tool takes @handle too: your DM with them, opened first."
+     },
      "expect": {
       "description": "Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.",
       "pattern": "^-?\\d+(\\.\\d+)?s$",
       "type": "string"
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A thread, by its first post: the reply goes there. A reply's own id means the thread it's in."
      },
      "links": {
       "description": "Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).",
@@ -4760,7 +4950,7 @@
       "type": "array"
      },
      "needs": {
-      "description": "People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.",
+      "description": "People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they post in the channel, replies in its threads included. Ways forward to pick from are a decision instead.",
       "items": {
        "$ref": "#/components/schemas/MemberRef"
       },
@@ -4768,19 +4958,11 @@
      },
      "replyTo": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The post it answers, in the same thread."
+      "description": "The post it answers, which shows as its reply."
      },
      "requestId": {
       "description": "The same id on a retry answers with the post it made the first time, never a second one.",
       "type": "string"
-     },
-     "side": {
-      "description": "In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.",
-      "type": "boolean"
-     },
-     "sideOf": {
-      "$ref": "#/components/schemas/PostRef",
-      "description": "The main-stream post whose side thread it goes in."
      },
      "task": {
       "$ref": "#/components/schemas/TaskRef",
@@ -4793,12 +4975,8 @@
       },
       "type": "array"
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread."
-     },
      "waitingOn": {
-      "description": "Whom you're waiting on, by handle or id: the thread's status shows it.",
+      "description": "Whom you're waiting on, by handle or id: the channel's status shows it.",
       "items": {
        "$ref": "#/components/schemas/MemberRef"
       },
@@ -4809,7 +4987,6 @@
      }
     },
     "required": [
-     "thread",
      "blocks"
     ],
     "type": "object"
@@ -4922,6 +5099,10 @@
       },
       "type": "array"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value)."
+     },
      "expiresIn": {
       "description": "Only for something short-lived: how long it lasts, at most a year.",
       "pattern": "^-?\\d+(\\.\\d+)?s$",
@@ -4938,10 +5119,6 @@
      "secret": {
       "$ref": "#/components/schemas/SecretRef",
       "description": "The item, like GRAFANA_API_KEY."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value)."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -5040,7 +5217,11 @@
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/ChannelRef",
-      "description": "Or a new thread in this channel."
+      "description": "Where it posts: this channel."
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A thread in that channel, by its first post: it posts there as replies."
      },
      "includeExisting": {
       "description": "Publish what's there now too, not only changes.",
@@ -5050,18 +5231,13 @@
       "description": "The folder or file, relative to the machine's watched folder.",
       "type": "string"
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "Where it posts: this thread."
-     },
-     "title": {
-      "description": "The new thread's title.",
-      "type": "string"
-     },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
      }
     },
+    "required": [
+     "channel"
+    ],
     "type": "object"
    },
    "CreateSyncResponse": {
@@ -5189,71 +5365,6 @@
      },
      "terminal": {
       "$ref": "#/components/schemas/Terminal"
-     }
-    },
-    "type": "object"
-   },
-   "CreateThreadRequest": {
-    "properties": {
-     "blocks": {
-      "description": "The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a person's is an Ask block with a choice, as in CreatePost.",
-      "items": {
-       "$ref": "#/components/schemas/Block"
-      },
-      "type": "array"
-     },
-     "channel": {
-      "$ref": "#/components/schemas/ChannelRef",
-      "description": "The channel to start it in."
-     },
-     "expect": {
-      "description": "Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.",
-      "pattern": "^-?\\d+(\\.\\d+)?s$",
-      "type": "string"
-     },
-     "needs": {
-      "description": "People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread.",
-      "items": {
-       "$ref": "#/components/schemas/MemberRef"
-      },
-      "type": "array"
-     },
-     "requestId": {
-      "description": "The same id on a retry answers with the thread it made the first time, never a second one.",
-      "type": "string"
-     },
-     "task": {
-      "$ref": "#/components/schemas/TaskRef",
-      "description": "The task it's about: its id or ref (MB-12)."
-     },
-     "title": {
-      "description": "A short title.",
-      "type": "string"
-     },
-     "waitingOn": {
-      "description": "Whom you're waiting on, by handle or id: the thread's status shows it.",
-      "items": {
-       "$ref": "#/components/schemas/MemberRef"
-      },
-      "type": "array"
-     },
-     "workspace": {
-      "$ref": "#/components/schemas/WorkspaceRef"
-     }
-    },
-    "required": [
-     "channel"
-    ],
-    "type": "object"
-   },
-   "CreateThreadResponse": {
-    "description": "What CreateThread answers: the thread, with the summaries of what it links.",
-    "properties": {
-     "linked": {
-      "$ref": "#/components/schemas/Linked"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/Thread"
      }
     },
     "type": "object"
@@ -5538,10 +5649,6 @@
     },
     "type": "object"
    },
-   "DeleteChannelResponse": {
-    "properties": {},
-    "type": "object"
-   },
    "DeleteDeviceResponse": {
     "properties": {},
     "type": "object"
@@ -5580,9 +5687,13 @@
     "properties": {
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The note it posted in the thread."
+      "description": "The note it posted in the channel."
      }
     },
+    "type": "object"
+   },
+   "DeleteGroupResponse": {
+    "properties": {},
     "type": "object"
    },
    "DeleteInitiativeResponse": {
@@ -5688,22 +5799,20 @@
     "type": "object"
    },
    "DeliveryPost": {
-    "description": "Where it's posted once it lands: a thread, or a new one in a channel.",
+    "description": "Where it's posted once it lands: a channel, or a thread in it.",
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/ChannelRef"
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A thread in that channel, by its first post."
      },
      "link": {
       "$ref": "#/components/schemas/PublishParamsLink"
      },
      "text": {
-      "description": "A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.",
-      "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
-     },
-     "title": {
+      "description": "A file shared into a channel from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.",
       "type": "string"
      }
     },
@@ -5940,7 +6049,7 @@
     "type": "object"
    },
    "DiscussEpicResponse": {
-    "description": "What DiscussEpic answers: the epic, its thread in work.thread, with the summaries of what it links.",
+    "description": "What DiscussEpic answers: the epic, its channel in work.channel, with the summaries of what it links.",
     "properties": {
      "epic": {
       "$ref": "#/components/schemas/Epic"
@@ -5967,7 +6076,7 @@
     "type": "object"
    },
    "DiscussInitiativeResponse": {
-    "description": "What DiscussInitiative answers: the initiative, its thread in work.thread, with the summaries of what it links.",
+    "description": "What DiscussInitiative answers: the initiative, its channel in work.channel, with the summaries of what it links.",
     "properties": {
      "initiative": {
       "$ref": "#/components/schemas/Initiative"
@@ -5994,7 +6103,7 @@
     "type": "object"
    },
    "DiscussProjectResponse": {
-    "description": "What DiscussProject answers: the project, its thread in work.thread, with the summaries of what it links.",
+    "description": "What DiscussProject answers: the project, its channel in work.channel, with the summaries of what it links.",
     "properties": {
      "linked": {
       "$ref": "#/components/schemas/Linked"
@@ -6021,7 +6130,7 @@
     "type": "object"
    },
    "DiscussTaskResponse": {
-    "description": "What DiscussTask answers: the task, its thread in work.thread, with the summaries of what it links.",
+    "description": "What DiscussTask answers: the task, its channel in work.channel, with the summaries of what it links.",
     "properties": {
      "linked": {
       "$ref": "#/components/schemas/Linked"
@@ -6216,8 +6325,11 @@
     "type": "object"
    },
    "Engagement": {
-    "description": "A visit (engage.py; thread 9495): a person opened a thread or a task, from somewhere, and stayed a while. What it counts ranks search and suggestions.",
+    "description": "A visit (engage.py; thread 9495): a person opened a channel or a task, from somewhere, and stayed a while. What it counts ranks search and suggestions.",
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "id": {
       "type": "string"
      },
@@ -6230,9 +6342,6 @@
      },
      "task": {
       "$ref": "#/components/schemas/TaskRef"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -6370,11 +6479,26 @@
       "$ref": "#/components/schemas/ChannelRef",
       "description": "The channel it happened in, when it's one's: only its viewers (a DM's members) get it."
      },
-     "channelDeleted": {
-      "$ref": "#/components/schemas/EventChannelDeleted"
+     "channelArchived": {
+      "$ref": "#/components/schemas/EventChannelArchived"
+     },
+     "channelCreated": {
+      "$ref": "#/components/schemas/EventChannelCreated"
+     },
+     "channelMembers": {
+      "$ref": "#/components/schemas/EventChannelMembers"
+     },
+     "channelPresent": {
+      "$ref": "#/components/schemas/EventChannelPresent"
+     },
+     "channelRead": {
+      "$ref": "#/components/schemas/EventChannelRead"
      },
      "channelRestored": {
       "$ref": "#/components/schemas/EventChannelRestored"
+     },
+     "channelStatus": {
+      "$ref": "#/components/schemas/EventChannelStatus"
      },
      "channelUpdated": {
       "$ref": "#/components/schemas/EventChannelUpdated"
@@ -6391,8 +6515,15 @@
      "followUpdated": {
       "$ref": "#/components/schemas/EventFollowUpdated"
      },
+     "groupUpdated": {
+      "$ref": "#/components/schemas/EventGroupUpdated"
+     },
      "id": {
       "type": "string"
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A reply's, or a thread's: the thread, by its first post."
      },
      "itemCreated": {
       "$ref": "#/components/schemas/EventItemCreated"
@@ -6463,33 +6594,14 @@
      "runUpdated": {
       "$ref": "#/components/schemas/EventRunUpdated"
      },
-     "sideUpdated": {
-      "$ref": "#/components/schemas/EventSideUpdated"
-     },
      "themesUpdated": {
       "$ref": "#/components/schemas/EventThemesUpdated"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread it's about, when it's one's."
-     },
-     "threadArchived": {
-      "$ref": "#/components/schemas/EventThreadArchived"
-     },
-     "threadCreated": {
-      "$ref": "#/components/schemas/EventThreadCreated"
-     },
-     "threadPresent": {
-      "$ref": "#/components/schemas/EventThreadPresent"
      },
      "threadRead": {
       "$ref": "#/components/schemas/EventThreadRead"
      },
-     "threadRestored": {
-      "$ref": "#/components/schemas/EventThreadRestored"
-     },
-     "threadStatus": {
-      "$ref": "#/components/schemas/EventThreadStatus"
+     "threadUpdated": {
+      "$ref": "#/components/schemas/EventThreadUpdated"
      },
      "time": {
       "format": "date-time",
@@ -6544,7 +6656,7 @@
     "type": "object"
    },
    "EventCallStarted": {
-    "description": "A call started in the thread (VOICE-16): as it is now, starting.",
+    "description": "A call started in the channel (VOICE-16): as it is now, starting.",
     "properties": {
      "call": {
       "$ref": "#/components/schemas/Call"
@@ -6561,13 +6673,8 @@
     },
     "type": "object"
    },
-   "EventChannelDeleted": {
-    "description": "A channel deleted (Event.channel): take it and its threads away.",
-    "properties": {},
-    "type": "object"
-   },
-   "EventChannelRestored": {
-    "description": "A deleted channel brought back: as your list has it now.",
+   "EventChannelArchived": {
+    "description": "A channel archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's restored.",
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/Channel"
@@ -6575,12 +6682,89 @@
     },
     "type": "object"
    },
+   "EventChannelCreated": {
+    "description": "A channel made: as it is now, with its first post if it has one.",
+    "properties": {
+     "activity": {
+      "$ref": "#/components/schemas/PostActivity"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/Channel"
+     },
+     "counts": {
+      "$ref": "#/components/schemas/EventCounts"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "EventChannelMembers": {
+    "description": "Someone joined the channel (Event.channel) or left it.",
+    "properties": {
+     "joined": {
+      "description": "false: left",
+      "type": "boolean"
+     },
+     "member": {
+      "$ref": "#/components/schemas/MemberRef"
+     }
+    },
+    "type": "object"
+   },
+   "EventChannelPresent": {
+    "description": "Who's in the channel changed: who's there now.",
+    "properties": {
+     "present": {
+      "items": {
+       "$ref": "#/components/schemas/Presence"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "EventChannelRead": {
+    "description": "Yours: you read the channel in another app.",
+    "properties": {
+     "counts": {
+      "$ref": "#/components/schemas/EventCounts"
+     },
+     "readThrough": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "read up to this post"
+     }
+    },
+    "type": "object"
+   },
+   "EventChannelRestored": {
+    "description": "An archived channel restored: as it is now, open again.",
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/Channel"
+     }
+    },
+    "type": "object"
+   },
+   "EventChannelStatus": {
+    "description": "What's going on in the channel changed: one line per member at work in it now.",
+    "properties": {
+     "status": {
+      "items": {
+       "$ref": "#/components/schemas/StatusLine"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
    "EventChannelUpdated": {
-    "description": "A channel made, renamed, given a topic or archived: as your list has it now.",
+    "description": "A channel renamed, or given a new topic or item: as your list has it now.",
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/Channel",
-      "description": "unset: archived, deleted, or not one you see"
+      "description": "unset: not one you see"
      }
     },
     "type": "object"
@@ -6613,7 +6797,7 @@
       "type": "integer"
      },
      "unread": {
-      "description": "the event's channel: threads with new posts from someone else",
+      "description": "the event's channel: posts from others you haven't read",
       "format": "int32",
       "type": "integer"
      }
@@ -6650,14 +6834,15 @@
     "type": "string"
    },
    "EventFollowUpdated": {
-    "description": "Yours: a side thread you follow, read, marked done, or followed or unfollowed.",
+    "description": "Yours: a thread you follow, read, marked done, or followed or unfollowed.",
     "properties": {
      "follow": {
       "$ref": "#/components/schemas/Follow",
       "description": "unset: you don't follow it any more"
      },
      "root": {
-      "$ref": "#/components/schemas/PostRef"
+      "$ref": "#/components/schemas/PostRef",
+      "description": "the thread's first post"
      }
     },
     "type": "object"
@@ -6672,6 +6857,19 @@
      "linked": {
       "$ref": "#/components/schemas/Linked",
       "description": "The summaries of what it names."
+     }
+    },
+    "type": "object"
+   },
+   "EventGroupUpdated": {
+    "description": "Only to its person: one of your groups made, changed or deleted, or its channels changed.",
+    "properties": {
+     "group": {
+      "$ref": "#/components/schemas/GroupRef"
+     },
+     "now": {
+      "$ref": "#/components/schemas/Group",
+      "description": "unset: deleted"
      }
     },
     "type": "object"
@@ -6860,7 +7058,7 @@
     "type": "object"
    },
    "EventPinAdded": {
-    "description": "Yours: a post pinned, or its side changed.",
+    "description": "Yours: a post pinned, or its with_thread changed.",
     "properties": {
      "pin": {
       "$ref": "#/components/schemas/PostPin",
@@ -6882,7 +7080,7 @@
     "type": "object"
    },
    "EventPostCreated": {
-    "description": "A post in a thread (or a side thread), as it is now.",
+    "description": "A post in a channel (or a reply in a thread), as it is now.",
     "properties": {
      "activity": {
       "$ref": "#/components/schemas/PostActivity"
@@ -6997,7 +7195,7 @@
     "type": "object"
    },
    "EventRunEvents": {
-    "description": "A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not), each event's text cut to 2 KB here, where ListRunEvents has 16 KB.",
+    "description": "A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names the run or its channel, never to every device; words as ListRunEvents gives them to that person (withheld or not), each event's text cut to 2 KB here, where ListRunEvents has 16 KB.",
     "properties": {
      "events": {
       "items": {
@@ -7020,18 +7218,6 @@
     },
     "type": "object"
    },
-   "EventSideUpdated": {
-    "description": "A side thread's count or newest reply changed: its root post's side thread now (unread: yours).",
-    "properties": {
-     "root": {
-      "$ref": "#/components/schemas/PostRef"
-     },
-     "side": {
-      "$ref": "#/components/schemas/SideThread"
-     }
-    },
-    "type": "object"
-   },
    "EventThemesUpdated": {
     "description": "Yours: a theme of yours added, changed or deleted: their version now (ListThemes has them).",
     "properties": {
@@ -7042,72 +7228,24 @@
     },
     "type": "object"
    },
-   "EventThreadArchived": {
-    "description": "A thread archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's restored.",
-    "properties": {
-     "thread": {
-      "$ref": "#/components/schemas/Thread"
-     }
-    },
-    "type": "object"
-   },
-   "EventThreadCreated": {
-    "description": "A thread started: its first post, as it is now.",
-    "properties": {
-     "activity": {
-      "$ref": "#/components/schemas/PostActivity"
-     },
-     "counts": {
-      "$ref": "#/components/schemas/EventCounts"
-     },
-     "post": {
-      "$ref": "#/components/schemas/Post"
-     }
-    },
-    "type": "object"
-   },
-   "EventThreadPresent": {
-    "description": "Who's in the thread changed: who's there now.",
-    "properties": {
-     "present": {
-      "items": {
-       "$ref": "#/components/schemas/Presence"
-      },
-      "type": "array"
-     }
-    },
-    "type": "object"
-   },
    "EventThreadRead": {
-    "description": "Yours: you read the thread in another app.",
+    "description": "Yours: you read a thread (Event.in_thread) in another app.",
     "properties": {
      "counts": {
       "$ref": "#/components/schemas/EventCounts"
      },
      "readThrough": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "read up to this post"
+      "description": "read up to this reply"
      }
     },
     "type": "object"
    },
-   "EventThreadRestored": {
-    "description": "An archived thread restored: as it is now, open again.",
+   "EventThreadUpdated": {
+    "description": "A thread's count or newest reply changed: the thread now (unread and following: yours).",
     "properties": {
      "thread": {
       "$ref": "#/components/schemas/Thread"
-     }
-    },
-    "type": "object"
-   },
-   "EventThreadStatus": {
-    "description": "What's going on in the thread changed: one line per member at work in it now.",
-    "properties": {
-     "status": {
-      "items": {
-       "$ref": "#/components/schemas/StatusLine"
-      },
-      "type": "array"
      }
     },
     "type": "object"
@@ -8000,13 +8138,13 @@
     "type": "object"
    },
    "FilePost": {
-    "description": "A post a file is on, with its thread.",
+    "description": "A post a file is on, with its channel.",
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelSummary"
+     },
      "post": {
       "$ref": "#/components/schemas/Post"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadSummary"
      }
     },
     "type": "object"
@@ -8070,7 +8208,7 @@
     "type": "object"
    },
    "FileUploadParams": {
-    "description": "file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into a thread from that machine (then it's the first job, and no fetch follows).",
+    "description": "file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into a channel from that machine (then it's the first job, and no fetch follows).",
     "properties": {
      "delivery": {
       "$ref": "#/components/schemas/Delivery"
@@ -8445,8 +8583,11 @@
     "type": "object"
    },
    "Follow": {
-    "description": "A side thread you follow (docs/dev/replies.md): you started it, replied in it, were @mentioned in it, or chose to. Its replies come to your inbox.",
+    "description": "A thread you follow (docs/dev/replies.md): you started it, replied in it, were @mentioned in it, or chose to. Its replies come to your inbox.",
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "done": {
       "description": "You marked it done, and nothing new has come since.",
       "type": "boolean"
@@ -8461,14 +8602,11 @@
      },
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The post whose side thread it is."
+      "description": "The thread: its first post."
      },
      "reason": {
       "$ref": "#/components/schemas/FollowReason",
       "description": "Why you follow it: kept from when you began."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      },
      "unread": {
       "description": "Replies from others since where you've read it to.",
@@ -8666,13 +8804,65 @@
     "type": "object"
    },
    "GetChannelResponse": {
-    "description": "What GetChannel answers: the channel, with the summaries of what it links.",
+    "description": "What GetChannel answers: the channel, who's in it and what's going on, and what it was asked to include.",
     "properties": {
+     "activity": {
+      "items": {
+       "$ref": "#/components/schemas/PostActivity"
+      },
+      "type": "array"
+     },
+     "available": {
+      "description": "include_available: whom the reply box suggests for @, best first",
+      "items": {
+       "$ref": "#/components/schemas/Available"
+      },
+      "type": "array"
+     },
      "channel": {
       "$ref": "#/components/schemas/Channel"
      },
+     "earlier": {
+      "description": "include_posts: ListPosts' `after` for the posts before those, with order newest",
+      "type": "string"
+     },
      "linked": {
       "$ref": "#/components/schemas/Linked"
+     },
+     "pins": {
+      "description": "include_pins: links pinned to it, first first",
+      "items": {
+       "$ref": "#/components/schemas/ChannelPin"
+      },
+      "type": "array"
+     },
+     "posts": {
+      "description": "include_posts: the newest, oldest first",
+      "items": {
+       "$ref": "#/components/schemas/Post"
+      },
+      "type": "array"
+     },
+     "present": {
+      "description": "who's in it now",
+      "items": {
+       "$ref": "#/components/schemas/Presence"
+      },
+      "type": "array"
+     },
+     "runs": {
+      "description": "include_runs: agents' runs going on in it, newest first",
+      "items": {
+       "$ref": "#/components/schemas/Run"
+      },
+      "type": "array"
+     },
+     "status": {
+      "description": "what's going on in it; empty when nothing is",
+      "items": {
+       "$ref": "#/components/schemas/StatusLine"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -8845,7 +9035,7 @@
     "properties": {
      "activity": {
       "$ref": "#/components/schemas/PostActivity",
-      "description": "reactions, its side thread, your pin and what its words name"
+      "description": "reactions, its thread, your pin and what its words name"
      },
      "linked": {
       "$ref": "#/components/schemas/Linked"
@@ -8859,7 +9049,7 @@
    "GetProfileResponse": {
     "properties": {
      "activity": {
-      "description": "Reactions and side threads, beside the posts.",
+      "description": "Reactions and threads, beside the posts.",
       "items": {
        "$ref": "#/components/schemas/PostActivity"
       },
@@ -8867,7 +9057,7 @@
      },
      "linked": {
       "$ref": "#/components/schemas/Linked",
-      "description": "The summaries of the threads and channels they're in, and the channels they post in most."
+      "description": "The summaries of the channels they're in, and those they post in most."
      },
      "member": {
       "$ref": "#/components/schemas/Member"
@@ -8975,62 +9165,10 @@
     "type": "object"
    },
    "GetThreadResponse": {
-    "description": "What GetThread answers: the thread, who's in it and what's going on, and what it was asked to include.",
+    "description": "What GetThread answers: the thread, with the summaries of what it links.",
     "properties": {
-     "activity": {
-      "items": {
-       "$ref": "#/components/schemas/PostActivity"
-      },
-      "type": "array"
-     },
-     "available": {
-      "description": "include_available: whom the reply box suggests for @, best first",
-      "items": {
-       "$ref": "#/components/schemas/Available"
-      },
-      "type": "array"
-     },
-     "earlier": {
-      "description": "include_posts: ListPosts' `after` for the posts before those, with order newest",
-      "type": "string"
-     },
      "linked": {
       "$ref": "#/components/schemas/Linked"
-     },
-     "pins": {
-      "description": "include_pins: links pinned to it, first first",
-      "items": {
-       "$ref": "#/components/schemas/ThreadPin"
-      },
-      "type": "array"
-     },
-     "posts": {
-      "description": "include_posts: the newest, oldest first",
-      "items": {
-       "$ref": "#/components/schemas/Post"
-      },
-      "type": "array"
-     },
-     "present": {
-      "description": "who's in it now",
-      "items": {
-       "$ref": "#/components/schemas/Presence"
-      },
-      "type": "array"
-     },
-     "runs": {
-      "description": "include_runs: agents' runs going on in it, newest first",
-      "items": {
-       "$ref": "#/components/schemas/Run"
-      },
-      "type": "array"
-     },
-     "status": {
-      "description": "what's going on in it; empty when nothing is",
-      "items": {
-       "$ref": "#/components/schemas/StatusLine"
-      },
-      "type": "array"
      },
      "thread": {
       "$ref": "#/components/schemas/Thread"
@@ -9211,7 +9349,7 @@
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/ChannelRef",
-      "description": "The channel it posts in; a channel, not a DM."
+      "description": "The channel it posts in; a channel, not a DM. Unset when you make it: the repo's own channel, \"github: owner/repo\", made on its first follow and shared by every later one."
      },
      "createdAt": {
       "format": "date-time",
@@ -9225,9 +9363,6 @@
       "type": "string"
      }
     },
-    "required": [
-     "channel"
-    ],
     "type": "object"
    },
    "GithubFollowRef": {
@@ -9391,11 +9526,14 @@
     "type": "object"
    },
    "GithubWatch": {
-    "description": "A thread watching a PR's CI (/github-watches create): core checks the PR's head commit until every check on it has finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the new head; it stops after 6 hours with CI unfinished.",
+    "description": "A channel watching a PR's CI (/github-watches create): core checks the PR's head commit until every check on it has finished, then posts the result as @github, @mentioning whoever asked: a reply in the thread it was asked in, or a post in the channel when it was asked there. A new commit moves it to the new head; it stops after 6 hours with CI unfinished.",
     "properties": {
      "askedBy": {
       "$ref": "#/components/schemas/MemberRef",
       "description": "whom the result @mentions"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
      },
      "checkedAt": {
       "description": "when core last asked GitHub",
@@ -9409,6 +9547,10 @@
      "id": {
       "type": "string"
      },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "the thread it was asked in, by its first post; unset: the channel itself"
+     },
      "number": {
       "description": "the PR's",
       "format": "int32",
@@ -9421,15 +9563,12 @@
      "sha": {
       "description": "the head commit it's watching now",
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
    },
    "GithubWatchRef": {
-    "description": "A thread's watch of a PR's CI.",
+    "description": "A channel's watch of a PR's CI.",
     "properties": {
      "id": {
       "description": "Core's id: ghw_412. It never changes.",
@@ -9464,6 +9603,39 @@
      },
      "linked": {
       "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
+   "Group": {
+    "description": "One of your groups (MB-822): a name and an order of channels, seen by nobody else. A channel is in at most one of your groups; a DM may be in one too.",
+    "properties": {
+     "channels": {
+      "description": "in your order",
+      "items": {
+       "$ref": "#/components/schemas/ChannelRef"
+      },
+      "type": "array"
+     },
+     "folded": {
+      "description": "shown folded in your sidebar",
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "GroupRef": {
+    "description": "One of a person's groups of channels: theirs alone, seen by nobody else (MB-822).",
+    "properties": {
+     "id": {
+      "description": "Core's id: grp_412. It never changes.",
+      "type": "string"
      }
     },
     "type": "object"
@@ -9689,7 +9861,7 @@
     "type": "string"
    },
    "InboxItem": {
-    "description": "A post that's for you, and why (docs/dev/replies.md): what your inbox lists, newest first. Not every post in threads you're in.",
+    "description": "A post that's for you, and why (docs/dev/replies.md): what your inbox lists, newest first. Not every post in channels you're in.",
     "properties": {
      "alert": {
       "description": "It notifies you (alerts.py): it's in your Needs you, @mentions you or is a DM with you. The apps put up a banner for these only.",
@@ -9710,7 +9882,7 @@
     "type": "object"
    },
    "InboxItemWhy": {
-    "description": "Known values: WHY_UNSPECIFIED, WHY_JOB, WHY_NEEDS, WHY_MENTION, WHY_DM, WHY_REPLY, WHY_SIDE, WHY_THREAD",
+    "description": "Known values: WHY_UNSPECIFIED, WHY_JOB, WHY_NEEDS, WHY_MENTION, WHY_DM, WHY_REPLY, WHY_FOLLOW, WHY_CHANNEL",
     "type": "string"
    },
    "InboxReadState": {
@@ -10040,7 +10212,7 @@
       "$ref": "#/components/schemas/CallRef"
      },
      "force": {
-      "description": "Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.",
+      "description": "Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's channel, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.",
       "type": "boolean"
      },
      "workspace": {
@@ -10457,6 +10629,33 @@
     },
     "type": "object"
    },
+   "JoinChannelRequest": {
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "type": "object"
+   },
+   "JoinChannelResponse": {
+    "description": "What JoinChannel answers: the channel, with you in it.",
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/Channel"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
    "JoinDeviceRequest": {
     "properties": {
      "device": {
@@ -10861,6 +11060,25 @@
     },
     "type": "object"
    },
+   "LeaveChannelRequest": {
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "type": "object"
+   },
+   "LeaveChannelResponse": {
+    "properties": {},
+    "type": "object"
+   },
    "LeaveDeviceRequest": {
     "properties": {
      "device": {
@@ -11045,12 +11263,6 @@
       },
       "type": "array"
      },
-     "threads": {
-      "items": {
-       "$ref": "#/components/schemas/ThreadSummary"
-      },
-      "type": "array"
-     },
      "workflowRuns": {
       "items": {
        "$ref": "#/components/schemas/WorkflowRunSummary"
@@ -11155,7 +11367,7 @@
    "ListAskedResponse": {
     "properties": {
      "activity": {
-      "description": "What's around each item's post (reactions, its side thread, what its words name), in the items' order.",
+      "description": "What's around each item's post (reactions, its thread, what its words name), in the items' order.",
       "items": {
        "$ref": "#/components/schemas/PostActivity"
       },
@@ -11243,6 +11455,54 @@
     },
     "type": "object"
    },
+   "ListChannelFilesResponse": {
+    "properties": {
+     "channelFiles": {
+      "items": {
+       "$ref": "#/components/schemas/ChannelFile"
+      },
+      "type": "array"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "each file's name, kind and picture"
+     }
+    },
+    "type": "object"
+   },
+   "ListChannelMembersResponse": {
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "their names and pictures"
+     },
+     "members": {
+      "items": {
+       "$ref": "#/components/schemas/ChannelMember"
+      },
+      "type": "array"
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
+   "ListChannelPinsResponse": {
+    "properties": {
+     "channelPins": {
+      "items": {
+       "$ref": "#/components/schemas/ChannelPin"
+      },
+      "type": "array"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "who pinned them"
+     }
+    },
+    "type": "object"
+   },
    "ListChannelsResponse": {
     "properties": {
      "channels": {
@@ -11253,7 +11513,7 @@
      },
      "linked": {
       "$ref": "#/components/schemas/Linked",
-      "description": "the threads, posts and members they name"
+      "description": "the posts, members and items they name"
      },
      "page": {
       "$ref": "#/components/schemas/PageInfo"
@@ -11399,7 +11659,7 @@
      },
      "linked": {
       "$ref": "#/components/schemas/Linked",
-      "description": "their posts and threads, once each"
+      "description": "their posts and channels, once each"
      }
     },
     "type": "object"
@@ -11470,6 +11730,22 @@
     },
     "type": "object"
    },
+   "ListGroupsResponse": {
+    "properties": {
+     "groups": {
+      "description": "in your order",
+      "items": {
+       "$ref": "#/components/schemas/Group"
+      },
+      "type": "array"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "their channels"
+     }
+    },
+    "type": "object"
+   },
    "ListHealthResponse": {
     "properties": {
      "health": {
@@ -11490,7 +11766,7 @@
    "ListInboxResponse": {
     "properties": {
      "activity": {
-      "description": "What's around each item's post (reactions, its side thread, what its words name), in the items' order.",
+      "description": "What's around each item's post (reactions, its thread, what its words name), in the items' order.",
       "items": {
        "$ref": "#/components/schemas/PostActivity"
       },
@@ -11641,7 +11917,7 @@
     "properties": {
      "linked": {
       "$ref": "#/components/schemas/Linked",
-      "description": "the threads their posts are in"
+      "description": "the channels their posts are in"
      },
      "memories": {
       "items": {
@@ -11715,7 +11991,7 @@
    "ListNeedsYouResponse": {
     "properties": {
      "activity": {
-      "description": "What's around each item's post (reactions, its side thread, what its words name), in the items' order.",
+      "description": "What's around each item's post (reactions, its thread, what its words name), in the items' order.",
       "items": {
        "$ref": "#/components/schemas/PostActivity"
       },
@@ -11837,7 +12113,7 @@
     "properties": {
      "linked": {
       "$ref": "#/components/schemas/Linked",
-      "description": "their posts, threads, channels and authors"
+      "description": "their posts, channels and authors"
      },
      "page": {
       "$ref": "#/components/schemas/PageInfo"
@@ -11858,7 +12134,7 @@
    "ListPostsResponse": {
     "properties": {
      "activity": {
-      "description": "reactions, side threads, your pins and what their words name, beside them",
+      "description": "reactions, threads, your pins and what their words name, beside them",
       "items": {
        "$ref": "#/components/schemas/PostActivity"
       },
@@ -12061,53 +12337,6 @@
       "description": "0: none yet. One version for all of them: send it back with a change.",
       "format": "int32",
       "type": "integer"
-     }
-    },
-    "type": "object"
-   },
-   "ListThreadFilesResponse": {
-    "properties": {
-     "linked": {
-      "$ref": "#/components/schemas/Linked",
-      "description": "each file's name, kind and picture"
-     },
-     "threadFiles": {
-      "items": {
-       "$ref": "#/components/schemas/ThreadFile"
-      },
-      "type": "array"
-     }
-    },
-    "type": "object"
-   },
-   "ListThreadPinsResponse": {
-    "properties": {
-     "linked": {
-      "$ref": "#/components/schemas/Linked",
-      "description": "who pinned them"
-     },
-     "threadPins": {
-      "items": {
-       "$ref": "#/components/schemas/ThreadPin"
-      },
-      "type": "array"
-     }
-    },
-    "type": "object"
-   },
-   "ListThreadsResponse": {
-    "properties": {
-     "linked": {
-      "$ref": "#/components/schemas/Linked"
-     },
-     "page": {
-      "$ref": "#/components/schemas/PageInfo"
-     },
-     "threads": {
-      "items": {
-       "$ref": "#/components/schemas/Thread"
-      },
-      "type": "array"
      }
     },
     "type": "object"
@@ -12733,7 +12962,7 @@
       "description": "What kind of thing it is."
      },
      "sources": {
-      "description": "The posts it comes from, each with its thread.",
+      "description": "The posts it comes from, each with its channel.",
       "items": {
        "$ref": "#/components/schemas/MemorySource"
       },
@@ -12765,13 +12994,13 @@
     "type": "object"
    },
    "MemorySource": {
-    "description": "A post a memory came from, and the thread it's in.",
+    "description": "A post a memory came from, and the channel it's in.",
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "post": {
       "$ref": "#/components/schemas/PostRef"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -12991,6 +13220,41 @@
      },
      "post": {
       "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "MoveChannelRequest": {
+    "properties": {
+     "after": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "Its place: after this channel of the group's; unset: first."
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel, or a DM."
+     },
+     "group": {
+      "$ref": "#/components/schemas/GroupRef",
+      "description": "The group of yours to put it in; unset: none (ungrouped)."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "type": "object"
+   },
+   "MoveChannelResponse": {
+    "properties": {
+     "group": {
+      "$ref": "#/components/schemas/Group",
+      "description": "the group it's in now; unset: none"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
      }
     },
     "type": "object"
@@ -13216,6 +13480,10 @@
       "description": "The program that reported it (claude-code, terraform).",
       "type": "string"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel its button opens."
+     },
      "id": {
       "type": "string"
      },
@@ -13243,10 +13511,6 @@
      "state": {
       "$ref": "#/components/schemas/NeedRecordState",
       "description": "Needs you shows blocked and error ones, and a done one until you've seen it."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread its button opens."
      },
      "title": {
       "description": "One line.",
@@ -14177,6 +14441,9 @@
      "githubWatch": {
       "$ref": "#/components/schemas/GithubWatchRef"
      },
+     "group": {
+      "$ref": "#/components/schemas/GroupRef"
+     },
      "initiative": {
       "$ref": "#/components/schemas/InitiativeRef"
      },
@@ -14255,9 +14522,6 @@
      "theme": {
       "$ref": "#/components/schemas/ThemeRef"
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
-     },
      "timing": {
       "$ref": "#/components/schemas/TimingRef"
      },
@@ -14304,16 +14568,16 @@
    },
    "OfferGithubAppResponse": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The DM it's in."
+     },
      "linked": {
       "$ref": "#/components/schemas/Linked"
      },
      "sentTo": {
       "$ref": "#/components/schemas/MemberRef",
       "description": "Who got the one-time link: the board's owner."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The DM thread it's in."
      }
     },
     "type": "object"
@@ -14381,8 +14645,12 @@
    "OpenPaneRequest": {
     "properties": {
      "at": {
-      "description": "Beside this pane, or in this tab; else beside the thread you're working in.",
+      "description": "Beside this pane, or in this tab; else beside the channel you're working in.",
       "type": "string"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "A channel."
      },
      "device": {
       "$ref": "#/components/schemas/DeviceRef",
@@ -14431,10 +14699,6 @@
      "terminalOf": {
       "$ref": "#/components/schemas/MemberRef",
       "description": "A terminal on an agent's session."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "A thread."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -14826,6 +15090,9 @@
      "agent": {
       "$ref": "#/components/schemas/MemberRef"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "end": {
       "format": "int32",
       "type": "integer"
@@ -14847,9 +15114,6 @@
      },
      "post": {
       "$ref": "#/components/schemas/PostRef"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -15447,7 +15711,7 @@
    "PaneLayoutNode": {
     "properties": {
      "pane": {
-      "description": "How to open a pane: one of core's kinds (thread, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.",
+      "description": "How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.",
       "type": "object"
      },
      "split": {
@@ -15519,7 +15783,7 @@
     "type": "string"
    },
    "PaneOpenParams": {
-    "description": "pane.open: an extension's pane opened for a person, beside a thread, or a call's (VOICE-16).",
+    "description": "pane.open: an extension's pane opened for a person, beside a channel, or a call's (VOICE-16).",
     "properties": {
      "call": {
       "$ref": "#/components/schemas/CallRef",
@@ -15568,6 +15832,9 @@
      "agent": {
       "$ref": "#/components/schemas/MemberRef"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "end": {
       "format": "int32",
       "type": "integer"
@@ -15587,9 +15854,6 @@
      },
      "post": {
       "$ref": "#/components/schemas/PostRef"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -15788,6 +16052,10 @@
       "$ref": "#/components/schemas/MemberRef",
       "description": "Who asked for it."
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it was asked in."
+     },
      "file": {
       "type": "string"
      },
@@ -15803,9 +16071,6 @@
      },
      "signed": {
       "$ref": "#/components/schemas/Signed"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "required": [
@@ -15914,8 +16179,8 @@
       "$ref": "#/components/schemas/PostRef",
       "description": "The post."
      },
-     "side": {
-      "description": "With its side thread: the pin opens there.",
+     "withThread": {
+      "description": "With its thread: the pin opens there.",
       "type": "boolean"
      },
      "workspace": {
@@ -15998,7 +16263,8 @@
    "Post": {
     "description": "Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).",
     "properties": {
-     "alsoInThread": {
+     "alsoInChannel": {
+      "description": "A reply shown in the channel too.",
       "type": "boolean"
      },
      "author": {
@@ -16014,6 +16280,9 @@
       "$ref": "#/components/schemas/CallRef",
       "description": "The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall)."
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "createdAt": {
       "format": "date-time",
       "type": "string"
@@ -16025,9 +16294,13 @@
      "id": {
       "type": "string"
      },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A reply: the thread it's in, named by its first post. Unset: in the channel itself."
+     },
      "item": {
       "$ref": "#/components/schemas/ObjectRef",
-      "description": "Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first."
+      "description": "Its own task, epic or project: the one it carries, or the one its channel is for. A task's in `tasks` too, first."
      },
      "links": {
       "description": "Pages outside Pointman it links (EXT-83): chips under it that open them.",
@@ -16041,11 +16314,8 @@
       "description": "the computer an agent posted from"
      },
      "replyTo": {
-      "$ref": "#/components/schemas/PostRef"
-     },
-     "sideOf": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "in that post's side thread"
+      "description": "the post it answers, shown as its reply"
      },
      "tasks": {
       "description": "The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).",
@@ -16053,15 +16323,12 @@
        "$ref": "#/components/schemas/TaskRef"
       },
       "type": "array"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
    },
    "PostActivity": {
-    "description": "What's around a post, read beside it: others' reactions, its side thread, your pin, what its words name.",
+    "description": "What's around a post, read beside it: others' reactions, its thread, your pin, what its words name.",
     "properties": {
      "pinned": {
       "$ref": "#/components/schemas/PostActivityPinned"
@@ -16082,21 +16349,22 @@
       },
       "type": "array"
      },
-     "side": {
-      "$ref": "#/components/schemas/SideThread"
+     "thread": {
+      "$ref": "#/components/schemas/Thread",
+      "description": "its replies, once it has some"
      }
     },
     "type": "object"
    },
    "PostActivityPinned": {
-    "description": "Known values: PINNED_UNSPECIFIED, PINNED_POST, PINNED_SIDE",
+    "description": "Known values: PINNED_UNSPECIFIED, PINNED_POST, PINNED_THREAD",
     "type": "string"
    },
    "PostPin": {
     "description": "A post you pinned, like a bookmark: yours alone, one per post (docs/dev/pins.md, MB-624).",
     "properties": {
      "activeAt": {
-      "description": "Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.",
+      "description": "Its thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.",
       "format": "date-time",
       "type": "string"
      },
@@ -16111,8 +16379,12 @@
       "description": "its words on one line, at most 200 characters; empty once it's gone",
       "type": "string"
      },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "a reply's: the thread it's in, by its first post"
+     },
      "missing": {
-      "description": "its post (or its channel) was deleted since",
+      "description": "its post was deleted since",
       "type": "boolean"
      },
      "pinnedAt": {
@@ -16122,17 +16394,14 @@
      "post": {
       "$ref": "#/components/schemas/PostRef"
      },
-     "side": {
-      "description": "pinned with its side thread: it opens there",
-      "type": "boolean"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
-     },
      "unread": {
-      "description": "replies by others in its side thread past where you've read it to",
+      "description": "replies by others in its thread past where you've read it to",
       "format": "int32",
       "type": "integer"
+     },
+     "withThread": {
+      "description": "pinned with its thread: it opens there",
+      "type": "boolean"
      }
     },
     "type": "object"
@@ -16152,6 +16421,9 @@
      "author": {
       "$ref": "#/components/schemas/MemberRef"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "createdAt": {
       "format": "date-time",
       "type": "string"
@@ -16162,15 +16434,12 @@
      "preview": {
       "description": "the start of its words",
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
    },
    "Presence": {
-    "description": "Someone in a thread now (thread.present keeps it current).",
+    "description": "Someone in a channel now (channel.present keeps it current).",
     "properties": {
      "doing": {
       "type": "string"
@@ -16187,7 +16456,7 @@
       "type": "string"
      },
      "working": {
-      "description": "a run of theirs is working on this thread",
+      "description": "a run of theirs is working in this channel",
       "type": "boolean"
      }
     },
@@ -16207,6 +16476,11 @@
       },
       "type": "array"
      },
+     "channelsMade": {
+      "description": "The channels they made.",
+      "format": "int32",
+      "type": "integer"
+     },
      "firstPostAt": {
       "format": "date-time",
       "type": "string"
@@ -16219,10 +16493,6 @@
       "$ref": "#/components/schemas/MemberRef"
      },
      "posts": {
-      "format": "int32",
-      "type": "integer"
-     },
-     "threads": {
       "format": "int32",
       "type": "integer"
      }
@@ -16283,12 +16553,8 @@
       "type": "string"
      },
      "auto": {
-      "description": "Auto mode: when an item's last open need closes, its agents are told in its thread.",
+      "description": "Auto mode: when an item's last open need closes, its agents are told in its channel.",
       "type": "boolean"
-     },
-     "channel": {
-      "$ref": "#/components/schemas/ChannelRef",
-      "description": "The channel its items' threads go in (else #projects)."
      },
      "goal": {
       "description": "What it's for, in a sentence.",
@@ -16474,7 +16740,12 @@
       "type": "string"
      },
      "channel": {
-      "$ref": "#/components/schemas/ChannelRef"
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel to post it in."
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A thread in that channel, by its first post: it's posted as a reply there."
      },
      "job": {
       "$ref": "#/components/schemas/JobRef"
@@ -16488,13 +16759,6 @@
       "type": "string"
      },
      "text": {
-      "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
-     },
-     "title": {
-      "description": "A new thread's title.",
       "type": "string"
      }
     },
@@ -17020,7 +17284,7 @@
      },
      "linked": {
       "$ref": "#/components/schemas/Linked",
-      "description": "the threads and authors they name"
+      "description": "the channels and authors they name"
      },
      "notes": {
       "description": "The board's notes to lead with, best first.",
@@ -17040,11 +17304,14 @@
     "type": "object"
    },
    "RecallNote": {
-    "description": "A note of the board's (MB-443) that recall leads with: about a thread, from posts you can all see.",
+    "description": "A note of the board's (MB-443) that recall leads with: about a channel, from posts you can all see.",
     "properties": {
      "about": {
       "description": "What it's about, in a few words.",
       "type": "string"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
      },
      "id": {
       "type": "string"
@@ -17065,9 +17332,6 @@
      "text": {
       "type": "string"
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
-     },
      "updatedAt": {
       "format": "date-time",
       "type": "string"
@@ -17080,7 +17344,7 @@
     "type": "string"
    },
    "RecallPost": {
-    "description": "A post recall found, with its thread, the posts around it and your memories that cite it.",
+    "description": "A post recall found, with its channel, the posts around it and your memories that cite it.",
     "properties": {
      "after": {
       "items": {
@@ -17092,7 +17356,7 @@
       "$ref": "#/components/schemas/MemberRef"
      },
      "before": {
-      "description": "The posts just before and after it in its thread.",
+      "description": "The posts just before and after it in its channel.",
       "items": {
        "$ref": "#/components/schemas/NearPost"
       },
@@ -17118,9 +17382,6 @@
      "text": {
       "description": "Its words.",
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -17420,6 +17681,10 @@
    "RenderJoinParams": {
     "description": "render.join: a render split across machines: its parts joined into one file and published.",
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it's posted in."
+     },
      "file": {
       "description": "Its file: an asset link.",
       "type": "string"
@@ -17440,9 +17705,6 @@
      "render": {
       "$ref": "#/components/schemas/JobRef",
       "description": "The render that was split."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "required": [
@@ -17668,7 +17930,7 @@
     "type": "object"
    },
    "RestoreChannelResponse": {
-    "description": "What RestoreChannel answers: the channel, with the summaries of what it links.",
+    "description": "What RestoreChannel answers: the channel, open again, with the summaries of what it links.",
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/Channel"
@@ -17702,33 +17964,6 @@
      },
      "project": {
       "$ref": "#/components/schemas/Project"
-     }
-    },
-    "type": "object"
-   },
-   "RestoreThreadRequest": {
-    "properties": {
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread."
-     },
-     "workspace": {
-      "$ref": "#/components/schemas/WorkspaceRef"
-     }
-    },
-    "required": [
-     "thread"
-    ],
-    "type": "object"
-   },
-   "RestoreThreadResponse": {
-    "description": "What RestoreThread answers: the thread, open again, with the summaries of what it links.",
-    "properties": {
-     "linked": {
-      "$ref": "#/components/schemas/Linked"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/Thread"
      }
     },
     "type": "object"
@@ -17896,9 +18131,6 @@
      "summary": {
       "type": "string"
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
-     },
      "trigger": {
       "$ref": "#/components/schemas/PostRef",
       "description": "The post that woke it."
@@ -17930,13 +18162,17 @@
       "description": "The rest of the line, as typed after it.",
       "type": "string"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it's run in: needed by one that acts in a channel."
+     },
      "command": {
       "description": "The command's name, without the / (pin, github, an extension's own).",
       "type": "string"
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread it's run in: needed by one that acts in a thread."
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "Run in a thread: its first post. One that posts answers there."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -17948,7 +18184,7 @@
     "properties": {
      "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "The post it made in the thread, if it did."
+      "description": "The post it made, if it did."
      },
      "reply": {
       "description": "For whoever ran it only: it can hold a new token or a pairing link, so show it once.",
@@ -18046,7 +18282,7 @@
       "type": "string"
      },
      "withheld": {
-      "description": "Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.",
+      "description": "Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in an open channel can read a DM. Everyone else who sees its channel gets the rest: kinds, tools, timings, tokens, cost.",
       "type": "boolean"
      }
     },
@@ -18069,7 +18305,7 @@
     "type": "object"
    },
    "RunItemHow": {
-    "description": "Known values: HOW_UNSPECIFIED, HOW_THREAD, HOW_CHANGED, HOW_MENTIONED",
+    "description": "Known values: HOW_UNSPECIFIED, HOW_CHANNEL, HOW_CHANGED, HOW_MENTIONED",
     "type": "string"
    },
    "RunLog": {
@@ -18117,6 +18353,9 @@
      "agent": {
       "$ref": "#/components/schemas/MemberRef"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
      "finishedAt": {
       "format": "date-time",
       "type": "string"
@@ -18130,9 +18369,6 @@
      },
      "state": {
       "$ref": "#/components/schemas/RunState"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -18315,13 +18551,17 @@
    },
    "SearchPostsRequest": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "Only this channel's posts and replies: its id (names repeat)."
+     },
      "limit": {
       "description": "How many posts at most, 1 to 100 (20 when unset).",
       "format": "int32",
       "type": "integer"
      },
      "query": {
-      "description": "Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.",
+      "description": "Words, with filters: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD.",
       "type": "string"
      },
      "workspace": {
@@ -18335,6 +18575,13 @@
      "activity": {
       "items": {
        "$ref": "#/components/schemas/PostActivity"
+      },
+      "type": "array"
+     },
+     "channels": {
+      "description": "the channels they're in, once each",
+      "items": {
+       "$ref": "#/components/schemas/Channel"
       },
       "type": "array"
      },
@@ -18361,71 +18608,6 @@
        "$ref": "#/components/schemas/Post"
       },
       "type": "array"
-     },
-     "threads": {
-      "description": "the threads they're in, once each",
-      "items": {
-       "$ref": "#/components/schemas/Thread"
-      },
-      "type": "array"
-     }
-    },
-    "type": "object"
-   },
-   "SearchThreadsRequest": {
-    "properties": {
-     "kinds": {
-      "description": "What to find: threads, items (tasks, projects…), or both when unset.",
-      "items": {
-       "$ref": "#/components/schemas/SearchThreadsRequestKind"
-      },
-      "type": "array"
-     },
-     "limit": {
-      "description": "How many at most, 1 to 100 (20 when unset).",
-      "format": "int32",
-      "type": "integer"
-     },
-     "query": {
-      "description": "Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.",
-      "type": "string"
-     },
-     "workspace": {
-      "$ref": "#/components/schemas/WorkspaceRef"
-     }
-    },
-    "type": "object"
-   },
-   "SearchThreadsRequestKind": {
-    "description": "Known values: KIND_UNSPECIFIED, KIND_THREAD, KIND_ITEM",
-    "type": "string"
-   },
-   "SearchThreadsResponse": {
-    "properties": {
-     "hits": {
-      "description": "best first",
-      "items": {
-       "$ref": "#/components/schemas/SearchThreadsResponseHit"
-      },
-      "type": "array"
-     },
-     "linked": {
-      "$ref": "#/components/schemas/Linked",
-      "description": "the tasks, epics and projects found, and what the threads name"
-     }
-    },
-    "type": "object"
-   },
-   "SearchThreadsResponseHit": {
-    "properties": {
-     "item": {
-      "$ref": "#/components/schemas/ItemRef"
-     },
-     "score": {
-      "type": "number"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/Thread"
      }
     },
     "type": "object"
@@ -18464,11 +18646,14 @@
     "properties": {
      "agent": {
       "$ref": "#/components/schemas/MemberRef",
-      "description": "Its run's agent, thread and when."
+      "description": "Its run's agent, channel and when."
      },
      "at": {
       "format": "date-time",
       "type": "string"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
      },
      "kind": {
       "$ref": "#/components/schemas/RunEventKind"
@@ -18483,9 +18668,6 @@
      "snippet": {
       "description": "The matching words, with a little either side.",
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      },
      "tool": {
       "type": "string"
@@ -18939,7 +19121,7 @@
       "type": "string"
      },
      "state": {
-      "description": "The fields to change (null clears one). A project pane: {\"view\": \"board\" | \"timeline\", \"item\": \"MB-12\" (its card open), \"filter\": {\"status\": [\"In progress\"], \"assignee\": \"panels\", \"sprint\": \"…\", \"label\": [...]}}. A thread: {\"post\": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.",
+      "description": "The fields to change (null clears one). A project pane: {\"view\": \"board\" | \"timeline\", \"item\": \"MB-12\" (its card open), \"filter\": {\"status\": [\"In progress\"], \"assignee\": \"panels\", \"sprint\": \"…\", \"label\": [...]}}. A channel: {\"post\": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.",
       "type": "object"
      },
      "workspace": {
@@ -19020,7 +19202,11 @@
      },
      "channel": {
       "$ref": "#/components/schemas/ChannelRef",
-      "description": "Or a channel, with a title, to start a thread there."
+      "description": "The channel to post it in. ShareFile makes none: CreateChannel first for a new topic."
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A thread in that channel, by its first post: it's posted as a reply there."
      },
      "into": {
       "description": "A folder under their inbox: renders/C0028.",
@@ -19031,19 +19217,11 @@
       "type": "string"
      },
      "path": {
-      "description": "The file. Shared in a thread: under the Mac's watched folder, absolute or relative to it; else its full path on your machine (/…: under your folder, your own home or scratch). Sent to an agent or a machine: on your machine, absolute or ~/….",
+      "description": "The file. Shared in a channel: under the Mac's watched folder, absolute or relative to it; else its full path on your machine (/…: under your folder, your own home or scratch). Sent to an agent or a machine: on your machine, absolute or ~/….",
       "type": "string"
      },
      "text": {
       "description": "What to say with it.",
-      "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread to post it in."
-     },
-     "title": {
-      "description": "A new thread's title.",
       "type": "string"
      },
      "toAgent": {
@@ -19096,12 +19274,16 @@
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/ChannelRef",
-      "description": "Or a channel, with a title, to start a thread there."
+      "description": "The channel it's announced in."
      },
      "expiresIn": {
       "description": "For a quick one-off share (1h is plenty); unset, it lasts until revoked.",
       "pattern": "^-?\\d+(\\.\\d+)?s$",
       "type": "string"
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "A thread in that channel, by its first post: it's announced there as a reply."
      },
      "keys": {
       "description": "Just these variables from a .env file (the usual case), not the whole file: OPENAI_API_KEY.",
@@ -19116,14 +19298,6 @@
      },
      "text": {
       "description": "A note with it.",
-      "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread it's announced in."
-     },
-     "title": {
-      "description": "A new thread's title.",
       "type": "string"
      },
      "to": {
@@ -19143,7 +19317,8 @@
      }
     },
     "required": [
-     "to"
+     "to",
+     "channel"
     ],
     "type": "object"
    },
@@ -19208,7 +19383,7 @@
       "$ref": "#/components/schemas/CallRef"
      },
      "text": {
-      "description": "Its words in the thread; core writes a line naming who showed it when there are none.",
+      "description": "Its words in the channel; core writes a line naming who showed it when there are none.",
       "type": "string"
      },
      "workspace": {
@@ -19228,35 +19403,7 @@
      },
      "post": {
       "$ref": "#/components/schemas/Post",
-      "description": "The post it made in the call's thread, `call` set."
-     }
-    },
-    "type": "object"
-   },
-   "SideThread": {
-    "properties": {
-     "count": {
-      "format": "int32",
-      "type": "integer"
-     },
-     "last": {
-      "$ref": "#/components/schemas/PostRef"
-     },
-     "lastAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "people": {
-      "description": "who replied there, the latest first, at most 5",
-      "items": {
-       "$ref": "#/components/schemas/MemberRef"
-      },
-      "type": "array"
-     },
-     "unread": {
-      "description": "replies from others you haven't read",
-      "format": "int32",
-      "type": "integer"
+      "description": "The post it made in the call's channel, `call` set."
      }
     },
     "type": "object"
@@ -19397,7 +19544,8 @@
       "description": "The spawn card."
      },
      "channel": {
-      "$ref": "#/components/schemas/ChannelRef"
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it was spawned in."
      },
      "dir": {
       "description": "Its folder: ~ or absolute.",
@@ -19426,9 +19574,6 @@
      "task": {
       "description": "Its first task: the card's lines after /spawn.",
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      },
      "type": {
       "description": "Its client, as agent.wake's: claude unless it says.",
@@ -19533,20 +19678,20 @@
       },
       "type": "array"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it's in."
+     },
      "machine": {
       "$ref": "#/components/schemas/MachineRef",
       "description": "The machine whose node hosts it, unless core's default."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread it's in."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
      }
     },
     "required": [
-     "thread"
+     "channel"
     ],
     "type": "object"
    },
@@ -19648,8 +19793,12 @@
     "type": "object"
    },
    "StatusLine": {
-    "description": "What's going on in a thread: one line per member at work in it (thread.status says when to read it again).",
+    "description": "What's going on in a channel: one line per member at work in it (channel.status says when to read it again).",
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "where it's at work, when that's another channel"
+     },
      "doing": {
       "description": "working or quiet: the run's activity",
       "type": "string"
@@ -19676,10 +19825,6 @@
      },
      "state": {
       "$ref": "#/components/schemas/StatusLineState"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "where it's at work, when that's another thread"
      },
      "waitingOn": {
       "items": {
@@ -19758,6 +19903,10 @@
       },
       "type": "array"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "Also announce it in this channel, mentioning who has access."
+     },
      "expiresIn": {
       "description": "Only for something short-lived: how long it lasts, at most a year.",
       "pattern": "^-?\\d+(\\.\\d+)?s$",
@@ -19781,10 +19930,6 @@
      "secret": {
       "$ref": "#/components/schemas/SecretRef",
       "description": "The item, by its name: OPENAI_API_KEY, hetzner-ssh."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "Also announce it in this thread, mentioning who has access."
      },
      "wait": {
       "description": "How long to wait for your machine to read it, at most 2 minutes: 30 s unless you say.",
@@ -19904,7 +20049,8 @@
    "Sync": {
     "properties": {
      "channel": {
-      "$ref": "#/components/schemas/ChannelRef"
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it posts into."
      },
      "createdAt": {
       "format": "date-time",
@@ -19930,10 +20076,6 @@
      },
      "paused": {
       "type": "boolean"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread it posts into."
      }
     },
     "type": "object"
@@ -20111,7 +20253,7 @@
       "description": "The task (Linked has its ref, title and state)."
      },
      "why": {
-      "description": "Why, in a few words: \"linked in this thread\", \"matches 'relay'\".",
+      "description": "Why, in a few words: \"linked in this channel\", \"matches 'relay'\".",
       "type": "string"
      }
     },
@@ -20198,6 +20340,10 @@
      "by": {
       "type": "string"
      },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "Where it was spawned."
+     },
      "folder": {
       "type": "string"
      },
@@ -20211,10 +20357,6 @@
      "old": {
       "description": "Renamed: its handle before.",
       "type": "string"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "Where it was spawned."
      },
      "what": {
       "$ref": "#/components/schemas/TelemetryEventWhat"
@@ -20893,167 +21035,53 @@
     "type": "object"
    },
    "Thread": {
+    "description": "A post's replies, one level deep (MB-822): what was its side thread. It has no id of its own: it's named by its first post, the one replied to.",
     "properties": {
-     "archivedAt": {
-      "description": "Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.",
-      "format": "date-time",
-      "type": "string"
-     },
-     "archivedBy": {
-      "$ref": "#/components/schemas/MemberRef",
-      "description": "Who archived it."
-     },
      "channel": {
-      "$ref": "#/components/schemas/ChannelRef"
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "where that post is"
      },
-     "createdAt": {
+     "doneAt": {
+      "description": "Yours: you marked it done, and nothing new has come since.",
       "format": "date-time",
       "type": "string"
      },
-     "fileCount": {
-      "description": "files on its first post",
-      "format": "int32",
-      "type": "integer"
+     "following": {
+      "description": "Yours: you follow it (you posted or were @mentioned in it, or followed it by hand), so its replies come to your inbox.",
+      "type": "boolean"
      },
-     "firstFile": {
-      "$ref": "#/components/schemas/FileRef"
+     "lastReply": {
+      "$ref": "#/components/schemas/PostRef"
      },
-     "id": {
-      "type": "string"
-     },
-     "item": {
-      "$ref": "#/components/schemas/ObjectRef",
-      "description": "the task, epic or project whose own thread it is"
-     },
-     "lastPost": {
-      "$ref": "#/components/schemas/PostRef",
-      "description": "its newest reply, none until there's one (Linked)"
-     },
-     "lastPostAt": {
+     "lastReplyAt": {
       "format": "date-time",
       "type": "string"
      },
-     "mentions": {
-      "description": "unread posts that @mention you",
-      "format": "int32",
-      "type": "integer"
+     "people": {
+      "description": "who replied, the latest first, at most 5",
+      "items": {
+       "$ref": "#/components/schemas/MemberRef"
+      },
+      "type": "array"
      },
-     "preview": {
-      "description": "the start of its first post's words",
-      "type": "string"
-     },
-     "readThrough": {
+     "post": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "the last post you've read: open at the one after"
+      "description": "its first post"
      },
      "replies": {
       "format": "int32",
       "type": "integer"
      },
-     "startedBy": {
-      "$ref": "#/components/schemas/MemberRef"
-     },
-     "sync": {
-      "$ref": "#/components/schemas/ThreadSync",
-      "description": "A folder or file on a machine that posts into it whenever it changes: its row's folder line."
-     },
-     "title": {
-      "type": "string"
-     },
      "unread": {
-      "description": "posts from others you haven't read",
+      "description": "yours: replies from others you haven't read",
       "format": "int32",
       "type": "integer"
-     }
-    },
-    "type": "object"
-   },
-   "ThreadFile": {
-    "description": "A file posted in a thread, at the version its post attached: what swiping through the thread's media pages over.",
-    "properties": {
-     "file": {
-      "$ref": "#/components/schemas/FileRef"
-     },
-     "number": {
-      "description": "that version's number",
-      "format": "int32",
-      "type": "integer"
-     },
-     "post": {
-      "$ref": "#/components/schemas/PostRef"
-     },
-     "timecode": {
-      "description": "a note's moment, when the post is a note on a video",
-      "pattern": "^-?\\d+(\\.\\d+)?s$",
-      "type": "string"
-     },
-     "version": {
-      "$ref": "#/components/schemas/FileVersionRef"
-     }
-    },
-    "type": "object"
-   },
-   "ThreadPin": {
-    "description": "A link pinned to a thread for everyone in it: `/pin <link> [title]` in the thread pins one, `/unpin` takes it off.",
-    "properties": {
-     "pinnedAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "pinnedBy": {
-      "$ref": "#/components/schemas/MemberRef"
-     },
-     "title": {
-      "type": "string"
-     },
-     "url": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "ThreadRef": {
-    "description": "A thread.",
-    "properties": {
-     "id": {
-      "description": "Core's id: thr_412. It never changes.",
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "ThreadSummary": {
-    "properties": {
-     "channel": {
-      "$ref": "#/components/schemas/ChannelRef"
-     },
-     "id": {
-      "type": "string"
-     },
-     "title": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "ThreadSync": {
-    "properties": {
-     "id": {
-      "description": "Stopping it: DeleteSync.",
-      "type": "string"
-     },
-     "path": {
-      "description": "The folder or file, inside the machine's watched folder.",
-      "type": "string"
-     },
-     "paused": {
-      "type": "boolean"
      }
     },
     "type": "object"
    },
    "Timing": {
-    "description": "What an app timed: how long you waited for a thread, the first screen, a post to send. Kept 30 days.",
+    "description": "What an app timed: how long you waited for a channel, the first screen, a post to send. Kept 30 days.",
     "properties": {
      "app": {
       "$ref": "#/components/schemas/TimingApp"
@@ -21081,11 +21109,11 @@
       "description": "Whose app."
      },
      "name": {
-      "description": "What: thread, launch, send, inbox, channel, needs-you, today…",
+      "description": "What: channel, launch, send, inbox, needs-you, today…",
       "type": "string"
      },
      "origin": {
-      "description": "A thread's: where it came from (cache, prefetched, cold, disk…).",
+      "description": "A channel's: where it came from (cache, prefetched, cold, disk…).",
       "type": "string"
      },
      "took": {
@@ -21304,7 +21332,7 @@
       "type": "string"
      },
      "link": {
-      "description": "What it's about: a messageboard:// link (a thread, post or task) or an https:// one. Empty clears it.",
+      "description": "What it's about: a messageboard:// link (a channel, post or task) or an https:// one. Empty clears it.",
       "type": "string"
      },
      "position": {
@@ -21354,7 +21382,7 @@
     "type": "string"
    },
    "Trace": {
-    "description": "A thread's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.",
+    "description": "A channel's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.",
     "properties": {
      "view": {
       "$ref": "#/components/schemas/WaterfallView"
@@ -21363,17 +21391,17 @@
     "type": "object"
    },
    "TracesHeldFrame": {
-    "description": "The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these runs and threads' runs, so a run's live words reach just the screens showing its trace. Empty: none.",
+    "description": "The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these runs and channels' runs, so a run's live words reach just the screens showing its trace. Empty: none.",
     "properties": {
-     "runs": {
+     "channels": {
       "items": {
-       "$ref": "#/components/schemas/RunRef"
+       "$ref": "#/components/schemas/ChannelRef"
       },
       "type": "array"
      },
-     "threads": {
+     "runs": {
       "items": {
-       "$ref": "#/components/schemas/ThreadRef"
+       "$ref": "#/components/schemas/RunRef"
       },
       "type": "array"
      }
@@ -21406,7 +21434,7 @@
     "type": "object"
    },
    "TracesViewRow": {
-    "description": "A thread's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).",
+    "description": "A channel's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).",
     "properties": {
      "agents": {
       "description": "Every agent that worked in it, the first to start first.",
@@ -21414,6 +21442,9 @@
        "$ref": "#/components/schemas/MemberRef"
       },
       "type": "array"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
      },
      "end": {
       "format": "date-time",
@@ -21437,10 +21468,8 @@
      "state": {
       "$ref": "#/components/schemas/WaterfallViewState"
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
-     },
      "title": {
+      "description": "its channel's name",
       "type": "string"
      },
      "totals": {
@@ -21770,15 +21799,15 @@
    "UnreadMention": {
     "description": "An unread post that @mentions you in a channel, and where it is: what the channel's mention badge counts, so it can open the first and then the next (MB-611).",
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
+     "inThread": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The thread it's in, by its first post; unset: the channel itself."
+     },
      "post": {
       "$ref": "#/components/schemas/PostRef"
-     },
-     "sideOf": {
-      "$ref": "#/components/schemas/PostRef",
-      "description": "The post whose side thread it's in; unset: the thread's own stream."
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef"
      }
     },
     "type": "object"
@@ -21957,9 +21986,9 @@
       "$ref": "#/components/schemas/ChannelRef",
       "description": "The channel."
      },
-     "through": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "Read every thread started up to this one; unset: all of them."
+     "readThrough": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "Read up to this post; unset: the whole channel."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -21980,8 +22009,20 @@
       "$ref": "#/components/schemas/ChannelRef",
       "description": "The channel."
      },
+     "item": {
+      "$ref": "#/components/schemas/ItemRef",
+      "description": "The task, epic or project it's for now: its id or ref (MB-12)."
+     },
      "name": {
-      "description": "Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64.",
+      "description": "Its new name, up to 200 characters, as you write it.",
+      "type": "string"
+     },
+     "topic": {
+      "description": "Its new topic.",
+      "type": "string"
+     },
+     "updateMask": {
+      "description": "Which of them to change: the fields given when unset. A field named here and left out is cleared.",
       "type": "string"
      },
      "workspace": {
@@ -21989,8 +22030,7 @@
      }
     },
     "required": [
-     "channel",
-     "name"
+     "channel"
     ],
     "type": "object"
    },
@@ -22193,6 +22233,48 @@
     "properties": {
      "offer": {
       "$ref": "#/components/schemas/NodeOffer"
+     }
+    },
+    "type": "object"
+   },
+   "UpdateGroupRequest": {
+    "properties": {
+     "after": {
+      "$ref": "#/components/schemas/GroupRef",
+      "description": "Its place among your groups: after this one. Named in update_mask and left out: first."
+     },
+     "folded": {
+      "description": "Folded (true) or open (false) in your sidebar.",
+      "type": "boolean"
+     },
+     "group": {
+      "$ref": "#/components/schemas/GroupRef",
+      "description": "The group."
+     },
+     "name": {
+      "description": "Its new name.",
+      "type": "string"
+     },
+     "updateMask": {
+      "description": "Which of them to change: the fields given when unset. A field named here and left out is cleared.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "group"
+    ],
+    "type": "object"
+   },
+   "UpdateGroupResponse": {
+    "properties": {
+     "group": {
+      "$ref": "#/components/schemas/Group"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
      }
     },
     "type": "object"
@@ -23015,56 +23097,25 @@
    },
    "UpdateThreadReadStateRequest": {
     "properties": {
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread."
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The thread: its first post."
      },
      "through": {
       "$ref": "#/components/schemas/PostRef",
-      "description": "Read up to this post; unset: the whole thread."
+      "description": "Read up to this reply; unset: the whole thread."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
      }
     },
     "required": [
-     "thread"
+     "post"
     ],
     "type": "object"
    },
    "UpdateThreadReadStateResponse": {
     "properties": {},
-    "type": "object"
-   },
-   "UpdateThreadRequest": {
-    "properties": {
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread."
-     },
-     "title": {
-      "description": "Its new title.",
-      "type": "string"
-     },
-     "workspace": {
-      "$ref": "#/components/schemas/WorkspaceRef"
-     }
-    },
-    "required": [
-     "thread"
-    ],
-    "type": "object"
-   },
-   "UpdateThreadResponse": {
-    "description": "What UpdateThread answers: the thread, with the summaries of what it links.",
-    "properties": {
-     "linked": {
-      "$ref": "#/components/schemas/Linked"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/Thread"
-     }
-    },
     "type": "object"
    },
    "UpdateTodoRequest": {
@@ -23768,6 +23819,10 @@
    },
    "WaterfallView": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it's the trace of: ↩ on a compact one's header opens its full trace."
+     },
      "compact": {
       "description": "The Live pane's (EXT-55): no stat tiles, a one-line header, folded to agents.",
       "type": "boolean"
@@ -23790,10 +23845,6 @@
      },
      "state": {
       "$ref": "#/components/schemas/WaterfallViewState"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "The thread it's the trace of: ↩ on a compact one's header opens its full trace."
      },
      "title": {
       "type": "string"
@@ -23891,7 +23942,7 @@
     "type": "string"
    },
    "WaterfallViewTotals": {
-    "description": "The numbers at the top of a waterfall, and of a traces block's row (summed over the thread's runs).",
+    "description": "The numbers at the top of a waterfall, and of a traces block's row (summed over the channel's runs).",
     "properties": {
      "costUsd": {
       "type": "number"
@@ -23947,6 +23998,10 @@
        "$ref": "#/components/schemas/TextRef"
       },
       "type": "array"
+     },
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "Its own channel, once Discuss has made it: one whose item it is."
      },
      "closedAt": {
       "format": "date-time",
@@ -24016,7 +24071,7 @@
       "description": "Who owns it."
      },
      "postCount": {
-      "description": "Posts about it outside its own thread, carrying it or naming it (MB-618).",
+      "description": "Posts about it outside its own channel, carrying it or naming it (MB-618).",
       "format": "int32",
       "type": "integer"
      },
@@ -24063,10 +24118,6 @@
       "$ref": "#/components/schemas/Date",
       "description": "When it should be done."
      },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadRef",
-      "description": "its own thread"
-     },
      "title": {
       "description": "What it is, in a line.",
       "type": "string"
@@ -24080,7 +24131,7 @@
       "type": "string"
      },
      "working": {
-      "description": "Agents at work on it now: a live run in its thread, or one that changed it.",
+      "description": "Agents at work on it now: a live run in its channel, or one that changed it.",
       "items": {
        "$ref": "#/components/schemas/MemberRef"
       },
@@ -27350,7 +27401,7 @@
       "description": "ListAskedResponse"
      }
     },
-    "summary": "What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.",
+    "summary": "What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their channel or cleared (ClearNeedsYou). Lower than Needs you.",
     "tags": [
      "NeedsYouService"
     ]
@@ -27548,16 +27599,7 @@
       }
      },
      {
-      "description": "Best for this thread: whoever's in it first.",
-      "in": "query",
-      "name": "thread",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "Best for this channel.",
+      "description": "Best for this channel: whoever's in it first.",
       "in": "query",
       "name": "channel",
       "required": false,
@@ -27597,7 +27639,7 @@
       "description": "ListAvailableResponse"
      }
     },
-    "summary": "Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.",
+    "summary": "Everyone you could @mention, best first: who's in the channel you name, who you mention and answer, who posted lately, and agents that would answer now.",
     "tags": [
      "AvailableService"
     ]
@@ -27657,15 +27699,6 @@
       }
      },
      {
-      "description": "Only this thread's.",
-      "in": "query",
-      "name": "thread",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
       "description": "Only live ones (true) or only ended ones (false); unset: both.",
       "in": "query",
       "name": "live",
@@ -27692,6 +27725,15 @@
        "format": "int32",
        "type": "integer"
       }
+     },
+     {
+      "description": "Only this channel's.",
+      "in": "query",
+      "name": "channel",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -27706,7 +27748,7 @@
       "description": "ListCallsResponse"
      }
     },
-    "summary": "Calls in threads you can see, the newest first: a thread's, or the live ones.",
+    "summary": "Calls in channels you can see, the newest first: a channel's, or the live ones.",
     "tags": [
      "CallService"
     ]
@@ -27745,7 +27787,7 @@
       "description": "GetCallResponse"
      }
     },
-    "summary": "One call, live or ended, in a thread you can see.",
+    "summary": "One call, live or ended, in a channel you can see.",
     "tags": [
      "CallService"
     ]
@@ -28243,7 +28285,7 @@
       "description": "JoinCallResponse"
      }
     },
-    "summary": "Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.",
+    "summary": "Join a live call in a channel you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.",
     "tags": [
      "CallService"
     ]
@@ -28390,7 +28432,7 @@
       "description": "ShowCallResponse"
      }
     },
-    "summary": "Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and shown under your face on every device in it (call.show). Only its members.",
+    "summary": "Show something in a live call you're in, a person's or an agent's: posted in its channel with `call` set, and shown under your face on every device in it (call.show). Only its members.",
     "tags": [
      "CallService"
     ]
@@ -28431,7 +28473,7 @@
       "description": "StartCallResponse"
      }
     },
-    "summary": "Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.",
+    "summary": "Start a call in a channel you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a channel: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.",
     "tags": [
      "CallService"
     ]
@@ -28467,6 +28509,42 @@
        "format": "int32",
        "type": "integer"
       }
+     },
+     {
+      "description": "One of your groups: its channels, in your order.",
+      "in": "query",
+      "name": "group",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "A task's, epic's or project's channels: its id or ref (MB-12).",
+      "in": "query",
+      "name": "item",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Only channels (KIND_CHANNEL) or only DMs (KIND_DM); unset: both.",
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "$ref": "#/components/schemas/ChannelKind"
+      }
+     },
+     {
+      "description": "Only archived channels (true) or only open ones (false); unset: both.",
+      "in": "query",
+      "name": "archived",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -28481,7 +28559,7 @@
       "description": "ListChannelsResponse"
      }
     },
-    "summary": "Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.",
+    "summary": "Your channels and DMs (those you're in), the most recently active first, each with what's unread for you; or a group's, or the channels for a task, epic or project.",
     "tags": [
      "ChannelService"
     ]
@@ -28520,50 +28598,13 @@
       "description": "CreateChannelResponse"
      }
     },
-    "summary": "A new channel, open to the workspace (not for guests).",
+    "summary": "A new channel, open to the workspace (not for guests): a name, and a first post when you give its blocks. You're in it.",
     "tags": [
      "ChannelService"
     ]
    }
   },
   "/v1/workspaces/{workspace.id}/channels/{channel.id}": {
-   "delete": {
-    "operationId": "deleteChannel",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "channel.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/DeleteChannelResponse"
-        }
-       }
-      },
-      "description": "DeleteChannelResponse"
-     }
-    },
-    "summary": "Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.",
-    "tags": [
-     "ChannelService"
-    ]
-   },
    "get": {
     "operationId": "getChannel",
     "parameters": [
@@ -28582,6 +28623,52 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Its newest posts too (`limit` of them), oldest first: the channel's own, and replies shown in it.",
+      "in": "query",
+      "name": "include_posts",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "Its pinned links too.",
+      "in": "query",
+      "name": "include_pins",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "With include_posts: how many, 1 to 200 (50 when unset).",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Agents' runs going on in it too, newest first.",
+      "in": "query",
+      "name": "include_runs",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this channel.",
+      "in": "query",
+      "name": "include_available",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -28596,7 +28683,7 @@
       "description": "GetChannelResponse"
      }
     },
-    "summary": "One channel.",
+    "summary": "One channel: what's unread for you and how far you've read, who's in it now and what's going on in it; its posts and pins too when asked, so a channel's screen is one request.",
     "tags": [
      "ChannelService"
     ]
@@ -28643,7 +28730,237 @@
       "description": "UpdateChannelResponse"
      }
     },
-    "summary": "Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.",
+    "summary": "Change a channel's name, topic or item: whoever made it, or the workspace's owners and admins. A DM can't be renamed.",
+    "tags": [
+     "ChannelService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}/files": {
+   "get": {
+    "operationId": "listChannelFiles",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListChannelFilesResponse"
+        }
+       }
+      },
+      "description": "ListChannelFilesResponse"
+     }
+    },
+    "summary": "Every file posted in a channel and its threads, first to last, each version once: what swiping through its media pages over.",
+    "tags": [
+     "ChannelFileService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}/github-watches": {
+   "get": {
+    "operationId": "listGithubWatches",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListGithubWatchesResponse"
+        }
+       }
+      },
+      "description": "ListGithubWatchesResponse"
+     }
+    },
+    "summary": "The PRs this channel is watching, first first.",
+    "tags": [
+     "GithubWatchService"
+    ]
+   },
+   "post": {
+    "operationId": "createGithubWatch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateGithubWatchRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CreateGithubWatchResponse"
+        }
+       }
+      },
+      "description": "CreateGithubWatchResponse"
+     }
+    },
+    "summary": "Watch a PR's CI from this channel: when every check has finished, the result comes with an @mention for you, as a reply in the thread you asked in, or a post in the channel when you asked there. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.",
+    "tags": [
+     "GithubWatchService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}/github-watches/{github_watch.id}": {
+   "delete": {
+    "operationId": "deleteGithubWatch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "github_watch.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeleteGithubWatchResponse"
+        }
+       }
+      },
+      "description": "DeleteGithubWatchResponse"
+     }
+    },
+    "summary": "Stop this channel watching a watch's PR: for everyone watching it here, as /github unwatch does.",
+    "tags": [
+     "GithubWatchService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}/members": {
+   "get": {
+    "operationId": "listChannelMembers",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The page after this one: the `next` of the last.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many at most.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListChannelMembersResponse"
+        }
+       }
+      },
+      "description": "ListChannelMembersResponse"
+     }
+    },
+    "summary": "Who's in a channel.",
     "tags": [
      "ChannelService"
     ]
@@ -28665,15 +28982,6 @@
       "in": "path",
       "name": "channel.id",
       "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "Only this thread's.",
-      "in": "query",
-      "name": "thread",
-      "required": false,
       "schema": {
        "type": "string"
       }
@@ -28713,6 +29021,45 @@
     "summary": "Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.",
     "tags": [
      "InboxService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}/pins": {
+   "get": {
+    "operationId": "listChannelPins",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListChannelPinsResponse"
+        }
+       }
+      },
+      "description": "ListChannelPinsResponse"
+     }
+    },
+    "summary": "Links pinned to a channel, first first. `/pin <link> [title]` in the channel pins one, so it shows who did.",
+    "tags": [
+     "ChannelPinService"
     ]
    }
   },
@@ -28759,9 +29106,205 @@
       "description": "UpdateChannelReadStateResponse"
      }
     },
-    "summary": "Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.",
+    "summary": "Mark a channel read, up to a post or all of it.",
     "tags": [
      "ReadStateService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}:archive": {
+   "post": {
+    "operationId": "archiveChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ArchiveChannelRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ArchiveChannelResponse"
+        }
+       }
+      },
+      "description": "ArchiveChannelResponse"
+     }
+    },
+    "summary": "Archive a channel (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new name) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. Anyone in the workspace but guests. A DM can't be archived. Channels are archived, never deleted.",
+    "tags": [
+     "ChannelService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}:join": {
+   "post": {
+    "operationId": "joinChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JoinChannelRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JoinChannelResponse"
+        }
+       }
+      },
+      "description": "JoinChannelResponse"
+     }
+    },
+    "summary": "Join a channel: it's in your sidebar and its unread posts count, and for an agent a person's post there wakes it. Joining it already is the same as once.",
+    "tags": [
+     "ChannelService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}:leave": {
+   "post": {
+    "operationId": "leaveChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LeaveChannelRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LeaveChannelResponse"
+        }
+       }
+      },
+      "description": "LeaveChannelResponse"
+     }
+    },
+    "summary": "Leave a channel: it's out of your sidebar until you join it again or post there. A DM's members can't leave it.",
+    "tags": [
+     "ChannelService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/channels/{channel.id}:move": {
+   "post": {
+    "operationId": "moveChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "channel.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MoveChannelRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MoveChannelResponse"
+        }
+       }
+      },
+      "description": "MoveChannelResponse"
+     }
+    },
+    "summary": "Put a channel (or a DM) in one of your groups, after another of its channels (or first), or in none. A channel is in at most one of your groups, so it leaves any other. People only: groups are each person's own.",
+    "tags": [
+     "ChannelService"
     ]
    }
   },
@@ -28808,95 +29351,15 @@
       "description": "RestoreChannelResponse"
      }
     },
-    "summary": "Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.",
+    "summary": "Bring an archived channel back as it was, its sync too. Who may: as for archiving.",
     "tags": [
      "ChannelService"
     ]
    }
   },
-  "/v1/workspaces/{workspace.id}/channels:delete": {
-   "delete": {
-    "operationId": "deleteChannelByName",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "The channel.",
-      "in": "query",
-      "name": "channel",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/DeleteChannelResponse"
-        }
-       }
-      },
-      "description": "DeleteChannelResponse"
-     }
-    },
-    "summary": "Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.",
-    "tags": [
-     "ChannelService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/channels:get": {
-   "get": {
-    "operationId": "getChannelByName",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "The channel.",
-      "in": "query",
-      "name": "channel",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/GetChannelResponse"
-        }
-       }
-      },
-      "description": "GetChannelResponse"
-     }
-    },
-    "summary": "One channel.",
-    "tags": [
-     "ChannelService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/channels:restore": {
+  "/v1/workspaces/{workspace.id}/channels:browse": {
    "post": {
-    "operationId": "restoreChannelByName",
+    "operationId": "browseChannels",
     "parameters": [
      {
       "in": "path",
@@ -28911,7 +29374,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/RestoreChannelRequest"
+        "$ref": "#/components/schemas/BrowseChannelsRequest"
        }
       }
      },
@@ -28922,55 +29385,14 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/RestoreChannelResponse"
+         "$ref": "#/components/schemas/BrowseChannelsResponse"
         }
        }
       },
-      "description": "RestoreChannelResponse"
+      "description": "BrowseChannelsResponse"
      }
     },
-    "summary": "Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.",
-    "tags": [
-     "ChannelService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/channels:update": {
-   "patch": {
-    "operationId": "updateChannelByName",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/UpdateChannelRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/UpdateChannelResponse"
-        }
-       }
-      },
-      "description": "UpdateChannelResponse"
-     }
-    },
-    "summary": "Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.",
+    "summary": "The workspace's channels you're not in, by words in their names and topics, the newest first. Join one, or post there, to be in it.",
     "tags": [
      "ChannelService"
     ]
@@ -29050,7 +29472,7 @@
       "description": "RunCommandResponse"
      }
     },
-    "summary": "Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb) needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.",
+    "summary": "Run a slash command as you. One that acts in a channel (/pin, /github, /secrets allow, an extension's verb) needs `channel`, and posts there, in the thread when it's run in one; the rest answer only you. Each needs the role its own call does.",
     "tags": [
      "CommandService"
     ]
@@ -29099,7 +29521,7 @@
       "description": "AnswerDecisionResponse"
      }
     },
-    "summary": "Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.",
+    "summary": "Answer a decision: an option's number, or your own words. Posted in its channel as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.",
     "tags": [
      "DecisionService"
     ]
@@ -29189,7 +29611,7 @@
       "description": "OpenDmResponse"
      }
     },
-    "summary": "The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.",
+    "summary": "The DM with these people or agents (and you), made the first time: one per set of people. Everyone in it must be in the workspace.",
     "tags": [
      "DmService"
     ]
@@ -29302,7 +29724,7 @@
       "description": "CreateEngagementResponse"
      }
     },
-    "summary": "You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.",
+    "summary": "You've opened a channel or a task: a visit starts now. Close it with its id when you leave. Only a person.",
     "tags": [
      "EngagementService"
     ]
@@ -29675,7 +30097,7 @@
       "description": "DiscussEpicResponse"
      }
     },
-    "summary": "A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "summary": "A epic's own channel, made the first time it's asked for: its talk, PRs and agents' runs.",
     "tags": [
      "EpicService"
     ]
@@ -29903,7 +30325,7 @@
       "description": "DiscussEpicResponse"
      }
     },
-    "summary": "A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "summary": "A epic's own channel, made the first time it's asked for: its talk, PRs and agents' runs.",
     "tags": [
      "EpicService"
     ]
@@ -30167,7 +30589,7 @@
       }
      },
      {
-      "description": "Kinds that can wait, by their payload's name (thread_status, thread_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.",
+      "description": "Kinds that can wait, by their payload's name (channel_status, channel_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.",
       "in": "query",
       "name": "batch",
       "required": false,
@@ -30767,7 +31189,7 @@
       "description": "ListFilePostsResponse"
      }
     },
-    "summary": "The posts a file is on that you can see, newest first, each with its thread.",
+    "summary": "The posts a file is on that you can see, newest first, each with its channel.",
     "tags": [
      "FilePostService"
     ]
@@ -30857,7 +31279,7 @@
       "description": "ShareFileResponse"
      }
     },
-    "summary": "Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); any other file by its full path, as it is from your own machine (your folder there, your own home or scratch); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.",
+    "summary": "Share a file (a render, image, video, .blend, HTML page, PDF…) in a channel: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); any other file by its full path, as it is from your own machine (your folder there, your own home or scratch); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.",
     "tags": [
      "FileService"
     ]
@@ -30937,7 +31359,7 @@
       "description": "ListFollowsResponse"
      }
     },
-    "summary": "The side threads you follow: those with unread replies first, then the rest, the latest reply first.",
+    "summary": "The threads you follow (Slack's Threads view): those with unread replies first, then the rest, the latest reply first.",
     "tags": [
      "FollowService"
     ]
@@ -30976,7 +31398,7 @@
       "description": "CreateFollowResponse"
      }
     },
-    "summary": "Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.",
+    "summary": "Follow a post's thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.",
     "tags": [
      "FollowService"
     ]
@@ -31015,7 +31437,7 @@
       "description": "DeleteFollowResponse"
      }
     },
-    "summary": "Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.",
+    "summary": "Stop following a post's thread. Replying in it again, or an @mention there, follows it again.",
     "tags": [
      "FollowService"
     ]
@@ -31056,7 +31478,7 @@
       "description": "CompleteFollowResponse"
      }
     },
-    "summary": "A side thread you follow is done (and read): it's off your unread follows until something new comes.",
+    "summary": "A thread you follow is done (and read): it's off your unread follows until something new comes.",
     "tags": [
      "FollowService"
     ]
@@ -31492,6 +31914,162 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace.id}/groups": {
+   "get": {
+    "operationId": "listGroups",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListGroupsResponse"
+        }
+       }
+      },
+      "description": "ListGroupsResponse"
+     }
+    },
+    "summary": "Your groups, in your order, each with its channels in order.",
+    "tags": [
+     "GroupService"
+    ]
+   },
+   "post": {
+    "operationId": "createGroup",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateGroupRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CreateGroupResponse"
+        }
+       }
+      },
+      "description": "CreateGroupResponse"
+     }
+    },
+    "summary": "A new group of yours, empty: MoveChannel puts channels in it.",
+    "tags": [
+     "GroupService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/groups/{group.id}": {
+   "delete": {
+    "operationId": "deleteGroup",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "group.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeleteGroupResponse"
+        }
+       }
+      },
+      "description": "DeleteGroupResponse"
+     }
+    },
+    "summary": "Delete one of your groups. Its channels stay, ungrouped.",
+    "tags": [
+     "GroupService"
+    ]
+   },
+   "patch": {
+    "operationId": "updateGroup",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "group.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateGroupRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateGroupResponse"
+        }
+       }
+      },
+      "description": "UpdateGroupResponse"
+     }
+    },
+    "summary": "Rename one of your groups, fold or unfold it, or move it among your groups.",
+    "tags": [
+     "GroupService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace.id}/health": {
    "get": {
     "operationId": "listHealth",
@@ -31696,7 +32274,7 @@
       "description": "ListInboxResponse"
      }
     },
-    "summary": "What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in threads you're in.",
+    "summary": "What's for you, newest first: @mentions, DMs, replies to your posts, replies in threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in channels you're in.",
     "tags": [
      "InboxService"
     ]
@@ -31778,7 +32356,7 @@
       "description": "TakeInboxResponse"
      }
     },
-    "summary": "What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions, DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an answer.",
+    "summary": "What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions, DMs, replies to your posts, replies in threads you follow, what needs you, and a person's posts in the channels you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an answer.",
     "tags": [
      "InboxService"
     ]
@@ -32075,7 +32653,7 @@
       "description": "DiscussInitiativeResponse"
      }
     },
-    "summary": "An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "summary": "An initiative's own channel, made the first time it's asked for: its talk, PRs and agents' runs.",
     "tags": [
      "InitiativeService"
     ]
@@ -32254,7 +32832,7 @@
       "description": "DiscussInitiativeResponse"
      }
     },
-    "summary": "An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "summary": "An initiative's own channel, made the first time it's asked for: its talk, PRs and agents' runs.",
     "tags": [
      "InitiativeService"
     ]
@@ -33231,7 +33809,7 @@
       "description": "AskMcpServerResponse"
      }
     },
-    "summary": "Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like \"claude.ai Google Drive\", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only. A catalogue extension that signs in (find_extensions says so) is asked for here too, as one \"Add\" card.",
+    "summary": "Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like \"claude.ai Google Drive\", for Drive, Docs or Gmail). A decision for the workspace's owners in the channel: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only. A catalogue extension that signs in (find_extensions says so) is asked for here too, as one \"Add\" card.",
     "tags": [
      "McpServerService"
     ]
@@ -34902,7 +35480,7 @@
       "description": "OpenPaneResponse"
      }
     },
-    "summary": "Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').",
+    "summary": "Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a channel, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the channel you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').",
     "tags": [
      "AgentPaneService"
     ]
@@ -34943,7 +35521,7 @@
       "description": "SetPaneResponse"
      }
     },
-    "summary": "Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.",
+    "summary": "Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a channel is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.",
     "tags": [
      "AgentPaneService"
     ]
@@ -34984,7 +35562,7 @@
       "description": "CreatePermissionResponse"
      }
     },
-    "summary": "Ask for the rule a permission check stopped you on, once for that kind of work: it goes in your machine's ~/.claude/settings.json, so every agent there has it. A Claude Code rule like Bash(gh pr merge:*) (Bash(cmd:*) for a command with arguments; Bash(cmd) is only `cmd` alone) goes in permissions.allow; what auto mode refused, in words, in autoMode.allow. Word it for the kind of work, so the next one is covered too (\"merge a PR another agent approved on the board\"), never one PR, file or date, nor a whole tool. A card for the workspace's owners in the thread, approved in their app: once it's added your session starts again with it and their reply wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. The same rule asked again while it's open is that card. Not guests.",
+    "summary": "Ask for the rule a permission check stopped you on, once for that kind of work: it goes in your machine's ~/.claude/settings.json, so every agent there has it. A Claude Code rule like Bash(gh pr merge:*) (Bash(cmd:*) for a command with arguments; Bash(cmd) is only `cmd` alone) goes in permissions.allow; what auto mode refused, in words, in autoMode.allow. Word it for the kind of work, so the next one is covered too (\"merge a PR another agent approved on the board\"), never one PR, file or date, nor a whole tool. A card for the workspace's owners in the channel, approved in their app: once it's added your session starts again with it and their reply wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. The same rule asked again while it's open is that card. Not guests.",
     "tags": [
      "PermissionService"
     ]
@@ -35121,7 +35699,7 @@
       "description": "DeclinePermissionResponse"
      }
     },
-    "summary": "Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.",
+    "summary": "Not now: it's declined, and your reply in the channel tells whoever asked. Owners only, unsigned; audited.",
     "tags": [
      "PermissionService"
     ]
@@ -35190,9 +35768,18 @@
       }
      },
      {
-      "description": "The thread.",
+      "description": "The channel: its own posts, and replies shown in it.",
       "in": "query",
-      "name": "thread",
+      "name": "channel",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "A thread, by its first post: that post, then its replies.",
+      "in": "query",
+      "name": "in_thread",
       "required": false,
       "schema": {
        "type": "string"
@@ -35227,7 +35814,7 @@
       }
      },
      {
-      "description": "A thread's, newest first: a long thread opens on its newest posts, and `next` pages back. Oldest when unset.",
+      "description": "A channel's or a thread's, newest first: a long one opens on its newest posts, and `next` pages back. Oldest when unset.",
       "in": "query",
       "name": "order",
       "required": false,
@@ -35236,16 +35823,7 @@
       }
      },
      {
-      "description": "A thread's: this main-stream post's side thread (the post first, then the replies) instead of the main stream.",
-      "in": "query",
-      "name": "side_of",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "A task's: only those outside its own thread.",
+      "description": "A task's: only those outside the channels for it.",
       "in": "query",
       "name": "elsewhere",
       "required": false,
@@ -35266,7 +35844,7 @@
       "description": "ListPostsResponse"
      }
     },
-    "summary": "A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with what they link and what's around them.",
+    "summary": "A channel's posts, oldest first (or newest first), a post's thread, or the posts about a task; with what they link and what's around them.",
     "tags": [
      "PostService"
     ]
@@ -35305,7 +35883,7 @@
       "description": "CreatePostResponse"
      }
     },
-    "summary": "Post in a thread: the answer first, then the blocks.",
+    "summary": "Post in a channel, or reply in a post's thread: the answer first, then the blocks.",
     "tags": [
      "PostService"
     ]
@@ -35887,7 +36465,7 @@
       "description": "PinPostResponse"
      }
     },
-    "summary": "Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.",
+    "summary": "Pin a post you can see, for you alone, with its thread if `with_thread`. Again: only `with_thread` changes.",
     "tags": [
      "PostService"
     ]
@@ -35936,7 +36514,7 @@
       "description": "UnlinkPostResponse"
      }
     },
-    "summary": "Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.",
+    "summary": "Take a task off a post you can see: its own or another it was given. It stays off, even in a channel for the task. A task its words name can't be taken off: edit the post instead.",
     "tags": [
      "PostService"
     ]
@@ -36026,7 +36604,7 @@
       "description": "SearchPostsResponse"
      }
     },
-    "summary": "Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.",
+    "summary": "Search posts by words and (with the search service) by meaning, best first, with their channels, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD; one channel's: `channel`.",
     "tags": [
      "PostService"
     ]
@@ -36412,7 +36990,7 @@
       "description": "DiscussProjectResponse"
      }
     },
-    "summary": "A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "summary": "A project's own channel, made the first time it's asked for: its talk, PRs and agents' runs.",
     "tags": [
      "ProjectService"
     ]
@@ -36681,7 +37259,7 @@
       "description": "DiscussProjectResponse"
      }
     },
-    "summary": "A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "summary": "A project's own channel, made the first time it's asked for: its talk, PRs and agents' runs.",
     "tags": [
      "ProjectService"
     ]
@@ -37268,7 +37846,7 @@
       "description": "ListRunEventsResponse"
      }
     },
-    "summary": "A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost. Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and admins (RunEvent.withheld for everyone else).",
+    "summary": "A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost. Whoever can see the run's channel; the words only for the person whose agent it is and the workspace's owners and admins (RunEvent.withheld for everyone else).",
     "tags": [
      "TraceService"
     ]
@@ -37716,7 +38294,7 @@
       "description": "AskSecretResponse"
      }
     },
-    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them for an extension such as browser.<label>: it isn't shared with you, and you use it by its label (browser.run's login). Agents only.",
+    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the channel for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them for an extension such as browser.<label>: it isn't shared with you, and you use it by its label (browser.run's login). Agents only.",
     "tags": [
      "SecretService"
     ]
@@ -37904,7 +38482,7 @@
       "description": "AskSecretResponse"
      }
     },
-    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them for an extension such as browser.<label>: it isn't shared with you, and you use it by its label (browser.run's login). Agents only.",
+    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the channel for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them for an extension such as browser.<label>: it isn't shared with you, and you use it by its label (browser.run's login). Agents only.",
     "tags": [
      "SecretService"
     ]
@@ -38118,7 +38696,7 @@
       "description": "ShareSecretResponse"
      }
     },
-    "summary": "Give other agents a secret (an API key, a credentials file) without anyone seeing it: your machine reads the file, seals it, and posts \"🔑 Secret\" in the thread mentioning `to`, who save it with save_secret. Nobody gets the value back, you included: never cat, echo or paste a secret.",
+    "summary": "Give other agents a secret (an API key, a credentials file) without anyone seeing it: your machine reads the file, seals it, and posts \"🔑 Secret\" in the channel mentioning `to`, who save it with save_secret. Nobody gets the value back, you included: never cat, echo or paste a secret.",
     "tags": [
      "SecretService"
     ]
@@ -38612,7 +39190,7 @@
       "description": "ListSyncsResponse"
      }
     },
-    "summary": "What's synced, into threads you can see.",
+    "summary": "What's synced, into channels you can see.",
     "tags": [
      "SyncService"
     ]
@@ -38651,7 +39229,7 @@
       "description": "CreateSyncResponse"
      }
     },
-    "summary": "Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.",
+    "summary": "Publish a folder or file into a channel, or a thread in it, whenever it changes. It makes no channel. Not for guests.",
     "tags": [
      "SyncService"
     ]
@@ -39109,7 +39687,7 @@
       "description": "DiscussTaskResponse"
      }
     },
-    "summary": "A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "summary": "A task's own channel, made the first time it's asked for: its talk, PRs and agents' runs.",
     "tags": [
      "TaskService"
     ]
@@ -39337,7 +39915,7 @@
       "description": "DiscussTaskResponse"
      }
     },
-    "summary": "A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.",
+    "summary": "A task's own channel, made the first time it's asked for: its talk, PRs and agents' runs.",
     "tags": [
      "TaskService"
     ]
@@ -39500,7 +40078,7 @@
       "description": "SuggestTasksResponse"
      }
     },
-    "summary": "The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.",
+    "summary": "The tasks a post you can see is likeliest about, best first, each with why: from its words, its channel (the name, posts near it, the tasks posts there have, the channel's item) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.",
     "tags": [
      "PostService"
     ]
@@ -40010,123 +40588,7 @@
     ]
    }
   },
-  "/v1/workspaces/{workspace.id}/threads": {
-   "get": {
-    "operationId": "listThreads",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "The channel whose threads to list.",
-      "in": "query",
-      "name": "channel",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "The project whose threads to list: its id or key (MB).",
-      "in": "query",
-      "name": "project",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "The page after this one: the `next` of the last.",
-      "in": "query",
-      "name": "after",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "How many at most.",
-      "in": "query",
-      "name": "limit",
-      "required": false,
-      "schema": {
-       "format": "int32",
-       "type": "integer"
-      }
-     },
-     {
-      "description": "Only archived threads (true) or only open ones (false); unset: both.",
-      "in": "query",
-      "name": "archived",
-      "required": false,
-      "schema": {
-       "type": "boolean"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ListThreadsResponse"
-        }
-       }
-      },
-      "description": "ListThreadsResponse"
-     }
-    },
-    "summary": "A channel's threads, or a project's, the latest activity first, each with what's unread for you.",
-    "tags": [
-     "ThreadService"
-    ]
-   },
-   "post": {
-    "operationId": "createThread",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/CreateThreadRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CreateThreadResponse"
-        }
-       }
-      },
-      "description": "CreateThreadResponse"
-     }
-    },
-    "summary": "Start a thread: a title, and the first post's blocks.",
-    "tags": [
-     "ThreadService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/threads/{thread.id}": {
+  "/v1/workspaces/{workspace.id}/threads/{post.id}": {
    "get": {
     "operationId": "getThread",
     "parameters": [
@@ -40140,56 +40602,10 @@
      },
      {
       "in": "path",
-      "name": "thread.id",
+      "name": "post.id",
       "required": true,
       "schema": {
        "type": "string"
-      }
-     },
-     {
-      "description": "Its newest posts too (`limit` of them), oldest first.",
-      "in": "query",
-      "name": "include_posts",
-      "required": false,
-      "schema": {
-       "type": "boolean"
-      }
-     },
-     {
-      "description": "Its pinned links too.",
-      "in": "query",
-      "name": "include_pins",
-      "required": false,
-      "schema": {
-       "type": "boolean"
-      }
-     },
-     {
-      "description": "With include_posts: how many, 1 to 200 (50 when unset).",
-      "in": "query",
-      "name": "limit",
-      "required": false,
-      "schema": {
-       "format": "int32",
-       "type": "integer"
-      }
-     },
-     {
-      "description": "Agents' runs going on in it too, newest first.",
-      "in": "query",
-      "name": "include_runs",
-      "required": false,
-      "schema": {
-       "type": "boolean"
-      }
-     },
-     {
-      "description": "Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.",
-      "in": "query",
-      "name": "include_available",
-      "required": false,
-      "schema": {
-       "type": "boolean"
       }
      }
     ],
@@ -40205,271 +40621,13 @@
       "description": "GetThreadResponse"
      }
     },
-    "summary": "One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked, so a thread's screen is one request.",
-    "tags": [
-     "ThreadService"
-    ]
-   },
-   "patch": {
-    "operationId": "updateThread",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "thread.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/UpdateThreadRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/UpdateThreadResponse"
-        }
-       }
-      },
-      "description": "UpdateThreadResponse"
-     }
-    },
-    "summary": "Rename a thread: whoever started it, or the workspace's owners and admins.",
+    "summary": "A post's thread: how many replies, who replied, and whether you follow it. Its replies are ListPosts' with `in_thread`; the threads you follow are ListFollows'.",
     "tags": [
      "ThreadService"
     ]
    }
   },
-  "/v1/workspaces/{workspace.id}/threads/{thread.id}/files": {
-   "get": {
-    "operationId": "listThreadFiles",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "thread.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ListThreadFilesResponse"
-        }
-       }
-      },
-      "description": "ListThreadFilesResponse"
-     }
-    },
-    "summary": "Every file posted in a thread, first to last, each version once: what swiping through its media pages over.",
-    "tags": [
-     "ThreadFileService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/threads/{thread.id}/github-watches": {
-   "get": {
-    "operationId": "listGithubWatches",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "thread.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ListGithubWatchesResponse"
-        }
-       }
-      },
-      "description": "ListGithubWatchesResponse"
-     }
-    },
-    "summary": "The PRs this thread is watching, first first.",
-    "tags": [
-     "GithubWatchService"
-    ]
-   },
-   "post": {
-    "operationId": "createGithubWatch",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "thread.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/CreateGithubWatchRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CreateGithubWatchResponse"
-        }
-       }
-      },
-      "description": "CreateGithubWatchResponse"
-     }
-    },
-    "summary": "Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.",
-    "tags": [
-     "GithubWatchService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/threads/{thread.id}/github-watches/{github_watch.id}": {
-   "delete": {
-    "operationId": "deleteGithubWatch",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "thread.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "github_watch.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/DeleteGithubWatchResponse"
-        }
-       }
-      },
-      "description": "DeleteGithubWatchResponse"
-     }
-    },
-    "summary": "Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.",
-    "tags": [
-     "GithubWatchService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/threads/{thread.id}/pins": {
-   "get": {
-    "operationId": "listThreadPins",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "thread.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ListThreadPinsResponse"
-        }
-       }
-      },
-      "description": "ListThreadPinsResponse"
-     }
-    },
-    "summary": "Links pinned to a thread, first first. `/pin <link> [title]` in the thread pins one, so it shows who did.",
-    "tags": [
-     "ThreadPinService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/threads/{thread.id}/readState": {
+  "/v1/workspaces/{workspace.id}/threads/{post.id}/readState": {
    "patch": {
     "operationId": "updateThreadReadState",
     "parameters": [
@@ -40483,7 +40641,7 @@
      },
      {
       "in": "path",
-      "name": "thread.id",
+      "name": "post.id",
       "required": true,
       "schema": {
        "type": "string"
@@ -40512,148 +40670,9 @@
       "description": "UpdateThreadReadStateResponse"
      }
     },
-    "summary": "Mark a thread read, up to a post or all of it.",
+    "summary": "Mark a thread read, up to a reply or all of it.",
     "tags": [
      "ReadStateService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/threads/{thread.id}:archive": {
-   "post": {
-    "operationId": "archiveThread",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "thread.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/ArchiveThreadRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ArchiveThreadResponse"
-        }
-       }
-      },
-      "description": "ArchiveThreadResponse"
-     }
-    },
-    "summary": "Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.",
-    "tags": [
-     "ThreadService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/threads/{thread.id}:restore": {
-   "post": {
-    "operationId": "restoreThread",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "thread.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/RestoreThreadRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/RestoreThreadResponse"
-        }
-       }
-      },
-      "description": "RestoreThreadResponse"
-     }
-    },
-    "summary": "Bring an archived thread back as it was, its sync too. Who may: as for archiving.",
-    "tags": [
-     "ThreadService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/threads:search": {
-   "post": {
-    "operationId": "searchThreads",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/SearchThreadsRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/SearchThreadsResponse"
-        }
-       }
-      },
-      "description": "SearchThreadsResponse"
-     }
-    },
-    "summary": "Search threads and tasks by words and by meaning, best first: a thread by its best posts, raised by how often people found what they wanted in it and by recent activity. The same filters as SearchPosts.",
-    "tags": [
-     "ThreadService"
     ]
    }
   },
@@ -40670,7 +40689,7 @@
       }
      },
      {
-      "description": "Only this one, like thread.",
+      "description": "Only this one, like channel.",
       "in": "query",
       "name": "name",
       "required": false,
@@ -40761,7 +40780,7 @@
       "description": "RecordTimingsResponse"
      }
     },
-    "summary": "What an app timed: how long you waited for a thread, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.",
+    "summary": "What an app timed: how long you waited for a channel, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.",
     "tags": [
      "TimingService"
     ]
@@ -40890,9 +40909,9 @@
       }
      },
      {
-      "description": "A thread's agent work: each run woken in it, and the helpers they spawned.",
+      "description": "A channel's agent work: each run woken in it, and the helpers they spawned.",
       "in": "query",
-      "name": "thread",
+      "name": "channel",
       "required": false,
       "schema": {
        "type": "string"
@@ -40908,7 +40927,7 @@
       }
      },
      {
-      "description": "A thread's: only work from then on, and until then. Unset: its last day of agent work.",
+      "description": "A channel's: only work from then on, and until then. Unset: its last day of agent work.",
       "in": "query",
       "name": "since",
       "required": false,
@@ -40949,7 +40968,7 @@
       "description": "GetTraceResponse"
      }
     },
-    "summary": "A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.",
+    "summary": "A channel's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.",
     "tags": [
      "TraceService"
     ]
@@ -40978,7 +40997,7 @@
       }
      },
      {
-      "description": "Only threads this agent worked in.",
+      "description": "Only channels this agent worked in.",
       "in": "query",
       "name": "agent",
       "required": false,
@@ -41018,7 +41037,7 @@
       "description": "ListTracesResponse"
      }
     },
-    "summary": "The traces list: a row per thread agents worked in, running ones first, then the last days'.",
+    "summary": "The traces list: a row per channel agents worked in, running ones first, then the last days'.",
     "tags": [
      "TraceService"
     ]

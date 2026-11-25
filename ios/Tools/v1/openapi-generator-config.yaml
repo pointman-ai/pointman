@@ -16,7 +16,6 @@ filter:
     - approveMachine
     - approvePermission
     - archiveProject
-    - archiveThread
     - cancelJob
     - checkHealth
     - checkSignIn
@@ -48,18 +47,17 @@ filter:
     - createSignIn
     - createSync
     - createTerminal
-    - createThread
     - createUpload
     - declinePermission
     - deleteApp
     - deleteAvatar
-    - deleteChannel
     - deleteDevice
     - deleteEpic
     - deleteFile
     - deleteFollow
     - deleteGithubFollow
     - deleteGithubInstallation
+    - deleteGroup
     - deleteMcpServer
     - deleteNote
     - deletePane
@@ -161,8 +159,6 @@ filter:
     - listTasks
     - listTelemetryEvents
     - listThemes
-    - listThreadFiles
-    - listThreads
     - listTodoDays
     - listTodos
     - listUnreadMentions
@@ -185,7 +181,6 @@ filter:
     - rekeyWorkflow
     - restoreChannel
     - restoreProject
-    - restoreThread
     - revealSecret
     - revokeAgentExtension
     - revokeSecret
@@ -227,7 +222,6 @@ filter:
     - updateSecret
     - updateTask
     - updateTelemetryLayout
-    - updateThread
     - updateThreadReadState
     - updateWorkflowSenderKey
     - updateWorkspace
@@ -285,7 +279,6 @@ filter:
     - CreateSignInRequest
     - CreateSyncRequest
     - CreateTerminalRequest
-    - CreateThreadRequest
     - CreateUploadRequest
     - Date
     - Device
@@ -460,7 +453,6 @@ filter:
     - SecretVersionRef
     - SettleDecisionRequest
     - ShowCallRequest
-    - SideThread
     - SignIn
     - SignInRef
     - Signed
@@ -485,10 +477,6 @@ filter:
     - TextRef
     - ThemeRef
     - Thread
-    - ThreadFile
-    - ThreadPin
-    - ThreadRef
-    - ThreadSummary
     - TimingRef
     - TodayAvailable
     - TodayInput
@@ -515,7 +503,6 @@ filter:
     - UpdatePaneLayoutRequest
     - UpdateSecretRequest
     - UpdateThreadReadStateRequest
-    - UpdateThreadRequest
     - UpdateWorkflowSenderKeyRequest
     - UpdateWorkspaceRequest
     - Upload

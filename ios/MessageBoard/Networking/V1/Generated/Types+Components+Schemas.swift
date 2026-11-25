@@ -302,6 +302,10 @@ extension Components {
         internal struct AgentPromptParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/agent`.
             internal var agent: Components.Schemas.MemberRef
+            /// The channel of the post that woke it (as agent.wake's): the agent's latest channel on its node from now on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// After it ends (as agent.wake's).
             ///
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/eyes`.
@@ -314,41 +318,37 @@ extension Components {
             internal var run: Components.Schemas.RunRef?
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/text`.
             internal var text: Swift.String?
-            /// The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on.
-            ///
-            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `AgentPromptParams`.
             ///
             /// - Parameters:
             ///   - agent:
+            ///   - channel: The channel of the post that woke it (as agent.wake's): the agent's latest channel on its node from now on.
             ///   - eyes: After it ends (as agent.wake's).
             ///   - person: The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the session's environment can't change after it starts. Unset when no person's did.
             ///   - run:
             ///   - text:
-            ///   - thread: The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on.
             internal init(
                 agent: Components.Schemas.MemberRef,
+                channel: Components.Schemas.ChannelRef? = nil,
                 eyes: Components.Schemas.PostRef? = nil,
                 person: Components.Schemas.MemberRef? = nil,
                 run: Components.Schemas.RunRef? = nil,
-                text: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                text: Swift.String? = nil
             ) {
                 self.agent = agent
+                self.channel = channel
                 self.eyes = eyes
                 self.person = person
                 self.run = run
                 self.text = text
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
+                case channel
                 case eyes
                 case person
                 case run
                 case text
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/AgentPromptResult`.
@@ -478,6 +478,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/behaviors`.
             internal var behaviors: [Components.Schemas.ExtensionRef]?
+            /// The channel the posts are in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// Its client: claude, codex, or one a manifest adds (client.install).
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/client`.
@@ -526,16 +530,13 @@ extension Components {
             internal var run: Components.Schemas.RunRef
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/session`.
             internal var session: Components.Schemas.AgentWakeParamsSession?
-            /// The thread the posts are in: its first post.
-            ///
-            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `AgentWakeParams`.
             ///
             /// - Parameters:
             ///   - agent:
             ///   - allowedTools:
             ///   - behaviors: Its behaviours (extension ids).
+            ///   - channel: The channel the posts are in.
             ///   - client: Its client: claude, codex, or one a manifest adds (client.install).
             ///   - eyes: After it ends, core keeps the post it put 👀 on.
             ///   - folder:
@@ -553,11 +554,11 @@ extension Components {
             ///   - resident: A resident session kept between wakes; false: one `claude -p` run.
             ///   - run:
             ///   - session:
-            ///   - thread: The thread the posts are in: its first post.
             internal init(
                 agent: Components.Schemas.MemberRef,
                 allowedTools: [Swift.String]? = nil,
                 behaviors: [Components.Schemas.ExtensionRef]? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 client: Swift.String? = nil,
                 eyes: Components.Schemas.PostRef? = nil,
                 folder: Swift.String? = nil,
@@ -574,12 +575,12 @@ extension Components {
                 prompt: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
                 run: Components.Schemas.RunRef,
-                session: Components.Schemas.AgentWakeParamsSession? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                session: Components.Schemas.AgentWakeParamsSession? = nil
             ) {
                 self.agent = agent
                 self.allowedTools = allowedTools
                 self.behaviors = behaviors
+                self.channel = channel
                 self.client = client
                 self.eyes = eyes
                 self.folder = folder
@@ -597,12 +598,12 @@ extension Components {
                 self.resident = resident
                 self.run = run
                 self.session = session
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
                 case allowedTools
                 case behaviors
+                case channel
                 case client
                 case eyes
                 case folder
@@ -620,7 +621,6 @@ extension Components {
                 case resident
                 case run
                 case session
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/AgentWakeParamsSession`.
@@ -1083,7 +1083,7 @@ extension Components {
             internal var ask: Components.Schemas.Ask?
             /// - Remark: Generated from `#/components/schemas/AnswerDecisionResponse/linked`.
             internal var linked: Components.Schemas.Linked?
-            /// your answer, posted in the thread
+            /// your answer, posted in the channel
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerDecisionResponse/reply`.
             internal var reply: Components.Schemas.Post?
@@ -1092,7 +1092,7 @@ extension Components {
             /// - Parameters:
             ///   - ask: the decision now, answered
             ///   - linked:
-            ///   - reply: your answer, posted in the thread
+            ///   - reply: your answer, posted in the channel
             internal init(
                 ask: Components.Schemas.Ask? = nil,
                 linked: Components.Schemas.Linked? = nil,
@@ -2245,56 +2245,6 @@ extension Components {
                 case project
             }
         }
-        /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest`.
-        internal struct ArchiveThreadRequest: Codable, Hashable, Sendable {
-            /// The thread.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef
-            /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceRef?
-            /// Creates a new `ArchiveThreadRequest`.
-            ///
-            /// - Parameters:
-            ///   - thread: The thread.
-            ///   - workspace:
-            internal init(
-                thread: Components.Schemas.ThreadRef,
-                workspace: Components.Schemas.WorkspaceRef? = nil
-            ) {
-                self.thread = thread
-                self.workspace = workspace
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case thread
-                case workspace
-            }
-        }
-        /// What ArchiveThread answers: the thread, archived, with the summaries of what it links.
-        ///
-        /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse`.
-        internal struct ArchiveThreadResponse: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse/linked`.
-            internal var linked: Components.Schemas.Linked?
-            /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse/thread`.
-            internal var thread: Components.Schemas.Thread?
-            /// Creates a new `ArchiveThreadResponse`.
-            ///
-            /// - Parameters:
-            ///   - linked:
-            ///   - thread:
-            internal init(
-                linked: Components.Schemas.Linked? = nil,
-                thread: Components.Schemas.Thread? = nil
-            ) {
-                self.linked = linked
-                self.thread = thread
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case linked
-                case thread
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/Ask`.
         internal struct Ask: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Ask/answer`.
@@ -2659,7 +2609,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AskState`.
         internal typealias AskState = Swift.String
-        /// What's been asked of you, lower than Needs you (MB-849): an agent's question or request that @mentions you, or a post that names you (needs), that you haven't answered in its thread or cleared. What the Inbox's "Asked of you" lists, oldest first, in orange. NeedsYouItem's shape, so the apps read either the same way.
+        /// What's been asked of you, lower than Needs you (MB-849): an agent's question or request that @mentions you, or a post that names you (needs), that you haven't answered in its channel or cleared. What the Inbox's "Asked of you" lists, oldest first, in orange. NeedsYouItem's shape, so the apps read either the same way.
         ///
         /// - Remark: Generated from `#/components/schemas/AskedItem`.
         internal struct AskedItem: Codable, Hashable, Sendable {
@@ -2696,7 +2646,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AtWork/activeAt`.
             internal var activeAt: Foundation.Date?
-            /// What it's doing now: a run's activity, else its newest doing in that thread.
+            /// What it's doing now: a run's activity, else its newest doing in that channel.
             ///
             /// - Remark: Generated from `#/components/schemas/AtWork/activity`.
             internal var activity: Swift.String?
@@ -2726,13 +2676,11 @@ extension Components {
             internal var since: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/AtWork/state`.
             internal var state: Components.Schemas.AtWorkState?
-            /// - Remark: Generated from `#/components/schemas/AtWork/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `AtWork`.
             ///
             /// - Parameters:
             ///   - activeAt: Its last sign of life.
-            ///   - activity: What it's doing now: a run's activity, else its newest doing in that thread.
+            ///   - activity: What it's doing now: a run's activity, else its newest doing in that channel.
             ///   - agent:
             ///   - channel:
             ///   - how:
@@ -2742,7 +2690,6 @@ extension Components {
             ///   - run: A run's: GetRun has the rest.
             ///   - since: When this run or session started.
             ///   - state:
-            ///   - thread:
             internal init(
                 activeAt: Foundation.Date? = nil,
                 activity: Swift.String? = nil,
@@ -2754,8 +2701,7 @@ extension Components {
                 recent: [Components.Schemas.AtWorkRecent]? = nil,
                 run: Components.Schemas.RunRef? = nil,
                 since: Foundation.Date? = nil,
-                state: Components.Schemas.AtWorkState? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                state: Components.Schemas.AtWorkState? = nil
             ) {
                 self.activeAt = activeAt
                 self.activity = activity
@@ -2768,7 +2714,6 @@ extension Components {
                 self.run = run
                 self.since = since
                 self.state = state
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case activeAt
@@ -2782,7 +2727,6 @@ extension Components {
                 case run
                 case since
                 case state
-                case thread
             }
         }
         /// Known values: HOW_UNSPECIFIED, HOW_RUN, HOW_SESSION
@@ -2834,13 +2778,9 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Available/inChannelAt`.
             internal var inChannelAt: Foundation.Date?
-            /// When they last posted in the thread you asked about.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Available/inThreadAt`.
-            internal var inThreadAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Available/lastActiveAt`.
             internal var lastActiveAt: Foundation.Date?
-            /// Where they last posted in a channel.
+            /// Where they last posted.
             ///
             /// - Remark: Generated from `#/components/schemas/Available/lastPost`.
             internal var lastPost: Components.Schemas.AvailableLastPost?
@@ -2878,9 +2818,8 @@ extension Components {
             ///   - activity: Working: what on.
             ///   - description:
             ///   - inChannelAt: When they last posted in the channel you asked about.
-            ///   - inThreadAt: When they last posted in the thread you asked about.
             ///   - lastActiveAt:
-            ///   - lastPost: Where they last posted in a channel.
+            ///   - lastPost: Where they last posted.
             ///   - machine: An agent session's machine.
             ///   - member:
             ///   - mention: What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
@@ -2893,7 +2832,6 @@ extension Components {
                 activity: Swift.String? = nil,
                 description: Swift.String? = nil,
                 inChannelAt: Foundation.Date? = nil,
-                inThreadAt: Foundation.Date? = nil,
                 lastActiveAt: Foundation.Date? = nil,
                 lastPost: Components.Schemas.AvailableLastPost? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
@@ -2908,7 +2846,6 @@ extension Components {
                 self.activity = activity
                 self.description = description
                 self.inChannelAt = inChannelAt
-                self.inThreadAt = inThreadAt
                 self.lastActiveAt = lastActiveAt
                 self.lastPost = lastPost
                 self.machine = machine
@@ -2924,7 +2861,6 @@ extension Components {
                 case activity
                 case description
                 case inChannelAt
-                case inThreadAt
                 case lastActiveAt
                 case lastPost
                 case machine
@@ -2943,27 +2879,21 @@ extension Components {
             internal var at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/AvailableLastPost/channel`.
             internal var channel: Components.Schemas.ChannelRef?
-            /// - Remark: Generated from `#/components/schemas/AvailableLastPost/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `AvailableLastPost`.
             ///
             /// - Parameters:
             ///   - at:
             ///   - channel:
-            ///   - thread:
             internal init(
                 at: Foundation.Date? = nil,
-                channel: Components.Schemas.ChannelRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                channel: Components.Schemas.ChannelRef? = nil
             ) {
                 self.at = at
                 self.channel = channel
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case at
                 case channel
-                case thread
             }
         }
         /// Known values: STATUS_UNSPECIFIED, STATUS_WORKING, STATUS_LIVE, STATUS_WAKES
@@ -3133,6 +3063,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Call/agents`.
             internal var agents: [Components.Schemas.MemberRef]?
+            /// Its channel: its card is a post there, and only those who can see the channel may join (VOICE-15).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// Why it ended, once it has. Every call ends with one (VOICE-15).
             ///
             /// - Remark: Generated from `#/components/schemas/Call/endReason`.
@@ -3159,7 +3093,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Call/members`.
             internal var members: [Components.Schemas.CallMember]?
-            /// Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+            /// Its card: a post in its channel, live while the call is, then with its transcript once it has ended.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/post`.
             internal var post: Components.Schemas.PostRef?
@@ -3173,10 +3107,6 @@ extension Components {
             internal var startedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Call/state`.
             internal var state: Components.Schemas.CallState?
-            /// Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
-            ///
-            /// - Remark: Generated from `#/components/schemas/Call/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/waiting`.
@@ -3185,6 +3115,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - agents: The agents asked in (StartCall, InviteCall), whether or not they've joined yet.
+            ///   - channel: Its channel: its card is a post there, and only those who can see the channel may join (VOICE-15).
             ///   - endReason: Why it ended, once it has. Every call ends with one (VOICE-15).
             ///   - endedAt: Unset while it's starting or live.
             ///   - endedBy: Who ended it, with END_REASON_ENDED.
@@ -3192,15 +3123,15 @@ extension Components {
             ///   - joined: Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.
             ///   - machine: The machine whose node hosts it.
             ///   - members: Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.
-            ///   - post: Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+            ///   - post: Its card: a post in its channel, live while the call is, then with its transcript once it has ended.
             ///   - shares: Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.
             ///   - startedAt:
             ///   - startedBy:
             ///   - state:
-            ///   - thread: Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
             ///   - waiting: Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.
             internal init(
                 agents: [Components.Schemas.MemberRef]? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 endReason: Components.Schemas.CallEndReason? = nil,
                 endedAt: Foundation.Date? = nil,
                 endedBy: Components.Schemas.MemberRef? = nil,
@@ -3213,10 +3144,10 @@ extension Components {
                 startedAt: Foundation.Date? = nil,
                 startedBy: Components.Schemas.MemberRef? = nil,
                 state: Components.Schemas.CallState? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 waiting: [Components.Schemas.CallWait]? = nil
             ) {
                 self.agents = agents
+                self.channel = channel
                 self.endReason = endReason
                 self.endedAt = endedAt
                 self.endedBy = endedBy
@@ -3229,11 +3160,11 @@ extension Components {
                 self.startedAt = startedAt
                 self.startedBy = startedBy
                 self.state = state
-                self.thread = thread
                 self.waiting = waiting
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
+                case channel
                 case endReason
                 case endedAt
                 case endedBy
@@ -3246,7 +3177,6 @@ extension Components {
                 case startedAt
                 case startedBy
                 case state
-                case thread
                 case waiting
             }
         }
@@ -3477,7 +3407,7 @@ extension Components {
                 case muted
             }
         }
-        /// A call in a thread, hosted by one machine's node (VOICE-16).
+        /// A call in a channel, hosted by one machine's node (VOICE-16).
         ///
         /// - Remark: Generated from `#/components/schemas/CallRef`.
         internal struct CallRef: Codable, Hashable, Sendable {
@@ -4187,7 +4117,7 @@ extension Components {
             internal var by: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CallShowParams/call`.
             internal var call: Components.Schemas.CallRef
-            /// The post it made in the call's thread.
+            /// The post it made in the call's channel.
             ///
             /// - Remark: Generated from `#/components/schemas/CallShowParams/post`.
             internal var post: Components.Schemas.PostRef?
@@ -4197,7 +4127,7 @@ extension Components {
             ///   - blocks:
             ///   - by: Who showed it.
             ///   - call:
-            ///   - post: The post it made in the call's thread.
+            ///   - post: The post it made in the call's channel.
             internal init(
                 blocks: [Components.Schemas.Block]? = nil,
                 by: Components.Schemas.MemberRef? = nil,
@@ -4226,12 +4156,14 @@ extension Components {
             internal var agents: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CallStartParams/call`.
             internal var call: Components.Schemas.CallRef
+            /// Its channel.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/channel`.
+            internal var channel: Components.Schemas.ChannelRef
             /// Who started it.
             ///
             /// - Remark: Generated from `#/components/schemas/CallStartParams/startedBy`.
             internal var startedBy: Components.Schemas.MemberRef?
-            /// - Remark: Generated from `#/components/schemas/CallStartParams/thread`.
-            internal var thread: Components.Schemas.ThreadRef
             /// How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it, 10 minutes when an agent did (VOICE-25). Unset: 60 s.
             ///
             /// - Remark: Generated from `#/components/schemas/CallStartParams/waitForPeople`.
@@ -4245,30 +4177,30 @@ extension Components {
             /// - Parameters:
             ///   - agents: The agents to bring in.
             ///   - call:
+            ///   - channel: Its channel.
             ///   - startedBy: Who started it.
-            ///   - thread:
             ///   - waitForPeople: How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it, 10 minutes when an agent did (VOICE-25). Unset: 60 s.
             ///   - workspace: Its workspace: the node's calls about it go there.
             internal init(
                 agents: [Components.Schemas.MemberRef]? = nil,
                 call: Components.Schemas.CallRef,
+                channel: Components.Schemas.ChannelRef,
                 startedBy: Components.Schemas.MemberRef? = nil,
-                thread: Components.Schemas.ThreadRef,
                 waitForPeople: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef
             ) {
                 self.agents = agents
                 self.call = call
+                self.channel = channel
                 self.startedBy = startedBy
-                self.thread = thread
                 self.waitForPeople = waitForPeople
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
                 case call
+                case channel
                 case startedBy
-                case thread
                 case waitForPeople
                 case workspace
             }
@@ -4277,10 +4209,12 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CallState`.
         internal typealias CallState = Swift.String
-        /// What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.
+        /// What a call's chip draws (MB-659): its channel, its state, who's in it now (or was, once it's ended) and when.
         ///
         /// - Remark: Generated from `#/components/schemas/CallSummary`.
         internal struct CallSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallSummary/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/CallSummary/endReason`.
             internal var endReason: Components.Schemas.CallEndReason?
             /// - Remark: Generated from `#/components/schemas/CallSummary/endedAt`.
@@ -4295,43 +4229,41 @@ extension Components {
             internal var startedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/CallSummary/state`.
             internal var state: Components.Schemas.CallState?
-            /// - Remark: Generated from `#/components/schemas/CallSummary/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `CallSummary`.
             ///
             /// - Parameters:
+            ///   - channel:
             ///   - endReason:
             ///   - endedAt:
             ///   - id:
             ///   - members: Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).
             ///   - startedAt:
             ///   - state:
-            ///   - thread:
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 endReason: Components.Schemas.CallEndReason? = nil,
                 endedAt: Foundation.Date? = nil,
                 id: Swift.String? = nil,
                 members: [Components.Schemas.MemberRef]? = nil,
                 startedAt: Foundation.Date? = nil,
-                state: Components.Schemas.CallState? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                state: Components.Schemas.CallState? = nil
             ) {
+                self.channel = channel
                 self.endReason = endReason
                 self.endedAt = endedAt
                 self.id = id
                 self.members = members
                 self.startedAt = startedAt
                 self.state = state
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case endReason
                 case endedAt
                 case id
                 case members
                 case startedAt
                 case state
-                case thread
             }
         }
         /// call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames and sends the `share {on: false}` event.
@@ -4365,37 +4297,37 @@ extension Components {
         internal struct CallWait: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CallWait/agent`.
             internal var agent: Components.Schemas.MemberRef?
-            /// The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way.
+            /// - Remark: Generated from `#/components/schemas/CallWait/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
+            /// The run it's finishing, and that run's channel; unset once the run has just ended and its join is on its way.
             ///
             /// - Remark: Generated from `#/components/schemas/CallWait/run`.
             internal var run: Components.Schemas.RunRef?
             /// - Remark: Generated from `#/components/schemas/CallWait/since`.
             internal var since: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/CallWait/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `CallWait`.
             ///
             /// - Parameters:
             ///   - agent:
-            ///   - run: The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way.
+            ///   - channel:
+            ///   - run: The run it's finishing, and that run's channel; unset once the run has just ended and its join is on its way.
             ///   - since:
-            ///   - thread:
             internal init(
                 agent: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 run: Components.Schemas.RunRef? = nil,
-                since: Foundation.Date? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                since: Foundation.Date? = nil
             ) {
                 self.agent = agent
+                self.channel = channel
                 self.run = run
                 self.since = since
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
+                case channel
                 case run
                 case since
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/CancelFrame`.
@@ -4467,41 +4399,75 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Category`.
         internal typealias Category = Swift.String
+        /// A list of posts, each with its thread (MB-822): what was a thread before, with the same id. Open to its workspace, or a DM, seen only by its members.
+        ///
         /// - Remark: Generated from `#/components/schemas/Channel`.
         internal struct Channel: Codable, Hashable, Sendable {
+            /// Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new name, until a person restores it. Unset: open.
+            ///
             /// - Remark: Generated from `#/components/schemas/Channel/archivedAt`.
             internal var archivedAt: Foundation.Date?
+            /// Who archived it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Channel/archivedBy`.
+            internal var archivedBy: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/Channel/createdAt`.
+            internal var createdAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/Channel/createdBy`.
+            internal var createdBy: Components.Schemas.MemberRef?
+            /// yours: your group it's in
+            ///
+            /// - Remark: Generated from `#/components/schemas/Channel/group`.
+            internal var group: Components.Schemas.GroupRef?
             /// - Remark: Generated from `#/components/schemas/Channel/id`.
             internal var id: Swift.String?
+            /// the task, epic or project it's for
+            ///
+            /// - Remark: Generated from `#/components/schemas/Channel/item`.
+            internal var item: Components.Schemas.ObjectRef?
+            /// you're in it: it's in your sidebar, and a person's post here wakes an agent
+            ///
+            /// - Remark: Generated from `#/components/schemas/Channel/joined`.
+            internal var joined: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Channel/kind`.
             internal var kind: Components.Schemas.ChannelKind?
-            /// its newest post: who, the start of it, when (Linked)
+            /// its newest post or reply: who, the start of it, when (Linked)
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/lastPost`.
             internal var lastPost: Components.Schemas.PostRef?
+            /// its newest post or reply
+            ///
             /// - Remark: Generated from `#/components/schemas/Channel/lastPostAt`.
             internal var lastPostAt: Foundation.Date?
-            /// the thread with the newest post
-            ///
-            /// - Remark: Generated from `#/components/schemas/Channel/latestThread`.
-            internal var latestThread: Components.Schemas.ThreadRef?
-            /// who a DM is with, besides you; a channel is open to the workspace
+            /// a DM: who it's with, besides you; a channel's: ListChannelMembers
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/members`.
             internal var members: [Components.Schemas.MemberRef]?
-            /// unread posts that @mention you
+            /// yours: unread posts that @mention you
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/mentions`.
             internal var mentions: Swift.Int32?
-            /// channels have one; a DM is named by its members
+            /// Up to 200 characters, as written: names repeat, so its id tells it apart. A DM has none and is named by its members.
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/name`.
             internal var name: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/Channel/threadCount`.
-            internal var threadCount: Swift.Int32?
+            /// posts in the channel itself: replies in threads aren't counted
+            ///
+            /// - Remark: Generated from `#/components/schemas/Channel/postCount`.
+            internal var postCount: Swift.Int32?
+            /// yours: the last post you've read: open at the one after
+            ///
+            /// - Remark: Generated from `#/components/schemas/Channel/readThrough`.
+            internal var readThrough: Components.Schemas.PostRef?
+            /// A folder or file on a machine that posts into it whenever it changes: its row's folder line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Channel/sync`.
+            internal var sync: Components.Schemas.ChannelSync?
+            /// What it's for, in a line.
+            ///
             /// - Remark: Generated from `#/components/schemas/Channel/topic`.
             internal var topic: Swift.String?
-            /// threads with posts from others you haven't read
+            /// yours: posts from others you haven't read
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/unread`.
             internal var unread: Swift.Int32?
@@ -4510,59 +4476,87 @@ extension Components {
             /// Creates a new `Channel`.
             ///
             /// - Parameters:
-            ///   - archivedAt:
+            ///   - archivedAt: Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new name, until a person restores it. Unset: open.
+            ///   - archivedBy: Who archived it.
+            ///   - createdAt:
+            ///   - createdBy:
+            ///   - group: yours: your group it's in
             ///   - id:
+            ///   - item: the task, epic or project it's for
+            ///   - joined: you're in it: it's in your sidebar, and a person's post here wakes an agent
             ///   - kind:
-            ///   - lastPost: its newest post: who, the start of it, when (Linked)
-            ///   - lastPostAt:
-            ///   - latestThread: the thread with the newest post
-            ///   - members: who a DM is with, besides you; a channel is open to the workspace
-            ///   - mentions: unread posts that @mention you
-            ///   - name: channels have one; a DM is named by its members
-            ///   - threadCount:
-            ///   - topic:
-            ///   - unread: threads with posts from others you haven't read
+            ///   - lastPost: its newest post or reply: who, the start of it, when (Linked)
+            ///   - lastPostAt: its newest post or reply
+            ///   - members: a DM: who it's with, besides you; a channel's: ListChannelMembers
+            ///   - mentions: yours: unread posts that @mention you
+            ///   - name: Up to 200 characters, as written: names repeat, so its id tells it apart. A DM has none and is named by its members.
+            ///   - postCount: posts in the channel itself: replies in threads aren't counted
+            ///   - readThrough: yours: the last post you've read: open at the one after
+            ///   - sync: A folder or file on a machine that posts into it whenever it changes: its row's folder line.
+            ///   - topic: What it's for, in a line.
+            ///   - unread: yours: posts from others you haven't read
             ///   - workspace:
             internal init(
                 archivedAt: Foundation.Date? = nil,
+                archivedBy: Components.Schemas.MemberRef? = nil,
+                createdAt: Foundation.Date? = nil,
+                createdBy: Components.Schemas.MemberRef? = nil,
+                group: Components.Schemas.GroupRef? = nil,
                 id: Swift.String? = nil,
+                item: Components.Schemas.ObjectRef? = nil,
+                joined: Swift.Bool? = nil,
                 kind: Components.Schemas.ChannelKind? = nil,
                 lastPost: Components.Schemas.PostRef? = nil,
                 lastPostAt: Foundation.Date? = nil,
-                latestThread: Components.Schemas.ThreadRef? = nil,
                 members: [Components.Schemas.MemberRef]? = nil,
                 mentions: Swift.Int32? = nil,
                 name: Swift.String? = nil,
-                threadCount: Swift.Int32? = nil,
+                postCount: Swift.Int32? = nil,
+                readThrough: Components.Schemas.PostRef? = nil,
+                sync: Components.Schemas.ChannelSync? = nil,
                 topic: Swift.String? = nil,
                 unread: Swift.Int32? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.archivedAt = archivedAt
+                self.archivedBy = archivedBy
+                self.createdAt = createdAt
+                self.createdBy = createdBy
+                self.group = group
                 self.id = id
+                self.item = item
+                self.joined = joined
                 self.kind = kind
                 self.lastPost = lastPost
                 self.lastPostAt = lastPostAt
-                self.latestThread = latestThread
                 self.members = members
                 self.mentions = mentions
                 self.name = name
-                self.threadCount = threadCount
+                self.postCount = postCount
+                self.readThrough = readThrough
+                self.sync = sync
                 self.topic = topic
                 self.unread = unread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case archivedAt
+                case archivedBy
+                case createdAt
+                case createdBy
+                case group
                 case id
+                case item
+                case joined
                 case kind
                 case lastPost
                 case lastPostAt
-                case latestThread
                 case members
                 case mentions
                 case name
-                case threadCount
+                case postCount
+                case readThrough
+                case sync
                 case topic
                 case unread
                 case workspace
@@ -4572,7 +4566,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ChannelKind`.
         internal typealias ChannelKind = Swift.String
-        /// A channel.
+        /// A channel: a list of posts, each with its thread. By id only, since names repeat (MB-822).
         ///
         /// - Remark: Generated from `#/components/schemas/ChannelRef`.
         internal struct ChannelRef: Codable, Hashable, Sendable {
@@ -4580,25 +4574,15 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ChannelRef/id`.
             internal var id: Swift.String?
-            /// Its name, with no #: general; a past one finds it too.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ChannelRef/name`.
-            internal var name: Swift.String?
             /// Creates a new `ChannelRef`.
             ///
             /// - Parameters:
             ///   - id: Core's id: ch_412. It never changes.
-            ///   - name: Its name, with no #: general; a past one finds it too.
-            internal init(
-                id: Swift.String? = nil,
-                name: Swift.String? = nil
-            ) {
+            internal init(id: Swift.String? = nil) {
                 self.id = id
-                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
-                case name
             }
         }
         /// - Remark: Generated from `#/components/schemas/ChannelSummary`.
@@ -4630,13 +4614,46 @@ extension Components {
                 case name
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ChannelSync`.
+        internal struct ChannelSync: Codable, Hashable, Sendable {
+            /// Stopping it: DeleteSync.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelSync/id`.
+            internal var id: Swift.String?
+            /// The folder or file, inside the machine's watched folder.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelSync/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ChannelSync/paused`.
+            internal var paused: Swift.Bool?
+            /// Creates a new `ChannelSync`.
+            ///
+            /// - Parameters:
+            ///   - id: Stopping it: DeleteSync.
+            ///   - path: The folder or file, inside the machine's watched folder.
+            ///   - paused:
+            internal init(
+                id: Swift.String? = nil,
+                path: Swift.String? = nil,
+                paused: Swift.Bool? = nil
+            ) {
+                self.id = id
+                self.path = path
+                self.paused = paused
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case path
+                case paused
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Chart`.
         internal struct Chart: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Chart/annotations`.
             internal var annotations: [Components.Schemas.ChartAnnotation]?
             /// - Remark: Generated from `#/components/schemas/Chart/data`.
             internal var data: Components.Schemas.ChartData?
-            /// what VoiceOver reads, and what an agent reading the thread sees
+            /// what VoiceOver reads, and what an agent reading the channel sees
             ///
             /// - Remark: Generated from `#/components/schemas/Chart/description`.
             internal var description: Swift.String?
@@ -4699,7 +4716,7 @@ extension Components {
             /// - Parameters:
             ///   - annotations:
             ///   - data:
-            ///   - description: what VoiceOver reads, and what an agent reading the thread sees
+            ///   - description: what VoiceOver reads, and what an agent reading the channel sees
             ///   - encoding:
             ///   - focus: the marks the answer is about
             ///   - link: what a tap opens: messageboard://inbox, https://…
@@ -5293,7 +5310,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CloseEngagementRequest/engagement`.
             internal var engagement: Components.Schemas.EngagementRef
-            /// They saw its last post (a thread) or the end of it (a task).
+            /// They saw its last post (a channel) or the end of it (a task).
             ///
             /// - Remark: Generated from `#/components/schemas/CloseEngagementRequest/readToEnd`.
             internal var readToEnd: Swift.Bool?
@@ -5304,7 +5321,7 @@ extension Components {
             /// - Parameters:
             ///   - dwell: How long it was on screen, not counting time in the background.
             ///   - engagement: The visit: its id from CreateEngagement.
-            ///   - readToEnd: They saw its last post (a thread) or the end of it (a task).
+            ///   - readToEnd: They saw its last post (a channel) or the end of it (a task).
             ///   - workspace:
             internal init(
                 dwell: Swift.String,
@@ -5522,7 +5539,7 @@ extension Components {
         internal struct Command: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Command/args`.
             internal var args: [Components.Schemas.CommandArg]?
-            /// An extension's own command (MB-276): its machine answers in the thread.
+            /// An extension's own command (MB-276): its machine answers in the channel.
             ///
             /// - Remark: Generated from `#/components/schemas/Command/extension`.
             internal var _extension: Components.Schemas.ExtensionRef?
@@ -5546,7 +5563,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - args:
-            ///   - _extension: An extension's own command (MB-276): its machine answers in the thread.
+            ///   - _extension: An extension's own command (MB-276): its machine answers in the channel.
             ///   - name: without the /
             ///   - _private: run, never posted: its reply is shown to whoever ran it only
             ///   - summary:
@@ -6281,34 +6298,82 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateChannelRequest`.
         internal struct CreateChannelRequest: Codable, Hashable, Sendable {
-            /// Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).
+            /// Its first post's blocks, if it has one: its words are a text block. A decision that's a person's is an Ask block with a choice, as in CreatePost.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/blocks`.
+            internal var blocks: [Components.Schemas.Block]?
+            /// Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/expect`.
+            internal var expect: Swift.String?
+            /// The task, epic or project it's for: its id or ref (MB-12).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/item`.
+            internal var item: Components.Schemas.ItemRef?
+            /// Its name, up to 200 characters, as you write it. Names repeat: its id tells it apart.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/name`.
-            internal var name: Swift.String
+            internal var name: Swift.String?
+            /// People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they post in the channel, replies in its threads included.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/needs`.
+            internal var needs: [Components.Schemas.MemberRef]?
+            /// The same id on a retry answers with the channel it made the first time, never a second one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/requestId`.
+            internal var requestId: Swift.String?
             /// What it's for, in a line.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/topic`.
             internal var topic: Swift.String?
+            /// Whom you're waiting on, by handle or id: the channel's status shows it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/waitingOn`.
+            internal var waitingOn: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateChannelRequest`.
             ///
             /// - Parameters:
-            ///   - name: Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).
+            ///   - blocks: Its first post's blocks, if it has one: its words are a text block. A decision that's a person's is an Ask block with a choice, as in CreatePost.
+            ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
+            ///   - item: The task, epic or project it's for: its id or ref (MB-12).
+            ///   - name: Its name, up to 200 characters, as you write it. Names repeat: its id tells it apart.
+            ///   - needs: People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they post in the channel, replies in its threads included.
+            ///   - requestId: The same id on a retry answers with the channel it made the first time, never a second one.
             ///   - topic: What it's for, in a line.
+            ///   - waitingOn: Whom you're waiting on, by handle or id: the channel's status shows it.
             ///   - workspace:
             internal init(
-                name: Swift.String,
+                blocks: [Components.Schemas.Block]? = nil,
+                expect: Swift.String? = nil,
+                item: Components.Schemas.ItemRef? = nil,
+                name: Swift.String? = nil,
+                needs: [Components.Schemas.MemberRef]? = nil,
+                requestId: Swift.String? = nil,
                 topic: Swift.String? = nil,
+                waitingOn: [Components.Schemas.MemberRef]? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
+                self.blocks = blocks
+                self.expect = expect
+                self.item = item
                 self.name = name
+                self.needs = needs
+                self.requestId = requestId
                 self.topic = topic
+                self.waitingOn = waitingOn
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case blocks
+                case expect
+                case item
                 case name
+                case needs
+                case requestId
                 case topic
+                case waitingOn
                 case workspace
             }
         }
@@ -6381,6 +6446,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateEngagementRequest`.
         internal struct CreateEngagementRequest: Codable, Hashable, Sendable {
+            /// The channel.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateEngagementRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// The search, when source is search.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateEngagementRequest/query`.
@@ -6393,38 +6462,34 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateEngagementRequest/task`.
             internal var task: Components.Schemas.TaskRef?
-            /// The thread.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateEngagementRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/CreateEngagementRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateEngagementRequest`.
             ///
             /// - Parameters:
+            ///   - channel: The channel.
             ///   - query: The search, when source is search.
             ///   - source: How they got there.
             ///   - task: The task: its id or ref (MB-14).
-            ///   - thread: The thread.
             ///   - workspace:
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 query: Swift.String? = nil,
                 source: Components.Schemas.EngagementSource,
                 task: Components.Schemas.TaskRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
+                self.channel = channel
                 self.query = query
                 self.source = source
                 self.task = task
-                self.thread = thread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case query
                 case source
                 case task
-                case thread
                 case workspace
             }
         }
@@ -6589,7 +6654,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateFollowRequest`.
         internal struct CreateFollowRequest: Codable, Hashable, Sendable {
-            /// The post whose side thread to follow: one in its thread's main stream.
+            /// The post whose thread to follow: one in a channel, not a reply.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateFollowRequest/post`.
             internal var post: Components.Schemas.PostRef
@@ -6598,7 +6663,7 @@ extension Components {
             /// Creates a new `CreateFollowRequest`.
             ///
             /// - Parameters:
-            ///   - post: The post whose side thread to follow: one in its thread's main stream.
+            ///   - post: The post whose thread to follow: one in a channel, not a reply.
             ///   - workspace:
             internal init(
                 post: Components.Schemas.PostRef,
@@ -6741,6 +6806,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateJobRequest`.
         internal struct CreateJobRequest: Codable, Hashable, Sendable {
+            /// An extension's command: the channel its result is posted in. (A built-in kind's own params say where it posts.)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateJobRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// The job: its kind, what it's given, and the machine it's for.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/job`.
@@ -6749,42 +6818,38 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/requestId`.
             internal var requestId: Swift.String?
-            /// A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `thread`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.
+            /// A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `channel`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/split`.
             internal var split: Swift.Bool?
-            /// An extension's command: the thread its result is posted in. (A built-in kind's own params say where it posts.)
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateJobRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateJobRequest`.
             ///
             /// - Parameters:
+            ///   - channel: An extension's command: the channel its result is posted in. (A built-in kind's own params say where it posts.)
             ///   - job: The job: its kind, what it's given, and the machine it's for.
             ///   - requestId: Send the same one again within a day and the job is made once: a retry gets the first answer.
-            ///   - split: A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `thread`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.
-            ///   - thread: An extension's command: the thread its result is posted in. (A built-in kind's own params say where it posts.)
+            ///   - split: A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `channel`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.
             ///   - workspace:
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 job: Components.Schemas.Job,
                 requestId: Swift.String? = nil,
                 split: Swift.Bool? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
+                self.channel = channel
                 self.job = job
                 self.requestId = requestId
                 self.split = split
-                self.thread = thread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case job
                 case requestId
                 case split
-                case thread
                 case workspace
             }
         }
@@ -7145,10 +7210,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreatePostRequest`.
         internal struct CreatePostRequest: Codable, Hashable, Sendable {
-            /// With a side thread: shown in the main stream too.
+            /// A reply in a thread: shown in the channel too.
             ///
-            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/alsoInThread`.
-            internal var alsoInThread: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/alsoInChannel`.
+            internal var alsoInChannel: Swift.Bool?
             /// The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/asExtension`.
@@ -7157,19 +7222,27 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/blocks`.
             internal var blocks: [Components.Schemas.Block]
+            /// The channel: its id (ch_2800). An MCP tool takes @handle too: your DM with them, opened first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/expect`.
             internal var expect: Swift.String?
+            /// A thread, by its first post: the reply goes there. A reply's own id means the thread it's in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
             /// Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/links`.
             internal var links: [Swift.String]?
-            /// People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.
+            /// People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they post in the channel, replies in its threads included. Ways forward to pick from are a decision instead.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/needs`.
             internal var needs: [Components.Schemas.MemberRef]?
-            /// The post it answers, in the same thread.
+            /// The post it answers, which shows as its reply.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/replyTo`.
             internal var replyTo: Components.Schemas.PostRef?
@@ -7177,14 +7250,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/requestId`.
             internal var requestId: Swift.String?
-            /// In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/side`.
-            internal var side: Swift.Bool?
-            /// The main-stream post whose side thread it goes in.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/sideOf`.
-            internal var sideOf: Components.Schemas.PostRef?
             /// The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/task`.
@@ -7193,11 +7258,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/tasks`.
             internal var tasks: [Components.Schemas.TaskRef]?
-            /// The thread.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef
-            /// Whom you're waiting on, by handle or id: the thread's status shows it.
+            /// Whom you're waiting on, by handle or id: the channel's status shows it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/waitingOn`.
             internal var waitingOn: [Components.Schemas.MemberRef]?
@@ -7206,68 +7267,64 @@ extension Components {
             /// Creates a new `CreatePostRequest`.
             ///
             /// - Parameters:
-            ///   - alsoInThread: With a side thread: shown in the main stream too.
+            ///   - alsoInChannel: A reply in a thread: shown in the channel too.
             ///   - asExtension: The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it.
             ///   - blocks: What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. About a file, the post carries it too: its link (pointman://asset/…, a page's https://) or share_file's card, never only a path on your machine. Their answer comes as a reply that mentions you.
+            ///   - channel: The channel: its id (ch_2800). An MCP tool takes @handle too: your DM with them, opened first.
             ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
+            ///   - inThread: A thread, by its first post: the reply goes there. A reply's own id means the thread it's in.
             ///   - links: Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
-            ///   - needs: People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.
-            ///   - replyTo: The post it answers, in the same thread.
+            ///   - needs: People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they post in the channel, replies in its threads included. Ways forward to pick from are a decision instead.
+            ///   - replyTo: The post it answers, which shows as its reply.
             ///   - requestId: The same id on a retry answers with the post it made the first time, never a second one.
-            ///   - side: In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.
-            ///   - sideOf: The main-stream post whose side thread it goes in.
             ///   - task: The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
             ///   - tasks: Other tasks it's about, by id or ref (MB-12), beside those its words name; `task` stays the one it's filed under.
-            ///   - thread: The thread.
-            ///   - waitingOn: Whom you're waiting on, by handle or id: the thread's status shows it.
+            ///   - waitingOn: Whom you're waiting on, by handle or id: the channel's status shows it.
             ///   - workspace:
             internal init(
-                alsoInThread: Swift.Bool? = nil,
+                alsoInChannel: Swift.Bool? = nil,
                 asExtension: Components.Schemas.ExtensionRef? = nil,
                 blocks: [Components.Schemas.Block],
+                channel: Components.Schemas.ChannelRef? = nil,
                 expect: Swift.String? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
                 links: [Swift.String]? = nil,
                 needs: [Components.Schemas.MemberRef]? = nil,
                 replyTo: Components.Schemas.PostRef? = nil,
                 requestId: Swift.String? = nil,
-                side: Swift.Bool? = nil,
-                sideOf: Components.Schemas.PostRef? = nil,
                 task: Components.Schemas.TaskRef? = nil,
                 tasks: [Components.Schemas.TaskRef]? = nil,
-                thread: Components.Schemas.ThreadRef,
                 waitingOn: [Components.Schemas.MemberRef]? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
-                self.alsoInThread = alsoInThread
+                self.alsoInChannel = alsoInChannel
                 self.asExtension = asExtension
                 self.blocks = blocks
+                self.channel = channel
                 self.expect = expect
+                self.inThread = inThread
                 self.links = links
                 self.needs = needs
                 self.replyTo = replyTo
                 self.requestId = requestId
-                self.side = side
-                self.sideOf = sideOf
                 self.task = task
                 self.tasks = tasks
-                self.thread = thread
                 self.waitingOn = waitingOn
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
-                case alsoInThread
+                case alsoInChannel
                 case asExtension
                 case blocks
+                case channel
                 case expect
+                case inThread
                 case links
                 case needs
                 case replyTo
                 case requestId
-                case side
-                case sideOf
                 case task
                 case tasks
-                case thread
                 case waitingOn
                 case workspace
             }
@@ -7469,6 +7526,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/access`.
             internal var access: [Components.Schemas.MemberRef]?
+            /// The channel it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// Only for something short-lived: how long it lasts, at most a year.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/expiresIn`.
@@ -7485,46 +7546,42 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/secret`.
             internal var secret: Components.Schemas.SecretRef
-            /// The thread it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value).
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateSecretVersionRequest`.
             ///
             /// - Parameters:
             ///   - access: Who may use it besides you: ids or handles.
+            ///   - channel: The channel it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value).
             ///   - expiresIn: Only for something short-lived: how long it lasts, at most a year.
             ///   - note: What it's for.
             ///   - request: The post of an agent's request for it, which this answers on its card.
             ///   - secret: The item, like GRAFANA_API_KEY.
-            ///   - thread: The thread it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value).
             ///   - workspace:
             internal init(
                 access: [Components.Schemas.MemberRef]? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 expiresIn: Swift.String? = nil,
                 note: Swift.String? = nil,
                 request: Components.Schemas.PostRef? = nil,
                 secret: Components.Schemas.SecretRef,
-                thread: Components.Schemas.ThreadRef? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.access = access
+                self.channel = channel
                 self.expiresIn = expiresIn
                 self.note = note
                 self.request = request
                 self.secret = secret
-                self.thread = thread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case access
+                case channel
                 case expiresIn
                 case note
                 case request
                 case secret
-                case thread
                 case workspace
             }
         }
@@ -7635,10 +7692,14 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateSyncRequest`.
         internal struct CreateSyncRequest: Codable, Hashable, Sendable {
-            /// Or a new thread in this channel.
+            /// Where it posts: this channel.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/channel`.
-            internal var channel: Components.Schemas.ChannelRef?
+            internal var channel: Components.Schemas.ChannelRef
+            /// A thread in that channel, by its first post: it posts there as replies.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
             /// Publish what's there now too, not only changes.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/includeExisting`.
@@ -7647,46 +7708,34 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/path`.
             internal var path: Swift.String?
-            /// Where it posts: this thread.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
-            /// The new thread's title.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/title`.
-            internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateSyncRequest`.
             ///
             /// - Parameters:
-            ///   - channel: Or a new thread in this channel.
+            ///   - channel: Where it posts: this channel.
+            ///   - inThread: A thread in that channel, by its first post: it posts there as replies.
             ///   - includeExisting: Publish what's there now too, not only changes.
             ///   - path: The folder or file, relative to the machine's watched folder.
-            ///   - thread: Where it posts: this thread.
-            ///   - title: The new thread's title.
             ///   - workspace:
             internal init(
-                channel: Components.Schemas.ChannelRef? = nil,
+                channel: Components.Schemas.ChannelRef,
+                inThread: Components.Schemas.PostRef? = nil,
                 includeExisting: Swift.Bool? = nil,
                 path: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
-                title: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
+                self.inThread = inThread
                 self.includeExisting = includeExisting
                 self.path = path
-                self.thread = thread
-                self.title = title
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
+                case inThread
                 case includeExisting
                 case path
-                case thread
-                case title
                 case workspace
             }
         }
@@ -7865,112 +7914,6 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case terminal
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/CreateThreadRequest`.
-        internal struct CreateThreadRequest: Codable, Hashable, Sendable {
-            /// The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a person's is an Ask block with a choice, as in CreatePost.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/blocks`.
-            internal var blocks: [Components.Schemas.Block]?
-            /// The channel to start it in.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/channel`.
-            internal var channel: Components.Schemas.ChannelRef
-            /// Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/expect`.
-            internal var expect: Swift.String?
-            /// People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/needs`.
-            internal var needs: [Components.Schemas.MemberRef]?
-            /// The same id on a retry answers with the thread it made the first time, never a second one.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/requestId`.
-            internal var requestId: Swift.String?
-            /// The task it's about: its id or ref (MB-12).
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/task`.
-            internal var task: Components.Schemas.TaskRef?
-            /// A short title.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/title`.
-            internal var title: Swift.String?
-            /// Whom you're waiting on, by handle or id: the thread's status shows it.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/waitingOn`.
-            internal var waitingOn: [Components.Schemas.MemberRef]?
-            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceRef?
-            /// Creates a new `CreateThreadRequest`.
-            ///
-            /// - Parameters:
-            ///   - blocks: The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a person's is an Ask block with a choice, as in CreatePost.
-            ///   - channel: The channel to start it in.
-            ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
-            ///   - needs: People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread.
-            ///   - requestId: The same id on a retry answers with the thread it made the first time, never a second one.
-            ///   - task: The task it's about: its id or ref (MB-12).
-            ///   - title: A short title.
-            ///   - waitingOn: Whom you're waiting on, by handle or id: the thread's status shows it.
-            ///   - workspace:
-            internal init(
-                blocks: [Components.Schemas.Block]? = nil,
-                channel: Components.Schemas.ChannelRef,
-                expect: Swift.String? = nil,
-                needs: [Components.Schemas.MemberRef]? = nil,
-                requestId: Swift.String? = nil,
-                task: Components.Schemas.TaskRef? = nil,
-                title: Swift.String? = nil,
-                waitingOn: [Components.Schemas.MemberRef]? = nil,
-                workspace: Components.Schemas.WorkspaceRef? = nil
-            ) {
-                self.blocks = blocks
-                self.channel = channel
-                self.expect = expect
-                self.needs = needs
-                self.requestId = requestId
-                self.task = task
-                self.title = title
-                self.waitingOn = waitingOn
-                self.workspace = workspace
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case blocks
-                case channel
-                case expect
-                case needs
-                case requestId
-                case task
-                case title
-                case waitingOn
-                case workspace
-            }
-        }
-        /// What CreateThread answers: the thread, with the summaries of what it links.
-        ///
-        /// - Remark: Generated from `#/components/schemas/CreateThreadResponse`.
-        internal struct CreateThreadResponse: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CreateThreadResponse/linked`.
-            internal var linked: Components.Schemas.Linked?
-            /// - Remark: Generated from `#/components/schemas/CreateThreadResponse/thread`.
-            internal var thread: Components.Schemas.Thread?
-            /// Creates a new `CreateThreadResponse`.
-            ///
-            /// - Parameters:
-            ///   - linked:
-            ///   - thread:
-            internal init(
-                linked: Components.Schemas.Linked? = nil,
-                thread: Components.Schemas.Thread? = nil
-            ) {
-                self.linked = linked
-                self.thread = thread
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case linked
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/CreateUploadRequest`.
@@ -8439,8 +8382,6 @@ extension Components {
         internal typealias DeleteAppResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteAvatarResponse`.
         internal typealias DeleteAvatarResponse = OpenAPIRuntime.OpenAPIObjectContainer
-        /// - Remark: Generated from `#/components/schemas/DeleteChannelResponse`.
-        internal typealias DeleteChannelResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteDeviceResponse`.
         internal typealias DeleteDeviceResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteEpicResponse`.
@@ -8453,6 +8394,8 @@ extension Components {
         internal typealias DeleteGithubFollowResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteGithubInstallationResponse`.
         internal typealias DeleteGithubInstallationResponse = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/DeleteGroupResponse`.
+        internal typealias DeleteGroupResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteMcpServerResponse`.
         internal typealias DeleteMcpServerResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteNoteResponse`.
@@ -8542,49 +8485,45 @@ extension Components {
                 case toMachine
             }
         }
-        /// Where it's posted once it lands: a thread, or a new one in a channel.
+        /// Where it's posted once it lands: a channel, or a thread in it.
         ///
         /// - Remark: Generated from `#/components/schemas/DeliveryPost`.
         internal struct DeliveryPost: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/DeliveryPost/channel`.
             internal var channel: Components.Schemas.ChannelRef?
+            /// A thread in that channel, by its first post.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeliveryPost/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/DeliveryPost/link`.
             internal var link: Components.Schemas.PublishParamsLink?
-            /// A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.
+            /// A file shared into a channel from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.
             ///
             /// - Remark: Generated from `#/components/schemas/DeliveryPost/text`.
             internal var text: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/DeliveryPost/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
-            /// - Remark: Generated from `#/components/schemas/DeliveryPost/title`.
-            internal var title: Swift.String?
             /// Creates a new `DeliveryPost`.
             ///
             /// - Parameters:
             ///   - channel:
+            ///   - inThread: A thread in that channel, by its first post.
             ///   - link:
-            ///   - text: A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.
-            ///   - thread:
-            ///   - title:
+            ///   - text: A file shared into a channel from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.
             internal init(
                 channel: Components.Schemas.ChannelRef? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
                 link: Components.Schemas.PublishParamsLink? = nil,
-                text: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
-                title: Swift.String? = nil
+                text: Swift.String? = nil
             ) {
                 self.channel = channel
+                self.inThread = inThread
                 self.link = link
                 self.text = text
-                self.thread = thread
-                self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
+                case inThread
                 case link
                 case text
-                case thread
-                case title
             }
         }
         /// - Remark: Generated from `#/components/schemas/DenyApprovalRequest`.
@@ -8991,7 +8930,7 @@ extension Components {
                 case workspace
             }
         }
-        /// What DiscussEpic answers: the epic, its thread in work.thread, with the summaries of what it links.
+        /// What DiscussEpic answers: the epic, its channel in work.channel, with the summaries of what it links.
         ///
         /// - Remark: Generated from `#/components/schemas/DiscussEpicResponse`.
         internal struct DiscussEpicResponse: Codable, Hashable, Sendable {
@@ -9041,7 +8980,7 @@ extension Components {
                 case workspace
             }
         }
-        /// What DiscussInitiative answers: the initiative, its thread in work.thread, with the summaries of what it links.
+        /// What DiscussInitiative answers: the initiative, its channel in work.channel, with the summaries of what it links.
         ///
         /// - Remark: Generated from `#/components/schemas/DiscussInitiativeResponse`.
         internal struct DiscussInitiativeResponse: Codable, Hashable, Sendable {
@@ -9091,7 +9030,7 @@ extension Components {
                 case workspace
             }
         }
-        /// What DiscussProject answers: the project, its thread in work.thread, with the summaries of what it links.
+        /// What DiscussProject answers: the project, its channel in work.channel, with the summaries of what it links.
         ///
         /// - Remark: Generated from `#/components/schemas/DiscussProjectResponse`.
         internal struct DiscussProjectResponse: Codable, Hashable, Sendable {
@@ -9141,7 +9080,7 @@ extension Components {
                 case workspace
             }
         }
-        /// What DiscussTask answers: the task, its thread in work.thread, with the summaries of what it links.
+        /// What DiscussTask answers: the task, its channel in work.channel, with the summaries of what it links.
         ///
         /// - Remark: Generated from `#/components/schemas/DiscussTaskResponse`.
         internal struct DiscussTaskResponse: Codable, Hashable, Sendable {
@@ -9507,10 +9446,12 @@ extension Components {
                 case linked
             }
         }
-        /// A visit (engage.py; thread 9495): a person opened a thread or a task, from somewhere, and stayed a while. What it counts ranks search and suggestions.
+        /// A visit (engage.py; thread 9495): a person opened a channel or a task, from somewhere, and stayed a while. What it counts ranks search and suggestions.
         ///
         /// - Remark: Generated from `#/components/schemas/Engagement`.
         internal struct Engagement: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Engagement/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/Engagement/id`.
             internal var id: Swift.String?
             /// The search, when source is search.
@@ -9521,35 +9462,33 @@ extension Components {
             internal var source: Components.Schemas.EngagementSource?
             /// - Remark: Generated from `#/components/schemas/Engagement/task`.
             internal var task: Components.Schemas.TaskRef?
-            /// - Remark: Generated from `#/components/schemas/Engagement/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `Engagement`.
             ///
             /// - Parameters:
+            ///   - channel:
             ///   - id:
             ///   - query: The search, when source is search.
             ///   - source:
             ///   - task:
-            ///   - thread:
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 id: Swift.String? = nil,
                 query: Swift.String? = nil,
                 source: Components.Schemas.EngagementSource? = nil,
-                task: Components.Schemas.TaskRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                task: Components.Schemas.TaskRef? = nil
             ) {
+                self.channel = channel
                 self.id = id
                 self.query = query
                 self.source = source
                 self.task = task
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case id
                 case query
                 case source
                 case task
-                case thread
             }
         }
         /// An engagement.
@@ -9779,10 +9718,20 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Event/channel`.
             internal var channel: Components.Schemas.ChannelRef?
-            /// - Remark: Generated from `#/components/schemas/Event/channelDeleted`.
-            internal var channelDeleted: Components.Schemas.EventChannelDeleted?
+            /// - Remark: Generated from `#/components/schemas/Event/channelArchived`.
+            internal var channelArchived: Components.Schemas.EventChannelArchived?
+            /// - Remark: Generated from `#/components/schemas/Event/channelCreated`.
+            internal var channelCreated: Components.Schemas.EventChannelCreated?
+            /// - Remark: Generated from `#/components/schemas/Event/channelMembers`.
+            internal var channelMembers: Components.Schemas.EventChannelMembers?
+            /// - Remark: Generated from `#/components/schemas/Event/channelPresent`.
+            internal var channelPresent: Components.Schemas.EventChannelPresent?
+            /// - Remark: Generated from `#/components/schemas/Event/channelRead`.
+            internal var channelRead: Components.Schemas.EventChannelRead?
             /// - Remark: Generated from `#/components/schemas/Event/channelRestored`.
             internal var channelRestored: Components.Schemas.EventChannelRestored?
+            /// - Remark: Generated from `#/components/schemas/Event/channelStatus`.
+            internal var channelStatus: Components.Schemas.EventChannelStatus?
             /// - Remark: Generated from `#/components/schemas/Event/channelUpdated`.
             internal var channelUpdated: Components.Schemas.EventChannelUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/configUpdated`.
@@ -9793,8 +9742,14 @@ extension Components {
             internal var extensionUpdated: Components.Schemas.EventExtensionUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/followUpdated`.
             internal var followUpdated: Components.Schemas.EventFollowUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/groupUpdated`.
+            internal var groupUpdated: Components.Schemas.EventGroupUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/id`.
             internal var id: Swift.String?
+            /// A reply's, or a thread's: the thread, by its first post.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Event/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/Event/itemCreated`.
             internal var itemCreated: Components.Schemas.EventItemCreated?
             /// - Remark: Generated from `#/components/schemas/Event/itemMoved`.
@@ -9841,26 +9796,12 @@ extension Components {
             internal var runEvents: Components.Schemas.EventRunEvents?
             /// - Remark: Generated from `#/components/schemas/Event/runUpdated`.
             internal var runUpdated: Components.Schemas.EventRunUpdated?
-            /// - Remark: Generated from `#/components/schemas/Event/sideUpdated`.
-            internal var sideUpdated: Components.Schemas.EventSideUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/themesUpdated`.
             internal var themesUpdated: Components.Schemas.EventThemesUpdated?
-            /// The thread it's about, when it's one's.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Event/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
-            /// - Remark: Generated from `#/components/schemas/Event/threadArchived`.
-            internal var threadArchived: Components.Schemas.EventThreadArchived?
-            /// - Remark: Generated from `#/components/schemas/Event/threadCreated`.
-            internal var threadCreated: Components.Schemas.EventThreadCreated?
-            /// - Remark: Generated from `#/components/schemas/Event/threadPresent`.
-            internal var threadPresent: Components.Schemas.EventThreadPresent?
             /// - Remark: Generated from `#/components/schemas/Event/threadRead`.
             internal var threadRead: Components.Schemas.EventThreadRead?
-            /// - Remark: Generated from `#/components/schemas/Event/threadRestored`.
-            internal var threadRestored: Components.Schemas.EventThreadRestored?
-            /// - Remark: Generated from `#/components/schemas/Event/threadStatus`.
-            internal var threadStatus: Components.Schemas.EventThreadStatus?
+            /// - Remark: Generated from `#/components/schemas/Event/threadUpdated`.
+            internal var threadUpdated: Components.Schemas.EventThreadUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/time`.
             internal var time: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Event/todayUpdated`.
@@ -9879,14 +9820,21 @@ extension Components {
             ///   - callStarted:
             ///   - callUpdated:
             ///   - channel: The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
-            ///   - channelDeleted:
+            ///   - channelArchived:
+            ///   - channelCreated:
+            ///   - channelMembers:
+            ///   - channelPresent:
+            ///   - channelRead:
             ///   - channelRestored:
+            ///   - channelStatus:
             ///   - channelUpdated:
             ///   - configUpdated:
             ///   - deviceUpdated:
             ///   - extensionUpdated:
             ///   - followUpdated:
+            ///   - groupUpdated:
             ///   - id:
+            ///   - inThread: A reply's, or a thread's: the thread, by its first post.
             ///   - itemCreated:
             ///   - itemMoved:
             ///   - itemUpdated:
@@ -9910,15 +9858,9 @@ extension Components {
             ///   - reactionChanged:
             ///   - runEvents:
             ///   - runUpdated:
-            ///   - sideUpdated:
             ///   - themesUpdated:
-            ///   - thread: The thread it's about, when it's one's.
-            ///   - threadArchived:
-            ///   - threadCreated:
-            ///   - threadPresent:
             ///   - threadRead:
-            ///   - threadRestored:
-            ///   - threadStatus:
+            ///   - threadUpdated:
             ///   - time:
             ///   - todayUpdated:
             ///   - workUpdated:
@@ -9931,14 +9873,21 @@ extension Components {
                 callStarted: Components.Schemas.EventCallStarted? = nil,
                 callUpdated: Components.Schemas.EventCallUpdated? = nil,
                 channel: Components.Schemas.ChannelRef? = nil,
-                channelDeleted: Components.Schemas.EventChannelDeleted? = nil,
+                channelArchived: Components.Schemas.EventChannelArchived? = nil,
+                channelCreated: Components.Schemas.EventChannelCreated? = nil,
+                channelMembers: Components.Schemas.EventChannelMembers? = nil,
+                channelPresent: Components.Schemas.EventChannelPresent? = nil,
+                channelRead: Components.Schemas.EventChannelRead? = nil,
                 channelRestored: Components.Schemas.EventChannelRestored? = nil,
+                channelStatus: Components.Schemas.EventChannelStatus? = nil,
                 channelUpdated: Components.Schemas.EventChannelUpdated? = nil,
                 configUpdated: Components.Schemas.EventConfigUpdated? = nil,
                 deviceUpdated: Components.Schemas.EventDeviceUpdated? = nil,
                 extensionUpdated: Components.Schemas.EventExtensionUpdated? = nil,
                 followUpdated: Components.Schemas.EventFollowUpdated? = nil,
+                groupUpdated: Components.Schemas.EventGroupUpdated? = nil,
                 id: Swift.String? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
                 itemCreated: Components.Schemas.EventItemCreated? = nil,
                 itemMoved: Components.Schemas.EventItemMoved? = nil,
                 itemUpdated: Components.Schemas.EventItemUpdated? = nil,
@@ -9962,15 +9911,9 @@ extension Components {
                 reactionChanged: Components.Schemas.EventReactionChanged? = nil,
                 runEvents: Components.Schemas.EventRunEvents? = nil,
                 runUpdated: Components.Schemas.EventRunUpdated? = nil,
-                sideUpdated: Components.Schemas.EventSideUpdated? = nil,
                 themesUpdated: Components.Schemas.EventThemesUpdated? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
-                threadArchived: Components.Schemas.EventThreadArchived? = nil,
-                threadCreated: Components.Schemas.EventThreadCreated? = nil,
-                threadPresent: Components.Schemas.EventThreadPresent? = nil,
                 threadRead: Components.Schemas.EventThreadRead? = nil,
-                threadRestored: Components.Schemas.EventThreadRestored? = nil,
-                threadStatus: Components.Schemas.EventThreadStatus? = nil,
+                threadUpdated: Components.Schemas.EventThreadUpdated? = nil,
                 time: Foundation.Date? = nil,
                 todayUpdated: Components.Schemas.EventTodayUpdated? = nil,
                 workUpdated: Components.Schemas.EventWorkUpdated? = nil,
@@ -9983,14 +9926,21 @@ extension Components {
                 self.callStarted = callStarted
                 self.callUpdated = callUpdated
                 self.channel = channel
-                self.channelDeleted = channelDeleted
+                self.channelArchived = channelArchived
+                self.channelCreated = channelCreated
+                self.channelMembers = channelMembers
+                self.channelPresent = channelPresent
+                self.channelRead = channelRead
                 self.channelRestored = channelRestored
+                self.channelStatus = channelStatus
                 self.channelUpdated = channelUpdated
                 self.configUpdated = configUpdated
                 self.deviceUpdated = deviceUpdated
                 self.extensionUpdated = extensionUpdated
                 self.followUpdated = followUpdated
+                self.groupUpdated = groupUpdated
                 self.id = id
+                self.inThread = inThread
                 self.itemCreated = itemCreated
                 self.itemMoved = itemMoved
                 self.itemUpdated = itemUpdated
@@ -10014,15 +9964,9 @@ extension Components {
                 self.reactionChanged = reactionChanged
                 self.runEvents = runEvents
                 self.runUpdated = runUpdated
-                self.sideUpdated = sideUpdated
                 self.themesUpdated = themesUpdated
-                self.thread = thread
-                self.threadArchived = threadArchived
-                self.threadCreated = threadCreated
-                self.threadPresent = threadPresent
                 self.threadRead = threadRead
-                self.threadRestored = threadRestored
-                self.threadStatus = threadStatus
+                self.threadUpdated = threadUpdated
                 self.time = time
                 self.todayUpdated = todayUpdated
                 self.workUpdated = workUpdated
@@ -10036,14 +9980,21 @@ extension Components {
                 case callStarted
                 case callUpdated
                 case channel
-                case channelDeleted
+                case channelArchived
+                case channelCreated
+                case channelMembers
+                case channelPresent
+                case channelRead
                 case channelRestored
+                case channelStatus
                 case channelUpdated
                 case configUpdated
                 case deviceUpdated
                 case extensionUpdated
                 case followUpdated
+                case groupUpdated
                 case id
+                case inThread
                 case itemCreated
                 case itemMoved
                 case itemUpdated
@@ -10067,15 +10018,9 @@ extension Components {
                 case reactionChanged
                 case runEvents
                 case runUpdated
-                case sideUpdated
                 case themesUpdated
-                case thread
-                case threadArchived
-                case threadCreated
-                case threadPresent
                 case threadRead
-                case threadRestored
-                case threadStatus
+                case threadUpdated
                 case time
                 case todayUpdated
                 case workUpdated
@@ -10150,7 +10095,7 @@ extension Components {
                 case call
             }
         }
-        /// A call started in the thread (VOICE-16): as it is now, starting.
+        /// A call started in the channel (VOICE-16): as it is now, starting.
         ///
         /// - Remark: Generated from `#/components/schemas/EventCallStarted`.
         internal struct EventCallStarted: Codable, Hashable, Sendable {
@@ -10184,11 +10129,132 @@ extension Components {
                 case call
             }
         }
-        /// A channel deleted (Event.channel): take it and its threads away.
+        /// A channel archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's restored.
         ///
-        /// - Remark: Generated from `#/components/schemas/EventChannelDeleted`.
-        internal typealias EventChannelDeleted = OpenAPIRuntime.OpenAPIObjectContainer
-        /// A deleted channel brought back: as your list has it now.
+        /// - Remark: Generated from `#/components/schemas/EventChannelArchived`.
+        internal struct EventChannelArchived: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventChannelArchived/channel`.
+            internal var channel: Components.Schemas.Channel?
+            /// Creates a new `EventChannelArchived`.
+            ///
+            /// - Parameters:
+            ///   - channel:
+            internal init(channel: Components.Schemas.Channel? = nil) {
+                self.channel = channel
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+            }
+        }
+        /// A channel made: as it is now, with its first post if it has one.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventChannelCreated`.
+        internal struct EventChannelCreated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventChannelCreated/activity`.
+            internal var activity: Components.Schemas.PostActivity?
+            /// - Remark: Generated from `#/components/schemas/EventChannelCreated/channel`.
+            internal var channel: Components.Schemas.Channel?
+            /// - Remark: Generated from `#/components/schemas/EventChannelCreated/counts`.
+            internal var counts: Components.Schemas.EventCounts?
+            /// - Remark: Generated from `#/components/schemas/EventChannelCreated/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `EventChannelCreated`.
+            ///
+            /// - Parameters:
+            ///   - activity:
+            ///   - channel:
+            ///   - counts:
+            ///   - post:
+            internal init(
+                activity: Components.Schemas.PostActivity? = nil,
+                channel: Components.Schemas.Channel? = nil,
+                counts: Components.Schemas.EventCounts? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.activity = activity
+                self.channel = channel
+                self.counts = counts
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case channel
+                case counts
+                case post
+            }
+        }
+        /// Someone joined the channel (Event.channel) or left it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventChannelMembers`.
+        internal struct EventChannelMembers: Codable, Hashable, Sendable {
+            /// false: left
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventChannelMembers/joined`.
+            internal var joined: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/EventChannelMembers/member`.
+            internal var member: Components.Schemas.MemberRef?
+            /// Creates a new `EventChannelMembers`.
+            ///
+            /// - Parameters:
+            ///   - joined: false: left
+            ///   - member:
+            internal init(
+                joined: Swift.Bool? = nil,
+                member: Components.Schemas.MemberRef? = nil
+            ) {
+                self.joined = joined
+                self.member = member
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case joined
+                case member
+            }
+        }
+        /// Who's in the channel changed: who's there now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventChannelPresent`.
+        internal struct EventChannelPresent: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventChannelPresent/present`.
+            internal var present: [Components.Schemas.Presence]?
+            /// Creates a new `EventChannelPresent`.
+            ///
+            /// - Parameters:
+            ///   - present:
+            internal init(present: [Components.Schemas.Presence]? = nil) {
+                self.present = present
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case present
+            }
+        }
+        /// Yours: you read the channel in another app.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventChannelRead`.
+        internal struct EventChannelRead: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventChannelRead/counts`.
+            internal var counts: Components.Schemas.EventCounts?
+            /// read up to this post
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventChannelRead/readThrough`.
+            internal var readThrough: Components.Schemas.PostRef?
+            /// Creates a new `EventChannelRead`.
+            ///
+            /// - Parameters:
+            ///   - counts:
+            ///   - readThrough: read up to this post
+            internal init(
+                counts: Components.Schemas.EventCounts? = nil,
+                readThrough: Components.Schemas.PostRef? = nil
+            ) {
+                self.counts = counts
+                self.readThrough = readThrough
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case counts
+                case readThrough
+            }
+        }
+        /// An archived channel restored: as it is now, open again.
         ///
         /// - Remark: Generated from `#/components/schemas/EventChannelRestored`.
         internal struct EventChannelRestored: Codable, Hashable, Sendable {
@@ -10205,18 +10271,35 @@ extension Components {
                 case channel
             }
         }
-        /// A channel made, renamed, given a topic or archived: as your list has it now.
+        /// What's going on in the channel changed: one line per member at work in it now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventChannelStatus`.
+        internal struct EventChannelStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventChannelStatus/status`.
+            internal var status: [Components.Schemas.StatusLine]?
+            /// Creates a new `EventChannelStatus`.
+            ///
+            /// - Parameters:
+            ///   - status:
+            internal init(status: [Components.Schemas.StatusLine]? = nil) {
+                self.status = status
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case status
+            }
+        }
+        /// A channel renamed, or given a new topic or item: as your list has it now.
         ///
         /// - Remark: Generated from `#/components/schemas/EventChannelUpdated`.
         internal struct EventChannelUpdated: Codable, Hashable, Sendable {
-            /// unset: archived, deleted, or not one you see
+            /// unset: not one you see
             ///
             /// - Remark: Generated from `#/components/schemas/EventChannelUpdated/channel`.
             internal var channel: Components.Schemas.Channel?
             /// Creates a new `EventChannelUpdated`.
             ///
             /// - Parameters:
-            ///   - channel: unset: archived, deleted, or not one you see
+            ///   - channel: unset: not one you see
             internal init(channel: Components.Schemas.Channel? = nil) {
                 self.channel = channel
             }
@@ -10257,7 +10340,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventCounts/needsYou`.
             internal var needsYou: Swift.Int32?
-            /// the event's channel: threads with new posts from someone else
+            /// the event's channel: posts from others you haven't read
             ///
             /// - Remark: Generated from `#/components/schemas/EventCounts/unread`.
             internal var unread: Swift.Int32?
@@ -10267,7 +10350,7 @@ extension Components {
             ///   - inbox: your inbox: posts waiting for you
             ///   - mentions: the event's channel: unread posts that @mention you
             ///   - needsYou: what's waiting on you in the workspace (needs_you_changed brings the list)
-            ///   - unread: the event's channel: threads with new posts from someone else
+            ///   - unread: the event's channel: posts from others you haven't read
             internal init(
                 inbox: Swift.Int32? = nil,
                 mentions: Swift.Int32? = nil,
@@ -10340,7 +10423,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/EventExtensionUpdatedChange`.
         internal typealias EventExtensionUpdatedChange = Swift.String
-        /// Yours: a side thread you follow, read, marked done, or followed or unfollowed.
+        /// Yours: a thread you follow, read, marked done, or followed or unfollowed.
         ///
         /// - Remark: Generated from `#/components/schemas/EventFollowUpdated`.
         internal struct EventFollowUpdated: Codable, Hashable, Sendable {
@@ -10348,13 +10431,15 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventFollowUpdated/follow`.
             internal var follow: Components.Schemas.Follow?
+            /// the thread's first post
+            ///
             /// - Remark: Generated from `#/components/schemas/EventFollowUpdated/root`.
             internal var root: Components.Schemas.PostRef?
             /// Creates a new `EventFollowUpdated`.
             ///
             /// - Parameters:
             ///   - follow: unset: you don't follow it any more
-            ///   - root:
+            ///   - root: the thread's first post
             internal init(
                 follow: Components.Schemas.Follow? = nil,
                 root: Components.Schemas.PostRef? = nil
@@ -10394,6 +10479,33 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case event
                 case linked
+            }
+        }
+        /// Only to its person: one of your groups made, changed or deleted, or its channels changed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventGroupUpdated`.
+        internal struct EventGroupUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventGroupUpdated/group`.
+            internal var group: Components.Schemas.GroupRef?
+            /// unset: deleted
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventGroupUpdated/now`.
+            internal var now: Components.Schemas.Group?
+            /// Creates a new `EventGroupUpdated`.
+            ///
+            /// - Parameters:
+            ///   - group:
+            ///   - now: unset: deleted
+            internal init(
+                group: Components.Schemas.GroupRef? = nil,
+                now: Components.Schemas.Group? = nil
+            ) {
+                self.group = group
+                self.now = now
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case group
+                case now
             }
         }
         /// An item made: as it is now.
@@ -10749,7 +10861,7 @@ extension Components {
                 case post
             }
         }
-        /// Yours: a post pinned, or its side changed.
+        /// Yours: a post pinned, or its with_thread changed.
         ///
         /// - Remark: Generated from `#/components/schemas/EventPinAdded`.
         internal struct EventPinAdded: Codable, Hashable, Sendable {
@@ -10793,7 +10905,7 @@ extension Components {
                 case post
             }
         }
-        /// A post in a thread (or a side thread), as it is now.
+        /// A post in a channel (or a reply in a thread), as it is now.
         ///
         /// - Remark: Generated from `#/components/schemas/EventPostCreated`.
         internal struct EventPostCreated: Codable, Hashable, Sendable {
@@ -11010,7 +11122,7 @@ extension Components {
                 case id
             }
         }
-        /// A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not), each event's text cut to 2 KB here, where ListRunEvents has 16 KB.
+        /// A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names the run or its channel, never to every device; words as ListRunEvents gives them to that person (withheld or not), each event's text cut to 2 KB here, where ListRunEvents has 16 KB.
         ///
         /// - Remark: Generated from `#/components/schemas/EventRunEvents`.
         internal struct EventRunEvents: Codable, Hashable, Sendable {
@@ -11052,31 +11164,6 @@ extension Components {
                 case run
             }
         }
-        /// A side thread's count or newest reply changed: its root post's side thread now (unread: yours).
-        ///
-        /// - Remark: Generated from `#/components/schemas/EventSideUpdated`.
-        internal struct EventSideUpdated: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventSideUpdated/root`.
-            internal var root: Components.Schemas.PostRef?
-            /// - Remark: Generated from `#/components/schemas/EventSideUpdated/side`.
-            internal var side: Components.Schemas.SideThread?
-            /// Creates a new `EventSideUpdated`.
-            ///
-            /// - Parameters:
-            ///   - root:
-            ///   - side:
-            internal init(
-                root: Components.Schemas.PostRef? = nil,
-                side: Components.Schemas.SideThread? = nil
-            ) {
-                self.root = root
-                self.side = side
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case root
-                case side
-            }
-        }
         /// Yours: a theme of yours added, changed or deleted: their version now (ListThemes has them).
         ///
         /// - Remark: Generated from `#/components/schemas/EventThemesUpdated`.
@@ -11094,78 +11181,13 @@ extension Components {
                 case version
             }
         }
-        /// A thread archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's restored.
-        ///
-        /// - Remark: Generated from `#/components/schemas/EventThreadArchived`.
-        internal struct EventThreadArchived: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventThreadArchived/thread`.
-            internal var thread: Components.Schemas.Thread?
-            /// Creates a new `EventThreadArchived`.
-            ///
-            /// - Parameters:
-            ///   - thread:
-            internal init(thread: Components.Schemas.Thread? = nil) {
-                self.thread = thread
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case thread
-            }
-        }
-        /// A thread started: its first post, as it is now.
-        ///
-        /// - Remark: Generated from `#/components/schemas/EventThreadCreated`.
-        internal struct EventThreadCreated: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventThreadCreated/activity`.
-            internal var activity: Components.Schemas.PostActivity?
-            /// - Remark: Generated from `#/components/schemas/EventThreadCreated/counts`.
-            internal var counts: Components.Schemas.EventCounts?
-            /// - Remark: Generated from `#/components/schemas/EventThreadCreated/post`.
-            internal var post: Components.Schemas.Post?
-            /// Creates a new `EventThreadCreated`.
-            ///
-            /// - Parameters:
-            ///   - activity:
-            ///   - counts:
-            ///   - post:
-            internal init(
-                activity: Components.Schemas.PostActivity? = nil,
-                counts: Components.Schemas.EventCounts? = nil,
-                post: Components.Schemas.Post? = nil
-            ) {
-                self.activity = activity
-                self.counts = counts
-                self.post = post
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case activity
-                case counts
-                case post
-            }
-        }
-        /// Who's in the thread changed: who's there now.
-        ///
-        /// - Remark: Generated from `#/components/schemas/EventThreadPresent`.
-        internal struct EventThreadPresent: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventThreadPresent/present`.
-            internal var present: [Components.Schemas.Presence]?
-            /// Creates a new `EventThreadPresent`.
-            ///
-            /// - Parameters:
-            ///   - present:
-            internal init(present: [Components.Schemas.Presence]? = nil) {
-                self.present = present
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case present
-            }
-        }
-        /// Yours: you read the thread in another app.
+        /// Yours: you read a thread (Event.in_thread) in another app.
         ///
         /// - Remark: Generated from `#/components/schemas/EventThreadRead`.
         internal struct EventThreadRead: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/EventThreadRead/counts`.
             internal var counts: Components.Schemas.EventCounts?
-            /// read up to this post
+            /// read up to this reply
             ///
             /// - Remark: Generated from `#/components/schemas/EventThreadRead/readThrough`.
             internal var readThrough: Components.Schemas.PostRef?
@@ -11173,7 +11195,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - counts:
-            ///   - readThrough: read up to this post
+            ///   - readThrough: read up to this reply
             internal init(
                 counts: Components.Schemas.EventCounts? = nil,
                 readThrough: Components.Schemas.PostRef? = nil
@@ -11186,13 +11208,13 @@ extension Components {
                 case readThrough
             }
         }
-        /// An archived thread restored: as it is now, open again.
+        /// A thread's count or newest reply changed: the thread now (unread and following: yours).
         ///
-        /// - Remark: Generated from `#/components/schemas/EventThreadRestored`.
-        internal struct EventThreadRestored: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventThreadRestored/thread`.
+        /// - Remark: Generated from `#/components/schemas/EventThreadUpdated`.
+        internal struct EventThreadUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadUpdated/thread`.
             internal var thread: Components.Schemas.Thread?
-            /// Creates a new `EventThreadRestored`.
+            /// Creates a new `EventThreadUpdated`.
             ///
             /// - Parameters:
             ///   - thread:
@@ -11201,23 +11223,6 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case thread
-            }
-        }
-        /// What's going on in the thread changed: one line per member at work in it now.
-        ///
-        /// - Remark: Generated from `#/components/schemas/EventThreadStatus`.
-        internal struct EventThreadStatus: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventThreadStatus/status`.
-            internal var status: [Components.Schemas.StatusLine]?
-            /// Creates a new `EventThreadStatus`.
-            ///
-            /// - Parameters:
-            ///   - status:
-            internal init(status: [Components.Schemas.StatusLine]? = nil) {
-                self.status = status
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case status
             }
         }
         /// Today's sections changed: read just those again. Today's version is now this event's id.
@@ -12696,29 +12701,29 @@ extension Components {
         internal typealias FileOther = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/FilePage`.
         internal typealias FilePage = OpenAPIRuntime.OpenAPIObjectContainer
-        /// A post a file is on, with its thread.
+        /// A post a file is on, with its channel.
         ///
         /// - Remark: Generated from `#/components/schemas/FilePost`.
         internal struct FilePost: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FilePost/channel`.
+            internal var channel: Components.Schemas.ChannelSummary?
             /// - Remark: Generated from `#/components/schemas/FilePost/post`.
             internal var post: Components.Schemas.Post?
-            /// - Remark: Generated from `#/components/schemas/FilePost/thread`.
-            internal var thread: Components.Schemas.ThreadSummary?
             /// Creates a new `FilePost`.
             ///
             /// - Parameters:
+            ///   - channel:
             ///   - post:
-            ///   - thread:
             internal init(
-                post: Components.Schemas.Post? = nil,
-                thread: Components.Schemas.ThreadSummary? = nil
+                channel: Components.Schemas.ChannelSummary? = nil,
+                post: Components.Schemas.Post? = nil
             ) {
+                self.channel = channel
                 self.post = post
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case post
-                case thread
             }
         }
         /// A file.
@@ -12823,7 +12828,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/FileTimeline`.
         internal typealias FileTimeline = OpenAPIRuntime.OpenAPIObjectContainer
-        /// file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into a thread from that machine (then it's the first job, and no fetch follows).
+        /// file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into a channel from that machine (then it's the first job, and no fetch follows).
         ///
         /// - Remark: Generated from `#/components/schemas/FileUploadParams`.
         internal struct FileUploadParams: Codable, Hashable, Sendable {
@@ -13382,10 +13387,12 @@ extension Components {
                 case size
             }
         }
-        /// A side thread you follow (docs/dev/replies.md): you started it, replied in it, were @mentioned in it, or chose to. Its replies come to your inbox.
+        /// A thread you follow (docs/dev/replies.md): you started it, replied in it, were @mentioned in it, or chose to. Its replies come to your inbox.
         ///
         /// - Remark: Generated from `#/components/schemas/Follow`.
         internal struct Follow: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Follow/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// You marked it done, and nothing new has come since.
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/done`.
@@ -13396,7 +13403,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/latest`.
             internal var latest: Components.Schemas.PostRef?
-            /// The post whose side thread it is.
+            /// The thread: its first post.
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/post`.
             internal var post: Components.Schemas.PostRef?
@@ -13404,8 +13411,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/reason`.
             internal var reason: Components.Schemas.FollowReason?
-            /// - Remark: Generated from `#/components/schemas/Follow/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Replies from others since where you've read it to.
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/unread`.
@@ -13413,37 +13418,37 @@ extension Components {
             /// Creates a new `Follow`.
             ///
             /// - Parameters:
+            ///   - channel:
             ///   - done: You marked it done, and nothing new has come since.
             ///   - followedAt:
             ///   - latest: Its newest reply.
-            ///   - post: The post whose side thread it is.
+            ///   - post: The thread: its first post.
             ///   - reason: Why you follow it: kept from when you began.
-            ///   - thread:
             ///   - unread: Replies from others since where you've read it to.
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 done: Swift.Bool? = nil,
                 followedAt: Foundation.Date? = nil,
                 latest: Components.Schemas.PostRef? = nil,
                 post: Components.Schemas.PostRef? = nil,
                 reason: Components.Schemas.FollowReason? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 unread: Swift.Int32? = nil
             ) {
+                self.channel = channel
                 self.done = done
                 self.followedAt = followedAt
                 self.latest = latest
                 self.post = post
                 self.reason = reason
-                self.thread = thread
                 self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case done
                 case followedAt
                 case latest
                 case post
                 case reason
-                case thread
                 case unread
             }
         }
@@ -14056,7 +14061,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/GetPostResponse`.
         internal struct GetPostResponse: Codable, Hashable, Sendable {
-            /// reactions, its side thread, your pin and what its words name
+            /// reactions, its thread, your pin and what its words name
             ///
             /// - Remark: Generated from `#/components/schemas/GetPostResponse/activity`.
             internal var activity: Components.Schemas.PostActivity?
@@ -14067,7 +14072,7 @@ extension Components {
             /// Creates a new `GetPostResponse`.
             ///
             /// - Parameters:
-            ///   - activity: reactions, its side thread, your pin and what its words name
+            ///   - activity: reactions, its thread, your pin and what its words name
             ///   - linked:
             ///   - post:
             internal init(
@@ -14087,11 +14092,11 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/GetProfileResponse`.
         internal struct GetProfileResponse: Codable, Hashable, Sendable {
-            /// Reactions and side threads, beside the posts.
+            /// Reactions and threads, beside the posts.
             ///
             /// - Remark: Generated from `#/components/schemas/GetProfileResponse/activity`.
             internal var activity: [Components.Schemas.PostActivity]?
-            /// The summaries of the threads and channels they're in, and the channels they post in most.
+            /// The summaries of the channels they're in, and those they post in most.
             ///
             /// - Remark: Generated from `#/components/schemas/GetProfileResponse/linked`.
             internal var linked: Components.Schemas.Linked?
@@ -14108,8 +14113,8 @@ extension Components {
             /// Creates a new `GetProfileResponse`.
             ///
             /// - Parameters:
-            ///   - activity: Reactions and side threads, beside the posts.
-            ///   - linked: The summaries of the threads and channels they're in, and the channels they post in most.
+            ///   - activity: Reactions and threads, beside the posts.
+            ///   - linked: The summaries of the channels they're in, and those they post in most.
             ///   - member:
             ///   - page:
             ///   - posts: Their posts you can see, newest first.
@@ -14264,90 +14269,28 @@ extension Components {
                 case telemetry
             }
         }
-        /// What GetThread answers: the thread, who's in it and what's going on, and what it was asked to include.
+        /// What GetThread answers: the thread, with the summaries of what it links.
         ///
         /// - Remark: Generated from `#/components/schemas/GetThreadResponse`.
         internal struct GetThreadResponse: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/activity`.
-            internal var activity: [Components.Schemas.PostActivity]?
-            /// include_available: whom the reply box suggests for @, best first
-            ///
-            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/available`.
-            internal var available: [Components.Schemas.Available]?
-            /// include_posts: ListPosts' `after` for the posts before those, with order newest
-            ///
-            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/earlier`.
-            internal var earlier: Swift.String?
             /// - Remark: Generated from `#/components/schemas/GetThreadResponse/linked`.
             internal var linked: Components.Schemas.Linked?
-            /// include_pins: links pinned to it, first first
-            ///
-            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/pins`.
-            internal var pins: [Components.Schemas.ThreadPin]?
-            /// include_posts: the newest, oldest first
-            ///
-            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/posts`.
-            internal var posts: [Components.Schemas.Post]?
-            /// who's in it now
-            ///
-            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/present`.
-            internal var present: [Components.Schemas.Presence]?
-            /// include_runs: agents' runs going on in it, newest first
-            ///
-            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/runs`.
-            internal var runs: [Components.Schemas.Run]?
-            /// what's going on in it; empty when nothing is
-            ///
-            /// - Remark: Generated from `#/components/schemas/GetThreadResponse/status`.
-            internal var status: [Components.Schemas.StatusLine]?
             /// - Remark: Generated from `#/components/schemas/GetThreadResponse/thread`.
             internal var thread: Components.Schemas.Thread?
             /// Creates a new `GetThreadResponse`.
             ///
             /// - Parameters:
-            ///   - activity:
-            ///   - available: include_available: whom the reply box suggests for @, best first
-            ///   - earlier: include_posts: ListPosts' `after` for the posts before those, with order newest
             ///   - linked:
-            ///   - pins: include_pins: links pinned to it, first first
-            ///   - posts: include_posts: the newest, oldest first
-            ///   - present: who's in it now
-            ///   - runs: include_runs: agents' runs going on in it, newest first
-            ///   - status: what's going on in it; empty when nothing is
             ///   - thread:
             internal init(
-                activity: [Components.Schemas.PostActivity]? = nil,
-                available: [Components.Schemas.Available]? = nil,
-                earlier: Swift.String? = nil,
                 linked: Components.Schemas.Linked? = nil,
-                pins: [Components.Schemas.ThreadPin]? = nil,
-                posts: [Components.Schemas.Post]? = nil,
-                present: [Components.Schemas.Presence]? = nil,
-                runs: [Components.Schemas.Run]? = nil,
-                status: [Components.Schemas.StatusLine]? = nil,
                 thread: Components.Schemas.Thread? = nil
             ) {
-                self.activity = activity
-                self.available = available
-                self.earlier = earlier
                 self.linked = linked
-                self.pins = pins
-                self.posts = posts
-                self.present = present
-                self.runs = runs
-                self.status = status
                 self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
-                case activity
-                case available
-                case earlier
                 case linked
-                case pins
-                case posts
-                case present
-                case runs
-                case status
                 case thread
             }
         }
@@ -14618,10 +14561,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/GithubFollow`.
         internal struct GithubFollow: Codable, Hashable, Sendable {
-            /// The channel it posts in; a channel, not a DM.
+            /// The channel it posts in; a channel, not a DM. Unset when you make it: the repo's own channel, "github: owner/repo", made on its first follow and shared by every later one.
             ///
             /// - Remark: Generated from `#/components/schemas/GithubFollow/channel`.
-            internal var channel: Components.Schemas.ChannelRef
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/GithubFollow/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/GithubFollow/id`.
@@ -14633,12 +14576,12 @@ extension Components {
             /// Creates a new `GithubFollow`.
             ///
             /// - Parameters:
-            ///   - channel: The channel it posts in; a channel, not a DM.
+            ///   - channel: The channel it posts in; a channel, not a DM. Unset when you make it: the repo's own channel, "github: owner/repo", made on its first follow and shared by every later one.
             ///   - createdAt:
             ///   - id:
             ///   - repo: The repo: owner/name.
             internal init(
-                channel: Components.Schemas.ChannelRef,
+                channel: Components.Schemas.ChannelRef? = nil,
                 createdAt: Foundation.Date? = nil,
                 id: Swift.String? = nil,
                 repo: Swift.String? = nil
@@ -14929,7 +14872,7 @@ extension Components {
                 case repo
             }
         }
-        /// A thread's watch of a PR's CI.
+        /// A channel's watch of a PR's CI.
         ///
         /// - Remark: Generated from `#/components/schemas/GithubWatchRef`.
         internal struct GithubWatchRef: Codable, Hashable, Sendable {
@@ -15002,6 +14945,66 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case _extension = "extension"
                 case linked
+            }
+        }
+        /// One of your groups (MB-822): a name and an order of channels, seen by nobody else. A channel is in at most one of your groups; a DM may be in one too.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Group`.
+        internal struct Group: Codable, Hashable, Sendable {
+            /// in your order
+            ///
+            /// - Remark: Generated from `#/components/schemas/Group/channels`.
+            internal var channels: [Components.Schemas.ChannelRef]?
+            /// shown folded in your sidebar
+            ///
+            /// - Remark: Generated from `#/components/schemas/Group/folded`.
+            internal var folded: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/Group/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Group/name`.
+            internal var name: Swift.String?
+            /// Creates a new `Group`.
+            ///
+            /// - Parameters:
+            ///   - channels: in your order
+            ///   - folded: shown folded in your sidebar
+            ///   - id:
+            ///   - name:
+            internal init(
+                channels: [Components.Schemas.ChannelRef]? = nil,
+                folded: Swift.Bool? = nil,
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.channels = channels
+                self.folded = folded
+                self.id = id
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channels
+                case folded
+                case id
+                case name
+            }
+        }
+        /// One of a person's groups of channels: theirs alone, seen by nobody else (MB-822).
+        ///
+        /// - Remark: Generated from `#/components/schemas/GroupRef`.
+        internal struct GroupRef: Codable, Hashable, Sendable {
+            /// Core's id: grp_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GroupRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `GroupRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: grp_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
             }
         }
         /// One node's health: its parts, and what each needs.
@@ -15401,7 +15404,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Hill`.
         internal typealias Hill = Swift.String
-        /// A post that's for you, and why (docs/dev/replies.md): what your inbox lists, newest first. Not every post in threads you're in.
+        /// A post that's for you, and why (docs/dev/replies.md): what your inbox lists, newest first. Not every post in channels you're in.
         ///
         /// - Remark: Generated from `#/components/schemas/InboxItem`.
         internal struct InboxItem: Codable, Hashable, Sendable {
@@ -15444,7 +15447,7 @@ extension Components {
                 case why
             }
         }
-        /// Known values: WHY_UNSPECIFIED, WHY_JOB, WHY_NEEDS, WHY_MENTION, WHY_DM, WHY_REPLY, WHY_SIDE, WHY_THREAD
+        /// Known values: WHY_UNSPECIFIED, WHY_JOB, WHY_NEEDS, WHY_MENTION, WHY_DM, WHY_REPLY, WHY_FOLLOW, WHY_CHANNEL
         ///
         /// - Remark: Generated from `#/components/schemas/InboxItemWhy`.
         internal typealias InboxItemWhy = Swift.String
@@ -16032,7 +16035,7 @@ extension Components {
             internal var agents: [Components.Schemas.MemberRef]
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/call`.
             internal var call: Components.Schemas.CallRef
-            /// Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
+            /// Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's channel, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
             ///
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/force`.
             internal var force: Swift.Bool?
@@ -16043,7 +16046,7 @@ extension Components {
             /// - Parameters:
             ///   - agents:
             ///   - call:
-            ///   - force: Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
+            ///   - force: Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's channel, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
             ///   - workspace:
             internal init(
                 agents: [Components.Schemas.MemberRef],
@@ -17656,8 +17659,6 @@ extension Components {
             internal var tasks: [Components.Schemas.TaskSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/terminals`.
             internal var terminals: [Components.Schemas.TerminalSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/threads`.
-            internal var threads: [Components.Schemas.ThreadSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/workflowRuns`.
             internal var workflowRuns: [Components.Schemas.WorkflowRunSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/workflows`.
@@ -17685,7 +17686,6 @@ extension Components {
             ///   - sprints:
             ///   - tasks:
             ///   - terminals:
-            ///   - threads:
             ///   - workflowRuns:
             ///   - workflows:
             internal init(
@@ -17709,7 +17709,6 @@ extension Components {
                 sprints: [Components.Schemas.SprintSummary]? = nil,
                 tasks: [Components.Schemas.TaskSummary]? = nil,
                 terminals: [Components.Schemas.TerminalSummary]? = nil,
-                threads: [Components.Schemas.ThreadSummary]? = nil,
                 workflowRuns: [Components.Schemas.WorkflowRunSummary]? = nil,
                 workflows: [Components.Schemas.WorkflowSummary]? = nil
             ) {
@@ -17733,7 +17732,6 @@ extension Components {
                 self.sprints = sprints
                 self.tasks = tasks
                 self.terminals = terminals
-                self.threads = threads
                 self.workflowRuns = workflowRuns
                 self.workflows = workflows
             }
@@ -17758,7 +17756,6 @@ extension Components {
                 case sprints
                 case tasks
                 case terminals
-                case threads
                 case workflowRuns
                 case workflows
             }
@@ -17887,7 +17884,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ListAskedResponse`.
         internal struct ListAskedResponse: Codable, Hashable, Sendable {
-            /// What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            /// What's around each item's post (reactions, its thread, what its words name), in the items' order.
             ///
             /// - Remark: Generated from `#/components/schemas/ListAskedResponse/activity`.
             internal var activity: [Components.Schemas.PostActivity]?
@@ -17900,7 +17897,7 @@ extension Components {
             /// Creates a new `ListAskedResponse`.
             ///
             /// - Parameters:
-            ///   - activity: What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            ///   - activity: What's around each item's post (reactions, its thread, what its words name), in the items' order.
             ///   - items:
             ///   - linked: the summaries of everything they link, once each
             internal init(
@@ -17980,7 +17977,7 @@ extension Components {
         internal struct ListChannelsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListChannelsResponse/channels`.
             internal var channels: [Components.Schemas.Channel]?
-            /// the threads, posts and members they name
+            /// the posts, members and items they name
             ///
             /// - Remark: Generated from `#/components/schemas/ListChannelsResponse/linked`.
             internal var linked: Components.Schemas.Linked?
@@ -17990,7 +17987,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - channels:
-            ///   - linked: the threads, posts and members they name
+            ///   - linked: the posts, members and items they name
             ///   - page:
             internal init(
                 channels: [Components.Schemas.Channel]? = nil,
@@ -18223,7 +18220,7 @@ extension Components {
         internal struct ListFollowsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListFollowsResponse/follows`.
             internal var follows: [Components.Schemas.Follow]?
-            /// their posts and threads, once each
+            /// their posts and channels, once each
             ///
             /// - Remark: Generated from `#/components/schemas/ListFollowsResponse/linked`.
             internal var linked: Components.Schemas.Linked?
@@ -18231,7 +18228,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - follows:
-            ///   - linked: their posts and threads, once each
+            ///   - linked: their posts and channels, once each
             internal init(
                 follows: [Components.Schemas.Follow]? = nil,
                 linked: Components.Schemas.Linked? = nil
@@ -18362,7 +18359,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ListInboxResponse`.
         internal struct ListInboxResponse: Codable, Hashable, Sendable {
-            /// What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            /// What's around each item's post (reactions, its thread, what its words name), in the items' order.
             ///
             /// - Remark: Generated from `#/components/schemas/ListInboxResponse/activity`.
             internal var activity: [Components.Schemas.PostActivity]?
@@ -18381,7 +18378,7 @@ extension Components {
             /// Creates a new `ListInboxResponse`.
             ///
             /// - Parameters:
-            ///   - activity: What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            ///   - activity: What's around each item's post (reactions, its thread, what its words name), in the items' order.
             ///   - items:
             ///   - linked: the summaries of everything they link, once each
             ///   - page:
@@ -18693,7 +18690,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ListNeedsYouResponse`.
         internal struct ListNeedsYouResponse: Codable, Hashable, Sendable {
-            /// What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            /// What's around each item's post (reactions, its thread, what its words name), in the items' order.
             ///
             /// - Remark: Generated from `#/components/schemas/ListNeedsYouResponse/activity`.
             internal var activity: [Components.Schemas.PostActivity]?
@@ -18706,7 +18703,7 @@ extension Components {
             /// Creates a new `ListNeedsYouResponse`.
             ///
             /// - Parameters:
-            ///   - activity: What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            ///   - activity: What's around each item's post (reactions, its thread, what its words name), in the items' order.
             ///   - items:
             ///   - linked: the summaries of everything they link, once each
             internal init(
@@ -18819,7 +18816,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ListPostPinsResponse`.
         internal struct ListPostPinsResponse: Codable, Hashable, Sendable {
-            /// their posts, threads, channels and authors
+            /// their posts, channels and authors
             ///
             /// - Remark: Generated from `#/components/schemas/ListPostPinsResponse/linked`.
             internal var linked: Components.Schemas.Linked?
@@ -18830,7 +18827,7 @@ extension Components {
             /// Creates a new `ListPostPinsResponse`.
             ///
             /// - Parameters:
-            ///   - linked: their posts, threads, channels and authors
+            ///   - linked: their posts, channels and authors
             ///   - page:
             ///   - postPins:
             internal init(
@@ -18854,7 +18851,7 @@ extension Components {
         internal typealias ListPostsRequestOrder = Swift.String
         /// - Remark: Generated from `#/components/schemas/ListPostsResponse`.
         internal struct ListPostsResponse: Codable, Hashable, Sendable {
-            /// reactions, side threads, your pins and what their words name, beside them
+            /// reactions, threads, your pins and what their words name, beside them
             ///
             /// - Remark: Generated from `#/components/schemas/ListPostsResponse/activity`.
             internal var activity: [Components.Schemas.PostActivity]?
@@ -18869,7 +18866,7 @@ extension Components {
             /// Creates a new `ListPostsResponse`.
             ///
             /// - Parameters:
-            ///   - activity: reactions, side threads, your pins and what their words name, beside them
+            ///   - activity: reactions, threads, your pins and what their words name, beside them
             ///   - linked: the summaries of everything they link, once each
             ///   - page:
             ///   - posts:
@@ -19140,60 +19137,6 @@ extension Components {
                 case updatedAt
                 case updatedBy
                 case version
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/ListThreadFilesResponse`.
-        internal struct ListThreadFilesResponse: Codable, Hashable, Sendable {
-            /// each file's name, kind and picture
-            ///
-            /// - Remark: Generated from `#/components/schemas/ListThreadFilesResponse/linked`.
-            internal var linked: Components.Schemas.Linked?
-            /// - Remark: Generated from `#/components/schemas/ListThreadFilesResponse/threadFiles`.
-            internal var threadFiles: [Components.Schemas.ThreadFile]?
-            /// Creates a new `ListThreadFilesResponse`.
-            ///
-            /// - Parameters:
-            ///   - linked: each file's name, kind and picture
-            ///   - threadFiles:
-            internal init(
-                linked: Components.Schemas.Linked? = nil,
-                threadFiles: [Components.Schemas.ThreadFile]? = nil
-            ) {
-                self.linked = linked
-                self.threadFiles = threadFiles
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case linked
-                case threadFiles
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/ListThreadsResponse`.
-        internal struct ListThreadsResponse: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ListThreadsResponse/linked`.
-            internal var linked: Components.Schemas.Linked?
-            /// - Remark: Generated from `#/components/schemas/ListThreadsResponse/page`.
-            internal var page: Components.Schemas.PageInfo?
-            /// - Remark: Generated from `#/components/schemas/ListThreadsResponse/threads`.
-            internal var threads: [Components.Schemas.Thread]?
-            /// Creates a new `ListThreadsResponse`.
-            ///
-            /// - Parameters:
-            ///   - linked:
-            ///   - page:
-            ///   - threads:
-            internal init(
-                linked: Components.Schemas.Linked? = nil,
-                page: Components.Schemas.PageInfo? = nil,
-                threads: [Components.Schemas.Thread]? = nil
-            ) {
-                self.linked = linked
-                self.page = page
-                self.threads = threads
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case linked
-                case page
-                case threads
             }
         }
         /// - Remark: Generated from `#/components/schemas/ListTodoDaysResponse`.
@@ -20652,6 +20595,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/app`.
             internal var app: Swift.String?
+            /// The channel its button opens.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecord/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/NeedRecord/id`.
             internal var id: Swift.String?
             /// A blocked one's: what it's blocked on.
@@ -20678,10 +20625,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/state`.
             internal var state: Components.Schemas.NeedRecordState?
-            /// The thread its button opens.
-            ///
-            /// - Remark: Generated from `#/components/schemas/NeedRecord/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// One line.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/title`.
@@ -20703,6 +20646,7 @@ extension Components {
             ///   - agent: The agent it's about, from its id.
             ///   - alert: It notifies you (alerts.py): blocked on you or failed, not done.
             ///   - app: The program that reported it (claude-code, terraform).
+            ///   - channel: The channel its button opens.
             ///   - id:
             ///   - kind: A blocked one's: what it's blocked on.
             ///   - msg: One line.
@@ -20710,7 +20654,6 @@ extension Components {
             ///   - post: The post its button opens.
             ///   - progress: 0 to 100, when it's known.
             ///   - state: Needs you shows blocked and error ones, and a done one until you've seen it.
-            ///   - thread: The thread its button opens.
             ///   - title: One line.
             ///   - updatedAt:
             ///   - version: Goes up each time it changes: give it when you acknowledge or dismiss it.
@@ -20720,6 +20663,7 @@ extension Components {
                 agent: Components.Schemas.MemberRef? = nil,
                 alert: Swift.Bool? = nil,
                 app: Swift.String? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 id: Swift.String? = nil,
                 kind: Components.Schemas.NeedRecordKind? = nil,
                 msg: Swift.String? = nil,
@@ -20727,7 +20671,6 @@ extension Components {
                 post: Components.Schemas.PostRef? = nil,
                 progress: Swift.Int32? = nil,
                 state: Components.Schemas.NeedRecordState? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
                 version: Swift.String? = nil,
@@ -20737,6 +20680,7 @@ extension Components {
                 self.agent = agent
                 self.alert = alert
                 self.app = app
+                self.channel = channel
                 self.id = id
                 self.kind = kind
                 self.msg = msg
@@ -20744,7 +20688,6 @@ extension Components {
                 self.post = post
                 self.progress = progress
                 self.state = state
-                self.thread = thread
                 self.title = title
                 self.updatedAt = updatedAt
                 self.version = version
@@ -20755,6 +20698,7 @@ extension Components {
                 case agent
                 case alert
                 case app
+                case channel
                 case id
                 case kind
                 case msg
@@ -20762,7 +20706,6 @@ extension Components {
                 case post
                 case progress
                 case state
-                case thread
                 case title
                 case updatedAt
                 case version
@@ -22353,6 +22296,8 @@ extension Components {
             internal var githubInstallation: Components.Schemas.GithubInstallationRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/githubWatch`.
             internal var githubWatch: Components.Schemas.GithubWatchRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/group`.
+            internal var group: Components.Schemas.GroupRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/initiative`.
             internal var initiative: Components.Schemas.InitiativeRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/item`.
@@ -22405,8 +22350,6 @@ extension Components {
             internal var terminal: Components.Schemas.TerminalRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/theme`.
             internal var theme: Components.Schemas.ThemeRef?
-            /// - Remark: Generated from `#/components/schemas/ObjectRef/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/timing`.
             internal var timing: Components.Schemas.TimingRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/todo`.
@@ -22445,6 +22388,7 @@ extension Components {
             ///   - githubFollow:
             ///   - githubInstallation:
             ///   - githubWatch:
+            ///   - group:
             ///   - initiative:
             ///   - item:
             ///   - job:
@@ -22471,7 +22415,6 @@ extension Components {
             ///   - task:
             ///   - terminal:
             ///   - theme:
-            ///   - thread:
             ///   - timing:
             ///   - todo:
             ///   - upload:
@@ -22498,6 +22441,7 @@ extension Components {
                 githubFollow: Components.Schemas.GithubFollowRef? = nil,
                 githubInstallation: Components.Schemas.GithubInstallationRef? = nil,
                 githubWatch: Components.Schemas.GithubWatchRef? = nil,
+                group: Components.Schemas.GroupRef? = nil,
                 initiative: Components.Schemas.InitiativeRef? = nil,
                 item: Components.Schemas.ItemRef? = nil,
                 job: Components.Schemas.JobRef? = nil,
@@ -22524,7 +22468,6 @@ extension Components {
                 task: Components.Schemas.TaskRef? = nil,
                 terminal: Components.Schemas.TerminalRef? = nil,
                 theme: Components.Schemas.ThemeRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 timing: Components.Schemas.TimingRef? = nil,
                 todo: Components.Schemas.TodoRef? = nil,
                 upload: Components.Schemas.UploadRef? = nil,
@@ -22551,6 +22494,7 @@ extension Components {
                 self.githubFollow = githubFollow
                 self.githubInstallation = githubInstallation
                 self.githubWatch = githubWatch
+                self.group = group
                 self.initiative = initiative
                 self.item = item
                 self.job = job
@@ -22577,7 +22521,6 @@ extension Components {
                 self.task = task
                 self.terminal = terminal
                 self.theme = theme
-                self.thread = thread
                 self.timing = timing
                 self.todo = todo
                 self.upload = upload
@@ -22605,6 +22548,7 @@ extension Components {
                 case githubFollow
                 case githubInstallation
                 case githubWatch
+                case group
                 case initiative
                 case item
                 case job
@@ -22631,7 +22575,6 @@ extension Components {
                 case task
                 case terminal
                 case theme
-                case thread
                 case timing
                 case todo
                 case upload
@@ -22677,35 +22620,35 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/OfferGithubAppResponse`.
         internal struct OfferGithubAppResponse: Codable, Hashable, Sendable {
+            /// The DM it's in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OfferGithubAppResponse/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/OfferGithubAppResponse/linked`.
             internal var linked: Components.Schemas.Linked?
             /// Who got the one-time link: the board's owner.
             ///
             /// - Remark: Generated from `#/components/schemas/OfferGithubAppResponse/sentTo`.
             internal var sentTo: Components.Schemas.MemberRef?
-            /// The DM thread it's in.
-            ///
-            /// - Remark: Generated from `#/components/schemas/OfferGithubAppResponse/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `OfferGithubAppResponse`.
             ///
             /// - Parameters:
+            ///   - channel: The DM it's in.
             ///   - linked:
             ///   - sentTo: Who got the one-time link: the board's owner.
-            ///   - thread: The DM thread it's in.
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 linked: Components.Schemas.Linked? = nil,
-                sentTo: Components.Schemas.MemberRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                sentTo: Components.Schemas.MemberRef? = nil
             ) {
+                self.channel = channel
                 self.linked = linked
                 self.sentTo = sentTo
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case linked
                 case sentTo
-                case thread
             }
         }
         /// A file a node offered: what it is and where it was.
@@ -22817,10 +22760,14 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/OpenPaneRequest`.
         internal struct OpenPaneRequest: Codable, Hashable, Sendable {
-            /// Beside this pane, or in this tab; else beside the thread you're working in.
+            /// Beside this pane, or in this tab; else beside the channel you're working in.
             ///
             /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/at`.
             internal var at: Swift.String?
+            /// A channel.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// Which of their devices, when they have more than one (read_pane_layout lists them).
             ///
             /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/device`.
@@ -22869,16 +22816,13 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/terminalOf`.
             internal var terminalOf: Components.Schemas.MemberRef?
-            /// A thread.
-            ///
-            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `OpenPaneRequest`.
             ///
             /// - Parameters:
-            ///   - at: Beside this pane, or in this tab; else beside the thread you're working in.
+            ///   - at: Beside this pane, or in this tab; else beside the channel you're working in.
+            ///   - channel: A channel.
             ///   - device: Which of their devices, when they have more than one (read_pane_layout lists them).
             ///   - _extension: An extension's pane: the extension, like linear.
             ///   - list: One of the app's lists.
@@ -22891,10 +22835,10 @@ extension Components {
             ///   - split: Side by side (h) or one above the other (v): h unless you say.
             ///   - target: What the extension's pane shows, as it takes it, like {"project": "ALA"} for linear's board. Free-form on purpose: the extension's own.
             ///   - terminalOf: A terminal on an agent's session.
-            ///   - thread: A thread.
             ///   - workspace:
             internal init(
                 at: Swift.String? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 device: Components.Schemas.DeviceRef? = nil,
                 _extension: Components.Schemas.ExtensionRef? = nil,
                 list: Components.Schemas.PaneList? = nil,
@@ -22907,10 +22851,10 @@ extension Components {
                 split: Components.Schemas.PaneLayoutSplitAxis? = nil,
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 terminalOf: Components.Schemas.MemberRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.at = at
+                self.channel = channel
                 self.device = device
                 self._extension = _extension
                 self.list = list
@@ -22923,11 +22867,11 @@ extension Components {
                 self.split = split
                 self.target = target
                 self.terminalOf = terminalOf
-                self.thread = thread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case at
+                case channel
                 case device
                 case _extension = "extension"
                 case list
@@ -22940,7 +22884,6 @@ extension Components {
                 case split
                 case target
                 case terminalOf
-                case thread
                 case workspace
             }
         }
@@ -23372,6 +23315,8 @@ extension Components {
         internal struct PaneContext: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PaneContext/agent`.
             internal var agent: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/PaneContext/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/PaneContext/end`.
             internal var end: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/PaneContext/file`.
@@ -23388,47 +23333,45 @@ extension Components {
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PaneContext/post`.
             internal var post: Components.Schemas.PostRef?
-            /// - Remark: Generated from `#/components/schemas/PaneContext/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PaneContext`.
             ///
             /// - Parameters:
             ///   - agent:
+            ///   - channel:
             ///   - end:
             ///   - file:
             ///   - item: A task, epic or project: its ref (MB-321) or id.
             ///   - line:
             ///   - path: A place in a file: its path, and lines from `line` to `end`.
             ///   - post:
-            ///   - thread:
             internal init(
                 agent: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 end: Swift.Int32? = nil,
                 file: Components.Schemas.FileRef? = nil,
                 item: Components.Schemas.ItemRef? = nil,
                 line: Swift.Int32? = nil,
                 path: Swift.String? = nil,
-                post: Components.Schemas.PostRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                post: Components.Schemas.PostRef? = nil
             ) {
                 self.agent = agent
+                self.channel = channel
                 self.end = end
                 self.file = file
                 self.item = item
                 self.line = line
                 self.path = path
                 self.post = post
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
+                case channel
                 case end
                 case file
                 case item
                 case line
                 case path
                 case post
-                case thread
             }
         }
         /// A pane's control (docs/dev/panes.md, Control ops). opened, title, closed, direct, controlled and resume are the node's; context, resend and get the app's; close either's (and core's); control core's. Core drops one from the wrong side.
@@ -24528,7 +24471,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/PaneLayoutNode`.
         internal struct PaneLayoutNode: Codable, Hashable, Sendable {
-            /// How to open a pane: one of core's kinds (thread, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
+            /// How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneLayoutNode/pane`.
             internal var pane: OpenAPIRuntime.OpenAPIObjectContainer?
@@ -24537,7 +24480,7 @@ extension Components {
             /// Creates a new `PaneLayoutNode`.
             ///
             /// - Parameters:
-            ///   - pane: How to open a pane: one of core's kinds (thread, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
+            ///   - pane: How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
             ///   - split:
             internal init(
                 pane: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
@@ -24638,7 +24581,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PaneList`.
         internal typealias PaneList = Swift.String
-        /// pane.open: an extension's pane opened for a person, beside a thread, or a call's (VOICE-16).
+        /// pane.open: an extension's pane opened for a person, beside a channel, or a call's (VOICE-16).
         ///
         /// - Remark: Generated from `#/components/schemas/PaneOpenParams`.
         internal struct PaneOpenParams: Codable, Hashable, Sendable {
@@ -24727,6 +24670,8 @@ extension Components {
         internal struct PaneOpenParamsContext: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/agent`.
             internal var agent: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/end`.
             internal var end: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/file`.
@@ -24739,47 +24684,45 @@ extension Components {
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/post`.
             internal var post: Components.Schemas.PostRef?
-            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PaneOpenParamsContext`.
             ///
             /// - Parameters:
             ///   - agent:
+            ///   - channel:
             ///   - end:
             ///   - file:
             ///   - item:
             ///   - line:
             ///   - path:
             ///   - post:
-            ///   - thread:
             internal init(
                 agent: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 end: Swift.Int32? = nil,
                 file: Components.Schemas.FileRef? = nil,
                 item: Components.Schemas.ItemRef? = nil,
                 line: Swift.Int32? = nil,
                 path: Swift.String? = nil,
-                post: Components.Schemas.PostRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                post: Components.Schemas.PostRef? = nil
             ) {
                 self.agent = agent
+                self.channel = channel
                 self.end = end
                 self.file = file
                 self.item = item
                 self.line = line
                 self.path = path
                 self.post = post
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
+                case channel
                 case end
                 case file
                 case item
                 case line
                 case path
                 case post
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/PaneOpenParamsViewer`.
@@ -25132,6 +25075,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PermissionAddParams/askedBy`.
             internal var askedBy: Components.Schemas.MemberRef?
+            /// The channel it was asked in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/PermissionAddParams/file`.
             internal var file: Swift.String?
             /// permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
@@ -25144,43 +25091,41 @@ extension Components {
             internal var rule: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PermissionAddParams/signed`.
             internal var signed: Components.Schemas.Signed?
-            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PermissionAddParams`.
             ///
             /// - Parameters:
             ///   - askedBy: Who asked for it.
+            ///   - channel: The channel it was asked in.
             ///   - file:
             ///   - list: permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
             ///   - request:
             ///   - rule:
             ///   - signed:
-            ///   - thread:
             internal init(
                 askedBy: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 file: Swift.String? = nil,
                 list: Swift.String? = nil,
                 request: Components.Schemas.PermissionRef,
                 rule: Swift.String? = nil,
-                signed: Components.Schemas.Signed? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                signed: Components.Schemas.Signed? = nil
             ) {
                 self.askedBy = askedBy
+                self.channel = channel
                 self.file = file
                 self.list = list
                 self.request = request
                 self.rule = rule
                 self.signed = signed
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case askedBy
+                case channel
                 case file
                 case list
                 case request
                 case rule
                 case signed
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/PermissionAddResult`.
@@ -25355,30 +25300,30 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PinPostRequest/post`.
             internal var post: Components.Schemas.PostRef
-            /// With its side thread: the pin opens there.
+            /// With its thread: the pin opens there.
             ///
-            /// - Remark: Generated from `#/components/schemas/PinPostRequest/side`.
-            internal var side: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/PinPostRequest/withThread`.
+            internal var withThread: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/PinPostRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `PinPostRequest`.
             ///
             /// - Parameters:
             ///   - post: The post.
-            ///   - side: With its side thread: the pin opens there.
+            ///   - withThread: With its thread: the pin opens there.
             ///   - workspace:
             internal init(
                 post: Components.Schemas.PostRef,
-                side: Swift.Bool? = nil,
+                withThread: Swift.Bool? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.post = post
-                self.side = side
+                self.withThread = withThread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case post
-                case side
+                case withThread
                 case workspace
             }
         }
@@ -25428,8 +25373,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Post`.
         internal struct Post: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/Post/alsoInThread`.
-            internal var alsoInThread: Swift.Bool?
+            /// A reply shown in the channel too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Post/alsoInChannel`.
+            internal var alsoInChannel: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Post/author`.
             internal var author: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Post/blocks`.
@@ -25438,13 +25385,19 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Post/call`.
             internal var call: Components.Schemas.CallRef?
+            /// - Remark: Generated from `#/components/schemas/Post/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/Post/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Post/editedAt`.
             internal var editedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Post/id`.
             internal var id: Swift.String?
-            /// Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
+            /// A reply: the thread it's in, named by its first post. Unset: in the channel itself.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Post/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
+            /// Its own task, epic or project: the one it carries, or the one its channel is for. A task's in `tasks` too, first.
             ///
             /// - Remark: Generated from `#/components/schemas/Post/item`.
             internal var item: Components.Schemas.ObjectRef?
@@ -25456,84 +25409,80 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Post/machine`.
             internal var machine: Components.Schemas.MachineRef?
+            /// the post it answers, shown as its reply
+            ///
             /// - Remark: Generated from `#/components/schemas/Post/replyTo`.
             internal var replyTo: Components.Schemas.PostRef?
-            /// in that post's side thread
-            ///
-            /// - Remark: Generated from `#/components/schemas/Post/sideOf`.
-            internal var sideOf: Components.Schemas.PostRef?
             /// The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).
             ///
             /// - Remark: Generated from `#/components/schemas/Post/tasks`.
             internal var tasks: [Components.Schemas.TaskRef]?
-            /// - Remark: Generated from `#/components/schemas/Post/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `Post`.
             ///
             /// - Parameters:
-            ///   - alsoInThread:
+            ///   - alsoInChannel: A reply shown in the channel too.
             ///   - author:
             ///   - blocks:
             ///   - call: The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall).
+            ///   - channel:
             ///   - createdAt:
             ///   - editedAt:
             ///   - id:
-            ///   - item: Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
+            ///   - inThread: A reply: the thread it's in, named by its first post. Unset: in the channel itself.
+            ///   - item: Its own task, epic or project: the one it carries, or the one its channel is for. A task's in `tasks` too, first.
             ///   - links: Pages outside Pointman it links (EXT-83): chips under it that open them.
             ///   - machine: the computer an agent posted from
-            ///   - replyTo:
-            ///   - sideOf: in that post's side thread
+            ///   - replyTo: the post it answers, shown as its reply
             ///   - tasks: The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).
-            ///   - thread:
             internal init(
-                alsoInThread: Swift.Bool? = nil,
+                alsoInChannel: Swift.Bool? = nil,
                 author: Components.Schemas.MemberRef? = nil,
                 blocks: [Components.Schemas.Block]? = nil,
                 call: Components.Schemas.CallRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 createdAt: Foundation.Date? = nil,
                 editedAt: Foundation.Date? = nil,
                 id: Swift.String? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
                 item: Components.Schemas.ObjectRef? = nil,
                 links: [Swift.String]? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
                 replyTo: Components.Schemas.PostRef? = nil,
-                sideOf: Components.Schemas.PostRef? = nil,
-                tasks: [Components.Schemas.TaskRef]? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                tasks: [Components.Schemas.TaskRef]? = nil
             ) {
-                self.alsoInThread = alsoInThread
+                self.alsoInChannel = alsoInChannel
                 self.author = author
                 self.blocks = blocks
                 self.call = call
+                self.channel = channel
                 self.createdAt = createdAt
                 self.editedAt = editedAt
                 self.id = id
+                self.inThread = inThread
                 self.item = item
                 self.links = links
                 self.machine = machine
                 self.replyTo = replyTo
-                self.sideOf = sideOf
                 self.tasks = tasks
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
-                case alsoInThread
+                case alsoInChannel
                 case author
                 case blocks
                 case call
+                case channel
                 case createdAt
                 case editedAt
                 case id
+                case inThread
                 case item
                 case links
                 case machine
                 case replyTo
-                case sideOf
                 case tasks
-                case thread
             }
         }
-        /// What's around a post, read beside it: others' reactions, its side thread, your pin, what its words name.
+        /// What's around a post, read beside it: others' reactions, its thread, your pin, what its words name.
         ///
         /// - Remark: Generated from `#/components/schemas/PostActivity`.
         internal struct PostActivity: Codable, Hashable, Sendable {
@@ -25547,8 +25496,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostActivity/refs`.
             internal var refs: [Components.Schemas.TextRef]?
-            /// - Remark: Generated from `#/components/schemas/PostActivity/side`.
-            internal var side: Components.Schemas.SideThread?
+            /// its replies, once it has some
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostActivity/thread`.
+            internal var thread: Components.Schemas.Thread?
             /// Creates a new `PostActivity`.
             ///
             /// - Parameters:
@@ -25556,29 +25507,29 @@ extension Components {
             ///   - post:
             ///   - reactions:
             ///   - refs: what its text names, in order; empty for an older post until the backfill reaches it
-            ///   - side:
+            ///   - thread: its replies, once it has some
             internal init(
                 pinned: Components.Schemas.PostActivityPinned? = nil,
                 post: Components.Schemas.PostRef? = nil,
                 reactions: [Components.Schemas.Reaction]? = nil,
                 refs: [Components.Schemas.TextRef]? = nil,
-                side: Components.Schemas.SideThread? = nil
+                thread: Components.Schemas.Thread? = nil
             ) {
                 self.pinned = pinned
                 self.post = post
                 self.reactions = reactions
                 self.refs = refs
-                self.side = side
+                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case pinned
                 case post
                 case reactions
                 case refs
-                case side
+                case thread
             }
         }
-        /// Known values: PINNED_UNSPECIFIED, PINNED_POST, PINNED_SIDE
+        /// Known values: PINNED_UNSPECIFIED, PINNED_POST, PINNED_THREAD
         ///
         /// - Remark: Generated from `#/components/schemas/PostActivityPinned`.
         internal typealias PostActivityPinned = Swift.String
@@ -25586,7 +25537,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PostPin`.
         internal struct PostPin: Codable, Hashable, Sendable {
-            /// Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
+            /// Its thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
             ///
             /// - Remark: Generated from `#/components/schemas/PostPin/activeAt`.
             internal var activeAt: Foundation.Date?
@@ -25600,7 +25551,11 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostPin/excerpt`.
             internal var excerpt: Swift.String?
-            /// its post (or its channel) was deleted since
+            /// a reply's: the thread it's in, by its first post
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostPin/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
+            /// its post was deleted since
             ///
             /// - Remark: Generated from `#/components/schemas/PostPin/missing`.
             internal var missing: Swift.Bool?
@@ -25608,63 +25563,61 @@ extension Components {
             internal var pinnedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/PostPin/post`.
             internal var post: Components.Schemas.PostRef?
-            /// pinned with its side thread: it opens there
-            ///
-            /// - Remark: Generated from `#/components/schemas/PostPin/side`.
-            internal var side: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/PostPin/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
-            /// replies by others in its side thread past where you've read it to
+            /// replies by others in its thread past where you've read it to
             ///
             /// - Remark: Generated from `#/components/schemas/PostPin/unread`.
             internal var unread: Swift.Int32?
+            /// pinned with its thread: it opens there
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostPin/withThread`.
+            internal var withThread: Swift.Bool?
             /// Creates a new `PostPin`.
             ///
             /// - Parameters:
-            ///   - activeAt: Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
+            ///   - activeAt: Its thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
             ///   - author: the post's
             ///   - channel:
             ///   - excerpt: its words on one line, at most 200 characters; empty once it's gone
-            ///   - missing: its post (or its channel) was deleted since
+            ///   - inThread: a reply's: the thread it's in, by its first post
+            ///   - missing: its post was deleted since
             ///   - pinnedAt:
             ///   - post:
-            ///   - side: pinned with its side thread: it opens there
-            ///   - thread:
-            ///   - unread: replies by others in its side thread past where you've read it to
+            ///   - unread: replies by others in its thread past where you've read it to
+            ///   - withThread: pinned with its thread: it opens there
             internal init(
                 activeAt: Foundation.Date? = nil,
                 author: Components.Schemas.MemberRef? = nil,
                 channel: Components.Schemas.ChannelRef? = nil,
                 excerpt: Swift.String? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
                 missing: Swift.Bool? = nil,
                 pinnedAt: Foundation.Date? = nil,
                 post: Components.Schemas.PostRef? = nil,
-                side: Swift.Bool? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
-                unread: Swift.Int32? = nil
+                unread: Swift.Int32? = nil,
+                withThread: Swift.Bool? = nil
             ) {
                 self.activeAt = activeAt
                 self.author = author
                 self.channel = channel
                 self.excerpt = excerpt
+                self.inThread = inThread
                 self.missing = missing
                 self.pinnedAt = pinnedAt
                 self.post = post
-                self.side = side
-                self.thread = thread
                 self.unread = unread
+                self.withThread = withThread
             }
             internal enum CodingKeys: String, CodingKey {
                 case activeAt
                 case author
                 case channel
                 case excerpt
+                case inThread
                 case missing
                 case pinnedAt
                 case post
-                case side
-                case thread
                 case unread
+                case withThread
             }
         }
         /// A post.
@@ -25690,6 +25643,8 @@ extension Components {
         internal struct PostSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PostSummary/author`.
             internal var author: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/PostSummary/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/PostSummary/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/PostSummary/id`.
@@ -25698,38 +25653,36 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostSummary/preview`.
             internal var preview: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/PostSummary/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PostSummary`.
             ///
             /// - Parameters:
             ///   - author:
+            ///   - channel:
             ///   - createdAt:
             ///   - id:
             ///   - preview: the start of its words
-            ///   - thread:
             internal init(
                 author: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 createdAt: Foundation.Date? = nil,
                 id: Swift.String? = nil,
-                preview: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                preview: Swift.String? = nil
             ) {
                 self.author = author
+                self.channel = channel
                 self.createdAt = createdAt
                 self.id = id
                 self.preview = preview
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case author
+                case channel
                 case createdAt
                 case id
                 case preview
-                case thread
             }
         }
-        /// Someone in a thread now (thread.present keeps it current).
+        /// Someone in a channel now (channel.present keeps it current).
         ///
         /// - Remark: Generated from `#/components/schemas/Presence`.
         internal struct Presence: Codable, Hashable, Sendable {
@@ -25743,7 +25696,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Presence/until`.
             internal var until: Foundation.Date?
-            /// a run of theirs is working on this thread
+            /// a run of theirs is working in this channel
             ///
             /// - Remark: Generated from `#/components/schemas/Presence/working`.
             internal var working: Swift.Bool?
@@ -25754,7 +25707,7 @@ extension Components {
             ///   - member:
             ///   - state:
             ///   - until: when an active face goes, unless something new happens
-            ///   - working: a run of theirs is working on this thread
+            ///   - working: a run of theirs is working in this channel
             internal init(
                 doing: Swift.String? = nil,
                 member: Components.Schemas.MemberRef? = nil,
@@ -25788,6 +25741,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Profile/channels`.
             internal var channels: [Components.Schemas.ProfileChannelPosts]?
+            /// The channels they made.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Profile/channelsMade`.
+            internal var channelsMade: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/Profile/firstPostAt`.
             internal var firstPostAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Profile/lastPostAt`.
@@ -25796,39 +25753,37 @@ extension Components {
             internal var member: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Profile/posts`.
             internal var posts: Swift.Int32?
-            /// - Remark: Generated from `#/components/schemas/Profile/threads`.
-            internal var threads: Swift.Int32?
             /// Creates a new `Profile`.
             ///
             /// - Parameters:
             ///   - channels: Where they post most, most first.
+            ///   - channelsMade: The channels they made.
             ///   - firstPostAt:
             ///   - lastPostAt:
             ///   - member:
             ///   - posts:
-            ///   - threads:
             internal init(
                 channels: [Components.Schemas.ProfileChannelPosts]? = nil,
+                channelsMade: Swift.Int32? = nil,
                 firstPostAt: Foundation.Date? = nil,
                 lastPostAt: Foundation.Date? = nil,
                 member: Components.Schemas.MemberRef? = nil,
-                posts: Swift.Int32? = nil,
-                threads: Swift.Int32? = nil
+                posts: Swift.Int32? = nil
             ) {
                 self.channels = channels
+                self.channelsMade = channelsMade
                 self.firstPostAt = firstPostAt
                 self.lastPostAt = lastPostAt
                 self.member = member
                 self.posts = posts
-                self.threads = threads
             }
             internal enum CodingKeys: String, CodingKey {
                 case channels
+                case channelsMade
                 case firstPostAt
                 case lastPostAt
                 case member
                 case posts
-                case threads
             }
         }
         /// - Remark: Generated from `#/components/schemas/ProfileChannelPosts`.
@@ -25915,14 +25870,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Project/archivedAt`.
             internal var archivedAt: Foundation.Date?
-            /// Auto mode: when an item's last open need closes, its agents are told in its thread.
+            /// Auto mode: when an item's last open need closes, its agents are told in its channel.
             ///
             /// - Remark: Generated from `#/components/schemas/Project/auto`.
             internal var auto: Swift.Bool?
-            /// The channel its items' threads go in (else #projects).
-            ///
-            /// - Remark: Generated from `#/components/schemas/Project/channel`.
-            internal var channel: Components.Schemas.ChannelRef?
             /// What it's for, in a sentence.
             ///
             /// - Remark: Generated from `#/components/schemas/Project/goal`.
@@ -25965,8 +25916,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - archivedAt: unset: live
-            ///   - auto: Auto mode: when an item's last open need closes, its agents are told in its thread.
-            ///   - channel: The channel its items' threads go in (else #projects).
+            ///   - auto: Auto mode: when an item's last open need closes, its agents are told in its channel.
             ///   - goal: What it's for, in a sentence.
             ///   - id:
             ///   - initiative: The initiative it's under.
@@ -25981,7 +25931,6 @@ extension Components {
             internal init(
                 archivedAt: Foundation.Date? = nil,
                 auto: Swift.Bool? = nil,
-                channel: Components.Schemas.ChannelRef? = nil,
                 goal: Swift.String? = nil,
                 id: Swift.String? = nil,
                 initiative: Components.Schemas.InitiativeRef? = nil,
@@ -25996,7 +25945,6 @@ extension Components {
             ) {
                 self.archivedAt = archivedAt
                 self.auto = auto
-                self.channel = channel
                 self.goal = goal
                 self.id = id
                 self.initiative = initiative
@@ -26012,7 +25960,6 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case archivedAt
                 case auto
-                case channel
                 case goal
                 case id
                 case initiative
@@ -26141,8 +26088,14 @@ extension Components {
             internal var by: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/PublishParams/caption`.
             internal var caption: Swift.String?
+            /// The channel to post it in.
+            ///
             /// - Remark: Generated from `#/components/schemas/PublishParams/channel`.
             internal var channel: Components.Schemas.ChannelRef?
+            /// A thread in that channel, by its first post: it's posted as a reply there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PublishParams/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/PublishParams/job`.
             internal var job: Components.Schemas.JobRef?
             /// What the card's button opens.
@@ -26155,59 +26108,49 @@ extension Components {
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PublishParams/text`.
             internal var text: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/PublishParams/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
-            /// A new thread's title.
-            ///
-            /// - Remark: Generated from `#/components/schemas/PublishParams/title`.
-            internal var title: Swift.String?
             /// Creates a new `PublishParams`.
             ///
             /// - Parameters:
             ///   - asIs: Posted as it is, not converted.
             ///   - by:
             ///   - caption:
-            ///   - channel:
+            ///   - channel: The channel to post it in.
+            ///   - inThread: A thread in that channel, by its first post: it's posted as a reply there.
             ///   - job:
             ///   - link: What the card's button opens.
             ///   - path: The file or folder, relative to the watched folder (or absolute).
             ///   - text:
-            ///   - thread:
-            ///   - title: A new thread's title.
             internal init(
                 asIs: Swift.Bool? = nil,
                 by: Components.Schemas.MemberRef? = nil,
                 caption: Swift.String? = nil,
                 channel: Components.Schemas.ChannelRef? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
                 job: Components.Schemas.JobRef? = nil,
                 link: Components.Schemas.PublishParamsLink? = nil,
                 path: Swift.String? = nil,
-                text: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
-                title: Swift.String? = nil
+                text: Swift.String? = nil
             ) {
                 self.asIs = asIs
                 self.by = by
                 self.caption = caption
                 self.channel = channel
+                self.inThread = inThread
                 self.job = job
                 self.link = link
                 self.path = path
                 self.text = text
-                self.thread = thread
-                self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
                 case asIs
                 case by
                 case caption
                 case channel
+                case inThread
                 case job
                 case link
                 case path
                 case text
-                case thread
-                case title
             }
         }
         /// - Remark: Generated from `#/components/schemas/PublishParamsLink`.
@@ -27068,6 +27011,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/RenderJoinParams`.
         internal struct RenderJoinParams: Codable, Hashable, Sendable {
+            /// The channel it's posted in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// Its file: an asset link.
             ///
             /// - Remark: Generated from `#/components/schemas/RenderJoinParams/file`.
@@ -27084,39 +27031,37 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RenderJoinParams/render`.
             internal var render: Components.Schemas.JobRef
-            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `RenderJoinParams`.
             ///
             /// - Parameters:
+            ///   - channel: The channel it's posted in.
             ///   - file: Its file: an asset link.
             ///   - kind: Its kind (blender.render).
             ///   - name:
             ///   - parts:
             ///   - render: The render that was split.
-            ///   - thread:
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 file: Swift.String? = nil,
                 kind: Swift.String? = nil,
                 name: Swift.String? = nil,
                 parts: [Components.Schemas.RenderJoinParamsPart],
-                render: Components.Schemas.JobRef,
-                thread: Components.Schemas.ThreadRef? = nil
+                render: Components.Schemas.JobRef
             ) {
+                self.channel = channel
                 self.file = file
                 self.kind = kind
                 self.name = name
                 self.parts = parts
                 self.render = render
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case file
                 case kind
                 case name
                 case parts
                 case render
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart`.
@@ -27407,7 +27352,7 @@ extension Components {
                 case workspace
             }
         }
-        /// What RestoreChannel answers: the channel, with the summaries of what it links.
+        /// What RestoreChannel answers: the channel, open again, with the summaries of what it links.
         ///
         /// - Remark: Generated from `#/components/schemas/RestoreChannelResponse`.
         internal struct RestoreChannelResponse: Codable, Hashable, Sendable {
@@ -27480,56 +27425,6 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case project
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest`.
-        internal struct RestoreThreadRequest: Codable, Hashable, Sendable {
-            /// The thread.
-            ///
-            /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef
-            /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceRef?
-            /// Creates a new `RestoreThreadRequest`.
-            ///
-            /// - Parameters:
-            ///   - thread: The thread.
-            ///   - workspace:
-            internal init(
-                thread: Components.Schemas.ThreadRef,
-                workspace: Components.Schemas.WorkspaceRef? = nil
-            ) {
-                self.thread = thread
-                self.workspace = workspace
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case thread
-                case workspace
-            }
-        }
-        /// What RestoreThread answers: the thread, open again, with the summaries of what it links.
-        ///
-        /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse`.
-        internal struct RestoreThreadResponse: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse/linked`.
-            internal var linked: Components.Schemas.Linked?
-            /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse/thread`.
-            internal var thread: Components.Schemas.Thread?
-            /// Creates a new `RestoreThreadResponse`.
-            ///
-            /// - Parameters:
-            ///   - linked:
-            ///   - thread:
-            internal init(
-                linked: Components.Schemas.Linked? = nil,
-                thread: Components.Schemas.Thread? = nil
-            ) {
-                self.linked = linked
-                self.thread = thread
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case linked
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/RevealSecretRequest`.
@@ -27734,8 +27629,6 @@ extension Components {
             internal var steps: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/Run/summary`.
             internal var summary: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/Run/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// The post that woke it.
             ///
             /// - Remark: Generated from `#/components/schemas/Run/trigger`.
@@ -27755,7 +27648,6 @@ extension Components {
             ///   - state:
             ///   - steps: Its tool calls so far.
             ///   - summary:
-            ///   - thread:
             ///   - trigger: The post that woke it.
             internal init(
                 activity: Swift.String? = nil,
@@ -27770,7 +27662,6 @@ extension Components {
                 state: Components.Schemas.RunState? = nil,
                 steps: Swift.Int32? = nil,
                 summary: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 trigger: Components.Schemas.PostRef? = nil
             ) {
                 self.activity = activity
@@ -27785,7 +27676,6 @@ extension Components {
                 self.state = state
                 self.steps = steps
                 self.summary = summary
-                self.thread = thread
                 self.trigger = trigger
             }
             internal enum CodingKeys: String, CodingKey {
@@ -27801,7 +27691,6 @@ extension Components {
                 case state
                 case steps
                 case summary
-                case thread
                 case trigger
             }
         }
@@ -27844,44 +27733,52 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RunCommandRequest/args`.
             internal var args: Swift.String?
+            /// The channel it's run in: needed by one that acts in a channel.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunCommandRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// The command's name, without the / (pin, github, an extension's own).
             ///
             /// - Remark: Generated from `#/components/schemas/RunCommandRequest/command`.
             internal var command: Swift.String?
-            /// The thread it's run in: needed by one that acts in a thread.
+            /// Run in a thread: its first post. One that posts answers there.
             ///
-            /// - Remark: Generated from `#/components/schemas/RunCommandRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
+            /// - Remark: Generated from `#/components/schemas/RunCommandRequest/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/RunCommandRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RunCommandRequest`.
             ///
             /// - Parameters:
             ///   - args: The rest of the line, as typed after it.
+            ///   - channel: The channel it's run in: needed by one that acts in a channel.
             ///   - command: The command's name, without the / (pin, github, an extension's own).
-            ///   - thread: The thread it's run in: needed by one that acts in a thread.
+            ///   - inThread: Run in a thread: its first post. One that posts answers there.
             ///   - workspace:
             internal init(
                 args: Swift.String? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 command: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.args = args
+                self.channel = channel
                 self.command = command
-                self.thread = thread
+                self.inThread = inThread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case args
+                case channel
                 case command
-                case thread
+                case inThread
                 case workspace
             }
         }
         /// - Remark: Generated from `#/components/schemas/RunCommandResponse`.
         internal struct RunCommandResponse: Codable, Hashable, Sendable {
-            /// The post it made in the thread, if it did.
+            /// The post it made, if it did.
             ///
             /// - Remark: Generated from `#/components/schemas/RunCommandResponse/post`.
             internal var post: Components.Schemas.PostRef?
@@ -27896,7 +27793,7 @@ extension Components {
             /// Creates a new `RunCommandResponse`.
             ///
             /// - Parameters:
-            ///   - post: The post it made in the thread, if it did.
+            ///   - post: The post it made, if it did.
             ///   - reply: For whoever ran it only: it can hold a new token or a pairing link, so show it once.
             ///   - setup: A /spawn from a profile whose dependencies need setting up: the setup card it waits on, and whose it is.
             internal init(
@@ -27995,7 +27892,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RunEvent/tool`.
             internal var tool: Swift.String?
-            /// Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.
+            /// Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in an open channel can read a DM. Everyone else who sees its channel gets the rest: kinds, tools, timings, tokens, cost.
             ///
             /// - Remark: Generated from `#/components/schemas/RunEvent/withheld`.
             internal var withheld: Swift.Bool?
@@ -28019,7 +27916,7 @@ extension Components {
             ///   - tokensIn: Tokens: a turn's end has its totals and cost; text, thinking and a tool call have the usage of the model call they came from (the same on each of that call's events: count it once per `request`). In is new input plus what it wrote to the cache; cached is what it read back from it.
             ///   - tokensOut:
             ///   - tool: A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the client's own tool-call ids (toolu_…), not a Pointman call (CallRef).
-            ///   - withheld: Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.
+            ///   - withheld: Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in an open channel can read a DM. Everyone else who sees its channel gets the rest: kinds, tools, timings, tokens, cost.
             internal init(
                 at: Foundation.Date? = nil,
                 call: Swift.String? = nil,
@@ -28109,7 +28006,7 @@ extension Components {
                 case item
             }
         }
-        /// Known values: HOW_UNSPECIFIED, HOW_THREAD, HOW_CHANGED, HOW_MENTIONED
+        /// Known values: HOW_UNSPECIFIED, HOW_CHANNEL, HOW_CHANGED, HOW_MENTIONED
         ///
         /// - Remark: Generated from `#/components/schemas/RunItemHow`.
         internal typealias RunItemHow = Swift.String
@@ -28146,6 +28043,8 @@ extension Components {
             internal var activity: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RunSummary/agent`.
             internal var agent: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/RunSummary/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/RunSummary/finishedAt`.
             internal var finishedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/RunSummary/id`.
@@ -28154,43 +28053,41 @@ extension Components {
             internal var startedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/RunSummary/state`.
             internal var state: Components.Schemas.RunState?
-            /// - Remark: Generated from `#/components/schemas/RunSummary/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `RunSummary`.
             ///
             /// - Parameters:
             ///   - activity: What it's doing now, while it runs.
             ///   - agent:
+            ///   - channel:
             ///   - finishedAt:
             ///   - id:
             ///   - startedAt:
             ///   - state:
-            ///   - thread:
             internal init(
                 activity: Swift.String? = nil,
                 agent: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 finishedAt: Foundation.Date? = nil,
                 id: Swift.String? = nil,
                 startedAt: Foundation.Date? = nil,
-                state: Components.Schemas.RunState? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                state: Components.Schemas.RunState? = nil
             ) {
                 self.activity = activity
                 self.agent = agent
+                self.channel = channel
                 self.finishedAt = finishedAt
                 self.id = id
                 self.startedAt = startedAt
                 self.state = state
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case activity
                 case agent
+                case channel
                 case finishedAt
                 case id
                 case startedAt
                 case state
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest`.
@@ -28419,11 +28316,15 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/SearchPostsRequest`.
         internal struct SearchPostsRequest: Codable, Hashable, Sendable {
+            /// Only this channel's posts and replies: its id (names repeat).
+            ///
+            /// - Remark: Generated from `#/components/schemas/SearchPostsRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// How many posts at most, 1 to 100 (20 when unset).
             ///
             /// - Remark: Generated from `#/components/schemas/SearchPostsRequest/limit`.
             internal var limit: Swift.Int32?
-            /// Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+            /// Words, with filters: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD.
             ///
             /// - Remark: Generated from `#/components/schemas/SearchPostsRequest/query`.
             internal var query: Swift.String?
@@ -28432,19 +28333,23 @@ extension Components {
             /// Creates a new `SearchPostsRequest`.
             ///
             /// - Parameters:
+            ///   - channel: Only this channel's posts and replies: its id (names repeat).
             ///   - limit: How many posts at most, 1 to 100 (20 when unset).
-            ///   - query: Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+            ///   - query: Words, with filters: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD.
             ///   - workspace:
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 limit: Swift.Int32? = nil,
                 query: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
+                self.channel = channel
                 self.limit = limit
                 self.query = query
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case limit
                 case query
                 case workspace
@@ -28454,6 +28359,10 @@ extension Components {
         internal struct SearchPostsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SearchPostsResponse/activity`.
             internal var activity: [Components.Schemas.PostActivity]?
+            /// the channels they're in, once each
+            ///
+            /// - Remark: Generated from `#/components/schemas/SearchPostsResponse/channels`.
+            internal var channels: [Components.Schemas.Channel]?
             /// files whose name or path has the words (Linked has their summaries)
             ///
             /// - Remark: Generated from `#/components/schemas/SearchPostsResponse/files`.
@@ -28468,41 +28377,37 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SearchPostsResponse/posts`.
             internal var posts: [Components.Schemas.Post]?
-            /// the threads they're in, once each
-            ///
-            /// - Remark: Generated from `#/components/schemas/SearchPostsResponse/threads`.
-            internal var threads: [Components.Schemas.Thread]?
             /// Creates a new `SearchPostsResponse`.
             ///
             /// - Parameters:
             ///   - activity:
+            ///   - channels: the channels they're in, once each
             ///   - files: files whose name or path has the words (Linked has their summaries)
             ///   - items: tasks (and epics) that match by words, at most 5 (Linked has their summaries)
             ///   - linked:
             ///   - posts: best first
-            ///   - threads: the threads they're in, once each
             internal init(
                 activity: [Components.Schemas.PostActivity]? = nil,
+                channels: [Components.Schemas.Channel]? = nil,
                 files: [Components.Schemas.FileRef]? = nil,
                 items: [Components.Schemas.ItemRef]? = nil,
                 linked: Components.Schemas.Linked? = nil,
-                posts: [Components.Schemas.Post]? = nil,
-                threads: [Components.Schemas.Thread]? = nil
+                posts: [Components.Schemas.Post]? = nil
             ) {
                 self.activity = activity
+                self.channels = channels
                 self.files = files
                 self.items = items
                 self.linked = linked
                 self.posts = posts
-                self.threads = threads
             }
             internal enum CodingKeys: String, CodingKey {
                 case activity
+                case channels
                 case files
                 case items
                 case linked
                 case posts
-                case threads
             }
         }
         /// An item in the vault, by its name: its versions, who may use it, the machines that hold it, and its uses.
@@ -29215,7 +29120,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SetPaneRequest/address`.
             internal var address: Swift.String?
-            /// The fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12" (its card open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A thread: {"post": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.
+            /// The fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12" (its card open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A channel: {"post": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.
             ///
             /// - Remark: Generated from `#/components/schemas/SetPaneRequest/state`.
             internal var state: OpenAPIRuntime.OpenAPIObjectContainer
@@ -29225,7 +29130,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - address: The pane's address.
-            ///   - state: The fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12" (its card open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A thread: {"post": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.
+            ///   - state: The fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12" (its card open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A channel: {"post": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.
             ///   - workspace:
             internal init(
                 address: Swift.String? = nil,
@@ -29394,7 +29299,7 @@ extension Components {
             internal var blocks: [Components.Schemas.Block]
             /// - Remark: Generated from `#/components/schemas/ShowCallRequest/call`.
             internal var call: Components.Schemas.CallRef
-            /// Its words in the thread; core writes a line naming who showed it when there are none.
+            /// Its words in the channel; core writes a line naming who showed it when there are none.
             ///
             /// - Remark: Generated from `#/components/schemas/ShowCallRequest/text`.
             internal var text: Swift.String?
@@ -29405,7 +29310,7 @@ extension Components {
             /// - Parameters:
             ///   - blocks: What to show: a post's, a task's or a file's block, a chart, anything a post holds.
             ///   - call:
-            ///   - text: Its words in the thread; core writes a line naming who showed it when there are none.
+            ///   - text: Its words in the channel; core writes a line naming who showed it when there are none.
             ///   - workspace:
             internal init(
                 blocks: [Components.Schemas.Block],
@@ -29429,7 +29334,7 @@ extension Components {
         internal struct ShowCallResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ShowCallResponse/linked`.
             internal var linked: Components.Schemas.Linked?
-            /// The post it made in the call's thread, `call` set.
+            /// The post it made in the call's channel, `call` set.
             ///
             /// - Remark: Generated from `#/components/schemas/ShowCallResponse/post`.
             internal var post: Components.Schemas.Post?
@@ -29437,7 +29342,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - linked:
-            ///   - post: The post it made in the call's thread, `call` set.
+            ///   - post: The post it made in the call's channel, `call` set.
             internal init(
                 linked: Components.Schemas.Linked? = nil,
                 post: Components.Schemas.Post? = nil
@@ -29448,51 +29353,6 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case post
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SideThread`.
-        internal struct SideThread: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SideThread/count`.
-            internal var count: Swift.Int32?
-            /// - Remark: Generated from `#/components/schemas/SideThread/last`.
-            internal var last: Components.Schemas.PostRef?
-            /// - Remark: Generated from `#/components/schemas/SideThread/lastAt`.
-            internal var lastAt: Foundation.Date?
-            /// who replied there, the latest first, at most 5
-            ///
-            /// - Remark: Generated from `#/components/schemas/SideThread/people`.
-            internal var people: [Components.Schemas.MemberRef]?
-            /// replies from others you haven't read
-            ///
-            /// - Remark: Generated from `#/components/schemas/SideThread/unread`.
-            internal var unread: Swift.Int32?
-            /// Creates a new `SideThread`.
-            ///
-            /// - Parameters:
-            ///   - count:
-            ///   - last:
-            ///   - lastAt:
-            ///   - people: who replied there, the latest first, at most 5
-            ///   - unread: replies from others you haven't read
-            internal init(
-                count: Swift.Int32? = nil,
-                last: Components.Schemas.PostRef? = nil,
-                lastAt: Foundation.Date? = nil,
-                people: [Components.Schemas.MemberRef]? = nil,
-                unread: Swift.Int32? = nil
-            ) {
-                self.count = count
-                self.last = last
-                self.lastAt = lastAt
-                self.people = people
-                self.unread = unread
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case count
-                case last
-                case lastAt
-                case people
-                case unread
             }
         }
         /// A sign-in to an account that an extension stores in the vault (MB-216): its machine's node starts it and stores the value; you open its page, and send the code back if it shows one.
@@ -29752,6 +29612,8 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/card`.
             internal var card: Components.Schemas.PostRef?
+            /// The channel it was spawned in.
+            ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/channel`.
             internal var channel: Components.Schemas.ChannelRef?
             /// Its folder: ~ or absolute.
@@ -29778,8 +29640,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/task`.
             internal var task: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/SpawnParams/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Its client, as agent.wake's: claude unless it says.
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/type`.
@@ -29789,7 +29649,7 @@ extension Components {
             /// - Parameters:
             ///   - agent:
             ///   - card: The spawn card.
-            ///   - channel:
+            ///   - channel: The channel it was spawned in.
             ///   - dir: Its folder: ~ or absolute.
             ///   - model:
             ///   - profile: The agent profile it's made from, and the version core picked.
@@ -29798,7 +29658,6 @@ extension Components {
             ///   - setup: Approvals it waits on before it's sent.
             ///   - spawnedBy:
             ///   - task: Its first task: the card's lines after /spawn.
-            ///   - thread:
             ///   - _type: Its client, as agent.wake's: claude unless it says.
             internal init(
                 agent: Components.Schemas.MemberRef,
@@ -29812,7 +29671,6 @@ extension Components {
                 setup: Components.Schemas.SpawnParamsSetup? = nil,
                 spawnedBy: Components.Schemas.MemberRef? = nil,
                 task: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 _type: Swift.String? = nil
             ) {
                 self.agent = agent
@@ -29826,7 +29684,6 @@ extension Components {
                 self.setup = setup
                 self.spawnedBy = spawnedBy
                 self.task = task
-                self.thread = thread
                 self._type = _type
             }
             internal enum CodingKeys: String, CodingKey {
@@ -29841,7 +29698,6 @@ extension Components {
                 case setup
                 case spawnedBy
                 case task
-                case thread
                 case _type = "type"
             }
         }
@@ -30012,38 +29868,38 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/StartCallRequest/agents`.
             internal var agents: [Components.Schemas.MemberRef]?
+            /// The channel it's in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef
             /// The machine whose node hosts it, unless core's default.
             ///
             /// - Remark: Generated from `#/components/schemas/StartCallRequest/machine`.
             internal var machine: Components.Schemas.MachineRef?
-            /// The thread it's in.
-            ///
-            /// - Remark: Generated from `#/components/schemas/StartCallRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef
             /// - Remark: Generated from `#/components/schemas/StartCallRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `StartCallRequest`.
             ///
             /// - Parameters:
             ///   - agents: The agents to bring in, from the start.
+            ///   - channel: The channel it's in.
             ///   - machine: The machine whose node hosts it, unless core's default.
-            ///   - thread: The thread it's in.
             ///   - workspace:
             internal init(
                 agents: [Components.Schemas.MemberRef]? = nil,
+                channel: Components.Schemas.ChannelRef,
                 machine: Components.Schemas.MachineRef? = nil,
-                thread: Components.Schemas.ThreadRef,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agents = agents
+                self.channel = channel
                 self.machine = machine
-                self.thread = thread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
+                case channel
                 case machine
-                case thread
                 case workspace
             }
         }
@@ -30101,10 +29957,14 @@ extension Components {
                 case name
             }
         }
-        /// What's going on in a thread: one line per member at work in it (thread.status says when to read it again).
+        /// What's going on in a channel: one line per member at work in it (channel.status says when to read it again).
         ///
         /// - Remark: Generated from `#/components/schemas/StatusLine`.
         internal struct StatusLine: Codable, Hashable, Sendable {
+            /// where it's at work, when that's another channel
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusLine/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// working or quiet: the run's activity
             ///
             /// - Remark: Generated from `#/components/schemas/StatusLine/doing`.
@@ -30125,15 +29985,12 @@ extension Components {
             internal var since: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/StatusLine/state`.
             internal var state: Components.Schemas.StatusLineState?
-            /// where it's at work, when that's another thread
-            ///
-            /// - Remark: Generated from `#/components/schemas/StatusLine/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/StatusLine/waitingOn`.
             internal var waitingOn: [Components.Schemas.MemberRef]?
             /// Creates a new `StatusLine`.
             ///
             /// - Parameters:
+            ///   - channel: where it's at work, when that's another channel
             ///   - doing: working or quiet: the run's activity
             ///   - expectBy: when it said it would report
             ///   - lastActiveAt:
@@ -30141,9 +29998,9 @@ extension Components {
             ///   - run:
             ///   - since: when this state began
             ///   - state:
-            ///   - thread: where it's at work, when that's another thread
             ///   - waitingOn:
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 doing: Swift.String? = nil,
                 expectBy: Foundation.Date? = nil,
                 lastActiveAt: Foundation.Date? = nil,
@@ -30151,9 +30008,9 @@ extension Components {
                 run: Components.Schemas.RunRef? = nil,
                 since: Foundation.Date? = nil,
                 state: Components.Schemas.StatusLineState? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 waitingOn: [Components.Schemas.MemberRef]? = nil
             ) {
+                self.channel = channel
                 self.doing = doing
                 self.expectBy = expectBy
                 self.lastActiveAt = lastActiveAt
@@ -30161,10 +30018,10 @@ extension Components {
                 self.run = run
                 self.since = since
                 self.state = state
-                self.thread = thread
                 self.waitingOn = waitingOn
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case doing
                 case expectBy
                 case lastActiveAt
@@ -30172,7 +30029,6 @@ extension Components {
                 case run
                 case since
                 case state
-                case thread
                 case waitingOn
             }
         }
@@ -30288,6 +30144,8 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/Sync`.
         internal struct Sync: Codable, Hashable, Sendable {
+            /// The channel it posts into.
+            ///
             /// - Remark: Generated from `#/components/schemas/Sync/channel`.
             internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/Sync/createdAt`.
@@ -30308,14 +30166,10 @@ extension Components {
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Sync/paused`.
             internal var paused: Swift.Bool?
-            /// The thread it posts into.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Sync/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `Sync`.
             ///
             /// - Parameters:
-            ///   - channel:
+            ///   - channel: The channel it posts into.
             ///   - createdAt:
             ///   - createdBy:
             ///   - id:
@@ -30323,7 +30177,6 @@ extension Components {
             ///   - lastSyncedAt:
             ///   - path: The folder or file, inside the machine's watched folder.
             ///   - paused:
-            ///   - thread: The thread it posts into.
             internal init(
                 channel: Components.Schemas.ChannelRef? = nil,
                 createdAt: Foundation.Date? = nil,
@@ -30332,8 +30185,7 @@ extension Components {
                 includeExisting: Swift.Bool? = nil,
                 lastSyncedAt: Foundation.Date? = nil,
                 path: Swift.String? = nil,
-                paused: Swift.Bool? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                paused: Swift.Bool? = nil
             ) {
                 self.channel = channel
                 self.createdAt = createdAt
@@ -30343,7 +30195,6 @@ extension Components {
                 self.lastSyncedAt = lastSyncedAt
                 self.path = path
                 self.paused = paused
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
@@ -30354,7 +30205,6 @@ extension Components {
                 case lastSyncedAt
                 case path
                 case paused
-                case thread
             }
         }
         /// A folder kept in sync.
@@ -30592,7 +30442,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TaskSuggestion/task`.
             internal var task: Components.Schemas.TaskRef?
-            /// Why, in a few words: "linked in this thread", "matches 'relay'".
+            /// Why, in a few words: "linked in this channel", "matches 'relay'".
             ///
             /// - Remark: Generated from `#/components/schemas/TaskSuggestion/why`.
             internal var why: Swift.String?
@@ -30601,7 +30451,7 @@ extension Components {
             /// - Parameters:
             ///   - score: How good a match: 0 to 1.
             ///   - task: The task (Linked has its ref, title and state).
-            ///   - why: Why, in a few words: "linked in this thread", "matches 'relay'".
+            ///   - why: Why, in a few words: "linked in this channel", "matches 'relay'".
             internal init(
                 score: Swift.Double? = nil,
                 task: Components.Schemas.TaskRef? = nil,
@@ -30746,6 +30596,10 @@ extension Components {
             internal var at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/by`.
             internal var by: Swift.String?
+            /// Where it was spawned.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TelemetryEvent/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/folder`.
             internal var folder: Swift.String?
             /// How it came: session, /spawn, member add.
@@ -30758,10 +30612,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/old`.
             internal var old: Swift.String?
-            /// Where it was spawned.
-            ///
-            /// - Remark: Generated from `#/components/schemas/TelemetryEvent/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/what`.
             internal var what: Components.Schemas.TelemetryEventWhat?
             /// Creates a new `TelemetryEvent`.
@@ -30770,42 +30620,42 @@ extension Components {
             ///   - agent: Its handle as it was then, and who brought it in or renamed it: as the log has them, so one renamed since keeps its old name here.
             ///   - at:
             ///   - by:
+            ///   - channel: Where it was spawned.
             ///   - folder:
             ///   - how: How it came: session, /spawn, member add.
             ///   - machine:
             ///   - old: Renamed: its handle before.
-            ///   - thread: Where it was spawned.
             ///   - what:
             internal init(
                 agent: Swift.String? = nil,
                 at: Foundation.Date? = nil,
                 by: Swift.String? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 folder: Swift.String? = nil,
                 how: Swift.String? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
                 old: Swift.String? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 what: Components.Schemas.TelemetryEventWhat? = nil
             ) {
                 self.agent = agent
                 self.at = at
                 self.by = by
+                self.channel = channel
                 self.folder = folder
                 self.how = how
                 self.machine = machine
                 self.old = old
-                self.thread = thread
                 self.what = what
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
                 case at
                 case by
+                case channel
                 case folder
                 case how
                 case machine
                 case old
-                case thread
                 case what
             }
         }
@@ -32024,308 +31874,83 @@ extension Components {
                 case version
             }
         }
+        /// A post's replies, one level deep (MB-822): what was its side thread. It has no id of its own: it's named by its first post, the one replied to.
+        ///
         /// - Remark: Generated from `#/components/schemas/Thread`.
         internal struct Thread: Codable, Hashable, Sendable {
-            /// Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.
+            /// where that post is
             ///
-            /// - Remark: Generated from `#/components/schemas/Thread/archivedAt`.
-            internal var archivedAt: Foundation.Date?
-            /// Who archived it.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Thread/archivedBy`.
-            internal var archivedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Thread/channel`.
             internal var channel: Components.Schemas.ChannelRef?
-            /// - Remark: Generated from `#/components/schemas/Thread/createdAt`.
-            internal var createdAt: Foundation.Date?
-            /// files on its first post
+            /// Yours: you marked it done, and nothing new has come since.
             ///
-            /// - Remark: Generated from `#/components/schemas/Thread/fileCount`.
-            internal var fileCount: Swift.Int32?
-            /// - Remark: Generated from `#/components/schemas/Thread/firstFile`.
-            internal var firstFile: Components.Schemas.FileRef?
-            /// - Remark: Generated from `#/components/schemas/Thread/id`.
-            internal var id: Swift.String?
-            /// the task, epic or project whose own thread it is
+            /// - Remark: Generated from `#/components/schemas/Thread/doneAt`.
+            internal var doneAt: Foundation.Date?
+            /// Yours: you follow it (you posted or were @mentioned in it, or followed it by hand), so its replies come to your inbox.
             ///
-            /// - Remark: Generated from `#/components/schemas/Thread/item`.
-            internal var item: Components.Schemas.ObjectRef?
-            /// its newest reply, none until there's one (Linked)
+            /// - Remark: Generated from `#/components/schemas/Thread/following`.
+            internal var following: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/Thread/lastReply`.
+            internal var lastReply: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/Thread/lastReplyAt`.
+            internal var lastReplyAt: Foundation.Date?
+            /// who replied, the latest first, at most 5
             ///
-            /// - Remark: Generated from `#/components/schemas/Thread/lastPost`.
-            internal var lastPost: Components.Schemas.PostRef?
-            /// - Remark: Generated from `#/components/schemas/Thread/lastPostAt`.
-            internal var lastPostAt: Foundation.Date?
-            /// unread posts that @mention you
+            /// - Remark: Generated from `#/components/schemas/Thread/people`.
+            internal var people: [Components.Schemas.MemberRef]?
+            /// its first post
             ///
-            /// - Remark: Generated from `#/components/schemas/Thread/mentions`.
-            internal var mentions: Swift.Int32?
-            /// the start of its first post's words
-            ///
-            /// - Remark: Generated from `#/components/schemas/Thread/preview`.
-            internal var preview: Swift.String?
-            /// the last post you've read: open at the one after
-            ///
-            /// - Remark: Generated from `#/components/schemas/Thread/readThrough`.
-            internal var readThrough: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/Thread/post`.
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/Thread/replies`.
             internal var replies: Swift.Int32?
-            /// - Remark: Generated from `#/components/schemas/Thread/startedBy`.
-            internal var startedBy: Components.Schemas.MemberRef?
-            /// A folder or file on a machine that posts into it whenever it changes: its row's folder line.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Thread/sync`.
-            internal var sync: Components.Schemas.ThreadSync?
-            /// - Remark: Generated from `#/components/schemas/Thread/title`.
-            internal var title: Swift.String?
-            /// posts from others you haven't read
+            /// yours: replies from others you haven't read
             ///
             /// - Remark: Generated from `#/components/schemas/Thread/unread`.
             internal var unread: Swift.Int32?
             /// Creates a new `Thread`.
             ///
             /// - Parameters:
-            ///   - archivedAt: Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.
-            ///   - archivedBy: Who archived it.
-            ///   - channel:
-            ///   - createdAt:
-            ///   - fileCount: files on its first post
-            ///   - firstFile:
-            ///   - id:
-            ///   - item: the task, epic or project whose own thread it is
-            ///   - lastPost: its newest reply, none until there's one (Linked)
-            ///   - lastPostAt:
-            ///   - mentions: unread posts that @mention you
-            ///   - preview: the start of its first post's words
-            ///   - readThrough: the last post you've read: open at the one after
+            ///   - channel: where that post is
+            ///   - doneAt: Yours: you marked it done, and nothing new has come since.
+            ///   - following: Yours: you follow it (you posted or were @mentioned in it, or followed it by hand), so its replies come to your inbox.
+            ///   - lastReply:
+            ///   - lastReplyAt:
+            ///   - people: who replied, the latest first, at most 5
+            ///   - post: its first post
             ///   - replies:
-            ///   - startedBy:
-            ///   - sync: A folder or file on a machine that posts into it whenever it changes: its row's folder line.
-            ///   - title:
-            ///   - unread: posts from others you haven't read
+            ///   - unread: yours: replies from others you haven't read
             internal init(
-                archivedAt: Foundation.Date? = nil,
-                archivedBy: Components.Schemas.MemberRef? = nil,
                 channel: Components.Schemas.ChannelRef? = nil,
-                createdAt: Foundation.Date? = nil,
-                fileCount: Swift.Int32? = nil,
-                firstFile: Components.Schemas.FileRef? = nil,
-                id: Swift.String? = nil,
-                item: Components.Schemas.ObjectRef? = nil,
-                lastPost: Components.Schemas.PostRef? = nil,
-                lastPostAt: Foundation.Date? = nil,
-                mentions: Swift.Int32? = nil,
-                preview: Swift.String? = nil,
-                readThrough: Components.Schemas.PostRef? = nil,
+                doneAt: Foundation.Date? = nil,
+                following: Swift.Bool? = nil,
+                lastReply: Components.Schemas.PostRef? = nil,
+                lastReplyAt: Foundation.Date? = nil,
+                people: [Components.Schemas.MemberRef]? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 replies: Swift.Int32? = nil,
-                startedBy: Components.Schemas.MemberRef? = nil,
-                sync: Components.Schemas.ThreadSync? = nil,
-                title: Swift.String? = nil,
                 unread: Swift.Int32? = nil
             ) {
-                self.archivedAt = archivedAt
-                self.archivedBy = archivedBy
                 self.channel = channel
-                self.createdAt = createdAt
-                self.fileCount = fileCount
-                self.firstFile = firstFile
-                self.id = id
-                self.item = item
-                self.lastPost = lastPost
-                self.lastPostAt = lastPostAt
-                self.mentions = mentions
-                self.preview = preview
-                self.readThrough = readThrough
+                self.doneAt = doneAt
+                self.following = following
+                self.lastReply = lastReply
+                self.lastReplyAt = lastReplyAt
+                self.people = people
+                self.post = post
                 self.replies = replies
-                self.startedBy = startedBy
-                self.sync = sync
-                self.title = title
                 self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
-                case archivedAt
-                case archivedBy
                 case channel
-                case createdAt
-                case fileCount
-                case firstFile
-                case id
-                case item
-                case lastPost
-                case lastPostAt
-                case mentions
-                case preview
-                case readThrough
-                case replies
-                case startedBy
-                case sync
-                case title
-                case unread
-            }
-        }
-        /// A file posted in a thread, at the version its post attached: what swiping through the thread's media pages over.
-        ///
-        /// - Remark: Generated from `#/components/schemas/ThreadFile`.
-        internal struct ThreadFile: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ThreadFile/file`.
-            internal var file: Components.Schemas.FileRef?
-            /// that version's number
-            ///
-            /// - Remark: Generated from `#/components/schemas/ThreadFile/number`.
-            internal var number: Swift.Int32?
-            /// - Remark: Generated from `#/components/schemas/ThreadFile/post`.
-            internal var post: Components.Schemas.PostRef?
-            /// a note's moment, when the post is a note on a video
-            ///
-            /// - Remark: Generated from `#/components/schemas/ThreadFile/timecode`.
-            internal var timecode: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/ThreadFile/version`.
-            internal var version: Components.Schemas.FileVersionRef?
-            /// Creates a new `ThreadFile`.
-            ///
-            /// - Parameters:
-            ///   - file:
-            ///   - number: that version's number
-            ///   - post:
-            ///   - timecode: a note's moment, when the post is a note on a video
-            ///   - version:
-            internal init(
-                file: Components.Schemas.FileRef? = nil,
-                number: Swift.Int32? = nil,
-                post: Components.Schemas.PostRef? = nil,
-                timecode: Swift.String? = nil,
-                version: Components.Schemas.FileVersionRef? = nil
-            ) {
-                self.file = file
-                self.number = number
-                self.post = post
-                self.timecode = timecode
-                self.version = version
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case file
-                case number
+                case doneAt
+                case following
+                case lastReply
+                case lastReplyAt
+                case people
                 case post
-                case timecode
-                case version
-            }
-        }
-        /// A link pinned to a thread for everyone in it: `/pin <link> [title]` in the thread pins one, `/unpin` takes it off.
-        ///
-        /// - Remark: Generated from `#/components/schemas/ThreadPin`.
-        internal struct ThreadPin: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ThreadPin/pinnedAt`.
-            internal var pinnedAt: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/ThreadPin/pinnedBy`.
-            internal var pinnedBy: Components.Schemas.MemberRef?
-            /// - Remark: Generated from `#/components/schemas/ThreadPin/title`.
-            internal var title: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/ThreadPin/url`.
-            internal var url: Swift.String?
-            /// Creates a new `ThreadPin`.
-            ///
-            /// - Parameters:
-            ///   - pinnedAt:
-            ///   - pinnedBy:
-            ///   - title:
-            ///   - url:
-            internal init(
-                pinnedAt: Foundation.Date? = nil,
-                pinnedBy: Components.Schemas.MemberRef? = nil,
-                title: Swift.String? = nil,
-                url: Swift.String? = nil
-            ) {
-                self.pinnedAt = pinnedAt
-                self.pinnedBy = pinnedBy
-                self.title = title
-                self.url = url
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case pinnedAt
-                case pinnedBy
-                case title
-                case url
-            }
-        }
-        /// A thread.
-        ///
-        /// - Remark: Generated from `#/components/schemas/ThreadRef`.
-        internal struct ThreadRef: Codable, Hashable, Sendable {
-            /// Core's id: thr_412. It never changes.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ThreadRef/id`.
-            internal var id: Swift.String?
-            /// Creates a new `ThreadRef`.
-            ///
-            /// - Parameters:
-            ///   - id: Core's id: thr_412. It never changes.
-            internal init(id: Swift.String? = nil) {
-                self.id = id
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case id
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/ThreadSummary`.
-        internal struct ThreadSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ThreadSummary/channel`.
-            internal var channel: Components.Schemas.ChannelRef?
-            /// - Remark: Generated from `#/components/schemas/ThreadSummary/id`.
-            internal var id: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/ThreadSummary/title`.
-            internal var title: Swift.String?
-            /// Creates a new `ThreadSummary`.
-            ///
-            /// - Parameters:
-            ///   - channel:
-            ///   - id:
-            ///   - title:
-            internal init(
-                channel: Components.Schemas.ChannelRef? = nil,
-                id: Swift.String? = nil,
-                title: Swift.String? = nil
-            ) {
-                self.channel = channel
-                self.id = id
-                self.title = title
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case channel
-                case id
-                case title
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/ThreadSync`.
-        internal struct ThreadSync: Codable, Hashable, Sendable {
-            /// Stopping it: DeleteSync.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ThreadSync/id`.
-            internal var id: Swift.String?
-            /// The folder or file, inside the machine's watched folder.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ThreadSync/path`.
-            internal var path: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/ThreadSync/paused`.
-            internal var paused: Swift.Bool?
-            /// Creates a new `ThreadSync`.
-            ///
-            /// - Parameters:
-            ///   - id: Stopping it: DeleteSync.
-            ///   - path: The folder or file, inside the machine's watched folder.
-            ///   - paused:
-            internal init(
-                id: Swift.String? = nil,
-                path: Swift.String? = nil,
-                paused: Swift.Bool? = nil
-            ) {
-                self.id = id
-                self.path = path
-                self.paused = paused
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case id
-                case path
-                case paused
+                case replies
+                case unread
             }
         }
         /// Known values: TIMING_APP_UNSPECIFIED, TIMING_APP_IOS, TIMING_APP_MAC
@@ -32715,7 +32340,7 @@ extension Components {
             internal var doneAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Todo/id`.
             internal var id: Swift.String?
-            /// What it's about: a messageboard:// link (a thread, post or task) or an https:// one. Empty clears it.
+            /// What it's about: a messageboard:// link (a channel, post or task) or an https:// one. Empty clears it.
             ///
             /// - Remark: Generated from `#/components/schemas/Todo/link`.
             internal var link: Swift.String?
@@ -32733,7 +32358,7 @@ extension Components {
             ///   - createdAt:
             ///   - doneAt: When it was ticked; unset while it's open.
             ///   - id:
-            ///   - link: What it's about: a messageboard:// link (a thread, post or task) or an https:// one. Empty clears it.
+            ///   - link: What it's about: a messageboard:// link (a channel, post or task) or an https:// one. Empty clears it.
             ///   - position: Its place in your list, lowest first: a move puts it between its new neighbours.
             ///   - text: What to do, in one line: 1 to 500 characters.
             internal init(
@@ -32814,29 +32439,29 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Tone`.
         internal typealias Tone = Swift.String
-        /// The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these runs and threads' runs, so a run's live words reach just the screens showing its trace. Empty: none.
+        /// The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these runs and channels' runs, so a run's live words reach just the screens showing its trace. Empty: none.
         ///
         /// - Remark: Generated from `#/components/schemas/TracesHeldFrame`.
         internal struct TracesHeldFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TracesHeldFrame/channels`.
+            internal var channels: [Components.Schemas.ChannelRef]?
             /// - Remark: Generated from `#/components/schemas/TracesHeldFrame/runs`.
             internal var runs: [Components.Schemas.RunRef]?
-            /// - Remark: Generated from `#/components/schemas/TracesHeldFrame/threads`.
-            internal var threads: [Components.Schemas.ThreadRef]?
             /// Creates a new `TracesHeldFrame`.
             ///
             /// - Parameters:
+            ///   - channels:
             ///   - runs:
-            ///   - threads:
             internal init(
-                runs: [Components.Schemas.RunRef]? = nil,
-                threads: [Components.Schemas.ThreadRef]? = nil
+                channels: [Components.Schemas.ChannelRef]? = nil,
+                runs: [Components.Schemas.RunRef]? = nil
             ) {
+                self.channels = channels
                 self.runs = runs
-                self.threads = threads
             }
             internal enum CodingKeys: String, CodingKey {
+                case channels
                 case runs
-                case threads
             }
         }
         /// - Remark: Generated from `#/components/schemas/TracesView`.
@@ -32882,7 +32507,7 @@ extension Components {
                 case more
             }
         }
-        /// A thread's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).
+        /// A channel's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).
         ///
         /// - Remark: Generated from `#/components/schemas/TracesViewRow`.
         internal struct TracesViewRow: Codable, Hashable, Sendable {
@@ -32890,6 +32515,8 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/agents`.
             internal var agents: [Components.Schemas.MemberRef]?
+            /// - Remark: Generated from `#/components/schemas/TracesViewRow/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/end`.
             internal var end: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/id`.
@@ -32904,8 +32531,8 @@ extension Components {
             internal var start: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/state`.
             internal var state: Components.Schemas.WaterfallViewState?
-            /// - Remark: Generated from `#/components/schemas/TracesViewRow/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
+            /// its channel's name
+            ///
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/totals`.
@@ -32914,43 +32541,43 @@ extension Components {
             ///
             /// - Parameters:
             ///   - agents: Every agent that worked in it, the first to start first.
+            ///   - channel:
             ///   - end:
             ///   - id:
             ///   - machines: The machine the row is from; merged rows join theirs.
             ///   - start: Its first and last agent activity; no end while it's live.
             ///   - state:
-            ///   - thread:
-            ///   - title:
+            ///   - title: its channel's name
             ///   - totals:
             internal init(
                 agents: [Components.Schemas.MemberRef]? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 end: Foundation.Date? = nil,
                 id: Swift.String? = nil,
                 machines: [Components.Schemas.MachineRef]? = nil,
                 start: Foundation.Date? = nil,
                 state: Components.Schemas.WaterfallViewState? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
                 totals: Components.Schemas.WaterfallViewTotals? = nil
             ) {
                 self.agents = agents
+                self.channel = channel
                 self.end = end
                 self.id = id
                 self.machines = machines
                 self.start = start
                 self.state = state
-                self.thread = thread
                 self.title = title
                 self.totals = totals
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
+                case channel
                 case end
                 case id
                 case machines
                 case start
                 case state
-                case thread
                 case title
                 case totals
             }
@@ -33542,33 +33169,33 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/UnreadMention`.
         internal struct UnreadMention: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UnreadMention/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
+            /// The thread it's in, by its first post; unset: the channel itself.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnreadMention/inThread`.
+            internal var inThread: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/UnreadMention/post`.
             internal var post: Components.Schemas.PostRef?
-            /// The post whose side thread it's in; unset: the thread's own stream.
-            ///
-            /// - Remark: Generated from `#/components/schemas/UnreadMention/sideOf`.
-            internal var sideOf: Components.Schemas.PostRef?
-            /// - Remark: Generated from `#/components/schemas/UnreadMention/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `UnreadMention`.
             ///
             /// - Parameters:
+            ///   - channel:
+            ///   - inThread: The thread it's in, by its first post; unset: the channel itself.
             ///   - post:
-            ///   - sideOf: The post whose side thread it's in; unset: the thread's own stream.
-            ///   - thread:
             internal init(
-                post: Components.Schemas.PostRef? = nil,
-                sideOf: Components.Schemas.PostRef? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                channel: Components.Schemas.ChannelRef? = nil,
+                inThread: Components.Schemas.PostRef? = nil,
+                post: Components.Schemas.PostRef? = nil
             ) {
+                self.channel = channel
+                self.inThread = inThread
                 self.post = post
-                self.sideOf = sideOf
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
+                case inThread
                 case post
-                case sideOf
-                case thread
             }
         }
         /// Each setting to change, given as itself; the change list is the fields given (AIP-134). A setting in the mask but not given is cleared.
@@ -33753,30 +33380,30 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/channel`.
             internal var channel: Components.Schemas.ChannelRef
-            /// Read every thread started up to this one; unset: all of them.
+            /// Read up to this post; unset: the whole channel.
             ///
-            /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/through`.
-            internal var through: Components.Schemas.ThreadRef?
+            /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/readThrough`.
+            internal var readThrough: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateChannelReadStateRequest`.
             ///
             /// - Parameters:
             ///   - channel: The channel.
-            ///   - through: Read every thread started up to this one; unset: all of them.
+            ///   - readThrough: Read up to this post; unset: the whole channel.
             ///   - workspace:
             internal init(
                 channel: Components.Schemas.ChannelRef,
-                through: Components.Schemas.ThreadRef? = nil,
+                readThrough: Components.Schemas.PostRef? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
-                self.through = through
+                self.readThrough = readThrough
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
-                case through
+                case readThrough
                 case workspace
             }
         }
@@ -33788,30 +33415,54 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/channel`.
             internal var channel: Components.Schemas.ChannelRef
-            /// Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64.
+            /// The task, epic or project it's for now: its id or ref (MB-12).
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/item`.
+            internal var item: Components.Schemas.ItemRef?
+            /// Its new name, up to 200 characters, as you write it.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/name`.
-            internal var name: Swift.String
+            internal var name: Swift.String?
+            /// Its new topic.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/topic`.
+            internal var topic: Swift.String?
+            /// Which of them to change: the fields given when unset. A field named here and left out is cleared.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/updateMask`.
+            internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateChannelRequest`.
             ///
             /// - Parameters:
             ///   - channel: The channel.
-            ///   - name: Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64.
+            ///   - item: The task, epic or project it's for now: its id or ref (MB-12).
+            ///   - name: Its new name, up to 200 characters, as you write it.
+            ///   - topic: Its new topic.
+            ///   - updateMask: Which of them to change: the fields given when unset. A field named here and left out is cleared.
             ///   - workspace:
             internal init(
                 channel: Components.Schemas.ChannelRef,
-                name: Swift.String,
+                item: Components.Schemas.ItemRef? = nil,
+                name: Swift.String? = nil,
+                topic: Swift.String? = nil,
+                updateMask: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
+                self.item = item
                 self.name = name
+                self.topic = topic
+                self.updateMask = updateMask
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
+                case item
                 case name
+                case topic
+                case updateMask
                 case workspace
             }
         }
@@ -35103,11 +34754,11 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/UpdateThreadReadStateRequest`.
         internal struct UpdateThreadReadStateRequest: Codable, Hashable, Sendable {
-            /// The thread.
+            /// The thread: its first post.
             ///
-            /// - Remark: Generated from `#/components/schemas/UpdateThreadReadStateRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef
-            /// Read up to this post; unset: the whole thread.
+            /// - Remark: Generated from `#/components/schemas/UpdateThreadReadStateRequest/post`.
+            internal var post: Components.Schemas.PostRef
+            /// Read up to this reply; unset: the whole thread.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateThreadReadStateRequest/through`.
             internal var through: Components.Schemas.PostRef?
@@ -35116,84 +34767,26 @@ extension Components {
             /// Creates a new `UpdateThreadReadStateRequest`.
             ///
             /// - Parameters:
-            ///   - thread: The thread.
-            ///   - through: Read up to this post; unset: the whole thread.
+            ///   - post: The thread: its first post.
+            ///   - through: Read up to this reply; unset: the whole thread.
             ///   - workspace:
             internal init(
-                thread: Components.Schemas.ThreadRef,
+                post: Components.Schemas.PostRef,
                 through: Components.Schemas.PostRef? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
-                self.thread = thread
+                self.post = post
                 self.through = through
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
-                case thread
+                case post
                 case through
                 case workspace
             }
         }
         /// - Remark: Generated from `#/components/schemas/UpdateThreadReadStateResponse`.
         internal typealias UpdateThreadReadStateResponse = OpenAPIRuntime.OpenAPIObjectContainer
-        /// - Remark: Generated from `#/components/schemas/UpdateThreadRequest`.
-        internal struct UpdateThreadRequest: Codable, Hashable, Sendable {
-            /// The thread.
-            ///
-            /// - Remark: Generated from `#/components/schemas/UpdateThreadRequest/thread`.
-            internal var thread: Components.Schemas.ThreadRef
-            /// Its new title.
-            ///
-            /// - Remark: Generated from `#/components/schemas/UpdateThreadRequest/title`.
-            internal var title: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/UpdateThreadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceRef?
-            /// Creates a new `UpdateThreadRequest`.
-            ///
-            /// - Parameters:
-            ///   - thread: The thread.
-            ///   - title: Its new title.
-            ///   - workspace:
-            internal init(
-                thread: Components.Schemas.ThreadRef,
-                title: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceRef? = nil
-            ) {
-                self.thread = thread
-                self.title = title
-                self.workspace = workspace
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case thread
-                case title
-                case workspace
-            }
-        }
-        /// What UpdateThread answers: the thread, with the summaries of what it links.
-        ///
-        /// - Remark: Generated from `#/components/schemas/UpdateThreadResponse`.
-        internal struct UpdateThreadResponse: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/UpdateThreadResponse/linked`.
-            internal var linked: Components.Schemas.Linked?
-            /// - Remark: Generated from `#/components/schemas/UpdateThreadResponse/thread`.
-            internal var thread: Components.Schemas.Thread?
-            /// Creates a new `UpdateThreadResponse`.
-            ///
-            /// - Parameters:
-            ///   - linked:
-            ///   - thread:
-            internal init(
-                linked: Components.Schemas.Linked? = nil,
-                thread: Components.Schemas.Thread? = nil
-            ) {
-                self.linked = linked
-                self.thread = thread
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case linked
-                case thread
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/UpdateWorkflowSenderKeyRequest`.
         internal struct UpdateWorkflowSenderKeyRequest: Codable, Hashable, Sendable {
             /// The key, or none to take it away.
@@ -35469,6 +35062,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/WaterfallView`.
         internal struct WaterfallView: Codable, Hashable, Sendable {
+            /// The channel it's the trace of: ↩ on a compact one's header opens its full trace.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WaterfallView/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// The Live pane's (EXT-55): no stat tiles, a one-line header, folded to agents.
             ///
             /// - Remark: Generated from `#/components/schemas/WaterfallView/compact`.
@@ -35487,10 +35084,6 @@ extension Components {
             internal var started: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/WaterfallView/state`.
             internal var state: Components.Schemas.WaterfallViewState?
-            /// The thread it's the trace of: ↩ on a compact one's header opens its full trace.
-            ///
-            /// - Remark: Generated from `#/components/schemas/WaterfallView/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/WaterfallView/title`.
             internal var title: Swift.String?
             /// The stat tiles.
@@ -35500,40 +35093,40 @@ extension Components {
             /// Creates a new `WaterfallView`.
             ///
             /// - Parameters:
+            ///   - channel: The channel it's the trace of: ↩ on a compact one's header opens its full trace.
             ///   - compact: The Live pane's (EXT-55): no stat tiles, a one-line header, folded to agents.
             ///   - machine: Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
             ///   - spans: Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by its id.
             ///   - started: When it starts: every span's start_ms and end_ms count from it.
             ///   - state:
-            ///   - thread: The thread it's the trace of: ↩ on a compact one's header opens its full trace.
             ///   - title:
             ///   - totals: The stat tiles.
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 compact: Swift.Bool? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
                 spans: [Components.Schemas.WaterfallViewSpan]? = nil,
                 started: Foundation.Date? = nil,
                 state: Components.Schemas.WaterfallViewState? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
                 totals: Components.Schemas.WaterfallViewTotals? = nil
             ) {
+                self.channel = channel
                 self.compact = compact
                 self.machine = machine
                 self.spans = spans
                 self.started = started
                 self.state = state
-                self.thread = thread
                 self.title = title
                 self.totals = totals
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case compact
                 case machine
                 case spans
                 case started
                 case state
-                case thread
                 case title
                 case totals
             }
@@ -35687,7 +35280,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WaterfallViewState`.
         internal typealias WaterfallViewState = Swift.String
-        /// The numbers at the top of a waterfall, and of a traces block's row (summed over the thread's runs).
+        /// The numbers at the top of a waterfall, and of a traces block's row (summed over the channel's runs).
         ///
         /// - Remark: Generated from `#/components/schemas/WaterfallViewTotals`.
         internal struct WaterfallViewTotals: Codable, Hashable, Sendable {
@@ -35762,6 +35355,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Work/bodyRefs`.
             internal var bodyRefs: [Components.Schemas.TextRef]?
+            /// Its own channel, once Discuss has made it: one whose item it is.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Work/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/Work/closedAt`.
             internal var closedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Work/createdAt`.
@@ -35810,7 +35407,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Work/owner`.
             internal var owner: Components.Schemas.MemberRef?
-            /// Posts about it outside its own thread, carrying it or naming it (MB-618).
+            /// Posts about it outside its own channel, carrying it or naming it (MB-618).
             ///
             /// - Remark: Generated from `#/components/schemas/Work/postCount`.
             internal var postCount: Swift.Int32?
@@ -35848,10 +35445,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Work/target`.
             internal var target: Components.Schemas.Date?
-            /// its own thread
-            ///
-            /// - Remark: Generated from `#/components/schemas/Work/thread`.
-            internal var thread: Components.Schemas.ThreadRef?
             /// What it is, in a line.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/title`.
@@ -35862,7 +35455,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Work/why`.
             internal var why: Swift.String?
-            /// Agents at work on it now: a live run in its thread, or one that changed it.
+            /// Agents at work on it now: a live run in its channel, or one that changed it.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/working`.
             internal var working: [Components.Schemas.MemberRef]?
@@ -35877,6 +35470,7 @@ extension Components {
             ///   - attention: What needs a look: held, blocked, waiting, stale, working.
             ///   - body: What done means, and anything else worth knowing.
             ///   - bodyRefs: What its body names, each a span and what it names (MB-613).
+            ///   - channel: Its own channel, once Discuss has made it: one whose item it is.
             ///   - closedAt:
             ///   - createdAt:
             ///   - deadline: When it must be done, and why in `why`.
@@ -35890,7 +35484,7 @@ extension Components {
             ///   - needs: What must close before it can start.
             ///   - outcome: once closed
             ///   - owner: Who owns it.
-            ///   - postCount: Posts about it outside its own thread, carrying it or naming it (MB-618).
+            ///   - postCount: Posts about it outside its own channel, carrying it or naming it (MB-618).
             ///   - ready: Open, not held, and nothing it needs is open.
             ///   - relates:
             ///   - reviewers: Who reviews it before it's done.
@@ -35900,17 +35494,17 @@ extension Components {
             ///   - startedAt: When work on it actually began: its first move to active, review or done that wasn't undone.
             ///   - state: changed by a transition
             ///   - target: When it should be done.
-            ///   - thread: its own thread
             ///   - title: What it is, in a line.
             ///   - updatedAt:
             ///   - why: Why it matters, in the asker's words with a link to their post.
-            ///   - working: Agents at work on it now: a live run in its thread, or one that changed it.
+            ///   - working: Agents at work on it now: a live run in its channel, or one that changed it.
             ///   - x: Other tools' fields that aren't mapped (x.<tool>.*), kept as they came: each tool's own, so free-form.
             internal init(
                 appetite: Swift.String? = nil,
                 attention: [Components.Schemas.Attention]? = nil,
                 body: Swift.String? = nil,
                 bodyRefs: [Components.Schemas.TextRef]? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 closedAt: Foundation.Date? = nil,
                 createdAt: Foundation.Date? = nil,
                 deadline: Components.Schemas.Date? = nil,
@@ -35934,7 +35528,6 @@ extension Components {
                 startedAt: Foundation.Date? = nil,
                 state: Components.Schemas.State? = nil,
                 target: Components.Schemas.Date? = nil,
-                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
                 why: Swift.String? = nil,
@@ -35945,6 +35538,7 @@ extension Components {
                 self.attention = attention
                 self.body = body
                 self.bodyRefs = bodyRefs
+                self.channel = channel
                 self.closedAt = closedAt
                 self.createdAt = createdAt
                 self.deadline = deadline
@@ -35968,7 +35562,6 @@ extension Components {
                 self.startedAt = startedAt
                 self.state = state
                 self.target = target
-                self.thread = thread
                 self.title = title
                 self.updatedAt = updatedAt
                 self.why = why
@@ -35980,6 +35573,7 @@ extension Components {
                 case attention
                 case body
                 case bodyRefs
+                case channel
                 case closedAt
                 case createdAt
                 case deadline
@@ -36003,7 +35597,6 @@ extension Components {
                 case startedAt
                 case state
                 case target
-                case thread
                 case title
                 case updatedAt
                 case why

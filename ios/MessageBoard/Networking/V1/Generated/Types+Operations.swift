@@ -4503,7 +4503,7 @@ internal enum Operations {
             }
         }
     }
-    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.
+    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their channel or cleared (ClearNeedsYou). Lower than Needs you.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/asked`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/asked/get(listAsked)`.
@@ -4631,7 +4631,7 @@ internal enum Operations {
             }
         }
     }
-    /// Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.
+    /// Everyone you could @mention, best first: who's in the channel you name, who you mention and answer, who posted lately, and agents that would answer now.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/available`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/available/get(listAvailable)`.
@@ -4653,11 +4653,7 @@ internal enum Operations {
             internal var path: Operations.ListAvailable.Input.Path
             /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/available/GET/query`.
             internal struct Query: Sendable, Hashable {
-                /// Best for this thread: whoever's in it first.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/available/GET/query/thread`.
-                internal var thread: Swift.String?
-                /// Best for this channel.
+                /// Best for this channel: whoever's in it first.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/available/GET/query/channel`.
                 internal var channel: Swift.String?
@@ -4672,17 +4668,14 @@ internal enum Operations {
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
-                ///   - thread: Best for this thread: whoever's in it first.
-                ///   - channel: Best for this channel.
+                ///   - channel: Best for this channel: whoever's in it first.
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
                 internal init(
-                    thread: Swift.String? = nil,
                     channel: Swift.String? = nil,
                     after: Swift.String? = nil,
                     limit: Swift.Int32? = nil
                 ) {
-                    self.thread = thread
                     self.channel = channel
                     self.after = after
                     self.limit = limit
@@ -4800,7 +4793,7 @@ internal enum Operations {
             }
         }
     }
-    /// Calls in threads you can see, the newest first: a thread's, or the live ones.
+    /// Calls in channels you can see, the newest first: a channel's, or the live ones.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/get(listCalls)`.
@@ -4822,10 +4815,6 @@ internal enum Operations {
             internal var path: Operations.ListCalls.Input.Path
             /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/calls/GET/query`.
             internal struct Query: Sendable, Hashable {
-                /// Only this thread's.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/calls/GET/query/thread`.
-                internal var thread: Swift.String?
                 /// Only live ones (true) or only ended ones (false); unset: both.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/calls/GET/query/live`.
@@ -4838,23 +4827,27 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/calls/GET/query/limit`.
                 internal var limit: Swift.Int32?
+                /// Only this channel's.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/calls/GET/query/channel`.
+                internal var channel: Swift.String?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
-                ///   - thread: Only this thread's.
                 ///   - live: Only live ones (true) or only ended ones (false); unset: both.
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
+                ///   - channel: Only this channel's.
                 internal init(
-                    thread: Swift.String? = nil,
                     live: Swift.Bool? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.Int32? = nil
+                    limit: Swift.Int32? = nil,
+                    channel: Swift.String? = nil
                 ) {
-                    self.thread = thread
                     self.live = live
                     self.after = after
                     self.limit = limit
+                    self.channel = channel
                 }
             }
             internal var query: Operations.ListCalls.Input.Query
@@ -4969,7 +4962,7 @@ internal enum Operations {
             }
         }
     }
-    /// One call, live or ended, in a thread you can see.
+    /// One call, live or ended, in a channel you can see.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls/{call.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/get(getCall)`.
@@ -5541,7 +5534,7 @@ internal enum Operations {
             }
         }
     }
-    /// Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
+    /// Join a live call in a channel you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:join`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:join/post(joinCall)`.
@@ -5829,7 +5822,7 @@ internal enum Operations {
             }
         }
     }
-    /// Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and shown under your face on every device in it (call.show). Only its members.
+    /// Show something in a live call you're in, a person's or an agent's: posted in its channel with `call` set, and shown under your face on every device in it (call.show). Only its members.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:show`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:show/post(showCall)`.
@@ -5973,7 +5966,7 @@ internal enum Operations {
             }
         }
     }
-    /// Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.
+    /// Start a call in a channel you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a channel: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls:start`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls:start/post(startCall)`.
@@ -6110,7 +6103,7 @@ internal enum Operations {
             }
         }
     }
-    /// Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
+    /// Your channels and DMs (those you're in), the most recently active first, each with what's unread for you; or a group's, or the channels for a task, epic or project.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/get(listChannels)`.
@@ -6140,17 +6133,45 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/GET/query/limit`.
                 internal var limit: Swift.Int32?
+                /// One of your groups: its channels, in your order.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/GET/query/group`.
+                internal var group: Swift.String?
+                /// A task's, epic's or project's channels: its id or ref (MB-12).
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/GET/query/item`.
+                internal var item: Swift.String?
+                /// Only channels (KIND_CHANNEL) or only DMs (KIND_DM); unset: both.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/GET/query/kind`.
+                internal var kind: Components.Schemas.ChannelKind?
+                /// Only archived channels (true) or only open ones (false); unset: both.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/GET/query/archived`.
+                internal var archived: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
+                ///   - group: One of your groups: its channels, in your order.
+                ///   - item: A task's, epic's or project's channels: its id or ref (MB-12).
+                ///   - kind: Only channels (KIND_CHANNEL) or only DMs (KIND_DM); unset: both.
+                ///   - archived: Only archived channels (true) or only open ones (false); unset: both.
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.Int32? = nil
+                    limit: Swift.Int32? = nil,
+                    group: Swift.String? = nil,
+                    item: Swift.String? = nil,
+                    kind: Components.Schemas.ChannelKind? = nil,
+                    archived: Swift.Bool? = nil
                 ) {
                     self.after = after
                     self.limit = limit
+                    self.group = group
+                    self.item = item
+                    self.kind = kind
+                    self.archived = archived
                 }
             }
             internal var query: Operations.ListChannels.Input.Query
@@ -6265,7 +6286,7 @@ internal enum Operations {
             }
         }
     }
-    /// A new channel, open to the workspace (not for guests).
+    /// A new channel, open to the workspace (not for guests): a name, and a first post when you give its blocks. You're in it.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/post(createChannel)`.
@@ -6402,7 +6423,7 @@ internal enum Operations {
             }
         }
     }
-    /// Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.
+    /// Change a channel's name, topic or item: whoever made it, or the workspace's owners and admins. A DM can't be renamed.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/patch(updateChannel)`.
@@ -6546,141 +6567,6 @@ internal enum Operations {
             }
         }
     }
-    /// Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.
-    ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/channels/{channel.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/delete(deleteChannel)`.
-    internal enum DeleteChannel {
-        internal static let id: Swift.String = "deleteChannel"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/DELETE/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/DELETE/path/workspace.id`.
-                internal var workspace_id: Swift.String
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/DELETE/path/channel.id`.
-                internal var channel_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - workspace_id:
-                ///   - channel_id:
-                internal init(
-                    workspace_id: Swift.String,
-                    channel_id: Swift.String
-                ) {
-                    self.workspace_id = workspace_id
-                    self.channel_id = channel_id
-                }
-            }
-            internal var path: Operations.DeleteChannel.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/DELETE/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DeleteChannel.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DeleteChannel.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.DeleteChannel.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            internal init(
-                path: Operations.DeleteChannel.Input.Path,
-                headers: Operations.DeleteChannel.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/DELETE/responses/200/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/DELETE/responses/200/content/application\/json`.
-                    case json(Components.Schemas.DeleteChannelResponse)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.DeleteChannelResponse {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.DeleteChannel.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.DeleteChannel.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// DeleteChannelResponse
-            ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/delete(deleteChannel)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.DeleteChannel.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            internal var ok: Operations.DeleteChannel.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
     /// Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/mentions`.
@@ -6710,10 +6596,6 @@ internal enum Operations {
             internal var path: Operations.ListUnreadMentions.Input.Path
             /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/mentions/GET/query`.
             internal struct Query: Sendable, Hashable {
-                /// Only this thread's.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/mentions/GET/query/thread`.
-                internal var thread: Swift.String?
                 /// The page after this one: the `next` of the last.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/mentions/GET/query/after`.
@@ -6725,15 +6607,12 @@ internal enum Operations {
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
-                ///   - thread: Only this thread's.
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
                 internal init(
-                    thread: Swift.String? = nil,
                     after: Swift.String? = nil,
                     limit: Swift.Int32? = nil
                 ) {
-                    self.thread = thread
                     self.after = after
                     self.limit = limit
                 }
@@ -6850,7 +6729,7 @@ internal enum Operations {
             }
         }
     }
-    /// Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.
+    /// Mark a channel read, up to a post or all of it.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}/readState`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/readState/patch(updateChannelReadState)`.
@@ -6994,7 +6873,7 @@ internal enum Operations {
             }
         }
     }
-    /// Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
+    /// Bring an archived channel back as it was, its sync too. Who may: as for archiving.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:restore`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:restore/post(restoreChannel)`.
@@ -7266,7 +7145,7 @@ internal enum Operations {
             }
         }
     }
-    /// Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb) needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.
+    /// Run a slash command as you. One that acts in a channel (/pin, /github, /secrets allow, an extension's verb) needs `channel`, and posts there, in the thread when it's run in one; the rest answer only you. Each needs the role its own call does.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands/{command}:run`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands/{command}:run/post(runCommand)`.
@@ -7410,7 +7289,7 @@ internal enum Operations {
             }
         }
     }
-    /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
+    /// Answer a decision: an option's number, or your own words. Posted in its channel as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:answer`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/decisions/{decision.id}:answer/post(answerDecision)`.
@@ -7698,7 +7577,7 @@ internal enum Operations {
             }
         }
     }
-    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.
+    /// The DM with these people or agents (and you), made the first time: one per set of people. Everyone in it must be in the workspace.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/dms:open`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/dms:open/post(openDm)`.
@@ -7963,7 +7842,7 @@ internal enum Operations {
             }
         }
     }
-    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.
+    /// You've opened a channel or a task: a visit starts now. Close it with its id when you leave. Only a person.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/engagements`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/engagements/post(createEngagement)`.
@@ -8862,7 +8741,7 @@ internal enum Operations {
             }
         }
     }
-    /// A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A epic's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics/{epic.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}:discuss/post(discussEpic)`.
@@ -9332,7 +9211,7 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/events/GET/query/skip`.
                 internal var skip: [Swift.String]?
-                /// Kinds that can wait, by their payload's name (thread_status, thread_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.
+                /// Kinds that can wait, by their payload's name (channel_status, channel_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/events/GET/query/batch`.
                 internal var batch: [Swift.String]?
@@ -9347,7 +9226,7 @@ internal enum Operations {
                 ///   - wait: How long to wait for something new: at most 55 seconds.
                 ///   - limit: How many at most: 1 to 500, 100 unless given.
                 ///   - skip: Kinds this app never wants, by their payload's name (work_updated): left out, and the cursor moves past them. A name core doesn't know is passed over.
-                ///   - batch: Kinds that can wait, by their payload's name (thread_status, thread_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.
+                ///   - batch: Kinds that can wait, by their payload's name (channel_status, channel_present, run_updated): with `wait`, they gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.
                 ///   - batchWait: How long `batch` kinds gather: at most 30 seconds, 5 unless given.
                 internal init(
                     after: Swift.String? = nil,
@@ -10640,7 +10519,7 @@ internal enum Operations {
             }
         }
     }
-    /// The posts a file is on that you can see, newest first, each with its thread.
+    /// The posts a file is on that you can see, newest first, each with its channel.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/files/{file.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/posts/get(listFilePosts)`.
@@ -10948,7 +10827,7 @@ internal enum Operations {
             }
         }
     }
-    /// The side threads you follow: those with unread replies first, then the rest, the latest reply first.
+    /// The threads you follow (Slack's Threads view): those with unread replies first, then the rest, the latest reply first.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/follows`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/get(listFollows)`.
@@ -11094,7 +10973,7 @@ internal enum Operations {
             }
         }
     }
-    /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
+    /// Follow a post's thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/follows`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/post(createFollow)`.
@@ -11231,7 +11110,7 @@ internal enum Operations {
             }
         }
     }
-    /// Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
+    /// Stop following a post's thread. Replying in it again, or an @mention there, follows it again.
     ///
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/follows/{post.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/{post.id}/delete(deleteFollow)`.
@@ -12658,6 +12537,141 @@ internal enum Operations {
             }
         }
     }
+    /// Delete one of your groups. Its channels stay, ungrouped.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/groups/{group.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/delete(deleteGroup)`.
+    internal enum DeleteGroup {
+        internal static let id: Swift.String = "deleteGroup"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/DELETE/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/DELETE/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/DELETE/path/group.id`.
+                internal var group_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - group_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    group_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.group_id = group_id
+                }
+            }
+            internal var path: Operations.DeleteGroup.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/DELETE/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DeleteGroup.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DeleteGroup.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.DeleteGroup.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.DeleteGroup.Input.Path,
+                headers: Operations.DeleteGroup.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/DELETE/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/DELETE/responses/200/content/application\/json`.
+                    case json(Components.Schemas.DeleteGroupResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.DeleteGroupResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.DeleteGroup.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.DeleteGroup.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// DeleteGroupResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/delete(deleteGroup)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.DeleteGroup.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.DeleteGroup.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Each node's health: by default only what needs something, is failing, or waits for an owner's OK; `all` for every part. A node reads it too.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/health`.
@@ -13101,7 +13115,7 @@ internal enum Operations {
             }
         }
     }
-    /// What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in threads you're in.
+    /// What's for you, newest first: @mentions, DMs, replies to your posts, replies in threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in channels you're in.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/inbox`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/inbox/get(listInbox)`.
@@ -13862,7 +13876,7 @@ internal enum Operations {
             }
         }
     }
-    /// An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// An initiative's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives/{initiative.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}:discuss/post(discussInitiative)`.
@@ -19322,7 +19336,7 @@ internal enum Operations {
             }
         }
     }
-    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
+    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a channel, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the channel you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:open`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:open/post(openPane)`.
@@ -19459,7 +19473,7 @@ internal enum Operations {
             }
         }
     }
-    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
+    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a channel is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:set`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:set/post(setPane)`.
@@ -19875,7 +19889,7 @@ internal enum Operations {
             }
         }
     }
-    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.
+    /// Not now: it's declined, and your reply in the channel tells whoever asked. Owners only, unsigned; audited.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/permissions/{permission.id}:decline`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/permissions/{permission.id}:decline/post(declinePermission)`.
@@ -20174,7 +20188,7 @@ internal enum Operations {
             }
         }
     }
-    /// A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with what they link and what's around them.
+    /// A channel's posts, oldest first (or newest first), a post's thread, or the posts about a task; with what they link and what's around them.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/get(listPosts)`.
@@ -20196,10 +20210,14 @@ internal enum Operations {
             internal var path: Operations.ListPosts.Input.Path
             /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query`.
             internal struct Query: Sendable, Hashable {
-                /// The thread.
+                /// The channel: its own posts, and replies shown in it.
                 ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query/thread`.
-                internal var thread: Swift.String?
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query/channel`.
+                internal var channel: Swift.String?
+                /// A thread, by its first post: that post, then its replies.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query/in_thread`.
+                internal var inThread: Swift.String?
                 /// The posts about a task, newest first: carried or named in their words. Its id or ref (MB-12).
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query/task`.
@@ -20212,43 +20230,39 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query/limit`.
                 internal var limit: Swift.Int32?
-                /// A thread's, newest first: a long thread opens on its newest posts, and `next` pages back. Oldest when unset.
+                /// A channel's or a thread's, newest first: a long one opens on its newest posts, and `next` pages back. Oldest when unset.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query/order`.
                 internal var order: Components.Schemas.ListPostsRequestOrder?
-                /// A thread's: this main-stream post's side thread (the post first, then the replies) instead of the main stream.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query/side_of`.
-                internal var sideOf: Swift.String?
-                /// A task's: only those outside its own thread.
+                /// A task's: only those outside the channels for it.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/GET/query/elsewhere`.
                 internal var elsewhere: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
-                ///   - thread: The thread.
+                ///   - channel: The channel: its own posts, and replies shown in it.
+                ///   - inThread: A thread, by its first post: that post, then its replies.
                 ///   - task: The posts about a task, newest first: carried or named in their words. Its id or ref (MB-12).
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
-                ///   - order: A thread's, newest first: a long thread opens on its newest posts, and `next` pages back. Oldest when unset.
-                ///   - sideOf: A thread's: this main-stream post's side thread (the post first, then the replies) instead of the main stream.
-                ///   - elsewhere: A task's: only those outside its own thread.
+                ///   - order: A channel's or a thread's, newest first: a long one opens on its newest posts, and `next` pages back. Oldest when unset.
+                ///   - elsewhere: A task's: only those outside the channels for it.
                 internal init(
-                    thread: Swift.String? = nil,
+                    channel: Swift.String? = nil,
+                    inThread: Swift.String? = nil,
                     task: Swift.String? = nil,
                     after: Swift.String? = nil,
                     limit: Swift.Int32? = nil,
                     order: Components.Schemas.ListPostsRequestOrder? = nil,
-                    sideOf: Swift.String? = nil,
                     elsewhere: Swift.Bool? = nil
                 ) {
-                    self.thread = thread
+                    self.channel = channel
+                    self.inThread = inThread
                     self.task = task
                     self.after = after
                     self.limit = limit
                     self.order = order
-                    self.sideOf = sideOf
                     self.elsewhere = elsewhere
                 }
             }
@@ -20364,7 +20378,7 @@ internal enum Operations {
             }
         }
     }
-    /// Post in a thread: the answer first, then the blocks.
+    /// Post in a channel, or reply in a post's thread: the answer first, then the blocks.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/post(createPost)`.
@@ -21492,7 +21506,7 @@ internal enum Operations {
             }
         }
     }
-    /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
+    /// Pin a post you can see, for you alone, with its thread if `with_thread`. Again: only `with_thread` changes.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:pin`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:pin/post(pinPost)`.
@@ -21636,7 +21650,7 @@ internal enum Operations {
             }
         }
     }
-    /// Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.
+    /// Take a task off a post you can see: its own or another it was given. It stays off, even in a channel for the task. A task its words name can't be taken off: edit the post instead.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unlink`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unlink/post(unlinkPost)`.
@@ -21924,7 +21938,7 @@ internal enum Operations {
             }
         }
     }
-    /// Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    /// Search posts by words and (with the search service) by meaning, best first, with their channels, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD; one channel's: `channel`.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts:search`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts:search/post(searchPosts)`.
@@ -22767,7 +22781,7 @@ internal enum Operations {
             }
         }
     }
-    /// A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A project's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:discuss/post(discussProject)`.
@@ -26245,7 +26259,7 @@ internal enum Operations {
             }
         }
     }
-    /// What's synced, into threads you can see.
+    /// What's synced, into channels you can see.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/syncs`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/get(listSyncs)`.
@@ -26400,7 +26414,7 @@ internal enum Operations {
             }
         }
     }
-    /// Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
+    /// Publish a folder or file into a channel, or a thread in it, whenever it changes. It makes no channel. Not for guests.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/syncs`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/post(createSync)`.
@@ -27469,7 +27483,7 @@ internal enum Operations {
             }
         }
     }
-    /// A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A task's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}:discuss/post(discussTask)`.
@@ -28045,7 +28059,7 @@ internal enum Operations {
             }
         }
     }
-    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
+    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its channel (the name, posts near it, the tasks posts there have, the channel's item) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:suggest`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:suggest/post(suggestTasks)`.
@@ -28787,392 +28801,34 @@ internal enum Operations {
             }
         }
     }
-    /// A channel's threads, or a project's, the latest activity first, each with what's unread for you.
+    /// A post's thread: how many replies, who replied, and whether you follow it. Its replies are ListPosts' with `in_thread`; the threads you follow are ListFollows'.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/get(listThreads)`.
-    internal enum ListThreads {
-        internal static let id: Swift.String = "listThreads"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/path/workspace.id`.
-                internal var workspace_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - workspace_id:
-                internal init(workspace_id: Swift.String) {
-                    self.workspace_id = workspace_id
-                }
-            }
-            internal var path: Operations.ListThreads.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/query`.
-            internal struct Query: Sendable, Hashable {
-                /// The channel whose threads to list.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/query/channel`.
-                internal var channel: Swift.String?
-                /// The project whose threads to list: its id or key (MB).
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/query/project`.
-                internal var project: Swift.String?
-                /// The page after this one: the `next` of the last.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/query/after`.
-                internal var after: Swift.String?
-                /// How many at most.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/query/limit`.
-                internal var limit: Swift.Int32?
-                /// Only archived threads (true) or only open ones (false); unset: both.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/query/archived`.
-                internal var archived: Swift.Bool?
-                /// Creates a new `Query`.
-                ///
-                /// - Parameters:
-                ///   - channel: The channel whose threads to list.
-                ///   - project: The project whose threads to list: its id or key (MB).
-                ///   - after: The page after this one: the `next` of the last.
-                ///   - limit: How many at most.
-                ///   - archived: Only archived threads (true) or only open ones (false); unset: both.
-                internal init(
-                    channel: Swift.String? = nil,
-                    project: Swift.String? = nil,
-                    after: Swift.String? = nil,
-                    limit: Swift.Int32? = nil,
-                    archived: Swift.Bool? = nil
-                ) {
-                    self.channel = channel
-                    self.project = project
-                    self.after = after
-                    self.limit = limit
-                    self.archived = archived
-                }
-            }
-            internal var query: Operations.ListThreads.Input.Query
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListThreads.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListThreads.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.ListThreads.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - query:
-            ///   - headers:
-            internal init(
-                path: Operations.ListThreads.Input.Path,
-                query: Operations.ListThreads.Input.Query = .init(),
-                headers: Operations.ListThreads.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.query = query
-                self.headers = headers
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/responses/200/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/GET/responses/200/content/application\/json`.
-                    case json(Components.Schemas.ListThreadsResponse)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.ListThreadsResponse {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.ListThreads.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.ListThreads.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// ListThreadsResponse
-            ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/get(listThreads)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.ListThreads.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            internal var ok: Operations.ListThreads.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Start a thread: a title, and the first post's blocks.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/post(createThread)`.
-    internal enum CreateThread {
-        internal static let id: Swift.String = "createThread"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/POST/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/POST/path/workspace.id`.
-                internal var workspace_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - workspace_id:
-                internal init(workspace_id: Swift.String) {
-                    self.workspace_id = workspace_id
-                }
-            }
-            internal var path: Operations.CreateThread.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/POST/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CreateThread.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CreateThread.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.CreateThread.Input.Headers
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/POST/requestBody`.
-            internal enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/POST/requestBody/content/application\/json`.
-                case json(Components.Schemas.CreateThreadRequest)
-            }
-            internal var body: Operations.CreateThread.Input.Body
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            internal init(
-                path: Operations.CreateThread.Input.Path,
-                headers: Operations.CreateThread.Input.Headers = .init(),
-                body: Operations.CreateThread.Input.Body
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Created: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/POST/responses/201/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/POST/responses/201/content/application\/json`.
-                    case json(Components.Schemas.CreateThreadResponse)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.CreateThreadResponse {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.CreateThread.Output.Created.Body
-                /// Creates a new `Created`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.CreateThread.Output.Created.Body) {
-                    self.body = body
-                }
-            }
-            /// CreateThreadResponse
-            ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/post(createThread)/responses/201`.
-            ///
-            /// HTTP response code: `201 created`.
-            case created(Operations.CreateThread.Output.Created)
-            /// The associated value of the enum case if `self` is `.created`.
-            ///
-            /// - Throws: An error if `self` is not `.created`.
-            /// - SeeAlso: `.created`.
-            internal var created: Operations.CreateThread.Output.Created {
-                get throws {
-                    switch self {
-                    case let .created(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "created",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked, so a thread's screen is one request.
-    ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/get(getThread)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{post.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{post.id}/get(getThread)`.
     internal enum GetThread {
         internal static let id: Swift.String = "getThread"
         internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/path`.
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/GET/path`.
             internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/path/workspace.id`.
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/GET/path/workspace.id`.
                 internal var workspace_id: Swift.String
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/path/thread.id`.
-                internal var thread_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/GET/path/post.id`.
+                internal var post_id: Swift.String
                 /// Creates a new `Path`.
                 ///
                 /// - Parameters:
                 ///   - workspace_id:
-                ///   - thread_id:
+                ///   - post_id:
                 internal init(
                     workspace_id: Swift.String,
-                    thread_id: Swift.String
+                    post_id: Swift.String
                 ) {
                     self.workspace_id = workspace_id
-                    self.thread_id = thread_id
+                    self.post_id = post_id
                 }
             }
             internal var path: Operations.GetThread.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/query`.
-            internal struct Query: Sendable, Hashable {
-                /// Its newest posts too (`limit` of them), oldest first.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/query/include_posts`.
-                internal var includePosts: Swift.Bool?
-                /// Its pinned links too.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/query/include_pins`.
-                internal var includePins: Swift.Bool?
-                /// With include_posts: how many, 1 to 200 (50 when unset).
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/query/limit`.
-                internal var limit: Swift.Int32?
-                /// Agents' runs going on in it too, newest first.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/query/include_runs`.
-                internal var includeRuns: Swift.Bool?
-                /// Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.
-                ///
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/query/include_available`.
-                internal var includeAvailable: Swift.Bool?
-                /// Creates a new `Query`.
-                ///
-                /// - Parameters:
-                ///   - includePosts: Its newest posts too (`limit` of them), oldest first.
-                ///   - includePins: Its pinned links too.
-                ///   - limit: With include_posts: how many, 1 to 200 (50 when unset).
-                ///   - includeRuns: Agents' runs going on in it too, newest first.
-                ///   - includeAvailable: Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.
-                internal init(
-                    includePosts: Swift.Bool? = nil,
-                    includePins: Swift.Bool? = nil,
-                    limit: Swift.Int32? = nil,
-                    includeRuns: Swift.Bool? = nil,
-                    includeAvailable: Swift.Bool? = nil
-                ) {
-                    self.includePosts = includePosts
-                    self.includePins = includePins
-                    self.limit = limit
-                    self.includeRuns = includeRuns
-                    self.includeAvailable = includeAvailable
-                }
-            }
-            internal var query: Operations.GetThread.Input.Query
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/header`.
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/GET/header`.
             internal struct Headers: Sendable, Hashable {
                 internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetThread.AcceptableContentType>]
                 /// Creates a new `Headers`.
@@ -29188,23 +28844,20 @@ internal enum Operations {
             ///
             /// - Parameters:
             ///   - path:
-            ///   - query:
             ///   - headers:
             internal init(
                 path: Operations.GetThread.Input.Path,
-                query: Operations.GetThread.Input.Query = .init(),
                 headers: Operations.GetThread.Input.Headers = .init()
             ) {
                 self.path = path
-                self.query = query
                 self.headers = headers
             }
         }
         internal enum Output: Sendable, Hashable {
             internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/responses/200/content`.
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/GET/responses/200/content`.
                 internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/GET/responses/200/content/application\/json`.
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/GET/responses/200/content/application\/json`.
                     case json(Components.Schemas.GetThreadResponse)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
@@ -29231,7 +28884,7 @@ internal enum Operations {
             }
             /// GetThreadResponse
             ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/get(getThread)/responses/200`.
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{post.id}/get(getThread)/responses/200`.
             ///
             /// HTTP response code: `200 ok`.
             case ok(Operations.GetThread.Output.Ok)
@@ -29283,313 +28936,34 @@ internal enum Operations {
             }
         }
     }
-    /// Rename a thread: whoever started it, or the workspace's owners and admins.
+    /// Mark a thread read, up to a reply or all of it.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{thread.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/patch(updateThread)`.
-    internal enum UpdateThread {
-        internal static let id: Swift.String = "updateThread"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/PATCH/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/PATCH/path/workspace.id`.
-                internal var workspace_id: Swift.String
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/PATCH/path/thread.id`.
-                internal var thread_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - workspace_id:
-                ///   - thread_id:
-                internal init(
-                    workspace_id: Swift.String,
-                    thread_id: Swift.String
-                ) {
-                    self.workspace_id = workspace_id
-                    self.thread_id = thread_id
-                }
-            }
-            internal var path: Operations.UpdateThread.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/PATCH/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateThread.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateThread.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.UpdateThread.Input.Headers
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/PATCH/requestBody`.
-            internal enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/PATCH/requestBody/content/application\/json`.
-                case json(Components.Schemas.UpdateThreadRequest)
-            }
-            internal var body: Operations.UpdateThread.Input.Body
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            internal init(
-                path: Operations.UpdateThread.Input.Path,
-                headers: Operations.UpdateThread.Input.Headers = .init(),
-                body: Operations.UpdateThread.Input.Body
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/PATCH/responses/200/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/PATCH/responses/200/content/application\/json`.
-                    case json(Components.Schemas.UpdateThreadResponse)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.UpdateThreadResponse {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.UpdateThread.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.UpdateThread.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// UpdateThreadResponse
-            ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/patch(updateThread)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.UpdateThread.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            internal var ok: Operations.UpdateThread.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Every file posted in a thread, first to last, each version once: what swiping through its media pages over.
-    ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}/files`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/files/get(listThreadFiles)`.
-    internal enum ListThreadFiles {
-        internal static let id: Swift.String = "listThreadFiles"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/files/GET/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/files/GET/path/workspace.id`.
-                internal var workspace_id: Swift.String
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/files/GET/path/thread.id`.
-                internal var thread_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - workspace_id:
-                ///   - thread_id:
-                internal init(
-                    workspace_id: Swift.String,
-                    thread_id: Swift.String
-                ) {
-                    self.workspace_id = workspace_id
-                    self.thread_id = thread_id
-                }
-            }
-            internal var path: Operations.ListThreadFiles.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/files/GET/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListThreadFiles.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListThreadFiles.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.ListThreadFiles.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            internal init(
-                path: Operations.ListThreadFiles.Input.Path,
-                headers: Operations.ListThreadFiles.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/files/GET/responses/200/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/files/GET/responses/200/content/application\/json`.
-                    case json(Components.Schemas.ListThreadFilesResponse)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.ListThreadFilesResponse {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.ListThreadFiles.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.ListThreadFiles.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// ListThreadFilesResponse
-            ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/files/get(listThreadFiles)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.ListThreadFiles.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            internal var ok: Operations.ListThreadFiles.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Mark a thread read, up to a post or all of it.
-    ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{thread.id}/readState`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/readState/patch(updateThreadReadState)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{post.id}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{post.id}/readState/patch(updateThreadReadState)`.
     internal enum UpdateThreadReadState {
         internal static let id: Swift.String = "updateThreadReadState"
         internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/readState/PATCH/path`.
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/readState/PATCH/path`.
             internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/readState/PATCH/path/workspace.id`.
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/readState/PATCH/path/workspace.id`.
                 internal var workspace_id: Swift.String
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/readState/PATCH/path/thread.id`.
-                internal var thread_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/readState/PATCH/path/post.id`.
+                internal var post_id: Swift.String
                 /// Creates a new `Path`.
                 ///
                 /// - Parameters:
                 ///   - workspace_id:
-                ///   - thread_id:
+                ///   - post_id:
                 internal init(
                     workspace_id: Swift.String,
-                    thread_id: Swift.String
+                    post_id: Swift.String
                 ) {
                     self.workspace_id = workspace_id
-                    self.thread_id = thread_id
+                    self.post_id = post_id
                 }
             }
             internal var path: Operations.UpdateThreadReadState.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/readState/PATCH/header`.
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/readState/PATCH/header`.
             internal struct Headers: Sendable, Hashable {
                 internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateThreadReadState.AcceptableContentType>]
                 /// Creates a new `Headers`.
@@ -29601,9 +28975,9 @@ internal enum Operations {
                 }
             }
             internal var headers: Operations.UpdateThreadReadState.Input.Headers
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/readState/PATCH/requestBody`.
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/readState/PATCH/requestBody`.
             internal enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/readState/PATCH/requestBody/content/application\/json`.
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/readState/PATCH/requestBody/content/application\/json`.
                 case json(Components.Schemas.UpdateThreadReadStateRequest)
             }
             internal var body: Operations.UpdateThreadReadState.Input.Body
@@ -29625,9 +28999,9 @@ internal enum Operations {
         }
         internal enum Output: Sendable, Hashable {
             internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/readState/PATCH/responses/200/content`.
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/readState/PATCH/responses/200/content`.
                 internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}/readState/PATCH/responses/200/content/application\/json`.
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{post.id}/readState/PATCH/responses/200/content/application\/json`.
                     case json(Components.Schemas.UpdateThreadReadStateResponse)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
@@ -29654,7 +29028,7 @@ internal enum Operations {
             }
             /// UpdateThreadReadStateResponse
             ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/readState/patch(updateThreadReadState)/responses/200`.
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{post.id}/readState/patch(updateThreadReadState)/responses/200`.
             ///
             /// HTTP response code: `200 ok`.
             case ok(Operations.UpdateThreadReadState.Output.Ok)
@@ -29706,295 +29080,7 @@ internal enum Operations {
             }
         }
     }
-    /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}:archive`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:archive/post(archiveThread)`.
-    internal enum ArchiveThread {
-        internal static let id: Swift.String = "archiveThread"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:archive/POST/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:archive/POST/path/workspace.id`.
-                internal var workspace_id: Swift.String
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:archive/POST/path/thread.id`.
-                internal var thread_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - workspace_id:
-                ///   - thread_id:
-                internal init(
-                    workspace_id: Swift.String,
-                    thread_id: Swift.String
-                ) {
-                    self.workspace_id = workspace_id
-                    self.thread_id = thread_id
-                }
-            }
-            internal var path: Operations.ArchiveThread.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:archive/POST/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ArchiveThread.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ArchiveThread.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.ArchiveThread.Input.Headers
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:archive/POST/requestBody`.
-            internal enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:archive/POST/requestBody/content/application\/json`.
-                case json(Components.Schemas.ArchiveThreadRequest)
-            }
-            internal var body: Operations.ArchiveThread.Input.Body
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            internal init(
-                path: Operations.ArchiveThread.Input.Path,
-                headers: Operations.ArchiveThread.Input.Headers = .init(),
-                body: Operations.ArchiveThread.Input.Body
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:archive/POST/responses/200/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:archive/POST/responses/200/content/application\/json`.
-                    case json(Components.Schemas.ArchiveThreadResponse)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.ArchiveThreadResponse {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.ArchiveThread.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.ArchiveThread.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// ArchiveThreadResponse
-            ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:archive/post(archiveThread)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.ArchiveThread.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            internal var ok: Operations.ArchiveThread.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Bring an archived thread back as it was, its sync too. Who may: as for archiving.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}:restore`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:restore/post(restoreThread)`.
-    internal enum RestoreThread {
-        internal static let id: Swift.String = "restoreThread"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:restore/POST/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:restore/POST/path/workspace.id`.
-                internal var workspace_id: Swift.String
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:restore/POST/path/thread.id`.
-                internal var thread_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - workspace_id:
-                ///   - thread_id:
-                internal init(
-                    workspace_id: Swift.String,
-                    thread_id: Swift.String
-                ) {
-                    self.workspace_id = workspace_id
-                    self.thread_id = thread_id
-                }
-            }
-            internal var path: Operations.RestoreThread.Input.Path
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:restore/POST/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RestoreThread.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RestoreThread.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.RestoreThread.Input.Headers
-            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:restore/POST/requestBody`.
-            internal enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:restore/POST/requestBody/content/application\/json`.
-                case json(Components.Schemas.RestoreThreadRequest)
-            }
-            internal var body: Operations.RestoreThread.Input.Body
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            internal init(
-                path: Operations.RestoreThread.Input.Path,
-                headers: Operations.RestoreThread.Input.Headers = .init(),
-                body: Operations.RestoreThread.Input.Body
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:restore/POST/responses/200/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/threads/{thread.id}:restore/POST/responses/200/content/application\/json`.
-                    case json(Components.Schemas.RestoreThreadResponse)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.RestoreThreadResponse {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.RestoreThread.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.RestoreThread.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// RestoreThreadResponse
-            ///
-            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:restore/post(restoreThread)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.RestoreThread.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            internal var ok: Operations.RestoreThread.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
+    /// What an app timed: how long you waited for a channel, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/timings:record`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/timings:record/post(recordTimings)`.
