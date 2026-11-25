@@ -12,14 +12,20 @@ use serde_json::{Value, json};
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
-pub use pb::{Channel, Command, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
+pub use pb::{Channel, Command, Device, Epic, Extension, Group, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal};
+/// The flatter board (docs/dev/flatter-board.md): what Next's own names call a thread is core's channel, and a side
+/// thread is core's thread, until the names follow (VEL-186). Nothing a person reads or a call sends says so.
+pub type Thread = Channel;
+/// a post's thread, as its row shows it (`PostActivity.thread`)
+pub type SideThread = pb::Thread;
+pub use pb::{ChannelFile as ThreadFile, ListChannelFilesResponse as ListThreadFilesResponse};
 
 mod settings_fixture;
 pub use settings_fixture::{FixtureWorkspace, TRACES_NOT_YOURS, TRACES_REFUSED, secrets as fixture_secrets, vault as fixture_vault};
 pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, WorkflowLayout, WorkflowRun, WorkflowSchema};
 
 mod workflows;
-pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
+pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, Note, Rendition};
 
 pub mod arranged;
 /// VEL-145: who's in a thread, and the runs and lines at work in it, as the Mac's thread view shows them
@@ -111,13 +117,6 @@ pub struct Counts {
     pub today_waiting: u32,
     pub needs_you: u32,
     pub inbox_unread: u32,
-}
-
-/// A group of channels in the sidebar (yours, from the layout), in its order.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Group {
-    pub name: String,
-    pub channels: Vec<String>,
 }
 
 /// Where you're signed in, and how it keeps up: Settings › Account's Board row and Advanced › Connection.
@@ -387,8 +386,10 @@ pub struct Outgoing {
     pub text: String,
     /// the post it answers in the thread itself (its quote shows above)
     pub reply_to: Option<String>,
-    /// the post whose side thread it goes in
+    /// the post whose thread it goes in (core's `in_thread`); none: the channel itself
     pub in_thread: Option<String>,
+    /// with `in_thread`: shown in the channel too
+    pub also_in_channel: bool,
     pub files: Vec<Attachment>,
 }
 
@@ -694,11 +695,61 @@ pub trait Board {
     }
     fn counts(&self) -> Counts;
     fn projects(&self) -> Vec<Project>;
-    /// channels and DMs (`Channel.kind`), newest activity first
+    /// your channels and DMs (ListChannels: those you're in), newest activity first
     fn channels(&self) -> Vec<Channel>;
-    /// your groups, in the sidebar's order; a channel in none is listed after them
+    /// how far your channels have got (ListChannels): Loading until core first answers
+    fn channels_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// A channel by its id: one of yours, else one opened or listed here (a link's, Browse's, the Inbox's). A live
+    /// board asks core for one it hasn't (GetChannel) and its version goes up when the answer comes.
+    fn channel(&self, id: &str) -> Option<Channel> {
+        self.channels().into_iter().chain(self.inbox()).chain(self.needs_you()).find(|c| c.id == id)
+    }
+    /// your groups (ListGroups), in your order, each with its channels in order; a channel in none is listed after them
     fn groups(&self) -> Vec<Group>;
-    fn threads(&self, channel: &str) -> Vec<Thread>;
+    /// New Group (CreateGroup), last: the group, or the error line in core's words
+    fn create_group(&mut self, _name: &str) -> Result<Group, String> {
+        Err(writes::CANT.into())
+    }
+    /// UpdateGroup's name
+    fn rename_group(&mut self, _group: &str, _name: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// UpdateGroup's folded: shown folded in your sidebar
+    fn fold_group(&mut self, _group: &str, _folded: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// DeleteGroup: its channels are in no group then
+    fn delete_group(&mut self, _group: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// UpdateGroup's after: below that group (None: first)
+    fn move_group(&mut self, _group: &str, _after: Option<&str>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// MoveChannel: into one of your groups after another of its channels (`after` None: first), or (`group` None) in none
+    fn move_channel(&mut self, _channel: &str, _group: Option<&str>, _after: Option<&str>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// JoinChannel: it's in your sidebar then
+    fn join_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// LeaveChannel: out of your sidebar until you post there or join again (a DM can't be left)
+    fn leave_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Asks core for the workspace's channels you're not in, by name and topic (BrowseChannels); "" is all of them
+    fn browse(&mut self, _query: &str) {}
+    /// what BrowseChannels found for these words, newest first; None until it has answered them
+    fn browsed(&self, _query: &str) -> Option<Vec<Channel>> {
+        None
+    }
+    /// how far that has got
+    fn browse_load(&self, _query: &str) -> ListLoad {
+        ListLoad::Loading
+    }
     /// the Inbox: threads with something new for you
     fn inbox(&self) -> Vec<Thread>;
     /// Needs you: threads waiting on you
@@ -897,23 +948,16 @@ pub trait Board {
     }
     /// marks a thread read
     fn read(&mut self, thread: &str);
-    /// Starts a thread in `channel` with its first post (CreateThread; `text` may be empty): the thread, or the error
-    /// line in core's words (create.rs).
-    fn start_thread(&mut self, _channel: &str, _title: &str, _text: &str) -> Result<Thread, String> {
-        Err("this board can't start threads yet".into())
-    }
-    // dd-files (VEL-102)
-    /// `start_thread`, its first post with files too (New Thread's Attach Files…, as Swift's `startThread` with its
-    /// attachments): their uploads started with `start_upload` for thread "" (`tickets`, in `out.files`' order, every
-    /// one done), the post naming the files they made. With no files, it's `start_thread`.
-    fn start_thread_with(&mut self, channel: &str, title: &str, out: &Outgoing, _tickets: &[u64]) -> Result<Thread, String> {
-        if out.files.is_empty() {
-            self.start_thread(channel, title, &out.text)
+    /// Makes a channel (CreateChannel), you in it, with its first post when there's one (`out`; its files' uploads
+    /// started with `start_upload` for channel "", `tickets` in `out.files`' order): the channel, or core's words.
+    fn create_channel_with(&mut self, name: &str, topic: Option<&str>, out: &Outgoing, _tickets: &[u64]) -> Result<Channel, String> {
+        if out.files.is_empty() && out.text.trim().is_empty() {
+            self.create_channel(name, topic)
         } else {
-            Err("this board can't start a thread with files yet".into())
+            Err("this board can't start a channel with a post yet".into())
         }
     }
-    /// Makes a channel (CreateChannel): the channel, or the error line in core's words (a name that's taken).
+    /// Makes a channel with no posts (CreateChannel): the channel, or the error line in core's words.
     fn create_channel(&mut self, _name: &str, _topic: Option<&str>) -> Result<Channel, String> {
         Err("this board can't make channels yet".into())
     }
@@ -930,10 +974,6 @@ pub trait Board {
     /// until there's one), or the board doesn't know it, and the row shows how the thread starts.
     fn thread_last_post(&self, _thread: &str) -> Option<LastPost> {
         None
-    }
-    /// how far a channel's threads have got (ListThreads): Loading until core first answers
-    fn threads_load(&self, _channel: &str) -> ListLoad {
-        ListLoad::Loaded
     }
     /// how far Today has got (GetToday)
     fn today_load(&self) -> ListLoad {
@@ -961,9 +1001,6 @@ pub trait Board {
     fn config_load(&self) -> ListLoad {
         ListLoad::Loaded
     }
-    /// The channels a screen shows, the first first (the open thread's, then the sidebar's): a live board lists their
-    /// threads before the rest's in its first load (VEL-66). A board that has them all at once has nothing to order.
-    fn load_first(&self, _channels: &[String]) {}
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
     /// Goes up whenever what the methods give has changed (a live board's cache filling), so a view can draw again;
@@ -1164,7 +1201,7 @@ pub trait Board {
     }
     /// the thread a post is in, as far as this board knows (a link names a post alone): None until it's found. A
     /// live board asks core for one it hasn't loaded, and its version goes up when the answer comes.
-    fn post_thread(&self, _post: &str) -> Option<String> {
+    fn post_channel(&self, _post: &str) -> Option<String> {
         None
     }
     /// the post whose side thread a post is in, once the board knows the post (GetPost's `in_thread`); None: in its
@@ -1719,10 +1756,9 @@ pub trait Board {
     // Agent Working Here. Each shows at once and core is told after; one core turns down is put back, its line in
     // `take_refused`. An Err: nothing changed or sent, and the words say why.
 
-    /// A thread by its id, from the lists the board has (its channel's, the Inbox's, Needs you's).
+    /// Next's inner name for [`Board::channel`] (VEL-186)
     fn thread_info(&self, thread: &str) -> Option<Thread> {
-        let found = self.channels().iter().find_map(|c| self.threads(&c.id).into_iter().find(|t| t.id == thread));
-        found.or_else(|| self.inbox().into_iter().chain(self.needs_you()).find(|t| t.id == thread))
+        self.channel(thread)
     }
     /// Whether you started it: its Rename… is yours (a live board knows your id too)
     fn started_it(&self, t: &Thread) -> bool {
@@ -1733,12 +1769,12 @@ pub trait Board {
         true
     }
     /// Its new title (UpdateThread), trimmed; only whoever started it, while it's open and not a task's thread
-    fn rename_thread(&mut self, _thread: &str, _title: &str) -> Result<(), String> {
-        Err(writes::CANT.into())
+    fn rename_thread(&mut self, thread: &str, title: &str) -> Result<(), String> {
+        self.rename_channel(thread, title)
     }
     /// Archived (ArchiveThread; `archive` false: RestoreThread, open again), marked by you at once
-    fn archive_thread(&mut self, _thread: &str, _archive: bool) -> Result<(), String> {
-        Err(writes::CANT.into())
+    fn archive_thread(&mut self, thread: &str, archive: bool) -> Result<(), String> {
+        if archive { self.archive_channel(thread) } else { self.restore_channel(thread) }
     }
     /// Its auto-sync stopped (DeleteSync), its folder line gone at once; what it posted stays
     fn stop_sync(&mut self, _thread: &str) -> Result<(), String> {
@@ -1757,9 +1793,9 @@ pub trait Board {
     fn clear_record(&mut self, _record: &str, _version: i64, _done: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// Asks for a thread's oldest unread post that @mentions you (ListUnreadMentions {channel, thread}; `thread` empty:
-    /// the whole channel's): what it comes to waits in `take_mention`, by the thread (else the channel)
-    fn find_mention(&mut self, _channel: &str, _thread: &str) {}
+    /// Asks for a channel's oldest unread post that @mentions you (ListUnreadMentions {channel}): what it comes to waits
+    /// in `take_mention`, by the channel
+    fn find_mention(&mut self, _channel: &str) {}
     /// What a find for `thread`'s (or a channel's) next mention came to, once: the post, none left, or core's words;
     /// None while it's on its way (or nothing was asked)
     fn take_mention(&mut self, _thread: &str) -> Option<thread_writes::Found> {
@@ -1784,30 +1820,21 @@ pub trait Board {
         Err(writes::CANT.into())
     }
 
-    // dd-tasks (VEL-104; sidebar_groups.rs): your sidebar's groups, and a channel's menu
+    // dd-tasks (VEL-104): a channel's menu; its groups are above
 
-    /// Your groups as your setting has them (`app.sidebar.groups`), folds too: `groups()` with none folded unless a
-    /// board keeps them
-    fn kept_groups(&self) -> Vec<sidebar_groups::Kept> {
-        self.groups().into_iter().map(|g| sidebar_groups::Kept { name: g.name, channels: g.channels, folded: false }).collect()
-    }
-    /// Your groups from now on, as the whole setting again (UpdateConfig `app.sidebar.groups`), shown at once
-    fn set_groups(&mut self, groups: Vec<sidebar_groups::Kept>) -> Result<(), String> {
-        self.set_config(vec![(sidebar_groups::GROUPS_KEY.into(), sidebar_groups::to_config(&groups))])
-    }
-    /// A channel renamed for everyone (UpdateChannel): the workspace's owners and admins, or whoever made it
+    /// A channel's new name (UpdateChannel), trimmed: whoever made it, the workspace's owners and admins; not a DM's
     fn rename_channel(&mut self, _channel: &str, _name: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// A channel deleted for everyone (DeleteChannel), with its threads, until an owner or an admin brings it back
-    fn delete_channel(&mut self, _channel: &str) -> Result<(), String> {
+    /// Archived (ArchiveChannel): read-only until a person restores it; marked by you at once
+    fn archive_channel(&mut self, _channel: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// A channel you deleted brought back (RestoreChannel), for Undo
+    /// Open again (RestoreChannel)
     fn restore_channel(&mut self, _channel: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// Every thread in a channel read (UpdateChannelReadState)
+    /// Every post in it read (UpdateChannelReadState, through its newest)
     fn read_channel(&mut self, _channel: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
