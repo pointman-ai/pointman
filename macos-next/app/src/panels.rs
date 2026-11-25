@@ -2452,11 +2452,10 @@ impl Root {
             .into_any_element()
     }
 
-    /// A thread's channel as a strip names it: #name, or a DM's people.
-    fn thread_channel(&self, thread: &str) -> Option<String> {
-        let b = self.board.borrow();
-        let c = b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread))?.clone();
-        Some(if next_board::is_dm(&c) { next_board::title(&c) } else { format!("#{}", next_board::title(&c)) })
+    /// What a strip says beside a panel's title. Nothing is above a channel, so nothing: its own name is the title
+    /// (the function goes with VEL-186).
+    fn thread_channel(&self, _thread: &str) -> Option<String> {
+        None
     }
 
     /// The strip's ⋯ menu (Swift's strip Menu): Zoom or Unzoom, and Even Out. Drawn over everything (a terminal under it
@@ -3572,7 +3571,7 @@ impl Root {
 
     pub(super) fn thread_title(&self, id: &str) -> Option<String> {
         let b = self.board.borrow();
-        b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == id).map(|t| t.title.clone())
+        b.channel(id).map(|c| next_board::title(&c))
     }
 
     /// The window's own thread panel while no thread is on it (PanelsView.swift:571): "No thread selected" and what to
