@@ -393,6 +393,7 @@ ne() { [[ "$1" != "$2" ]] || { echo "  still \"$1\""; return 1; }; }
 starts() { [[ "$1" == "$2"* ]] || { echo "  got \"$1\", wanted it to start \"$2\""; return 1; }; }
 
 sidebar_row() { snap | axq selected "Sidebar"; }
+thread_row() { snap | axq selected "$(threads_list)"; }
 # the middle column's list: "<place>: N channels" (a channel has none)
 threads_list() { snap | python3 -I -c '
 import json, sys, re
@@ -426,8 +427,8 @@ to_a_channel() {
     [[ -n "$(posts_lists)" ]]
 }
 
-# Opens the Inbox, the keys in its list: the sample's channels with something new. Its first one opens, and is read. The
-# board is polled every 500 ms, and a channel that's been read then leaves the list, so the open one is seldom a row here.
+# Opens the Inbox, the keys in its list: the sample's channels with something new. Its first one opens, and is read; it
+# keeps its row, as reading doesn't move the fixture board's version and so the list isn't made again.
 to_the_inbox() {
     key "shift+cmd+i" "opt+cmd+2"
     [[ "$(threads_list)" == "Inbox: "* ]]
@@ -476,22 +477,20 @@ s01d_a_paste_goes_in_whole() {
     skip "a paste needs the clipboard (the GPUI test pastes into the reply box)"
 }
 
-# Dropped with a channel's list of threads (MB-821); the GPUI test s02_thread_list_keys, whose board isn't polled, still
-# presses them in the Inbox:
-#   - "k moves up, to the top": k, twice from the second row, selected the first again
-#   - "⇧G goes to the bottom": it selected another row than the first
-#   - "gg goes to the top": from the bottom, it selected the first again
-# Here the Inbox is the only list with rows, and a channel leaves it once it's opened (to_the_inbox): no row above to go
-# back to, and the bottom row is soon the only one. So gg and j are read by the channel each opens.
 s02_thread_list_keys() {
     to_the_inbox || { ok "the Inbox's list" false; return; }
-    local top
     key "g>g"
-    top="$(posts_lists)"
-    ok "gg opens the list's first channel" starts "$top" "Posts in "
+    local top
+    top="$(thread_row)"
+    ok "the list's first channel is picked" ne "$top" ""
     key j
-    ok "j opens another" ne "$(posts_lists)" "$top"
-    ok "its posts" starts "$(posts_lists)" "Posts in "
+    ok "j moves down a channel" ne "$(thread_row)" "$top"
+    key k k
+    ok "k moves up, to the top" eq "$(thread_row)" "$top"
+    key "shift+g"
+    ok "⇧G goes to the bottom" ne "$(thread_row)" "$top"
+    key "g>g"
+    ok "gg goes to the top" eq "$(thread_row)" "$top"
     ok "nothing is typed" reply_is ""
 }
 
