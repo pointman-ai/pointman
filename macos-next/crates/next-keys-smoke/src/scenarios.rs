@@ -357,7 +357,7 @@ fn s02_l_goes_into_the_posts(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s02_thread_list_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    s.inbox_with(4);
+    s.inbox_with(3);
     s.update(|r, _| r.open_item(0));
     assert_eq!(s.area(), Area::List, "the list has the keys");
     s.press("j");
@@ -781,7 +781,7 @@ fn s08_typing_goes_with_the_focus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s08_two_thread_panels_by_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    in_the_posts(&mut s, 4);
+    in_the_posts(&mut s, 2);
     let titles = s.read(|r| [r.items[0].title.clone(), r.items[1].title.clone()]);
     s.press("ctrl+w>v 1 ctrl+shift+cmd+left ctrl+w>h g>g j");
     assert_eq!(s.area(), Area::List, "the list has the keys");
