@@ -797,6 +797,10 @@ impl PanesView {
                 };
                 main = main.child(note_text(&p, why));
             }
+            // nothing on offer (no machine of yours online with an extension that has a pane): there's no bar to point at
+            None if self.available.is_empty() => {
+                main = main.child(note_text(&p, "No panes to open: none of your machines offers one right now.".into()));
+            }
             None => {
                 main = main.child(note_text(&p, "Empty: open a pane from the bar above.".into()));
             }
