@@ -46,6 +46,7 @@ final class ChannelArchiveTests: XCTestCase {
 
     /// archived_at and archived_by as the apps keep them: when, and who (from Linked); open channels have none.
     func testATypedChannelSaysWhenAndWhoArchivedIt() throws {
+        Directory.shared.learn(members: [])                       // who it was is Linked's James, not one another test taught it
         let typed = try BoardV1.decode(Components.Schemas.Channel.self, from: Typed.json(
             Typed.channel(1018, extra: ["archivedAt": "2026-10-25T08:30:00Z", "archivedBy": Typed.id("mem", 1)])))
         let t = try XCTUnwrap(V1Models.channel(typed, linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self,
@@ -53,7 +54,7 @@ final class ChannelArchiveTests: XCTestCase {
         let archive = try XCTUnwrap(t.archived)
         XCTAssertEqual(archive.at, ISO8601DateFormatter().date(from: "2026-10-25T08:30:00Z")?.timeIntervalSince1970)
         XCTAssertEqual(archive.by?.handle, "james")
-        let name = try XCTUnwrap(archive.by?.name)                // the Directory's James, if another test taught it one
+        let name = try XCTUnwrap(archive.by?.name)
         XCTAssertTrue(name.hasPrefix("James"), name)
         XCTAssertEqual(archive.line(me: 7), "Archived by \(name)")
         XCTAssertEqual(archive.line(me: 1), "Archived by you", "your own")

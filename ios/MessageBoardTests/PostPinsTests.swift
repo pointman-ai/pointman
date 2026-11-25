@@ -446,7 +446,7 @@ final class PostPinsTests: XCTestCase {
         XCTAssertTrue(PinnedLink.matches(try XCTUnwrap(URL(string: "pointman://pinned"))))
         XCTAssertFalse(PinnedLink.matches(try XCTUnwrap(URL(string: "pointman://channel/649"))))
         XCTAssertEqual(try route("pointman://channel/649?thread=30"), .thread(649, root: 30))
-        XCTAssertEqual(try route("pointman://channel/649?thread=30&post=33"), .thread(649, root: 30))
+        XCTAssertEqual(try route("pointman://channel/649?thread=30&post=33"), .thread(649, root: 30, focus: 33))
         XCTAssertEqual(try route("pointman://channel/649?post=30"), .channel(649, focus: 30))
     }
 }

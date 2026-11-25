@@ -167,7 +167,6 @@ struct ChannelRow: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 let counts = Group {
-                    Text(String(channel.id)).font(.mono(.caption)).accessibilityIdentifier("thread-number").fixedSize()
                     if let item = channel.item { Text(item.ref).lineLimit(1) }
                     if channel.archived != nil { ArchivedMark(compact: true) }   // MB-638
                 }
@@ -1533,7 +1532,7 @@ struct InboxRow: View {
                     }
                 }
                 if let title = item.channelTitle {
-                    (Text(title) + Text(" ") + Text(String(m.channelId)).font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
+                    Text(title)
                         .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
