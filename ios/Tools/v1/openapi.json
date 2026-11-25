@@ -1653,6 +1653,10 @@
      "name": {
       "type": "string"
      },
+     "title": {
+      "description": "What the form is called, in plain words (MB-935): Card for Zoom Pro; unset: its name.",
+      "type": "string"
+     },
      "why": {
       "type": "string"
      }
@@ -1675,6 +1679,10 @@
      "thread": {
       "$ref": "#/components/schemas/ThreadRef",
       "description": "The thread you're working in: the card goes there."
+     },
+     "title": {
+      "description": "What the form is called, in plain words, like \"Card for Zoom Pro\": the card's and the form's title.",
+      "type": "string"
      },
      "why": {
       "description": "What it's for, in a line.",
