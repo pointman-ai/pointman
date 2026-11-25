@@ -24,6 +24,12 @@ CONNECTOR = "claude.ai "                     # a claude.ai connector's name, as 
 CONNECT_URL = "https://claude.ai/settings/connectors"
 
 
+def midway(reason: str) -> str:
+    """A reason said in the middle of a sentence: its first letter small, unless its first word has its own capitals
+    (EXT-173, GitHub)."""
+    return reason if any(c.isupper() for c in reason.split()[0][1:]) else reason[0].lower() + reason[1:]
+
+
 def connector_name(asked: str, known: set[str] | None) -> str:
     """What an agent asked for, as a connector's full name when it named one: "Google Drive" or "claude.ai
     google drive" is "claude.ai Google Drive" when the machine lists that connector."""
@@ -125,7 +131,7 @@ def _extension(conn, agent, ext: str, m, reason: str, thread_id: int, machine: s
         raise board.BoardError("reason: what you need it for, in a line")
     name, root = m.extension.name, board.message(conn, thread_id)
     who = " ".join(f"@{o['handle']}" for o in owners(conn, agent["id"]))
-    text = (f"{who} Add **{name}** to {reason[0].lower()}{reason[1:]}?\n\n{m.extension.summary} From the "
+    text = (f"{who} Add **{name}** to {midway(reason)}?\n\n{m.extension.summary} From the "
             f"workspace's catalogue. If you add it, I install it{f' on {machine}' if machine else ''}, and you sign "
             f"in to it there (`/{ext} add`).")
     return _card(conn, root, agent["id"], text, {"agent": agent["id"], "server": ext, "extension": True,
@@ -152,12 +158,12 @@ def _registry(conn, agent, name: str, reason: str, thread_id: int) -> int:
     access = {"agent": agent["id"], "server": name, "registry": {"url": url, "title": title, "trust": trust}}
     if trust == "verified":
         local = _add_registry(conn, access, agent["id"])
-        text = (f"Added **{title}** from the public MCP registry, to {reason[0].lower()}{reason[1:]}. It's verified: "
+        text = (f"Added **{title}** from the public MCP registry, to {midway(reason)}. It's verified: "
                 f"{mcp_registry.domain(name)} runs it, so it needs no tap. It's `{local}` among the workspace's "
                 "servers; an owner removes it in Settings › Extensions.")
         return board.post(conn, root["channel_id"], agent["id"], text, thread_id=root["thread_id"] or root["id"])
     who = " ".join(f"@{o['handle']}" for o in owners(conn, agent["id"]))
-    text = (f"{who} Add **{title}** to {reason[0].lower()}{reason[1:]}?\n\n{s.get('description') or ''} From the public "
+    text = (f"{who} Add **{title}** to {midway(reason)}?\n\n{s.get('description') or ''} From the public "
             f"MCP registry: `{name}`, a community server (its publisher isn't the one running it, or is a GitHub "
             "account). If you add it, it joins the workspace's servers and my runs.")
     return _card(conn, root, agent["id"], text, access, f"Add {title}")
@@ -174,7 +180,7 @@ def _web(conn, agent, url: str, reason: str, thread_id: int) -> int:
     if not reason:
         raise board.BoardError("reason: what you need it for, in a line")
     who = " ".join(f"@{o['handle']}" for o in owners(conn, agent["id"]))
-    text = (f"{who} Add the MCP server at **{host}** to {reason[0].lower()}{reason[1:]}?\n\n{url}\n\nI found it on the "
+    text = (f"{who} Add the MCP server at **{host}** to {midway(reason)}?\n\n{url}\n\nI found it on the "
             "web: nobody has checked who runs it. If you add it, it joins the workspace's servers and my runs.")
     access = {"agent": agent["id"], "server": url, "registry": {"url": url, "title": host, "trust": "unknown"}}
     return _card(conn, board.message(conn, thread_id), agent["id"], text, access, f"Add {host}")
