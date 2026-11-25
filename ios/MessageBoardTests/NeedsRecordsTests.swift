@@ -49,7 +49,7 @@ final class NeedsRecordsTests: XCTestCase {
     private func post(_ id: Int, at: Double) throws -> NeedsYouItem {
         let message: [String: Any] = ["id": id, "channel_id": 649, "body": "@james which one?",
                                       "author": ["id": 4, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"],
-                                      "kind": "message", "meta": [:], "created_at": at, "deleted": false, "reply_count": 0,
+                                      "kind": "message", "meta": [:], "created_at": at, "deleted": false,
                                       "attachments": [], "attachment_count": 0, "reactions": [], "mentions": ["james"]]
         return try API.decoder.decode(NeedsYouItem.self, from: JSONSerialization.data(withJSONObject: [
             "kind": "question", "message": message, "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]]))

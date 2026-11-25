@@ -31,8 +31,8 @@ final class ChartTests: XCTestCase {
     func testAPostCarriesItsChart() throws {
         let raw = try specs()[0].raw
         let json: [String: Any] = [
-            "id": 1, "channel_id": NSNull(), "body": "Loss by step", "kind": "chart",
-            "created_at": 0, "edited_at": NSNull(), "deleted": false, "reply_count": 0,
+            "id": 1, "channel_id": 1, "body": "Loss by step", "kind": "chart",
+            "created_at": 0, "edited_at": NSNull(), "deleted": false,
             "attachments": [], "attachment_count": 0, "reactions": [], "mentions": [],
             "meta": ["chart": try JSONSerialization.jsonObject(with: JSONEncoder().encode(raw))],
         ]
