@@ -2,7 +2,10 @@
 //! one row to the next dirties this small view and the window's root, and leaves the cached thread view (and its
 //! 15 ms of layout) alone. Before, each row's `.hover()` styling notified the whole `ThreadView`.
 
-use gpui::{Bounds, Context, IntoElement, Pixels, Render, SharedString, Window, anchored, deferred, div, point, prelude::*, px};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{AnyElement, AvailableSpace, Bounds, Context, DispatchPhase, IntoElement, MouseMoveEvent, Pixels, Render, SharedString, Window, canvas, div, prelude::*, px};
 use next_theme::palette;
 use next_theme::tokens::{Space, TypeStyle, Typed, alpha, pt};
 
@@ -42,6 +45,10 @@ pub const QUICK_REACTIONS: [&str; 4] = [REACTIONS[0], REACTIONS[1], REACTIONS[2]
 #[derive(Default)]
 pub struct RowHover {
     row: Option<HoverRow>,
+    /// where the posts it's over were last drawn, and where they were as the row was hovered: elsewhere since (a panel
+    /// opened beside them, the window resized), the row isn't where it was and nothing's drawn till the pointer moves
+    host: Rc<Cell<Option<Bounds<Pixels>>>>,
+    hovered_in: Option<Bounds<Pixels>>,
     /// where a quick reaction goes: the thread's events (`ThreadView::on_event`)
     emit: Option<Emit>,
 }
@@ -58,8 +65,10 @@ impl RowHover {
 
     /// Moves the highlight; draws again only when the row changed.
     pub fn set(&mut self, row: Option<HoverRow>, cx: &mut Context<Self>) {
-        if self.row != row {
+        let host = self.host.get();
+        if self.row != row || (row.is_some() && self.hovered_in != host) {
             self.row = row;
+            self.hovered_in = host;
             cx.notify();
         }
     }
@@ -67,7 +76,38 @@ impl RowHover {
 
 impl Render for RowHover {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(r) = self.row.clone() else { return div().into_any_element() };
+        let (row, hovered_in, host) = (self.row.clone(), self.hovered_in, self.host.clone());
+        let band = row.map(|r| self.band(r, cx));
+        let hover = cx.weak_entity();
+        // over the posts and no further: in their own box, where they're drawn now
+        div().absolute().inset_0().overflow_hidden().child(
+            canvas(
+                move |bounds, window, cx| {
+                    host.set(Some(bounds));
+                    let (r, mut band) = band.filter(|_| hovered_in.is_none_or(|b| b == bounds))?;
+                    band.prepaint_as_root(r.origin, r.size.map(AvailableSpace::Definite), window, cx);
+                    Some(band)
+                },
+                move |bounds, band, window, cx| {
+                    if let Some(mut band) = band {
+                        band.paint(window, cx);
+                    }
+                    // the pointer gone from the posts: no post is hovered
+                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture && !bounds.contains(&e.position) {
+                            let _ = hover.update(cx, |h, cx| h.set(None, cx));
+                        }
+                    });
+                },
+            )
+            .size_full(),
+        )
+    }
+}
+
+impl RowHover {
+    /// The hovered row's band, with what's on it, and where it goes in the window.
+    fn band(&self, r: HoverRow, cx: &Context<Self>) -> (Bounds<Pixels>, AnyElement) {
         let p = palette(cx);
         // dd-files (VEL-120): the hovered file's ⋯ on its top-right corner, its menu under it
         let tile_more = r.tile.clone().zip(self.emit.clone()).map(|(t, emit)| {
@@ -82,35 +122,31 @@ impl Render for RowHover {
                     emit(PostEvent::FileMenu { post: post.clone(), file: t.file.clone(), version: t.version.clone(), page: t.page, at: e.position() }, cx)
                 })
         });
-        deferred(
-            anchored().position(point(r.bounds.origin.x, r.bounds.origin.y)).child(
+        let band = div()
+            .relative()
+            .w(r.bounds.size.width)
+            .h(r.bounds.size.height)
+            .flex()
+            .justify_center()
+            .px(pt(Space::L))
+            .py(pt(3.))
+            .bg(with_alpha(p.text, 0.04))
+            .children(tile_more)
+            .child(
                 div()
                     .relative()
-                    .w(r.bounds.size.width)
-                    .h(r.bounds.size.height)
+                    .w_full()
+                    .max_w(pt(COLUMN))
                     .flex()
-                    .justify_center()
-                    .px(pt(Space::L))
-                    .py(pt(3.))
-                    .bg(with_alpha(p.text, 0.04))
-                    .children(tile_more)
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .max_w(pt(COLUMN))
-                            .flex()
-                            .gap(pt(10.))
-                            // a post under one by the same person: its time in its face's room, as post.rs leaves it
-                            // (MessageViews.swift:283: mono caption2, tertiary)
-                            .when_some(r.time, |d, t| {
-                                d.child(div().flex_none().w(pt(FACE)).pt(pt(3.)).mono(TypeStyle::Caption2).text_color(p.faint).child(t))
-                            })
-                            .when_some(self.emit.clone(), |d, emit| d.child(actions(&r.post, emit, p))),
-                    ),
-            ),
-        )
-        .into_any_element()
+                    .gap(pt(10.))
+                    // a post under one by the same person: its time in its face's room, as post.rs leaves it
+                    // (MessageViews.swift:283: mono caption2, tertiary)
+                    .when_some(r.time, |d, t| {
+                        d.child(div().flex_none().w(pt(FACE)).pt(pt(3.)).mono(TypeStyle::Caption2).text_color(p.faint).child(t))
+                    })
+                    .when_some(self.emit.clone(), |d, emit| d.child(actions(&r.post, emit, p))),
+            );
+        (r.bounds, band.into_any_element())
     }
 }
 
