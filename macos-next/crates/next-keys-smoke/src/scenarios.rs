@@ -2991,17 +2991,17 @@ fn g_finder_show_in_finder(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
-/// files' writes (VEL-46), from a file's page on the fixture. Share… opens the share sheet (iOS's Share to a Thread…)
-/// on the channel you came from, a new thread picked, its title the file's name, the words with the keys; ↓ picks the
-/// channel's newest thread and Return posts the words with the file at the version shown (CreatePost): the sheet goes and
-/// the status says where. Esc sends nothing. Delete… asks first ("Delete this from the board?", Delete All Versions),
+/// files' writes (VEL-46), from a file's page on the fixture. Share… opens the share sheet (iOS's Share to a Channel…)
+/// on the channel you came from, your channels listed, the words with the keys; ↓ picks the channel under it and Return
+/// posts the words there with the file at the version shown (CreatePost): the sheet goes and the status says where, by
+/// its name. Esc sends nothing. Delete… asks first ("Delete this from the board?", Delete All Versions),
 /// the screen's keys waiting: Esc sends nothing, Return deletes it (DeleteFile), gone from the list at once and the next
 /// file open. One core turns down is back at the next poll, saying why. The Mac has no keys for either (they're its More
 /// menu's), so their buttons are pressed as the accessibility tree presses them, and the rest is keys
 #[gpui::test]
 fn g_files_share_and_delete(cx: &mut TestAppContext) {
     use next_board::pb::__buffa::oneof::block::Family;
-    use next_files::{A_ASK, A_ASK_YES, A_DELETE, A_SHARE, A_SHEET, A_SHEET_CHANNEL, A_SHEET_THREAD0, A_SHEET_TITLE, Item};
+    use next_files::{A_ASK, A_ASK_YES, A_DELETE, A_SHARE, A_SHEET, A_SHEET_CHANNEL0, A_SHEET_CHANNELS, Item};
     use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
     let mut s = harness::open(cx);
     let channel = spike_results(&mut s);
@@ -3023,20 +3023,20 @@ fn g_files_share_and_delete(cx: &mut TestAppContext) {
     let status = |s: &mut harness::Smoke| s.cx.read_entity(&files, |f, _| f.status().to_string());
     let channel_name = s.read(|r| next_board::title(&r.board.borrow().channels().into_iter().find(|c| c.id == channel).unwrap()));
 
-    // 1. Share…: the sheet, on this channel, a new thread named for the file
+    // 1. Share…: the sheet, on this channel
     press(&mut s, A_SHARE);
     assert_eq!(label(&mut s, A_SHEET).as_deref(), Some("Share render.jpg"), "Share… opens the sheet");
-    assert_eq!(label(&mut s, A_SHEET_CHANNEL), Some(format!("Channel: #{channel_name}")), "on the channel you came from");
-    assert_eq!(node(&mut s, A_SHEET_TITLE).and_then(|n| n.value().map(String::from)).as_deref(), Some("render.jpg"), "a new thread, the file's name");
-    let (version, to) = s.cx.read_entity(&files, |f, _| {
+    assert_eq!(label(&mut s, A_SHEET_CHANNELS), Some(format!("Channel: {channel_name}")), "on the channel you came from");
+    let (version, ix, to) = s.cx.read_entity(&files, |f, _| {
         let sh = f.sharing().expect("the sheet");
-        (sh.version.clone(), sh.threads[0].clone())
+        (sh.version.clone(), sh.channel as u64, sh.channels[sh.channel + 1].clone())
     });
+    assert_eq!(node(&mut s, A_SHEET_CHANNEL0 + ix).and_then(|n| n.is_selected()), Some(true), "its row picked");
     assert!(version.is_some(), "the version shown");
     s.type_text("The halo's gone");
     s.press("down");
-    assert_eq!(node(&mut s, A_SHEET_THREAD0).and_then(|n| n.is_selected()), Some(true), "↓: the channel's newest thread");
-    assert!(node(&mut s, A_SHEET_TITLE).is_none(), "no title for a thread that's there");
+    assert_eq!(node(&mut s, A_SHEET_CHANNEL0 + ix + 1).and_then(|n| n.is_selected()), Some(true), "↓: the channel under it");
+    assert_eq!(label(&mut s, A_SHEET_CHANNELS), Some(format!("Channel: {}", to.1)));
     s.press("enter");
     assert_eq!(acts(&s), [format!("CreatePost {} file_9001", to.0)], "Return posts it");
     let posted = s.read(|r| r.board.borrow().posts(&to.0).last().cloned()).expect("the post");
@@ -3047,7 +3047,7 @@ fn g_files_share_and_delete(cx: &mut TestAppContext) {
     });
     assert_eq!(at, Some(version.clone()), "the file at the version shown");
     assert!(node(&mut s, A_SHEET).is_none(), "the sheet goes");
-    assert_eq!(status(&mut s), format!("Shared to {} in #{channel_name}", to.1));
+    assert_eq!(status(&mut s), format!("Shared to {}", to.1), "by its name, with no # before it");
     press(&mut s, A_SHARE);
     s.press("escape");
     assert!(node(&mut s, A_SHEET).is_none(), "Esc: the sheet goes");
