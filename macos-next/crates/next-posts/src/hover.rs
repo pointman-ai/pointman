@@ -171,3 +171,78 @@ fn actions(post: &str, emit: Emit, p: &next_theme::Palette) -> impl IntoElement 
             .on_click(move |e, _, cx| emit(PostEvent::More { post: post.clone(), at: e.position() }, cx)),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px};
+
+    use crate::ThreadView;
+
+    /// A thread's posts with their hover over them, as the app's thread column has them, and a panel beside them.
+    struct Columns {
+        posts: Entity<ThreadView>,
+        beside: f32,
+    }
+    impl Render for Columns {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let hover = self.posts.read(cx).hover_view();
+            div()
+                .size_full()
+                .flex()
+                .child(div().relative().flex_1().min_w_0().h_full().child(self.posts.clone()).child(hover))
+                .child(div().flex_none().w(px(self.beside)).h_full())
+        }
+    }
+
+    /// The newest post hovered, in a 1000 pt window with a `beside` pt panel: its bar drawn.
+    fn hovered(cx: &mut TestAppContext, beside: f32) -> (Entity<Columns>, Entity<ThreadView>, &mut VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (columns, cx) = cx.add_window_view(|_, cx| Columns { posts: cx.new(|cx| ThreadView::new(board, "ch_30003", cx)), beside });
+        cx.simulate_resize(gpui::size(px(1000.), px(900.)));
+        draw(cx);
+        let posts = columns.read_with(cx, |c, _| c.posts.clone());
+        let row = posts.read_with(cx, |v, _| {
+            let vp = v.list_viewport();
+            v.hover_row(point(vp.center().x, vp.bottom() - px(12.)))
+        });
+        assert!(row.is_some(), "a post under the pointer");
+        posts.read_with(cx, |v, _| v.hover_view()).update(cx, |h, cx| h.set(row, cx));
+        draw(cx);
+        let bar = cx.debug_bounds("hover-react-👍").expect("its bar");
+        assert!(bar.right() <= px(1000. - beside), "over its post: {bar:?}");
+        (columns, posts, cx)
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear();
+        });
+        cx.run_until_parked();
+    }
+
+    /// VEL-190: a panel opened beside the posts, by a key with the pointer still: the hovered post's band and bar go, they
+    /// don't stay where the post was, over the panel. Before, they were drawn at the row's old place in the window.
+    #[gpui::test]
+    fn a_panel_opened_beside_the_posts_isnt_under_the_hover(cx: &mut TestAppContext) {
+        let (columns, _, cx) = hovered(cx, 0.);
+        columns.update(cx, |c, cx| {
+            c.beside = 600.;
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(cx.debug_bounds("hover-react-👍"), None, "not over the panel");
+    }
+
+    /// VEL-190: the pointer gone from the posts (into a panel beside them), no post is hovered.
+    #[gpui::test]
+    fn the_pointer_gone_from_the_posts_nothing_is_hovered(cx: &mut TestAppContext) {
+        let (_, posts, cx) = hovered(cx, 300.);
+        cx.simulate_mouse_move(point(px(900.), px(400.)), None, Modifiers::none());
+        draw(cx);
+        assert_eq!(posts.read_with(cx, |v, cx| v.hover_view().read(cx).row().map(|r| r.post.clone())), None);
+        assert_eq!(cx.debug_bounds("hover-react-👍"), None);
+    }
+}
