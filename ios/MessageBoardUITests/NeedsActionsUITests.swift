@@ -1,6 +1,6 @@
 import XCTest
 
-/// Mark Complete and Dismiss in the iPhone's Needs you (MB-616; James, thread 649 [18966]): a row's swipe shows both, a
+/// Mark Complete and Dismiss in the iPhone's Needs you (MB-616; James, channel 649 [18966]): a row's swipe shows both, a
 /// long press opens the menu with both, and either takes the row off at once with an Undo toast; Undo brings it back.
 /// With NEEDS_CALLS, the calls go too: a post's Mark Complete, a done record's Dismiss and a blocked one's, each gone
 /// from core's lists once the Undo's run out. Against a local core with two posts asking you something and a blocked and a done record:

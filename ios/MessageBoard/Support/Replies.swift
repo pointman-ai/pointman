@@ -36,7 +36,7 @@ enum Replies {
                    text: m.deleted ? "" : String(m.body.prefix(140)))
     }
 
-    /// Shown in the channel's main stream: not in a thread, or put there too ("Also post in the channel").
+    /// Shown in the channel's main stream: not in a thread, or put there too ("Also show in channel").
     static func inMainStream(_ m: Message) -> Bool { m.inThread == nil || m.alsoInChannel == true }
     static func inMainStream(_ a: PostAnswer?) -> Bool { a?.inThread == nil || a?.alsoInChannel == true }
 
@@ -96,6 +96,13 @@ enum Replies {
     static func threadTitle(by handle: String?) -> String {
         guard let handle, !handle.isEmpty else { return "Thread" }
         return "Thread · @\(handle)'s post"
+    }
+
+    /// A channel's box: "Write in Planning", a DM's "Write to Atlas". A long name is cut, so the box stays one line.
+    static func boxWords(_ channel: Channel?) -> String {
+        guard let channel else { return "Write a post" }
+        let name = channel.title.count > 28 ? channel.title.prefix(27).trimmingCharacters(in: .whitespaces) + "…" : channel.title
+        return channel.isDM ? "Write to \(name)" : "Write in \(name)"
     }
 
     /// A thread's symbol, wherever it's named: one bubble with lines, where a channel has two.
@@ -183,6 +190,32 @@ struct ReplyQuoteLine: View {
     }
 }
 
+/// Over a reply shown in the channel (also_in_channel): the thread it's in, by its first post's words; a tap opens it.
+struct RepliedInThreadLine: View {
+    let words: String
+    var onTap: () -> Void = {}
+
+    private var line: String {
+        let said = BoardSearch.flatten(words)
+        return said.isEmpty ? "Replied in a thread" : "Replied in a thread: \(said)"
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                Image(systemName: Replies.threadSymbol).font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                Text(line).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).clickable()
+        .accessibilityHint("Opens the thread")
+        .accessibilityIdentifier("replied-in-thread")
+    }
+}
+
 /// The top of a thread: the post it's on, as a quote's line (ReplyQuoteLine's look, with its poster's face). A
 /// click or tap goes to that post in the channel itself, marked as a jump marks it (James, channel 649 [14224]); `keys`,
 /// the Mac's key for it, beside it.
@@ -265,7 +298,7 @@ struct ThreadLine: View {
 }
 
 /// Over the reply box while it answers a post: the post's quote and ✕ to write a plain post again. In a side
-/// channel, "Also post in the channel" under it.
+/// channel, "Also show in channel" under it.
 struct AnswerBar: View {
     @Binding var answer: PostAnswer?
     /// in a thread: the toggle that shows the reply in the main stream too
@@ -287,7 +320,7 @@ struct AnswerBar: View {
                 }
             }
             if let alsoInChannel {
-                Toggle("Also post in the channel", isOn: alsoInChannel)
+                Toggle("Also show in channel", isOn: alsoInChannel)
                     #if os(macOS)
                     .toggleStyle(.checkbox).inAccent(Tone.new)     // its white tick on the accent (AccentToggle, MB-803)
                     #else

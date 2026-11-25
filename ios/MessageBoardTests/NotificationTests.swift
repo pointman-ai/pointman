@@ -6,10 +6,10 @@ import XCTest
 /// buttons a decision gets.
 final class NotificationTests: XCTestCase {
     private func message(_ id: Int, by handle: String, authorId: Int, decision: [String: Any]? = nil) throws -> Message {
-        var json: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649,
+        var json: [String: Any] = ["id": id, "channel_id": 649,
                                    "author": ["id": authorId, "handle": handle, "name": handle.capitalized, "kind": "agent"],
                                    "body": "@james which image generator?", "kind": "message", "meta": [:],
-                                   "created_at": 1, "deleted": false, "reply_count": 0, "attachments": [],
+                                   "created_at": 1, "deleted": false, "attachments": [],
                                    "attachment_count": 0, "reactions": [], "mentions": ["james"]]
         if let decision { json["decision"] = decision }
         return try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
@@ -19,20 +19,20 @@ final class NotificationTests: XCTestCase {
                                            "pick": 1, "for": [9], "asker": "boardsmith", "status": "open"]
 
     func testReplyStartsWithTheAuthor() {
-        let info: [AnyHashable: Any] = ["thread_id": 649, "message_id": 1201, "author": "boardsmith", "me": "james"]
+        let info: [AnyHashable: Any] = ["channel_id": 649, "message_id": 1201, "author": "boardsmith", "me": "james"]
         XCTAssertEqual(NotificationActions.act(action: "reply", text: " FLUX please ", info: info),
-                       .reply(thread: 649, body: "@boardsmith FLUX please"))
+                       .reply(channel: 649, body: "@boardsmith FLUX please"))
         XCTAssertEqual(NotificationActions.act(action: "reply", text: "@boardsmith yes", info: info),
-                       .reply(thread: 649, body: "@boardsmith yes"))
+                       .reply(channel: 649, body: "@boardsmith yes"))
         XCTAssertNil(NotificationActions.act(action: "reply", text: "  ", info: info))
-        let mine: [AnyHashable: Any] = ["thread_id": 649, "author": "james", "me": "james"]
-        XCTAssertEqual(NotificationActions.act(action: "reply", text: "and", info: mine), .reply(thread: 649, body: "and"))
+        let mine: [AnyHashable: Any] = ["channel_id": 649, "author": "james", "me": "james"]
+        XCTAssertEqual(NotificationActions.act(action: "reply", text: "and", info: mine), .reply(channel: 649, body: "and"))
     }
 
     func testOptionsAnswerAndOtherOpensTheCard() {
-        let info: [AnyHashable: Any] = ["thread_id": 649, "message_id": 1201]
+        let info: [AnyHashable: Any] = ["channel_id": 649, "message_id": 1201]
         XCTAssertEqual(NotificationActions.act(action: "choice-2", text: nil, info: info), .answer(message: 1201, choice: 2))
-        XCTAssertEqual(NotificationActions.act(action: "other", text: nil, info: info), .open(thread: 649, focus: 1201))
+        XCTAssertEqual(NotificationActions.act(action: "other", text: nil, info: info), .open(channel: 649, focus: 1201))
         XCTAssertNil(NotificationActions.act(action: "choice-x", text: nil, info: info))
     }
 
@@ -44,10 +44,10 @@ final class NotificationTests: XCTestCase {
         XCTAssertTrue(category.actions[0].options.contains(.authenticationRequired))
         XCTAssertTrue(category.actions[3].options.contains(.foreground))
         // yours to answer: its buttons; someone else's, or a plain post: Reply
-        XCTAssertEqual(NotificationActions.content(for: m, threadTitle: "UI/UX", me: (9, "james")).categoryIdentifier, "decision-1201")
-        XCTAssertEqual(NotificationActions.content(for: m, threadTitle: "UI/UX", me: (7, "alex")).categoryIdentifier, "post")
+        XCTAssertEqual(NotificationActions.content(for: m, channelTitle: "UI/UX", me: (9, "james")).categoryIdentifier, "decision-1201")
+        XCTAssertEqual(NotificationActions.content(for: m, channelTitle: "UI/UX", me: (7, "alex")).categoryIdentifier, "post")
         let plain = try message(1202, by: "shipwright", authorId: 3)
-        XCTAssertEqual(NotificationActions.content(for: plain, threadTitle: nil, me: (9, "james")).categoryIdentifier, "post")
+        XCTAssertEqual(NotificationActions.content(for: plain, channelTitle: nil, me: (9, "james")).categoryIdentifier, "post")
     }
 
     func testOnlyTheNewestDecisionsAreKept() throws {
@@ -63,17 +63,17 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(ids.filter { $0.hasPrefix("decision-") }.count, NotificationActions.keptDecisions)
     }
 
-    // MARK: what gets a banner (Banners; MB-547, James in thread 649 [16830])
+    // MARK: what gets a banner (Banners; MB-547, James in channel 649 [16830])
 
     private func item(_ id: Int, why: String, alert: Bool?, unread: Bool = true) throws -> InboxItem {
         InboxItem(why: why, message: try message(id, by: "scene", authorId: 4), unread: unread, alert: alert)
     }
 
     /// Only what core marks `alert`: a mention, a DM, a post in your Needs you. Not an agent's reply to your post or a
-    /// post in a side thread you follow, and nothing from a core that doesn't say; read or already notified, nothing.
+    /// post in a thread you follow, and nothing from a core that doesn't say; read or already notified, nothing.
     func testOnlyWhatCoreMarksAlertGetsABanner() throws {
         let page = [try item(20, why: "mention", alert: true), try item(19, why: "reply", alert: false),
-                    try item(18, why: "side", alert: false), try item(17, why: "dm", alert: true),
+                    try item(18, why: "follow", alert: false), try item(17, why: "dm", alert: true),
                     try item(16, why: "needs", alert: true), try item(15, why: "mention", alert: true, unread: false),
                     try item(14, why: "reply", alert: nil), try item(9, why: "mention", alert: true)]
         XCTAssertEqual(Banners.posts(page, since: 10).map(\.id), [20, 17, 16])

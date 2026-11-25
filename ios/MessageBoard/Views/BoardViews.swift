@@ -167,7 +167,6 @@ struct ChannelRow: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 let counts = Group {
-                    Text("#\(String(channel.id))").font(.mono(.caption)).accessibilityIdentifier("thread-number").fixedSize()
                     if let item = channel.item { Text(item.ref).lineLimit(1) }
                     if channel.archived != nil { ArchivedMark(compact: true) }   // MB-638
                 }
@@ -238,6 +237,8 @@ private struct ChannelPostRow: View, Equatable {
     let pulse: Bool
     /// the task the channel is about: its replies about it leave their chip off
     let channelTask: String?
+    /// a reply shown in the channel: its thread's first post's words, "" when that isn't loaded; nil for a post of the channel's own
+    let threadWords: String?
     let onQuote: (Int) -> Void
     let onThread: () -> Void
     let onReply: () -> Void
@@ -251,6 +252,7 @@ private struct ChannelPostRow: View, Equatable {
         a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
             && a.expanded == b.expanded && a.landed == b.landed && a.pulse == b.pulse && a.channelTask == b.channelTask
+            && a.threadWords == b.threadWords
             && a.happened.map(\.id) == b.happened.map(\.id)
     }
 
@@ -261,9 +263,9 @@ private struct ChannelPostRow: View, Equatable {
             if row.firstUnread { NewPostsDivider(count: newCount) }
             if !happened.isEmpty { ChannelEventRows(happened: happened) }
             MessageRow(message: m, showHeader: row.showHeader, inChannel: true, highlighted: highlighted, expanded: expanded,
-                       quote: m.replyQuote, onQuote: onQuote, onThread: onThread, onReply: onReply,
+                       quote: m.inThread != nil && m.replyTo == m.inThread ? nil : m.replyQuote, onQuote: onQuote, onThread: onThread, onReply: onReply,
                        onQuoteInChannel: m.inThread == nil ? onQuoteInChannel : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask)
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask, threadWords: threadWords)
                 .landedMark(landed, pulse: pulse)
         }
     }
@@ -451,7 +453,7 @@ struct ChannelView: View {
                         if answer != nil {
                             AnswerBar(answer: $answer).padding(.horizontal, 12).padding(.top, 8).background(.bar)
                         }
-                        Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
+                        Composer(text: $text, pending: $pending, placeholder: lead == nil ? Replies.boxWords(channel) : "Comment",
                                  mentions: MentionContext(channel: channelId), sending: false,
                                  focusTrigger: replyFocus,
                                  onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { StatusPills.shared.fold(channelId) } },
@@ -494,13 +496,22 @@ struct ChannelView: View {
                             Label(CallToggle.title(channel: channelId, calls: model.callPlace), systemImage: "phone")
                         }
                     }
-                    if mine && lead == nil && archive == nil {     // an item's channel keeps its ref and title
+                    if mine && lead == nil && archive == nil && channel?.isDM != true {     // a DM has no name; an item's channel keeps its ref and title
                         Button { newTitle = channel?.title ?? ""; renaming = true } label: {
                             Label("Rename", systemImage: "pencil")
                         }
                     }
-                    if let channel, lead == nil {                    // MB-638
-                        ArchiveItem(channel: channelId, archived: archive != nil)
+                    if let channel, lead == nil, !channel.isDM {     // a DM can't be left or archived
+                        if model.channels.contains(where: { $0.id == channelId }) {
+                            Button { Task { await GroupsModel().leave(channel, model) } } label: {
+                                Label("Leave channel", systemImage: "rectangle.portrait.and.arrow.right")
+                            }
+                        } else if archive == nil {
+                            Button { Task { await attempt("Couldn't join") { _ in try await GroupsModel().join(channelId, model) } } } label: {
+                                Label("Join channel", systemImage: "plus.circle")
+                            }
+                        }
+                        ArchiveItem(channel: channelId, archived: archive != nil)      // MB-638
                     }
                     if let sync = channel?.sync {
                         Button(role: .destructive) { Task { await stopSync(sync) } } label: {
@@ -576,6 +587,9 @@ struct ChannelView: View {
             }
             .onChange(of: model.removed[channelId]) { _, now in
                 if let changed = ChannelPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
+            }
+            .onChange(of: model.knownChannel(channelId)?.title) { _, title in     // renamed, here or anywhere
+                if let title, channel != nil, channel?.title != title { channel?.title = title }
             }
             .onChange(of: model.threads) { _, threads in        // a post's thread line, as thread.updated says
                 if let changed = Replies.applying(threads, to: posts) { posts = changed }
@@ -682,6 +696,7 @@ struct ChannelView: View {
         return ChannelPostRow(row: row, happened: happened, newCount: newCount,
                              highlighted: m.id == landed || arrived.contains(m.id), expanded: m.id == landed,
                              landed: m.id == landed, pulse: pulse && m.id == landed, channelTask: channel?.task?.id,
+                             threadWords: m.inThread.map { root in posts.first { $0.id == root }?.body ?? "" },
                              onQuote: { id in go(to: id) },
                              onThread: { openThread(m, typing: false) },
                              onReply: { openThread(m, typing: true) },
@@ -719,7 +734,7 @@ struct ChannelView: View {
                     }
                     Text("·")
                 }
-                Text("Channel \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
+                Text(t.isDM ? "Direct message" : "Channel \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
                 Text("·")
                 Text("\(t.postCount) post\(t.postCount == 1 ? "" : "s")")
             }
@@ -1517,7 +1532,7 @@ struct InboxRow: View {
                     }
                 }
                 if let title = item.channelTitle {
-                    (Text(title) + Text(" ") + Text("#\(m.channelId)").font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
+                    Text(title)
                         .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column

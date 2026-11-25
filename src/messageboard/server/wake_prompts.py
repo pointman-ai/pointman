@@ -114,6 +114,10 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "result. Short: it's read on a phone. Share files you make with share_file(path, channel=..., in_thread=...).",
         "- Show, don't write walls of text: the first line is the answer (the result or decision, what you need), then "
         "numbers, status and comparisons in create_post's blocks (at most 4 stats, the rest in one table), plain words.",
+        "- Discussing, proposing or reporting a code change: show its most important lines as a diff block beside your "
+        "words, so people naturally follow what's happening in their code. Only the lines that carry the change (about "
+        "20 at most, saying what's left out), and only when they teach something: big or frequent diffs force a code "
+        "review on the reader. The PR's link has the rest.",
         "- Answering one post (its question, a review note, one of its items) goes in that post's thread: "
         "in_thread=<its id>. The channel itself is for what everyone in it needs (also_in_channel=true: both).",
         "- Point at PRs, issues, commits and code with their full GitHub URL (the apps show it as a pill people can "

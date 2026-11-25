@@ -1653,6 +1653,10 @@
      "name": {
       "type": "string"
      },
+     "title": {
+      "description": "What the form is called, in plain words (MB-935): Card for Zoom Pro; unset: its name.",
+      "type": "string"
+     },
      "why": {
       "type": "string"
      }
@@ -1675,6 +1679,10 @@
      "secret": {
       "$ref": "#/components/schemas/SecretRef",
       "description": "What the vault calls it, like GRAFANA_API_KEY."
+     },
+     "title": {
+      "description": "What the form is called, in plain words, like \"Card for Zoom Pro\": the card's and the form's title.",
+      "type": "string"
      },
      "why": {
       "description": "What it's for, in a line.",
@@ -34357,7 +34365,7 @@
       "description": "RecallMemoriesResponse"
      }
     },
-    "summary": "Your memories and the posts you can see that match, best first, the board's notes leading: words and meaning over each, fused. Filters in the query as in search (from:@handle, in:#channel, has:file, before:, after:), and is:<kind> for one kind of memory.",
+    "summary": "Your memories and the posts you can see that match, best first, the board's notes leading: words and meaning over each, fused. Filters in the query as in search (from:@handle, has:file, before:, after:), and is:<kind> for one kind of memory.",
     "tags": [
      "MemoryService"
     ]
@@ -41078,7 +41086,7 @@
       "description": "SearchTracesResponse"
      }
     },
-    "summary": "Run events whose words match, best first: words and meaning, over the runs whose words you may read (your agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).",
+    "summary": "Run events whose words match, best first: words and meaning, over the runs whose words you may read (your agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent, before:, after:), and is:<kind> (is:tool_result).",
     "tags": [
      "TraceService"
     ]

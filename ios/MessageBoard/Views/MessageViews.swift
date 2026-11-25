@@ -192,8 +192,10 @@ struct MessageRow: View {
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
     var onDelete: () -> Void = {}
-    /// the task its channel is about (ForumThread.task's id): a reply about it leaves its chip off (PostTask.chip)
+    /// the task its channel is about (Channel.task's id): a reply about it leaves its chip off (PostTask.chip)
     var channelTask: String? = nil
+    /// a reply shown in the channel: its thread's first post's words ("": not loaded), on the line over it that opens the thread
+    var threadWords: String? = nil
     /// the root on top of its own thread: its menu offers Pin with thread (MB-624)
     var threadRoot = false
     /// its channel is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
@@ -268,6 +270,9 @@ struct MessageRow: View {
                     header
                 } else if !chips.isEmpty {
                     PostChips(chips: chips)                    // under the one before it, by the same person
+                }
+                if let threadWords, !message.deleted {
+                    RepliedInThreadLine(words: threadWords) { onThread?() }
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }

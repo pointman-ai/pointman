@@ -8,7 +8,7 @@ import UIKit
 @testable import MessageBoard
 #endif
 
-/// Remote control of a screen pane's Mac (EXT-60; Panes/PaneControl.swift, PaneControlView.swift; thread 649
+/// Remote control of a screen pane's Mac (EXT-60; Panes/PaneControl.swift, PaneControlView.swift; channel 649
 /// [18195], [18207]): the grant's signed bytes, each input as it goes on the wire, where a point falls on the
 /// picture, moves at most 30 a second, the switch following the node, the keys given back (⌃⌘R, Esc twice) with
 /// what's held let go first, the iPad's taps and keys, the Mac's mouse and keys, and the banner's grants. Nothing

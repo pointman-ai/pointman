@@ -165,7 +165,7 @@ final class TodayOrderTests: XCTestCase {
         XCTAssertEqual(TodayOrder.row("ext:gh/open_prs").title, "Open prs")
     }
 
-    /// Settings › General › Today's sections names the shown ones short, in order (thread 649 [9176]).
+    /// Settings › General › Today's sections names the shown ones short, in order (channel 649 [9176]).
     func testTheRowNamesThemShort() {
         XCTAssertEqual(TodayOrder.summary(TodayPage.defaultOrder), "Rings, Needs you, Todos, Done")
         XCTAssertEqual(TodayOrder.summary(["todos", "ext:github/reviews", "todos"]), "Todos, Reviews")
