@@ -324,10 +324,9 @@ fn with_market(b: &mut FixtureBoard) {
     b.market.details.insert("acme/lantern".into(), mk::Detail::of(&detail).unwrap());
 }
 
-fn press(v: &Entity<ManagerView>, cx: &mut VisualTestContext, keys: &str) {
+fn press(cx: &mut VisualTestContext, keys: &str) {
     cx.simulate_keystrokes(keys);
     cx.run_until_parked();
-    let _ = v;
 }
 
 #[gpui::test]
@@ -354,15 +353,15 @@ fn all_and_the_kinds_show_the_marketplace_after_whats_here(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(v.read_with(cx, |v, _| v.query.words.clone()), "light");
     // the index can't be asked: what's here stays, with why and Retry; more pages
-    press(&v, cx, "escape escape");
+    press(cx, "escape escape");
     fb.borrow_mut().market.load = Some(ListLoad::Failed { why: mk::UNREACHABLE.into(), offline: true });
     cx.update(|_, cx| v.update(cx, |v, cx| v.reload(cx)));
     assert_eq!(v.read_with(cx, |v, _| v.market_line()), (mk::UNREACHABLE.to_string(), Some("Retry")));
     assert!(nodes(&v, cx).iter().any(|(id, x)| *id == A_MARKET && x.label() == Some(mk::UNREACHABLE)));
     fb.borrow_mut().market.more = true;
-    press(&v, cx, "b");
+    press(cx, "b");
     assert_eq!((fb.borrow().market.retried, v.read_with(cx, |v, _| v.market_line().1)), (1, Some(MORE)), "b asks again");
-    press(&v, cx, "shift-g l");
+    press(cx, "shift-g l");
     assert_eq!(fb.borrow().market.asked_more, 1, "the keys on the last row bring the next page");
 }
 
@@ -375,7 +374,7 @@ fn a_verified_one_installs_at_once_and_is_the_workspaces_from_then(cx: &mut Test
     let lines = v.read_with(cx, |v, cx| v.lines(cx));
     assert!(lines.contains(&Line::Heading(page::CAN)) && lines.iter().any(|l| matches!(l, Line::Row { title, .. } if title == "Uses the network")), "before it's installed");
     assert_eq!((button_words(&v, cx), v.read_with(cx, |v, _| v.listing())), (vec!["Install on Every Machine".to_string()], Some("acme/lantern".into())));
-    press(&v, cx, "enter");
+    press(cx, "enter");
     assert_eq!(fb.borrow().market.added, [("acme/lantern".to_string(), None, false)]);
     assert!(button_words(&v, cx).is_empty(), "its button waits");
     assert!(nodes(&v, cx).iter().any(|(id, x)| *id == A_STEP && x.label() == Some("Adding to every machine: waiting for the machines…")));
@@ -391,12 +390,12 @@ fn an_unverified_one_is_asked_about_on_its_page(cx: &mut TestAppContext) {
     let (v, fb, _, cx) = shown(cx, 900., with_market);
     point_at(&v, cx, "someone/kite");
     assert!(v.read_with(cx, |v, cx| v.lines(cx).contains(&Line::Note(mk::UNVERIFIED_NOTE.into()))));
-    press(&v, cx, "i");
+    press(cx, "i");
     assert!(nodes(&v, cx).iter().any(|(id, x)| *id == A_ASK && x.label().is_some_and(|l| l.starts_with("Install Kite? someone on GitHub isn't a publisher Pointman has verified"))));
-    press(&v, cx, "escape");
+    press(cx, "escape");
     assert!(v.read_with(cx, |v, _| v.warning.is_none() && v.zone == Zone::Page) && fb.borrow().market.added.is_empty(), "Esc: no");
-    press(&v, cx, "i");
-    press(&v, cx, "enter");
+    press(cx, "i");
+    press(cx, "enter");
     assert_eq!(fb.borrow().market.added, [("someone/kite".to_string(), None, true)], "Return: confirmed");
     // core wants it confirmed where the index didn't: the next Install asks
     fb.borrow_mut().agents.changing.insert(
@@ -404,11 +403,11 @@ fn an_unverified_one_is_asked_about_on_its_page(cx: &mut TestAppContext) {
         words::Changing { change: Change::Add(None), since: next_board::unix_now(), taken: false, refused: Some(mk::UNVERIFIED.into()) },
     );
     point_at(&v, cx, "acme/lantern");
-    press(&v, cx, "i");
+    press(cx, "i");
     assert!(v.read_with(cx, |v, _| v.warning.is_some()));
     // a page that isn't there says so
     cx.update(|_, cx| v.update(cx, |v, cx| assert!(v.point_at("nobody/nothing", cx))));
     assert!(nodes(&v, cx).iter().any(|(id, _)| *id == A_BACK));
-    press(&v, cx, "escape");
+    press(cx, "escape");
     assert_eq!(v.read_with(cx, |v, _| v.zone), Zone::Grid);
 }

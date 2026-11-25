@@ -314,3 +314,110 @@ pub(crate) fn install(shared: &Arc<Shared>, client: &Client, card: &Card, machin
     });
     shared.changed();
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU16, Ordering};
+
+    use next_board::Board;
+    use serde_json::json;
+
+    use super::*;
+    use crate::LiveBoard;
+
+    fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !ok() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A stand-in that's core and the index: the index's lists answer `status`, CreateExtension wants the warning confirmed.
+    fn board() -> (LiveBoard, Arc<Mutex<Vec<(String, String, Value)>>>, Arc<AtomicU16>) {
+        let asked: Arc<Mutex<Vec<(String, String, Value)>>> = Arc::default();
+        let status = Arc::new(AtomicU16::new(200));
+        let (seen, st) = (asked.clone(), status.clone());
+        let (url, _) = next_device::stand_in::core(move |method, path, body| {
+            let (p, query) = path.split_once('?').unwrap_or((path, ""));
+            let card = |id: &str| json!({"id": id, "publisher": "acme", "name": id, "tier": "community", "icon": null});
+            if p.contains("/marketplace/") || p.ends_with("/extensions") || p.ends_with(":install") {
+                seen.lock().unwrap().push((method.into(), path.into(), body.clone()));
+            }
+            match (method, p) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/marketplace/extensions") if st.load(Ordering::SeqCst) != 200 => {
+                    (st.load(Ordering::SeqCst), json!({"error": {"code": "busy", "message": "resting"}}))
+                }
+                ("GET", "/v1/marketplace/extensions") if query.contains("cursor=two") => (200, json!({"items": [card("kite"), card("lantern")], "next": null})),
+                ("GET", "/v1/marketplace/extensions") => (200, json!({"items": [card("lantern"), {"id": "../x"}], "next": "two"})),
+                ("GET", "/v1/marketplace/extensions/acme/lantern") => {
+                    (200, json!({"id": "lantern", "publisher": "acme", "manifest": {"permissions": {"network": true, "read": null}}}))
+                }
+                ("GET", "/v1/marketplace/extensions/acme/gone") => (404, json!({"error": {"code": "not_found", "message": "no acme/gone"}})),
+                ("GET", "/v1/marketplace/publishers/acme") => (200, json!({"publisher": "acme", "extensions": [card("lantern")]})),
+                ("POST", "/v1/workspaces/ws_1/extensions") if body["allowUnverified"] != json!(true) => {
+                    (409, json!({"error": {"code": "unverified_publisher", "message": "unverified"}}))
+                }
+                _ => (200, json!({})),
+            }
+        });
+        (LiveBoard::open(&url, "tok").with_market(&url), asked, status)
+    }
+
+    #[test]
+    fn the_list_comes_a_page_at_a_time_and_stays_when_the_index_wont_answer() {
+        let (mut b, asked, status) = board();
+        let q = Query { words: "a b".into(), kind: None };
+        let ids = |b: &LiveBoard| b.market(&q).cards.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        assert_eq!((b.market(&q).load, b.market(&q).cards.len()), (ListLoad::Loading, 0));
+        wait_for("the first page", || b.market(&q).load == ListLoad::Loaded);
+        assert_eq!((ids(&b), b.market(&q).more), (vec!["lantern".to_string()], true));
+        b.market_more(&q);
+        wait_for("the next", || ids(&b).len() == 2);
+        assert_eq!((ids(&b), b.market(&q).more), (vec!["lantern".to_string(), "kite".into()], false), "one that came twice is there once");
+        let lists: Vec<String> = asked.lock().unwrap().iter().filter(|a| a.1.contains("/marketplace/")).map(|a| a.1.clone()).collect();
+        assert_eq!(lists, ["/v1/marketplace/extensions?q=a%20b", "/v1/marketplace/extensions?q=a%20b&cursor=two"], "each asked once");
+        status.store(503, Ordering::SeqCst);
+        b.market_retry(&q);
+        wait_for("the refusal", || b.market(&q).load != ListLoad::Loaded);
+        assert_eq!(b.market(&q).load, ListLoad::Failed { why: "resting".into(), offline: false });
+        assert_eq!(ids(&b).len(), 2, "what was there stays");
+        status.store(200, Ordering::SeqCst);
+        b.market_retry(&q);
+        wait_for("again", || b.market(&q).load == ListLoad::Loaded);
+        assert_eq!(ids(&b).len(), 2, "as many as it showed");
+    }
+
+    #[test]
+    fn a_page_a_publisher_and_an_index_thats_away() {
+        let (b, _, _) = board();
+        wait_for("the page", || b.market_page("acme/lantern").0.is_some());
+        assert!(b.market_page("acme/lantern").0.unwrap().manifest.permissions.network);
+        wait_for("none", || matches!(b.market_page("acme/gone").1, ListLoad::Failed { .. }));
+        assert_eq!(b.market_page("acme/gone").1, ListLoad::Failed { why: "no acme/gone".into(), offline: false });
+        assert!(matches!(b.market_page("../me").1, ListLoad::Failed { .. }), "not an address: not asked");
+        wait_for("its publisher's", || b.market_of("acme").len() == 1);
+        assert_eq!(b.market_icon("https://elsewhere.example/v1/marketplace/icons/acme/lantern.png"), None);
+        let away = LiveBoard::open("http://127.0.0.1:9", "tok").with_market("http://127.0.0.1:9");
+        wait_for("away", || away.market(&Query::default()).load == ListLoad::Failed { why: mk::UNREACHABLE.into(), offline: true });
+    }
+
+    #[test]
+    fn install_adds_the_repo_then_the_machines_and_says_when_the_warning_is_wanted() {
+        let (mut b, asked, _) = board();
+        wait_for("the workspace", || b.extensions_load() == ListLoad::Loaded);
+        let card = mk::cards(&json!([{"id": "lantern", "publisher": "acme"}])).remove(0);
+        b.install_from_market(&card, Some(vec!["nixos".into()]), false).unwrap();
+        wait_for("the refusal", || b.extension_change("lantern").is_some_and(|c| c.refused.is_some()));
+        assert_eq!(b.extension_change("lantern").unwrap().refused.as_deref(), Some(mk::UNVERIFIED));
+        let posts = || asked.lock().unwrap().iter().filter(|a| a.0 == "POST").cloned().collect::<Vec<_>>();
+        assert_eq!(posts().len(), 1, "nothing installed");
+        b.install_from_market(&card, Some(vec!["nixos".into()]), true).unwrap();
+        wait_for("taken", || b.extension_change("lantern").is_some_and(|c| c.taken));
+        let sent = posts();
+        assert_eq!((sent[1].1.as_str(), sent[1].2["repo"].as_str()), ("/v1/workspaces/ws_1/extensions", Some("acme/pointman-lantern")));
+        assert_eq!((sent[2].1.as_str(), sent[2].2["nodes"].clone()), ("/v1/workspaces/ws_1/extensions/lantern:install", json!([{"name": "nixos"}])));
+    }
+}
