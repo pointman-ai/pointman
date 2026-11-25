@@ -16,7 +16,7 @@
 # Where a key works:
 #   - anywhere (most actions): its first key takes ctrl, opt or cmd, or is f1 to f12, so it never takes
 #     what you type. Later keys of a sequence can be any.
-#   - in one place: list.* (the thread list), needs.* (Needs you's selected row), post.* (a selected post),
+#   - in one place: list.* (the list), needs.* (Needs you's selected row), post.* (a selected post),
 #     pinned.* (Pinned's selected row), sidebar.* (the sidebar), files.* (a file open full size) and call.* (a call's
 #     panel) are taken only while that place has the focus, never while you type, so they can be a key on its own:
 #     "j", "shift+/" (?). A credential form's (form.*) are taken while you type in it, those with cmd or ctrl only.
@@ -29,7 +29,7 @@
 # but for these, which act at different times:
 #   - one of the `several` ones (they act only with two or more panels open) and one that isn't, as ⌥⌘↑
 #     moves to the panel above with several panels and selects a post with one;
-#   - two in different places, as E marks a thread done in the list and edits a selected post.
+#   - two in different places, as E marks a row done in the list and edits a selected post.
 #
 #   id       the setting's name after app.keys.
 #   name     as the menu and Settings › Keys say it
@@ -43,16 +43,16 @@ format = 1
 
 [[action]]
 id = "new.thread"
-name = "New Thread"
+name = "New Channel with a Post"
 keys = ["cmd+n"]
-doc = "Start a thread in the open channel"
+doc = "Make a channel with its first post"
 on = ["mac"]
 
 [[action]]
 id = "new.channel"
 name = "New Channel"
 keys = ["opt+cmd+n"]
-doc = "Make a channel"
+doc = "Make a channel: its name, and its topic if it has one"
 on = ["mac"]
 
 [[action]]
@@ -62,13 +62,13 @@ keys = ["shift+cmd+n"]
 doc = "Start a direct message with someone"
 on = ["mac"]
 
-# Thread
+# Channel
 
 [[action]]
 id = "thread.reply"
 name = "Reply"
 keys = ["opt+cmd+r"]
-doc = "Put the cursor in the open thread's reply box"
+doc = "Put the cursor in the open channel's reply box"
 on = ["mac"]
 
 [[action]]
@@ -89,70 +89,70 @@ on = ["mac"]
 id = "thread.edit_last"
 name = "Edit Your Last Post"
 keys = []
-doc = "Edit the last post you wrote in the open thread"
+doc = "Edit the last post you wrote in the open channel"
 on = ["mac"]
 
 [[action]]
 id = "thread.jump_latest"
 name = "Jump to Latest"
 keys = ["cmd+j"]
-doc = "Scroll the open thread to its newest post"
+doc = "Scroll the open channel to its newest post"
 on = ["mac"]
 
 [[action]]
 id = "thread.side_root"
-name = "Go to the Side Thread's Post"
+name = "Go to the Thread's First Post"
 keys = ["opt+cmd+u"]
-doc = "From a side thread's panel, go to the post it's on, in the thread itself"
+doc = "From a thread, go to the post it's on, in the channel itself"
 on = ["mac"]
 
 [[action]]
 id = "thread.copy_link"
 name = "Copy Link"
 keys = ["shift+cmd+c"]
-doc = "Copy the open thread's link"
+doc = "Copy the open channel's link"
 on = ["mac"]
 
 [[action]]
 id = "thread.rename"
-name = "Rename Thread"
+name = "Rename Channel"
 keys = ["f2"]
-doc = "Rename the open thread"
+doc = "Rename the open channel"
 on = ["mac"]
 
 [[action]]
 id = "thread.stop_agent"
 name = "Stop the Agent Working Here"
 keys = ["cmd+.", "ctrl+c"]
-doc = "Stop the agent working in the open thread (ctrl+c, as in a terminal)"
+doc = "Stop the agent working in the open channel (ctrl+c, as in a terminal)"
 on = ["mac"]
 
 [[action]]
 id = "thread.status"
 name = "Show or Hide Agents at Work"
 keys = ["opt+cmd+s"]
-doc = "Open the open thread's agents at work, waiting or late, above the reply box, or fold them back into one line"
+doc = "Open the open channel's agents at work, waiting or late, above the reply box, or fold them back into one line"
 on = ["mac"]
 
 [[action]]
 id = "thread.archive"
-name = "Archive or Unarchive Thread"
+name = "Archive or Unarchive Channel"
 keys = ["ctrl+cmd+e"]
-doc = "Archive the open thread: it stays readable, but nobody can post, edit or react in it until it's unarchived. On an archived one, unarchive it"
+doc = "Archive the open channel: it stays readable, but nobody can post, edit or react in it until it's unarchived. On an archived one, unarchive it"
 on = ["mac"]
 
 [[action]]
 id = "thread.mark_channel_read"
 name = "Mark Channel Read"
 keys = []
-doc = "Mark every thread in the open channel read"
+doc = "Mark the open channel read"
 on = ["mac"]
 
 [[action]]
 id = "thread.start_call"
 name = "Start a Call…"
 keys = ["shift+cmd+h"]
-doc = "Start a call in the open thread, with the agents you pick; join its call if it has one; leave the call you're in (VOICE-16, as Slack's huddle key)"
+doc = "Start a call in the open channel, with the agents you pick; join its call if it has one; leave the call you're in (VOICE-16, as Slack's huddle key)"
 on = ["mac"]
 
 # View
@@ -288,7 +288,7 @@ on = ["mac"]
 id = "task.references"
 name = "Open a Reference…"
 keys = ["opt+cmd+l"]
-doc = "Pick one of the references of what has the keys and open it: a selected task's (what it needs, what it's under, its people, its links), post's or row's, else the open thread's or panel's header"
+doc = "Pick one of the references of what has the keys and open it: a selected task's (what it needs, what it's under, its people, its links), post's or row's, else the open channel's or panel's header"
 on = ["mac"]
 
 # Moving a task to another project (MB-627; James, thread 5918 [19407])
@@ -297,7 +297,7 @@ on = ["mac"]
 id = "task.move_project"
 name = "Move Task to Project…"
 keys = ["opt+cmd+p"]
-doc = "Move the selected task to another project, then under one of its epics or none: it keeps its thread, posts and links, gets a ref there, and its old ref still opens it"
+doc = "Move the selected task to another project, then under one of its epics or none: it keeps its channel, posts and links, gets a ref there, and its old ref still opens it"
 on = ["mac"]
 
 # Go
@@ -306,7 +306,7 @@ on = ["mac"]
 id = "terminal.let_agent"
 name = "Let an Agent into the Terminal…"
 keys = ["ctrl+cmd+a"]
-doc = "Pick an agent to read, or to type, in the focused terminal for an hour; the thread's agents come first (thread 7347)"
+doc = "Pick an agent to read, or to type, in the focused terminal for an hour; the channel's agents come first (thread 7347)"
 on = ["mac"]
 
 [[action]]
@@ -327,7 +327,7 @@ on = ["mac"]
 id = "go.jump"
 name = "Jump To"
 keys = ["cmd+k", "cmd+p"]
-doc = "Find a channel, thread or person by name and go there"
+doc = "Find a channel or person by name and go there"
 on = ["mac"]
 
 [[action]]
@@ -355,7 +355,7 @@ on = ["mac"]
 id = "go.call"
 name = "Open the Call"
 keys = ["opt+cmd+3"]
-doc = "Bring the call you're in forward, from anywhere: its panel beside its thread (VOICE-16)"
+doc = "Bring the call you're in forward, from anywhere: its panel beside its channel (VOICE-16)"
 on = ["mac"]
 
 [[action]]
@@ -437,30 +437,30 @@ on = ["mac"]
 
 [[action]]
 id = "go.next_unread"
-name = "Next Unread Thread"
+name = "Next Unread Channel"
 keys = ["opt+shift+down"]
-doc = "Open the next thread with something new in the open channel, else the next channel with something new"
+doc = "Open the next channel with something new"
 on = ["mac"]
 
 [[action]]
 id = "go.previous_unread"
-name = "Previous Unread Thread"
+name = "Previous Unread Channel"
 keys = ["opt+shift+up"]
-doc = "Open the previous thread with something new in the open channel"
+doc = "Open the previous channel with something new"
 on = ["mac"]
 
 [[action]]
 id = "go.next_thread"
-name = "Next Thread"
+name = "Next in the Open List"
 keys = ["ctrl+opt+down"]
-doc = "Open the thread below the open one in the thread list"
+doc = "Open the row below the open one in the list (Today, Needs you, the Inbox)"
 on = ["mac"]
 
 [[action]]
 id = "go.previous_thread"
-name = "Previous Thread"
+name = "Previous in the Open List"
 keys = ["ctrl+opt+up"]
-doc = "Open the thread above the open one in the thread list"
+doc = "Open the row above the open one in the list (Today, Needs you, the Inbox)"
 on = ["mac"]
 
 [[action]]
@@ -481,9 +481,9 @@ on = ["mac"]
 
 [[action]]
 id = "focus.threads"
-name = "Go to the Thread List"
+name = "Go to the List"
 keys = ["opt+cmd+2"]
-doc = "Put the focus in the thread list: the list's keys work there"
+doc = "Put the focus in the list, or in a channel's posts: their keys work there"
 on = ["mac"]
 
 # In the sidebar (sidebar.*), when it has the focus
@@ -492,14 +492,14 @@ on = ["mac"]
 id = "sidebar.next"
 name = "Next in the Sidebar"
 keys = ["j"]
-doc = "Select the channel below (↓ always does it too)"
+doc = "Point at the row below (↓ always does it too); a channel opens on ↵"
 on = ["mac"]
 
 [[action]]
 id = "sidebar.previous"
 name = "Previous in the Sidebar"
 keys = ["k"]
-doc = "Select the channel above (↑ always does it too)"
+doc = "Point at the row above (↑ always does it too); a channel opens on ↵"
 on = ["mac"]
 
 [[action]]
@@ -520,7 +520,7 @@ on = ["mac"]
 id = "sidebar.open"
 name = "Open It"
 keys = ["l", "right"]
-doc = "Open the selected channel and go to its thread list (↵ opens it too)"
+doc = "Open the selected channel, with the keys in its posts (↵ opens it too)"
 on = ["mac"]
 
 [[action]]
@@ -543,14 +543,14 @@ on = ["mac"]
 id = "sidebar.fold"
 name = "Fold or Unfold"
 keys = ["f", "space"]
-doc = "Fold or unfold the selected heading (Projects, Channels or a group), or the one the selected row is in"
+doc = "Fold or unfold the selected heading (Projects, Channels or a group), or the one the selected row is in; a group folds on every device"
 on = ["mac"]
 
 [[action]]
 id = "sidebar.new_group"
 name = "New Group"
 keys = ["n"]
-doc = "Make a group of channels, with the selected channel in it, and type its name"
+doc = "Type a new group's name; the selected channel goes in it"
 on = ["mac"]
 
 [[action]]
@@ -562,9 +562,9 @@ on = ["mac"]
 
 [[action]]
 id = "sidebar.delete"
-name = "Delete"
+name = "Leave or Delete"
 keys = ["d>d", "delete"]
-doc = "Delete the selected group (its channels go back to the list), or the selected channel for everyone, after asking"
+doc = "Leave the selected channel, or delete the selected group (its channels go back to the list) after asking"
 on = ["mac"]
 
 [[action]]
@@ -592,58 +592,58 @@ on = ["mac"]
 id = "sidebar.undo"
 name = "Undo"
 keys = ["u"]
-doc = "Bring back the channel or group you just deleted"
+doc = "Join the channel you just left again, or restore the one you archived"
 on = ["mac"]
 
-# In the thread list (list.*), when it has the focus
+# In the list (list.*), when it has the focus
 
 [[action]]
 id = "list.next"
 name = "Next in the List"
 keys = ["j"]
-doc = "Select the thread below (↓ always does it too)"
+doc = "Select the row below (↓ always does it too)"
 on = ["mac"]
 
 [[action]]
 id = "list.previous"
 name = "Previous in the List"
 keys = ["k"]
-doc = "Select the thread above (↑ always does it too)"
+doc = "Select the row above (↑ always does it too)"
 on = ["mac"]
 
 [[action]]
 id = "list.first"
 name = "Top of the List"
 keys = ["g>g", "home"]
-doc = "Select the first thread"
+doc = "Select the first row"
 on = ["mac"]
 
 [[action]]
 id = "list.last"
 name = "Bottom of the List"
 keys = ["shift+g", "end"]
-doc = "Select the last thread"
+doc = "Select the last row"
 on = ["mac"]
 
 [[action]]
 id = "list.reply"
 name = "Reply to It"
 keys = ["enter", "i"]
-doc = "Put the cursor in the selected thread's reply box (i: start typing, as in Neovim); on a Needs you record, press its button; on an approval, Approve it (after Touch ID or your password)"
+doc = "Put the cursor in the selected row's channel's reply box (i: start typing, as in Neovim); on a Needs you record, press its button; on an approval, Approve it (after Touch ID or your password)"
 on = ["mac"]
 
 [[action]]
 id = "list.open_mention"
 name = "Open the Mention"
 keys = ["shift+enter"]
-doc = "On a thread whose row shows @N, open its next mention of you you haven't seen, as clicking @N does; on any other row, as Enter"
+doc = "On a channel whose row shows @N, open its next mention of you you haven't seen, as clicking @N does; on any other row, as Enter"
 on = ["mac"]
 
 [[action]]
 id = "list.select_post"
 name = "Into Its Posts"
 keys = ["l", "right"]
-doc = "Select the selected thread's newest post"
+doc = "Select the selected channel's newest post"
 on = ["mac"]
 
 [[action]]
@@ -671,14 +671,14 @@ on = ["mac"]
 id = "list.mark_read"
 name = "Mark as Read"
 keys = ["shift+cmd+u"]
-doc = "Mark the selected thread read, its @mentions too, as Mail's Mark as Read is ⇧⌘U. It goes at once, with Undo for 5 seconds"
+doc = "Mark the selected channel read, its @mentions too, as Mail's Mark as Read is ⇧⌘U. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 [[action]]
 id = "list.pinned"
 name = "Pinned"
 keys = ["p"]
-doc = "In the inbox: your pinned posts and side threads, newest activity first, or back to what's for you"
+doc = "In the inbox: your pinned posts and threads, newest activity first, or back to what's for you"
 on = ["mac"]
 
 [[action]]
@@ -709,14 +709,14 @@ on = ["mac"]
 id = "needs.complete"
 name = "Mark Complete"
 keys = ["cmd+enter"]
-doc = "In Needs you: mark the selected one complete, as you've dealt with it; on a thread, all of yours in it. It goes at once, with Undo for 5 seconds"
+doc = "In Needs you: mark the selected one complete, as you've dealt with it; on a channel, all of yours in it. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 [[action]]
 id = "needs.dismiss"
 name = "Dismiss"
 keys = ["cmd+delete"]
-doc = "In Needs you: take the selected one off without acting; on a thread, all of yours in it. It goes at once, with Undo for 5 seconds"
+doc = "In Needs you: take the selected one off without acting; on a channel, all of yours in it. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 # On a selected post (post.*)
@@ -739,14 +739,14 @@ on = ["mac"]
 id = "post.first"
 name = "First Post"
 keys = ["g>g", "home"]
-doc = "Select the thread's first post"
+doc = "Select the channel's first post"
 on = ["mac"]
 
 [[action]]
 id = "post.last"
 name = "Newest Post"
 keys = ["shift+g", "end"]
-doc = "Select the thread's newest post"
+doc = "Select the channel's newest post"
 on = ["mac"]
 
 [[action]]
@@ -772,30 +772,30 @@ on = ["mac"]
 
 [[action]]
 id = "post.open_side"
-name = "Open Side Thread"
+name = "Open Thread"
 keys = ["enter"]
-doc = "Open the selected post's side thread beside the thread, its posts with the keys; with none yet, start one, its reply box ready. In a side thread, reply to the selected post there"
+doc = "Open the selected post's thread beside the channel, its posts with the keys; with none yet, start one, its reply box ready. In a thread, reply to the selected post there"
 on = ["mac"]
 
 [[action]]
 id = "post.reply"
 name = "Reply"
 keys = ["o"]
-doc = "Reply to the selected post in its side thread, beside the thread, its reply box ready, starting one if it has none (o: a new line below, as in Neovim)"
+doc = "Reply to the selected post in its thread, beside the channel, its reply box ready, starting one if it has none (o: a new line below, as in Neovim)"
 on = ["mac"]
 
 [[action]]
 id = "post.quote"
-name = "Quote in Thread"
+name = "Quote in Channel"
 keys = ["shift+enter", "q"]
-doc = "Answer the selected post in the thread itself, with its quote above your reply; in a side thread, answer it there with its quote"
+doc = "Answer the selected post in the channel itself, with its quote above your reply; in a thread, answer it there with its quote"
 on = ["mac"]
 
 [[action]]
 id = "post.follow"
-name = "Follow Side Thread"
+name = "Follow Thread"
 keys = ["f"]
-doc = "Follow the selected post's side thread, so its replies come to your inbox, or stop"
+doc = "Follow the selected post's thread, so its replies come to your inbox, or stop"
 on = ["mac"]
 
 [[action]]
@@ -851,21 +851,21 @@ on = ["mac"]
 id = "post.pin"
 name = "Pin"
 keys = ["shift+p"]
-doc = "Pin the selected post, or unpin it: it keeps a tint in the thread and shows in Pinned. It goes at once, with Undo for 5 seconds"
+doc = "Pin the selected post, or unpin it: it keeps a tint in the channel and shows in Pinned. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 [[action]]
 id = "post.pin_side"
-name = "Pin with Side Thread"
+name = "Pin with Thread"
 keys = ["opt+shift+p"]
-doc = "Pin the selected side thread's first post with its side thread, so it opens there from Pinned; again, unpin it"
+doc = "Pin the selected thread's first post with its thread, so it opens there from Pinned; again, unpin it"
 on = ["mac"]
 
 [[action]]
 id = "post.show_in_call"
 name = "Show in Call"
 keys = ["c"]
-doc = "While you're in a call: show the selected post to everyone in it, under your face; it's posted in the call's thread too"
+doc = "While you're in a call: show the selected post to everyone in it, under your face; it's posted in the call's channel too"
 on = ["mac"]
 
 [[action]]
@@ -900,7 +900,7 @@ on = ["mac"]
 id = "post.to_list"
 name = "Back to the List"
 keys = []
-doc = "Leave the posts for the thread list (⌥⌘← does it too, past the leftmost panel)"
+doc = "Leave the posts for the list (⌥⌘← does it too, past the leftmost panel)"
 on = ["mac"]
 
 [[action]]
@@ -931,7 +931,7 @@ keys = ["shift+/"]
 doc = "Show every key and what it does"
 on = ["mac"]
 
-# In Pinned (pinned.*), your pinned posts and side threads (MB-624)
+# In Pinned (pinned.*), your pinned posts and threads (MB-624)
 
 [[action]]
 id = "pinned.next"
@@ -965,7 +965,7 @@ on = ["mac"]
 id = "pinned.open"
 name = "Open"
 keys = ["enter", "l"]
-doc = "In Pinned: open the selected pin's post in its thread, or its side thread for one pinned with it"
+doc = "In Pinned: open the selected pin's post in its channel, or its thread for one pinned with it"
 on = ["mac"]
 
 [[action]]
@@ -981,14 +981,14 @@ on = ["mac"]
 id = "files.next"
 name = "Next File"
 keys = ["l", "right"]
-doc = "The thread's next file"
+doc = "The channel's next file"
 on = ["mac"]
 
 [[action]]
 id = "files.previous"
 name = "Previous File"
 keys = ["h", "left"]
-doc = "The thread's previous file"
+doc = "The channel's previous file"
 on = ["mac"]
 
 [[action]]
@@ -1531,7 +1531,7 @@ on = ["mac"]
 id = "call.end"
 name = "End the Call for Everyone"
 keys = ["opt+shift+cmd+h"]
-doc = "End the call for everyone in it: every microphone stops, and its transcript goes on its card in the thread"
+doc = "End the call for everyone in it: every microphone stops, and its transcript goes on its card in the channel"
 on = ["mac"]
 
 [[action]]
@@ -1587,7 +1587,7 @@ on = ["mac"]
 id = "call.force_invite"
 name = "Force Invite"
 keys = ["f"]
-doc = "The selected face is an agent busy finishing a run (or the only one): ask, then stop its run and bring it into the call; its run's thread says why"
+doc = "The selected face is an agent busy finishing a run (or the only one): ask, then stop its run and bring it into the call; its run's channel says why"
 on = ["mac"]
 
 [[action]]
@@ -1656,7 +1656,7 @@ on = ["mac", "ipad"]
 id = "panels.close"
 name = "Close Panel"
 keys = ["cmd+w", "ctrl+w>q"]
-doc = "Close the focused panel, or the side thread inside it while that has the keys (with one panel, ⌘W closes the window as always)"
+doc = "Close the focused panel, or the thread inside it while that has the keys (with one panel, ⌘W closes the window as always)"
 on = ["mac", "ipad"]
 several = true
 
@@ -1669,9 +1669,9 @@ on = ["mac", "ipad"]
 
 [[action]]
 id = "panels.side_out"
-name = "Move Side Thread to a Panel"
+name = "Move Thread to a Panel"
 keys = ["shift+cmd+o", "ctrl+w>shift+t"]
-doc = "A side thread opens inside its thread's panel; this moves the one there to a panel of its own, which stays when the thread's panel shows another (ctrl+w T: Neovim's window to a new tab)"
+doc = "A thread opens inside its channel's panel; this moves the one there to a panel of its own, which stays when the channel's panel shows another (ctrl+w T: Neovim's window to a new tab)"
 on = ["mac", "ipad"]
 
 [[action]]
@@ -1710,14 +1710,14 @@ several = true
 id = "panels.focus_left"
 name = "Focus Left"
 keys = ["opt+cmd+left", "ctrl+w>h"]
-doc = "Focus the panel to the left (in a panel with a side thread, its thread first); from the leftmost, the thread list, then the sidebar"
+doc = "Focus the panel to the left (in a panel with a thread, its channel first); from the leftmost, the list, then the sidebar"
 on = ["mac", "ipad"]
 
 [[action]]
 id = "panels.focus_right"
 name = "Focus Right"
 keys = ["opt+cmd+right", "ctrl+w>l"]
-doc = "Focus the panel to the right (in a panel with a side thread, the side thread first); from the sidebar, the thread list, then the panels"
+doc = "Focus the panel to the right (in a panel with a thread, the thread first); from the sidebar, the list, then the panels"
 on = ["mac", "ipad"]
 
 [[action]]
