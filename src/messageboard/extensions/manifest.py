@@ -44,6 +44,7 @@ ClientId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,31}$")]
 # a client's (its [client] table: docs/dev/extensions.md, "Clients are extensions")
 ClientPlatform = Literal["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
 NPM = r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"    # an npm package's name: @openai/codex
+PYPI = r"^[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$"    # a PyPI package's name: mistral-vibe
 ENV = r"^[A-Z][A-Z0-9_]{0,63}$"
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 # What Python's re takes and the node's (Rust's regex crate) doesn't, so a client's limit words the node can't read are
@@ -158,6 +159,8 @@ class Permissions(_Strict):
     agents: bool = Field(default=False, description="it may list the node's agents and their sessions "
                                                     "(agents.sessions)")
     post: bool = Field(default=False, description="it may post text in a thread as its machine (board.post)")
+    # EXT-151 (James, thread 49759 [54148]): core.call's /v1/node/ext/ routes, as its robot member sees the board
+    read: bool = Field(default=False, description="reads the board's posts, as its robot member sees them")
 
     @field_validator("rules")
     @classmethod
@@ -297,11 +300,20 @@ class Files(_Strict):
 
 class Mcp(_Strict):
     """An MCP server the extension brings (the `mcp` kind): it signs in with OAuth and makes the
-    calls upstream; sessions reach it through the node (`mb mcp --server <id>`)."""
-    url: str = Field(pattern=r"^https?://", description="the server's Streamable HTTP endpoint")
+    calls upstream; sessions reach it through the node (`mb mcp --server <id>`). The node's made-up one for a
+    workspace server that runs on the machine (EXT-174) has `command` and `args` in `url`'s place."""
+    url: str | None = Field(default=None, pattern=r"^https?://", description="the server's Streamable HTTP endpoint")
+    command: str | None = Field(default=None, min_length=1, description="a stdio server's program, instead of url")
+    args: list[str] = Field(default=[], description="a stdio server's arguments")
     scopes: list[str] = Field(default=[], description="OAuth scopes to ask for; none: what the server says")
     instructions: str | None = Field(default=None, max_length=2000,
                                      description="what sessions are told about it, if the server says nothing")
+
+    @model_validator(mode="after")
+    def _one_way_in(self):
+        if (self.url is None) == (self.command is None):
+            raise ValueError("give url (an http server) or command (a stdio one)")
+        return self
 
 
 class Behavior(_Strict):
@@ -432,33 +444,37 @@ def _words(v: list[str] | None, where: str) -> list[str] | None:
 
 class ClientInstall(_Strict):
     """How a node installs a client with nothing else on the machine (AGC-17; James, thread 13661 [14112])."""
-    from_: Literal["native", "release", "npm", "binary"] = Field(
+    from_: Literal["native", "release", "npm", "binary", "pypi", "updater"] = Field(
         alias="from", description="native: its own installer (Claude Code's only, code in the node); release: a GitHub "
                                   "release binary, checked against GitHub's sha-256; npm: with the node's own Node.js; "
-                                  "binary: a download checked against the sha256 here")
-    package: str | None = Field(default=None, pattern=NPM, description="from npm: npm's package")
+                                  "binary: a download checked against the sha256 here; pypi: a PyPI package, as a "
+                                  "tool of the node's own uv; updater: its maker's update manifest ({version, url, "
+                                  "sha512}), a .tar.gz checked against that sha-512")
+    package: str | None = Field(default=None, description="from npm or pypi: its package")
     repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
                              description="from a release: the GitHub repo, owner/name")
     asset: str | None = Field(default=None, description="from a release: the latest release's asset, {triple} in it: "
-                                                         "codex-{triple}.tar.gz")
-    url: str | None = Field(default=None, pattern=r"^https://", description="a binary: where, {platform} in it")
+                                                         "codex-{triple}.tar.gz; from an updater: the program in its "
+                                                         ".tar.gz")
+    url: str | None = Field(default=None, pattern=r"^https://", description="a binary: where, {platform} in it; an "
+                                                                            "updater: its manifest, {goplatform} in "
+                                                                            "it (darwin_arm64)")
     sha256: dict[ClientPlatform, str] | None = Field(default=None, min_length=1,
                                                      description="a binary: each platform's sha-256, 64 hex")
 
-    @field_validator("asset")
-    @classmethod
-    def _asset(cls, v: str | None) -> str | None:
-        if v is not None and (not any(p in v for p in ("{triple}", "{platform}")) or "/" in v):
+    @model_validator(mode="after")
+    def _asset_url(self) -> ClientInstall:
+        updater = self.from_ == "updater"
+        if self.asset is not None and ("/" in self.asset or (
+                not updater and not any(p in self.asset for p in ("{triple}", "{platform}")))):
             raise ValueError("client.install.asset: the release's asset, a file's name with {triple} or {platform} in it: "
                              "codex-{triple}.tar.gz")
-        return v
-
-    @field_validator("url")
-    @classmethod
-    def _url(cls, v: str | None) -> str | None:
-        if v is not None and ("{platform}" not in v or " " in v):
-            raise ValueError("client.install.url: an https:// link with {platform} in it, and no spaces")
-        return v
+        if self.asset is not None and updater and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.asset):
+            raise ValueError("client.install.asset: the program's name in the updater's .tar.gz")
+        wanted = "{goplatform}" if updater else "{platform}"
+        if self.url is not None and (wanted not in self.url or " " in self.url):
+            raise ValueError(f"client.install.url: an https:// link with {wanted} in it, and no spaces")
+        return self
 
     @field_validator("sha256")
     @classmethod
@@ -470,14 +486,18 @@ class ClientInstall(_Strict):
 
     @model_validator(mode="after")
     def _from(self) -> ClientInstall:
-        needs = {"native": (), "release": ("repo", "asset"), "npm": ("package",), "binary": ("url", "sha256")}
+        needs = {"native": (), "release": ("repo", "asset"), "npm": ("package",), "binary": ("url", "sha256"),
+                 "pypi": ("package",), "updater": ("url", "asset")}
+        if self.package is not None and not re.fullmatch(PYPI if self.from_ == "pypi" else NPM, self.package):
+            which = "a PyPI" if self.from_ == "pypi" else "an npm"
+            raise ValueError(f"client.install.package: {self.package!r} isn't {which} package")
         for key in ("package", "repo", "asset", "url", "sha256"):
             given = getattr(self, key) is not None
             if key in needs[self.from_] and not given:
                 raise ValueError(f'client.install: from = "{self.from_}" needs {key}')
             if given and key not in needs[self.from_]:
                 raise ValueError(f'client.install: {key} is only for from = '
-                                 f'"{next(f for f, keys in needs.items() if key in keys)}"')
+                                 + " or ".join(f'"{f}"' for f, keys in needs.items() if key in keys))
         return self
 
 
@@ -485,6 +505,17 @@ class ClientSignIn(_Strict):
     how: str = Field(min_length=1, max_length=80, description="what a person runs on its machine: codex login")
     check: list[str] = Field(default=[], max_length=8, description="signed in when `<program> <check…>` exits 0; "
                                                                    "none: it can't say")
+    files: list[str] = Field(default=[], description="the machine's own sign-in files, by their path in its home: "
+                                                     "each run copies them into the agent's home")
+    key: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,7}$",
+                            max_length=128, description="the JSON field, dotted, in each of `files` that changes only "
+                            "when a person signs in again (token.refresh_token): the node shares a file with the "
+                            "client's other machines only when it changes. None: any change")
+
+    @field_validator("files")
+    @classmethod
+    def _files(cls, v: list[str]) -> list[str]:
+        return [_client_path(f, "client.sign_in.files") for f in v]
 
     @field_validator("how")
     @classmethod
@@ -679,7 +710,8 @@ class Client(_Strict):
     binaries: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")]] = Field(
         min_length=1, max_length=4, description="its program, by name, looked for in this order; the first is the "
                                                 "name it's installed as")
-    protocol: Literal["claude-stream", "codex-exec", "text", "acp", "grok-stream", "zcode-stream", "opencode-stream"] = Field(
+    protocol: Literal["claude-stream", "codex-exec", "text", "acp", "grok-stream", "zcode-stream", "opencode-stream",
+                      "vibe-stream", "agy-stream"] = Field(
         description="how its runs talk: Claude Code's stream-json, Codex's exec --json, plain text out, or ACP (runs "
                     "once the ACP host lands, AGC-35)")
     live: StrictBool = Field(default=False, description="whether its agents can join a voice call: a live session "
@@ -724,14 +756,14 @@ class Client(_Strict):
 
     @model_validator(mode="after")
     def _prompt(self) -> Client:
-        if self.key and self.protocol not in ("text", "grok-stream", "zcode-stream"):
-            raise ValueError("client.key: only per-turn text/Grok/ZCode protocols support vault delivery")
+        if self.key and self.protocol not in ("text", "grok-stream", "zcode-stream", "vibe-stream"):
+            raise ValueError("client.key: only per-turn text/Grok/ZCode/Vibe protocols support vault delivery")
         if self.run is None:
             return self
         if self.protocol == "claude-stream" and "{prompt}" in self.run.args:
             raise ValueError('client.run.args: protocol = "claude-stream" takes its prompt as stream-json on its '
                              "input, so no {prompt}")
-        if self.protocol in ("grok-stream", "zcode-stream", "opencode-stream"):
+        if self.protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream", "agy-stream"):
             if self.run.prompt != "arg":
                 raise ValueError("client.run.prompt: this stream client takes its prompt in argv")
             if "{prompt}" not in self.run.args:
@@ -745,6 +777,32 @@ class Client(_Strict):
 # A label after a fixed credential item (grok.key.work, EXT-115): the one a session hook names a client's key by,
 # SessionPrepareResponse.key_label's pattern, which the node and the apps keep too.
 KEY_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+
+def _regex(v: str, where: str) -> str:
+    try:
+        re.compile(v)
+    except re.error as e:
+        raise ValueError(f"{where} isn't a regular expression: {e}") from None
+    return v
+
+
+class CredentialField(_Strict):
+    """One value of a form that asks for several (MB-912; James, thread 40337 [49859]): a test login's sign-in page,
+    email and password, each in its own field. The apps seal them together as one vault record,
+    `{"kind":"env","vars":{name: value, …}}`, so the extension reads each by its name. A plain field shows what's typed
+    (a URL, an email); the rest are hidden as a secret is."""
+    name: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,63}$", description="the variable it's kept as in the record: URL")
+    title: str = Field(min_length=1, max_length=80, description="what the apps call the field: Sign-in page")
+    value: str = Field(default=".+", max_length=300, description="a regular expression the whole entry must match")
+    placeholder: str = Field(default="", max_length=80)
+    plain: bool = Field(default=False, description="shown as it's typed; hidden when false")
+    optional: bool = Field(default=False, description="may be left empty, and an empty one isn't stored")
+
+    @field_validator("value")
+    @classmethod
+    def _pattern(cls, v: str) -> str:
+        return _regex(v, "credentials.fields.value")
 
 
 class Credential(_Strict):
@@ -766,15 +824,40 @@ class Credential(_Strict):
                                                      "apps offer Sign in, the extension's `credentials.sign_in` gives "
                                                      "a link, `credentials.code` takes the code the page shows and "
                                                      "gives the value, and the node seals it into the vault")
+    shared_client: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,31}$",
+                                      description="a sign-in's provider whose shared OAuth client the core may have "
+                                                  "(google, MB-841): with one, the sign-in comes back to its "
+                                                  "redirect_uri, and the extension exchanges and refreshes through "
+                                                  "core (`oauth.shared_client`, `oauth.token`)")
+    fields: list[CredentialField] = Field(default=[], max_length=12,
+                                          description="the values it asks for, each in its own field, in place of "
+                                                      "one `value` (MB-912); on an open form, only the rows it "
+                                                      "starts with")
+    open: bool = Field(default=False, description="the person names the values (MB-926): each row a name, a value "
+                                                  "and shown or hidden, as many as they need; `fields` are the rows "
+                                                  "it starts with, its required ones kept. Sealed as "
+                                                  '{"kind":"env","vars":{name: value},"plain":[shown names]}')
 
     @field_validator("value")
     @classmethod
     def _pattern(cls, v: str) -> str:
-        try:
-            re.compile(v)
-        except re.error as e:
-            raise ValueError(f"credentials.value isn't a regular expression: {e}") from None
-        return v
+        return _regex(v, "credentials.value")
+
+    @model_validator(mode="after")
+    def _shared(self) -> Credential:
+        if self.shared_client and not self.sign_in:
+            raise ValueError("credentials.shared_client: only a form with sign_in = true signs in with a shared client")
+        if self.open:
+            # MB-926: the person names the values, so there's no one value to match; it may sign in (EXT-156)
+            if given := sorted({"value", "placeholder"} & self.model_fields_set):
+                raise ValueError(f"credentials {self.id}: an open form has no {' or '.join(given)} of its own: the "
+                                 "person names each value, and its fields have their own")
+        elif self.fields:
+            if given := sorted({"value", "placeholder", "sign_in"} & self.model_fields_set):
+                raise ValueError(f"credentials {self.id}: a form with fields has no {' or '.join(given)} of its own: "
+                                 "each field has its own value and placeholder")
+        _unique([f.name for f in self.fields], f"credentials {self.id}: fields name")
+        return self
 
     @property
     def labelled(self) -> bool:

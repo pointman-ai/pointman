@@ -1,4 +1,6 @@
+import AuthenticationServices
 import Foundation
+import SwiftUI
 
 // What an extension needs from a person (MB-154; James, thread 2255 [2737]; patchbay's shape [2738],
 // interface [2807]): its manifest's [[credentials]], which its node reports with how many this
@@ -6,6 +8,53 @@ import Foundation
 // in Machines, opens the vault's sheet (Support/Secrets.swift) asking for a label when the item has
 // one and the value, checked against the form's pattern, then sealed like `/secrets add`. Shared
 // with the Mac.
+
+/// One value of a form that asks for several (MB-912), as the node sends it: {name, title, value, placeholder, plain, optional}.
+/// `name` is the variable it's stored as; `plain` shows the entry as it's typed; an `optional` one may be left empty and
+/// then isn't stored.
+struct CredentialField: Codable, Hashable, Identifiable {
+    let name: String
+    let title: String
+    /// the pattern the whole entry must match
+    var value: String? = nil
+    var placeholder: String? = nil
+    var plain: Bool = false
+    var optional: Bool = false
+
+    var id: String { name }
+
+    init(name: String, title: String, value: String? = nil, placeholder: String? = nil, plain: Bool = false, optional: Bool = false) {
+        self.name = name; self.title = title; self.value = value; self.placeholder = placeholder
+        self.plain = plain; self.optional = optional
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? name
+        value = try c.decodeIfPresent(String.self, forKey: .value)
+        placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder)
+        plain = try c.decodeIfPresent(Bool.self, forKey: .plain) ?? false      // a missing `plain` reads as hidden
+        optional = try c.decodeIfPresent(Bool.self, forKey: .optional) ?? false
+    }
+
+    /// Whether an entry fits the field's pattern, all of it; no pattern takes anything non-empty.
+    func accepts(_ v: String) -> Bool {
+        guard let value, !value.isEmpty else { return !v.isEmpty }
+        guard let re = try? NSRegularExpression(pattern: "^(?:" + value + ")$") else { return !v.isEmpty }
+        return re.firstMatch(in: v, range: NSRange(location: 0, length: (v as NSString).length)) != nil
+    }
+
+    /// The entry as it's kept: a plain one without the whitespace around it (a pasted URL's trailing newline); a hidden one
+    /// exactly as typed, since a password may hold spaces.
+    func kept(_ v: String) -> String { plain ? v.trimmingCharacters(in: .whitespacesAndNewlines) : v }
+
+    /// Whether the entry will do: a required field must fit; an optional one may be empty, else it must fit too.
+    func fine(_ v: String) -> Bool {
+        let v = kept(v)
+        return optional && v.isEmpty ? true : accepts(v)
+    }
+}
 
 /// One form, as the node reports it: {id, title, help, item, value, placeholder, needed, have}.
 struct CredentialForm: Codable, Hashable {
@@ -21,9 +70,24 @@ struct CredentialForm: Codable, Hashable {
     var have: Int? = nil
     /// the extension can sign the person in itself (MB-216): the sheet offers Sign in (ExtensionSignIn)
     var signIn: Bool? = nil
+    /// a form that asks for several values (MB-912), each in its own row, in place of the one `value`
+    var fields: [CredentialField]? = nil
+    /// an open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with
+    var open: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, help, item, value, placeholder, needed, have, signIn = "sign_in"
+        case id, title, help, item, value, placeholder, needed, have, signIn = "sign_in", fields, open
+    }
+
+    var isOpen: Bool { open == true }
+
+    /// The fixed rows to draw, when it has any: an open form's are only where its rows start (OpenRows).
+    var rows: [CredentialField]? { isOpen ? nil : fields.flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// Whether every required field fits, and every optional one that isn't empty (`entries` by field name).
+    func fieldsReady(_ entries: [String: String]) -> Bool {
+        guard let rows else { return false }
+        return rows.allSatisfy { $0.fine(entries[$0.name] ?? "") }
     }
 
     var asksLabel: Bool { item.contains("{label}") }
@@ -62,6 +126,128 @@ struct CredentialForm: Codable, Hashable {
     static func validKeyLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9\-]{0,31}/) != nil }
 }
 
+/// One value of an open form (MB-926): the name it's kept as, the value, and whether it's shown as it's typed (and kept
+/// `plain`, so agents may see it) or hidden. A required row the form started with keeps its name and can't be removed.
+struct OpenRow: Identifiable, Hashable {
+    let id: UUID
+    var name: String
+    var value = ""
+    var plain = false
+    /// a required row it started with: its name stays, and it stays
+    var fixed = false
+    /// one it started with that may be left empty, and then isn't stored
+    var optional = false
+    /// what the form calls it, for a row it started with ("Sign-in page"), when that isn't its name
+    var title: String? = nil
+
+    init(id: UUID = UUID(), name: String, value: String = "", plain: Bool = false, fixed: Bool = false, optional: Bool = false,
+         title: String? = nil) {
+        self.id = id; self.name = name; self.value = value; self.plain = plain
+        self.fixed = fixed; self.optional = optional; self.title = title
+    }
+
+    /// The entry as it's kept: a shown one without the whitespace around it (a pasted URL's newline); a hidden one exactly
+    /// as typed, since a password may hold spaces.
+    var kept: String { plain ? value.trimmingCharacters(in: .whitespacesAndNewlines) : value }
+    /// neither named nor filled in: left out
+    var blank: Bool { name.isEmpty && kept.isEmpty }
+}
+
+/// An open form's rows (MB-926; James, thread 40337 [56910]: "the form fields for every task can be completely different"):
+/// the ones it starts with (an extension's `fields`, or those an agent's ask_secret names) and the ones the person adds,
+/// each named as they like. 1–24 values in all, each name once, sealed as one record with the shown ones' names in
+/// `plain` (VaultSeal.payload).
+struct OpenRows: Hashable {
+    static let most = 24
+    private(set) var rows: [OpenRow]
+
+    /// Its starting rows, in their order; none: one empty row to name.
+    init(starting fields: [CredentialField] = []) {
+        var seen = Set<String>()
+        rows = fields.compactMap { f in
+            let name = Self.normalised(f.name)
+            guard !name.isEmpty, seen.insert(name).inserted else { return nil }
+            return OpenRow(name: name, plain: f.plain, fixed: !f.optional, optional: f.optional, title: f.title == f.name ? nil : f.title)
+        }
+        if rows.count > Self.most { rows = Array(rows.prefix(Self.most)) }
+        if rows.isEmpty { rows = [OpenRow(name: "")] }
+    }
+
+    /// A name as it's typed (MB-926): upper-cased, spaces and `-` made `_`, at most 64 characters.
+    static func normalised(_ typed: String) -> String {
+        String(typed.uppercased().map { $0 == " " || $0 == "-" ? "_" : $0 }.prefix(64))
+    }
+
+    /// What the vault's record takes as a name: `^[A-Z][A-Z0-9_]{0,63}$`.
+    static func validName(_ name: String) -> Bool { name.wholeMatch(of: /[A-Z][A-Z0-9_]{0,63}/) != nil }
+
+    var canAdd: Bool { rows.count < Self.most }
+
+    /// + Add a value: a new row, hidden, at the end; its id, or nil when there are 24.
+    @discardableResult mutating func add() -> UUID? {
+        guard canAdd else { return nil }
+        let row = OpenRow(name: "")
+        rows.append(row)
+        return row.id
+    }
+
+    /// Takes a row away, unless it's a required one it started with.
+    @discardableResult mutating func remove(_ id: UUID) -> Bool {
+        guard let i = rows.firstIndex(where: { $0.id == id }), !rows[i].fixed else { return false }
+        rows.remove(at: i)
+        return true
+    }
+
+    /// Names a row as typed, normalised; a required row's name stays.
+    mutating func rename(_ id: UUID, _ typed: String) {
+        guard let i = rows.firstIndex(where: { $0.id == id }), !rows[i].fixed else { return }
+        let name = Self.normalised(typed)
+        if rows[i].name != name { rows[i].name = name }
+    }
+
+    mutating func set(_ id: UUID, value: String) {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[i].value = value
+    }
+
+    /// Shown or hidden, as it's typed and as it's kept.
+    mutating func toggle(_ id: UUID) {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[i].plain.toggle()
+    }
+
+    func row(_ id: UUID) -> OpenRow? { rows.first { $0.id == id } }
+
+    /// What's wrong with a row, in its own words; nil while it's fine or still empty. A named row without a value isn't
+    /// said (it's being typed), only kept from being stored.
+    func problem(_ row: OpenRow) -> String? {
+        if row.blank { return nil }
+        if row.name.isEmpty { return "Name this value: it's kept by its name." }
+        if !Self.validName(row.name) { return "A name starts with a letter, then letters, digits and _." }
+        if rows.lazy.filter({ $0.name == row.name }).count > 1 { return "\(row.name) is here twice: each name once." }
+        return nil
+    }
+
+    /// Whether it can be stored: no row with a problem, every named one filled in (an optional one it started with may
+    /// be empty), and 1–24 values in all.
+    var ready: Bool {
+        guard rows.allSatisfy({ problem($0) == nil }) else { return false }
+        guard rows.allSatisfy({ $0.blank || $0.optional || !$0.kept.isEmpty }) else { return false }
+        return (1...Self.most).contains(vars.count)
+    }
+
+    /// The record's values by name: a blank row, and an empty one, left out.
+    var vars: [String: String] {
+        rows.reduce(into: [:]) { out, r in if !r.name.isEmpty && !r.kept.isEmpty { out[r.name] = r.kept } }
+    }
+
+    /// The shown values' names, sorted (the record's `plain`).
+    var plain: [String] {
+        let kept = vars
+        return Set(rows.filter { $0.plain && kept[$0.name] != nil }.map(\.name)).sorted()
+    }
+}
+
 /// An extension a node runs, as `NodeOut.extensions` has it.
 struct NodeExtension: Codable, Hashable {
     let id: String
@@ -79,10 +265,11 @@ struct ExtensionForm: Identifiable, Hashable {
 }
 
 enum ExtensionForms {
-    /// Every extension's forms, once each: the machine that still needs one first.
+    /// Every extension's forms, once each: the machine that still needs one first, else the newest node's, as an older
+    /// node can describe a form as it was (0.4.17 sent the browser's without `open`, so it had no Sign-in page: EXT-164).
     static func all(_ nodes: [NodeInfo]) -> [ExtensionForm] {
         var out: [ExtensionForm] = []
-        for n in nodes {
+        for n in nodes.sorted(by: { ($0.version ?? "").compare($1.version ?? "", options: .numeric) == .orderedDescending }) {
             for e in n.extensions ?? [] {
                 for f in e.credentials ?? [] {
                     let one = ExtensionForm(ext: e.id, machine: n.machine, form: f)
@@ -110,7 +297,7 @@ enum ExtensionForms {
     /// that names a form (`commands`, core's "/" menu) opens that one, whatever the verb is called.
     static func parse(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {
         guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)(?:\s+([A-Za-z0-9_\-]+))?/) else { return nil }
+            .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)(?:\s+([A-Za-z0-9_\-]+|"[^"]+"))?/) else { return nil }
         let ext = String(m.1), verb = String(m.2)
         guard ext != "secrets", ext != "secret" else { return nil }
         let theirs = forms.filter { $0.ext == ext }
@@ -127,12 +314,15 @@ enum ExtensionForms {
 
     /// "/rota add work": with a verb that names its form, the word after it is the new item's label
     /// (patchbay, 1018 [4486]), put in the sheet for you; a fixed item's too ("/grok add work", EXT-115), lowercased
-    /// as the label field would, since that form has no field to fix it in.
+    /// as the label field would, since that form has no field to fix it in. An agent's handle as shown, in quotes
+    /// as /spawn takes it (`/grokbot add "Atlas [Grokbot]"`), is its handle's label: atlas-grokbot (MB-948).
     static func label(_ text: String, commands: [BoardCommand]) -> String? {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
-        guard words.count == 3, words[0].hasPrefix("/"),
-              formVerb(String(words[0].dropFirst()), words[1], commands) != nil else { return nil }
-        return words[2].lowercased()
+        guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)\s+([A-Za-z0-9_\-]+|"[^"]+")/),
+              formVerb(String(m.1), String(m.2), commands) != nil else { return nil }
+        let slug = String(m.3).lowercased().replacing(/[\[\]()"]/, with: "").replacing(/[^a-z0-9_]+/, with: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return slug.isEmpty ? nil : slug
     }
 
     /// The command as you type it: the box hands over once it names a form (an only one counts) and
@@ -140,7 +330,8 @@ enum ExtensionForms {
     static func ready(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {
         guard text.hasSuffix(" ") || text.hasSuffix("\n"), let found = parse(text, forms: forms, commands: commands) else { return nil }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
-        let named = words.count == 3 || (words.count == 2 && formVerb(found.ext, String(words[1]), commands) != nil)
+        let named = words.count == 3 || label(text, commands: commands) != nil
+            || (words.count == 2 && formVerb(found.ext, String(words[1]), commands) != nil)
         return named || forms.filter({ $0.ext == found.ext }).count == 1 ? found : nil
     }
 
@@ -183,16 +374,45 @@ enum ExtensionSignIn {
         /// what to enter on the page, and that nothing comes back from you (`waiting`)
         var code: String? = nil
         var waits: Bool? = nil
+        /// Sign in yourself (EXT-156): the extension's pane to sign in in, on the form's machine, in place of `url`
+        var pane: Pane? = nil
+        /// the extension's words on a done sign-in (EXT-156: only the site's cookies were kept, say)
+        var note: String? = nil
+
+        /// Which of the extension's panes, and on what: {"session": "<id>"}.
+        struct Pane: Codable, Hashable {
+            let open: String
+            var target: JSONValue = .object([:])
+        }
 
         var finished: Bool { state == "done" || state == "failed" }
+        /// waiting for Save in the pane: the code "save" finishes it
+        var inPane: Bool { pane != nil && state == "code" }
+    }
+
+    /// The pane a sign-in answered with, as the panes open it: the form's extension, on the form's machine.
+    static func paneRequest(_ s: State, form: ExtensionForm) -> PaneRequest? {
+        guard let pane = s.pane else { return nil }
+        return PaneRequest(ext: form.ext, open: pane.open, target: pane.target, machine: form.machine)
+    }
+
+    /// What Save sends as the sign-in's code (EXT-156 §3): the extension saves its session as the value.
+    static let save = "save"
+
+    /// The Sign-in page row's entry, as `start` takes it: an https link, without the whitespace around it; nil otherwise.
+    static func start(_ typed: String) -> String? {
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count <= 2048, let url = URL(string: t), url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return nil }
+        return t
     }
 
     private static let missing = "This board can't sign extensions in yet."
 
     /// On the form's one machine: a sign-in names its nodes, and an account's comes down to one (thread 10562 [10822]).
-    static func start(_ f: ExtensionForm, label: String, api: API, ws: String) async throws -> State {
+    /// `start`: the https page Sign in yourself opens at (EXT-156).
+    static func start(_ f: ExtensionForm, label: String, start: String? = nil, api: API, ws: String) async throws -> State {
         try await VaultWrite.said(missing: missing) {
-            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, in: ws)
+            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, start: start, in: ws)
         }
     }
 
@@ -203,6 +423,103 @@ enum ExtensionSignIn {
     static func code(_ code: String, for id: String, api: API, ws: String) async throws -> State {
         try await VaultWrite.said(missing: missing) { try await BoardV1(api).answerSignIn(id, code: code, in: ws) }
     }
+
+    /// A sign-in that came back by redirect, finished by you (MB-820): the token from core's callback page.
+    static func finish(token: String, api: API, ws: String) async throws -> State {
+        try await VaultWrite.said(missing: missing) { try await BoardV1(api).finishSignIn(token: token, in: ws) }
+    }
+}
+
+/// Where core's /oauth/callback sends the browser back once a sign-in comes back by redirect (MB-820):
+/// `pointman://finish-sign-in#<token>`, or `?error=<words>` when it didn't work. Only the app's own sign-in window
+/// (SignInWindow) takes it; one that reaches the app any other way is refused. The token is in the fragment, so it
+/// stays out of logs.
+enum FinishSignInLink {
+    static func matches(_ url: URL) -> Bool { AppModel.schemes.contains(url.scheme ?? "") && url.host == "finish-sign-in" }
+
+    static func token(in url: URL) -> String? {
+        guard matches(url), let token = url.fragment,
+              token.range(of: "^[A-Za-z0-9_-]{22,64}$", options: .regularExpression) != nil else { return nil }
+        return token
+    }
+
+    static func error(in url: URL) -> String? {
+        guard matches(url) else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "error" }?.value
+    }
+
+    /// What the app says when one came some other way (Messages, Mail, Safari, a post).
+    static let notFromPointman = "This sign-in link didn't come from Pointman. Start the sign-in from Pointman."
+}
+
+/// A sign-in that comes back by redirect (MB-820; boardsmith and shipwright, thread 32338 [32573]–[32640]) is given out
+/// as this board's go link, `<board>/oauth/go/<hash>`, and only that opens in the system's sign-in window, never a
+/// browser tab or a panel. Core 302s it to the provider's page it holds, the provider sends the window back to core's
+/// callback, and core sends it back to `pointman://finish-sign-in#<token>`, so the token reaches only the sign-in this
+/// app started. A link that leaked finishes nothing for whoever opens it (their token comes back in their own browser),
+/// and no other page, a provider's link or an attacker's page that redirects to pointman://, is ever opened in the window.
+/// The app then finishes it at once as you (FinishSignIn), and core refuses anyone but the person who started it.
+@MainActor
+enum SignInWindow {
+    /// Whether `url` is this board's go link (`https://<board>/oauth/go/<64 hex>`), the only page the window opens.
+    static func isSignIn(_ url: URL, board: URL?) -> Bool {
+        guard let board, let host = url.host?.lowercased(), host == board.host?.lowercased(),
+              url.scheme?.lowercased() == board.scheme?.lowercased(), url.port == board.port,
+              url.query == nil, url.fragment == nil else { return false }
+        return url.path.range(of: "^/oauth/go/[0-9a-f]{64}$", options: .regularExpression) != nil
+    }
+
+    struct Refused: LocalizedError {
+        let words: String
+        var errorDescription: String? { words }
+    }
+
+    /// Core says the go link isn't one of your own waiting sign-ins (MB-832), so nothing opens.
+    struct NotYours: LocalizedError {
+        var errorDescription: String? { SignInWindow.cantOpen }
+    }
+
+    static let cantOpen = "You can't open this sign-in link. It may be someone else's, or used, or expired. "
+        + "Start your own sign-in from Pointman."
+
+    /// Opens it in the sign-in window and finishes it as you once it comes back: the sign-in as core answers, or nil when
+    /// you closed the window. Throws with what to say when it didn't work.
+    static func run(_ url: URL, session: WebAuthenticationSession, model: AppModel) async throws -> ExtensionSignIn.State? {
+        // someone else's go link would show you a real consent page for their sign-in: core says first (MB-832)
+        guard let api = model.api, let ws = try await model.workspaceID(BoardV1(api)) else {
+            throw Refused(words: "Sign in to your board in this app first, then start the sign-in again.")
+        }
+        guard try await BoardV1(api).checkSignIn(hash: url.lastPathComponent, in: ws) else { throw NotYours() }
+        let back: URL
+        do {
+            back = try await session.authenticate(using: url, callbackURLScheme: "pointman")
+        } catch {
+            if error is CancellationError || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return nil }
+            throw error
+        }
+        if let words = FinishSignInLink.error(in: back) { throw Refused(words: words) }
+        guard let token = FinishSignInLink.token(in: back) else {
+            throw Refused(words: "The sign-in didn't finish. Start it again from Pointman.")
+        }
+        return try await ExtensionSignIn.finish(token: token, api: api, ws: ws)
+    }
+
+    /// A sign-in opened from a link (a post, the health fix, a pane): run, and say how it went in the app's notice, or,
+    /// when it wasn't yours to open, with one Close (signInRefusal).
+    static func open(_ url: URL, session: WebAuthenticationSession, model: AppModel) async {
+        do {
+            guard let s = try await run(url, session: session, model: model) else { return }   // closed: nothing
+            if s.state == "failed" {
+                model.notice = s.error ?? "Couldn't finish this sign-in. Start it again from Pointman."
+            } else {
+                model.notice = s.item.map { "Signed in (\($0))" } ?? "Signed in"
+            }
+        } catch is NotYours {
+            model.signInRefusal = cantOpen
+        } catch {
+            model.notice = LoadFailure(error).message
+        }
+    }
 }
 
 extension ExtensionSignIn.State {
@@ -211,6 +528,8 @@ extension ExtensionSignIn.State {
     init?(_ s: Components.Schemas.SignIn?) {
         guard let s else { return nil }
         self.init(id: s.id ?? "", state: BoardV1.word(s.state, "STATE_") ?? "starting", url: s.url, prompt: s.prompt, item: s.secret.flatMap { $0.name ?? $0.id },
-                  version: s.version.map(Int.init), error: s.error, code: s.code, waits: s.waits)
+                  version: s.version.map(Int.init), error: s.error, code: s.code, waits: s.waits,
+                  pane: s.pane.flatMap { p in p.open.map { Pane(open: $0, target: p.target.flatMap(V1Models.json) ?? .object([:])) } },
+                  note: s.note)
     }
 }

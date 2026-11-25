@@ -9,7 +9,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import names, spawning
+from messageboard.server import board, db, names, spawning
 from messageboard.server.app import create_app
 from tests.fake_waker import FakeNode, channel, open_run, posts_in
 from tests.test_board import call, mcp
@@ -37,6 +37,9 @@ def test_parse():
     assert spawning.parse("/spawn thumbs codex M4 Max MacBook") == (
         "spawn", "thumbs", "codex", "M4 Max MacBook", None, None)
     assert spawning.parse("/spawn thumbs claude") == ("spawn", "thumbs", "claude", None, None, None)
+    # a handle as shown is quoted (MB-948)
+    assert spawning.parse('/spawn "Atlas [Grokbot]" grokbot mac-m4 ~/', clients=["grokbot"]) == (
+        "spawn", "Atlas [Grokbot]", "grokbot", "mac-m4", "~/", None)
     # a last part starting with ~ or / is its folder (machine names never do)
     assert spawning.parse("/spawn docs claude M4 Max ~/Documents/message-board") == (
         "spawn", "docs", "claude", "M4 Max", "~/Documents/message-board", None)
@@ -241,6 +244,48 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert _post(c, james, mid)["author"]["handle"] == "scene"          # posts stay
     text, err = call(c, scene, "create_post", channel=f"ch_{ch}", blocks=["/despawn helper"])
     assert not err and "already been despawned" in didnt_run(world, james), text
+
+
+def test_a_handle_as_shown_spawns_and_despawns(world):
+    """MB-948: `/spawn "Atlas [Grokbot]"` makes @atlas-grokbot shown as written, and `/despawn` takes the same
+    name back (it's slugged, not only lowercased)."""
+    c, james, ch, node = world["c"], world["james"], f"ch_{world['ch']}", world["node"]
+    text, err = call(c, james, "create_post", channel=ch, blocks=['/spawn "Atlas [Grokbot]" codex studio'])
+    assert not err and spawn_card(text, "atlas-grokbot", "Codex CLI"), text
+    node.take("spawn")
+    assert {m["handle"]: m["name"] for m in members(c, james)}["atlas-grokbot"] == "Atlas [Grokbot]"
+    conn = db.connect(world["data"] / "board.db")
+    assert board.shown_names(conn) == [("Atlas [Grokbot]", "atlas-grokbot")]        # mentioned as written
+    conn.close()
+    text, err = call(c, james, "create_post", channel=ch, blocks=['/despawn "Atlas [Grokbot]"'])
+    assert not err and "STATE_DESPAWNED" in text, text
+    assert node.take("despawn")["params"]["handle"] == "atlas-grokbot"
+    # brought back under a new spelling of the same handle: that's its name now, mentioned as written
+    text, err = call(c, james, "create_post", channel=ch, blocks=['/spawn "Atlas (Grokbot)" codex studio'])
+    assert not err and spawn_card(text, "atlas-grokbot", "Codex CLI"), text
+    conn = db.connect(world["data"] / "board.db")
+    assert board.shown_names(conn) == [("Atlas (Grokbot)", "atlas-grokbot")]
+    conn.close()
+
+
+def test_a_persons_spawn_and_despawn_wake_no_one_else_in_the_channel(world):
+    """A /spawn that ran, its card once it's ready, and a /despawn (MB-903): the new agent's hello names it and wakes it
+    alone, and an agent already in the channel isn't woken by any of them."""
+    c, james, node, data, ch = world["c"], world["james"], world["node"], world["data"], f"ch_{world['ch']}"
+    scene = make_token(data, "scene", "member", "agent")
+    conn = db.connect(data / "board.db")
+    conn.execute("UPDATE members SET wake = 1 WHERE handle = 'scene'")
+    text, err = call(c, scene, "create_post", channel=ch, blocks=["Relit the loft."])
+    assert not err, text
+    say = lambda body: c.post(f"/api/channels/{world['ch']}/messages", json={"body": body}, headers=james).json()["id"]  # noqa: E731
+    card = say("/spawn helper codex studio")
+    node.take("spawn")
+    hello = next(p["id"] for p in posts_in(c, data, james, world["ch"])
+                 if p["body"].startswith("@helper you've just been spawned"))
+    gone = say("/despawn helper")
+    items = {i["id"]: i for i in board.pending_wakes(conn)["scene"]}
+    conn.close()
+    assert items[card].get("skip") and items[gone].get("skip") and items.get(hello, {"skip": True}).get("skip"), items
 
 
 def didnt_run(world, who) -> str:

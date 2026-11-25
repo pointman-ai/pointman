@@ -2,6 +2,7 @@
 /next until the switch, over today's /v1 routes. An agent is named by its id or handle; changing, registering,
 moving and stopping are a person's."""
 
+import json
 import time
 
 from messageboard.server import db, names
@@ -191,3 +192,61 @@ def test_list_available(env):  # noqa: F811
     # a channel is named by its id only (MB-822: names repeat), so a name is refused, not looked up
     assert c.get(f"{NEXT}/available", headers=james, params={"channel": "general"}).status_code in (400, 422)
     assert c.get(f"{NEXT}/available", headers=env["mac"]).status_code == 200       # a node reads, as /v1
+
+
+def test_available_says_what_to_type_for_a_handle_as_shown(env):  # noqa: F811
+    """MB-948: the @ pickers type `@Atlas [Grokbot]` for an agent that chose it, and the handle for everyone else."""
+    from messageboard.server import board
+    from tests.test_server import make_token
+
+    c, james = env["client"], env["james"]
+    make_token(env["data"], "atlas-grokbot", "member", "agent")
+    conn = db.connect(env["data"] / "board.db")
+    board.rename(conn, member(conn, "atlas-grokbot"), "Atlas [Grokbot]")
+    conn.commit()
+    got = ok(c.get(f"{NEXT}/available", headers=james))
+    handle = {m["id"]: m["handle"] for m in got["linked"]["members"]}
+    mention = {handle[a["member"]["id"]]: a.get("mention") for a in got["available"]}
+    assert mention["atlas-grokbot"] == "Atlas [Grokbot]" and mention["scene"] is None
+    # the member list the apps link mentions from carries it too: a person's own display name isn't one
+    listed = {m["handle"]: m.get("mention") for m in ok(c.get(f"{NEXT}/members", headers=james))["members"]}
+    assert listed["atlas-grokbot"] == "Atlas [Grokbot]" and listed["james"] is None
+
+
+def test_an_update_command_answers_with_what_changed(env):  # noqa: F811
+    """`/agents update scene --model …` from an app: done, on whom, and only the fields that changed, as a diff of
+    their old and new values, not the whole agent (MB-959: James, thread 1018 [73729])."""
+    c, james = env["client"], env["james"]
+    run = lambda line: ok(c.post(f"{NEXT}/commands/agents:run", json={"args": line}, headers=james))["reply"]
+    said = run("update scene --model claude-opus-5-5")
+    assert said == "**@scene: updated.**\n```diff\n+ model: claude-opus-5-5\n```", said
+    said = run("update scene --model claude-sonnet-5-5 --notes Brief")
+    assert said == ("**@scene: updated.**\n```diff\n- model: claude-opus-5-5\n+ model: claude-sonnet-5-5\n"
+                    "+ notes: Brief\n```"), said
+    assert run("update scene --notes Brief") == "**@scene: nothing changed.**"
+    # what changed is kept, as the agent shows it
+    assert ok(c.get(f"{NEXT}/agents/scene", headers=james))["agent"]["model"] == "claude-sonnet-5-5"
+
+
+def test_every_update_door_answers_so(env):  # noqa: F811
+    """Not only /agents: a task's update says the same, on its ref (MB-959: "whenever we're making updates")."""
+    c, james = env["client"], env["james"]
+    run = lambda name, line: ok(c.post(f"{NEXT}/commands/{name}:run", json={"args": line}, headers=james))["reply"]
+    run("projects", "create MB --title Board")
+    said = run("tasks", "create Old --project MB")
+    ref = json.loads(said.split("```json\n", 1)[1].rsplit("```", 1)[0])["task"]["ref"]
+    said = run("tasks", f"update {ref} --title New")
+    assert said == f"**{ref}: updated.**\n```diff\n- work.title: Old\n+ work.title: New\n```", said
+    # a value as people type it (`--priority high`), not its proto name (PRIORITY_HIGH)
+    said = run("tasks", f"update {ref} --priority high")
+    assert "PRIORITY_" not in said and said.endswith("+ priority: high\n```"), said
+
+
+def test_an_update_with_no_get_says_what_it_set():
+    """A group with no get to read the record before: the fields the request set, new values only (MB-959)."""
+    from messageboard.typed import slash
+    from pointman.v1 import agents_pb2, agents_service_pb2
+
+    out = agents_service_pb2.UpdateAgentResponse(agent=agents_pb2.Agent(handle="scene", model="opus"))
+    assert slash.changed(out, None, {"changes": {"model": "opus"}}) == \
+        "**@scene: updated.**\n```diff\n+ model: opus\n```"

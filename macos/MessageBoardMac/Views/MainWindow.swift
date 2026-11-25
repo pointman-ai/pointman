@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 /// The window. Its link action is set here, in a view that reads nothing observed, so it's made once and never again
@@ -6,11 +7,13 @@ import SwiftUI
 struct MainWindow: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @Environment(\.webAuthenticationSession) private var webSession
     @State private var opener = LinkOpener()
 
     var body: some View {
         opener.model = model
         opener.nav = nav
+        opener.webSession = webSession
         return MainWindowContent().environment(\.openURL, opener.action)
     }
 }
@@ -18,9 +21,19 @@ struct MainWindow: View {
 @MainActor private final class LinkOpener {
     var model: AppModel?
     var nav: Navigator?
+    var webSession: WebAuthenticationSession?
     // links inside posts (messageboard://asset/…) open here rather than in another app
     private(set) lazy var action = OpenURLAction { [weak self] url in
         guard let self, let nav = self.nav, let model = self.model else { return .systemAction }
+        // a sign-in page opens in the system's sign-in window, never a panel, and finishes here as you (MB-820)
+        if let session = self.webSession, SignInWindow.isSignIn(url, board: model.api?.baseURL) {
+            Task { await SignInWindow.open(url, session: session, model: model) }
+            return .handled
+        }
+        if FinishSignInLink.matches(url) {               // one written in a post: not this app's sign-in
+            model.notice = FinishSignInLink.notFromPointman
+            return .handled
+        }
         return nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) ? .handled : .systemAction
     }
 }
@@ -45,6 +58,8 @@ private struct MainWindowContent: View {
         .onOpenURL { url in
             if let link = AppModel.parsePairing(url.absoluteString) {
                 pairing = link
+            } else if FinishSignInLink.matches(url) {     // from Messages, Mail, Safari: refused (MB-820)
+                model.signInRefusal = FinishSignInLink.notFromPointman
             } else {
                 _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
             }
@@ -56,6 +71,10 @@ private struct MainWindowContent: View {
             nav.terminalLink = { [weak model, weak nav] id in if let model { nav?.show(terminal: id, in: model) } }
         }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
+        .alert(model.signInRefusal ?? "", isPresented: Binding(get: { model.signInRefusal != nil },
+                                                              set: { if !$0 { model.signInRefusal = nil } })) {
+            Button("Close", role: .cancel) {}
+        }
         .turnsOnTheNode()                                 // the download's node, on at launch (ThisMacSection)
         .offersUpdates()                                  // a newer download build, once it's quiet (MB-548)
         .switchesWorkspaceFromLinks()                     // pointman://workspace/<name>, once signed in
@@ -199,7 +218,10 @@ struct BoardSplitView: View {
                     switch nav.sidebar {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
                     case .today, nil:
-                        TodayView(open: { nav.open($0) }, go: { nav.openList($0 == .needsYou ? .needsYou : .machines) })
+                        TodayView(open: { nav.open($0) }, go: { place in
+                            if place == .asked { model.showAsked = true }       // the Inbox at Asked of you (MB-849)
+                            nav.openList(place == .needsYou ? .needsYou : place == .asked ? .inbox : .machines)
+                        })
                     }
                 }
             }

@@ -15,7 +15,7 @@ a machine that's someone else's (the walls' gap 4: a token binds to whatever mac
   whatever MB_NODE_BINDING says. Its key for secrets still waits for an owner's approval.
 - **At most MAX per person,** each audited with the app that asked (`node.token.create`, `node.token.revoke`).
 - **Removing one** revokes its token at once, with what that token made the machine's: its binding, its key for
-  secrets, its own device key (and every join that hangs from it) and the devices it pinned.
+  secrets, its own device key and the devices it pinned.
 """
 
 from __future__ import annotations
@@ -112,8 +112,7 @@ def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, onlin
 
 def remove(conn, member_id: int, machine: str) -> dict | None:
     """Take one of this person's machines away: its token, and what the token made the machine's (above). The
-    machine's row (before), with `left`, the fingerprints of devices whose joins hung from its key; None when it
-    isn't one of theirs. Inside a transaction."""
+    machine's row (before); None when it isn't one of theirs. Inside a transaction."""
     n = names.machine_number(conn, machine, make=False)
     row = conn.execute("""SELECT o.*, mc.name AS machine FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id
                           WHERE o.machine_id = ? AND o.member_id = ? AND o.token_id IS NOT NULL""",
@@ -122,16 +121,10 @@ def remove(conn, member_id: int, machine: str) -> dict | None:
         return None
     token_id = row["token_id"]
     token_name = conn.execute("SELECT name FROM tokens WHERE id = ?", (token_id,)).fetchone()["name"]
-    left: list[str] = []
-    keys = conn.execute("SELECT * FROM devices WHERE token_id = ? AND kind = ?", (token_id, devices.MACHINE)).fetchall()
-    for d in keys:
-        gone = devices.hanging(conn, d["member_id"], d["fingerprint"])
-        devices.unjoin(conn, [g["id"] for g in gone])
-        conn.execute("DELETE FROM devices WHERE id = ?", (d["id"],))
-        left += [g["fingerprint"] for g in gone]
+    conn.execute("DELETE FROM devices WHERE token_id = ? AND kind = ?", (token_id, devices.MACHINE))
     conn.execute("DELETE FROM machine_devices WHERE machine_id = ?", (n,))
     conn.execute("DELETE FROM machine_keys WHERE machine_id = ? AND (token_name = ? OR approved_token_name = ?)",
                  (n, token_name, token_name))
     conn.execute("DELETE FROM node_machines WHERE token_id = ?", (token_id,))
     conn.execute("DELETE FROM tokens WHERE id = ?", (token_id,))       # (owned_machines.token_id goes NULL)
-    return {**dict(row), "left": left}
+    return dict(row)

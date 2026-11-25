@@ -118,6 +118,53 @@ fn unboxed(line: &str) -> &str {
     }
 }
 
+/// Claude Code's countdown on an unattended ask ("⚠ Claude Code will automatically block this request in 0:33"). It
+/// changes every second, so it's no part of the question: kept in, each tick read as a new one and got its own card
+/// (MB-844, as MB-480). Its clock can be followed by more words: since early November it reads "… in 1:58, to avoid
+/// holding up an unattended session", and a check for the clock at the line's end missed every tick (37 cards in 85 s,
+/// James, 1018 [34788]).
+fn is_countdown(line: &str) -> bool {
+    let t = line.trim();
+    if !t.to_lowercase().contains("will automatically") {
+        return false;
+    }
+    let digits = |x: &str, n: usize| !x.is_empty() && x.len() <= n && x.chars().all(|c| c.is_ascii_digit());
+    t.match_indices(" in ").any(|(i, _)| {
+        let clock =
+            t[i + 4..].split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';' | ')')).next().unwrap_or("");
+        clock.split_once(':').is_some_and(|(m, s)| digits(m, 3) && s.len() == 2 && digits(s, 2))
+    })
+}
+
+/// The most lines one countdown takes when it wraps: its line is about 100 characters, so 6 hold it in a session down to
+/// about 20 columns.
+const COUNTDOWN_LINES: usize = 6;
+
+/// The screen's lines without Claude Code's countdown, however it wraps. A session narrower than its line splits it (at
+/// 60 columns: "… block this request in" and "1:58, to avoid holding up an unattended session"), and neither part is a
+/// countdown alone, so each tick read as a new ask again (MB-862). A countdown here is the fewest lines in a row, with
+/// no blank between, that are one when joined. Only its lines go: the rest of the dialog is still compared in full, so
+/// a new ask that differs only in a time ("… at 10:30") is still a new one, and an old answer isn't typed into it.
+fn without_countdowns<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    let joined = |from: usize, to: usize| lines[from..=to].iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
+    let mut out = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let end = (i..lines.len().min(i + COUNTDOWN_LINES))
+            .take_while(|&j| !lines[j].trim().is_empty())
+            .find(|&j| is_countdown(&joined(i, j)));
+        match end {
+            // one that starts on a later line is found from there: this line is no part of it
+            Some(j) if j == i || !is_countdown(&joined(i + 1, j)) => i = j + 1,
+            _ => {
+                out.push(lines[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| c.is_whitespace()).count()
 }
@@ -194,7 +241,7 @@ fn as_text(lines: &[&str]) -> String {
 
 /// The question on a blocked session's screen.
 pub fn read_question(screen: &str) -> Asked {
-    let lines: Vec<&str> = screen.lines().map(unboxed).collect();
+    let lines: Vec<&str> = without_countdowns(&screen.lines().map(unboxed).collect::<Vec<_>>());
     // no menu: the screen's last lines, as text
     let text_alone = || {
         let shown: Vec<&str> = lines.iter().rev().filter(|l| !l.trim().is_empty()).take(15).copied().collect();
@@ -767,6 +814,94 @@ Which colour should the button be?
         // and a label cut short on the card still counts in full
         let long = |end: &str| format!(" Q?\n ❯ 1. {}{end}\n   2. No\n", "y".repeat(300));
         assert!(!read_question(&long("a")).same(&read_question(&long("b"))));
+    }
+
+    /// Claude Code's countdown under an unattended ask is no part of the question: two ticks are one ask, with one
+    /// card, and the card doesn't show it (MB-844).
+    #[test]
+    fn the_countdown_is_no_part_of_the_question() {
+        let tick = |left: &str| {
+            let line = format!(" ⚠ Claude Code will automatically block this request in {left}");
+            BASH.replace(" ❯ 1. Yes", &format!("{line}\n ❯ 1. Yes"))
+        };
+        let (a, b) = (read_question(&tick("0:33")), read_question(&tick("0:31")));
+        assert!(a.same(&b), "one ask, whatever the countdown says");
+        assert!(a.same(&read_question(BASH)));
+        assert_eq!(a.text, read_question(BASH).text);
+        assert!(!a.text.contains("automatically"), "{}", a.text);
+        assert_eq!(a.options.len(), 3);
+        // a line that only mentions it isn't one
+        assert!(!is_countdown("It will automatically retry in a minute"));
+        assert!(!is_countdown("It will automatically retry in a minute, at 10:30"));
+        assert!(is_countdown("  ⚠ Claude Code will automatically block this request in 1:05."));
+    }
+
+    /// Since early November the countdown goes on after its clock ("… in 1:58, to avoid holding up an unattended
+    /// session"): still one ask, one card, whatever it says (James, 1018 [34788]: 37 cards for one ask).
+    #[test]
+    fn the_countdown_with_words_after_its_clock_is_no_part_of_the_question() {
+        let tick = |left: &str| {
+            let line = format!(" ⚠ Claude Code will automatically block this request in {left}, to avoid holding up an unattended session");
+            BASH.replace(" ❯ 1. Yes", &format!("{line}\n ❯ 1. Yes"))
+        };
+        let (a, b) = (read_question(&tick("1:58")), read_question(&tick("0:33")));
+        assert!(a.same(&b), "one ask, whatever the countdown says");
+        assert!(a.same(&read_question(BASH)));
+        assert!(!a.text.contains("automatically"), "{}", a.text);
+        assert!(is_countdown(
+            " ⚠ Claude Code will automatically block this request in 1:29, to avoid holding up an unattended session"
+        ));
+    }
+
+    /// In a session narrower than the countdown's line it wraps: at 60 columns between "in" and its clock, at 30 between
+    /// "will" and "automatically" too. Two ticks are still one ask, with one card (MB-862).
+    #[test]
+    fn a_wrapped_countdown_is_no_part_of_the_question() {
+        let tick = |lines: Vec<String>| {
+            let lines: Vec<String> = lines.iter().map(|l| format!(" {l}")).collect();
+            BASH.replace(" ❯ 1. Yes", &format!("{}\n ❯ 1. Yes", lines.join("\n")))
+        };
+        let at_60 = |left: &str| {
+            tick(vec![
+                "⚠ Claude Code will automatically block this request in".into(),
+                format!("{left}, to avoid holding up an unattended session"),
+            ])
+        };
+        let (a, b) = (read_question(&at_60("1:58")), read_question(&at_60("0:33")));
+        assert!(a.same(&b), "one ask, whatever the countdown says");
+        assert!(a.same(&read_question(BASH)));
+        assert_eq!(a.text, read_question(BASH).text, "the question's own lines are all kept");
+        assert_eq!(a.options.len(), 3);
+
+        let at_30 = |left: &str| {
+            tick(vec![
+                "⚠ Claude Code will".into(),
+                "automatically block this".into(),
+                format!("request in {left}, to avoid"),
+                "holding up an unattended".into(),
+                "session".into(),
+            ])
+        };
+        let (a, b) = (read_question(&at_30("1:58")), read_question(&at_30("0:33")));
+        assert!(a.same(&b), "one ask, whatever the countdown says");
+        assert!(!a.text.contains("automatically") && !a.text.contains("1:58"), "{}", a.text);
+        assert!(a.text.contains("Do you want to proceed?"), "{}", a.text);
+        assert_eq!(a.options.len(), 3);
+
+        // lines that only mention it aren't one, and a blank line ends a countdown
+        let not = |lines: Vec<String>| read_question(&tick(lines)).text;
+        assert!(not(vec!["It will automatically retry".into(), "in a minute".into()]).contains("in a minute"));
+        let apart =
+            not(vec!["Claude Code will automatically block this request in".into(), String::new(), "1:58".into()]);
+        assert!(apart.contains("1:58"), "{apart}");
+    }
+
+    /// A new ask that differs from the last only in a time is still a new one: no old answer is typed into it.
+    #[test]
+    fn an_ask_that_differs_only_in_a_time_is_a_new_one() {
+        let at =
+            |time: &str| read_question(&BASH.replace("gh auth status\n", &format!("gh run list --created {time}\n")));
+        assert!(!at("10:30").same(&at("11:45")));
     }
 
     /// The fixture's answer, through its message: its signature is checked as signed (no device is pinned here), and

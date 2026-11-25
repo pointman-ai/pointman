@@ -110,13 +110,6 @@ def _json_text(v) -> str:
     return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
 
 
-def _value(v) -> struct_pb2.Value:
-    out = struct_pb2.Value()
-    json_format.ParseDict(v, out)
-    return out
-
-
-
 
 
 
@@ -463,6 +456,8 @@ def _pane_ctl(d: dict) -> Frame | None:
             o.call.up.CopyFrom(_audio(d["call"]["up"]))
         if d.get("direct") is not None:
             o.direct.CopyFrom(_direct(d["direct"]))
+        if d.get("control") is not None:      # a pane people may control (EXT-156)
+            o.control = _bool(d["control"], "control")
     elif op == "title":
         out.title.title = _str(d.get("title") or "", "title")
     elif op == "context":
@@ -830,6 +825,8 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
             out["call"] = {"down": _audio_out(x.call.down), "up": _audio_out(x.call.up)}
         if x.HasField("direct"):
             out["direct"] = _direct_out(x.direct)
+        if x.HasField("control"):
+            out["control"] = x.control
         out["title"] = x.title
     elif op == "title":
         out["title"] = x.title

@@ -14,6 +14,7 @@ from pointman.v1 import node_settings_pb2 as _node_settings_pb2
 from pointman.v1 import nodes_pb2 as _nodes_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
+from pointman.v1 import secrets_pb2 as _secrets_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
 from pointman.v1 import terminals_pb2 as _terminals_pb2
 from google.protobuf.internal import containers as _containers
@@ -1109,21 +1110,23 @@ class OauthCodeResult(_message.Message):
     def __init__(self, person: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., tools: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
 
 class CredentialSignInParams(_message.Message):
-    __slots__ = ("extension", "form", "label", "person", "sign_in")
+    __slots__ = ("extension", "form", "label", "person", "sign_in", "start")
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     SIGN_IN_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
     extension: _refs_pb2.ExtensionRef
     form: str
     label: str
     person: _refs_pb2.MemberRef
     sign_in: _refs_pb2.SignInRef
-    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ...) -> None: ...
+    start: str
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., start: _Optional[str] = ...) -> None: ...
 
 class CredentialSignInResult(_message.Message):
-    __slots__ = ("url", "prompt", "secret", "code", "waits", "redirects", "state")
+    __slots__ = ("url", "prompt", "secret", "code", "waits", "redirects", "state", "provider_url", "pane")
     URL_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
@@ -1131,6 +1134,8 @@ class CredentialSignInResult(_message.Message):
     WAITS_FIELD_NUMBER: _ClassVar[int]
     REDIRECTS_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_URL_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     url: str
     prompt: str
     secret: _refs_pb2.SecretRef
@@ -1138,7 +1143,9 @@ class CredentialSignInResult(_message.Message):
     waits: bool
     redirects: bool
     state: str
-    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., redirects: _Optional[bool] = ..., state: _Optional[str] = ...) -> None: ...
+    provider_url: str
+    pane: _secrets_pb2.SignIn.Pane
+    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., redirects: _Optional[bool] = ..., state: _Optional[str] = ..., provider_url: _Optional[str] = ..., pane: _Optional[_Union[_secrets_pb2.SignIn.Pane, _Mapping]] = ...) -> None: ...
 
 class CredentialCodeParams(_message.Message):
     __slots__ = ("extension", "form", "label", "sign_in")
@@ -1153,12 +1160,14 @@ class CredentialCodeParams(_message.Message):
     def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ...) -> None: ...
 
 class CredentialCodeResult(_message.Message):
-    __slots__ = ("secret", "version")
+    __slots__ = ("secret", "version", "note")
     SECRET_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
     secret: _refs_pb2.SecretRef
     version: int
-    def __init__(self, secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ...) -> None: ...
+    note: str
+    def __init__(self, secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ..., note: _Optional[str] = ...) -> None: ...
 
 class CredentialWaitParams(_message.Message):
     __slots__ = ("extension", "form", "label", "sign_in")
@@ -1350,12 +1359,16 @@ class RenderJoinResult(_message.Message):
 class Delivery(_message.Message):
     __slots__ = ("to", "to_machine", "into", "post", "caption", "by", "path", "first_job", "file")
     class Post(_message.Message):
-        __slots__ = ("channel", "in_thread")
+        __slots__ = ("channel", "text", "link", "in_thread")
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
+        TEXT_FIELD_NUMBER: _ClassVar[int]
+        LINK_FIELD_NUMBER: _ClassVar[int]
         IN_THREAD_FIELD_NUMBER: _ClassVar[int]
         channel: _refs_pb2.ChannelRef
+        text: str
+        link: PublishParams.Link
         in_thread: _refs_pb2.PostRef
-        def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+        def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., text: _Optional[str] = ..., link: _Optional[_Union[PublishParams.Link, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
     TO_FIELD_NUMBER: _ClassVar[int]
     TO_MACHINE_FIELD_NUMBER: _ClassVar[int]
     INTO_FIELD_NUMBER: _ClassVar[int]
@@ -1516,26 +1529,30 @@ class FileFetchResult(_message.Message):
     def __init__(self, path: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ..., via: _Optional[_Union[FileFetchResult.Via, str]] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., mb_s: _Optional[float] = ..., fetched: _Optional[int] = ..., ranges: _Optional[int] = ..., drops: _Optional[int] = ..., way: _Optional[str] = ..., relay: _Optional[bool] = ..., delivered: _Optional[_Union[FileFetchResult.Delivered, _Mapping]] = ..., next: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ...) -> None: ...
 
 class FileUploadParams(_message.Message):
-    __slots__ = ("path", "sha256", "delivery")
+    __slots__ = ("path", "sha256", "delivery", "followed_until")
     PATH_FIELD_NUMBER: _ClassVar[int]
     SHA256_FIELD_NUMBER: _ClassVar[int]
     DELIVERY_FIELD_NUMBER: _ClassVar[int]
+    FOLLOWED_UNTIL_FIELD_NUMBER: _ClassVar[int]
     path: str
     sha256: str
     delivery: Delivery
-    def __init__(self, path: _Optional[str] = ..., sha256: _Optional[str] = ..., delivery: _Optional[_Union[Delivery, _Mapping]] = ...) -> None: ...
+    followed_until: _timestamp_pb2.Timestamp
+    def __init__(self, path: _Optional[str] = ..., sha256: _Optional[str] = ..., delivery: _Optional[_Union[Delivery, _Mapping]] = ..., followed_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class FileUploadResult(_message.Message):
-    __slots__ = ("sha256", "size", "seconds", "relay")
+    __slots__ = ("sha256", "size", "seconds", "relay", "delivered")
     SHA256_FIELD_NUMBER: _ClassVar[int]
     SIZE_FIELD_NUMBER: _ClassVar[int]
     SECONDS_FIELD_NUMBER: _ClassVar[int]
     RELAY_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_FIELD_NUMBER: _ClassVar[int]
     sha256: str
     size: int
     seconds: _duration_pb2.Duration
     relay: bool
-    def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ...) -> None: ...
+    delivered: FileFetchResult.Delivered
+    def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ..., delivered: _Optional[_Union[FileFetchResult.Delivered, _Mapping]] = ...) -> None: ...
 
 class CallStartParams(_message.Message):
     __slots__ = ("call", "workspace", "agents", "started_by", "wait_for_people", "channel")

@@ -210,6 +210,20 @@ fn a_write_from_a_terminal_is_yours() {
 }
 
 #[test]
+fn the_vaults_list_from_a_terminal_is_yours() {
+    // MB-928: core shows a machine only the secrets it stored or was given, so `secrets list` with this machine's own
+    // token said "None." for a full vault. With no token given it's asked as the person, on their device (none here)
+    let core = Core::start(vec![me(), me(), me()]);
+    let dir = scratch("vault", &core, Some(AGENT));
+    for args in [&["secrets", "list"][..], &["secrets", "get", "GH_TOKEN"]] {
+        let out = pointman(&dir, None, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(text(&out.stderr).contains("this acts as you"), "{}", text(&out.stderr));
+    }
+    assert!(core.got().iter().all(|g| !g.path.contains("/secrets")), "nothing asked as the machine: {:?}", core.got());
+}
+
+#[test]
 fn what_core_refuses_is_said() {
     let refused = json!({"error": {"code": "invalid_request", "message": "channel.id: value does not match regex",
                                     "violations": [{"field": "channel.id", "message": "value does not match regex"}]}});

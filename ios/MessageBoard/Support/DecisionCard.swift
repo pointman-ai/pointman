@@ -23,6 +23,8 @@ struct DecisionCard: View {
     /// your tap is being sent again after a lost connection, and that's taken a while (TryingAgain)
     @State private var tryingAgain = false
     @State private var writing: Writing?
+    /// the vault's form for an extension it added (EXT-173), open
+    @State private var signingIn: SecretDraft?
     @State private var words = ""
     @FocusState private var wordsFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -31,6 +33,13 @@ struct DecisionCard: View {
 
     /// Your own words: an answer ("Other…"), or what was already decided ("Already decided").
     private enum Writing { case answer, settle }
+
+    /// How tall your own words' field grows before it scrolls: as each app's reply box (MB-853)
+    #if os(macOS)
+    private static let lines = 1...10
+    #else
+    private static let lines = 1...6
+    #endif
 
     /// What a tap sends: an answer or a settling, an option's number or your own words.
     private struct Tap: Equatable {
@@ -61,6 +70,7 @@ struct DecisionCard: View {
             ForEach(Array(d.options.enumerated()), id: \.offset) { i, label in
                 option(i + 1, label, d, canAnswer: canAnswer)
             }
+            if let s = d.signIn, d.status == "answered", d.answer?.choice == 1 { signIn(s, d) }
             if let a = d.answer, a.choice == nil, let text = a.text, a.how != "asked_again" {
                 Text(RefText.attributed("“\(text)”")).font(.callout.italic()).padding(.top, 2)   // its refs and links open
             }
@@ -76,6 +86,39 @@ struct DecisionCard: View {
         .frame(maxWidth: 520, alignment: .leading)
         .statusCard(tone(d), quiet: !d.isOpen, lit: canAnswer)
         .accessibilityIdentifier("decision-card")
+        .secretForm($signingIn)
+        .onReceive(NotificationCenter.default.publisher(for: .decisionSignInKey)) { note in   // Return on the Mac's selected post
+            guard note.object as? Int == message.id, let f = Self.signInForm(answered ?? decision, nodes: model.nodes) else { return }
+            signingIn = SecretDraft(form: f)
+        }
+    }
+
+    /// The form "Sign in to <it>" opens: an Add card answered 1, once the machine it goes on has reported it (EXT-173)
+    static func signInForm(_ d: Decision, nodes: [NodeInfo]?) -> ExtensionForm? {
+        guard let s = d.signIn, d.status == "answered", d.answer?.choice == 1 else { return nil }
+        let there = (nodes ?? []).filter { s.machine == nil || MachineNames.shared.key(stored: $0.machine) == s.machine }
+        return ExtensionForms.all(there).first { $0.ext == s.ext }
+    }
+
+    /// An extension it added that a person signs in to (EXT-173): installing until its machine's node says what it needs,
+    /// then "Sign in to <it>", the same form as `/<it> add` there.
+    @ViewBuilder
+    private func signIn(_ s: Decision.SignIn, _ d: Decision) -> some View {
+        if let form = Self.signInForm(d, nodes: model.nodes) {
+            Button { signingIn = SecretDraft(form: form) } label: {
+                Label("Sign in to \(model.extensions?.first { $0.id == s.ext }?.name ?? s.ext)", systemImage: "person.badge.key")
+            }
+            .inkButton().clickable()
+            #if os(macOS)
+            .controlSize(.large)
+            #endif
+            .padding(.leading, 8)
+            .accessibilityIdentifier("decision-sign-in")
+            .task { if model.extensions == nil { await model.refreshExtensions() } }   // its name, not its id
+        } else {
+            Text("Installing on \(s.machine.map(MachineNames.shared.name) ?? "its machine")…")
+                .font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
+        }
     }
 
     /// Open and yours to answer: Needs you's red, lit. Open and waiting on someone else: warm. Answered or settled: done.
@@ -149,7 +192,7 @@ struct DecisionCard: View {
                     #endif
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(.tint).clickable()
+            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
             .padding(.leading, 8)
         }
     }
@@ -217,11 +260,24 @@ struct DecisionCard: View {
     private func yourWords(_ d: Decision) -> some View {
         if let writing {
             HStack(spacing: 8) {
+                // the reply box's keys, so an answer can run to several lines (MB-853: James's stopped at "I think:"):
+                // on the Mac ↩ sends and ⇧↩ or ⌥↩ starts a line where the caret is; on the iPhone and iPad, as their
+                // reply box, Return starts a line and Send sends
                 TextField(writing == .settle ? "What was decided?" : "Your answer", text: $words, axis: .vertical)
-                    .lineLimit(1...4)
+                    .lineLimit(Self.lines)
                     .textFieldStyle(.roundedBorder)
                     .focused($wordsFocused)
+                    #if os(macOS)
                     .onSubmit { send() }
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.shift) || press.modifiers.contains(.option),
+                              let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor
+                        else { return .ignored }
+                        editor.insertNewlineIgnoringFieldEditor(nil)
+                        return .handled
+                    }
+                    .help("↩ sends, ⇧↩ starts a new line")
+                    #endif
                 if sending == 0 {
                     MarkLoader().controlSize(.small)
                 } else {
@@ -257,7 +313,7 @@ struct DecisionCard: View {
     }
 
     private func wordsLabel(_ title: String) -> some View {
-        Text(title).font(.callout.weight(.medium)).foregroundStyle(.tint)
+        Text(title).font(.callout.weight(.medium)).foregroundStyle(Tone.new)
             #if os(iOS)
             .frame(minHeight: 44)
             #endif

@@ -281,13 +281,14 @@ def test_secrets_list_update_and_revoke_are_the_typed_calls(core):  # noqa: F811
     member = {r["handle"]: r["id"] for r in rows(core, "SELECT id, handle FROM members")}
     names = [s["name"] for s in typed(run(core, "/secrets list"))["secrets"]]
     assert names == ["DEER_API_KEY"]
-    out = typed(run(core, "/secrets update DEER_API_KEY --access-add @scene"))
-    assert [a["id"] for a in out["secret"]["access"]] == [f"mem_{member['james']}", f"mem_{member['scene']}"]
+    james, scene = (f'{{"id": "mem_{member[h]}", "name": "{h}"}}' for h in ("james", "scene"))
+    out = said(run(core, "/secrets update DEER_API_KEY --access-add @scene"))   # what changed (MB-959)
+    assert out == f"**DEER_API_KEY: updated.**\n```diff\n- access: [{james}]\n+ access: [{james}, {scene}]\n```", out
     assert [s["name"] for s in typed(run(core, "/secrets list", who="scene"))["secrets"]] == ["DEER_API_KEY"]
     assert refused(run(core, "/secrets update DEER_API_KEY --access-add @editor", who="scene"), 403) == \
         "/secrets update is for people"
-    out = typed(run(core, "/secrets update DEER_API_KEY --access-remove @scene"))
-    assert [a["id"] for a in out["secret"]["access"]] == [f"mem_{member['james']}"]
+    out = said(run(core, "/secrets update DEER_API_KEY --access-remove @scene"))
+    assert out == f"**DEER_API_KEY: updated.**\n```diff\n- access: [{james}, {scene}]\n+ access: [{james}]\n```", out
     typed(run(core, "/secrets revoke DEER_API_KEY"))
     assert typed(run(core, "/secrets list")).get("secrets", []) == []
 
@@ -414,9 +415,10 @@ def test_tasks_and_projects(core):  # noqa: F811
 
 def test_config_is_a_persons_and_its_update_waits_for_core(core):  # noqa: F811
     """UpdateConfig is async: run here, it's awaited on core's loop, as its route awaits it."""
-    out = typed(run(core, "/config update --values app.panes.opacity=0.8"))
-    assert out["config"]["values"] == {"app.panes.opacity": 0.8} and out["config"]["version"] == 1
-    out = typed(run(core, "/config update --values app.links.open_in_app=true --on mobile --version 1"))
+    out = said(run(core, "/config update --values app.panes.opacity=0.8"))   # what changed (MB-959)
+    assert out.startswith("**config: updated.**\n```diff\n") and '+ values: {"app.panes.opacity": 0.8}' in out, out
+    assert typed(run(core, "/config get"))["config"]["version"] == 1
+    said(run(core, "/config update --values app.links.open_in_app=true --on mobile --version 1"))
     assert typed(run(core, "/config get --on mobile"))["config"]["values"]["app.links.open_in_app"] is True
     assert refused(run(core, "/config update --values app.theme=dusk"), 409)            # version 0: it's moved on
     assert refused(run(core, "/config update --values novalue")) == \

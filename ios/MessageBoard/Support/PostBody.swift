@@ -135,7 +135,7 @@ struct PostBody: View {
                         if let message { OpenPosts.shared.toggle(message.id) } else { openHere.toggle() }
                     }
                 }
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Tone.new)
                     .buttonStyle(.plain).clickable()
                     #if os(iOS)
                     .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())

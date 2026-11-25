@@ -284,12 +284,14 @@ struct LivePillText: View {
     @Environment(AppModel.self) private var model: AppModel?
     let attributed: AttributedString
     var selectable = false
+    /// its link h/l have ringed (the Mac's PostItems, MB-682)
+    var ring: URL? = nil
 
     var body: some View {
         let dark = scheme == .dark
         let states = model?.gitHubLinks, flows = WorkflowStates.shared
         let text = PillText.text(attributed, dark: dark, live: { states?.state($0) }, flows: { flows.look(for: $0) },
-                                 refs: { url, written in model?.refLook(url, written: written) })
+                                 refs: { url, written in model?.refLook(url, written: written) }, ring: ring)
         Group {
             if selectable {
                 text.textSelection(.enabled)

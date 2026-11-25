@@ -362,6 +362,16 @@ final class KeyedTerminalView: UITerminalView {
         passesTouches ? nil : super.hitTest(point, with: event)
     }
 
+    /// Copy on select with a mouse or trackpad, as the Mac does (James, thread 649 [10047]): what the pointer selected
+    /// goes on the clipboard as its button comes up. A finger's selection keeps its handles and its Copy menu; a
+    /// click, a drag over nothing but blanks and a selection made by keys leave the clipboard as it was.
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        guard touches.contains(where: { $0.type == .indirectPointer }),
+              let text = surface?.readSelection(), text.contains(where: { !$0.isWhitespace }) else { return }
+        copySelectedTextToPasteboard()
+    }
+
     /// Ghostty's layer (under this view's, once its surface is made) opaque only while the terminal is solid.
     func matchOpacity() {
         let opaque = !TerminalEngine.seeThrough

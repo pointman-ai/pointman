@@ -25,7 +25,9 @@
             "args": [
               "channel",
               "--name",
-              "pointman-agent-channel"
+              "pointman-agent-channel",
+              "--socket",
+              "$DIR/node.sock"
             ],
             "command": "$EXE",
             "env": {
@@ -114,6 +116,18 @@
                   {
                     "async": true,
                     "command": "'$EXE' hook --socket '$DIR/node.sock' PostToolUseFailure || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "PreToolUse": [
+              {
+                "hooks": [
+                  {
+                    "async": true,
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' PreToolUse || true",
                     "timeout": 3,
                     "type": "command"
                   }

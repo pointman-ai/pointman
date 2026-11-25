@@ -14,7 +14,7 @@ from tests.test_clients import FULL
 from tests.test_server import make_token
 
 ANSWER = {"run_id", "handle", "channel", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers",
-          "mcp_records", "permissions", "profile", "notes", "missing", "voice", "voice_speed"}
+          "mcp_records", "permissions", "profile", "notes", "missing", "voice", "voice_speed", "prompt"}
 
 
 def live(http, headers, handle: str, pane: str, channel: int, machine: str = "studio"):
@@ -58,7 +58,7 @@ def test_a_node_starts_an_agents_live_session_in_a_call(world):
     r = live(http, mac, "@Scene", pane, ch)
     assert r.status_code == 201, r.text
     got = r.json()
-    # agent.wake's params but its prompt and `resident`, with its voice
+    # agent.wake's params but `resident`, with its voice; its prompt is the call's primer (VOICE-49)
     assert set(got) == ANSWER, set(got) ^ ANSWER
     assert (got["handle"], got["channel"], got["folder"], got["client"], got["model"], got["mcp"]) == \
         ("scene", ch, "~/scene-project", "claude", None, "board")
@@ -82,10 +82,59 @@ def test_a_node_starts_an_agents_live_session_in_a_call(world):
     # the apps see it as any run; nothing goes to its node (the voice extension starts the session)
     assert active(http, james) == [(got["run_id"], "scene", "In a call in “general”")]
     node.quiet()
-    # once it ends, the next call resumes the same session
+    # once it ends, the next call starts fresh too (VOICE-49)
     node.finish(got["run_id"])
     again = live(http, mac, "scene", pane, ch).json()
-    assert again["session"] == {"id": got["session"]["id"], "how": "resume"} and again["run_id"] != got["run_id"]
+    assert again["session"]["how"] == "new" and again["session"]["id"] != got["session"]["id"]
+    assert again["run_id"] != got["run_id"]
+
+
+def test_every_call_starts_a_fresh_session_primed_with_the_agents_newest_posts(world):
+    """VOICE-49 (James, thread 22556 [42608]: "a session for the call should load in the latest 10 messages for that
+    agent"): resuming the agent's own session made its first words wait while all of it loaded (call_15: 735k tokens,
+    36 of its first 39 s). Every call starts a fresh session, kept as the agent's one session, and the answer's prompt
+    is its primer: who it is, where its memory is, then its 10 newest posts, oldest first, each with what came
+    before it. A thanks alone is left out, and nothing says to post: in a call it speaks."""
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):      # not woken by the posts below, so no run of theirs goes when the call starts
+            conn.execute("UPDATE members SET wake = 0 WHERE handle = 'scene'")
+    finally:
+        conn.close()
+    ch = general(http, james)
+    root = post(http, james, ch, "Call about the loft")
+    notes = [post(http, james, ch, f"@scene loft note {n}", in_thread=root["id"]) for n in range(12)]
+    thanks = post(http, james, ch, "@scene thanks!", in_thread=root["id"])
+    pane = call_pane(data)
+    first = live(http, mac, "scene", pane, ch)
+    assert first.status_code == 201, first.text
+    first = first.json()
+    assert first["session"]["how"] == "new"
+    primer = first["prompt"]
+    assert primer.startswith("You are @scene on Pointman") and "fresh session" in primer, primer
+    assert "recall_memories" in primer and "search_posts" in primer
+    assert [n["id"] for n in notes if f"[{n['id']}]" in primer] == [n["id"] for n in notes[2:]]   # the 10 newest
+    assert primer.index(f"[{notes[2]['id']}]") < primer.index(f"[{notes[-1]['id']}]")              # oldest first
+    assert "loft note 11" in primer and "thread so far:" in primer and "Call about the loft" in primer
+    assert f"[{thanks['id']}]" not in primer and "create_post" not in primer
+    # kept as its one session, which the next wake resumes; the next call starts fresh again
+    scene_session = ("SELECT session_id FROM agent_sessions WHERE member_id = "
+                     "(SELECT id FROM members WHERE handle = 'scene')")
+    assert kept(data, scene_session) == first["session"]["id"]
+    node.finish(first["run_id"])
+    again = live(http, mac, "scene", pane, ch).json()
+    assert again["session"]["how"] == "new" and again["session"]["id"] != first["session"]["id"]
+    assert kept(data, scene_session) == again["session"]["id"]
+
+
+def test_an_agent_with_no_posts_yet_gets_a_short_primer(world):
+    """A call's primer with nothing in the agent's inbox: who it is and where its memory is, and no empty list."""
+    http, james, mac, data = (world[k] for k in ("http", "james", "mac", "data"))
+    ch = general(http, james)
+    post(http, james, ch, "Call about the loft")
+    got = live(http, mac, "scene", call_pane(data), ch).json()
+    assert got["prompt"].startswith("You are @scene on Pointman") and "newest posts" not in got["prompt"]
 
 
 def test_another_machines_node_cant_start_one(world, monkeypatch):
@@ -287,11 +336,12 @@ def test_posts_wait_during_the_call_and_wake_the_agent_after(world):
     wake = node.take("agent.wake")["params"]
     assert f"[{asked['id']}]" in wake["prompt"] and f"[{also['id']}]" in wake["prompt"]
     assert wake["session"] == {"id": call["session"]["id"], "how": "resume"}
-    # one shape, made in one place: the call's answer is the wake's but its prompt and `resident`, with the voice
+    # one shape, made in one place: the call's answer is the wake's but `resident`, with the voice; each has its
+    # own prompt (the wake's posts, the call's primer)
     wake, call = jobparams.bare(wake), jobparams.bare(call)       # the stream leaves out what's null or empty
     assert wake["person"] == "james"        # the post that woke it is a person's (MB-727); a call has no post
-    assert set(wake) - {"prompt", "resident", "person"} == set(call) - {"voice", "voice_speed"}
-    same = set(call) - {"voice", "voice_speed", "run_id", "session"}
+    assert set(wake) - {"prompt", "resident", "person"} == set(call) - {"voice", "voice_speed", "prompt"}
+    same = set(call) - {"voice", "voice_speed", "run_id", "session", "prompt"}
     assert {k: wake[k] for k in same} == {k: call[k] for k in same}
     node.finish(wake["run_id"])
     node.quiet()                                            # each post woke it once

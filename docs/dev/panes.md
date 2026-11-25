@@ -671,6 +671,10 @@ answers `pane.control`.
 - **The banner:** a Mac app on `machine` shows "James is controlling this Mac from his MacBook Pro" with a Stop,
   from `pane.controlled`. It knows its machine from ThisMacNode, or from the node's `node.health` on a Mac whose
   node isn't the app's own.
+- **Which panes offer Control** (EXT-156): a video pane whose extension's `pane.open` answer says `control: true`.
+  The node passes it in `opened`, core passes it on to the apps (`PaneCtlFrameOpened.control`), and the apps offer
+  the switch from it, not from the extension's id. The screen extension's live pane says it, and so does the browser
+  extension's sign-in pane.
 - **Tests set** `POINTMAN_APP_PROCESS` to a process that runs, as the Pointman app's stand-in.
 
 ## Safety

@@ -57,10 +57,6 @@ def struct(value: dict | None) -> struct_pb2.Struct | None:
     return s
 
 
-def plain(s: struct_pb2.Struct) -> dict:
-    return json_format.MessageToDict(s)
-
-
 def body(model, /, **given):
     """Today's request model for /v1's function, from what the typed request gave: one /v1 refuses is a 422, never a
     500 (the .proto's rules catch most first)."""
@@ -303,8 +299,9 @@ def items_of(c, rows) -> dict:
 def run_pb(c, r, known: dict | None = None) -> agents_pb2.Run:
     """Today's RunOut as a Run."""
     out = agents_pb2.Run(id=r.id, agent=refs_pb2.MemberRef(id=r.agent.id),
-                         state=enum(agents_pb2.Run.State, r.status), channel=refs_pb2.ChannelRef(id=r.channel),
-                         started_at=stamp(r.started_at))
+                         state=enum(agents_pb2.Run.State, r.status), started_at=stamp(r.started_at))
+    if r.channel:
+        out.channel.id = r.channel
     if r.trigger:
         out.trigger.id = r.trigger
     put(out, "finished_at", stamp(r.finished_at))
@@ -383,7 +380,7 @@ def available_pb(a) -> agents_pb2.Available:
     usage and until when (its `limited`, board.available_members' read of unheard.limits)."""
     m = agents_pb2.Available(member=refs_pb2.MemberRef(id=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
                              score=a.score)
-    for f in ("registered", "activity", "description"):
+    for f in ("registered", "activity", "description", "mention"):
         put(m, f, getattr(a, f))
     if a.machine:
         m.machine.name = a.machine

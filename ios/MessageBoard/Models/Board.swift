@@ -23,6 +23,8 @@ struct Member: Codable, Hashable, Identifiable {
     var registered: Bool? = nil
     /// The client extension this agent runs on, as linked members carry it.
     var client: String? = nil
+    /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948): what a post writes after @ for them
+    var mention: String? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an
@@ -306,6 +308,10 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     let lastInChannel: Double?
     let lastActive: Double?
     var session: MemberSession? = nil
+    /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948)
+    var mention: String? = nil
+    /// what the picker types after @: the handle as shown, else the handle
+    var typed: String { mention ?? handle }
 
     var member: Member {
         Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake,
@@ -469,8 +475,10 @@ struct SecretRequest: Codable, Hashable {
     let by: String
     let status: String
     var storedBy: String? = nil
+    /// the values it asked for by name (MB-926): the card's form starts with them as rows, and seals one record
+    var fields: [CredentialField]? = nil
 
-    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by" }
+    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by", fields }
 
     var isOpen: Bool { status == "open" }
 }
@@ -509,19 +517,24 @@ struct Decision: Codable, Hashable {
     let asker: String?
     let status: String               // open | answered | settled
     var answer: DecisionAnswer? = nil
+    /// an extension to add that a person signs in to, and the machine it goes on (EXT-173): picked 1, "Sign in to <it>"
+    var signIn: SignIn? = nil
+    struct SignIn: Codable, Hashable { let ext: String; let machine: String? }
 
     var isOpen: Bool { status == "open" }
     var isSettled: Bool { status == "settled" }
 
-    private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer }
+    private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer, signIn }
 
-    init(options: [String], pick: Int?, for people: [Int]?, asker: String?, status: String, answer: DecisionAnswer? = nil) {
+    init(options: [String], pick: Int?, for people: [Int]?, asker: String?, status: String, answer: DecisionAnswer? = nil,
+         signIn: SignIn? = nil) {
         self.options = options
         self.pick = pick
         self.for = people
         self.asker = asker
         self.status = status
         self.answer = answer
+        self.signIn = signIn
     }
 
     /// Never fails: every post carries `decision`, and one the app can't read mustn't stop its
@@ -534,6 +547,7 @@ struct Decision: Codable, Hashable {
         asker = try? c?.decodeIfPresent(String.self, forKey: .asker)
         status = (try? c?.decodeIfPresent(String.self, forKey: .status)) ?? "open"
         answer = try? c?.decodeIfPresent(DecisionAnswer.self, forKey: .answer)
+        signIn = try? c?.decodeIfPresent(SignIn.self, forKey: .signIn)
     }
 }
 
@@ -550,18 +564,40 @@ struct DecisionAnswer: Codable, Hashable {
     var how: String? = nil
 }
 
-/// Something waiting on you (GET /v1/workspaces/{ws}/needs-you): a decision for you, or an agent's question that
-/// @mentions you and you haven't replied to since. Done takes it off the list.
+/// Something waiting on you (GET /v1/workspaces/{ws}/needs-you): a decision for you, or a run your post woke that's
+/// stuck or lost its machine. Or something asked of you (GET …/asked, MB-849), the same shape: an agent's question or
+/// request that @mentions you, or a post that names you, that you haven't replied to since. Done takes it off its list.
 struct NeedsYouItem: Codable, Hashable, Identifiable {
-    let kind: String                 // decision | question | request (asks you to act: MB-73)
+    let kind: String                 // decision | stuck | offline; Asked of you's: question | request (asks you to act: MB-73)
     let message: Message
     let thread: ThreadRef
     let channel: ChannelBrief
     var id: Int { message.id }
     var isDecision: Bool { kind == "decision" }
     var isRequest: Bool { kind == "request" }
-    /// "Decision", "Request" or "Question"
-    var label: String { isDecision ? "Decision" : isRequest ? "Request" : "Question" }
+    /// a run your post woke: stuck, or its machine's node gone
+    var isRun: Bool { kind == "stuck" || kind == "offline" }
+    /// "Decision", "Request", "Question", "Stuck" or "Offline", as Today's cards badge them
+    var label: String {
+        switch kind {
+        case "decision": "Decision"
+        case "request": "Request"
+        case "stuck": "Stuck"
+        case "offline": "Offline"
+        default: "Question"
+        }
+    }
+    /// its mark, as Today's cards have it: a decision's hand, a request's raised hand, a question's bubble, a stuck run's
+    /// hourglass, an offline one's
+    var symbol: String {
+        switch kind {
+        case "decision": "hand.point.up.left.fill"
+        case "request": "hand.raised.fill"
+        case "stuck": "hourglass"
+        case "offline": "wifi.slash"
+        default: "questionmark.bubble.fill"
+        }
+    }
 }
 
 struct ChannelBrief: Codable, Hashable {

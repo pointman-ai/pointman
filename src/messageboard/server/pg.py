@@ -312,10 +312,6 @@ class Connection:
                 self._pool.put(raw)
             self._held()
 
-    @property
-    def in_transaction(self) -> bool:
-        return self._tx is not None
-
     def copy(self, sql: str):
         """COPY ... FROM STDIN inside a transaction (pgcopy: a board's rows, fast)."""
         if self._tx is None:
@@ -513,7 +509,8 @@ CREATE TABLE IF NOT EXISTS members (
     spawned_machine_id bigint REFERENCES machines(id),
     despawned_at double precision,
     wake_machine_id bigint REFERENCES machines(id),
-    unlock_all integer NOT NULL DEFAULT 0
+    unlock_all integer NOT NULL DEFAULT 0,
+    shown integer NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS members_session ON members(session_id) WHERE session_id IS NOT NULL;
 -- The move from names to numbers, once for each column, as core starts on a board from before (a new board makes
@@ -1232,6 +1229,39 @@ CREATE TABLE IF NOT EXISTS routing_log (
     model_ms double precision,
     error text
 );
+-- routing in shadow on the nodes (routing.py, JEV-19): who the post wakes today, the rule's case, what the model read
+-- (v1, v2) and the bench's signals, the node and its router.decide job, then P1's decision from its answer: the gate's
+-- p_reply and verdict, the pick (a JSON list), the backup when a pick's machine is off, the combiner's scores, the
+-- model, its weights and device, and the time on the node and from the post to core having the answer
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS wakes text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS rule_case text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS input text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS signals text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS node text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS job bigint;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS p_reply double precision;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS gate_says boolean;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS pick text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS backup text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS pick_online boolean;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS combined text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS weights text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS device text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS threads integer;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS total_ms double precision;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS load_ms double precision;    -- loading the model first, apart from model_ms
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS desc_source text;   -- {model, core}: whose descriptions it read
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS earlier integer;    -- earlier posts the model read, after the node's trim
+-- the node's calibrated numbers beside the raw ones (router 0.1.6, JEV-76): `confidence` {handle: share} across the
+-- candidates, and p_reply after the gate's temperature. Kept for reading: nothing decides on them
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS confidence text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS p_reply_calibrated double precision;
+-- what decided the post's wakes (JEV-58, routing.decided_by): router, no answer (today's rule woke), no machine
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS decided_by text;
+CREATE INDEX IF NOT EXISTS routing_log_job ON routing_log(job) WHERE job IS NOT NULL;
+-- the October router's rows (GLiNER2.5-Decide over HTTP) kept its pick in `model`: it's in `pick` now, as v1's is
+UPDATE routing_log SET pick = json_build_array(model)::text, model = 'GLiNER2.5-Decide'
+ WHERE input IS NULL AND job IS NULL AND pick IS NULL AND model IS NOT NULL;
 CREATE TABLE IF NOT EXISTS needs_you_done (
     member_id bigint NOT NULL REFERENCES members(id),
     message_id bigint NOT NULL REFERENCES messages(id),
@@ -1548,6 +1578,9 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS extension text;
 CREATE UNIQUE INDEX IF NOT EXISTS members_extension ON members(extension) WHERE extension IS NOT NULL;
 -- a robot of a workspace's own, that no extension owns (FLOW-37): the owner who made it, for workflows to run as
 ALTER TABLE members ADD COLUMN IF NOT EXISTS robot_by bigint REFERENCES members(id);
+-- 1 when its name was chosen as its handle as shown (MB-948: rename or /spawn "Sales Helper"), so it's mentioned as
+-- written even when it looks like the name spawn would have given
+ALTER TABLE members ADD COLUMN IF NOT EXISTS shown integer NOT NULL DEFAULT 0;
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
@@ -1841,6 +1874,8 @@ ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS given_back bigint;
 ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS held_at double precision;
 -- the run its node said had ended when it refused a prompt for it (waking.wake_again, MB-520): no more prompts go to it
 ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS ended_run bigint;
+-- the newest post a hung run gave back (waking.give_back_run, MB-941): one that hangs on it again doesn't give it back
+ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS hung_through bigint;
 -- can't-answer notices (unheard.py, MB-416): where the mentions were last looked at, and what each channel was told
 CREATE TABLE IF NOT EXISTS unheard_seen (k text PRIMARY KEY, last_id bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS unheard (
@@ -3222,20 +3257,45 @@ CREATE TABLE IF NOT EXISTS machine_devices (
     updated_at double precision NOT NULL
 );
 -- a device's join (devices.py; terminals-signing.md, "One check per device"): the envelope a device that's in
--- signed to let it in, as JSON, its signer's fingerprint and when. A leave clears it, and every join hanging
--- from the device leaving
+-- signed to let it in, as JSON, its signer's fingerprint and when. A leave clears it. Since VEL-100 a device is in
+-- without one; old nodes still ask for chains of them (GET /v1/node/devices/{fingerprint}/chain)
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS join_signed text;
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS approved_by text;
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS joined_at double precision;
 -- an old key that let its replacement in on the same sign-in (devices.replace):
 -- the new record took its place, so pane addresses and settings leave it out (pane_agents.devices_of)
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS replaced_by bigint REFERENCES devices(id) ON DELETE SET NULL;
+-- a device taken out (devices.leave, or removed and registered again on its sign-in; VEL-100): since then every
+-- device its person registers is in at once, so a removed one is the only one that isn't. Once, when the column
+-- comes: the devices a leave, a removed device or a removed machine took out before (their audit's `left`), and
+-- removed devices registered again since (`device.removed`'s own fingerprint), never let in since, stay out
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                   AND table_name = 'devices' AND column_name = 'left_at') THEN
+        ALTER TABLE devices ADD COLUMN left_at double precision;
+        UPDATE devices SET left_at = extract(epoch FROM clock_timestamp())
+        WHERE join_signed IS NULL AND fingerprint IN (
+            SELECT jsonb_array_elements_text(a.detail::jsonb -> 'left') FROM audit a
+            WHERE a.action IN ('device.left', 'device.removed', 'node.token.revoke') AND a.detail LIKE '%"left"%'
+            UNION SELECT a.detail::jsonb ->> 'fingerprint' FROM audit a WHERE a.action = 'device.removed');
+    END IF;
+END $$;
+-- a device removed (DELETE /v1/me/devices/{device}; devices.forget): its fingerprint and the sign-in it was on, so
+-- its app registering it again there finds it out, as one that left is, until it's let in or signed in again
+-- (shipwright, thread 1018 [52845]). Taken when it registers again; gone with its sign-in
+CREATE TABLE IF NOT EXISTS device_removals (
+    member_id bigint NOT NULL REFERENCES members(id),
+    fingerprint text NOT NULL,
+    token_id bigint NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+    removed_at double precision NOT NULL,
+    PRIMARY KEY (member_id, fingerprint)
+);
 -- the nonces of the joins and leaves core took lately: each one once
 CREATE TABLE IF NOT EXISTS device_nonces (
     nonce text PRIMARY KEY,
     at double precision NOT NULL
 );
--- a device registered, renamed, let in, out or forgotten, or a machine's roots changed: a device.updated for its
+-- a device registered, renamed, let in, taken out or forgotten, or a machine's roots changed: a device.updated for its
 -- person, in each of their workspaces (its subject the device's id; GET /v1/me/devices has them as they are)
 CREATE OR REPLACE FUNCTION events_device() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -3254,8 +3314,9 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OR DELETE ON devic
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_device AFTER INSERT OR DELETE ON devices
     FOR EACH ROW EXECUTE FUNCTION events_device();
-CREATE OR REPLACE TRIGGER events_device_changed AFTER UPDATE OF name, join_signed ON devices
-    FOR EACH ROW WHEN (new.name IS DISTINCT FROM old.name OR new.join_signed IS DISTINCT FROM old.join_signed)
+CREATE OR REPLACE TRIGGER events_device_changed AFTER UPDATE OF name, join_signed, left_at ON devices
+    FOR EACH ROW WHEN (new.name IS DISTINCT FROM old.name OR new.join_signed IS DISTINCT FROM old.join_signed
+                       OR new.left_at IS DISTINCT FROM old.left_at)
     EXECUTE FUNCTION events_device();
 -- (the fingerprints that came onto or left a machine's list)
 CREATE OR REPLACE FUNCTION events_roots() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -3602,6 +3663,18 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
 );
 CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OR DELETE ON mcp_servers
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+
+-- what a person said to a tool an agent asked to add (EXT-176, mcp_access.remember): find_extensions offers one they
+-- declined again only after 30 days, or when they ask for it. ref is what the card asked for (a server, a connector's
+-- full name, an extension's id)
+CREATE TABLE IF NOT EXISTS tool_choices (
+    workspace_id bigint NOT NULL,
+    member_id bigint NOT NULL,
+    ref text NOT NULL,
+    choice text NOT NULL,
+    at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, member_id, ref)
+);
 -- where each of a workspace's extensions is meant to be (ext_scope.py; James, thread 10562 [10780]): "all" or a
 -- JSON list of machines, from an install in the apps or `pm add`; a node that connects is sent the installs it's
 -- missing. `want`: the versions they keep to
@@ -3730,6 +3803,10 @@ CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON messages
 CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON mentions
     FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
 CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON channel_members
+    FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
+-- a post's router answering, or no machine there to judge it, releases its held wakes, to its pick's inbox too
+-- (routing.wakes, board WAKE_RULES' routed)
+CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON routing_log
     FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
 -- the vault changed in a workspace (MB-730): an item revoked, a version made ready or gone, a grant or seal taken
 -- away. Its nodes stop using what they keep of it until core has checked it (stream.py's vault frame)

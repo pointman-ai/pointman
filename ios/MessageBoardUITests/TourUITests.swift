@@ -4,7 +4,8 @@ import XCTest
 /// and a channel, a thread with images and its long one, the composer's @ and / suggestions, Inbox,
 /// Projects, Machines and Settings, upright and on its side. Screenshots are the test's attachments.
 /// `TEST_RUNNER_TOUR_TEXT` sets the text size (a UIContentSizeCategory name, e.g.
-/// UICTContentSizeCategoryAccessibilityXL); the scheme (light or dark) is the simulator's. The board
+/// UICTContentSizeCategoryAccessibilityXL); the scheme (light or dark) is the simulator's, and `TEST_RUNNER_TOUR_LOOK`
+/// a theme to show instead of Automatic's (an id: `dusk`, for MB-803's proof that another theme keeps its chrome). The board
 /// needs #general's "general topic 1" (with images), #pm-ios's "Long thread: 150 posts" and a member @bob.
 final class TourUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
@@ -24,6 +25,7 @@ final class TourUITests: XCTestCase {
         setSidebarItems(testedTabs, server: server, token: token)
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token]
         if let size = env["TOUR_TEXT"] { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+        if let look = env["TOUR_LOOK"] { app.launchArguments += ["-look", look, "-themesEarned", look] }
         app.launch()
         return app
     }
@@ -36,14 +38,13 @@ final class TourUITests: XCTestCase {
     }
 
     private func tab(_ app: XCUIApplication, _ name: String) {
+        // the iPhone's tab bar is a TabBar; the iPad's tabs are plain buttons, at accessibility text sizes too
+        // (iPadOS 18 puts them in a top bar that XCUITest doesn't list under tabBars)
         if phone {
             let b = app.tabBars.buttons[name]
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
         } else {
-            // at large text with two tiles the sidebar steps aside: its button brings it back
-            let show = app.buttons["Show Sidebar"].firstMatch
-            if show.waitForExistence(timeout: 2) { show.tap(); sleep(1) }
             let b = app.buttons[name].firstMatch.exists ? app.buttons[name].firstMatch : app.staticTexts[name].firstMatch
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
@@ -295,11 +296,15 @@ final class TourUITests: XCTestCase {
             app.buttons["send"].tap()
             sleep(2)
             shot(app, "07-sent")
-            box.tap()
-            box.typeText("/")
+            // a fresh query: at accessibility sizes the old composer's query has timed out after Send, and the send
+            // sometimes doesn't finish at all (MB-850)
+            let again = (app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]).firstMatch
+            XCTAssertTrue(again.waitForExistence(timeout: 15), "the composer after sending")
+            again.tap()
+            again.typeText("/")
             sleep(2)
             shot(app, "08-commands")
-            box.typeText(XCUIKeyboardKey.delete.rawValue)
+            again.typeText(XCUIKeyboardKey.delete.rawValue)
         }
 
         XCUIDevice.shared.orientation = .landscapeLeft

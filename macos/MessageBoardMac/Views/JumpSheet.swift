@@ -379,7 +379,7 @@ struct KeyMapSheet: View {
         Keys.Line(id: "send", keys: ["↩"], what: "Send"), Keys.Line(id: "newline", keys: ["⌥↩", "⇧↩"], what: "New line"),
         Keys.Line(id: "mention", keys: ["@"], what: "Mention someone: ↑↓ to pick, ⇥ or ↩ to take"),
         Keys.Line(id: "edit", keys: ["↑"], what: "In an empty box: edit your last post"),
-        Keys.Line(id: "back", keys: ["⎋"], what: "Back to the list; the draft stays"),
+        Keys.Line(id: "back", keys: ["⎋"], what: "To the posts, none picked yet (k or ↑: the newest); the draft stays"),
     ]
 
     /// Each group's lines, in keys.toml's order, with Writing after the posts' keys.

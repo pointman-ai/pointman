@@ -10,6 +10,7 @@
 //   InstallExtension         POST   /v1/workspaces/{workspace}/extensions/{extension}:install
 //   UninstallExtension       POST   /v1/workspaces/{workspace}/extensions/{extension}:uninstall
 //   ApproveExtension         POST   /v1/workspaces/{workspace}/extensions/{extension}:approve
+//   FindExtensions           POST   /v1/workspaces/{workspace}/extensions:find
 //   CreateMcpServer          POST   /v1/workspaces/{workspace}/mcp-servers
 //   UpdateMcpServer          PATCH  /v1/workspaces/{workspace}/mcp-servers/{mcp_server}
 //   DeleteMcpServer          DELETE /v1/workspaces/{workspace}/mcp-servers/{mcp_server}
@@ -81,6 +82,14 @@ service ExtensionService {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_NODE;
   }
+  // Find a tool for a need, in words ("read my Notion pages", "send an invoice"): what you have already, then the
+  // catalogue's extensions, the workspace's MCP servers and the person's claude.ai connectors, best first, at most 5.
+  // Each match says the call that adds it. Use it before you tell anyone a tool is missing, and never hand a person
+  // setup steps. Nothing fits? Search the web for the service's own MCP server and ask_mcp_server it by its https URL:
+  // an owner's card, since nobody has checked who runs it. Agents only.
+  rpc FindExtensions(FindExtensionsRequest) returns (FindExtensionsResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
 }
 
 service McpServerService {
@@ -105,6 +114,7 @@ service McpServerService {
   // person's (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the workspace's owners in
   // the channel: if they allow it, your session restarts with it once it's idle, and their answer wakes you there.
   // The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.
+  // A catalogue extension that signs in (find_extensions says so) is asked for here too, as one "Add" card.
   rpc AskMcpServer(AskMcpServerRequest) returns (AskMcpServerResponse) {
     option (pointman.v1.callers) = CALLER_AGENT;
   }
@@ -180,6 +190,63 @@ message DeleteExtensionRequest {
 message DeleteExtensionResponse {
   // How many versions went.
   int32 versions = 1;
+}
+
+message FindExtensionsRequest {
+  WorkspaceRef workspace = 1;
+  // What you need to do, in words: "read Notion pages", "transcribe a video".
+  string need = 2 [(buf.validate.field).string = {min_len: 2, max_len: 200}];
+}
+message FindExtensionsResponse {
+  // Best first, at most 5; none when nothing fits.
+  repeated Match matches = 1;
+
+  // One tool that could do it.
+  message Match {
+    // What people call it: Linear, claude.ai Notion.
+    string name = 1;
+    // What it does, in a line.
+    string summary = 2;
+    Source source = 3;
+    Auth auth = 4;
+    Trust trust = 5;
+    // What adds it: an extension's id, an MCP server's name, or "claude.ai <a connector's name>".
+    string ref = 6;
+    // The call that adds it, or how to use it when you have it.
+    string next = 7;
+  }
+  // Where it is.
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    // You have it: on your machine, or granted to you.
+    SOURCE_CONNECTED = 1;
+    // An extension in the workspace's catalogue: you install it yourself.
+    SOURCE_CATALOGUE = 2;
+    // One of the workspace's MCP servers: an owner allows it.
+    SOURCE_WORKSPACE_MCP = 3;
+    // A claude.ai connector of the person's: an owner allows it.
+    SOURCE_CLAUDE_CONNECTOR = 4;
+    // The public MCP registry's: added at once when verified (its maker runs it), else an owner adds it.
+    SOURCE_REGISTRY = 5;
+  }
+  // What it needs before it works.
+  enum Auth {
+    AUTH_UNSPECIFIED = 0;
+    AUTH_NONE = 1;
+    // A key or token, sealed in the vault.
+    AUTH_KEY = 2;
+    // A person signs in once.
+    AUTH_OAUTH = 3;
+  }
+  // Who vouches for it.
+  enum Trust {
+    TRUST_UNSPECIFIED = 0;
+    // The workspace's owners added it, or Anthropic lists it.
+    TRUST_VERIFIED = 1;
+    TRUST_COMMUNITY = 2;
+    // Nobody: an owner always approves it first.
+    TRUST_UNKNOWN = 3;
+  }
 }
 
 message InstallExtensionRequest {
@@ -270,7 +337,9 @@ message DeleteMcpServerResponse {}
 
 message AskMcpServerRequest {
   WorkspaceRef workspace = 1;
-  // The server: one of the workspace's by name, or "claude.ai <a connector's name>".
+  // The server: one of the workspace's by name, or "claude.ai <a connector's name>". Or an extension in the
+  // workspace's catalogue, by its id (find_extensions gives it): the card says "Add <name>", and once added you
+  // install it (install_extension); one that signs in is signed in by the person who added it.
   string server = 2 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
   // What it's for, in a line.
   string why = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300}];
@@ -296,6 +365,9 @@ message CreateSignInRequest {
   optional string form = 4 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   // For a form whose item has {label}: which account.
   optional string label = 5 [(buf.validate.field).string.max_len = 64];
+  // Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the
+  // extension opens.
+  optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
 }
 message CreateSignInResponse {
   SignIn sign_in = 1;

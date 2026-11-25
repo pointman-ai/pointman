@@ -259,6 +259,16 @@ final class Panels: TileTree {
         for leaf in tree.leaves where leaf.content?.kind == .page && leaf.content?.url == link { close(leaf.id) }
     }
 
+    /// Sign in yourself's pane, once it's saved or cancelled (EXT-156): each panel showing it closes, as ⌘W would, which
+    /// ends its session on the machine.
+    func closePanes(showing request: PaneRequest) {
+        for leaf in tree.leaves where leaf.content?.kind == .pane {
+            guard let raw = leaf.content?.pane?.raw, raw["extension"]?.string == request.ext, raw["open"]?.string == request.open,
+                  raw["target"] == request.target else { continue }
+            close(leaf.id)
+        }
+    }
+
     /// A page panel's web view: the same one while the panel stays, so it keeps its place.
     func webPage(_ panel: Panel) -> OpenPage? {
         if let open = webPages[panel.id] { return open }
@@ -274,7 +284,7 @@ final class Panels: TileTree {
     /// else a new panel by it, where there's room.
     func openPane(_ request: PaneRequest, from thread: Int) {
         let content = PanelContent(kind: .pane, thread: thread,
-                                   pane: .ext(request.ext, open: request.open, target: request.target))
+                                   pane: .ext(request.ext, open: request.open, target: request.target, machine: request.machine))
         if let there = tree.leaves.first(where: { $0.content?.kind == .pane && $0.content?.thread == thread
                                                   && $0.content?.pane?.raw["extension"]?.string == request.ext }) {
             tree.set(there.id, content: content)

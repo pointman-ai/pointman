@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 
 /// How long one download may take: Codex's is ~100 MB, Claude Code's ~200 MB.
 pub const WAIT: Duration = Duration::from_secs(600);
@@ -42,6 +42,16 @@ pub fn get_checked(url: &str, sha256: &str, timeout: Duration) -> Result<Vec<u8>
     let got = sha256_hex(&bytes);
     if !got.eq_ignore_ascii_case(sha256.trim()) {
         return Err(format!("{url}'s sha-256 is {got}, not {}: not used", sha256.trim()));
+    }
+    Ok(bytes)
+}
+
+/// [`get`], and its sha-512 checked, for a maker that publishes only that (Antigravity CLI's update manifest).
+pub fn get_checked_sha512(url: &str, sha512: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let bytes = get(url, timeout)?;
+    let got = format!("{:x}", Sha512::digest(&bytes));
+    if !got.eq_ignore_ascii_case(sha512.trim()) {
+        return Err(format!("{url}'s sha-512 is {got}, not {}: not used", sha512.trim()));
     }
     Ok(bytes)
 }

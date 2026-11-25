@@ -3,8 +3,8 @@
 //!
 //! - **The setting:** node.toml's `[keep_awake]` (`~/.config/pointman/node.toml`, this machine's own settings;
 //!   `pointman config set node.keep_awake.mode working`): its mode (off, the default; working; always; schedule),
-//!   a session over it, and the battery and display rules ([`decide`]). The old `keep_awake = true` moves to
-//!   `mode = "always"` once, as the node starts ([`crate::nodetoml::move_old`]).
+//!   a session over it, and the battery and display rules ([`decide`]). The old `keep_awake = true` is refused
+//!   with the words of its new form, `mode = "always"` (MB-781's one-time move went in MB-790).
 //! - **On a Mac:** a power assertion that keeps the Mac from sleeping while it's idle (`PreventUserIdleSystemSleep`,
 //!   as `caffeinate -i` does), and `PreventUserIdleDisplaySleep` too when `display` says so. The display still sleeps
 //!   otherwise, and closing the lid still does (macOS's own rule: only root changes it, step 4). macOS lets go of a

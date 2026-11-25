@@ -232,6 +232,8 @@ struct McpServerForm: View {
     @State private var signingIn = false
     /// the secret being made for a header or variable (its row), with the form it opens
     @State private var newSecretFor: UUID?
+    /// the header or variable whose removal's question is up (⌫ on its rows)
+    @State private var removingSecret: UUID?
     @State private var newSecret: SecretDraft?
     /// the name it was opened with (a new version of one that's there already isn't a new name in the list)
     @State private var newSecretName: String?
@@ -469,7 +471,7 @@ struct McpServerForm: View {
                     #endif
                     .labelsHidden()
                     .modifier(McpField(stop: "mcp.edit.secret.\(id).key", field: .key(id), focus: $field, keys: formKeys,
-                                       delete: { removeSecret(id) }))
+                                       delete: { removingSecret = id }))
                     .accessibilityIdentifier("mcp-secret-key")
             } value: {
                 Picker("Secret", selection: Binding(get: { s.secret }, set: { pick($0, for: id) })) {
@@ -482,13 +484,21 @@ struct McpServerForm: View {
                 .fixedSize()
                 .settingStop("mcp.edit.secret.\(id).value", activate: { newSecret(for: id) }, change: { by in
                     if let next = cycled(s.secret, in: choices(s.secret), by: by) { s.secret = next }
-                }, delete: { removeSecret(id) }, key: formKeys)
+                }, delete: { removingSecret = id }, key: formKeys)
                 .accessibilityIdentifier("mcp-secret-value")
                 Button { removeSecret(id) } label: {
                     Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Remove \(s.key.isEmpty ? (http ? "this header" : "this variable") : s.key)")
+            }
+            // ⌫ on its rows: the question first, as Remove Server…'s, from the row itself (it has the keys, so it's on screen)
+            .confirmationDialog(McpText.removeSecretTitle(key: s.key, http: http),
+                                isPresented: Binding(get: { removingSecret == id }, set: { if !$0 { removingSecret = nil } }),
+                                titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { removeSecret(id) }
+            } message: {
+                Text(McpText.removeSecretWhy)
             }
             .secretForm(newSecretFor == id ? $newSecret : .constant(nil)) { Task { await stored(for: id) } }
             if let p = draft.keyProblem(s) {

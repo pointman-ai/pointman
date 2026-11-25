@@ -506,6 +506,8 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             if (video := _video(msg.get("video"))) is None:
                 return None
             out["video"] = video
+            if msg.get("control") is True:    # its extension lets people control it (EXT-156): the apps offer Control
+                out["control"] = True
         if msg["format"] == CALL:             # its sound, each way
             if (call := _call(msg.get("call"))) is None:
                 return None

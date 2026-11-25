@@ -41,6 +41,27 @@ def runs_seen(w: Workspace, p) -> tuple[str, tuple]:
     return f"c.workspace_id = ? AND {board.visible_sql('c', p.member_id)}", (w.id,)
 
 
+def runs_listed(w: Workspace, p) -> tuple[str, tuple]:
+    """The runs listed, opened and stopped by the runs list, a run's page and Stop. A person (not a guest) gets
+    every agent's run in the workspace, so a run in two agents' DM can still be seen and stopped (MB-870: James
+    couldn't see or stop one). Where the person can't see its channel, its place and words are left out
+    (`hidden_channels`), as at-work does. Everyone else gets the runs in channels they can see (`runs_seen`)."""
+    if p.kind == "human" and w.role != "guest":
+        return "c.workspace_id = ?", (w.id,)
+    return runs_seen(w, p)
+
+
+def hidden_channels(c: sqlite3.Connection, w: Workspace, p, rows) -> set[int]:
+    """Of these runs' channels, the ones the caller can't see."""
+    ids = list({r["channel_id"] for r in rows})
+    if not ids:
+        return set()
+    cond, args = runs_seen(w, p)
+    seen = {r[0] for r in c.execute(f"SELECT c.id FROM channels c WHERE c.id IN ({marks(ids)}) AND {cond}",
+                                    (*ids, *args))}
+    return set(ids) - seen
+
+
 def run_items(c: sqlite3.Connection, rows) -> dict[int, RunItemOut]:
     """The project item each run is working on (MB-212): the item of the channel it's in (channels.item_id), else
     the one it last changed (item_runs), else the first the post that woke it names (MB-123)."""
@@ -103,19 +124,22 @@ def marks(xs) -> str:
     return ",".join("?" * len(xs))
 
 
-def runs_out(c: sqlite3.Connection, rows) -> list[RunOut]:
-    items = run_items(c, rows)
-    return [run_out(r, items.get(r["id"])) for r in rows]
+def runs_out(c: sqlite3.Connection, rows, hidden: set[int] = frozenset()) -> list[RunOut]:
+    """`hidden`: channels the caller can't see. Their runs keep only whose, their state and times (MB-870)."""
+    items = run_items(c, [r for r in rows if r["channel_id"] not in hidden])
+    return [run_out(r, items.get(r["id"]), r["channel_id"] in hidden) for r in rows]
 
 
-def run_out(r: sqlite3.Row, item: RunItemOut | None = None) -> RunOut:
+def run_out(r: sqlite3.Row, item: RunItemOut | None = None, hidden: bool = False) -> RunOut:
+    shown = (lambda v: None) if hidden else (lambda v: v)        # a run whose channel the caller can't see
     return RunOut(id=encode("run", r["id"]),
                   agent=AuthorOut(id=encode("member", r["member_id"]), handle=r["handle"], name=r["name"],
                                   kind=r["member_kind"]),
-                  status=r["status"], channel=encode("channel", r["channel_id"]),
-                  trigger=encode("post", r["trigger_message_id"]), started_at=iso(r["started_at"]),
-                  finished_at=iso(r["finished_at"]), activity=r["activity"], steps=r["steps"], summary=r["summary"],
-                  error=r["error"], cost_usd=r["cost_usd"], item=item)
+                  status=r["status"], channel=shown(encode("channel", r["channel_id"])),
+                  trigger=shown(encode("post", r["trigger_message_id"])),
+                  started_at=iso(r["started_at"]), finished_at=iso(r["finished_at"]), activity=shown(r["activity"]),
+                  steps=r["steps"], summary=shown(r["summary"]), error=shown(r["error"]), cost_usd=r["cost_usd"],
+                  item=shown(item))
 
 
 def runs_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, RunOut]:
@@ -283,8 +307,10 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
     return [o for _, o in out]
 
 
-def run_row(c: sqlite3.Connection, w: Workspace, p, run: str) -> sqlite3.Row:
-    cond, args = runs_seen(w, p)
+def run_row(c: sqlite3.Connection, w: Workspace, p, run: str, listed: bool = False) -> sqlite3.Row:
+    """A run the caller can see. `listed`: or one a person may open and stop with its place left out (`runs_listed`);
+    its activity history and its trace stay with the runs whose channel they can see."""
+    cond, args = (runs_listed if listed else runs_seen)(w, p)
     row = c.execute(RUN_SELECT + f" WHERE r.id = ? AND {cond}", (decode("run", run), *args)).fetchone()
     if row is None:
         raise not_found("run")
@@ -314,7 +340,7 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, channel_id: int | None
                        f"AND id IN ({marks(lasts)})", (w.id, *lasts)).fetchall() if lasts else []
     channels = {r["id"] for r in public}
     answer.channels(public)
-    out = []
+    out, shown = [], {h: n for n, h in board.shown_names(c, w.id)}
     for m in rows:
         answer.members([m], w.id)
         last = m.get("last_post")
@@ -326,7 +352,8 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, channel_id: int | None
             in_channel_at=iso(m["last_in_channel"]),
             last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), name=last["channel"],
                                   at=iso(last["at"]))
-            if last and last["channel_id"] in channels else None, score=m["score"], limited=m["limited"]))
+            if last and last["channel_id"] in channels else None, score=m["score"], limited=m["limited"],
+            mention=shown.get(m["handle"])))
     return out
 
 
@@ -336,8 +363,9 @@ def list_runs(active: bool = Query(False, description="only those running (or st
               after: str | None = None, limit: int = Query(30, ge=1, le=100),
               since: str | None = Query(None, description="ISO 8601: only runs at work at any time since then"),
               w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """Agents' runs you can see, the newest first."""
-    cond, args = runs_seen(w, p)
+    """Agents' runs you can see, the newest first. A person sees every agent's run (MB-870), with the place of
+    one in a channel they can't see left out."""
+    cond, args = runs_listed(w, p)
     where, params = [cond], list(args)
     if active:
         where.append("r.status IN ('running', 'cancelling')")
@@ -357,7 +385,8 @@ def list_runs(active: bool = Query(False, description="only those running (or st
                      (*params, limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
-    return Page[RunOut](items=runs_out(c, rows), next=encode("run", rows[-1]["id"]) if more else None)
+    return Page[RunOut](items=runs_out(c, rows, hidden_channels(c, w, p, rows)),
+                        next=encode("run", rows[-1]["id"]) if more else None)
 
 
 @router.get("/workspaces/{ws}/at-work", response_model=list[AtWorkOut], tags=["agents"])
@@ -380,7 +409,8 @@ def get_at_work(handle: str, w: Workspace = Depends(workspace), p=Depends(actor)
 
 @router.get("/workspaces/{ws}/runs/{run}", response_model=RunOut, tags=["agents"])
 def get_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    return runs_out(c, [run_row(c, w, p, run)])[0]
+    row = run_row(c, w, p, run, listed=True)
+    return runs_out(c, [row], hidden_channels(c, w, p, [row]))[0]
 
 
 @router.get("/workspaces/{ws}/runs/{run}/activity", response_model=list[RunActivityOut], tags=["agents"])
@@ -399,11 +429,12 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
     Stopping one that's already stopping or done changes nothing."""
     if p.token_kind != "app" or w.role == "guest":
         raise ApiError(403, "forbidden", "only a person (not a guest) stops an agent's run")
-    row = run_row(c, w, p, run)
+    row = run_row(c, w, p, run, listed=True)
     with core_db.transaction(c):
         if waking.stop_run(c, row["id"]) is not None:
             audit.by(c, p, "run.stop", encode("run", row["id"]), workspace_id=w.id)
-    return runs_out(c, [run_row(c, w, p, run)])[0]
+    row = run_row(c, w, p, run, listed=True)
+    return runs_out(c, [row], hidden_channels(c, w, p, [row]))[0]
 
 
 # ---------------------------------------------------------------- the registry (agent_registry.py)
@@ -688,8 +719,9 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
                     machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
                     c: sqlite3.Connection = Depends(conn)) -> dict:
     """An agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions"), as the voice extension
-    starts it through its node: a run, in the call's channel, for the person whose call pane it joins. The answer is
-    what an `agent.wake` carries but its prompt and `resident` (waking.wake_params), with the agent's voice. While
+    starts it through its node: a run, in the call's channel, for the person whose call pane it joins, in a fresh
+    session (VOICE-49). The answer is what an `agent.wake` carries but `resident` (waking.wake_params), with the agent's
+    voice; its `prompt` is the call's primer (waking.call_primer), first in the session's system prompt. While
     the run goes, the agent's new posts wait (waking.tick); its node ends it as any run, and a person's Stop stops it.
     Only one of the node's own machine's agents, registered and not despawned (else 404), in an open call pane on
     that machine (else 404) whose person can see the channel (else 403), on a client that can go live and with no run
@@ -752,7 +784,10 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
                              AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
                           (agent["id"],)).fetchone()
         if going is None:
-            session = waking.start_session(c, h, waking.session_of(c, h), core_db.now())
+            # a fresh session for every call (VOICE-49; James, 22556 [42608]): resuming the agent's own made its first
+            # words wait while all of it loaded (735k tokens: 36 of call_15's first 39 s). It starts from the agent's
+            # newest posts instead, and is kept as its one session from then on, as MB-684's fresh ones are
+            session = waking.start_session(c, h, None, core_db.now())
             run = waking.create_live_run(c, agent["id"], ch["id"], session[0],
                                          "In a call in a DM" if ch["kind"] == "dm" else f"In a call in “{ch['name']}”",
                                          where, person, machine)
@@ -766,7 +801,10 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
         raise ApiError(409, "conflict", f"@{h} has a run going (run {going['id']}, in channel {going['channel_id']}): "
                                         "it joins the call once that ends",
                        more={"run": going["id"], "channel": going["channel_id"]})
-    return {**params, "voice": agent["voice"], "voice_speed": agent["voice_speed"]}
+    # the call's primer, read once the run is committed, so the agent's row isn't held while it's built (cairn, 22556
+    # [42723]: an inbox read and one of what came before each post)
+    return {**params, "prompt": waking.call_primer(c, agent["id"], h, ws), "voice": agent["voice"],
+            "voice_speed": agent["voice_speed"]}
 
 
 @router.put("/node/agents/{handle}/registration", response_model=AgentOut, include_in_schema=False)

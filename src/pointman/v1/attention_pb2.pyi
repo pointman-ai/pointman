@@ -67,6 +67,14 @@ class NeedsYouItem(_message.Message):
     post: _conversations_pb2.Post
     def __init__(self, kind: _Optional[_Union[NeedsYouItem.Kind, str]] = ..., post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ...) -> None: ...
 
+class AskedItem(_message.Message):
+    __slots__ = ("kind", "post")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    kind: NeedsYouItem.Kind
+    post: _conversations_pb2.Post
+    def __init__(self, kind: _Optional[_Union[NeedsYouItem.Kind, str]] = ..., post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ...) -> None: ...
+
 class UnreadMention(_message.Message):
     __slots__ = ("post", "channel", "in_thread")
     POST_FIELD_NUMBER: _ClassVar[int]

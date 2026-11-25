@@ -11,6 +11,7 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
+import "pointman/v1/secrets.proto";
 import "pointman/v1/traces.proto";
 import "pointman/v1/waterfall.proto";
 
@@ -349,6 +350,13 @@ message Ask {
   message Choice {
     repeated string options = 1;
     optional int32 pick = 2;  // the asker's recommendation, from 1
+    // An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the
+    // card offers "Sign in to <extension>" there, which opens the same form as `/<extension> add` on that machine.
+    optional SignIn sign_in = 3;
+    message SignIn {
+      ExtensionRef extension = 1;
+      optional MachineRef machine = 2;  // where the agent installs it
+    }
   }
   // A permission rule for a machine's settings, approved signed.
   message Permission {
@@ -370,6 +378,8 @@ message Ask {
   message Secret {
     string name = 1;
     string why = 2;
+    // The values it asked for by name (MB-926): the form's first rows.
+    repeated SecretField fields = 3;
   }
   // A question an agent's session is waiting on.
   message Question {

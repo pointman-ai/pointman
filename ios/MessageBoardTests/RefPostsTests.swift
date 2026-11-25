@@ -179,6 +179,14 @@ final class RefPostsTests: XCTestCase {
                        "the sidebar's **@N**, cc [**@loupe**](pointman://member/loupe)")
         XCTAssertEqual(MentionLinks.linkify("in [see @james's question](pointman://thread/40) and `@james` as typed", known: { _ in true }),
                        "in [see **@james**'s question](pointman://thread/40) and `@james` as typed")
+        // a handle as shown its agent chose (MB-948): linked whole, in any case; a display name nobody chose stays words
+        let shown = [(name: "Atlas [Grokbot]", handle: "atlas-grokbot")]
+        XCTAssertEqual(MentionLinks.linkify("ask @atlas [grokbot] to check", known: { _ in true }, shown: shown),
+                       #"ask [**@atlas \[grokbot\]**](pointman://member/atlas-grokbot) to check"#)
+        XCTAssertEqual(MentionLinks.linkify("cc @James Briggs", known: { _ in true }, shown: shown),
+                       "cc [**@James**](pointman://member/james) Briggs")
+        XCTAssertEqual(MentionLinks.linkify("[see @Atlas [Grokbot] here](pointman://thread/4)", known: { _ in true }, shown: shown),
+                       #"[see **@Atlas \[Grokbot\]** here](pointman://thread/4)"#, "inside a link: only bold")
         let text = MessageText.attributed("@loupe the relay is up", me: "james", person: { $0 == "loupe" })
         let linked = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0.absoluteString) } }
         XCTAssertEqual(linked.first?.0, "@loupe")

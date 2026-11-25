@@ -382,7 +382,10 @@ struct WorkflowNames: View {
                 if !editor.asText {
                     // whether it runs now, not what the file says: an agent's `on = true` switches nothing until a
                     // person saves it, and the words under it say what saving does
-                    Toggle("On", isOn: Binding(get: { editor.onShown }, set: { editor.setOn($0) })).toggleStyle(.switch)
+                    Toggle("On", isOn: Binding(get: { editor.onShown }, set: { editor.setOn($0) }))
+                        #if os(macOS)
+                        .toggleStyle(.switch).inAccent(Tone.new)     // the system's, in the accent (AccentToggle)
+                        #endif                  // iOS: the chrome switch, from lookPalette (MB-803)
                         .fixedSize()
                         .accessibilityIdentifier("workflow-on")
                 }

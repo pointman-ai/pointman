@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from .. import board, board_links, decisions, panes, person_config, post_pins, todos
 from .. import db as core_db, refs as refs_
 from .common import ApiError, Workspace, conn, decode, encode, iso, person, workspace
-from .conversations import authors_of, core, needs_you_items, post_row
+from .conversations import authors_of, core, post_row, waiting_items
 from .models import (NewTodo, TodayAvailable, TodayInput, TodayOut, TodayPane, TodaySection, TodoChanges, TodoDayCount,
                      TodoDayOut, TodoOut)
 
@@ -38,7 +38,8 @@ SECTION = re.compile(r"ext:([a-z0-9][a-z0-9_-]{0,63})/([a-z0-9][a-z0-9_-]{0,63})
 LEAD = re.compile(r"^(\s|\*|_|@[A-Za-z0-9_-]+[,:]?)*")
 DONE_SWIPE = [{"id": "done", "title": "Done", "tone": "good"}]
 UNPIN_SWIPE = [{"id": "unpin", "title": "Unpin", "tone": "bad"}]
-KINDS = {"decision": ("hand.point.up.left.fill", "bad", "Decision"), "request": ("hand.raised.fill", "bad", "Request")}
+KINDS = {"decision": ("hand.point.up.left.fill", "bad", "Decision"), "stuck": ("hourglass", "bad", "Stuck"),
+         "offline": ("wifi.slash", "bad", "Offline")}
 QUESTION = ("questionmark.bubble.fill", "bad", "Question")
 
 
@@ -207,19 +208,35 @@ class Day:
         self.start = todos.midnight(self.day, self.z)
 
     @cached_property
+    def waiting(self):
+        """(Needs you, Asked of you), read together."""
+        return waiting_items(self.c, self.x, self.p.member_id, self.w.id)
+
+    @property
     def needs(self):
-        return needs_you_items(self.c, self.x, self.p.member_id, self.w.id)
+        return self.waiting[0]
+
+
+def tally(counts: list[tuple[int, str]]) -> str:
+    """A ring's line: "nothing", "decision, stuck run" (one of each), or "2 decisions, 1 stuck run"."""
+    counts = [(k, noun) for k, noun in counts if k > 0]
+    if not counts:
+        return "nothing"
+    if len(counts) > 1 and all(k == 1 for k, _ in counts):
+        return ", ".join(noun for _, noun in counts)
+    return ", ".join(count(k, noun) for k, noun in counts)
 
 
 def rings(d: Day) -> list[dict]:
-    """Needs you, agents at work and machines, as Today's three rings count them."""
-    needs = d.needs
+    """Needs you, Asked, agents at work and machines, as Today's four rings count them. Needs you counts what an
+    agent can't go on without, in red; Asked what's been asked of you, lower, in orange (MB-849)."""
+    needs, asks = d.waiting
     n, decided = len(needs), sum(1 for i in needs if i.kind == "decision")
-    asked = sum(1 for i in needs if i.kind == "request")
-    counts = [(k, noun) for k, noun in ((decided, "decision"), (asked, "request"), (n - decided - asked, "question"))
-              if k > 0]
-    detail = "nothing" if not counts else ", ".join(noun for _, noun in counts) \
-        if len(counts) > 1 and all(k == 1 for k, _ in counts) else ", ".join(count(k, noun) for k, noun in counts)
+    detail = tally([(decided, "decision"), (n - decided, "stuck run")])
+    a, questions = len(asks), sum(1 for i in asks if i.kind == "question")
+    # orange: blocks' warn tone, which the apps draw in the theme's warm
+    asked = {"type": "ring", "id": "ring.asked", "value": a, "fill": min(1, a / 3), "tone": "warn", "title": "Asked",
+             "detail": tally([(a - questions, "request"), (questions, "question")]), "link": "messageboard://asked"}
     # agents at work now, of those at work today (started since midnight, or still going)
     busy, today = set(), set()
     for r in d.c.execute(f"""SELECT m.handle, r.status IN ('running', 'cancelling') AS busy
@@ -234,7 +251,7 @@ def rings(d: Day) -> list[dict]:
     from .people import nodes_out
     nodes = nodes_out(d.c, d.x, d.w.id)
     online, every = sum(1 for node in nodes if node.online), len(nodes)
-    working = {"type": "ring", "id": "ring.working", "value": len(busy), "tone": "info", "title": "Agents at work",
+    working = {"type": "ring", "id": "ring.working", "value": len(busy), "tone": "info", "title": "Agents",
                "fill": len(busy) / len(today) if today else 0,
                "detail": f"{len(busy)} busy" if busy else "none right now", "link": "messageboard://working"}
     if today:
@@ -246,7 +263,7 @@ def rings(d: Day) -> list[dict]:
         node_ring["of"] = every
     return [{"type": "stack", "id": "rings", "axis": "h", "children": [
         {"type": "ring", "id": "ring.needs_you", "value": n, "fill": min(1, n / 3), "tone": "bad",
-         "title": "Needs you", "detail": detail, "link": "messageboard://inbox"}, working, node_ring]}]
+         "title": "Needs you", "detail": detail, "link": "messageboard://inbox"}, asked, working, node_ring]}]
 
 
 def needs_you(d: Day) -> list[dict]:

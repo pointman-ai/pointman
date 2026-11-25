@@ -221,14 +221,6 @@ extension BoardV1 {
         }
     }
 
-    /// Done with a side thread you follow (it's read, too), until something new comes.
-    func followDone(_ post: String, in ws: String) async throws {
-        switch try await client.completeFollow(path: .init(workspace_id: ws), body: .json(.init(post: .init(post)))) {
-        case .ok: return
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
     /// The side threads you follow: unread first, then the rest (`unread`: only those with unread replies).
     func follows(in ws: String, unread: Bool = false) async throws -> [SideFollow] {
         switch try await client.listFollows(path: .init(workspace_id: ws), query: .init(unread: unread ? true : nil)) {
@@ -377,6 +369,19 @@ extension BoardV1 {
             let linked = Linked(got.linked)
             let around = V1Models.activities(got.activity)
             return (got.items ?? []).compactMap { V1Models.needsYou($0, linked: linked, activity: around) }
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// What's been asked of you (MB-849), oldest first: agents' questions and requests that @mention you, and posts that
+    /// name you, that you haven't answered in their thread or cleared.
+    func asked(in ws: String) async throws -> [NeedsYouItem] {
+        switch try await client.listAsked(path: .init(workspace_id: ws)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            let linked = Linked(got.linked)
+            let around = V1Models.activities(got.activity)
+            return (got.items ?? []).compactMap { V1Models.asked($0, linked: linked, activity: around) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -879,10 +884,11 @@ extension BoardV1 {
     /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's, yours, once for every node it's
     /// on (thread 10562 [10785]) unless `nodes` names some, and a form's (`form`, its item `label`): core seals the
     /// token to each, and to a node that joins later. Core waits up to 20 s for the link, so call it on
-    /// `BoardV1.following(_:)`.
-    func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil,
+    /// `BoardV1.following(_:)`. `start`: the https page a form's Sign in yourself opens at (EXT-156).
+    func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil, start: String? = nil,
                 in ws: String) async throws -> ExtensionSignIn.State {
-        let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) })
+        let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) },
+                                                          start: start)
         switch try await client.createSignIn(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let made): return try ExtensionSignIn.State(made.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -902,6 +908,26 @@ extension BoardV1 {
         let body = Components.Schemas.AnswerSignInRequest(code: code, signIn: .init(id))
         switch try await client.answerSignIn(path: .init(workspace_id: ws, signIn_id: id), body: .json(body)) {
         case .ok(let ok): return try ExtensionSignIn.State(ok.body.json.signIn).orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Finishes a sign-in that came back by redirect (MB-820): the one-time token core's callback page gave this device.
+    /// Core finishes it only for the sign-in's own person, and answers once its node is done (or after about 25 s).
+    func finishSignIn(token: String, in ws: String) async throws -> ExtensionSignIn.State {
+        let body = Components.Schemas.FinishSignInRequest(token: token)
+        switch try await client.finishSignIn(path: .init(workspace_id: ws), body: .json(body)) {
+        case .ok(let ok): return try ExtensionSignIn.State(ok.body.json.signIn).orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Whether a go link's hash is one of your own waiting sign-ins (MB-832): false for core's one 404 (someone else's,
+    /// used, expired or unknown, never said which).
+    func checkSignIn(hash: String, in ws: String) async throws -> Bool {
+        switch try await client.checkSignIn(path: .init(workspace_id: ws), body: .json(.init(hash: hash))) {
+        case .ok: return true
+        case .undocumented(404, _): return false
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

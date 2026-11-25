@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.10"    # a session whose shell never starts its program fails its run saying why (MB-801); an extension's sign-in can come back by redirect to core (MB-816)
+version = "0.4.25"    # Antigravity CLI (agy) runs as an extension client (AGC-35)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

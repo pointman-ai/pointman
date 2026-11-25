@@ -366,10 +366,11 @@ message Event {
 
   // ---------------------------------------------------------------- yours
 
-  // Yours: what's waiting on you changed, as ListNeedsYou and ListNeedRecords list it now.
+  // Yours: what's waiting on you or asked of you changed, as ListNeedsYou, ListNeedRecords and ListAsked list it now.
   message NeedsYouChanged {
     repeated NeedsYouItem items = 1;
     repeated NeedRecord records = 2;
+    repeated AskedItem asked = 3;  // Asked of you (MB-849), oldest first
   }
 
   // Today's sections changed: read just those again. Today's version is now this event's id.

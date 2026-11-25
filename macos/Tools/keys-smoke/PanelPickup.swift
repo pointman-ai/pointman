@@ -9,7 +9,7 @@ import SwiftUI
 // hidden, onto the thread's half. Each passes when the tree changed: the kind beside the thread on that side. What the
 // window hit where the drag started is kept, for why one doesn't. Then what the band hands back (PanelPickup): a click
 // and a double-click on Pinned's first row and at a page's top, a click on the Live list's first trace, ⌥-drag at a
-// page's top (the page's), Inbox's For you / Followed and the terminal picker's field at once, right-, ⌘-, ⌃- and
+// page's top (the page's), Inbox's For you / Pinned and the terminal picker's field at once, right-, ⌘-, ⌃- and
 // ⇧-drags left alone, Esc, a zoomed panel and a lone one, the band's tooltip; with the bar shown, the strip's ⋯ and ×
 // up in the window's header. With KEYS_SMOKE_SHOTS set, paneldrag-pinned and paneldrag-trace mid-drag, by day and by
 // night. `KEYS_SMOKE_ONLY=paneldrag` runs just these; they use window points, so they hold with the screen locked.
@@ -401,7 +401,7 @@ struct PanelPickupRun {
               "core asked \(calls), the window gave its views [\(reached())]")
     }
 
-    // what acts on a press does so at once: Inbox's For you / Followed (a segmented control), the terminal picker's field
+    // what acts on a press does so at once: Inbox's For you / Pinned (a segmented control), the terminal picker's field
     if let o = await open(.list(.inbox)) {
         let segmented = allViews(window.contentView!).compactMap { $0 as? NSSegmentedControl }.first { s in
             let r = s.convert(s.bounds, to: nil)
@@ -417,11 +417,11 @@ struct PanelPickupRun {
             let atPress = reached()
             mouse(.leftMouseUp, at)
             await settle(0.6)
-            check("paneldrag: Inbox's For you / Followed in the band takes its press at once and picks Followed",
+            check("paneldrag: Inbox's For you / Pinned in the band takes its press at once and picks Pinned",
                   atPress.hasPrefix("down") && s.selectedSegment == 1 && at.y - o.from.minY < PanelPickup.band,
                   "at \(Int(at.y - o.from.minY)) pt into the panel, while pressed the window gave [\(atPress)], segment \(s.selectedSegment)")
         } else {
-            check("paneldrag: Inbox's For you / Followed", false, "no segmented control in its panel")
+            check("paneldrag: Inbox's For you / Pinned", false, "no segmented control in its panel")
         }
     }
     let nodesBefore = model.nodes

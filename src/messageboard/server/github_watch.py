@@ -222,14 +222,6 @@ def run(conn, actor_id: int, text: str, *, channel_id: int, in_thread: int | Non
     return note(body, meta)
 
 
-def nudge(conn, repo: str, sha: str | None, numbers: list[int]) -> int:
-    """A workflow run on repo finished (github.py): check its watches on the next pass."""
-    marks = ",".join("?" * len(numbers)) if numbers else ""
-    return conn.execute(f"""UPDATE github_watches SET due_at = 0 WHERE done_at IS NULL AND LOWER(repo) = LOWER(?)
-                            AND (sha = ?{f' OR number IN ({marks})' if numbers else ''})""",
-                        (repo, sha or "", *numbers)).rowcount
-
-
 def _finish(conn, w, text: str, result: str, notify=None) -> int:
     """The result where the watch was asked, as @github, @mentioning whoever asked: a reply in its thread, or a
     post in its channel; the watch ends. notify(member_id, title, body, data): a push to a person's own devices."""

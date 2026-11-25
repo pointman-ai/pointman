@@ -11,9 +11,9 @@ import SwiftUI
 // extension's as one of its panes. The page is kept on this device (Today/TodayStore.swift), so it draws
 // at once and offline, and what you do on it shows at once and goes to core in order.
 
-/// Where a ring takes you: the list it counts.
+/// Where a ring takes you: the list it counts. `asked`: the Inbox's For you at Asked of you (MB-849).
 enum TodayPlace {
-    case needsYou, machines
+    case needsYou, asked, machines
 }
 
 /// Today's words: what counts as a result, a post's first line as a headline, and the like.
@@ -39,11 +39,11 @@ enum TodayText {
 
     static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
-    /// The Needs you ring's line from its items' kinds ("Decision", "Request", "Question"): "decision,
-    /// question", "2 decisions, 1 request", or "nothing", as core words it.
+    /// The Needs you ring's line from its cards' badges ("Decision", "Stuck", "Offline"): "decision, stuck run",
+    /// "2 decisions, 1 stuck run", or "nothing", as core words it (MB-849: requests and questions are Asked's ring).
     static func needsDetail(_ kinds: [String]) -> String {
-        let decisions = kinds.filter { $0 == "Decision" }.count, requests = kinds.filter { $0 == "Request" }.count
-        let counts = [(decisions, "decision"), (requests, "request"), (kinds.count - decisions - requests, "question")].filter { $0.0 > 0 }
+        let decisions = kinds.filter { $0 == "Decision" }.count
+        let counts = [(decisions, "decision"), (kinds.count - decisions, "stuck run")].filter { $0.0 > 0 }
         if counts.isEmpty { return "nothing" }
         if counts.count > 1 && counts.allSatisfy({ $0.0 == 1 }) { return counts.map(\.1).joined(separator: ", ") }
         return counts.map { count($0.0, $0.1) }.joined(separator: ", ")
@@ -83,6 +83,7 @@ enum TodayText {
     static func hint(_ url: URL) -> String {
         switch url.host {
         case "inbox": "Opens Inbox"
+        case "asked": "Opens what's asked of you, in Inbox"
         case "working": "Shows who's working"
         case "machines": "Opens Machines"
         default: "Opens it"
@@ -282,6 +283,7 @@ struct TodayView: View {
         guard AppModel.schemes.contains(url.scheme ?? "") else { return openElsewhere(url) }
         switch url.host {
         case "inbox": go(.needsYou)
+        case "asked": go(.asked)                    // Asked of you, at the Inbox's top (MB-849)
         case "machines": go(.machines)
         case "working": showWorkingNow()
         default:
@@ -318,7 +320,8 @@ extension TodayPage {
         }
         let rings = JSONValue.array([.object(["id": .string("rings"), "type": .string("stack"), "axis": .string("h"), "children": .array([
             ring("ring.needs_you", "bad", "Needs you", "nothing", "messageboard://inbox"),
-            ring("ring.working", "info", "Agents at work", "none right now", "messageboard://working"),
+            ring("ring.asked", "warn", "Asked", "nothing", "messageboard://asked"),
+            ring("ring.working", "info", "Agents", "none right now", "messageboard://working"),
             ring("ring.nodes", "good", "Nodes", "none yet", "messageboard://machines")])])])
         return TodayPage(day: TodayDay.name(.now), version: 0, sections: [TodaySection(id: "rings", title: nil, blocks: rings)])
     }
@@ -812,14 +815,21 @@ struct WorkingNowSheet: View {
 #if os(iOS)
 extension AppModel {
     /// A ring's list: Needs you or Machines, as a tile on the iPad (James, thread 5179 [12954]); on the iPhone its tab (the
-    /// Inbox, with Needs you on its top, when only that's one of yours), or its sheet when it isn't one.
+    /// Inbox, with Needs you on its top, when only that's one of yours), or its sheet when it isn't one. Asked: the Inbox,
+    /// at Asked of you (MB-849).
     func go(to place: TodayPlace) {
+        if place == .asked { showAsked = true }
+        let tab: Tab = switch place {
+        case .machines: .mac
+        case .asked: .inbox
+        case .needsYou: .needsYou
+        }
         if columns {
-            openTile?(place == .machines ? .mac : .needsYou)
+            openTile?(tab)
             return
         }
         let layout = sidebarLayout
-        showList(place == .machines ? .mac : !layout.shows(.needsYou) && layout.shows(.inbox) ? .inbox : .needsYou)
+        showList(tab == .needsYou && !layout.shows(.needsYou) && layout.shows(.inbox) ? .inbox : tab)
     }
 }
 #endif

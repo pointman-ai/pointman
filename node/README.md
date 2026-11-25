@@ -243,7 +243,7 @@ or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
   blocked; `working` before they've said anything (starting up).
 - **Claude Code's hooks** (`hooks.rs`, `status.rs`; docs/dev/sessions.md has the events). Every Claude
   session the node starts gets them in its `--settings`: `'<this binary>' hook [--socket S] <Event> ||
-  true` for SessionStart, UserPromptSubmit, PermissionRequest, PostToolUse and PostToolUseFailure (async),
+  true` for SessionStart, UserPromptSubmit, PermissionRequest, PreToolUse, PostToolUse and PostToolUseFailure (async),
   Notification, Stop, StopFailure and SessionEnd (`--socket` only when the node's isn't the default). The
   hook sends `session.report` (with `pane`, from `POINTMAN_PANE`) and exits 0 within a second, printing
   nothing. The node keeps each session's state by its id (`<socket dir>/status.json`), and raises agents'

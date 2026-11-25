@@ -8,11 +8,12 @@ from __future__ import annotations
 
 from pointman.v1 import extensions_pb2, extensions_service_pb2 as svc, github_pb2, refs_pb2, secrets_pb2
 
-from ..server import agent_extensions, board, db, mcp_access
+from ..server import agent_extensions, board, db, extension_releases, extension_search, mcp_access, mcp_servers
 from ..server.v1 import extensions as v1_ext
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.extensions import ReleaseIn
 from ..server.v1.models import ExtensionInstallIn, ExtensionNodesIn, ExtensionSignInStart, McpExtensionIn
+from . import secrets as sec
 from .agents import body, enum, handle_of, member_ids, page, paged, put, struct
 from .convert import linked, stamp
 from .routes import Call
@@ -254,6 +255,39 @@ def ApproveExtension(req: svc.ApproveExtensionRequest, x: Call) -> svc.ApproveEx
     return out
 
 
+Match = svc.FindExtensionsResponse.Match
+SOURCES = {"connected": svc.FindExtensionsResponse.SOURCE_CONNECTED,
+           "catalogue": svc.FindExtensionsResponse.SOURCE_CATALOGUE,
+           "workspace_mcp": svc.FindExtensionsResponse.SOURCE_WORKSPACE_MCP,
+           "claude_connector": svc.FindExtensionsResponse.SOURCE_CLAUDE_CONNECTOR,
+           "registry": svc.FindExtensionsResponse.SOURCE_REGISTRY}
+AUTHS = {"none": svc.FindExtensionsResponse.AUTH_NONE, "key": svc.FindExtensionsResponse.AUTH_KEY,
+         "oauth": svc.FindExtensionsResponse.AUTH_OAUTH}
+TRUSTS = {"verified": svc.FindExtensionsResponse.TRUST_VERIFIED,
+          "community": svc.FindExtensionsResponse.TRUST_COMMUNITY,
+          "unknown": svc.FindExtensionsResponse.TRUST_UNKNOWN}
+
+
+def FindExtensions(req: svc.FindExtensionsRequest, x: Call) -> svc.FindExtensionsResponse:
+    """extension_search: what the agent has, the catalogue, the workspace's MCP servers and its person's claude.ai
+    connectors, best first. Its machine is where it was last woken."""
+    agent = board.member(x.c, x.p.member_id)
+    if agent["kind"] != "agent":
+        raise ApiError(403, "forbidden", "find_extensions is for agents: people add extensions in the apps")
+    registry = x.ctx.registry
+    near = extension_search.candidates(
+        x.c, registry, agent_id=agent["id"], handle=agent["handle"], workspace_id=x.w.id,
+        machine=agent["wake_machine"] or agent["spawned_machine"] or agent["machine"],
+        installed=v1_ext.nodes_running(x.request, x.c, x.w),
+        manifests=extension_releases.manifests(registry, x.c, workspace_id=x.w.id))
+    urls = {s["url"] for s in mcp_servers.listing(x.c, x.w.id) if s.get("url")}
+    found = extension_search.rank(req.need, extension_search.hold(
+        near + extension_search.registry(req.need, urls), extension_search.held_back(x.c, agent["id"])))
+    return svc.FindExtensionsResponse(matches=[Match(
+        name=m.name, summary=m.summary, source=SOURCES[m.source], auth=AUTHS[m.auth], trust=TRUSTS[m.trust],
+        ref=m.ref, next=m.next) for m in found])
+
+
 # ---------------------------------------------------------------- MCP servers
 
 def server_nodes(s: extensions_pb2.McpServer) -> list[str] | None:
@@ -345,9 +379,12 @@ def AskMcpServer(req: svc.AskMcpServerRequest, x: Call) -> svc.AskMcpServerRespo
     ch = where(x.c, x.p, decode("channel", req.channel.id))
     try:
         with db.transaction(x.c):
-            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, ch["id"])
+            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, ch["id"],
+                                     extension_releases.manifests(getattr(x.ctx, "registry", None), x.c,
+                                                                  workspace_id=x.w.id))
             board.in_channel(x.c, x.p.member_id, ch["id"], "posting")
-            server = db.loads(board.message(x.c, mid)["meta"], {})["access"]["server"]
+            # a verified registry server is added at once: its post says so, with no card to read it from
+            server = (db.loads(board.message(x.c, mid)["meta"], {}).get("access") or {}).get("server") or req.server
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     return svc.AskMcpServerResponse(post=refs_pb2.PostRef(id=encode("post", mid)), server=server)
@@ -362,15 +399,17 @@ def sign_in_pb(s) -> secrets_pb2.SignIn:
         out.id = s.id
     if s.job:
         out.job.id = s.job
-    for f in ("url", "prompt", "code", "version", "error"):
+    for f in ("url", "prompt", "code", "version", "error", "note"):
         put(out, f, getattr(s, f))
     put(out, "secret", s.item)
+    sec.pane_into(out, s.pane)
     return out
 
 
 async def CreateSignIn(req: svc.CreateSignInRequest, x: Call) -> svc.CreateSignInResponse:
     given = {"form": req.form if req.HasField("form") else None, "label": req.label if req.HasField("label") else "",
-             **({"nodes": nodes_of(req)} if req.nodes else {})}
+             **({"nodes": nodes_of(req)} if req.nodes else {}),
+             **({"start": req.start} if req.HasField("start") else {})}
     s = await v1_ext.start_sign_in(req.extension.id, body(ExtensionSignInStart, **given), x.request, w=x.w, p=x.p)
     return svc.CreateSignInResponse(sign_in=sign_in_pb(s))
 
@@ -398,7 +437,7 @@ def RevokeAgentExtension(req: svc.RevokeAgentExtensionRequest, x: Call) -> svc.R
 IMPLS = {f"{service}.{fn.__name__}": fn for service, fns in (
     ("PackageService", (ListPackages, ListPackageVersions)),
     ("ExtensionService", (ListExtensions, CreateExtension, DeleteExtension, InstallExtension, UninstallExtension,
-                          ApproveExtension)),
+                          ApproveExtension, FindExtensions)),
     ("McpServerService", (CreateMcpServer, UpdateMcpServer, DeleteMcpServer, AskMcpServer)),
     ("ExtensionSignInService", (CreateSignIn,)),
     ("AgentExtensionService", (GrantAgentExtension, RevokeAgentExtension))) for fn in fns}

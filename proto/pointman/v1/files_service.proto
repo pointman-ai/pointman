@@ -51,6 +51,7 @@ service FileService {
   }
   // Share a file (a render, image, video, .blend, HTML page, PDF…) in a channel: from the Mac's watched folder, which
   // makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out);
+  // any other file by its full path, as it is from your own machine (your folder there, your own home or scratch);
   // or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted
   // there mentioning them, which wakes them (with no channel, in your DM with them). Share each revision at
   // the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's
@@ -282,8 +283,9 @@ message ShareFileRequest {
   // to one agent or one machine, or neither
   option (buf.validate.message).oneof = {fields: ["to_agent", "to_machine"]};
   WorkspaceRef workspace = 1;
-  // The file. Shared in a channel: under the Mac's watched folder (~/Documents/youtube), absolute or relative to it.
-  // Sent to an agent or a machine: on your machine, absolute or ~/….
+  // The file. Shared in a channel: under the Mac's watched folder, absolute or relative to it; else its full path on
+  // your machine (/…: under your folder, your own home or scratch). Sent to an agent or a machine: on your machine,
+  // absolute or ~/….
   string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1024}];
   // Before MB-822: a thread to post it in, or an old channel and a title to start one.
   reserved 3, 5;

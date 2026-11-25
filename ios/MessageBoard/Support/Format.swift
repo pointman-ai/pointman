@@ -615,13 +615,17 @@ enum PostLinks {
 /// the pointing hand over them (SwiftUI's Text keeps the I-beam there).
 struct LinkRun: TextAttribute {}
 
+/// The link h/l have ringed in a selected post's text (the Mac's PostItems, MB-682), marked so its ring can be drawn round it.
+struct ItemRing: TextAttribute {}
+
 enum LinkText {
-    /// The text with every link run marked as a LinkRun.
-    static func text(_ attributed: AttributedString) -> Text {
+    /// The text with every link run marked as a LinkRun; `ring`'s runs as an ItemRing too.
+    static func text(_ attributed: AttributedString, ring: URL? = nil) -> Text {
         var out = Text("")
         for (url, range) in attributed.runs[\.link] {
             let piece = Text(AttributedString(attributed[range]))
-            out = out + (url == nil ? piece : piece.customAttribute(LinkRun()))
+            guard let url else { out = out + piece; continue }
+            out = out + (url == ring ? piece.customAttribute(LinkRun()).customAttribute(ItemRing()) : piece.customAttribute(LinkRun()))
         }
         return out
     }
@@ -656,6 +660,17 @@ enum MentionsOfYou {
                 text[r].foregroundColor = Tone.needsYou
             }
             from = r.upperBound
+        }
+    }
+}
+
+/// A link in a post is blue, `Tone.new`, whatever the tint (MB-803: the tint is chrome's, black or white in Night and
+/// Day). A person's @name is the exception: a name isn't a colour, so it keeps the text's.
+enum LinkColour {
+    static func mark(_ text: inout AttributedString) {
+        for run in text.runs where run.link != nil && run.swiftUI.foregroundColor == nil {
+            guard let link = run.link, !(link.host() == "member" && (link.scheme == "pointman" || link.scheme == "messageboard")) else { continue }
+            text[run.range].foregroundColor = Tone.new
         }
     }
 }
@@ -715,34 +730,38 @@ enum PillText {
     /// `live` gives what a link is now when core has said (GitHubLinkStates): its colour and icon
     /// then follow its state, and its CI shows as a mark after the label. When core also says what
     /// to show (the GitHub integration's toml), the pill is those parts in that order.
-    /// `flows` gives what a workflow is now (WorkflowStates), for its pill (MB-657).
+    /// `flows` gives what a workflow is now (WorkflowStates), for its pill (MB-657). `ring`'s pill or link is marked as an
+    /// ItemRing, for the ring h/l put round it (MB-682).
     static func text(_ attributed: AttributedString, dark: Bool = true,
                      live: (URL) -> BoardV1.GitHubLink? = { _ in nil },
                      links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                      flows: (URL) -> WorkflowLook? = { _ in nil },
-                     refs: (URL, String) -> RefLook? = { _, _ in nil }) -> Text {
+                     refs: (URL, String) -> RefLook? = { _, _ in nil },
+                     ring: URL? = nil) -> Text {
         var out = Text("")
         var id = 0
         for (url, range) in attributed.runs[\.link] {
+            var part: Text?                                      // this link's pieces, one ring round them all
+            func add(_ piece: Text) { part = part.map { $0 + piece } ?? piece }
+            defer { if let part { out = out + (url != nil && url == ring ? part.customAttribute(ItemRing()) : part) } }
             let piece = AttributedString(attributed[range])
             if let url, PostRefs.pill(url), let kind = RefKind(url) {     // a machine, a run…: with its state (MB-660)
                 id += 1
                 let written = String(piece.characters)
-                out = out + refPill(written, look: refs(url, written) ?? RefLook(kind, written), url: url, id: id, dark: dark)
+                add(refPill(written, look: refs(url, written) ?? RefLook(kind, written), url: url, id: id, dark: dark))
                 continue
             }
             if let url, let link = WorkflowRefs.link(url) {
                 id += 1
-                out = out + workflowPill(String(piece.characters), link, look: flows(url), url: url, id: id, dark: dark)
+                add(workflowPill(String(piece.characters), link, look: flows(url), url: url, id: id, dark: dark))
                 continue
             }
             guard let url, let link = GitHubLinks.parse(url.absoluteString) else {
                 if let url, let ext = ExtensionLinks.parse(url.absoluteString, rules: links) {
                     id += 1
-                    out = out + extensionPill(String(piece.characters), ext, url: url, pill: Pill(id: id, kind: "extension"),
-                                              dark: dark)
+                    add(extensionPill(String(piece.characters), ext, url: url, pill: Pill(id: id, kind: "extension"), dark: dark))
                 } else {
-                    out = out + (url == nil ? Text(piece) : Text(piece).customAttribute(LinkRun()))
+                    add(url == nil ? Text(piece) : Text(piece).customAttribute(LinkRun()))
                 }
                 continue
             }
@@ -752,8 +771,7 @@ enum PillText {
             let pill = Pill(id: id, kind: look?.tone ?? link.kind)
             let tint = color(look?.tone ?? link.kind, dark: dark)
             if let now, let show = GitHub.show(now) {
-                out = out + parts(show, of: now, link: link, written: String(piece.characters), url: url,
-                                  pill: pill, tint: tint, dark: dark)
+                add(parts(show, of: now, link: link, written: String(piece.characters), url: url, pill: pill, tint: tint, dark: dark))
                 continue
             }
             var label = AttributedString(unbroken(String(piece.characters)))
@@ -762,14 +780,13 @@ enum PillText {
             label.font = .body.weight(.medium)
             var icon = Text("\u{00A0}\(Image(systemName: look?.icon ?? link.icon))\u{202F}")
             if let look { icon = icon.accessibilityLabel(look.words + ":") }
-            out = out
-                + icon.font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
-                + Text(label).customAttribute(pill)
+            add(icon.font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
+                + Text(label).customAttribute(pill))
             if let ci = GitHub.checks(now) {
-                out = out + Text("\u{202F}\(Image(systemName: ci.icon))").accessibilityLabel(", " + ci.words)
-                    .font(.caption2.weight(.heavy)).foregroundStyle(color(ci.tone, dark: dark)).customAttribute(pill)
+                add(Text("\u{202F}\(Image(systemName: ci.icon))").accessibilityLabel(", " + ci.words)
+                    .font(.caption2.weight(.heavy)).foregroundStyle(color(ci.tone, dark: dark)).customAttribute(pill))
             }
-            out = out + Text("\u{00A0}").customAttribute(pill)
+            add(Text("\u{00A0}").customAttribute(pill))
         }
         return out
     }

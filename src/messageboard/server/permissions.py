@@ -161,6 +161,16 @@ def _live(conn, r) -> None:
         raise terminals.Refused(409, "conflict", "that request's card was deleted")
 
 
+def _under(conn, r) -> dict:
+    """Where an answer to the request's card goes: in the card's thread, as a reply to it (its own thread when it's in
+    the channel itself; James, 649 [35011], MB-866). The channel itself only if the card has gone."""
+    card = conn.execute("SELECT id, channel_id, in_thread, deleted FROM messages WHERE id = ?",
+                        (r["message_id"],)).fetchone()
+    if card is None or card["deleted"] or card["channel_id"] != r["channel_id"]:
+        return {}
+    return {"reply_to": card["id"], "in_thread": card["in_thread"] or card["id"]}
+
+
 def _settled(conn, r) -> None:
     """Decided: out of the owners' Needs you (the card asked them)."""
     for member_id in (db.loads(board.message(conn, r["message_id"])["meta"], {}) or {}).get("needs") or []:
@@ -204,7 +214,8 @@ def decline(conn, r, p, workspace_id: int) -> None:
                  {"machine": r["machine"], "rule": r["rule"], "list": r["list"], "file": r["file"],
                   "asked_by": f"@{asker['handle']}"}, workspace_id)
         board.post(conn, r["channel_id"], p.member_id,
-                   f"@{asker['handle']} not now: {code(r['rule'])} isn't added to {r['list']} on {r['machine']}.")
+                   f"@{asker['handle']} not now: {code(r['rule'])} isn't added to {r['list']} on {r['machine']}.",
+                   **_under(conn, r))
 
 
 def job_ended(conn, req, status: str, message: str | None) -> None:
@@ -230,7 +241,7 @@ def job_ended(conn, req, status: str, message: str | None) -> None:
         else:
             text = (f"@{asker['handle']} {r['machine']} couldn't add {code(r['rule'])} to {r['list']}: "
                     f"{code(said)}")
-        board.post(conn, r["channel_id"], r["decided_by"], text)
+        board.post(conn, r["channel_id"], r["decided_by"], text, **_under(conn, r))
         if again:
             from . import waking
 

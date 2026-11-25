@@ -7,6 +7,7 @@ from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
+from pointman.v1 import secrets_pb2 as _secrets_pb2
 from pointman.v1 import traces_pb2 as _traces_pb2
 from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
@@ -525,12 +526,21 @@ class Ask(_message.Message):
         how: Ask.Answer.How
         def __init__(self, by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., how: _Optional[_Union[Ask.Answer.How, str]] = ...) -> None: ...
     class Choice(_message.Message):
-        __slots__ = ("options", "pick")
+        __slots__ = ("options", "pick", "sign_in")
+        class SignIn(_message.Message):
+            __slots__ = ("extension", "machine")
+            EXTENSION_FIELD_NUMBER: _ClassVar[int]
+            MACHINE_FIELD_NUMBER: _ClassVar[int]
+            extension: _refs_pb2.ExtensionRef
+            machine: _refs_pb2.MachineRef
+            def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
         OPTIONS_FIELD_NUMBER: _ClassVar[int]
         PICK_FIELD_NUMBER: _ClassVar[int]
+        SIGN_IN_FIELD_NUMBER: _ClassVar[int]
         options: _containers.RepeatedScalarFieldContainer[str]
         pick: int
-        def __init__(self, options: _Optional[_Iterable[str]] = ..., pick: _Optional[int] = ...) -> None: ...
+        sign_in: Ask.Choice.SignIn
+        def __init__(self, options: _Optional[_Iterable[str]] = ..., pick: _Optional[int] = ..., sign_in: _Optional[_Union[Ask.Choice.SignIn, _Mapping]] = ...) -> None: ...
     class Permission(_message.Message):
         __slots__ = ("rule", "list", "machine", "why", "result", "id", "file", "device")
         RULE_FIELD_NUMBER: _ClassVar[int]
@@ -551,12 +561,14 @@ class Ask(_message.Message):
         device: str
         def __init__(self, rule: _Optional[str] = ..., list: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., why: _Optional[str] = ..., result: _Optional[str] = ..., id: _Optional[str] = ..., file: _Optional[str] = ..., device: _Optional[str] = ...) -> None: ...
     class Secret(_message.Message):
-        __slots__ = ("name", "why")
+        __slots__ = ("name", "why", "fields")
         NAME_FIELD_NUMBER: _ClassVar[int]
         WHY_FIELD_NUMBER: _ClassVar[int]
+        FIELDS_FIELD_NUMBER: _ClassVar[int]
         name: str
         why: str
-        def __init__(self, name: _Optional[str] = ..., why: _Optional[str] = ...) -> None: ...
+        fields: _containers.RepeatedCompositeFieldContainer[_secrets_pb2.SecretField]
+        def __init__(self, name: _Optional[str] = ..., why: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[_secrets_pb2.SecretField, _Mapping]]] = ...) -> None: ...
     class Question(_message.Message):
         __slots__ = ("text", "options", "id", "kind", "machine", "pane")
         class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):

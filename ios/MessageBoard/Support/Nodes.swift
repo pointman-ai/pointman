@@ -151,7 +151,12 @@ enum Nodes {
             let forms = e.credentials?.compactMap { c -> CredentialForm? in
                 guard let form = c.id, let title = c.title, let item = c.secret.flatMap({ $0.id ?? $0.name }) else { return nil }   // its secret, by id (TYPES-20)
                 return CredentialForm(id: form, title: title, help: c.help, item: item, value: c.value, placeholder: c.placeholder,
-                                      needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn)
+                                      needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn,
+                                      fields: c.fields?.compactMap { f in      // core leaves a false bool out: no plain is hidden, no optional is required
+                                          guard let name = f.name else { return nil }
+                                          return CredentialField(name: name, title: f.title ?? name, value: f.value, placeholder: f.placeholder,
+                                                                 plain: f.plain ?? false, optional: f.optional ?? false)
+                                      }, open: c.open)
             }
             return NodeExtension(id: id, version: e.version, state: e.state, credentials: forms)
         }

@@ -54,7 +54,7 @@ struct MarketplacePage: View {
                             Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
                             Button("Try Again") { Task { await store.detail(path, fresh: true) } }
                             if let id = path.split(separator: "/").last {
-                                Link("Manage it in Settings", destination: URL(string: "pointman://settings/agents#agents.extension.\(id)")!)
+                                Link("Manage it in Settings", destination: URL(string: "pointman://settings/agents#agents.extension.\(id)")!).tint(Tone.new)
                             }
                         }
                     } else {
@@ -90,7 +90,7 @@ struct MarketplacePage: View {
                         if let tier = card.tier { TierBadge(tier: tier) }
                     }
                     if let publisher = URL(string: "https://github.com/\(card.publisher)") {     // who publishes it, on GitHub
-                        Link(destination: publisher) { Text(card.by).font(.callout) }
+                        Link(destination: publisher) { Text(card.by).font(.callout) }.tint(Tone.new)
                     } else {
                         Text(card.by).font(.callout).foregroundStyle(.secondary)
                     }
@@ -262,7 +262,7 @@ struct MarketplacePage: View {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         HStack(spacing: Space.s) {
                             if let release = URL(string: "https://github.com/\(d.card.repo)/releases/tag/\(v.tag)") {
-                                Link(destination: release) { Text(v.version).font(.callout.weight(.semibold).monospacedDigit()) }
+                                Link(destination: release) { Text(v.version).font(.callout.weight(.semibold).monospacedDigit()) }.tint(Tone.new)
                             } else {
                                 Text(v.version).font(.callout.weight(.semibold).monospacedDigit())
                             }
@@ -287,10 +287,10 @@ struct MarketplacePage: View {
         VStack(alignment: .leading, spacing: Space.s) {
             Text("Details").font(.headline)
             if let repo = URL(string: "https://github.com/\(d.card.repo)") {
-                Link(destination: repo) { Label(d.card.repo, systemImage: "chevron.left.forwardslash.chevron.right") }
+                Link(destination: repo) { Label(d.card.repo, systemImage: "chevron.left.forwardslash.chevron.right") }.tint(Tone.new)
             }
             if let home = d.homepage.flatMap(URL.init(string:)), home.scheme == "https" || home.scheme == "http" {
-                Link(destination: home) { Label(home.host() ?? home.absoluteString, systemImage: "house") }
+                Link(destination: home) { Label(home.host() ?? home.absoluteString, systemImage: "house") }.tint(Tone.new)
             }
             if let license = d.license {
                 Label(license, systemImage: "doc.plaintext").foregroundStyle(.secondary)
@@ -391,6 +391,7 @@ struct TrustCard: View {
             // first: what it may do as your machine's agents and in your threads (thread 6914 [15602])
             if p.agents { bullet("person.2", "Reads this machine's agents and their sessions") }
             if p.post { bullet("text.bubble", "Posts in threads as this machine") }
+            if p.read { bullet("text.magnifyingglass", "Reads the board's posts, as its own account sees them") }
             if p.network { bullet("network", "Uses the network") }
             ForEach(p.secrets, id: \.self) { s in bullet("key", TrustWords.secret(s)) }
             if !p.rules.isEmpty {

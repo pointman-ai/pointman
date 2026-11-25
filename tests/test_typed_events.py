@@ -79,8 +79,9 @@ def test_posts_and_channels(env):  # noqa: F811
     first = posted[root]
     assert first["channel"] == {"id": cid} and "inThread" not in first
     assert first["postCreated"]["post"]["blocks"][0]["text"]["markdown"] == "@james too blue?"
-    # your badges after it: scene asked james, so it's in his inbox and waits on him
-    assert first["postCreated"]["counts"] == {"unread": 1, "mentions": 1, "inbox": 1, "needsYou": 1}
+    # your badges after it: scene asked james, so it's in his inbox; a question is asked of him, never Needs you's
+    # badge (MB-849)
+    assert first["postCreated"]["counts"] == {"unread": 1, "mentions": 1, "inbox": 1}
     # a reply: in its post's thread, both on the event and on the post
     answer = posted[rid]
     assert answer["channel"] == {"id": cid} and answer["inThread"] == {"id": root}

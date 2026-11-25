@@ -71,6 +71,10 @@ pub enum Protocol {
     ZcodeStream,
     /// OpenCode `run --format json`, with its prompt in argv.
     OpencodeStream,
+    /// Mistral Vibe's headless `--output streaming`, with its prompt in argv and its end in `export.json`.
+    VibeStream,
+    /// Antigravity CLI's `-p … --output-format stream-json`, with its prompt in argv.
+    AgyStream,
     /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
     Acp,
 }
@@ -276,9 +280,21 @@ pub trait ClientSpec: Sync {
     /// How a person signs it in, and how health asks whether it is.
     fn sign_in(&self) -> SignIn;
 
+    /// The machine's sign-in files it shares with its other machines through the vault (AGC-93), by their path in the
+    /// home, and the JSON field whose change is a new sign-in: none for one that keeps its sign-in elsewhere.
+    fn shared_sign_in(&self) -> Option<(&[String], Option<&str>)> {
+        None
+    }
+
     /// What a run never takes from the node's own environment: its vendor's API keys (runs are on the client's own
     /// login), and what the node gives each agent's runs itself.
     fn not_inherited(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// The vendor keys its manifest names (`api_keys`): beside its key's own env, the only names a key record with
+    /// several values may set for a run (AGC-88), never what the node strips to keep a run apart.
+    fn api_keys(&self) -> &[String] {
         &[]
     }
 
@@ -392,6 +408,12 @@ pub trait ClientSpec: Sync {
     /// The session a command line of its names: its id, and whether it's new.
     fn session_of(&self, _argv: &[String]) -> Option<(String, bool)> {
         None
+    }
+
+    /// Whether the cost its result says is its run's own (Mistral Vibe's export), not its session's running total
+    /// (Claude Code's `total_cost_usd`).
+    fn cost_per_run(&self) -> bool {
+        false
     }
 
     /// The same command line resuming its session; None when it names none to resume.

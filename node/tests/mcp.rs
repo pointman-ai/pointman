@@ -390,13 +390,16 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     assert_eq!(scene.call("tools/list", json!({})).await["result"]["signed_in"], false);
     let link = scene.call("sign_in", json!({})).await;
     let url = link["result"]["url"].as_str().unwrap_or_else(|| panic!("{link}"));
-    assert!(
-        url.contains("state=st-james") && url.contains(&format!("redirect_uri={}/oauth/callback", core.url())),
-        "{url}"
-    );
+    // the session gets core's go link; the provider's link goes to core with the state, to keep in memory (MB-820)
+    let server = core.url().trim_end_matches('/').to_string();
+    assert_eq!(url, format!("{server}/oauth/go/253b1730802f809c8d93cd9477b0625a22ffbe393496e00b5cae62a2429a4776"));
+    let told = oauth.lock().unwrap().states.last().cloned().unwrap();
+    let page = told["url"].as_str().unwrap_or_default().to_string();
+    assert!(page.contains("state=st-james") && page.contains(&format!("redirect_uri={}/oauth/callback", core.url())), "{told}");
     assert_eq!(
-        oauth.lock().unwrap().states.last().cloned().unwrap(),
-        json!({"state": "st-james", "extension": "spacesheep", "person": "james", "machine": "studio", "started_by": "scene"})
+        told,
+        json!({"state": "st-james", "extension": "spacesheep", "person": "james", "machine": "studio", "started_by": "scene",
+               "url": page})
     );
 
     // the provider sent the browser back to core: oauth_code brings the code, once, and the tokens are
@@ -471,7 +474,10 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     )
     .await;
     assert_eq!(done["message"], "Open the link to sign in to Sheep");
-    assert!(done["result"]["url"].as_str().unwrap().contains("state=st-mia"), "{done}");
+    assert!(
+        done["result"]["url"].as_str().unwrap().ends_with("/oauth/go/f4417650458ba4c1518462c3355baed4213bcdffe73fe1daeb7c221437b5131e"),
+        "{done}"
+    );
     assert_eq!(oauth.lock().unwrap().states.last().unwrap()["started_by"], "james");
     let done = job(&mut core, &ctl, &node, 605, "oauth_start", json!({"extension": "nope", "person": "james"})).await;
     assert_eq!(
@@ -498,10 +504,18 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     );
     let done = op(&node, fix("extension/spacesheep/ana")).await;
     assert_eq!(done["message"], "Open the link to sign in to Sheep as @ana", "{done}");
-    assert!(done["url"].as_str().unwrap().starts_with("https://auth.example/authorize?state=st-ana"), "{done}");
     assert_eq!(
-        oauth.lock().unwrap().states.last().cloned().unwrap(),
-        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": null})
+        done["url"],
+        format!("{server}/oauth/go/37ecda9ddd80ef338a0bd7fea24a34c8f08dee8ebca5b74983e6b8fbc983a4ce"),
+        "{done}"
+    );
+    let told = oauth.lock().unwrap().states.last().cloned().unwrap();
+    let page = told["url"].as_str().unwrap_or_default().to_string();
+    assert!(page.starts_with("https://auth.example/authorize?state=st-ana"), "{told}");
+    assert_eq!(
+        told,
+        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": null,
+               "url": page})
     );
     let done = op(&node, fix("extension/spacesheep")).await;
     assert_eq!(done["error"], "sign-ins are per person: pick one under spacesheep");
@@ -519,7 +533,10 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     assert_eq!(tools["result"]["tools"][0]["name"], "spacesheep_sign_in", "{tools}");
     let link = bridge.ask(3, "tools/call", json!({"name": "spacesheep_sign_in", "arguments": {}})).await;
     let text = tool_text(&link["result"]);
-    assert!(text.starts_with("Post this link to @mia (only they should open it) to sign in to Sheep on studio; it works for 15 minutes:\nhttps://auth.example/authorize?state=st-mia"), "{text}");
+    assert_eq!(
+        text,
+        format!("Post this link to @mia (only they should open it) to sign in to Sheep on studio; it works for 15 minutes:\n{server}/oauth/go/f4417650458ba4c1518462c3355baed4213bcdffe73fe1daeb7c221437b5131e")
+    );
     oauth.lock().unwrap().codes.insert("st-mia".into(), ("another-code".into(), None));
     let done =
         job(&mut core, &ctl, &node, 607, "oauth_code", json!({"extension": "spacesheep", "state": "st-mia"})).await;
@@ -563,13 +580,20 @@ async fn node_health_signs_a_person_in_to_a_server_the_node_serves() {
         (Some("done"), Some("Open the link to sign in to Sheep as @ana")),
         "{done}"
     );
-    assert!(
-        done["result"]["url"].as_str().unwrap().starts_with("https://auth.example/authorize?state=st-ana"),
+    // ana gets core's go link; the provider's link went to core with the state (MB-820)
+    let server = core.url().trim_end_matches('/').to_string();
+    assert_eq!(
+        done["result"]["url"],
+        format!("{server}/oauth/go/37ecda9ddd80ef338a0bd7fea24a34c8f08dee8ebca5b74983e6b8fbc983a4ce"),
         "{done}"
     );
+    let told = oauth.lock().unwrap().states.last().cloned().unwrap();
+    let page = told["url"].as_str().unwrap_or_default().to_string();
+    assert!(page.starts_with("https://auth.example/authorize?state=st-ana"), "{told}");
     assert_eq!(
-        oauth.lock().unwrap().states.last().cloned().unwrap(),
-        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": "ana"})
+        told,
+        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": "ana",
+               "url": page})
     );
     let done = job(&mut core, &ctl, &node, 702, "health.fix", fix("extension/spacesheep/ana", "mia")).await;
     assert_eq!(
@@ -663,7 +687,8 @@ async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
     let servers = config["mcpServers"].as_object().unwrap();
     let mut names: Vec<&String> = servers.keys().collect();
     names.sort();
-    assert_eq!(names, ["pointman", "spacesheep"], "Claude Code's own servers stay out, granted or not");
+    // and the gateway to the workspace's servers (EXT-174), in every run beside what the node serves
+    assert_eq!(names, ["pointman", "pointman-tools", "spacesheep"], "Claude Code's own servers stay out, granted or not");
     assert!(!servers.contains_key("grafana"));
     let argv = std::fs::read_to_string(bin.join("argv.txt")).unwrap();
     assert!(argv.lines().any(|a| a == "--strict-mcp-config"), "no other config loads: {argv}");
@@ -707,8 +732,10 @@ async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
 async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     let dir = Scratch::new("mcp-records");
     let public = setup(&dir, "");
-    // the made-up extension runs the SDK's pointman_mcp_remote: the stand-in plays it here
+    // the made-up extensions run the SDK's pointman_mcp_remote (OAuth) and pointman_mcp_client (a key or none): the
+    // stand-in plays both here
     std::fs::write(dir.path("sdk/pointman_mcp_remote.py"), SCRIPT).unwrap();
+    std::fs::write(dir.path("sdk/pointman_mcp_client.py"), SCRIPT).unwrap();
     let folder = dir.path("scene");
     std::fs::create_dir_all(&folder).unwrap();
     let folder = folder.canonicalize().unwrap();
@@ -813,7 +840,7 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     let (servers, argv) = started_with("figma").await.unwrap_or_else(|| panic!("no run:\n{}", node.log_text()));
     let mut names: Vec<&String> = servers.keys().collect();
     names.sort();
-    assert_eq!(names, ["figma", "linear", "notes", "pointman", "spacesheep"], "one whose secret isn't sealed");
+    assert_eq!(names, ["figma", "linear", "notes", "pointman", "pointman-tools", "spacesheep"], "one whose secret isn't sealed");
     assert_eq!(
         servers["notes"],
         json!({"type": "stdio", "command": "notes-mcp", "args": ["--quiet"], "env": {"NOTES_TOKEN": "n-456"}}),
@@ -857,10 +884,32 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     let (_, mut sheep) = session(&sock, "tok-other", "spacesheep").await;
     assert!(sheep.call("tools/list", json!({})).await.get("result").is_some());
 
-    // figma goes: mcp.changed gets the list again, and its extension stops
-    *opts.mcp_servers.lock().unwrap() = json!([listed(&linear, &["scene"])]);
-    let changed = job(&mut core, &ctl, &node, 73, "mcp.changed", json!({"agents": ["scene"]})).await;
+    // the gateway (EXT-174), in every run: each of the workspace's servers the agent is given, as they are now
+    assert_eq!(
+        (&servers["pointman-tools"]["args"], &servers["pointman-tools"]["env"]),
+        (&json!(["mcp", "--gateway", "--socket", sock]), &json!({"MB_TOKEN": "tok-scene"}))
+    );
+    let (hello, mut gate) = session(&sock, "tok-scene", "*").await;
+    assert_eq!((hello["ok"].clone(), hello["member"].clone()), (json!(true), json!("scene")), "{hello}");
+    let mine = gate.call("servers", json!({})).await;
+    assert_eq!(mine["result"], json!(["figma", "linear", "notes"]), "drive-x's secret isn't sealed here: {mine}");
+    let tools = gate.call("tools/list", json!({"server": "linear"})).await;
+    assert!(tools.get("result").is_some(), "{tools}");
+    let installed = gate.call("tools/list", json!({"server": "spacesheep"})).await;
+    assert!(installed["error"].as_str().unwrap_or_default().contains("has no MCP server \"spacesheep\""), "{installed}");
+    let (_, mut other_gate) = session(&sock, "tok-other", "*").await;
+    assert_eq!(other_gate.call("servers", json!({})).await["result"], json!([]));
+    let refused = other_gate.call("tools/list", json!({"server": "linear"})).await;
+    assert!(refused["error"].as_str().unwrap_or_default().contains("@other isn't given the MCP server linear"), "{refused}");
+
+    // figma goes and @other is given linear: mcp.changed gets the list again, figma's extension stops, and the
+    // gateway's sessions, still open, have what's given now (EXT-174: mid-turn, no restart)
+    *opts.mcp_servers.lock().unwrap() = json!([listed(&linear, &["scene", "other"])]);
+    let changed = job(&mut core, &ctl, &node, 73, "mcp.changed", json!({"agents": ["scene", "other"]})).await;
     assert_eq!(changed["status"], "done", "{changed}");
+    assert_eq!(other_gate.call("servers", json!({})).await["result"], json!(["linear"]));
+    assert!(other_gate.call("tools/list", json!({"server": "linear"})).await.get("result").is_some());
+    assert_eq!(gate.call("servers", json!({})).await["result"], json!(["linear"]));
     assert!(changed["message"].as_str().unwrap().contains("stopped MCP server figma"), "{changed}");
     assert!(!package.exists(), "its package goes with it");
     let gone = frame(&mut core, 20.0, |f| {

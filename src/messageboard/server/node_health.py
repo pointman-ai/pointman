@@ -125,6 +125,18 @@ def _with_core(parts: list[dict], catalogue: dict[str, str], versions: dict[str,
     return out
 
 
+def _with_router(parts: list[dict], seen: dict | None) -> list[dict]:
+    """The node's router as only core knows it (routing.health): failing while any post it was asked to judge in the
+    last hour got no answer in time, so today's rule woke it (James's call, JEV-59: a rule's wake shows on health)."""
+    from . import routing
+
+    if not seen or not seen["no_answer"]:
+        return parts
+    why = (f"{seen['no_answer']} of {seen['posts']} posts in the last hour got no answer in {routing.LIMIT} s: "
+           "today's rule woke them")
+    return [{**p, "state": "failing", "why": why} if p["id"] == f"extension/{routing.EXTENSION}" else p for p in parts]
+
+
 def _newest_in(want: str, versions: list[str]) -> str | None:
     """The newest of `versions` (newest first) within a range like >=0.4,<1; None if none is."""
     try:
@@ -142,9 +154,13 @@ def nodes(conn, workspace_id: int, catalogue: dict[str, str], *, machine: str | 
                             JOIN machines mc ON mc.id = h.machine_id WHERE h.workspace_id = ?
                             {'AND mc.name = ?' if machine else ''} ORDER BY mc.name""",
                         (workspace_id, machine) if machine else (workspace_id,)).fetchall()
+    from . import routing
+
+    routers = routing.health(conn) if rows else {}
     out = []
     for r in rows:
-        parts = _with_core(json.loads(r["parts"]), catalogue, versions, pending)
+        parts = _with_router(_with_core(json.loads(r["parts"]), catalogue, versions, pending),
+                             routers.get(r["machine"]))
         if not everything:
             parts = [p for p in parts if p["needs"] or p.get("state") == "failing" or p.get("pending")]
         out.append({"machine": r["machine"], "reported_at": r["reported_at"],

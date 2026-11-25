@@ -74,6 +74,7 @@ fn the_node_s_tools_are_node_tool_service_s_agent_methods() {
 /// No tool's input schema is written by hand in node/src: the node's are derived here. The one exception is the
 /// extension bridge's `<id>_sign_in`, which is on an extension's server, not ours (mcp_bridge.rs), and the
 /// `[[tools]]` of running extensions, whose schema is their command's `params` as its manifest wrote it (agent_tools.rs).
+/// It counts `"inputSchema":`, a schema's key in a `json!`, so reading one (`t.get("inputSchema")`) isn't counted.
 #[test]
 fn node_src_writes_no_input_schema_by_hand() {
     fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut BTreeMap<String, usize>) {
@@ -83,7 +84,7 @@ fn node_src_writes_no_input_schema_by_hand() {
                 walk(&path, root, found);
             } else if path.extension().is_some_and(|x| x == "rs") {
                 let rel = path.strip_prefix(root).unwrap().to_string_lossy().to_string();
-                let n = std::fs::read_to_string(&path).unwrap().matches("\"inputSchema\"").count();
+                let n = std::fs::read_to_string(&path).unwrap().matches("\"inputSchema\":").count();
                 if n > 0 && rel != "node_tools/tests.rs" {
                     found.insert(rel, n);
                 }
@@ -187,6 +188,7 @@ fn node(store: Arc<Store>) -> Ctx {
         status: crate::status::Status::new(None),
         reports: None,
         sight: Some(sight),
+        note_channel: None,
     }
 }
 

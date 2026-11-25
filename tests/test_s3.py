@@ -194,6 +194,87 @@ def test_stale_direct_uploads_are_aborted(s3_http):
     assert not s3.list_multipart_uploads(Bucket="direct-test").get("Uploads")
 
 
+# ---------------------------------------------------------------- a bucket upload is its starter's (MB-830)
+
+
+def asked(web, headers, data: bytes) -> dict:
+    """POST /api/uploads straight to the bucket, in 5 MiB parts: the upload, with its parts' URLs."""
+    import hashlib
+
+    return web.post("/api/uploads", headers=headers, json={"sha256": hashlib.sha256(data).hexdigest(),
+                                                           "size": len(data), "direct": True,
+                                                           "part_size": 5 << 20}).json()
+
+
+def sent(up: dict, chunks: list[bytes]) -> None:
+    import httpx
+
+    for part, chunk in zip(up["parts"], chunks):
+        assert httpx.put(part["url"], content=chunk).status_code == 200
+
+
+def in_bucket(s3) -> list[str]:
+    return sorted(o["Key"] for o in s3.list_objects_v2(Bucket="direct-test").get("Contents", []))
+
+
+def test_a_bucket_upload_is_its_starters_alone(s3_http):
+    """Asking for bytes someone else is sending starts an upload of your own, at a key of its own: theirs isn't
+    yours to send to or finish, and it still finishes."""
+    import hashlib
+    import os
+
+    web, mac, s3, app = s3_http
+    linux = make_token(app.state.data_dir, "linux", "agent")
+    data = os.urandom(6 << 20)
+    sha = hashlib.sha256(data).hexdigest()
+    mine = asked(web, mac, data)
+    theirs = asked(web, linux, data)
+    assert mine["mode"] == theirs["mode"] == "s3" and mine["id"] != theirs["id"]
+    assert all(f"/staging/{mine['id']}?" in p["url"] for p in mine["parts"])
+    assert web.post(f"/api/uploads/{mine['id']}/complete", headers=linux).status_code == 404
+    assert web.put(f"/api/uploads/{mine['id']}", params={"offset": 0}, content=b"x", headers=linux).status_code == 404
+    assert asked(web, mac, data)["id"] == mine["id"]                 # asking again resumes your own
+    sent(mine, [data[:5 << 20], data[5 << 20:]])
+    assert web.post(f"/api/uploads/{mine['id']}/complete", headers=mac).json() == {"sha256": sha}
+    assert s3.get_object(Bucket="direct-test", Key=f"blobs/{sha[:2]}/{sha}")["Body"].read() == data
+    assert f"staging/{mine['id']}" not in in_bucket(s3)
+
+
+def test_two_starters_of_the_same_bytes_both_finish_with_one_blob(s3_http):
+    import hashlib
+    import os
+
+    web, mac, s3, app = s3_http
+    linux = make_token(app.state.data_dir, "linux", "agent")
+    data = os.urandom(6 << 20)
+    sha = hashlib.sha256(data).hexdigest()
+    ups = [(asked(web, who, data), who) for who in (mac, linux)]
+    for up, who in ups:
+        sent(up, [data[:5 << 20], data[5 << 20:]])
+    for up, who in ups:
+        r = web.post(f"/api/uploads/{up['id']}/complete", headers=who)
+        assert r.status_code == 200 and r.json() == {"sha256": sha}, r.text
+    assert in_bucket(s3) == [f"blobs/{sha[:2]}/{sha}"]             # one blob, no staged copies left
+
+
+def test_wrong_bytes_finishing_after_the_right_ones_leave_the_stored_blob(s3_http):
+    """A wrong upload's check deletes only its own key, never the blob another upload stored."""
+    import hashlib
+    import os
+
+    web, mac, s3, app = s3_http
+    linux = make_token(app.state.data_dir, "linux", "agent")
+    data = os.urandom(6 << 20)
+    sha = hashlib.sha256(data).hexdigest()
+    good, bad = asked(web, mac, data), asked(web, linux, data)
+    sent(good, [data[:5 << 20], data[5 << 20:]])
+    assert web.post(f"/api/uploads/{good['id']}/complete", headers=mac).status_code == 200
+    sent(bad, [os.urandom(5 << 20), data[5 << 20:]])
+    assert web.post(f"/api/uploads/{bad['id']}/complete", headers=linux).status_code == 400
+    assert s3.get_object(Bucket="direct-test", Key=f"blobs/{sha[:2]}/{sha}")["Body"].read() == data
+    assert in_bucket(s3) == [f"blobs/{sha[:2]}/{sha}"]
+
+
 def test_small_media_is_served_from_the_board_cache(s3_env):
     client, agent, viewer, app = s3_env
     data = b"thumbnail bytes" * 200

@@ -9,6 +9,7 @@
 //   UpdateChannelReadState  PATCH  /v1/workspaces/{workspace}/channels/{channel}/readState
 //   ListNeedsYou            GET    /v1/workspaces/{workspace}/needsYou
 //   ClearNeedsYou           POST   /v1/workspaces/{workspace}/needsYou:clear
+//   ListAsked               GET    /v1/workspaces/{workspace}/asked
 //   ListNeedRecords         GET    /v1/workspaces/{workspace}/needRecords
 //   AcknowledgeNeedRecord   POST   /v1/workspaces/{workspace}/needRecords:acknowledge
 //   DismissNeedRecord       POST   /v1/workspaces/{workspace}/needRecords:dismiss
@@ -68,17 +69,25 @@ service ReadStateService {
   rpc UpdateChannelReadState(UpdateChannelReadStateRequest) returns (UpdateChannelReadStateResponse);
 }
 
-// What's waiting on you: posts, and records programs and agents report.
+// What's waiting on you, and what's been asked of you: posts, and records programs and agents report.
 service NeedsYouService {
-  // What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered,
-  // and runs your posts woke that are stuck.
+  // What's waiting on you, newest first: decisions for you, cards that ask you (a permission, a secret to add), and
+  // runs your posts woke that are stuck. Questions and requests are ListAsked's.
   rpc ListNeedsYou(ListNeedsYouRequest) returns (ListNeedsYouResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
+  // Take a post off Needs you or Asked of you: you dealt with it somewhere else, or you're taking it off without
+  // acting.
   rpc ClearNeedsYou(ClearNeedsYouRequest) returns (ClearNeedsYouResponse);
+  // What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name
+  // you (needs), that you haven't answered in their channel or cleared (ClearNeedsYou). Lower than Needs you.
+  rpc ListAsked(ListAskedRequest) returns (ListAskedResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they changed.
   // Only a person.
   rpc ListNeedRecords(ListNeedRecordsRequest) returns (ListNeedRecordsResponse) {
@@ -241,6 +250,16 @@ message ClearNeedsYouRequest {
   }
 }
 message ClearNeedsYouResponse {}
+
+message ListAskedRequest {
+  WorkspaceRef workspace = 1;
+}
+message ListAskedResponse {
+  repeated AskedItem items = 1;
+  Linked linked = 2;  // the summaries of everything they link, once each
+  // What's around each item's post (reactions, its thread, what its words name), in the items' order.
+  repeated PostActivity activity = 3;
+}
 
 message ListNeedRecordsRequest {
   WorkspaceRef workspace = 1;

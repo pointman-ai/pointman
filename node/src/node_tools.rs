@@ -78,8 +78,13 @@ pub fn listed(ctx: &Ctx, session: &str) -> Vec<Value> {
     tools()
         .iter()
         .filter(|(_, e)| (e.gate)(ctx, session))
-        .map(|(t, _)| json!({"name": t.mcp, "description": t.doc, "inputSchema": input_schema(t)}))
+        .map(|(t, _)| definition(t))
         .collect()
+}
+
+/// A tool as tools/list gives it: its name, description and input schema, derived from its .proto (the gateway's too).
+pub fn definition(t: &NodeTool) -> Value {
+    json!({"name": t.mcp, "description": t.doc, "inputSchema": input_schema(t)})
 }
 
 /// Core's tool list with the node's tools open to this session after its own, in place of any of core's of the same

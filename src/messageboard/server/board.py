@@ -20,8 +20,9 @@ CODE = re.compile(r"(`+).*?\1", re.DOTALL)
 SCHEME = "pointman"
 SCHEMES = ("pointman", "messageboard", "dailies")
 ANY_SCHEME = "(?:" + "|".join(SCHEMES) + ")"
-# links to a board file: pointman://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
-ASSET_LINK = re.compile(ANY_SCHEME + r"://asset/(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
+# links to a board file: pointman://asset/12?v=34&t=81.5 (or its id as the tools give it, asset/file_12; MB-923), or
+# the web viewer's #asset-12(-v34)
+ASSET_LINK = re.compile(ANY_SCHEME + r"://asset/(?:file_)?(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
 NODE_ASSET = re.compile("^" + ANY_SCHEME + "://asset/")
 CHANNEL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # a search for a thread or post by number: 217, #217, [217], thread 217, post 217
@@ -36,8 +37,58 @@ def for_nodes(params: dict) -> dict:
 
 
 def mentioned_handles(body: str) -> set[str]:
-    """The handles a message @mentions, lowercased (ones inside code don't count)."""
+    """The handles a message @mentions, lowercased (ones inside code don't count). A shown name
+    (`@Atlas [Grokbot]`) counts once slugged(): callers with a connection pass the body through it first."""
     return {h.lower() for h in MENTION.findall(CODE.sub(" ", body or ""))}
+
+
+# A handle as it's shown and typed (MB-948; James, thread 71055 [72135], [72136]: "shown name should match
+# handle"): letters of any case, digits, single spaces and - _ . [ ] ( ). Its slug, the handle every id,
+# vault label and folder uses, is made from it: `Atlas [Grokbot]` is @atlas-grokbot underneath.
+SHOWN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.()\[\]-]| (?! ))*")
+
+
+def slug_of(shown: str) -> str:
+    """The handle a shown name stands for: lowercased, brackets dropped, the rest joined with -."""
+    return re.sub(r"[^a-z0-9_]+", "-", re.sub(r"[\[\]()]", "", shown.lower())).strip("-")
+
+
+def shown_names(conn, workspace_id: int | None = None) -> list[tuple[str, str]]:
+    """(shown name, handle) for the members whose name was chosen as their handle as shown (rename, a quoted
+    /spawn) and still slugs to it, longest first, so `@Atlas [Grokbot]` wins over an `@Atlas`. A name spawn gave
+    (Spark Voice) or a person's own (James Briggs) isn't one: `@james briggs` stays a mention of @james."""
+    rows = conn.execute("SELECT handle, name, shown FROM members WHERE shown = 1 AND name <> handle" + (
+        " AND id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)" if workspace_id else ""),
+        (workspace_id,) if workspace_id else ()).fetchall()
+    got = [(r["name"], r["handle"]) for r in rows if mention_of(r)]
+    return sorted(got, key=lambda p: -len(p[0]))
+
+
+def mention_of(row) -> str | None:
+    """A member row's (handle, name, shown) handle as shown, by shown_names' rule, else None."""
+    name = row["name"]
+    return name if row["shown"] and name and name != row["handle"] and SHOWN.fullmatch(name) \
+        and slug_of(name) == row["handle"] else None
+
+
+def shown_mentions(names: list[tuple[str, str]]) -> re.Pattern | None:
+    """One pattern for every shown name in `names`, in any case."""
+    if not names:
+        return None
+    return re.compile(r"(?<![\w@/.:])@(" + "|".join(re.escape(n) for n, _ in names) + r")(?![\w-])", re.IGNORECASE)
+
+
+def slugger(conn, workspace_id: int | None = None):
+    """slugged() for many texts, reading the members once: a function of a text."""
+    if (pattern := shown_mentions(names := shown_names(conn, workspace_id))) is None:
+        return lambda text: text
+    handle = {n.lower(): h for n, h in names}
+    return lambda text: pattern.sub(lambda m: "@" + handle[m[1].lower()], text) if text and "@" in text else text
+
+
+def slugged(conn, workspace_id: int | None, text: str) -> str:
+    """`text` with each `@Shown Name` written as its `@handle`, for the code that finds mentions by handle."""
+    return slugger(conn, workspace_id)(text) if text and "@" in text else text
 
 
 class BoardError(ValueError):
@@ -648,7 +699,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, in_thread: int | N
     from ..typed import blockrows   # (it imports this module)
     blockrows.made(conn, mid, [*(shown or []), *blockrows.displayed(conn, blocks or [])], given=rows)
     mentioned = set()
-    for handle in mentioned_handles(body):
+    for handle in mentioned_handles(slugged(conn, ch["workspace_id"], body)):
         m = member_by_handle(conn, handle)
         if m and m["id"] != author_id:
             conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
@@ -681,8 +732,15 @@ NAME_MAX = 64              # and display name (rename checks both)
 def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[str, str]:
     """A member's new handle (and display name): unique, and changed at most once a day. Old posts
     follow it: they're linked to their author by id, and @old in anyone's post becomes @new.
-    Returns (old, new)."""
-    new = handle.strip().lstrip("@").lower()
+    Returns (old, new). A handle as shown (`Atlas [Grokbot]`, MB-948) is its display name too, under its slug."""
+    new = handle.strip().lstrip("@")
+    if new != new.lower() or not re.fullmatch(r"[a-z0-9_-]*", new):
+        if not SHOWN.fullmatch(new) or len(new) > NAME_MAX:
+            raise BoardError(f"a name is up to {NAME_MAX} letters, digits, single spaces and - _ . [ ] ( ), "
+                             "starting with a letter or digit")
+        name, new = new, slug_of(new)
+        if len(new) > HANDLE_MAX:
+            raise BoardError(f"{name} is @{new} as a handle, over {HANDLE_MAX} characters: shorten it")
     if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{HANDLE_MAX - 1}}}", new):
         raise BoardError(f"a name is 1-{HANDLE_MAX} lowercase letters, digits, - or _, starting with a letter or digit")
     if names.id_shaped(new):
@@ -690,6 +748,8 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
     if len(display := (name or "").strip()) > NAME_MAX:
         raise BoardError(f"a display name is up to {NAME_MAX} characters (this is {len(display)})")
     m = member(conn, member_id)
+    # this call chooses a name: the handle as shown, or a `name` that isn't the one it has (a re-save leaves the mark)
+    given = bool(display) and (new != handle.strip().lstrip("@") or display != m["name"])
     old = m["handle"]
     display = display or (new if m["name"] in (old, None, "") else m["name"])
     if new != old:
@@ -727,6 +787,8 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
                           names.known_machine(conn, woken_on), t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
+    if given or display != m["name"]:   # a name given now is chosen when it's the handle as shown (MB-948)
+        conn.execute("UPDATE members SET shown = ? WHERE id = ?", (int(given and slug_of(display) == new), member_id))
     if new != old:   # renames are in the audit, as joins are (telemetry's agents over time)
         from . import audit
         audit.record(conn, member_id, "member.rename", f"@{new}", {"old": old})
@@ -744,10 +806,6 @@ def set_description(conn, member_id: int, text: str | None) -> None:
     if len(t) > DESCRIPTION_MAX:
         raise BoardError(f"a profile description is up to {DESCRIPTION_MAX} characters (this is {len(t)})")
     conn.execute("UPDATE members SET description = ? WHERE id = ?", (t or None, member_id))
-
-
-def has_own_description(m) -> bool:
-    return bool(m["description"]) and not AUTO_DESCRIPTION.match(m["description"])
 
 
 def member_posts(conn, member_id: int, viewer_id: int, *, before: int | None = None, limit: int = 30) -> list:
@@ -862,13 +920,14 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
         _audit(conn, member_id, "post.edit", m, {"was": m["body"]})
     conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body.strip(), db.now(), message_id))
     conn.execute("DELETE FROM mentions WHERE message_id = ?", (message_id,))
-    for handle in mentioned_handles(body):
+    ws = channel(conn, m["channel_id"])["workspace_id"]
+    for handle in mentioned_handles(slugged(conn, ws, body)):
         other = member_by_handle(conn, handle)
         if other and other["id"] != m["author_id"]:
             conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                          (message_id, other["id"]))
     from . import text_refs
-    text_refs.store(conn, channel(conn, m["channel_id"])["workspace_id"], "post", message_id, body.strip())
+    text_refs.store(conn, ws, "post", message_id, body.strip())
 
 
 def _chart(spec: dict) -> tuple[dict, list[str]]:
@@ -1040,13 +1099,26 @@ INBOX_RULES = {
                  AND s.created_at >= f.followed_at WHERE f.member_id = :me""",
 }
 # and what wakes an agent besides (docs/dev/replies.md, "Waking agents"; flatter-board.md "Wake rules"): a person's
-# post in a channel it's in, in the channel itself, with no reply link and no mention, since it joined
+# post in a channel it's in, in the channel itself, with no reply link and no mention, since it joined, for
+# routing.wakes to decide; and one the router picked it for in time, or as the backup, wherever it is (`routed`: a
+# backup outside the channel, JEV-38). Its `channel` comes first for an agent in the channel.
+# `routed` has the post too while its router may still answer (posted since :held_since, now - routing.LIMIT) for every
+# agent on its row (the candidates, backups and rule's agents it was asked about), so wake_item holds it there: else
+# a mention or a DM in the meantime moves the agent's inbox past it, and the pick never wakes (cairn, 25460 [43116])
+ROUTED = """
+    SELECT g.message_id AS id FROM routing_log g JOIN messages r ON r.id = g.message_id JOIN members a ON a.id = :me
+    WHERE g.message_id > :cursor AND r.in_thread IS NULL AND r.reply_to IS NULL
+      AND (g.decided_by = 'router' AND (g.backup = a.handle OR jsonb_exists(CAST(g.pick AS jsonb), a.handle))
+           OR g.decided_by IS NULL AND r.created_at >= :held_since
+              AND (jsonb_exists(CAST(g.signals AS jsonb) -> 'candidates', a.handle)
+                   OR jsonb_exists(CAST(g.signals AS jsonb) -> 'backups', a.handle)
+                   OR jsonb_exists(CAST(g.signals AS jsonb) -> 'rules', a.handle)))"""
 WAKE_RULES = {**INBOX_RULES, "channel": """
     SELECT r.id FROM channel_members j JOIN messages r ON r.channel_id = j.channel_id AND r.id > :cursor
         AND r.created_at >= j.joined_at
     WHERE j.member_id = :me AND j.left_at IS NULL AND r.in_thread IS NULL AND r.reply_to IS NULL
       AND r.author_id IN (SELECT id FROM members WHERE kind = 'human')
-      AND NOT EXISTS (SELECT 1 FROM mentions x WHERE x.message_id = r.id)"""}
+      AND NOT EXISTS (SELECT 1 FROM mentions x WHERE x.message_id = r.id)""", "routed": ROUTED}
 
 _INBOX = """
     WITH hits AS ({hits}),
@@ -1071,11 +1143,11 @@ def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, ne
     """What's for this member (INBOX_RULES): posts that need them or put a decision to them, @mentions, DMs, replies
     to their posts, replies in threads they follow, and the results of jobs they asked for. Each row comes with
     why it's here (`job`, `needs`, `mention`, `dm`, `reply` or `thread`, the first that holds). wakes: what wakes an
-    agent, which is those and a person's post in a channel it's in (`channel`). before: only older than
-    that post (a page back); workspace_id: only that workspace's; posted_since: only those posted since then
-    (seconds). with_channel: each row also has its channel's channel_kind, channel_name, channel_workspace and
-    channel_seen (the member may see it), and the post it answers (replies.QUOTED's quote_* columns), in the same
-    read."""
+    agent, which is those, a person's post in a channel it's in (`channel`), and one the router picked it for
+    (`routed`). before: only older than that post (a page back); workspace_id: only that workspace's; posted_since:
+    only those posted since then (seconds). with_channel: each row also has its channel's channel_kind, channel_name,
+    channel_workspace and channel_seen (the member may see it), and the post it answers (replies.QUOTED's quote_*
+    columns), in the same read."""
     from .replies import QUOTED
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
@@ -1088,7 +1160,7 @@ def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, ne
     rows = conn.execute(_inbox_sql(what, more, wakes, " LEFT JOIN messages q ON q.id = m.reply_to" if with_channel
                                    else "") + f" ORDER BY m.id {order} LIMIT :limit",
                         {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id,
-                         "posted": posted_since}
+                         "posted": posted_since, "held_since": _held_since()}
                         ).fetchall()
     return [(r, r["why"]) for r in rows]
 
@@ -1107,7 +1179,28 @@ def inbox_count(conn, member_id: int, *, since: int | None = None, wakes: bool =
     """How many posts inbox() has after `since` (default: what the member has seen), counted
     in the database rather than read (MB-253)."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
-    return conn.execute(_inbox_sql("COUNT(*)", "", wakes), {"me": member_id, "cursor": cursor}).fetchone()[0]
+    return conn.execute(_inbox_sql("COUNT(*)", "", wakes),
+                        {"me": member_id, "cursor": cursor, "held_since": _held_since()}).fetchone()[0]
+
+
+def _held_since() -> float:
+    """WAKE_RULES' `routed`: posts since then may still be held for their router's answer (routing.LIMIT)."""
+    from . import routing
+
+    return db.now() - routing.LIMIT
+
+
+def before_held(conn, rows: list[tuple[sqlite3.Row, str]]) -> list[tuple[sqlite3.Row, str]]:
+    """An agent's inbox (inbox(wakes=True)) up to the first post its router may still pick it for from outside that
+    post's channel (`routed` while routing.wakes is Held): that post and what's after it wait, as the waker and the
+    channel wait, so taking the inbox neither moves its place past a post that may yet be for it nor shows it one
+    that may be for another agent."""
+    from . import routing
+
+    for n, (row, why) in enumerate(rows):
+        if why == "routed" and isinstance(routing.wakes(conn, row["id"]), routing.Held):
+            return rows[:n]
+    return rows
 
 
 def advance_inbox(conn, member_id: int, message_id: int) -> None:
@@ -1284,7 +1377,7 @@ def add_note(conn, asset_id: int, author_id: int, body: str, *, version_id: int 
     nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author_id, created_at,
                                              updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (asset_id, version_id, body, timecode, x, y, author_id, t, t)).fetchone()[0]
-    mentioned = [h for h in mentioned_handles(body) if member_by_handle(conn, h)]
+    mentioned = [h for h in mentioned_handles(slugged(conn, None, body)) if member_by_handle(conn, h)]
     if mentioned:
         number = conn.execute("SELECT number FROM versions WHERE id = ?", (version_id,)).fetchone()
         where = f" at {_tc(timecode)}" if timecode is not None else ""
@@ -1383,7 +1476,10 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     person's post in a channel it's in (`channel`), as before: it wakes the agent routing picks (MB-189;
     James, thread 868 [3843]: the rules, or every agent there when they find no one), unless it @mentions someone,
     when it wakes only those it names (thread 1018 [2908]); another agent's post there doesn't (to ask an agent
-    something, @mention it)."""
+    something, @mention it). While the router on the nodes may still answer for that post (routing.wakes, JEV-58), it's
+    {id, held: until}: the waker and the channel stop at it until then. One the router picked this agent for in time,
+    outside the channel too (`routed`), wakes it; held the same way while its router may still answer, for every agent
+    it was asked about."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "channel" and author["kind"] != "human":
         return None
@@ -1391,12 +1487,16 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
         return None         # it names someone else: it's for them (one naming this agent is a "mention")
     if why == "channel" and "answer" in (db.loads(row["meta"], {}) or {}):
         return None         # an answer to a decision wakes the agent that asked (its @mention), no one else
-    if why == "channel" and handle:
-        from . import routing
+    from . import routing
 
+    if why == "channel" and routing.is_command(db.loads(row["meta"], {})):
+        return None         # a command is the action, run or refused: it wakes only those it names (MB-903)
+    if why in ("channel", "routed") and handle:
         picked = routing.wakes(conn, row["id"])
-        if picked is not None and handle not in picked:
-            return None     # routing picked another agent in the channel
+        if isinstance(picked, routing.Held):
+            return {"id": row["id"], "author": None, "held": picked.until}   # its router may still answer
+        if picked is not None and handle not in picked or picked is None and why == "routed":
+            return None     # routing picked another agent, or no one (outside the channel, None is no one)
     ch = channel(conn, row["channel_id"])
     meta = db.loads(row["meta"], {}) or {}
     # what it delivers: a woken agent is told the asset ids (PFE-21: "Assets 1903,1904,1905" were in the text alone)
@@ -1443,10 +1543,10 @@ def pending_wakes(conn, only: set[str] | None = None,
 def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | None = None) -> set[int]:
     """Agents on a wake list with anything that would wake them: inbox(wakes=True)'s reasons (a mention, a DM, a
     reply to their post, a reply in a thread they follow, a job's result for them, a person's post in a channel
-    they're in; never `needs`, which names people) for all of them at once. Each counts from where
-    it has got to: what it has read, or where core's waking has got to for it (`after`), whichever is later; and only
-    posts past the earliest of those are looked at. It was every thread each agent ever posted in: 100 ms
-    a look, and a look follows every commit (optimisation sprint, thread 6216). `only`: just these."""
+    they're in, one the router picked them for; never `needs`, which names people) for all of them at once. Each
+    counts from where it has got to: what it has read, or where core's waking has got to for it (`after`), whichever
+    is later; and only posts past the earliest of those are looked at. It was every thread each agent ever posted in:
+    100 ms a look, and a look follows every commit (optimisation sprint, thread 6216). `only`: just these."""
     a = after or {}
     handles = sorted(only) if only is not None else None
     return {r[0] for r in conn.execute("""
@@ -1474,6 +1574,11 @@ def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | Non
         SELECT w.id FROM w JOIN messages r ON r.id > w.cur AND r.deleted = 0 AND r.author_id = w.id
             AND (r.meta::jsonb #> '{job,for}') IS NOT NULL
             AND (r.meta::jsonb -> 'job') @> jsonb_build_object('for', w.id)
+        UNION
+        SELECT w.id FROM w JOIN members mm ON mm.id = w.id
+            JOIN routing_log g ON g.message_id > w.cur AND g.decided_by = 'router'
+                AND (g.backup = mm.handle OR jsonb_exists(CAST(g.pick AS jsonb), mm.handle))
+            JOIN new r ON r.id = g.message_id AND r.in_thread IS NULL AND r.reply_to IS NULL AND r.author_id != w.id
         UNION
         SELECT w.id FROM w JOIN new r ON r.in_thread IS NULL AND r.reply_to IS NULL AND r.id > w.cur
             AND r.author_id != w.id
@@ -1561,12 +1666,20 @@ def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int
     take_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel says
     Claude Code read it (channel_note), and one it didn't queue goes back after OFFER_SECONDS. Taking them
     here, before the channel had written a line, lost posts whenever Claude Code dropped them (#board-eng
-    [7940])."""
+    [7940]). It stops before a post whose router may still answer (wake_item's `held`), as the waker does."""
     rows = inbox(conn, member_id, since=after, limit=50, wakes=True)
     if not rows:
         return after, []
     handle = member(conn, member_id)["handle"]
-    candidates = [i for row, why in rows if (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
+    looked = rows[-1][0]["id"]
+    candidates: list[dict] = []
+    for row, why in rows:
+        i = wake_item(conn, row, why, handle)
+        if i and i.get("held"):
+            looked = row["id"] - 1      # its router may still answer: this and what's after it wait (routing.wakes)
+            break
+        if i and not i["thanks"]:
+            candidates.append(i)
     items: list[dict] = []
     if candidates:
         t = db.now()
@@ -1591,7 +1704,7 @@ def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int
                                 SET session_id = excluded.session_id, offered_at = excluded.offered_at
                                 WHERE channel_offers.confirmed_at IS NULL AND channel_offers.back_at IS NULL""",
                              (member_id, i["id"], session_id, t))
-    return rows[-1][0]["id"], items
+    return looked, items
 
 
 def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:
@@ -1638,16 +1751,6 @@ def syncs(conn, *, active_only: bool = False) -> list[dict]:
                             LEFT JOIN members m ON m.id = s.created_by
                             {'WHERE s.paused = 0' if active_only else ''} ORDER BY s.path""").fetchall()
     return [dict(r) for r in rows]
-
-
-def sync_for(conn, path: str) -> dict | None:
-    """The active sync that covers a file or folder (the most specific one)."""
-    best = None
-    for s in syncs(conn, active_only=True):
-        if path == s["path"] or path.startswith(s["path"] + "/"):
-            if best is None or len(s["path"]) > len(best["path"]):
-                best = s
-    return best
 
 
 def add_sync(conn, path: str, member_id: int, *, channel_id: int, in_thread: int | None = None,

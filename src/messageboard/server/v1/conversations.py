@@ -22,7 +22,7 @@ from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOu
                      ChannelFileOut, ChannelMemberOut, ChannelMove, ChannelOut, DecisionOut, EditPost, FollowOut, GroupChanges, GroupOut,
                      InboxCount, InboxItem, InboxPage, InboxSeen, LastPostOut, MentionOut, NeedDone, NeedsYouItem,
                      NewChannel, NewDM, NewGroup, NewPost, Page, PinOut, PostInChannel, PostItemOut, PostOut,
-                     PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
+                     PresentOut, SignInOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
                      ReactionOut, ReadThrough, RenditionOut, ReplyQuoteOut, SearchOut, Settle, SpawnOut, SyncOut,
                      ThreadOut)
 
@@ -342,7 +342,8 @@ def thread_out(c: sqlite3.Connection, me: int, first) -> ThreadOut:
 
 
 def decision_out(r: sqlite3.Row) -> DecisionOut | None:
-    d = (core_db.loads(r["meta"], {}) or {}).get("decision")
+    meta = core_db.loads(r["meta"], {}) or {}
+    d, access = meta.get("decision"), meta.get("access") or {}
     if not d:
         return None
     a = d.get("answer")
@@ -350,7 +351,9 @@ def decision_out(r: sqlite3.Row) -> DecisionOut | None:
                        for_=[encode("member", m) for m in d.get("for", [])], status=d["status"],
                        answer=AnswerOut(by=a["handle"], choice=a.get("choice"), text=a["text"], at=iso(a["at"]),
                                         post=encode("post", a.get("message_id")), how=a.get("how") or "answer")
-                       if a else None)
+                       if a else None,
+                       sign_in=SignInOut(extension=access["server"], machine=access.get("machine"))
+                       if access.get("extension") else None)
 
 
 def cursor(value: str | None) -> int | None:
@@ -413,6 +416,9 @@ def attempt(c: sqlite3.Connection, p, text: str, channel_id: int, in_thread: int
         return None, e.message if isinstance(e, ApiError) else str(e)
     c.execute("RELEASE SAVEPOINT command")
     return mid, None
+
+
+REFUSED = {"refused_command": True}       # the meta of a refused command's words: they wake no one (routing.is_command)
 
 
 def refused(c: sqlite3.Connection, post_id: int, why: str) -> None:
@@ -561,7 +567,7 @@ def make_channel(body: NewChannel, request: Request, idempotency_key: str | None
                                ctx=request.app.state.ctx)
             if mid is None:
                 mid = board.post(c, cid, p.member_id, body.text, attachments=attachments, item_id=item,
-                                 blocks=body.blocks, rows=rows)
+                                 blocks=body.blocks, rows=rows, meta=REFUSED if why else None)
                 if then is not None:
                     then(mid)
                 if why:
@@ -875,7 +881,7 @@ def post_in(ch: str | int, body: NewPost, request: Request, idempotency_key: str
         if mid is None:
             mid = board.post(c, channel["id"], author or p.member_id, body.text, in_thread=in_thread,
                              reply_to=reply_to, also_in_channel=body.also_in_channel, attachments=attachments,
-                             item_id=item, blocks=body.blocks, rows=rows)
+                             item_id=item, blocks=body.blocks, rows=rows, meta=REFUSED if why else None)
             if then is not None:
                 then(mid)
             if why:
@@ -1098,27 +1104,45 @@ def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200),
 @router.get("/workspaces/{ws}/needs-you", response_model=list[NeedsYouItem], tags=["attention"])
 def list_needs_you(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                    x=Depends(core)):
-    """What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered."""
+    """What's waiting on you, newest first: decisions for you, cards that ask you, and runs of yours that are
+    stuck. Questions and requests are …/asked's (MB-849)."""
     return needs_you_items(c, x, p.member_id, w.id)
 
 
+def list_asked(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+               x=Depends(core)):
+    """What's been asked of you, oldest first: agents' questions and requests, and posts that name you (needs), that
+    you haven't answered or cleared (MB-849). Not served itself: ListAsked answers through it."""
+    return waiting_items(c, x, p.member_id, w.id, needs=False)[1]
+
+
 def needs_you_items(c: sqlite3.Connection, x, member_id: int, workspace_id: int) -> list[NeedsYouItem]:
-    """GET …/needs-you's answer, for a needs_you.changed too."""
+    """GET …/needs-you's answer."""
+    return waiting_items(c, x, member_id, workspace_id, asked=False)[0]
+
+
+def waiting_items(c: sqlite3.Connection, x, member_id: int, workspace_id: int, *, needs: bool = True,
+                  asked: bool = True) -> tuple[list[NeedsYouItem], list[NeedsYouItem]]:
+    """(Needs you, Asked of you) in this workspace (decisions.waiting), read together: what a needs_you.changed
+    carries, and Today's rings. A list not asked for comes back empty, its posts unread."""
     read = c.execute(f"""SELECT c.* FROM channels c WHERE c.workspace_id = ? AND {board.visible_sql("c", member_id)}""",
                      (workspace_id,)).fetchall()
     chans = {r["id"]: r for r in read}
-    items = [(r, kind) for r, kind in decisions.needs_you(c, member_id) if r["channel_id"] in chans]
+    parts = [[(r, kind) for r, kind in part if r["channel_id"] in chans] if wanted else []
+             for part, wanted in zip(decisions.waiting(c, member_id), (needs, asked))]
+    items = parts[0] + parts[1]
     posts = posts_out(c, x, member_id, [r for r, _ in items])
-    wanted = list({r["channel_id"] for r, _ in items})
-    outs = {decode("channel", o.id): o for o in channels_out(c, x, member_id, [chans[i] for i in wanted])}
-    return [NeedsYouItem(kind=kind, post=o, channel=outs[r["channel_id"]]) for o, (r, kind) in zip(posts, items)]
+    found = list({r["channel_id"] for r, _ in items})
+    outs = {decode("channel", o.id): o for o in channels_out(c, x, member_id, [chans[i] for i in found])}
+    out = [NeedsYouItem(kind=kind, post=o, channel=outs[r["channel_id"]]) for o, (r, kind) in zip(posts, items)]
+    return out[:len(parts[0])], out[len(parts[0]):]
 
 
 @router.post("/workspaces/{ws}/needs-you/{post}/done", status_code=204, tags=["attention"])
 def done_needs_you(post: str, body: NeedDone | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
                    c: sqlite3.Connection = Depends(conn)):
-    """Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
-    off without acting (`dismissed`)."""
+    """Take an item off Needs you or Asked of you: you dealt with it somewhere else (`complete`, the default), or
+    you're taking it off without acting (`dismissed`)."""
     reason = body.reason if body else "complete"
     if reason not in decisions.DONE_REASONS:
         raise ApiError(400, "invalid_request", f"reason: {' or '.join(decisions.DONE_REASONS)}")

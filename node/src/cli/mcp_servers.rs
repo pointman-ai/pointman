@@ -588,7 +588,7 @@ fn add_one(core: &Core, ws: &str, p: &Plan) -> Result<(Vec<String>, Vec<String>)
     for (what, s, v) in &p.secrets {
         let what = what.strip_prefix("its ").unwrap_or(what);
         let note = format!("the {what} of the MCP server {} (pm import-mcp)", p.name);
-        said.push(super::secrets::store(core, ws, s, v.clone(), &[], Some(&note))?);
+        said.push(super::secrets::store(core, ws, s, super::secrets::env_payload(s, v)?, &[], Some(&note))?);
     }
     let req = json!({"workspace": {"id": ws}, "name": p.name, "mcpServer": p.body});
     let made = typed::call(core, "McpServerService.CreateMcpServer", req)?;

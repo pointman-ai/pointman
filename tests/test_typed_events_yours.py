@@ -142,12 +142,14 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     root = ch["lastPost"]["id"]
 
     def lists(after) -> list[list[dict]]:
-        return [e["needsYouChanged"].get("items", []) for e in of(since(c, james, after), "needsYouChanged")]
+        """Each needs_you.changed's Asked of you (MB-849): a question isn't Needs you's."""
+        return [e["needsYouChanged"].get("asked", []) for e in of(since(c, james, after), "needsYouChanged")]
 
-    # an agent's question for him: the post, whole
+    # an agent's question for him: the post, whole, asked of him and not in Needs you
     eventually(lambda: lists(start) and [i["post"]["id"] for i in lists(start)[-1]] == [root])
     [item] = lists(start)[-1]
     assert item["kind"] == "KIND_QUESTION" and item["post"]["blocks"][0]["text"]["markdown"].startswith("@james which")
+    assert "items" not in of(since(c, james, start), "needsYouChanged")[-1]["needsYouChanged"]
     page = since(c, james, start)
     assert "scene" in {m["handle"] for m in page["linked"]["members"]}
     # the channel comes whole in its channel.created, so it isn't summarised again, and the post is whole too
@@ -169,14 +171,14 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     assert record["channel"] == {"id": ch["id"]} and record["post"] == {"id": root}
     assert record["action"] == {"label": "Open it", "open": f"pointman://channel/{n}?post={at}"}
     assert record["title"] == "terraform apply" and record["updatedAt"].endswith("Z") and int(record["version"]) >= 1
-    assert [i["post"]["id"] for i in got[-1]["needsYouChanged"]["items"]] == [root]   # (and the post still)
+    assert [i["post"]["id"] for i in got[-1]["needsYouChanged"]["asked"]] == [root]   # (and the ask still)
     assert "channel" not in got[-1] and "inThread" not in got[-1]
 
     # done on one of his apps: the list without it
     after = cursor(c, james)
     assert ok(c.post(f"{NEXT}/needsYou:clear", headers=james, json={"post": {"id": root}})) == {}
     [done] = of(since(c, james, after), "needsYouChanged")
-    assert "items" not in done["needsYouChanged"]
+    assert "items" not in done["needsYouChanged"] and "asked" not in done["needsYouChanged"]
     assert [r["id"] for r in done["needsYouChanged"]["records"]] == ["studio/checks/build"]   # (it waits)
     # his alone
     assert not of(since(c, olive, theirs), "needsYouChanged")

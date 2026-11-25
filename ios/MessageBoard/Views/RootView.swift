@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SafariServices
 import SwiftUI
 
@@ -5,6 +6,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
     @State private var pairing: PairingRequest?
+    @Environment(\.webAuthenticationSession) private var webSession
     @State private var reading: ReadingLink?
     /// a link an extension's pane opens, in a sheet (Panes/LinkPanes.swift)
     @State private var linkPane: LinkPane?
@@ -25,10 +27,15 @@ struct RootView: View {
             if let id = AppModel.terminalID(in: url) { showTerminal(id); return }   // pointman://terminal/term_42
             if let link = Marketplace.Link(url) { openExtensions(link); return }    // pointman://extensions[/<publisher>/<id>]
             if PinnedLink.matches(url) { model.go(.pinned); return }                // pointman://pinned (MB-624)
+            if FinishSignInLink.matches(url) { model.signInRefusal = FinishSignInLink.notFromPointman; return }   // MB-820
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
             ConfirmPairingView(request: request)
+        }
+        .alert(model.signInRefusal ?? "", isPresented: Binding(get: { model.signInRefusal != nil },
+                                                              set: { if !$0 { model.signInRefusal = nil } })) {
+            Button("Close", role: .cancel) {}
         }
         .switchesWorkspaceFromLinks()                 // pointman://workspace/<name>, once signed in
         .onAppear {                                   // a call started or joined here: its tile, or the stack's pane
@@ -55,11 +62,20 @@ struct RootView: View {
             }
         }
         .animation(.default, value: model.notice)
+        .saveProgress()                               // a file being saved to the phone, and how it went (MB-915)
         .lookScheme()                                 // inside the app's tint: a theme's own shade wins
         .tint(Color("AccentColor"))
         // links inside messages (messageboard://asset/…) open in the app, in the current tab; web links too
         // unless they open in your browser (app.links.open; James, thread 5404 [7152])
         .environment(\.openURL, OpenURLAction { url in
+            if SignInWindow.isSignIn(url, board: model.api?.baseURL) {   // a sign-in page: the system's sign-in window (MB-820)
+                Task { await SignInWindow.open(url, session: webSession, model: model) }
+                return .handled
+            }
+            if FinishSignInLink.matches(url) {            // one written in a post: not this app's sign-in
+                model.notice = FinishSignInLink.notFromPointman
+                return .handled
+            }
             let scheme = url.scheme?.lowercased()
             if scheme == "http" || scheme == "https", (model.config ?? AppConfig()).linksOpen == .browser { return .systemAction }
             if AccountsConfig.browserOnly(url) { return .systemAction }  // the console: in Safari, where its sign-in is
@@ -142,17 +158,19 @@ struct MainTabs: View {
     @State private var cards = PaneCards()
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// the window's width, once it's laid out
-    @State private var width: CGFloat?
     /// what More shows: its list or a tab, and the tab it showed last
     @State private var moreNav = MoreNav()
 
-    /// The iPad's three columns (SplitView.swift), unless the window is narrow, or its tiles would be too
-    /// narrow for the text size (TilesView.fit): then the iPhone's tabs and panes, one at a time.
+    /// One column, the iPhone's tabs and panes: a compact window, or accessibility text sizes, where a 240–340 pt
+    /// sidebar can't hold the text (GTM-27). Else the iPad's three columns, with the selected thread kept.
+    static func usesStack(sizeClass: UserInterfaceSizeClass?, typeSize: DynamicTypeSize) -> Bool {
+        sizeClass != .regular || typeSize.isAccessibilitySize
+    }
+
     private var wantsColumns: Bool {
-        guard UIDevice.current.userInterfaceIdiom == .pad, sizeClass == .regular else { return false }
-        guard let width else { return true }
-        return TilesView.fit(tiles.tree, width: width - SplitView.list, typeSize: typeSize)
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+              !Self.usesStack(sizeClass: sizeClass, typeSize: typeSize) else { return false }
+        return true
     }
 
     var body: some View {
@@ -163,7 +181,6 @@ struct MainTabs: View {
                 tabs.terminalAccessory(model)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
         // panes (MB-290, MB-342): the iPad's tiles or the iPhone's stack, kept as your layout in core
         .onChange(of: model.columns, initial: true) { _, on in

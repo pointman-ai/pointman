@@ -45,3 +45,26 @@ def test_pins_through_the_typed_routes(env):  # noqa: F811
     assert c.post(f"{NEXT}/posts/{first}:pin", headers=env["mac"], json={}).status_code == 403
     # a node reads what an agent reads (MB-549; ListPostPins names nodes since 294a09cb): its own pins, none of james's
     assert "postPins" not in ok(c.get(f"{NEXT}/pins", headers=env["mac"]))
+
+
+def test_a_pin_says_when_its_thread_was_last_active_and_whats_new(env):  # noqa: F811
+    """MB-849: the Inbox's Pinned sorts by a pin's `activeAt` (its thread's newest reply, else the post's own
+    time) and marks its `unread` replies, as replies.threads counts them."""
+    from datetime import datetime
+
+    def at(text: str) -> float:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    ch = new_channel(c, james, "Pins", "Root")["id"]
+    first = new_post(c, scene, ch, "Worth keeping")
+    pin = ok(c.post(f"{NEXT}/posts/{first['id']}:pin", headers=james, json={"with_thread": True}))["pin"]
+    assert abs(at(pin["activeAt"]) - at(first["createdAt"])) < 0.01 and "unread" not in pin   # no thread yet
+    ok(c.post(f"{NEXT}/follows", headers=james, json={"post": {"id": first["id"]}}), 201)     # how far he's read is kept
+    reply = new_post(c, scene, first["id"], "Two takes in its thread")
+    [listed] = ok(c.get(f"{NEXT}/pins", headers=james))["postPins"]
+    assert abs(at(listed["activeAt"]) - at(reply["createdAt"])) < 0.01 and listed["unread"] == 1
+    # read, nothing new
+    assert ok(c.patch(f"{NEXT}/threads/{first['id']}/readState", json={}, headers=james)) == {}
+    [listed] = ok(c.get(f"{NEXT}/pins", headers=james))["postPins"]
+    assert "unread" not in listed
