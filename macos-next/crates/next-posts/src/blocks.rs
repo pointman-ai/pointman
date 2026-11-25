@@ -1090,7 +1090,7 @@ fn button_of(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, l
         .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
         .when(!enabled, |d| d.opacity(0.55))
         .when(enabled, |d| d.cursor_pointer().on_click(move |_, _, cx| f(cx)))
-        .when_some(node, |d, (ctx, id)| d.child(track(&ctx.rects, id)).when(ringed, |d| d.child(crate::ring::mark(ctx, p, false))))
+        .when_some(node, |d, (ctx, id)| d.child(track(&ctx.rects, id)).when(ringed, |d| d.child(crate::ring::mark(ctx, p, false, 1.))))
         // a long option wraps inside its row rather than running past the card
         .child(if wraps { div().flex_1().min_w_0().child(label) } else { div().whitespace_nowrap().child(label) })
         .into_any_element()
@@ -1170,7 +1170,7 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     div()
                         .id(SharedString::from(format!("{key}-other")))
                         .relative()
-                        .when(ringed, |d| d.child(crate::ring::mark(ctx, p, false)))
+                        .when(ringed, |d| d.child(crate::ring::mark(ctx, p, false, 0.)))
                         .debug_selector(move || if me_decides { format!("decision-other {k}") } else { format!("decision-other-held {k}") })
                         .pl(pt(8.))
                         .text_size(rems(0.8125))

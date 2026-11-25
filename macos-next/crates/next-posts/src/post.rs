@@ -210,7 +210,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     // keeps its time, shown on hover (hover.rs draws it)
     let gutter = if item.show_header {
         let ringed = ring::is_ringed(ctx, &post.id, "author");
-        face(&handle, &name, agent, FACE, p).when(ringed, |d| d.child(ring::mark(ctx, p, !agent))).into_any_element()
+        face(&handle, &name, agent, FACE, p).when(ringed, |d| d.child(ring::mark(ctx, p, !agent, if agent { 1. } else { 0. }))).into_any_element()
     } else {
         div()
             .flex_none()
@@ -425,7 +425,7 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
                 .cursor_pointer()
                 .child(t.name.clone())
                 .when_some(title, |d, _| d)
-                .when(ringed, |d| d.child(ring::mark(ctx, p, true)))
+                .when(ringed, |d| d.child(ring::mark(ctx, p, true, 0.)))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::Open(target.clone()), cx))
                 .into_any_element(),
         );
@@ -439,7 +439,7 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
                 .text_size(rems(0.72))
                 .text_color(p.dim)
                 .child(format!("+{}", post.tasks.len() - 3))
-                .when(ringed, |d| d.child(ring::mark(ctx, p, true)))
+                .when(ringed, |d| d.child(ring::mark(ctx, p, true, 0.)))
                 .into_any_element(),
         );
     }
@@ -458,7 +458,7 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
                 .text_size(rems(0.72))
                 .cursor_pointer()
                 .child(format!("↗ {host}"))
-                .when(ringed, |d| d.child(ring::mark(ctx, p, true)))
+                .when(ringed, |d| d.child(ring::mark(ctx, p, true, 0.)))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::Open(url.clone()), cx))
                 .into_any_element(),
         );

@@ -422,8 +422,8 @@ mod tests {
         draw(cx);
     }
 
-    /// The ring painted round `sel`'s element as `ring::mark` draws it (3px out from inside its border: 2px from a
-    /// button's 1px border, 3px from Other…, which has none), on the frame the key drew or the one after (a new post's rows
+    /// The ring painted round `sel`'s element as `ring::mark` draws it (its line and the gap inside it, 4px out, from a
+    /// button with a border and from Other…, which has none), on the frame the key drew or the one after (a new post's rows
     /// are painted a frame after they're measured). With the posts a cached view (as in the app), gpui records a
     /// selector's bounds only on a frame that paints it, and the ring has never been there before: found, the cached
     /// posts were painted again with the ring moved, as James sees it. Err: where the ring and the element were.
@@ -433,7 +433,9 @@ mod tests {
             let (r, b) = (cx.debug_bounds("post-ring"), cx.debug_bounds(sel));
             let ok = match (r, b) {
                 (Some(r), Some(b)) => {
-                    let out = |x: gpui::Pixels| (1.0..=4.0).contains(&f32::from(x));
+                    // its line and the gap inside it, so it's seen round a button of its own blue
+                    let want = next_posts::ring::GAP + next_posts::ring::LINE;
+                    let out = |x: gpui::Pixels| (f32::from(x) - want).abs() <= 0.5;
                     out(b.origin.x - r.origin.x)
                         && out(b.origin.y - r.origin.y)
                         && out(r.origin.x + r.size.width - b.origin.x - b.size.width)
