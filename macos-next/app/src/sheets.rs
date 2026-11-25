@@ -1488,66 +1488,58 @@ mod tests {
         assert!(handles("zzz").is_empty());
     }
 
+    /// ⌘N: a channel with its first post, by its keys; it opens, the keys in its posts.
     #[gpui::test]
-    fn new_thread_by_its_keys_posts_in_the_open_channel_and_opens_it(cx: &mut TestAppContext) {
+    fn new_channel_with_a_post_by_its_keys_makes_it_and_opens_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, |_| {});
-        root.update(cx, |r, _| {
-            r.open_place(Place::Channel("grp_3".into()));
-            r.area = Area::List;
-        });
-        draw(cx);
-        let before = fixture.borrow().threads("grp_3").len();
+        let before = fixture.borrow().channels().len();
         press(cx, "cmd-n");
         assert_eq!(kind(&root, cx), Some(Kind::Thread), "⌘N");
-        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().channel.clone()).as_deref(), Some("grp_3"), "the open channel");
-        let (label, _, focused) = node(cx, A_SHEET_FIELD0).expect("the title's node");
-        assert!(label == "Title" && focused, "the keys in the title");
-        assert_eq!(node(cx, A_SHEET_WHERE).map(|n| n.0).as_deref(), Some("Post in pm-pointman"));
+        assert_eq!(root.read_with(cx, |r, _| r.sheet_title()), "New channel");
+        let (label, _, focused) = node(cx, A_SHEET_FIELD0).expect("the name's node");
+        assert!(label == "Name" && focused, "the keys in the name");
         assert_eq!(node(cx, A_SHEET_NOTE).map(|n| n.0).as_deref(), Some("Attach Files\u{2026}"), "files can go with it");
-        // ⌘↩ does nothing without a title
+        // ⌘↩ does nothing without a name
         press(cx, "cmd-enter");
         assert_eq!(kind(&root, cx), Some(Kind::Thread));
         typed(cx, "Launch plan");
-        // Tab to the text, Return breaks its line, ⇧Tab back, Return in the title goes to the text
+        // Tab to the text, Return breaks its line, ⇧Tab back, Return in the name goes to the text
         press(cx, "tab");
         assert!(node(cx, A_SHEET_FIELD0 + 1).unwrap().2, "Tab: the text");
         typed(cx, "Who's on it?");
         press(cx, "enter");
         typed(cx, "Me.");
         press(cx, "shift-tab");
-        assert!(node(cx, A_SHEET_FIELD0).unwrap().2, "⇧Tab: the title");
+        assert!(node(cx, A_SHEET_FIELD0).unwrap().2, "⇧Tab: the name");
         press(cx, "enter");
-        assert!(node(cx, A_SHEET_FIELD0 + 1).unwrap().2, "Return in the title: the text");
+        assert!(node(cx, A_SHEET_FIELD0 + 1).unwrap().2, "Return in the name: the text");
         assert_eq!(values(&root, cx), ["Launch plan", "Who's on it?\nMe."]);
         // j is typed, not the list's
         typed(cx, "j");
         assert_eq!(values(&root, cx)[1], "Who's on it?\nMe.j");
         press(cx, "backspace");
         press(cx, "cmd-enter");
-        assert_eq!(kind(&root, cx), None, "posted: the sheet closes");
-        let list = fixture.borrow().threads("grp_3");
-        assert_eq!(list.len(), before + 1);
-        let made = list[0].clone();
-        assert_eq!(made.title, "Launch plan");
-        assert_eq!(next_board::post_text(&fixture.borrow().posts(&made.id)[0]), "Who's on it?\nMe.");
-        assert_eq!(open_thread(&root, cx).as_deref(), Some(made.id.as_str()), "and it opens");
-        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel("grp_3".into()), Area::Thread)));
+        assert_eq!(kind(&root, cx), None, "made: the sheet closes");
+        assert_eq!(fixture.borrow().channels().len(), before + 1);
+        let made = channel_named(&fixture, "Launch plan");
+        assert_eq!(next_board::post_text(&fixture.borrow().posts(&made)[0]), "Who's on it?\nMe.");
+        assert_eq!(open_thread(&root, cx).as_deref(), Some(made.as_str()), "and it opens");
+        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel(made.clone()), Area::Thread)));
         // the draft went with it
         press(cx, "cmd-n");
         assert_eq!(values(&root, cx), ["", ""]);
     }
 
-    /// New Thread's files (VEL-102), as Swift's sheet takes them: a chip each, named for VoiceOver with its size and
+    fn channel_named(f: &Fixture, name: &str) -> String {
+        f.borrow().channels().into_iter().find(|c| c.name.as_deref() == Some(name)).map(|c| c.id).expect("the channel")
+    }
+
+    /// A new channel's files (VEL-102), as Swift's sheet takes them: a chip each, named for VoiceOver with its size and
     /// its remove button; one it can't take says why; × takes one off; Esc keeps them with the words for the next ⌘N;
     /// and the thread's first post names them (the fixture's way: a 📎 line each, the bytes kept with the post).
     #[gpui::test]
-    fn new_thread_takes_files_keeps_them_on_esc_and_its_first_post_names_them(cx: &mut TestAppContext) {
+    fn a_new_channel_takes_files_keeps_them_on_esc_and_its_first_post_names_them(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, |_| {});
-        root.update(cx, |r, _| {
-            r.open_place(Place::Channel("grp_3".into()));
-            r.area = Area::List;
-        });
-        draw(cx);
         let dir = std::env::temp_dir().join(format!("next-sheet-files-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("plan.txt"), dir.join("shot.png"));
@@ -1574,9 +1566,8 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().files.len()), 1, "kept with the draft");
         press(cx, "cmd-enter");
         assert_eq!(kind(&root, cx), None, "posted");
-        let made = fixture.borrow().threads("grp_3")[0].clone();
-        assert_eq!(made.title, "With files");
-        let first = fixture.borrow().posts(&made.id)[0].clone();
+        let made = channel_named(&fixture, "With files");
+        let first = fixture.borrow().posts(&made)[0].clone();
         assert!(next_board::post_text(&first).contains("plan.txt"), "its first post names the file: {}", next_board::post_text(&first));
         assert!(fixture.borrow().uploads().iter().any(|(post, f, bytes)| *post == first.id && f.name == "plan.txt" && bytes.len() == 12), "its bytes went with it");
         press(cx, "cmd-n");
@@ -1584,60 +1575,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Post in, as Swift's Picker: a pop-up button with the channel it's in; its list has every channel, the one it's
-    /// in ticked; Esc shuts the list and not the sheet; a channel picked from it is where the thread goes.
+    /// Browse channels: the ones you're not in, narrowed by name and topic; ↓ picks, Return joins it and opens it.
     #[gpui::test]
-    fn new_thread_post_in_lists_the_channels_and_posts_in_the_one_picked(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, |_| {});
-        let click = |root: &Entity<Root>, cx: &mut VisualTestContext, id: u64| {
-            let req = ActionRequest { action: A11yAction::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
-            let done = cx.update(|_, cx| root.update(cx, |r, cx| r.sheet_act(&req, cx)));
+    fn browse_lists_what_youre_not_in_and_return_joins_it(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, |b| {
+            b.leave_channel("ch_34001").unwrap();
+            b.leave_channel("ch_34002").unwrap();
+        });
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.open_side_panel(crate::sidebar::SidePanel::Browse, window, cx)));
             draw(cx);
-            done
         };
-        root.update(cx, |r, _| {
-            r.open_place(Place::Channel("grp_3".into()));
-            r.area = Area::List;
-        });
-        draw(cx);
-        press(cx, "cmd-n");
-        let channels = fixture.borrow().channels();
-        let (label, value, _) = node(cx, A_SHEET_WHERE).expect("Post in's node");
-        assert_eq!((label.as_str(), value.as_str()), ("Post in pm-pointman", "#pm-pointman"));
-        assert!(node(cx, A_SHEET_ROW0).is_none(), "its list shut");
-        assert!(click(&root, cx, A_SHEET_WHERE), "a click opens its list");
-        let listed: Vec<String> = (0..channels.len()).filter_map(|i| node(cx, A_SHEET_ROW0 + i as u64).map(|n| n.0)).collect();
-        assert_eq!(listed, channels.iter().map(place_name).collect::<Vec<_>>(), "every channel");
-        let here = channels.iter().position(|c| c.id == "grp_3").unwrap();
-        let ticked = cx.update(|window, cx| {
-            next_ui::a11y::nodes(cx, window.window_handle().window_id()).into_iter().find(|(n, _)| n.0 == A_SHEET_ROW0 + here as u64).map(|(_, n)| n.is_selected())
-        });
-        assert_eq!(ticked, Some(Some(true)), "the one it's in, ticked");
-        press(cx, "escape");
-        assert_eq!(kind(&root, cx), Some(Kind::Thread), "Esc shuts the list, not the sheet");
-        assert!(node(cx, A_SHEET_ROW0).is_none());
-        let other = channels.iter().position(|c| c.id != "grp_3" && !next_board::is_dm(c)).unwrap();
-        let id = channels[other].id.clone();
-        assert!(click(&root, cx, A_SHEET_WHERE));
-        assert!(click(&root, cx, A_SHEET_ROW0 + other as u64), "a channel from the list");
-        root.read_with(cx, |r, _| {
-            let s = r.sheet.as_ref().unwrap();
-            assert_eq!((s.channel.as_deref(), s.picking), (Some(id.as_str()), false), "picked, and the list shut");
-        });
-        assert_eq!(node(cx, A_SHEET_WHERE).map(|n| n.1), Some(place_name(&channels[other])));
-        let before = fixture.borrow().threads(&id).len();
-        typed(cx, "Somewhere else");
-        press(cx, "cmd-enter");
-        assert_eq!(kind(&root, cx), None, "posted");
-        assert_eq!(fixture.borrow().threads(&id).len(), before + 1, "in the channel picked");
+        open(cx);
+        assert_eq!(kind(&root, cx), Some(Kind::Browse));
+        let listed = |cx: &mut VisualTestContext| cx.update(|_, cx| root.read(cx).sheet_channels(cx).unwrap_or_default().iter().map(next_board::title).collect::<Vec<_>>());
+        let mut all = listed(cx);
+        all.sort();
+        assert_eq!(all, ["Release 16", "Release 17"]);
+        assert!(node(cx, A_SHEET_ROW0).is_some_and(|n| n.0.ends_with(", join")), "its rows are in the tree");
+        press(cx, "down");
+        let second = listed(cx)[1].clone();
+        assert_eq!(cx.update(|_, cx| root.read(cx).sheet_picked_channel(cx).map(|c| next_board::title(&c))), Some(second));
+        typed(cx, "release 17");
+        assert_eq!(listed(cx), ["Release 17"], "narrowed, and the first is picked again");
+        press(cx, "enter");
+        assert_eq!(kind(&root, cx), None);
+        assert!(fixture.borrow().channels().iter().any(|c| c.id == "ch_34001"), "in it");
+        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel("ch_34001".into()), Area::Thread), "and it's open"));
+        open(cx);
+        typed(cx, "nothing like it");
+        assert!(listed(cx).is_empty());
+        press(cx, "enter");
+        assert_eq!(kind(&root, cx), Some(Kind::Browse), "nothing to join: it stays");
     }
 
     #[gpui::test]
-    fn new_thread_refused_keeps_the_words_and_says_why_and_esc_keeps_them_for_next_time(cx: &mut TestAppContext) {
+    fn a_new_channel_refused_keeps_the_words_and_says_why_and_esc_keeps_them_for_next_time(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, |b| b.create_refuse = Some("This device is offline.".into()));
-        // not in a channel: the first that isn't a DM
         press(cx, "cmd-n");
-        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().channel.clone()).as_deref(), Some("grp_2"));
         typed(cx, "Plan");
         press(cx, "tab");
         typed(cx, "Words");
@@ -1655,12 +1630,12 @@ mod tests {
         assert_eq!(values(&root, cx), ["Plan", "Words"], "kept for next time");
         fixture.borrow_mut().create_refuse = None;
         press(cx, "cmd-enter");
-        assert_eq!(kind(&root, cx), None, "posted once core takes it");
-        assert_eq!(fixture.borrow().threads("grp_2")[0].title, "Plan");
+        assert_eq!(kind(&root, cx), None, "made once core takes it");
+        channel_named(&fixture, "Plan");
     }
 
     #[gpui::test]
-    fn new_channel_creates_with_return_and_opens_it_and_a_taken_name_stays_with_cores_words(cx: &mut TestAppContext) {
+    fn new_channel_creates_with_return_and_opens_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, |_| {});
         press(cx, "alt-cmd-n");
         assert_eq!(kind(&root, cx), Some(Kind::Channel), "⌥⌘N");
@@ -1668,27 +1643,17 @@ mod tests {
         // Return does nothing while the name is blank
         press(cx, "enter");
         assert_eq!((kind(&root, cx), error(&root, cx)), (Some(Kind::Channel), None));
-        typed(cx, "General");
+        typed(cx, "Look Dev");
         press(cx, "tab");
         assert!(node(cx, A_SHEET_FIELD0 + 1).unwrap().2, "Tab: Topic");
         typed(cx, "Everyone");
-        let n = fixture.borrow().channels().len();
-        press(cx, "enter");
-        assert_eq!(error(&root, cx).as_deref(), Some("#general already exists"), "core's words");
-        assert_eq!(values(&root, cx), ["General", "Everyone"], "kept");
-        assert_eq!(fixture.borrow().channels().len(), n);
-        // a free name
-        press(cx, "shift-tab");
-        press(cx, "cmd-a");
-        typed(cx, "Look Dev");
-        assert_eq!(values(&root, cx)[0], "Look Dev", "⌘A went to the field");
         press(cx, "enter");
         assert_eq!(kind(&root, cx), None, "made: the sheet closes");
-        let made = fixture.borrow().channels().into_iter().find(|c| c.name.as_deref() == Some("look-dev")).expect("made");
-        assert_eq!(made.topic.as_deref(), Some("Everyone"));
+        let made = channel_named(&fixture, "Look Dev");
+        assert_eq!(fixture.borrow().channel(&made).and_then(|c| c.topic).as_deref(), Some("Everyone"));
         root.read_with(cx, |r, _| {
-            assert_eq!((r.place.clone(), r.area), (Place::Channel(made.id.clone()), Area::List), "and it opens");
-            assert!(r.rows.iter().any(|row| row.place() == Some(&Place::Channel(made.id.clone()))), "in the sidebar");
+            assert_eq!((r.place.clone(), r.area), (Place::Channel(made.clone()), Area::Thread), "and it opens");
+            assert!(r.rows.iter().any(|row| row.place() == Some(&Place::Channel(made.clone()))), "in the sidebar");
         });
     }
 
@@ -1719,13 +1684,12 @@ mod tests {
         press(cx, "enter");
         assert_eq!(kind(&root, cx), None, "opened");
         assert_eq!(fixture.borrow().channels().len(), n, "the DM you had");
-        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel("grp_11".into()), Area::List)));
+        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel("ch_36001".into()), Area::Thread)));
         // someone you've no DM with: a new one
         press(cx, "shift-cmd-n");
         typed(cx, "vel23");
         press(cx, "enter");
-        let dm = fixture.borrow().channels().last().cloned().unwrap();
-        assert_eq!(next_board::title(&dm), "vel23");
+        let dm = fixture.borrow().channels().into_iter().find(|c| next_board::title(c) == "vel23").expect("the new DM");
         root.read_with(cx, |r, _| assert_eq!(r.place, Place::Channel(dm.id.clone())));
     }
 

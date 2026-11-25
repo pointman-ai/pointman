@@ -371,8 +371,9 @@ mod tests {
             titles(&r),
             [
                 "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
-                "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
-                "James Briggs", "Airlane"
+                "pm-velocity", "Planning", "Updates", "VEL-29 shell: window and sidebar", "Spike results", "pm-pointman", "Release 18", "Node settings", "Ideas",
+                "general", "Welcome", "Lunch", "random", "Every block", "Links", "Channels", "Release 17", "Release 16", "Direct messages",
+                "James Briggs", "Airlane", "Browse channels"
             ]
         );
         assert!(matches!(r[0], Row::Item { badge: Some(_), tone: Tone::NeedsYou, .. }));
@@ -473,13 +474,49 @@ mod tests {
 
     #[test]
     fn folding_hides_what_is_under() {
-        let b = FixtureBoard::new();
-        let mut folded: HashSet<String> = ["projects".to_string(), "group:Team".to_string()].into();
+        let mut b = FixtureBoard::new();
+        b.fold_group("grp_3", true).unwrap();
+        let mut folded: HashSet<String> = ["projects".to_string(), "loose".to_string()].into();
         let t = titles(&rows(&b, None, &folded, 0));
-        assert!(!t.contains(&"Velocity".to_string()) && !t.contains(&"general".to_string()));
-        assert!(t.contains(&"Team".to_string()) && t.contains(&"pm-velocity".to_string()));
+        assert!(!t.contains(&"Velocity".to_string()) && !t.contains(&"Release 17".to_string()) && !t.contains(&"Ideas".to_string()));
+        assert!(t.contains(&"pm-pointman".to_string()) && t.contains(&"Planning".to_string()) && t.contains(&"Channels".to_string()));
         folded.insert("board".into());
         assert_eq!(titles(&rows(&b, None, &folded, 0)).last().unwrap(), "Board");
+    }
+
+    /// A long group shows its unread and active channels, then "Show all N", which shows the rest and then "Show fewer";
+    /// a short one shows whole.
+    #[test]
+    fn a_long_group_shows_whats_new_and_show_all_shows_the_rest() {
+        let now = 1_800_000_000;
+        let ch = |n: i32, unread: i32, ago: i64| -> Channel {
+            let mut c = FixtureBoard::new().channels()[0].clone();
+            (c.id, c.unread, c.mentions) = (format!("ch_{n}"), unread, 0);
+            if let Some(t) = c.last_post_at.as_option_mut() {
+                t.seconds = now - ago;
+            }
+            c
+        };
+        let month = 30 * 24 * 3600;
+        let all: Vec<Channel> = (0..12).map(|n| ch(n, (n == 3) as i32, if n < 2 { 60 } else { month })).collect();
+        let (shown, more) = listed("grp_1", all.iter().collect(), &HashSet::new(), now);
+        assert_eq!(shown.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["ch_0", "ch_1", "ch_3"], "active, and unread");
+        assert_eq!(more.map(|r| r.title().to_string()).as_deref(), Some("Show all 12"));
+        let (shown, more) = listed("grp_1", all.iter().collect(), &["all:grp_1".to_string()].into(), now);
+        assert_eq!((shown.len(), more.map(|r| r.title().to_string()).as_deref()), (12, Some("Show fewer")));
+        let (shown, more) = listed("grp_1", all.iter().take(SHORT).collect(), &HashSet::new(), now);
+        assert_eq!((shown.len(), more), (SHORT, None), "a short one shows whole");
+    }
+
+    /// A DM you've put in a group is listed there, not under Direct messages.
+    #[test]
+    fn a_dm_in_a_group_is_listed_there() {
+        let mut b = FixtureBoard::new();
+        b.move_channel("ch_35001", Some("grp_1"), None).unwrap();
+        let t = titles(&rows(&b, None, &HashSet::new(), 0));
+        let at = |w: &str| t.iter().position(|x| x == w).unwrap();
+        assert_eq!(at("James Briggs"), at("general") + 1);
+        assert_eq!(at("Airlane"), at("Direct messages") + 1);
     }
 
     #[test]
@@ -491,6 +528,7 @@ mod tests {
         assert_eq!(step(&r, dm + 1, -1), dm - 1);
         assert_eq!(step(&r, 0, -1), 0);
         assert_eq!(step(&r, last(&r), 1), last(&r));
+        assert_eq!(r[last(&r)].panel(), Some(SidePanel::Browse));
         assert_eq!(first(&r), 0);
     }
 
@@ -521,8 +559,8 @@ mod tests {
         let b = FixtureBoard::new();
         let r = rows(&b, None, &HashSet::new(), 0);
         let at = r.iter().position(|x| x.title() == "Direct messages").unwrap();
-        assert_eq!(titles(&r[at + 1..]), ["James Briggs", "Airlane"]);
-        let airlane = b.channels().into_iter().find(|c| c.id == "grp_11").unwrap();
+        assert_eq!(titles(&r[at + 1..at + 3]), ["James Briggs", "Airlane"]);
+        let airlane = b.channels().into_iter().find(|c| c.id == "ch_36001").unwrap();
         assert_eq!(dm_title(&airlane, &b.me(), &b.members()), "Airlane");
         assert_eq!(dm_title(&airlane, &b.me(), &[]), "airlane", "not on the board: the channel's own title");
     }
@@ -530,6 +568,9 @@ mod tests {
     #[test]
     fn channel_order_is_groups_first() {
         let b = FixtureBoard::new();
-        assert_eq!(channel_order(&rows(&b, None, &HashSet::new(), 0)), ["grp_2", "grp_3", "grp_1", "grp_5", "grp_4", "grp_10", "grp_11"]);
+        assert_eq!(
+            channel_order(&rows(&b, None, &HashSet::new(), 0)),
+            ["ch_28818", "ch_17421", "ch_30001", "ch_30002", "ch_31001", "ch_31002", "ch_31003", "ch_32001", "ch_32002", "ch_30003", "ch_33001", "ch_34001", "ch_34002", "ch_35001", "ch_36001"]
+        );
     }
 }
