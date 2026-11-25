@@ -145,7 +145,7 @@ struct GalleryImage: Identifiable, Hashable {
     var save: Saveable? = nil
 }
 
-/// Full screen: pinch or double-tap to zoom, swipe to the thread's other images. Closing it
+/// Full screen: pinch or double-tap to zoom, swipe to the channel's other images. Closing it
 /// reports where you ended up, so the page behind follows.
 struct ZoomGallery: View {
     @Environment(AppModel.self) private var model
@@ -427,7 +427,7 @@ struct ModelViewer: View {
     }
 
     /// The model, read away from the main actor: a big USDZ parsed there froze the app, spinner and all,
-    /// after Rotate in 3D (iobugs, thread 7376).
+    /// after Rotate in 3D (iobugs, channel 7376).
     nonisolated static func scene(at url: URL) async throws -> SCNScene {
         try SCNScene(url: url, options: [.checkConsistency: false])
     }
@@ -517,7 +517,7 @@ struct DocumentViewer: View {
 extension DocumentViewer {
     /// A text file's words in pieces of `lines` lines, read and cut away from the main actor. An agent's log can
     /// be megabytes, and drawn as one Text it was laid out whole on the main thread: 14 s for 1 MB under load
-    /// (iobugs, thread 7376). Each piece is a Text of its own in a lazy stack, so only those on screen are.
+    /// (iobugs, channel 7376). Each piece is a Text of its own in a lazy stack, so only those on screen are.
     nonisolated static func text(at url: URL, lines: Int = 100) async throws -> [String] {
         pieces(try String(contentsOf: url, encoding: .utf8), lines: lines)
     }

@@ -144,7 +144,7 @@ fn s01d_a_paste_goes_in_whole(cx: &mut TestAppContext) {
 
 /// A post in the API's own JSON, by `who`, at the end of `thread` (as the stream would bring it).
 fn post_json(id: &str, thread: &str, who: (&str, &str), blocks: serde_json::Value) -> next_board::Post {
-    serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": thread}, "author": {"id": who.0, "name": who.1},
+    serde_json::from_value(serde_json::json!({"id": id, "channel": {"id": thread}, "author": {"id": who.0, "name": who.1},
         "createdAt": "2026-11-07T09:30:00Z", "blocks": blocks}))
     .expect("a post")
 }
@@ -271,7 +271,8 @@ fn s01c_show_more_stays_open(cx: &mut TestAppContext) {
     // the thread left and opened again
     s.update(|r, _| r.open_item(1));
     assert_ne!(s.thread().as_deref(), Some(thread.as_str()), "another thread");
-    s.update(|r, _| r.open_item(0));
+    // (read, it has left the Inbox: back by its own place)
+    s.update(|r, _| r.open_place(Place::Channel(thread.clone())));
     s.draw();
     assert_eq!(s.thread().as_deref(), Some(thread.as_str()), "back");
     // the reopened thread opens at its newest: the plan, two posts up, brought into view to read its height
@@ -357,7 +358,7 @@ fn s02_l_goes_into_the_posts(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s02_thread_list_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    s.inbox_with(4);
+    s.inbox_with(3);
     s.update(|r, _| r.open_item(0));
     assert_eq!(s.area(), Area::List, "the list has the keys");
     s.press("j");
@@ -781,7 +782,7 @@ fn s08_typing_goes_with_the_focus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s08_two_thread_panels_by_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    in_the_posts(&mut s, 4);
+    in_the_posts(&mut s, 2);
     let titles = s.read(|r| [r.items[0].title.clone(), r.items[1].title.clone()]);
     s.press("ctrl+w>v 1 ctrl+shift+cmd+left ctrl+w>h g>g j");
     assert_eq!(s.area(), Area::List, "the list has the keys");
@@ -1127,10 +1128,10 @@ needs! {
 
 // ---- refs: Open a Reference… (⌥⌘L), its thread and channel parts (Refs.swift)
 
-/// refs (1). ⌥⌘L on a thread-list row lists what it names, its thread first, then its channel; the picker's field has
-/// the keys and the tree's focus; ↩ opens the thread, the keys in its posts
+/// refs (1). ⌥⌘L on a row of the Inbox lists what it names, its channel, once; the picker's field has the keys and the
+/// tree's focus; ↩ opens the channel, the keys in its posts
 #[gpui::test]
-fn g_refs_row_names_its_thread_first(cx: &mut TestAppContext) {
+fn g_refs_row_names_its_channel_once(cx: &mut TestAppContext) {
     use pointman_next::root::refs::{A_REFS, A_REFS_FIELD, A_REFS_ROW0, Level, Target};
     let mut s = harness::open(cx);
     s.inbox_with(2);
@@ -1140,14 +1141,13 @@ fn g_refs_row_names_its_thread_first(cx: &mut TestAppContext) {
     s.press("opt+cmd+l");
     let refs = s.read(|r| r.refs.clone()).expect("⌥⌘L: the picker is up");
     assert_eq!(refs.level, Level::Row);
-    assert_eq!(refs.targets[0].target, Target::Thread(row_thread.clone()), "its thread first");
-    assert!(matches!(refs.targets.get(1).map(|t| &t.target), Some(Target::Channel(_))), "then its channel");
+    assert_eq!(refs.targets.iter().map(|t| t.target.clone()).collect::<Vec<_>>(), [Target::Channel(row_thread.clone())], "its channel, once");
     // the tree: a dialog named for the row, its field with the focus, its rows named
     let nodes = s.nodes();
     let label = |id: u64| nodes.iter().find(|(n, _)| *n == id).and_then(|(_, n)| n.label().map(str::to_string));
     assert_eq!(label(A_REFS), Some(format!("Open a Reference: {}", refs.title)));
     assert_eq!(s.focused().0, A_REFS_FIELD, "its field has the keys");
-    assert_eq!(label(A_REFS_ROW0), Some(format!("1 {}, Thread", refs.targets[0].title)));
+    assert_eq!(label(A_REFS_ROW0), Some(format!("1 {}, Channel", refs.targets[0].title)));
     // keys in the picker aren't the list's: j is typed, ⌫ takes it back
     let item = s.read(|r| r.item_ix);
     s.press("j");
@@ -1155,7 +1155,7 @@ fn g_refs_row_names_its_thread_first(cx: &mut TestAppContext) {
     s.press("backspace");
     s.press("enter");
     assert!(s.read(|r| r.refs.is_none()), "↩ closed the picker");
-    assert_eq!((s.thread(), s.area()), (Some(row_thread), Area::Thread), "and opened its thread, the keys in its posts");
+    assert_eq!((s.place(), s.thread(), s.area()), (Place::Channel(row_thread.clone()), Some(row_thread), Area::Thread), "and opened it, the keys in its posts");
 }
 
 /// refs (3). a selected post's machine: ⌥⌘L on it is "<author>'s post", its author first (whose profile isn't in Next
@@ -1202,13 +1202,14 @@ fn g_refs_post_machine_opens_machines_at_it(cx: &mut TestAppContext) {
 }
 
 /// refs (5). no post selected, the reply box with the keys: ⌥⌘L lists the thread's header, its channel first; Esc gives
-/// the keys back to the reply box; ↩ opens the channel, no thread open, the keys in its list
+/// the keys back to the reply box; ↩ opens the channel, the keys in its posts
 #[gpui::test]
 fn g_refs_header_names_its_channel_first(cx: &mut TestAppContext) {
     use pointman_next::root::refs::{Level, Target};
     let mut s = harness::open(cx);
-    let channel = s.inbox_with(2);
+    s.inbox_with(2);
     s.update(|r, _| r.open_item(1));
+    let channel = s.thread().expect("the second one, open");
     s.press("opt+cmd+r");
     assert!(s.typing());
     s.press("opt+cmd+l");
@@ -1221,7 +1222,7 @@ fn g_refs_header_names_its_channel_first(cx: &mut TestAppContext) {
     s.press("opt+cmd+l");
     s.press("enter");
     assert!(s.read(|r| r.refs.is_none()), "↩ closed the picker");
-    assert_eq!((s.place(), s.thread(), s.area()), (Place::Channel(channel), None, Area::List), "the channel, no thread open, the keys in its list");
+    assert_eq!((s.place(), s.thread(), s.area()), (Place::Channel(channel.clone()), Some(channel), Area::Thread), "the channel, the keys in its posts");
 }
 
 /// refs (typing and numbers). typed words find a reference by its words or kind, its number kept; a number with
@@ -1235,25 +1236,26 @@ fn g_refs_typed_words_and_numbers(cx: &mut TestAppContext) {
     s.press("opt+cmd+l");
     s.press("c h a n");
     let rows = s.read(|r| r.refs.as_ref().map(|x| x.rows().into_iter().map(|(n, t)| (n, t.target.clone())).collect::<Vec<_>>()));
-    assert_eq!(rows, Some(vec![(2, Target::Channel(channel.clone()))]), "chan finds the channel, still number 2");
+    assert_eq!(rows, Some(vec![(1, Target::Channel(channel.clone()))]), "chan finds the channel by its kind");
     s.press("escape");
     s.press("opt+cmd+l");
-    s.press("2");
-    assert_eq!((s.place(), s.thread()), (Place::Channel(channel.clone()), None), "2 with nothing typed opened the channel");
+    s.press("1");
+    assert_eq!((s.place(), s.thread()), (Place::Channel(channel.clone()), Some(channel)), "1 with nothing typed opened the channel");
 
     // a click from the tree on a row opens it too (agent-desktop's way in)
+    let next = s.inbox_with(1);
     s.press("g g");
     s.press("opt+cmd+l");
     let click = next_ui::accesskit::ActionRequest {
         action: next_ui::accesskit::Action::Click,
         target_tree: next_ui::accesskit::TreeId::ROOT,
-        target_node: next_ui::accesskit::NodeId(pointman_next::root::refs::A_REFS_ROW0 + 1),
+        target_node: next_ui::accesskit::NodeId(pointman_next::root::refs::A_REFS_ROW0),
         data: None,
     };
     s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
     s.draw();
     assert!(s.read(|r| r.refs.is_none()), "the click closed the picker");
-    assert_eq!((s.place(), s.thread()), (Place::Channel(channel), None), "and opened row 2, the channel");
+    assert_eq!((s.place(), s.thread()), (Place::Channel(next.clone()), Some(next)), "and opened row 1, the channel");
 }
 
 /// refs (the rest). the sidebar's references (you, from its foot) need profiles: no picker, the status says why. A
@@ -1271,7 +1273,7 @@ fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
     s.press("opt+cmd+l");
     let refs = s.read(|r| r.refs.clone()).expect("a selected post: the picker is up");
     assert_eq!(refs.level, Level::Post);
-    assert!(refs.targets.iter().all(|t| !matches!(t.target, Target::Thread(_) | Target::Channel(_))), "the post's own references");
+    assert!(refs.targets.iter().all(|t| !matches!(t.target, Target::Channel(_))), "the post's own references");
 }
 
 // ---- 4. ⌘B (main.swift:4489)
@@ -1487,20 +1489,24 @@ fn g_sidebar_keys(cx: &mut TestAppContext) {
     s.press("opt+cmd+1");
     assert_eq!(s.area(), Area::Sidebar, "⌥⌘1: the sidebar has the keys");
     s.press("opt+cmd+2");
-    assert_eq!(s.area(), Area::List, "⌥⌘2: the thread list has them");
+    assert_eq!(s.area(), Area::Thread, "⌥⌘2: a channel has no list (MB-821), so its posts have them");
+    s.inbox_with(1);
+    s.press("opt+cmd+1");
+    s.press("opt+cmd+2");
+    assert_eq!(s.area(), Area::List, "⌥⌘2: the Inbox's list has them");
 }
 
-/// navkeys (the columns' part): h from the list to the sidebar, l back; ⌥⌘↑ selects a post; Esc from the posts to the
+/// navkeys (the columns' part): h from the Inbox's list to the sidebar, l into a channel's posts (it has no list); ⌥⌘↑ selects a post; Esc from the posts to the
 /// reply box and Esc from the reply box back to the posts
 #[gpui::test]
 fn g_navkeys_columns(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    let channel = s.a_channel();
+    let channel = s.inbox_with(1);
     s.press("h");
     assert_eq!(s.area(), Area::Sidebar, "h: from the list to the sidebar");
     s.update(|r, _| r.cursor = r.rows.iter().position(|row| row.place() == Some(&Place::Channel(channel.clone()))).unwrap());
     s.press("l");
-    assert_eq!((s.area(), s.place()), (Area::List, Place::Channel(channel)), "l: back into the channel's list");
+    assert_eq!((s.area(), s.place()), (Area::Thread, Place::Channel(channel)), "l: into the channel's posts");
     s.press("opt+cmd+up");
     assert_eq!(s.area(), Area::Thread, "⌥⌘↑: a post is selected");
     let last = s.read(|r| r.posts.len().checked_sub(1));
@@ -2114,7 +2120,7 @@ fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
     assert!(marked.iter().any(|l| l == "log: Post, removed in the draft"), "{marked:?}");
     s.press("escape");
 
-    // a field naming a thread: ⌥⌘L, ↩
+    // a field naming a channel: ⌥⌘L, ↩
     go(&mut s, "push");
     s.press("enter");
     let flows = s.read(|r| r.workflows_view()).expect("the Workflows screen");
@@ -2122,7 +2128,7 @@ fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
         flows.update(cx, |v, cx| {
             let e = v.editor.as_mut().expect("its editor");
             e.events.clear();
-            e.tried_event = Some(serde_json::json!({"machine": "mac-m4", "thread": "ch_17421"}));
+            e.tried_event = Some(serde_json::json!({"machine": "mac-m4", "place": "ch_17421"}));
             cx.notify();
         })
     });
@@ -2136,10 +2142,10 @@ fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
     assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_800), "Tab reaches the event");
     s.press("shift+g");
     s.press("alt+cmd+l");
-    assert_eq!(label(&mut s, 179_110).as_deref(), Some("Open ch_17421, a thread"), "⌥⌘L: the field's menu");
+    assert_eq!(label(&mut s, 179_110).as_deref(), Some("Open ch_17421, a channel"), "⌥⌘L: the field's menu");
     assert!(s.read(|r| r.refs.is_none()), "not the window's picker");
     s.press("enter");
-    assert_eq!(s.read(|r| r.current_thread()).as_deref(), Some("ch_17421"), "↩: the thread, in the window");
+    assert_eq!(s.read(|r| r.current_thread()).as_deref(), Some("ch_17421"), "↩: the channel, in the window");
 
     // a machine's link: the Machines panel, at it
     s.update(|r, cx| {
@@ -2991,17 +2997,17 @@ fn g_finder_show_in_finder(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
-/// files' writes (VEL-46), from a file's page on the fixture. Share… opens the share sheet (iOS's Share to a Thread…)
-/// on the channel you came from, a new thread picked, its title the file's name, the words with the keys; ↓ picks the
-/// channel's newest thread and Return posts the words with the file at the version shown (CreatePost): the sheet goes and
-/// the status says where. Esc sends nothing. Delete… asks first ("Delete this from the board?", Delete All Versions),
+/// files' writes (VEL-46), from a file's page on the fixture. Share… opens the share sheet (iOS's Share to a Channel…)
+/// on the channel you came from, your channels listed, the words with the keys; ↓ picks the channel under it and Return
+/// posts the words there with the file at the version shown (CreatePost): the sheet goes and the status says where, by
+/// its name. Esc sends nothing. Delete… asks first ("Delete this from the board?", Delete All Versions),
 /// the screen's keys waiting: Esc sends nothing, Return deletes it (DeleteFile), gone from the list at once and the next
 /// file open. One core turns down is back at the next poll, saying why. The Mac has no keys for either (they're its More
 /// menu's), so their buttons are pressed as the accessibility tree presses them, and the rest is keys
 #[gpui::test]
 fn g_files_share_and_delete(cx: &mut TestAppContext) {
     use next_board::pb::__buffa::oneof::block::Family;
-    use next_files::{A_ASK, A_ASK_YES, A_DELETE, A_SHARE, A_SHEET, A_SHEET_CHANNEL, A_SHEET_THREAD0, A_SHEET_TITLE, Item};
+    use next_files::{A_ASK, A_ASK_YES, A_DELETE, A_SHARE, A_SHEET, A_SHEET_CHANNEL0, A_SHEET_CHANNELS, Item};
     use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
     let mut s = harness::open(cx);
     let channel = spike_results(&mut s);
@@ -3023,20 +3029,20 @@ fn g_files_share_and_delete(cx: &mut TestAppContext) {
     let status = |s: &mut harness::Smoke| s.cx.read_entity(&files, |f, _| f.status().to_string());
     let channel_name = s.read(|r| next_board::title(&r.board.borrow().channels().into_iter().find(|c| c.id == channel).unwrap()));
 
-    // 1. Share…: the sheet, on this channel, a new thread named for the file
+    // 1. Share…: the sheet, on this channel
     press(&mut s, A_SHARE);
     assert_eq!(label(&mut s, A_SHEET).as_deref(), Some("Share render.jpg"), "Share… opens the sheet");
-    assert_eq!(label(&mut s, A_SHEET_CHANNEL), Some(format!("Channel: #{channel_name}")), "on the channel you came from");
-    assert_eq!(node(&mut s, A_SHEET_TITLE).and_then(|n| n.value().map(String::from)).as_deref(), Some("render.jpg"), "a new thread, the file's name");
-    let (version, to) = s.cx.read_entity(&files, |f, _| {
+    assert_eq!(label(&mut s, A_SHEET_CHANNELS), Some(format!("Channel: {channel_name}")), "on the channel you came from");
+    let (version, ix, to) = s.cx.read_entity(&files, |f, _| {
         let sh = f.sharing().expect("the sheet");
-        (sh.version.clone(), sh.threads[0].clone())
+        (sh.version.clone(), sh.channel as u64, sh.channels[sh.channel + 1].clone())
     });
+    assert_eq!(node(&mut s, A_SHEET_CHANNEL0 + ix).and_then(|n| n.is_selected()), Some(true), "its row picked");
     assert!(version.is_some(), "the version shown");
     s.type_text("The halo's gone");
     s.press("down");
-    assert_eq!(node(&mut s, A_SHEET_THREAD0).and_then(|n| n.is_selected()), Some(true), "↓: the channel's newest thread");
-    assert!(node(&mut s, A_SHEET_TITLE).is_none(), "no title for a thread that's there");
+    assert_eq!(node(&mut s, A_SHEET_CHANNEL0 + ix + 1).and_then(|n| n.is_selected()), Some(true), "↓: the channel under it");
+    assert_eq!(label(&mut s, A_SHEET_CHANNELS), Some(format!("Channel: {}", to.1)));
     s.press("enter");
     assert_eq!(acts(&s), [format!("CreatePost {} file_9001", to.0)], "Return posts it");
     let posted = s.read(|r| r.board.borrow().posts(&to.0).last().cloned()).expect("the post");
@@ -3047,7 +3053,7 @@ fn g_files_share_and_delete(cx: &mut TestAppContext) {
     });
     assert_eq!(at, Some(version.clone()), "the file at the version shown");
     assert!(node(&mut s, A_SHEET).is_none(), "the sheet goes");
-    assert_eq!(status(&mut s), format!("Shared to {} in #{channel_name}", to.1));
+    assert_eq!(status(&mut s), format!("Shared to {}", to.1), "by its name, with no # before it");
     press(&mut s, A_SHARE);
     s.press("escape");
     assert!(node(&mut s, A_SHEET).is_none(), "Esc: the sheet goes");
@@ -3617,8 +3623,10 @@ fn g_statuspill_status_lines(cx: &mut TestAppContext) {
     s.press("opt+cmd+s");
     s.update(|r, _| r.open_item(1));
     assert_ne!(s.thread().as_deref(), Some(thread.as_str()), "another thread");
-    s.update(|r, _| r.open_item(0));
+    // (read, it has left the Inbox: back by its own place)
+    s.update(|r, _| r.open_place(Place::Channel(thread.clone())));
     s.draw();
+    assert_eq!(s.thread().as_deref(), Some(thread.as_str()), "back");
     let kept = (open(&mut s, &three), rows(&mut s));
     assert_eq!(kept, (true, 3), "open, it stays open leaving the thread and coming back");
     let mut four = three.clone();
@@ -3672,11 +3680,6 @@ fn landed(s: &mut harness::Smoke, id: &str) -> bool {
 /// A link tapped in a post, as a post's words write it.
 fn tap_link(s: &mut harness::Smoke, link: &str) {
     s.update(|r, cx| r.open_link(link, cx));
-}
-
-/// The thread panel's place in the open channel's list, by thread id.
-fn item_of(s: &mut harness::Smoke, thread: &str) -> usize {
-    s.read(|r| r.items.iter().position(|i| i.thread.as_deref() == Some(thread))).unwrap_or_else(|| panic!("{thread} in the list"))
 }
 
 /// jumps, the side threads' half (main.swift:3508): a link to a post in a side thread opens its side thread inside its
@@ -3785,8 +3788,7 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     // a post in another panel's thread: that panel focused, at the post
     s.press("ctrl+w>v");
     s.press("1");
-    let another = item_of(&mut s, "ch_6000");
-    s.update(|r, _| r.open_item(another));
+    s.update(|r, _| r.open_place(Place::Channel("ch_6000".into())));
     let ps = s.panels();
     assert_eq!((ps.len(), s.thread().as_deref()), (2, Some("ch_6000")), "a second panel, on thread 6000");
     s.press("ctrl+w>h");
@@ -4010,7 +4012,7 @@ fn g_instructions_pane_card(cx: &mut TestAppContext) {
     let pane = saved_pane(&mut s, right);
     assert!(!pane.contains_key("instructions"), "they leave the next save: {pane:?}");
     assert_eq!(pane.get("opened_by").and_then(|v| v.as_str()), Some("board"), "who opened it stays");
-    assert_eq!(pane.get("thread").and_then(|v| v.as_str()), Some(thread.as_str()), "and its thread");
+    assert_eq!(pane.get("channel").and_then(|v| v.as_str()), Some(thread.as_str()), "and its channel");
     assert_eq!(s.reply_text(), "", "nothing was sent or typed");
 
     // new instructions on the same pane show again; ⌘↩ with the panel's keys is Done
@@ -4338,7 +4340,8 @@ fn g_sideinpanel_side_thread_keys(cx: &mut TestAppContext) {
     s.press("opt+cmd+right");
     assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((true, false)), "⌥⌘→: the side thread's posts");
     // narrow: one over the other, ⌥⌘↑ ⌥⌘↓ between them
-    s.cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(900.)));
+    // (no list beside a channel: its panel is the window's but for the sidebar, under 660 pt here)
+    s.cx.simulate_resize(gpui::size(gpui::px(850.), gpui::px(900.)));
     s.draw();
     s.draw();
     let (list, side) = halves(&mut s);
@@ -4361,10 +4364,7 @@ fn g_sideinpanel_side_thread_keys(cx: &mut TestAppContext) {
     s.press("enter");
     assert!(side_inside(&mut s).is_some(), "another side thread inside the thread's panel");
     s.press("escape opt+cmd+left");
-    s.update(|r, _| {
-        let other = r.items.iter().position(|i| i.thread.as_deref() != Some("ch_30003")).expect("another thread");
-        r.open_item(other);
-    });
+    s.update(|r, _| r.open_place(Place::Channel("ch_31002".into())));
     s.draw();
     assert_eq!(s.read(|r| r.panels.inside.len()), 0, "the panel on another thread: the one inside closed");
     assert!(s.read(|r| r.panels.held.values().any(|p| matches!(p, panels::Panel::Side(_)))), "the one in its own panel stays");

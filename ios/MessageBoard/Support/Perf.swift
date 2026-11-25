@@ -11,7 +11,7 @@ import UIKit
 // appearing) to its content on screen. Read them with
 //   log show --last 10m --predicate 'subsystem == "ai.aurelio.messageboard.perf"'
 // (on a simulator: xcrun simctl spawn <device> log show …). Anything over 100 ms ends in SLOW, and a
-// thread's line names it and what it drew (MB-307), so today's slow clicks are one line:
+// channel's line names it and what it drew (MB-307), so today's slow clicks are one line:
 //   scripts/perf-slow.sh            (log show … 'eventMessage CONTAINS " SLOW"', last day)
 // Each one also goes to core (Timings), so the latency bench reads every device's, the iPhone's
 // too (MB-199). Requests are tallied beside them (Requests, API.swift). Shared with the Mac.
@@ -104,7 +104,7 @@ enum Perf {
 }
 
 #if os(iOS)
-/// Frames, for launch and resume (iolaunch, thread 7376): on screen is the start of the next frame,
+/// Frames, for launch and resume (iolaunch, channel 7376): on screen is the start of the next frame,
 /// once what changed has been committed, not the moment a view appears.
 @MainActor
 enum FrameClock {
@@ -198,11 +198,11 @@ enum FrameClock {
 }
 #endif
 
-/// What a thread drew, for its PERF line: its posts and the heavy things among them (pages, PDFs,
+/// What a channel drew, for its PERF line: its posts and the heavy things among them (pages, PDFs,
 /// videos, images, charts, cards), so a slow open says what it was drawing (MB-307).
 @MainActor
 enum PerfDrawn {
-    static func thread(_ id: Int, _ posts: [Message], shown: Int? = nil) -> String {
+    static func channel(_ id: Int, _ posts: [Message], shown: Int? = nil) -> String {
         var kinds: [String: Int] = [:]
         for m in posts.suffix(shown ?? posts.count) {
             for a in m.attachments { kinds[a.asset.kind, default: 0] += 1 }
@@ -214,14 +214,14 @@ enum PerfDrawn {
         }
         let heavy = kinds.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
         let count = shown.map { "\(min($0, posts.count)) of \(posts.count) posts" } ?? "\(posts.count) posts"
-        return "thread \(id): \(count)" + (heavy.isEmpty ? "" : " (\(heavy))")
+        return "channel \(id): \(count)" + (heavy.isEmpty ? "" : " (\(heavy))")
     }
 }
 
 #if os(macOS)
 /// The main thread held up long enough to feel stuck: logged once it's free as "STALL <ms> ms", with
 /// the click or screen that started just before, so jank in daily use is in the log beside the PERF
-/// lines, to match with the hang catcher's samples (optimisation sprint, thread 6216: opens that took
+/// lines, to match with the hang catcher's samples (optimisation sprint, channel 6216: opens that took
 /// 40 ms in tests took 100-250 ms in James's app). A timer off the main thread asks it for a moment
 /// every 50 ms; how long that waited is how long it was held. Only while the app is in front: one in
 /// the background is slowed on purpose (App Nap). The Mac's only: a phone shouldn't wake 20 times a second.
@@ -264,7 +264,7 @@ enum MainStalls {
 #endif
 
 #if os(iOS)
-/// The frames a scroll view drew while it moved, by the display's own clock (iothread, thread 7376:
+/// The frames a scroll view drew while it moved, by the display's own clock (iothread, channel 7376:
 /// Instruments' Animation Hitches doesn't run on the simulator): a frame that came more than half a
 /// frame after its slot is a hitch, late by the difference. Runs only while something scrolls, and
 /// logs one FRAMES line when it stops.

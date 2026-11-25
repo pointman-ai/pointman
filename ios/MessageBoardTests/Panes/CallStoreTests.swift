@@ -26,12 +26,12 @@ final class CallStoreTests: XCTestCase {
     func testStartingALiveCallJoinsItAndOpensItsPane() async throws {
         let core = StandInCalls()
         let (calls, opened) = store(core)
-        let call = try await calls.start(thread: 7, agents: ["mem_16"])
+        let call = try await calls.start(channel: 7, agents: ["mem_16"])
         let log = await core.log
         XCTAssertEqual(log, ["start 7 mem_16", "join call_1"], "the starter joins too: core opens a pane only for someone who joined")
         XCTAssertEqual(call.id, "call_1")
         XCTAssertEqual(calls.mine?.id, "call_1")
-        XCTAssertEqual(calls.live(thread: 7)?.agents, ["mem_16"])
+        XCTAssertEqual(calls.live(channel: 7)?.agents, ["mem_16"])
         XCTAssertEqual(opened.calls, ["call_1"])
         XCTAssertTrue(calls.mayOpen("call_1"))
         XCTAssertNil(calls.myMember, "not in its members until its pane attaches: the node says who's in")
@@ -40,7 +40,7 @@ final class CallStoreTests: XCTestCase {
     func testAStartingCallIsJoinedAndOpenedOnceItsNodeTakesIt() async throws {
         let core = StandInCalls(startAs: .starting)
         let (calls, opened) = store(core)
-        let call = try await calls.start(thread: 7, agents: [])
+        let call = try await calls.start(channel: 7, agents: [])
         XCTAssertEqual(call.state, .starting)
         XCTAssertEqual(calls.mine?.id, "call_1", "it's this device's from the start")
         XCTAssertEqual(opened.calls, [], "no pane for a call that isn't live: core would refuse it")
@@ -56,12 +56,12 @@ final class CallStoreTests: XCTestCase {
     func testAStartThatNoNodeTookSaysSo() async throws {
         let core = StandInCalls(startAs: .starting)
         let (calls, opened) = store(core)
-        var call = try await calls.start(thread: 7, agents: [])
+        var call = try await calls.start(channel: 7, agents: [])
         call.state = .ended
         call.endReason = .error
         calls.apply("call.ended", call)
         XCTAssertNil(calls.mine)
-        XCTAssertNil(calls.live(thread: 7))
+        XCTAssertNil(calls.live(channel: 7))
         XCTAssertEqual(calls.call("call_1")?.endReason, .error)
         XCTAssertEqual(calls.failure, "The call didn't start: no machine took it.")
         XCTAssertEqual(opened.calls, [])
@@ -69,9 +69,9 @@ final class CallStoreTests: XCTestCase {
 
     func testStartingWhereACallIsLiveJoinsThatOne() async throws {
         let core = StandInCalls()
-        await core.has(CallState(id: "call_9", thread: 7, machine: "mac-m4"), inTheWay: true)
+        await core.has(CallState(id: "call_9", channel: 7, machine: "mac-m4"), inTheWay: true)
         let (calls, opened) = store(core)
-        let call = try await calls.start(thread: 7, agents: [])
+        let call = try await calls.start(channel: 7, agents: [])
         let log = await core.log
         XCTAssertEqual(log, ["start 7 ", "join call_9"], "StartCall's 409 carries the live call")
         XCTAssertEqual(call.id, "call_9")
@@ -79,11 +79,11 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(opened.calls, ["call_9"])
     }
 
-    func testStartingInYourOwnCallsThreadOpensIt() async throws {
+    func testStartingInYourOwnCallsChannelOpensIt() async throws {
         let core = StandInCalls()
         let (calls, opened) = store(core)
-        try await calls.start(thread: 7, agents: [])
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         let log = await core.log
         XCTAssertEqual(log, ["start 7 ", "join call_1"])
         XCTAssertEqual(opened.calls, ["call_1", "call_1"])
@@ -94,8 +94,8 @@ final class CallStoreTests: XCTestCase {
     func testJoiningAnotherCallLeavesYoursOnceItSaysYes() async throws {
         let core = StandInCalls()
         let (calls, opened) = store(core)
-        try await calls.start(thread: 7, agents: [])
-        await core.has(CallState(id: "call_9", thread: 8, machine: "mac-m4"))
+        try await calls.start(channel: 7, agents: [])
+        await core.has(CallState(id: "call_9", channel: 8, machine: "mac-m4"))
         await core.refuse("join")
         do {
             try await calls.join("call_9")
@@ -115,7 +115,7 @@ final class CallStoreTests: XCTestCase {
     func testLeavingGoesAtOnceWhateverCoreSays() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         calls.heard(speaking: ["loupe"])
         await core.refuse("leave")
         await calls.leave()
@@ -123,13 +123,13 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(calls.speaking, [])
         XCTAssertFalse(calls.mayOpen("call_1"))
         XCTAssertEqual(calls.failure?.hasPrefix("Couldn't leave the call: "), true, calls.failure ?? "")
-        XCTAssertEqual(calls.live(thread: 7)?.id, "call_1", "the call goes on without you")
+        XCTAssertEqual(calls.live(channel: 7)?.id, "call_1", "the call goes on without you")
     }
 
     func testAPaneLetGoFromElsewhereAsksNothingOfCore() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         calls.dropped("call_2")
         XCTAssertEqual(calls.mine?.id, "call_1", "another call's pane isn't this one")
         calls.dropped("call_1")
@@ -141,8 +141,8 @@ final class CallStoreTests: XCTestCase {
 
     func testARestoredCallPanelMayNotOpenUnjoined() {
         let calls = CallStore(api: StandInCalls(), me: Self.me)
-        calls.apply("call.started", CallState(id: "call_3", thread: 5, machine: "mac-m4"))
-        XCTAssertEqual(calls.live(thread: 5)?.id, "call_3")
+        calls.apply("call.started", CallState(id: "call_3", channel: 5, machine: "mac-m4"))
+        XCTAssertEqual(calls.live(channel: 5)?.id, "call_3")
         XCTAssertNil(calls.mine)
         XCTAssertFalse(calls.mayOpen("call_3"), "only a call this device joined opens a pane: no mic unasked")
     }
@@ -152,7 +152,7 @@ final class CallStoreTests: XCTestCase {
     func testMuteAndHandAreHereAtOnceThenOnCore() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         calls.apply("call.updated", await core.attach("call_1", [.init(member: Self.me), .init(member: "mem_16", agent: true)]))
         XCTAssertNotNil(calls.myMember, "its pane attached")
         await calls.mute(true)
@@ -162,13 +162,13 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(calls.myMember?.muted, true, "a hand leaves the mute as it is")
         let log = await core.log
         XCTAssertEqual(Array(log.suffix(2)), ["update call_1 muted true", "update call_1 hand true"])
-        XCTAssertEqual(calls.live(thread: 7)?.member(Self.me)?.hand, true, "the thread's card hears it too")
+        XCTAssertEqual(calls.live(channel: 7)?.member(Self.me)?.hand, true, "the channel's card hears it too")
     }
 
     func testAMuteCoreRefusesGoesBack() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         calls.apply("call.updated", await core.attach("call_1", [.init(member: Self.me)]))
         await core.refuse("update")
         await calls.mute(true)
@@ -179,7 +179,7 @@ final class CallStoreTests: XCTestCase {
     func testAMuteBeforeThePaneAttachesStillGoesToCore() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         await calls.mute(true)
         let log = await core.log
         XCTAssertEqual(log.last, "update call_1 muted true")
@@ -210,7 +210,7 @@ final class CallStoreTests: XCTestCase {
     func testInviteShowAndEndForEveryone() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         try await calls.invite(["mem_16", "mem_17"])
         XCTAssertEqual(calls.mine?.agents, ["mem_16", "mem_17"])
         let post = try await calls.show([.init(text: .init(markdown: "Kokoro 0.1 s"))], text: "the voices")
@@ -219,7 +219,7 @@ final class CallStoreTests: XCTestCase {
         let log = await core.log
         XCTAssertEqual(Array(log.suffix(3)), ["invite call_1 mem_16,mem_17", "show call_1 1 the voices", "end call_1"])
         XCTAssertNil(calls.mine)
-        XCTAssertNil(calls.live(thread: 7))
+        XCTAssertNil(calls.live(channel: 7))
         XCTAssertEqual(calls.call("call_1")?.endReason, .ended)
         XCTAssertEqual(calls.call("call_1")?.endedBy, Self.me)
     }
@@ -227,7 +227,7 @@ final class CallStoreTests: XCTestCase {
     func testNoBoardNoCall() async {
         let calls = CallStore()
         do {
-            try await calls.start(thread: 7, agents: [])
+            try await calls.start(channel: 7, agents: [])
             XCTFail("no board")
         } catch {
             XCTAssertEqual(error as? CallProblem, .noBoard)
@@ -236,31 +236,31 @@ final class CallStoreTests: XCTestCase {
 
     // MARK: what core says
 
-    func testEventsKeepEachThreadsCallAndTheEndedOnes() {
+    func testEventsKeepEachChannelsCallAndTheEndedOnes() {
         let calls = CallStore(api: StandInCalls(), me: Self.me)
-        var call = CallState(id: "call_3", thread: 5, machine: "mac-m4", state: .starting)
+        var call = CallState(id: "call_3", channel: 5, machine: "mac-m4", state: .starting)
         calls.apply("call.started", call)
-        XCTAssertEqual(calls.live(thread: 5)?.state, .starting, "a starting call is the thread's")
+        XCTAssertEqual(calls.live(channel: 5)?.state, .starting, "a starting call is the channel's")
         call.state = .live
         call.members = [.init(member: "mem_2")]
         call.joined = ["mem_2"]
         calls.apply("call.updated", call)
-        XCTAssertEqual(calls.live(thread: 5)?.peopleIn.map(\.member), ["mem_2"])
+        XCTAssertEqual(calls.live(channel: 5)?.peopleIn.map(\.member), ["mem_2"])
         call.state = .ended
         call.endReason = .empty
         call.members = []
         calls.apply("call.ended", call)
-        XCTAssertNil(calls.live(thread: 5))
+        XCTAssertNil(calls.live(channel: 5))
         XCTAssertEqual(calls.ended["call_3"]?.joined, ["mem_2"], "an ended card shows who was ever in")
         XCTAssertEqual(calls.call("call_3")?.endReason, .empty)
-        calls.apply("post.created", CallState(id: "call_4", thread: 6, machine: "mac-m4"))
-        XCTAssertNil(calls.live(thread: 6), "only call.* events are calls'")
+        calls.apply("post.created", CallState(id: "call_4", channel: 6, machine: "mac-m4"))
+        XCTAssertNil(calls.live(channel: 6), "only call.* events are calls'")
     }
 
     func testYourCallEndingLetsItGo() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        var call = try await calls.start(thread: 7, agents: [])
+        var call = try await calls.start(channel: 7, agents: [])
         calls.heard(speaking: ["loupe"])
         XCTAssertEqual(calls.speaking, ["loupe"])
         call.state = .ended
@@ -274,7 +274,7 @@ final class CallStoreTests: XCTestCase {
 
     func testLoadAsksCoreOnceForACallItHasntSeen() async throws {
         let core = StandInCalls()
-        await core.has(CallState(id: "call_9", thread: 8, machine: "mac-m4", state: .ended, endReason: .empty))
+        await core.has(CallState(id: "call_9", channel: 8, machine: "mac-m4", state: .ended, endReason: .empty))
         let calls = CallStore(api: core, me: Self.me)
         await core.refuse("get")
         let failed = await calls.load("call_9")
@@ -289,26 +289,26 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(calls.ended["call_9"]?.id, "call_9")
     }
 
-    func testAThreadsCallThatEndedUnheardGoesOnRefresh() async {
+    func testAChannelsCallThatEndedUnheardGoesOnRefresh() async {
         let core = StandInCalls()
         let calls = CallStore(api: core, me: Self.me)
-        calls.apply("call.started", CallState(id: "call_3", thread: 5, machine: "mac-m4"))
-        await calls.refresh(thread: 5)
-        XCTAssertNil(calls.live(thread: 5))
+        calls.apply("call.started", CallState(id: "call_3", channel: 5, machine: "mac-m4"))
+        await calls.refresh(channel: 5)
+        XCTAssertNil(calls.live(channel: 5))
         XCTAssertEqual(calls.ended["call_3"]?.id, "call_3")
-        await core.has(CallState(id: "call_4", thread: 5, machine: "mac-m4"))
-        await calls.refresh(thread: 5)
-        XCTAssertEqual(calls.live(thread: 5)?.id, "call_4")
+        await core.has(CallState(id: "call_4", channel: 5, machine: "mac-m4"))
+        await calls.refresh(channel: 5)
+        XCTAssertEqual(calls.live(channel: 5)?.id, "call_4")
     }
 
     func testResetForgetsTheLastBoard() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         calls.failure = "x"
         calls.reset(api: nil, me: "mem_2")
         XCTAssertNil(calls.mine)
-        XCTAssertNil(calls.live(thread: 7))
+        XCTAssertNil(calls.live(channel: 7))
         XCTAssertFalse(calls.mayOpen("call_1"))
         XCTAssertNil(calls.failure)
         XCTAssertEqual(calls.me, "mem_2")
@@ -316,7 +316,7 @@ final class CallStoreTests: XCTestCase {
 
     func testCallStateSaysHowLong() {
         let start = Date(timeIntervalSince1970: 1_000)
-        var call = CallState(id: "call_1", thread: 1, machine: "m", startedAt: start)
+        var call = CallState(id: "call_1", channel: 1, machine: "m", startedAt: start)
         XCTAssertEqual(call.length(now: start.addingTimeInterval(90)), 90)
         call.endedAt = start.addingTimeInterval(840)
         XCTAssertEqual(call.length(now: start.addingTimeInterval(9_000)), 840)
@@ -326,12 +326,12 @@ final class CallStoreTests: XCTestCase {
     }
 
     func testCoresCallAndItsEventRead() throws {
-        let typed = Components.Schemas.Call(agents: [.init("mem_16")], endReason: "END_REASON_UNSPECIFIED", id: "call_4",
+        let typed = Components.Schemas.Call(agents: [.init("mem_16")], channel: .init(7), endReason: "END_REASON_UNSPECIFIED", id: "call_4",
                                             joined: [.init("mem_1"), .init("mem_16")], machine: .init("mac-m4"),
                                             members: [.init(agent: true, member: .init("mem_16"), muted: true)], post: .init(812),
-                                            startedBy: .init("mem_1"), state: "STATE_LIVE", thread: .init(7))
+                                            startedBy: .init("mem_1"), state: "STATE_LIVE")
         let call = try XCTUnwrap(CallState(typed))
-        XCTAssertEqual(call, CallState(id: "call_4", thread: 7, machine: "mac-m4", state: .live, startedBy: "mem_1",
+        XCTAssertEqual(call, CallState(id: "call_4", channel: 7, machine: "mac-m4", state: .live, startedBy: "mem_1",
                                        members: [.init(member: "mem_16", agent: true, muted: true)], joined: ["mem_1", "mem_16"],
                                        agents: ["mem_16"], post: 812))
         var ended = typed
@@ -339,40 +339,37 @@ final class CallStoreTests: XCTestCase {
         ended.endReason = "END_REASON_SHUTDOWN"
         XCTAssertEqual(CallState(ended)?.state, .ended, "an end reason without a state is an end")
         XCTAssertEqual(CallState(ended)?.endReason, .shutdown)
-        XCTAssertNil(CallState(.init(id: "call_5")), "no thread, no call")
+        XCTAssertNil(CallState(.init(id: "call_5")), "no channel, no call")
 
         let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: "evt_9"), linked: .none))
         XCTAssertEqual(event.type, "call.updated")
-        XCTAssertEqual(event.thread, 7)
+        XCTAssertEqual(event.channel, 7)
         XCTAssertEqual(event.call, call)
         let calls = CallStore()
         calls.apply(event.type, event.call)
-        XCTAssertEqual(calls.live(thread: 7)?.id, "call_4")
+        XCTAssertEqual(calls.live(channel: 7)?.id, "call_4")
     }
 
     // MARK: busy agents (VOICE-40)
 
-    /// Call.waiting as the apps keep it: each busy agent's run and thread, the thread's channel by the answer's Linked; a
+    /// Call.waiting as the apps keep it: each busy agent's run and its channel, named by the answer's Linked; a
     /// wait with no run is one whose run has just ended. An event's Call reads the same, with its page's Linked.
-    func testCoresWaitingReadsWithItsThreadsChannel() throws {
+    func testCoresWaitingReadsWithItsChannel() throws {
         let since = Date(timeIntervalSince1970: 1_000)
-        let typed = Components.Schemas.Call(agents: [.init("mem_16"), .init("mem_17"), .init("mem_18")], id: "call_4",
-                                            machine: .init("mac-m4"), state: "STATE_LIVE", thread: .init(7),
-                                            waiting: [.init(agent: .init("mem_16"), run: .init("run_77"), since: since, thread: .init(101)),
-                                                      .init(agent: .init("mem_17"), run: .init("run_78"), since: since, thread: .init(102)),
+        let typed = Components.Schemas.Call(agents: [.init("mem_16"), .init("mem_17"), .init("mem_18")], channel: .init(7), id: "call_4",
+                                            machine: .init("mac-m4"), state: "STATE_LIVE",
+                                            waiting: [.init(agent: .init("mem_16"), channel: .init(101), run: .init("run_77"), since: since),
+                                                      .init(agent: .init("mem_17"), channel: .init(102), run: .init("run_78"), since: since),
                                                       .init(agent: .init("mem_18"), since: since)])
-        let linked = Linked(.init(channels: [.init(id: "ch_3", kind: "KIND_CHANNEL", name: "board-eng"),
-                                             .init(id: "ch_9", kind: "KIND_DM", name: "dm-1-16")],
-                                  threads: [.init(channel: .init(3), id: "thr_101", title: "v1"),
-                                            .init(channel: .init(9), id: "thr_102", title: "a DM")]))
+        let linked = Linked(.init(channels: [.init(id: "ch_101", kind: "KIND_CHANNEL", name: "v1"), .init(id: "ch_102", kind: "KIND_DM")]))
         let call = try XCTUnwrap(CallState(typed, linked: linked))
         XCTAssertEqual(call.waiting, [
-            .init(agent: "mem_16", run: "run_77", thread: 101, channel: 3, channelName: "board-eng", since: since),
-            .init(agent: "mem_17", run: "run_78", thread: 102, channel: 9, channelName: "dm-1-16", dm: true, since: since),
+            .init(agent: "mem_16", run: "run_77", channel: 101, channelName: "v1", since: since),
+            .init(agent: "mem_17", run: "run_78", channel: 102, dm: true, since: since),
             .init(agent: "mem_18", since: since),
         ])
-        XCTAssertEqual(CallState(typed)?.waiting.first?.channelName, nil, "no Linked: the thread alone, its channel the app's")
-        XCTAssertEqual(CallState(typed)?.waiting.first?.thread, 101)
+        XCTAssertEqual(CallState(typed)?.waiting.first?.channelName, nil, "no Linked: the channel alone, its name the app's")
+        XCTAssertEqual(CallState(typed)?.waiting.first?.channel, 101)
 
         let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: "evt_9"), linked: linked))
         XCTAssertEqual(event.call?.waiting, call.waiting, "a call.updated's Call reads its busy agents with the page's Linked")
@@ -389,9 +386,9 @@ final class CallStoreTests: XCTestCase {
     func testForceInviteSendsForceAndSaysStoppingUntilItJoins() async throws {
         let core = StandInCalls()
         let (calls, _) = store(core)
-        try await calls.start(thread: 7, agents: [])
+        try await calls.start(channel: 7, agents: [])
         try await calls.invite(["mem_16"])
-        calls.apply("call.updated", await core.busy("call_1", [.init(agent: "mem_16", run: "run_77", thread: 101)]))
+        calls.apply("call.updated", await core.busy("call_1", [.init(agent: "mem_16", run: "run_77", channel: 101)]))
         XCTAssertEqual(calls.mine?.busy.map(\.agent), ["mem_16"])
         XCTAssertEqual(calls.forced, [])
         await calls.forceInvite("mem_16")
@@ -399,7 +396,7 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(Array(log.suffix(2)), ["invite call_1 mem_16", "invite call_1 mem_16 force"])
         XCTAssertEqual(calls.forced, ["mem_16"], "its run's stopping, as far as this device knows")
         XCTAssertNil(calls.failure)
-        calls.apply("call.updated", await core.busy("call_1", [.init(agent: "mem_16", run: "run_77", thread: 101)]))
+        calls.apply("call.updated", await core.busy("call_1", [.init(agent: "mem_16", run: "run_77", channel: 101)]))
         XCTAssertEqual(calls.forced, ["mem_16"], "still waiting while its run ends")
         calls.apply("call.updated", await core.attach("call_1", [.init(member: "mem_1"), .init(member: "mem_16", agent: true)]))
         XCTAssertEqual(calls.mine?.busy, [], "in now: a face like the others, though core may list the wait a moment longer")
@@ -411,7 +408,7 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(calls.forced, [], "refused: nothing's stopping")
     }
 
-    /// The faces' and the bar's words for a busy agent, and the run's thread a link.
+    /// The faces' and the bar's words for a busy agent, and the run's channel a link.
     func testBusyWordsAndTheirLink() async throws {
         let model = AppModel()
         func agent(_ id: Int, _ handle: String, _ name: String) -> Member {
@@ -419,23 +416,23 @@ final class CallStoreTests: XCTestCase {
         }
         model.members = [agent(16, "loupe", "Loupe"), agent(17, "cairn", "Cairn"), agent(18, "scout", "Scout"),
                          Member(id: 9, handle: "ana", name: "Ana", kind: "human", description: nil, lastSeen: nil, wake: nil)]
-        var call = CallState(id: "call_1", thread: 7, machine: "mac-m4", members: [.init(member: "mem_1")],
+        var call = CallState(id: "call_1", channel: 7, machine: "mac-m4", members: [.init(member: "mem_1")],
                              agents: ["mem_16", "mem_17", "mem_18"],
-                             waiting: [.init(agent: "mem_16", run: "run_77", thread: 101, channel: 3, channelName: "board-eng"),
-                                       .init(agent: "mem_17", run: "run_78", thread: 102, dm: true),
+                             waiting: [.init(agent: "mem_16", run: "run_77", channel: 101, channelName: "v1"),
+                                       .init(agent: "mem_17", run: "run_78", channel: 102, dm: true),
                                        .init(agent: "mem_18")])
         let busy = model.busy(call, forced: ["mem_17"])
         XCTAssertEqual(busy.map(\.handle), ["loupe", "cairn", "scout"])
-        XCTAssertEqual(busy.map(CallWords.busy), ["Busy: finishing a run in #board-eng", "Stopping its run to join", "Joining"])
+        XCTAssertEqual(busy.map(CallWords.busy), ["Busy: finishing a run in v1", "Stopping its run to join", "Joining"])
         XCTAssertEqual(busy.map(\.forceable), [true, false, false])
-        XCTAssertEqual(CallWords.busy(.init(handle: "x", member: "mem_2", thread: 5)), "Busy: finishing a run", "its channel unknown")
+        XCTAssertEqual(CallWords.busy(.init(handle: "x", member: "mem_2", channel: 5)), "Busy: finishing a run", "its channel unknown")
         XCTAssertEqual(model.busy(call)[1].place, "a DM")
 
         let linked = CallWords.busyLinked(busy[0])
         let runs = linked.runs.compactMap { run in run.link.map { (String(linked[run.range].characters), $0) } }
-        XCTAssertEqual(runs.map(\.0), ["#board-eng"])
-        XCTAssertEqual(runs.first?.1, Ref.thread(101))
-        let unknown = CallWords.busyLinked(.init(handle: "x", member: "mem_2", thread: 5))
+        XCTAssertEqual(runs.map(\.0), ["v1"])
+        XCTAssertEqual(runs.first?.1, Ref.channel(101))
+        let unknown = CallWords.busyLinked(.init(handle: "x", member: "mem_2", channel: 5))
         XCTAssertEqual(unknown.runs.compactMap { run in run.link.map { _ in String(unknown[run.range].characters) } }, ["a run"])
 
         let look = try XCTUnwrap(CallStoreLooks(store: model.calls, model: model).look(call))
@@ -460,8 +457,8 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(CallFaceKeys.step(order, from: "gone", by: 1), "james")
         XCTAssertNil(CallFaceKeys.step([], from: "james", by: 1))
 
-        let scout = CallLook.Busy(handle: "scout", member: "mem_18", thread: 101, place: "#board-eng")
-        let cairn = CallLook.Busy(handle: "cairn", member: "mem_17", thread: 102, place: nil)
+        let scout = CallLook.Busy(handle: "scout", member: "mem_18", channel: 101, place: "v1")
+        let cairn = CallLook.Busy(handle: "cairn", member: "mem_17", channel: 102, place: nil)
         var stopping = cairn
         stopping.stopping = true
         XCTAssertEqual(CallFaceKeys.forceTarget([scout], selected: nil), .ask(scout))
@@ -475,22 +472,22 @@ final class CallStoreTests: XCTestCase {
     }
 
     #if os(iOS)
-    /// The iPad's tiles (the iPhone's stack): a call opens beside its thread's tile and takes the focus; asked again, the
+    /// The iPad's tiles (the iPhone's stack): a call opens beside its channel's tile and takes the focus; asked again, the
     /// same tile comes forward.
-    func testTheTilesOpenACallBesideItsThreadOnce() throws {
+    func testTheTilesOpenACallBesideItsChannelOnce() throws {
         let kept = try XCTUnwrap(UserDefaults(suiteName: "call-tiles"))
         kept.removePersistentDomain(forName: "call-tiles")
         defer { kept.removePersistentDomain(forName: "call-tiles") }
         let tiles = TouchTiles(defaults: kept, key: "tiles")
-        tiles.set(tiles.focused, content: .thread(7))
-        let thread = tiles.focused
-        let call = CallState(id: "call_1", thread: 7, machine: "mac-m4")
+        tiles.set(tiles.focused, content: .channel(7))
+        let channel = tiles.focused
+        let call = CallState(id: "call_1", channel: 7, machine: "mac-m4")
         tiles.openCall(call)
         XCTAssertEqual(tiles.tree.leaves.count, 2)
         let tile = try XCTUnwrap(tiles.tree.leaves.first { $0.content?.pane?.kind == "call" })
         XCTAssertEqual(tiles.focused, tile.id)
         XCTAssertEqual(tile.content?.pane?.request(), .call("call_1", machine: "mac-m4"))
-        tiles.focus(thread)
+        tiles.focus(channel)
         tiles.openCall(call)
         XCTAssertEqual(tiles.tree.leaves.count, 2, "asked again: the same tile")
         XCTAssertEqual(tiles.focused, tile.id)
@@ -531,28 +528,28 @@ final class CallBusyRenderTests: XCTestCase {
         model.members = [member(9, "james", "James", "human"), member(16, "loupe", "Loupe"), member(17, "cairn", "Cairn"),
                          member(18, "scout", "Scout"), member(19, "atlas", "Atlas")]
         let core = StandInCalls()
-        await core.has(CallState(id: "call_7", thread: 7, machine: "mac-m4", startedAt: Date().addingTimeInterval(-372),
+        await core.has(CallState(id: "call_7", channel: 7, machine: "mac-m4", startedAt: Date().addingTimeInterval(-372),
                                  members: [.init(member: "mem_9"), .init(member: "mem_16", agent: true)],
                                  agents: ["mem_16", "mem_18", "mem_17"], post: 812,
-                                 waiting: [.init(agent: "mem_18", run: "run_77", thread: 101, channel: 3, channelName: "board-eng"),
-                                           .init(agent: "mem_17", run: "run_78", thread: 102, channel: 4, channelName: "pm-voice")]))
+                                 waiting: [.init(agent: "mem_18", run: "run_77", channel: 101, channelName: "v1"),
+                                           .init(agent: "mem_17", run: "run_78", channel: 102, channelName: "Relays")]))
         model.calls.reset(api: core, me: "mem_9")
         try await model.calls.join("call_7")
         await model.calls.forceInvite("mem_17")                       // Cairn's run is stopping; Scout's still going
         let call = try XCTUnwrap(model.calls.mine)
         XCTAssertEqual(model.busy(call, forced: model.calls.forced).map(CallWords.busy),
-                       ["Busy: finishing a run in #board-eng", "Stopping its run to join"])
+                       ["Busy: finishing a run in v1", "Stopping its run to join"])
 
         let talk: [[String: Any]] = [
             ["kind": "joined", "handle": "james", "role": "person"],
             ["kind": "joined", "handle": "loupe", "role": "agent"],
             ["kind": "caption", "id": "j1", "handle": "james", "text": "Scout, are you there?", "final": true],
-            ["kind": "caption", "id": "l1", "handle": "loupe", "text": "Scout's finishing a run in #board-eng. Force Invite stops it.",
+            ["kind": "caption", "id": "l1", "handle": "loupe", "text": "Scout's finishing a run in v1. Force Invite stops it.",
              "final": true],
             ["kind": "speaking", "handle": "loupe", "on": true],
         ]
         func pane(_ id: String, shared: Bool = false) -> PaneSession {
-            var opened = PaneOpened(id: id, extension: "", machine: "mac-m4", state: "open", title: "Call in #board-eng")
+            var opened = PaneOpened(id: id, extension: "", machine: "mac-m4", state: "open", title: "Call in UI/UX")
             opened.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
             let pane = PaneSession(opened, request: .call("call_7", machine: "mac-m4"), link: nil)
             let share: [[String: Any]] = [["kind": "share", "id": "share_1", "no": 1, "handle": "loupe", "share": "pane",
@@ -643,7 +640,7 @@ actor StandInCalls: CallsAPI {
         self.startAs = startAs
     }
 
-    /// a call core has already; in its thread's way, StartCall there answers 409 with it
+    /// a call core has already; in its channel's way, StartCall there answers 409 with it
     func has(_ call: CallState, inTheWay: Bool = false) {
         calls[call.id] = call
         if inTheWay { blocking = call }
@@ -677,10 +674,10 @@ actor StandInCalls: CallsAPI {
         return call
     }
 
-    func start(thread: Int, agents: [String], machine: String?) async throws -> CallState {
-        try said("start", "\(thread) \(agents.joined(separator: ","))")
-        if let blocking, blocking.thread == thread { throw CallAlreadyLive(call: blocking) }
-        let call = CallState(id: "call_\(calls.count + 1)", thread: thread, machine: machine ?? "mac-m4", state: startAs,
+    func start(channel: Int, agents: [String], machine: String?) async throws -> CallState {
+        try said("start", "\(channel) \(agents.joined(separator: ","))")
+        if let blocking, blocking.channel == channel { throw CallAlreadyLive(call: blocking) }
+        let call = CallState(id: "call_\(calls.count + 1)", channel: channel, machine: machine ?? "mac-m4", state: startAs,
                              startedBy: CallStoreTests.me, startedAt: Date(), agents: agents, post: 500)
         calls[call.id] = call
         return call
@@ -744,8 +741,8 @@ actor StandInCalls: CallsAPI {
         return try got(call)
     }
 
-    func list(thread: Int?, live: Bool?) async throws -> [CallState] {
-        calls.values.filter { (thread == nil || $0.thread == thread) && (live == nil || $0.live == live) }
+    func list(channel: Int?, live: Bool?) async throws -> [CallState] {
+        calls.values.filter { (channel == nil || $0.channel == channel) && (live == nil || $0.live == live) }
             .sorted { $0.id > $1.id }
     }
 }

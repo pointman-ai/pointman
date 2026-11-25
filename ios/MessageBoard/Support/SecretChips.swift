@@ -1,11 +1,11 @@
 import CryptoKit
 import SwiftUI
 
-// Secrets in posts (James, thread 7431 [13773]): `pointman://secret/NAME` in a post's text points at a vault
+// Secrets in posts (James, channel 7431 [13773]): `pointman://secret/NAME` in a post's text points at a vault
 // item, never its value. Agents use it with use_secret; the apps draw it as a chip, hidden, with light passing
 // slowly along still dots. A tap (Return, or V on the Mac's selected post) asks core to reveal it: this device
 // signs the ask with its key, a machine holding the item seals the value to a key made for this one reveal and
-// kept only in memory, and the chip shows it with Copy for 30 s, or until you leave the thread. Shared with the Mac.
+// kept only in memory, and the chip shows it with Copy for 30 s, or until you leave the channel. Shared with the Mac.
 
 /// A secret's pointer in a post: what the reply box posts in its value's place, and what chips are drawn from.
 enum SecretPointers {
@@ -16,7 +16,7 @@ enum SecretPointers {
     /// What the reply box posts once a value is sealed: the only `/secrets add` core takes.
     static func command(_ name: String) -> String { "/secrets add \(name) \(link(name))" }
 
-    /// What `/secrets share NAME` posts for one stored already (James, thread 649 [15747]): its chip again, to reveal
+    /// What `/secrets share NAME` posts for one stored already (James, channel 649 [15747]): its chip again, to reveal
     /// and copy. It was `/secrets get` until the typed get took that name (TYPES-8, pm-cli 5918 [20050]).
     static func shared(_ name: String) -> String { "/secrets share \(name) \(link(name))" }
 
@@ -254,7 +254,7 @@ enum SecretCopy {
 }
 
 extension EnvironmentValues {
-    /// Renders: where each chip starts, by name (a thread's always start hidden).
+    /// Renders: where each chip starts, by name (a channel's always start hidden).
     var secretPhases: [String: SecretChip.Phase] {
         get { self[SecretPhasesKey.self] }
         set { self[SecretPhasesKey.self] = newValue }
@@ -324,7 +324,7 @@ struct SecretChip: View {
     @State private var copied = false
     @ScaledMetric(relativeTo: .callout) private var dot: CGFloat = 5
 
-    /// `phase`: where it starts (renders); a chip always starts hidden in a thread
+    /// `phase`: where it starts (renders); a chip always starts hidden in a channel
     init(name: String, message: Int? = nil, phase: Phase = .hidden) {
         self.name = name
         self.message = message
@@ -342,7 +342,7 @@ struct SecretChip: View {
         .animation(.snappy(duration: 0.18), value: phase)
         // a tap reveals it; the secret itself, in the vault, from its menu (MB-660): its name only, never a value
         .contextMenu { RefMenuItems([RefTarget(name, Ref.secret(name), symbol: RefKind.secret.glyph)]) }
-        .onDisappear { hide() }                                   // left the thread, or scrolled far away
+        .onDisappear { hide() }                                   // left the channel, or scrolled far away
         .task(id: phase) {
             switch phase {
             case .asking:
@@ -639,7 +639,7 @@ struct SecretText: View {
             ForEach(Array(SecretPointers.blocks(text).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let t):
-                    MessageText(text: t, attachments: message?.attachments ?? [], channel: message?.channelId)
+                    MessageText(text: t, attachments: message?.attachments ?? [])
                 case .line(let pieces):
                     FlowLine {
                         ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
@@ -661,7 +661,7 @@ struct SecretText: View {
 
     /// A piece as the post's text draws it: links, mentions, `code`.
     private func attributed(_ t: String) -> AttributedString {
-        MessageText.attributed(t, me: model?.me?.handle, thread: { model?.knownThread($0) }, here: message?.channelId)
+        MessageText.attributed(t, me: model?.me?.handle, channel: { model?.knownChannel($0)?.title ?? BoardLinks.channelTitle($0) })
     }
 
     /// Its words, with a gap (nil) where there was space, so a line wraps by words.

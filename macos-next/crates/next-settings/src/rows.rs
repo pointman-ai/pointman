@@ -403,6 +403,7 @@ pub fn group_name(group: &str) -> String {
         "profile" => "An Agent's Profile".into(),
         "voice" => "In the Voice Picker".into(),
         "call" => "In a Call".into(),
+        "form" => "In a Credential Form".into(),
         "screen" => "A Screen Pane".into(),
         g => {
             let mut c = g.chars();

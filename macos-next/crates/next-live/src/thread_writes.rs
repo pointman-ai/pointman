@@ -314,9 +314,9 @@ mod tests {
     /// in place once core is asked for the second.
     fn listed_again(b: &LiveBoard, listed: &AtomicUsize) {
         let n = listed.load(Ordering::SeqCst);
-        b.shared.want(crate::Want::Channels);
+        b.shared.want(crate::Want::Lists);
         wait_for("the threads listed again", || listed.load(Ordering::SeqCst) > n);
-        b.shared.want(crate::Want::Channels);
+        b.shared.want(crate::Want::Lists);
         wait_for("and again", || listed.load(Ordering::SeqCst) > n + 1);
     }
 

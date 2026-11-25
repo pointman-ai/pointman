@@ -2,13 +2,13 @@ import SwiftUI
 import UIKit
 
 // The iPhone's panes (MB-342; docs/dev/panes.md, "Layouts"), and an iPad window too narrow for tiles: the
-// Board (the app's tabs) and the front tab's panes as pages (James, thread 7235 [7239], [7392]; the rules
+// Board (the app's tabs) and the front tab's panes as pages (James, channel 7235 [7239], [7392]; the rules
 // are in CardDeck.swift). The pill strip on top and the tab bar at the bottom stay put; only what's between
 // them moves, edge to edge with the finger, and the lit pill glides along with it. A swipe in from the right
 // edge brings the next pane, one in from the left edge the one before, the Board from the first pane. Only
 // the screen's edges, so swipes on what a pane shows (code blocks, terminals) stay its own, and the left edge
 // stays iOS's back swipe while a pane has a screen pushed. A tab tapped goes back to the Board on that tab. A
-// pane an agent opens waits behind a dot on its pill unless you're in that agent's thread, where it comes up
+// pane an agent opens waits behind a dot on its pill unless you're in that agent's channel, where it comes up
 // at once.
 
 /// The panes' motion, shared by the strip and each tab's deck: the move under a finger or settling, the
@@ -254,7 +254,7 @@ private struct StackedPane: View {
             TileContent(panel: panel)
                 .gesture(TileTouches(space: .named(PaneDeckSpace.name), allows: allows) { e in
                     hands.handle(e, panel: panel.id, frame: CGRect(origin: .zero, size: size),
-                                 items: { TileRing.items(kinds: TileChooser.kinds.filter { $0 != .thread }, menu: ExtensionPanes.menu) },
+                                 items: { TileRing.items(kinds: TileChooser.kinds.filter { $0 != .channel }, menu: ExtensionPanes.menu) },
                                  close: { tiles.close(panel.id) },
                                  open: { tiles.open($0, beside: panel.id) },
                                  drop: { _ in })

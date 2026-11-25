@@ -222,7 +222,7 @@ mod poison {
     /// they hold is set whole, so it's still sound.
     #[test]
     fn a_panic_holding_a_lock_leaves_the_client_working() {
-        let client = Client::new("http://127.0.0.1:9", "tok").with_writes(Writes::Thread("thr_1".into()));
+        let client = Client::new("http://127.0.0.1:9", "tok").with_writes(Writes::Thread("ch_1".into()));
         let inner = client.inner.clone();
         let _ = std::thread::spawn(move || {
             let _w = inner.writes.lock().unwrap();
@@ -232,7 +232,7 @@ mod poison {
         })
         .join();
         assert!(client.inner.writes.is_poisoned());
-        assert_eq!(client.writes(), Writes::Thread("thr_1".into()));
+        assert_eq!(client.writes(), Writes::Thread("ch_1".into()));
         let client = client.with_workspace("ws_1").with_writes(Writes::None);
         assert_eq!(client.writes(), Writes::None);
         assert_eq!(client.inner.auth.token(), "tok");

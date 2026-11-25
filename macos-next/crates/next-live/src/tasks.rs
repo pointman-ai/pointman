@@ -91,7 +91,7 @@ pub(crate) fn discuss(shared: &Shared, client: &Client, task: &str) -> Result<St
     let req = json!({"task": {"id": id}});
     let got: pb::DiscussTaskResponse = futures::executor::block_on(client.call::<serde_json::Value, _>("DiscussTask", &req)).map_err(words)?;
     let core = got.task.into_option().ok_or("Core's answer had no task.")?;
-    let thread = thread_of(&core).ok_or("Core's answer had no thread.")?;
+    let thread = thread_of(&core).ok_or("Core's answer had no channel.")?;
     {
         let mut st = shared.state.lock().unwrap();
         for t in st.tasks.values_mut().flatten().filter(|t| t.id == core.id) {
@@ -154,7 +154,7 @@ mod tests {
                 let mut t = json!({"id": id, "ref": r, "project": {"id": "project_1", "name": "VEL"},
                     "work": {"title": "Ship it", "kind": "task", "state": {"kind": "task", "name": "Todo", "category": "CATEGORY_TODO"}, "revision": 4}});
                 if let Some(th) = thread {
-                    t["work"]["thread"] = json!({"id": th});
+                    t["work"]["channel"] = json!({"id": th});
                 }
                 t
             };
@@ -171,9 +171,9 @@ mod tests {
                     *made.lock().unwrap() = true;
                     (200, json!({"task": task("task_40", "VEL-40", Some("ch_900"))}))
                 }
-                ("POST", "/v1/workspaces/ws_1/posts") | ("POST", "/v1/workspaces/ws_1/threads/ch_900/posts") | ("POST", "/v1/workspaces/ws_1/threads/ch_43983/posts") => {
-                    let thread = body.pointer("/thread/id").cloned().unwrap_or(Value::Null);
-                    (200, json!({"post": {"id": "post_5", "thread": {"id": thread}, "author": {"id": "mem_1", "name": "james"},
+                ("POST", "/v1/workspaces/ws_1/posts") => {
+                    let thread = body.pointer("/channel/id").cloned().unwrap_or(Value::Null);
+                    (200, json!({"post": {"id": "post_5", "channel": {"id": thread}, "author": {"id": "mem_1", "name": "james"},
                         "blocks": body["blocks"].clone()}}))
                 }
                 _ => (404, json!({"error": {"code": "not_found", "message": format!("no {method} {route} here")}})),
@@ -219,11 +219,11 @@ mod tests {
         assert_eq!(at, "task:task_40");
         assert!(writes(&seen).is_empty(), "opening the card sends nothing");
         let post = b.send(&at, Outgoing { text: "On it".into(), ..Default::default() }).expect("sent");
-        assert_eq!(post.thread.as_option().map(|t| t.id.clone()).as_deref(), Some("ch_900"));
+        assert_eq!(post.channel.as_option().map(|t| t.id.clone()).as_deref(), Some("ch_900"));
         let w = writes(&seen);
         assert_eq!(w[0].0, "/v1/workspaces/ws_1/tasks/task_40:discuss", "{w:?}");
         assert_eq!(w[0].1["task"], json!({"id": "task_40"}));
-        assert_eq!(w[1].1["thread"], json!({"id": "ch_900"}));
+        assert_eq!(w[1].1["channel"], json!({"id": "ch_900"}));
         assert_eq!(w[1].1["blocks"], json!([{"text": {"markdown": "On it"}}]));
         assert_eq!(thread_of(&task(&b, "VEL-40")).as_deref(), Some("ch_900"), "kept on the task");
         b.send(&task_thread("VEL-40"), Outgoing { text: "Done".into(), ..Default::default() }).unwrap();
@@ -258,7 +258,7 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 (_, r) if r.ends_with("/posts") && (body.get("task").is_some() || path.contains("task")) => (200, json!({
                     "posts": [{"id": "post_7", "channel": {"id": "ch_3"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "VEL-40 is next."}}]}],
-                    "linked": {"threads": [{"id": "ch_3", "title": "Standup"}]}})),
+                    "linked": {"channels": [{"id": "ch_3", "name": "Standup"}]}})),
                 _ => (200, json!({})),
             }
         });
@@ -306,7 +306,7 @@ mod tests {
         b.send("task:VEL-41", Outgoing { text: "Here".into(), ..Default::default() }).expect("in the scratch thread");
         let w = writes(&seen);
         assert_eq!(w.len(), 1, "{w:?}");
-        assert_eq!(w[0].1["thread"], json!({"id": "ch_43983"}));
+        assert_eq!(w[0].1["channel"], json!({"id": "ch_43983"}));
     }
 
     /// VEL-164: SKILL-336 couldn't be opened from a link or a search: Next read a project's first 200 open tasks once

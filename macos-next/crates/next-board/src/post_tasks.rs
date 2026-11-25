@@ -15,7 +15,7 @@ pub const NOT_HERE: &str = "This board can't link a post to a task";
 pub const LINK_REFUSED: &str = "Couldn't link to";
 pub const UNLINK_REFUSED: &str = "Couldn't unlink";
 
-/// A task core suggests for a post, with why ("linked in this thread", "matches 'relay'").
+/// A task core suggests for a post, with why ("linked in this channel", "matches 'relay'").
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Suggestion {
     pub task: String,
@@ -157,7 +157,7 @@ impl crate::FixtureBoard {
                     continue;
                 }
                 let title = t.work.as_option().map(|w| w.title.clone()).unwrap_or_default();
-                let why = if out.is_empty() { "linked in this thread" } else { "matches its words" };
+                let why = if out.is_empty() { "linked in this channel" } else { "matches its words" };
                 out.push(Suggestion { task: t.id.clone(), task_ref: t.r#ref.clone(), title, why: why.into(), score: 0.9 - out.len() as f64 * 0.2 });
             }
         }
@@ -212,12 +212,12 @@ mod tests {
     #[test]
     fn suggestions_take_their_ref_and_title_from_linked() {
         let r: pb::SuggestTasksResponse = from(json!({"suggestions": [
-            {"task": {"id": "task_5"}, "score": 0.8, "why": "linked in this thread"},
+            {"task": {"id": "task_5"}, "score": 0.8, "why": "linked in this channel"},
             {"task": {"id": "task_6"}, "score": 0.4, "why": "matches 'relay'"}],
             "linked": {"tasks": [{"id": "task_6", "ref": "VEL-6", "title": "Relay"}, {"id": "task_5", "ref": "VEL-5", "title": "Keys"}]}}));
         let s = suggestions(&r);
         assert_eq!(s.iter().map(|s| (s.task.as_str(), s.task_ref.as_str(), s.title.as_str(), s.why.as_str())).collect::<Vec<_>>(),
-            [("task_5", "VEL-5", "Keys", "linked in this thread"), ("task_6", "VEL-6", "Relay", "matches 'relay'")]);
+            [("task_5", "VEL-5", "Keys", "linked in this channel"), ("task_6", "VEL-6", "Relay", "matches 'relay'")]);
         assert_eq!(link_request("post_1", "VEL-5"), json!({"post": {"id": "post_1"}, "task": {"name": "VEL-5"}}));
         assert_eq!(link_request("post_1", "task_5"), json!({"post": {"id": "post_1"}, "task": {"id": "task_5"}}));
         assert_eq!((linked_said("VEL-5"), unlinked_said("VEL-5")), ("Linked to VEL-5".to_string(), "Unlinked VEL-5".to_string()));

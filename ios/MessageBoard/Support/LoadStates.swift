@@ -9,7 +9,7 @@ import OpenAPIRuntime
 // Shared with the Mac (SwiftUI only).
 
 /// Why something failed, in words for a person, and whether it's the connection. The apps' one way to
-/// say an error (James, thread 1018 [14080]): every error a person sees goes through it, `message` alone
+/// say an error (James, channel 1018 [14080]): every error a person sees goes through it, `message` alone
 /// or `line("Couldn't answer", error)`, never `error.localizedDescription` or `"\(error)"`, which put an
 /// OpenAPI client's whole chain in a toast (tests/test_app_errors.py). Logs may keep the full error.
 struct LoadFailure: Equatable {
@@ -84,7 +84,7 @@ struct LoadFailure: Equatable {
 
     /// The error under API v1's wrapping: its client reports "Client encountered an error invoking
     /// the operation …, caused by Transport threw an error …" with the whole chain in it, which is
-    /// what the iPad showed offline instead of "You're offline" (thread 1018).
+    /// what the iPad showed offline instead of "You're offline" (channel 1018).
     static func cause(of error: Error) -> Error {
         #if canImport(OpenAPIRuntime)
         if let e = error as? ClientError { return cause(of: e.underlyingError) }
@@ -111,7 +111,7 @@ struct LoadFailure: Equatable {
 }
 
 /// Something you did didn't go through: one short line by it, what failed and why
-/// (`LoadFailure.line`), with Try again where it can be tried again (James, thread 1018 [14080]).
+/// (`LoadFailure.line`), with Try again where it can be tried again (James, channel 1018 [14080]).
 struct FailedLine: View {
     let text: String
     var retry: (() async -> Void)?

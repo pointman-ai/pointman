@@ -1,6 +1,6 @@
 import Foundation
 
-// Today as core sends it (docs/dev/today.md; James, thread 7945): sections in your order, core's own as
+// Today as core sends it (docs/dev/today.md; James, channel 7945): sections in your order, core's own as
 // blocks (PaneBlocks.swift draws them, in Today's look) and extensions' as panes the node draws. Your
 // todos, kept in core, and their history by day. Shared with the Mac.
 

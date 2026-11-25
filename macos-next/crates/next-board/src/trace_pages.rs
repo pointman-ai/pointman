@@ -71,7 +71,7 @@ pub fn page(made_secs: i64, p: usize) -> pb::WaterfallView {
     // each after its parent and by start: the agents first (the second starts with its first run)
     from(json!({"title": "Trace paging: ten days of work", "state": "STATE_DONE", "started": iso_ms(started),
         "totals": {"ms": agent_end[0].max(agent_end[1]), "costUsd": cost, "tokens": tokens, "llmCalls": llm, "toolCalls": tool, "errors": errors},
-        "thread": {"id": THREAD}, "spans": spans}))
+        "channel": {"id": THREAD}, "spans": spans}))
 }
 
 /// The page before `until_ms`: the newest whose day ends by then; End past the tenth.

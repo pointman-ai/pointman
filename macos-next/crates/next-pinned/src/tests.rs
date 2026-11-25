@@ -123,7 +123,7 @@ fn return_or_l_opens_the_selected_pin_where_it_opens(cx: &mut TestAppContext) {
         [
             open("ch_28818", "post_37436", true),  // a side pin: its side thread beside its thread
             open("ch_28818", "post_30065", false), // a post: where it is
-            open("ch_28818", "post_28818", false), // deleted since: its thread, at its start
+            open("ch_28818", "post_29600", false), // deleted since: its channel (its own post, which the channel no longer has)
         ]
     );
     // what run says it does, by keys.toml's ids

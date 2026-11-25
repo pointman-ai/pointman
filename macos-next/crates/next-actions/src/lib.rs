@@ -12,9 +12,9 @@ pub const KEYS_TOML: &str = include_str!("../../../../keys/keys.toml");
 pub const WAIT: Duration = Duration::from_secs(1);
 
 /// where a place's actions apply, keyed by the id's first part
-pub const PLACES: [&str; 13] = [
+pub const PLACES: [&str; 14] = [
     "sidebar", "list", "needs", "post", "files", "extensions", "trace", "workflows", "graph", "instructions", "voice",
-    "pinned", "call",
+    "pinned", "call", "form",
 ];
 
 pub const CTRL: u8 = 1;
@@ -522,7 +522,11 @@ mod tests {
         for (a, r) in actions.iter().zip(raw["action"].as_array().unwrap()) {
             assert_eq!(a.defaults.len(), r["keys"].as_array().unwrap().len(), "{}: a default isn't a key", a.id);
         }
-        assert!(Keys::builtin().clash(&HashMap::new()).is_none());
+        let k = Keys::builtin();
+        assert!(k.clash(&HashMap::new()).is_none(), "{:?}", k.clash(&HashMap::new()));
+        // a credential form's keys are its own place's (MB-926): ⌥⌘A is the workflow editor's too
+        assert!(k.actions.iter().any(|a| a.id.starts_with("form.")));
+        assert!(k.actions.iter().filter(|a| a.id.starts_with("form.")).all(|a| a.place() == Some("form")));
     }
 
     #[test]
@@ -628,6 +632,22 @@ mod tests {
         let mut seq = HashMap::new();
         seq.insert("app.keys.sidebar.next".to_string(), vec!["g".to_string()]);
         assert!(k.clash(&seq).unwrap().contains("overlap"));
+    }
+
+    /// A credential form is a place (Keys.swift's): its ⌥⌘A and the workflow editor's are each only their own place's,
+    /// and none of its keys are the window's.
+    #[test]
+    fn a_credential_forms_keys_are_its_own_places() {
+        let mut k = Keys::builtin();
+        let t = Instant::now();
+        assert_eq!(feed(&mut k, "opt+cmd+a", "form", t), Outcome::Act("form.add_value".into()));
+        assert_eq!(feed(&mut k, "opt+cmd+a", "workflows", t), Outcome::Act("workflows.add_step".into()));
+        let ids: Vec<String> = k.actions.iter().filter(|a| a.group() == "form").map(|a| a.id.clone()).collect();
+        assert_eq!(ids.len(), 4, "{ids:?}");
+        for id in ids {
+            let key = k.keys(&id)[0].text();
+            assert_ne!(feed(&mut k, &key, "window", t), Outcome::Act(id.clone()), "{id}");
+        }
     }
 
     #[test]

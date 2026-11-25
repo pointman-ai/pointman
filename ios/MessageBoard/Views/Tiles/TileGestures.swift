@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// A tile's own touches (James, thread 12433 [12440]), on the iPad's tiles and the iPhone's stack: two fingers
+// A tile's own touches (James, channel 12433 [12440]), on the iPad's tiles and the iPhone's stack: two fingers
 // pinching in shrink it under them and close it, two moving together lift it onto another, and one held a moment
 // then dragged opens a ring of what a new tile can show. One held still is left to what's under it: a post's menu,
 // a terminal's selection, or on blank space the tile's own menu. What each motion means is TileGesture's and

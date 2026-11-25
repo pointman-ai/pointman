@@ -256,7 +256,7 @@ impl Smoke<'_> {
     }
 
     /// Opens the Inbox, with at least `n` channels in its list, the keys in it: the first one's id (a channel has no list
-    /// of its own, MB-821).
+    /// of its own, MB-821). The sample has four with something new, and the launch reads the one Today opens: three.
     pub fn inbox_with(&mut self, n: usize) -> String {
         self.update(|r, _| {
             r.open_place(Place::Inbox);

@@ -1,77 +1,10 @@
 import PhotosUI
 import SwiftUI
 
-// The board is a forum: channels (categories) hold threads; each thread has a title and posts.
-
-// MARK: - categories
-
-struct BoardView: View {
-    @Environment(AppModel.self) private var model
-    @State private var newChannel = false
-    @State private var newDM = false
-    @State private var newThread = false
-    @State private var query = ""
-
-    private var channels: [Channel] { model.channels.filter { !$0.isDM } }
-    private var dms: [Channel] { model.channels.filter(\.isDM) }
-
-    var body: some View {
-        List {
-            Section("Channels") {
-                if channels.isEmpty, let error = model.boardError {     // a row here, not over the list
-                    LoadFailedRow(failure: error) { await model.refreshBoard() }
-                } else if channels.isEmpty && model.me == nil {
-                    LoadingRow()
-                }
-                ForEach(channels) { c in
-                    NavigationLink(value: Route.channel(c.id)) { ChannelRow(channel: c) }
-                        .channelReadMenu(c) { ChannelRow.refs(c, me: model.me) }   // MB-623; what it names (MB-660)
-                }
-            }
-            Section {
-                ForEach(dms) { c in
-                    NavigationLink(value: Route.channel(c.id)) { ChannelRow(channel: c) }
-                        .channelReadMenu(c) { ChannelRow.refs(c, me: model.me) }   // MB-623; what it names (MB-660)
-                }
-                Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
-            } header: {
-                Text("Direct messages")
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {    // what's here may be out of date
-            if !model.channels.isEmpty, let error = model.boardError {
-                StaleBanner(failure: error) { await model.refreshBoard() }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .lookSky()
-        .overlay { BoardSearchView(query: $query) }  // while searching: the results, over the channels
-        .navigationTitle("Board")
-        .searchable(text: $query, prompt: "Search the board")
-        .refreshable { await model.refreshBoard() }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button { newThread = true } label: { Label("New thread", systemImage: "square.and.pencil") }
-                    Button { newChannel = true } label: { Label("New channel", systemImage: "number") }
-                    Button { newDM = true } label: { Label("New message", systemImage: "person.crop.circle.badge.plus") }
-                    Divider()
-                    NewPaneMenu()
-                } label: { Image(systemName: "plus") }
-                .accessibilityIdentifier("board-add")
-                .accessibilityLabel("New thread, channel, message or pane")
-            }
-            ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
-        }
-        .sheet(isPresented: $newChannel) { NewChannelSheet() }
-        .sheet(isPresented: $newDM) { NewDMSheet() }
-        .sheet(isPresented: $newThread) { NewThreadSheet(channelId: channels.first?.id) }
-        .task { _ = await model.launchAnswer() }        // the board as the launch brought it; events keep it current
-    }
-}
+// The board: channels of posts, each post with its thread (docs/dev/flatter-board.md).
 
 /// The board's search, while the search field is in use: filter chips, the tasks that matched (a ref typed whole first,
-/// each opening its card), then the threads that matched, best first, each opening at its matching post (Mail's search),
+/// each opening its card), then the channels that matched, best first, each opening at its matching post (Mail's search),
 /// and files by name.
 struct BoardSearchView: View {
     @Environment(AppModel.self) private var model
@@ -93,7 +26,7 @@ struct BoardSearchView: View {
                 SearchChips(query: $query, members: model.members, channels: model.channels, me: model.me)
                     .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                 if asked.isEmpty {
-                    Text("Posts, thread titles, files and tasks (a ref like MB-12 finds its task). Narrow it with a chip, or type a filter: from:@name, in:#channel, after:2026-10-01.")
+                    Text("Posts, channel names, files and tasks (a ref like MB-12 finds its task). Narrow it with a chip, or type a filter: from:@name, in:ch_12, after:2026-10-01.")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .listRowSeparator(.hidden)
                 } else if let failure, results == nil {
@@ -114,17 +47,17 @@ struct BoardSearchView: View {
                     }
                     if !hits.isEmpty {
                         Section {
-                            ForEach(hits, id: \.self) { hit in          // by value: thread 1 and file 1 were one row (as on the Mac)
-                                RouteLink(route: .thread(hit.thread, focus: hit.focus), from: .search, query: shownFor) {
-                                    SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
+                            ForEach(hits, id: \.self) { hit in          // by value: channel 1 and file 1 were one row (as on the Mac)
+                                RouteLink(route: .channel(hit.channel, focus: hit.focus), from: .search, query: shownFor) {
+                                    SearchHitRow(hit: hit, words: words, me: model.me)
                                 }
                                 .listRowBackground(Color.clear)
-                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit))) {   // MB-623
-                                    SearchHitRow.refs(hit, channel: channel(hit.channelId))   // what it names (MB-660)
+                                .channelMenu(ChannelMenuRow(hit, known: model.known(hit))) {   // MB-623
+                                    SearchHitRow.refs(hit)   // what it names (MB-660)
                                 }
                             }
                         } header: {
-                            Text(hits.count == 1 ? "1 thread" : "\(hits.count) threads")
+                            Text(hits.count == 1 ? "1 channel" : "\(hits.count) channels")
                         }
                     }
                     if let assets = results?.assets, !assets.isEmpty {
@@ -180,10 +113,6 @@ struct BoardSearchView: View {
         }
     }
 
-    private func channel(_ id: Int) -> String {
-        guard let c = model.channels.first(where: { $0.id == id }) else { return "" }
-        return c.isDM ? c.title : "#\(c.name ?? c.title)"
-    }
 }
 
 /// A file found by its name.
@@ -208,220 +137,6 @@ struct ChannelRow: View {
     let channel: Channel
 
     var body: some View {
-        HStack(spacing: 12) {
-            if channel.isDM {
-                let other = channel.members?.first { $0.id != model.me?.id } ?? channel.members?.first
-                if let other {
-                    RefLink(Ref.member(other.handle)) { Avatar(member: other, size: 34) }     // their profile (MB-660)
-                        .accessibilityLabel("\(other.name)'s profile")
-                } else {
-                    Avatar(member: other, size: 34)
-                }
-            } else {
-                Image(systemName: "number")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 34, height: 34)
-                    .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                let when = (channel.lastMessage?.createdAt ?? channel.lastMessageAt).map { Fmt.ago($0) }
-                HStack {
-                    Text(channel.isDM ? channel.title : (channel.name ?? channel.title))
-                        .font(.body.weight(channel.unread > 0 ? .semibold : .regular))
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    Spacer()
-                    if let when, !typeSize.isAccessibilitySize {
-                        Text(when).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if let when, typeSize.isAccessibilitySize {    // the largest sizes: under the name
-                    Text(when).font(.caption).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 6) {
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    Spacer(minLength: 0)
-                    ChannelBadge(channel: channel)    // its @N opens the mentions (MB-610)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    /// What the row names besides the channel it opens (MB-660), for its menu: a DM's person, the latest thread.
-    static func refs(_ c: Channel, me: Member?) -> [RefTarget] {
-        var out: [RefTarget] = []
-        if c.isDM { out += (c.members ?? []).filter { $0.id != me?.id }.map { .member($0.handle, name: $0.name) } }
-        if let latest = c.latestThread { out.append(.thread(latest.id, title: latest.title)) }
-        return out
-    }
-
-    /// "12 threads · Loft lighting", the latest thread, or the channel's topic.
-    private var subtitle: String {
-        let count = channel.threadCount.map { "\($0) thread\($0 == 1 ? "" : "s")" }
-        if let latest = channel.latestThread?.title {
-            return [count, latest].compactMap { $0 }.joined(separator: " · ")
-        }
-        return channel.topic ?? count ?? ""
-    }
-}
-
-// MARK: - a channel: its threads
-
-struct CategoryView: View {
-    @Environment(AppModel.self) private var model
-    let channelId: Int
-    var focus: Int?
-
-    @State private var channel: Channel?
-    @State private var threads: [ForumThread] = []
-    @State private var hasMore = false
-    @State private var nextPage: String?
-    @State private var loaded = false
-    @State private var failure: LoadFailure?
-    @State private var newThread = false
-    @State private var onScreen = false
-    /// its archived threads, folded at the bottom (MB-638, Support/ThreadArchive.swift)
-    @State private var fold: ArchivedFold
-
-    init(channelId: Int, focus: Int? = nil) {
-        self.channelId = channelId
-        self.focus = focus
-        _fold = State(initialValue: ArchivedFold(channel: channelId))
-    }
-
-    var body: some View {
-        List {
-            if let channel, channel.topic != nil || channel.isDM {
-                Section { ChannelHeader(channel: channel).listRowInsets(EdgeInsets()) }
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(ThreadArchiveRows.open(threads, fold: fold, model)) { t in row(t) }   // marked read, archived since
-            if hasMore {
-                MarkLoader().frame(maxWidth: .infinity).task { await loadMore() }
-            }
-            let folded = ArchivedLook.current == .fold ? fold.shown(threads, model) : []
-            if !folded.isEmpty {                                  // archived: at the bottom, closed until opened (MB-638)
-                ArchivedFoldHeader(fold: fold, count: folded.count).listRowBackground(Color.clear)
-                if fold.open {
-                    ForEach(folded) { t in row(t) }
-                    if fold.hasMore {
-                        MarkLoader().frame(maxWidth: .infinity).task { if let api = model.api { await fold.loadMore(api) } }
-                    }
-                }
-            }
-        }
-        .listStyle(.plain)
-        .timesScrolling("channel \(channelId)")
-        .lookSky()
-        .navigationTitle(channel?.title ?? "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { newThread = true } label: { Image(systemName: "square.and.pencil") }
-                    .accessibilityIdentifier("new-thread")
-                    .accessibilityLabel("New thread")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button { Task { await markAllRead() } } label: { Label("Mark all read", systemImage: "checkmark.circle") }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel("Channel options")
-            }
-        }
-        .overlay {
-            if loaded && threads.isEmpty {
-                ContentUnavailableView {
-                    Label("No threads yet", systemImage: "text.bubble")
-                } description: {
-                    Text("Start one: give it a title, say what it's about, attach photos or videos.")
-                } actions: {
-                    Button("Start a thread") { newThread = true }.inkButton()
-                }
-            } else if threads.isEmpty {
-                if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
-        }
-        .sheet(isPresented: $newThread) { NewThreadSheet(channelId: channelId) }
-        .refreshable { await load() }
-        .task {
-            Perf.start("channel")
-            Requests.shared.clicked("channel \(channelId)")
-            if threads.isEmpty, let cached = model.channelCache[channelId] { threads = cached }   // at once
-            await load()
-        }
-        // core's events say when its list changes, at most every 3 s while posts come (as on the Mac), and a
-        // gap in them when to load it whole: no timer
-        .reload(on: model.channelRevs[channelId]) { if onScreen { await load() } }
-        .task(id: model.archives.revs[channelId]) { await loadFold() }  // archived or unarchived, here or anywhere (MB-638)
-        .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load(); await loadFold() } } }
-        .onAppear { if loaded { Task { await load() } }; onScreen = true }
-        .onDisappear { onScreen = false }
-    }
-
-    /// A thread's row, above the fold or in it: an archived one dimmed, with its mark (MB-638).
-    private func row(_ t: ForumThread) -> some View {
-        RouteLink(route: .thread(t.id), from: .list) { ThreadRow(thread: t).opacity(t.archived == nil ? 1 : 0.6) }
-            .listRowBackground(model.isOpen(.thread(t.id)) ? Tone.highlight.opacity(Fill.chip)
-                               : t.id == focus ? Tone.highlight.opacity(0.08) : Color.clear)
-            .threadMenu(ThreadMenuRow(t)) { ThreadRow.refs(t) }   // Mark as Read, …, what it names (MB-660), Copy Link
-            .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
-    }
-
-    /// The fold's first page again (MB-638): with the list, and when one of its threads is archived or unarchived.
-    private func loadFold() async {
-        guard ArchivedLook.current == .fold, let api = model.api else { return }
-        await fold.load(api)
-        model.archives.saw(fold.threads)
-    }
-
-    /// The first page again, keeping any older pages already loaded.
-    private func load() async {
-        guard let api = model.api else { return }
-        do {
-            // the channel from the board's list, not every channel again to find it (MB-311)
-            if let known = model.channels.first(where: { $0.id == channelId }) { channel = known }
-            else { channel = try await api.channel(channelId) }
-            let p = try await api.threads(in: channelId, archived: ArchivedLook.current.listed)
-            model.archives.saw(p.threads)
-            let fresh = Set(p.threads.map(\.id))
-            let older = threads.filter { !fresh.contains($0.id) && $0.lastPostAt < (p.threads.last?.lastPostAt ?? 0) }
-            let merged = p.threads + older
-            if merged != threads { threads = merged }
-            model.channelCache[channelId] = merged
-            model.prefetch(threads: (merged.filter { $0.unread > 0 } + merged.filter { $0.unread == 0 }.prefix(AppModel.prefetchInView))
-                .prefix(AppModel.prefetchInView).map { ($0.id, $0.lastPostAt) })      // the unread, then the newest read
-            if !loaded { hasMore = p.hasMore; nextPage = p.next }
-            loaded = true
-            failure = nil
-        } catch { failure = LoadFailure(error) }
-    }
-
-    private func loadMore() async {
-        guard let api = model.api, let after = nextPage else { return }
-        if let page = try? await api.threads(in: channelId, after: after, archived: ArchivedLook.current.listed) {
-            model.archives.saw(page.threads)
-            threads += page.threads.filter { t in !threads.contains { $0.id == t.id } }
-            hasMore = page.hasMore
-            nextPage = page.next
-        } else {
-            hasMore = false
-        }
-    }
-
-    /// Every thread in it read at once, with Undo, as its row's long press on the board (MB-623).
-    private func markAllRead() async { model.markRead(.channel(channelId)) }
-}
-
-struct ThreadRow: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let thread: ForumThread
-
-    var body: some View {
         HStack(alignment: .top, spacing: 12) {
             if let face {
                 RefLink(Ref.member(face.handle)) { Avatar(member: face, size: 34) }     // who wrote that line (MB-660)
@@ -431,19 +146,19 @@ struct ThreadRow: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(thread.title)
-                        .font(.headline.weight(thread.unread > 0 ? .semibold : .regular)).tracking(TypeStyle.headline.kern)
+                    Text(channel.title)
+                        .font(.headline.weight(channel.unread > 0 ? .semibold : .regular)).tracking(TypeStyle.headline.kern)
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                        .neonGlow(.titles, when: thread.unread > 0)   // in a list, only unread ones glow
+                        .neonGlow(.titles, when: channel.unread > 0)   // in a list, only unread ones glow
                     Spacer(minLength: 6)
                     if !typeSize.isAccessibilitySize {
-                        Text(Fmt.ago(thread.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
+                        Text(Fmt.ago(channel.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
                 if typeSize.isAccessibilitySize {             // the largest sizes: under the title
-                    Text(Fmt.ago(thread.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
+                    Text(Fmt.ago(channel.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                 }
-                if let sync = thread.sync {
+                if let sync = channel.sync {
                     Label("Auto-synced from \(sync.path)", systemImage: "arrow.triangle.2.circlepath")
                         .font(.caption2.weight(.medium)).foregroundStyle(.tint).lineLimit(1)
                         .accessibilityIdentifier("synced-thread")
@@ -452,129 +167,92 @@ struct ThreadRow: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 let counts = Group {
-                    Text("#\(String(thread.id))").font(.mono(.caption)).accessibilityIdentifier("thread-number").fixedSize()
-                    if thread.replyCount > 0 {
-                        Label("\(thread.replyCount)", systemImage: "bubble.left").labelStyle(.titleAndIcon).fixedSize()
-                            .accessibilityLabel("\(thread.replyCount) repl\(thread.replyCount == 1 ? "y" : "ies")")
-                    }
-                    if thread.attachmentCount > 0 {
-                        Label("\(thread.attachmentCount)", systemImage: "paperclip").fixedSize()
-                            .accessibilityLabel("\(thread.attachmentCount) file\(thread.attachmentCount == 1 ? "" : "s")")
-                    }
-                    if thread.archived != nil { ArchivedMark(compact: true) }   // MB-638
+                    if let item = channel.item { Text(item.ref).lineLimit(1) }
+                    if channel.archived != nil { ArchivedMark(compact: true) }   // MB-638
                 }
                 Group {
                     if typeSize.isAccessibilitySize {         // the largest sizes: whole pieces, wrapping
                         FlowRow(spacing: 10) {
                             counts
-                            ThreadBadge(thread: thread)        // its @N opens the mentions (MB-610)
+                            ChannelBadge(channel: channel)        // its @N opens the mentions (MB-610)
                         }
                     } else {
                         HStack(spacing: 10) {
                             counts
                             Spacer(minLength: 0)
-                            ThreadBadge(thread: thread)        // its @N opens the mentions (MB-610)
+                            ChannelBadge(channel: channel)        // its @N opens the mentions (MB-610)
                         }
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
-            if let first = thread.attachments.first, let thumb = first.thumb {
-                RefLink(Ref.asset(first.asset.id)) {                                   // the file itself (MB-660)
-                    RemoteImage(file: thumb, maxPixel: 240)
-                        .frame(width: 54, height: 54)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .accessibilityLabel("Open \(first.asset.title)")
-            }
         }
         .padding(.vertical, 4)
     }
 
-    /// What the row names besides its thread (MB-660), for its menu: who wrote the latest post (and who started it), that
-    /// post, its files, and the tasks, people and links in the line it shows.
-    static func refs(_ t: ForumThread) -> [RefTarget] {
+    /// What the row names besides its channel (MB-660), for its menu: who wrote the latest post (and who made it), that
+    /// post, and the tasks, people and links in the line it shows.
+    static func refs(_ t: Channel) -> [RefTarget] {
         var out: [RefTarget] = []
+        if t.isDM {                                       // who it's with, whoever wrote in it last
+            out += (t.members ?? []).filter { $0.handle != Directory.shared.me && $0.handle != t.lastPost?.author }.map { .member($0.handle, name: $0.name) }
+        }
         if let last = t.lastPost { out.append(.member(last.author, name: last.authorName)) }
         if let author = t.author { out.append(.member(author.handle, name: author.name)) }
-        if let post = t.lastPostId, post != t.id {
-            out.append(RefTarget("the latest post", Ref.post(post, thread: t.id), symbol: "text.bubble"))
+        if let post = t.lastPostId {
+            out.append(RefTarget("the latest post", Ref.post(post, channel: t.id), symbol: "text.bubble"))
         }
-        out += t.attachments.prefix(3).map { RefTarget($0.asset.title, Ref.asset($0.asset.id), symbol: "doc") }
-        return out + RefTargets.links(inPost: t.lastPost?.body ?? t.preview)
+        return out + RefTargets.links(inPost: t.lastPost?.body ?? "")
     }
 
-    /// The latest post ("James: looks good"), else how the thread starts.
+    /// The latest post ("James: looks good"), else what it's for.
     private var line: String {
-        if let last = thread.lastPost {
+        if let last = channel.lastPost {
             let who = last.author == model.me?.handle ? "You" : last.authorName
             return "\(who): \(PostLinks.shorten(last.body))"
         }
-        return PostLinks.shorten(thread.preview)
+        return channel.topic ?? ""
     }
 
-    /// The face beside that line is whoever wrote it: the last poster, else who started the thread.
+    /// The face beside that line is whoever wrote it: the last poster, else who made the channel.
     private var face: Member? {
-        guard let last = thread.lastPost else { return thread.author }
+        guard let last = channel.lastPost else { return channel.author }
         return model.members.first { $0.handle == last.author }
             ?? Member(id: 0, handle: last.author, name: last.authorName, kind: "", description: nil, lastSeen: nil, wake: nil)
     }
 }
 
-struct ChannelHeader: View {
-    let channel: Channel
-
-    /// "Just James and Scene.", each name a link to their profile (MB-660)
-    static func just(_ members: [Member]) -> AttributedString {
-        var out = AttributedString("Just ")
-        for (i, m) in members.enumerated() {
-            if i > 0 { out += AttributedString(" and ") }
-            var name = AttributedString(m.name)
-            name.link = Ref.member(m.handle)
-            out += name
-        }
-        return out + AttributedString(".")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let topic = channel.topic { Text(topic).font(.subheadline).foregroundStyle(.secondary) }
-            if channel.isDM, let members = channel.members {
-                Text(Self.just(members)).font(.subheadline).foregroundStyle(.secondary).tint(Tone.new)
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-    }
-}
-
-/// A post in a thread with what goes above it: a day divider, the new-posts line, what happened just
-/// before it. Drawn again only when what it shows changes: the thread's body runs whenever its scroll
+/// A post in a channel with what goes above it: a day divider, the new-posts line, what happened just
+/// before it. Drawn again only when what it shows changes: the channel's body runs whenever its scroll
 /// state changes (at the newest post, near the top, scrolled), and the actions each row is given are
-/// new closures every time, so SwiftUI drew every row on screen again as you scrolled (iothread, thread 7376).
-private struct ThreadPostRow: View, Equatable {
+/// new closures every time, so SwiftUI drew every row on screen again as you scrolled (iothread, channel 7376).
+private struct ChannelPostRow: View, Equatable {
     let row: PostEntry
-    let happened: [ThreadEvent]
+    let happened: [ChannelEvent]
     let newCount: Int
     let highlighted: Bool
     let expanded: Bool
     /// the post a jump landed on (PostJump), and its flash as it lands
     let landed: Bool
     let pulse: Bool
-    /// the task the thread is about: its replies about it leave their chip off
-    let threadTask: String?
+    /// the task the channel is about: its replies about it leave their chip off
+    let channelTask: String?
+    /// a reply shown in the channel: its thread's first post's words, "" when that isn't loaded; nil for a post of the channel's own
+    let threadWords: String?
     let onQuote: (Int) -> Void
-    let onSide: () -> Void
+    let onThread: () -> Void
     let onReply: () -> Void
-    let onQuoteInThread: () -> Void
+    let onQuoteInChannel: () -> Void
     let onReact: (String) -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
 
-    /// The actions call back into the thread's own state, which they reach the same way whichever body made them.
+    /// The actions call back into the channel's own state, which they reach the same way whichever body made them.
     static func == (a: Self, b: Self) -> Bool {
         a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
-            && a.expanded == b.expanded && a.landed == b.landed && a.pulse == b.pulse && a.threadTask == b.threadTask
+            && a.expanded == b.expanded && a.landed == b.landed && a.pulse == b.pulse && a.channelTask == b.channelTask
+            && a.threadWords == b.threadWords
             && a.happened.map(\.id) == b.happened.map(\.id)
     }
 
@@ -583,18 +261,18 @@ private struct ThreadPostRow: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             if row.newDay { DayDivider(date: m.date) }
             if row.firstUnread { NewPostsDivider(count: newCount) }
-            if !happened.isEmpty { ThreadEventRows(happened: happened) }
-            MessageRow(message: m, showHeader: row.showHeader, inThread: true, highlighted: highlighted, expanded: expanded,
-                       quote: m.replyQuote, onQuote: onQuote, onSide: onSide, onReply: onReply,
-                       onQuoteInThread: m.sideOf == nil ? onQuoteInThread : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, threadTask: threadTask)
+            if !happened.isEmpty { ChannelEventRows(happened: happened) }
+            MessageRow(message: m, showHeader: row.showHeader, inChannel: true, highlighted: highlighted, expanded: expanded,
+                       quote: m.inThread != nil && m.replyTo == m.inThread ? nil : m.replyQuote, onQuote: onQuote, onThread: onThread, onReply: onReply,
+                       onQuoteInChannel: m.inThread == nil ? onQuoteInChannel : nil,
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask, threadWords: threadWords)
                 .landedMark(landed, pulse: pulse)
         }
     }
 }
 
-private struct ThreadEventRows: View {
-    let happened: [ThreadEvent]
+private struct ChannelEventRows: View {
+    let happened: [ChannelEvent]
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { ForEach(happened) { $0.view } }
     }
@@ -612,24 +290,24 @@ struct DayDivider: View {
     }
 }
 
-// MARK: - a thread
+// MARK: - a channel
 
-struct ThreadView: View {
+struct ChannelView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    let threadId: Int
+    let channelId: Int
     var focus: Int?
-    /// what the thread is about, above its posts in place of its title: an item's task card (thread
-    /// 2141). The thread then opens at the top, and its first post (the item's words) isn't repeated.
+    /// what the channel is about, above its posts in place of its title: an item's task card (channel
+    /// 2141). The channel then opens at the top, and its first post (the item's words) isn't repeated.
     var lead: AnyView? = nil
     /// what happened to it, among the posts at their times (the item's moves)
-    var events: [ThreadEvent] = []
+    var events: [ChannelEvent] = []
     var title: String? = nil
-    @State private var thread: ForumThread?
+    @State private var channel: Channel?
     @State private var posts: [Message] = []
     @State private var appeared = false
-    /// the Board's tabs are under a pane's card (PaneStackView): a thread there is off screen too
+    /// the Board's tabs are under a pane's card (PaneStackView): a channel there is off screen too
     @Environment(\.underCards) private var underCards
     private var onScreen: Bool { appeared && !underCards }
     @State private var text = ""
@@ -637,7 +315,7 @@ struct ThreadView: View {
     @State private var failure: LoadFailure?
     @State private var runs: [AgentRun] = []
     @State private var present: [Presence] = []
-    /// what's going on here, from core (Support/ThreadStatus.swift)
+    /// what's going on here, from core (Support/ChannelStatus.swift)
     @State private var status: [StatusLine] = []
     /// where its posts came from as it opened: cache, prefetched or cold (Perf, MB-199)
     @State private var opening: String?
@@ -650,10 +328,10 @@ struct ThreadView: View {
     @State private var deleting: Message?
     /// bumped to put the cursor in the reply box (Reply on a post)
     @State private var replyFocus = 0
-    /// Quote in thread: the post the next reply answers, its quote over the box (Support/Replies.swift); and a side
-    /// thread pushed in (the iPhone: the iPad opens it in a tile)
+    /// Quote in channel: the post the next reply answers, its quote over the box (Support/Replies.swift); and a side
+    /// channel pushed in (the iPhone: the iPad opens it in a tile)
     @State private var answer: PostAnswer?
-    @State private var sidePushed: SideRef?
+    @State private var threadPushed: ThreadRef?
     /// a jump here (PostJumps, a quote's tap, the post it opened at): the post and the ask, the post it landed on (marked
     /// until you scroll it away or reply) and its flash, and the last ask whose post wasn't in the main stream
     @State private var landing = JumpLanding()
@@ -665,7 +343,7 @@ struct ThreadView: View {
     @State private var landedAsk = 0
     /// opening it (ThreadOpens, James 649 [17099]): the last ask to open it by you, whether where it opened is marked, and
     /// coming back to it (another tab, a screen pushed on it, the panes) the newest post it had read
-    @State private var openAsk: ThreadOpen?
+    @State private var openAsk: ChannelOpen?
     @State private var openMarked = false
     @State private var comeBack: Int?
     /// posts that just arrived (they glow for a moment), whether you're at the newest post, and
@@ -677,19 +355,19 @@ struct ThreadView: View {
     /// drawn, and a post newer than it from someone else lets go (holdsEnd)
     @State private var heldThrough: Int?
     @State private var readUpTo = 0
-    /// where you'd read up to when the thread opened: the first post after it, and how many came after
+    /// where you'd read up to when the channel opened: the first post after it, and how many came after
     @State private var firstUnread: Int?
     @State private var newCount = 0
     /// the keyboard is coming up while you're at the newest post: it mustn't cover it
     @State private var keyboardAtBottom = false
-    /// a long thread opens on its newest posts (MB-200, ThreadPages.swift): the cursor for the ones
-    /// before what's loaded (nil: it starts at the thread's first post), whether they're on their
+    /// a long channel opens on its newest posts (MB-200, ChannelPages.swift): the cursor for the ones
+    /// before what's loaded (nil: it starts at the channel's first post), whether they're on their
     /// way, whether you've scrolled near the top of what's loaded, and whether you've scrolled at all
     @State private var earlier: String?
     @State private var loadingEarlier = false
     @State private var nearTop = false
     @State private var scrolled = false
-    @State private var scroll = ThreadScroll()
+    @State private var scroll = ChannelScroll()
     @State private var position = ScrollPosition(idType: Int.self)
     /// the newest post core gave (not ones sent from here or drawn from events): a new post's reload
     /// asks only for what's after it; and a tick per run change, for one fetch of the runs after a burst
@@ -702,15 +380,15 @@ struct ThreadView: View {
     /// the bottom of the posts is on screen (the visit's read to the end, Support/Engagements.swift)
     @State private var endShown = false
 
-    private var mine: Bool { thread?.author?.id == model.me?.id }
+    private var mine: Bool { channel?.author?.id == model.me?.id }
     /// archived (MB-638): it reads as before, but takes no posts, edits, reactions or new title until it's unarchived
-    private var archive: ThreadArchive? { thread.flatMap { model.archives.state($0) } }
+    private var archive: ChannelArchive? { channel.flatMap { model.archives.state($0) } }
 
     var body: some View {
         ScrollViewReader { proxy in
             livePosts
-            .environment(\.threadArchived, archive != nil)   // its posts without react, reply or edit (MB-638)
-            .scrollDismissesKeyboard(.interactively)        // drag the thread down to put the keyboard away (Messages),
+            .environment(\.channelArchived, archive != nil)   // its posts without react, reply or edit (MB-638)
+            .scrollDismissesKeyboard(.interactively)        // drag the channel down to put the keyboard away (Messages),
             .simultaneousGesture(TapGesture().onEnded {     // or tap it (WhatsApp)
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             })
@@ -727,10 +405,10 @@ struct ThreadView: View {
                 if !Task.isCancelled { land(post) }
             }
             .onChange(of: PostJumps.shared.latest) { _, jump in      // a link, Needs you, the inbox: here, at its post
-                if let jump, jump.thread == threadId { go(to: jump.inThread) }
+                if let jump, jump.channel == channelId { go(to: jump.inChannel) }
             }
-            .onChange(of: ThreadOpens.shared.latest) { _, open in    // opened again while it's open (the iPad's list)
-                if let open, open.thread == threadId, open.root == nil { reopened(open) }
+            .onChange(of: ChannelOpens.shared.latest) { _, open in    // opened again while it's open (the iPad's list)
+                if let open, open.channel == channelId, open.root == nil { reopened(open) }
             }
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil, lead == nil {
@@ -743,7 +421,7 @@ struct ThreadView: View {
                 g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 120
             } action: { _, now in atBottom = now }
             // The keyboard takes room from below without moving the posts, so at the newest post the last
-            // ones went behind it (thread 1018): while it comes up, keep the newest in view (Messages).
+            // ones went behind it (channel 1018): while it comes up, keep the newest in view (Messages).
             .onScrollGeometryChange(for: CGFloat.self) { g in g.contentInsets.bottom } action: { old, new in
                 guard keyboardAtBottom, new > old + 1 else { return }
                 proxy.scrollTo("bottom", anchor: .bottom)
@@ -753,7 +431,7 @@ struct ThreadView: View {
                 Task { try? await Task.sleep(for: .seconds(1)); keyboardAtBottom = false }   // it's up by then
             }
             .keepsNewestInViewOnOpen(posts: lead == nil ? posts : [], focus: focus, firstUnread: firstUnread, proxy: proxy)   // a task card opens at its top
-            // at the bottom, follow your own post down. Someone else's never moves the view (MB-854, James, thread 649
+            // at the bottom, follow your own post down. Someone else's never moves the view (MB-854, James, channel 649
             // [34401]: "my current scroll position should never change"): it lands below, and Jump to Latest counts it
             .onChange(of: posts.last?.id) { old, _ in
                 guard old != nil, atBottom, newestMine else { return }
@@ -762,23 +440,23 @@ struct ThreadView: View {
             .sensoryFeedback(.impact(weight: .light), trigger: sent)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    let atWork = ThreadStatusSet(status: status, runs: runs)
+                    let atWork = ChannelStatusSet(status: status, runs: runs)
                     if !atWork.isEmpty {              // agents at work, waiting, late, stuck: one row, or one pill for more
-                        ThreadStatusFold(set: atWork, posts: posts, here: threadId) { run in Task { await stop(run) } }
+                        ChannelStatusFold(set: atWork, posts: posts, here: channelId) { run in Task { await stop(run) } }
                             .padding(.top, 8)
                             .frame(maxWidth: .infinity)
                             .background(.bar)
                     }
-                    if let archive, let thread {               // where the reply box was, until it's unarchived (MB-638)
-                        ArchivedBar(thread: threadId, channel: thread.channelId, archive: archive)
+                    if let archive, let channel {               // where the reply box was, until it's unarchived (MB-638)
+                        ArchivedBar(channel: channelId, archive: archive)
                     } else {
                         if answer != nil {
                             AnswerBar(answer: $answer).padding(.horizontal, 12).padding(.top, 8).background(.bar)
                         }
-                        Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
-                                 mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
+                        Composer(text: $text, pending: $pending, placeholder: lead == nil ? Replies.boxWords(channel) : "Comment",
+                                 mentions: MentionContext(channel: channelId), sending: false,
                                  focusTrigger: replyFocus,
-                                 onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { StatusPills.shared.fold(threadId) } },
+                                 onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { StatusPills.shared.fold(channelId) } },
                                  sendsWhileUploading: true) {
                             var queued: UUID?
                             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { queued = send() }
@@ -796,54 +474,63 @@ struct ThreadView: View {
             }
         }
         .background { SkyBackground() }
-        .navigationTitle(title ?? thread?.title ?? "Thread")
+        .navigationTitle(title ?? channel?.title ?? "Channel")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $sidePushed) { ref in SideThreadView(thread: ref.thread, root: ref.root) }
+        .navigationDestination(item: $threadPushed) { ref in ThreadView(channel: ref.channel, root: ref.root) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 // a call here (VOICE-16, CallStart.swift), labelled: Call and its picker, Join, or the call's time; not in an
                 // archived one
-                if archive == nil || CallButtonState(thread: threadId, calls: model.callPlace) != .start {
-                    CallButton(thread: threadId, posts: posts, picking: $callPicking)
+                if archive == nil || CallButtonState(channel: channelId, calls: model.callPlace) != .start {
+                    CallButton(channel: channelId, posts: posts, picking: $callPicking)
                         .labelStyle(.titleAndIcon)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        UIPasteboard.general.string = PostActions.thread(threadId)
+                        UIPasteboard.general.string = PostActions.channel(channelId)
                     } label: { Label("Copy link", systemImage: "link") }
                     if archive == nil || model.callPlace?.mine != nil {      // Start a Call…, Join or Leave (VOICE-16)
-                        Button { CallToggle.run(thread: threadId, model: model) { callPicking = true } } label: {
-                            Label(CallToggle.title(thread: threadId, calls: model.callPlace), systemImage: "phone")
+                        Button { CallToggle.run(channel: channelId, model: model) { callPicking = true } } label: {
+                            Label(CallToggle.title(channel: channelId, calls: model.callPlace), systemImage: "phone")
                         }
                     }
-                    if mine && lead == nil && archive == nil {     // an item's thread keeps its ref and title
-                        Button { newTitle = thread?.title ?? ""; renaming = true } label: {
+                    if mine && lead == nil && archive == nil && channel?.isDM != true {     // a DM has no name; an item's channel keeps its ref and title
+                        Button { newTitle = channel?.title ?? ""; renaming = true } label: {
                             Label("Rename", systemImage: "pencil")
                         }
                     }
-                    if let thread, lead == nil {                    // MB-638
-                        ArchiveItem(thread: threadId, channel: thread.channelId, archived: archive != nil)
+                    if let channel, lead == nil, !channel.isDM {     // a DM can't be left or archived
+                        if model.channels.contains(where: { $0.id == channelId }) {
+                            Button { Task { await GroupsModel().leave(channel, model) } } label: {
+                                Label("Leave channel", systemImage: "rectangle.portrait.and.arrow.right")
+                            }
+                        } else if archive == nil {
+                            Button { Task { await attempt("Couldn't join") { _ in try await GroupsModel().join(channelId, model) } } } label: {
+                                Label("Join channel", systemImage: "plus.circle")
+                            }
+                        }
+                        ArchiveItem(channel: channelId, archived: archive != nil)      // MB-638
                     }
-                    if let sync = thread?.sync {
+                    if let sync = channel?.sync {
                         Button(role: .destructive) { Task { await stopSync(sync) } } label: {
                             Label("Stop auto-sync", systemImage: "arrow.triangle.2.circlepath")
                         }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel("Thread options")
+                .accessibilityLabel("Channel options")
             }
         }
         .overlay {
-            if thread == nil {
+            if channel == nil {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else { LoadingView() }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {    // posts on screen, but the last refresh failed
-            if thread != nil, let failure { StaleBanner(failure: failure) { await load() } }
+            if channel != nil, let failure { StaleBanner(failure: failure) { await load() } }
         }
-        .alert("Rename thread", isPresented: $renaming) {
+        .alert("Rename channel", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
             Button("Save") { Task { await rename() } }
             Button("Cancel", role: .cancel) {}
@@ -860,58 +547,60 @@ struct ThreadView: View {
             Text("It can't be undone.")
         }
         // what the app has, in the first frame rather than after it (the Mac's MB-309/310): in .task it came a
-        // frame late, after the empty thread had drawn, and its timing missed that frame (sprint, thread 6216)
+        // frame late, after the empty channel had drawn, and its timing missed that frame (sprint, channel 6216)
         .onAppear {
-            Perf.start("thread"); Requests.shared.clicked("thread \(threadId)"); opening = model.openingFrom(threadId); showCached()
+            Perf.start("channel"); Requests.shared.clicked("channel \(channelId)"); opening = model.openingFrom(channelId); showCached()
             if landing.ask == 0, let focus { landing = JumpLanding(post: focus, ask: 1) }      // it opened at a post
-            if openAsk == nil, focus == nil { openAsk = ThreadOpens.shared.fresh(thread: threadId) ?? pushed }   // you opened it
+            if openAsk == nil, focus == nil { openAsk = ChannelOpens.shared.fresh(channel: channelId) ?? pushed }   // you opened it
         }
         .task { await load() }
-        .keepsDraft($text, place: "thread-\(threadId)")      // what you were writing, back when you return (649 [2420])
-        .keepsDraftFiles($pending, place: "thread-\(threadId)")
-        .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
+        .keepsDraft($text, place: Drafts.place(channel: channelId))      // what you were writing, back when you return (649 [2420])
+        .keepsDraftFiles($pending, place: Drafts.place(channel: channelId))
+        .onChange(of: model.arrived[channelId]) { _, arrived in      // shown at once; the reload fills in the rest
             if let arrived, let merged = LivePosts.merged(posts, with: arrived) {
                 show(merged)
-                Perf.mark("thread shows post \(merged.last?.id ?? 0) from events")
+                Perf.mark("channel shows post \(merged.last?.id ?? 0) from events")
             }
         }
-        .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
+        .modifier(LiveChannelState(channel: channelId, status: $status, present: $present))
         // back to it (from a post's sheet, a pushed screen): loaded again; its first time, .task loads it
         .onAppear { if appearedBefore { comeBack = readUpTo; Task { await load() } }; appearedBefore = true; appeared = true }
         .onDisappear { appeared = false }
         .onChange(of: underCards) { _, under in if !under && appeared { comeBack = readUpTo; Task { await load() } } }   // back from the panes
         // a visit for the engagement log, read to the end once its newest post from core was on screen; a task's
-        // thread is its item's visit (ProjectItemView)
+        // channel is its item's visit (ProjectItemView)
         .readToEnd(endShown && loadedThrough != nil)
-        .engagement(lead == nil ? "thr_\(threadId)" : nil, onScreen: !underCards)
+        .engagement(lead == nil ? "ch_\(channelId)" : nil, onScreen: !underCards)
         // and no timer: core's events say what changes here, a gap in them when to load it all (livePosts)
     }
 
     /// The posts kept current from events (MB-200; patchbay, 1018 [3055]): only what happens to them
-    /// reloads the thread, and then only what's after its newest; status and faces change in place
+    /// reloads the channel, and then only what's after its newest; status and faces change in place
     /// (LiveThreadState), and so do edits, reactions and deletions. Only while on screen: loading marks
-    /// it read, which a covered thread mustn't do.
+    /// it read, which a covered channel mustn't do.
     private var livePosts: some View {
         postsScroll
-            .onChange(of: model.threadRevs[threadId]) { _, _ in if onScreen { Task { await loadNewer() } } }
+            .onChange(of: model.channelRevs[channelId]) { _, _ in if onScreen { Task { await loadNewer() } } }
             .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
-            .onChange(of: model.edited[threadId]) { _, now in
-                if let changed = ThreadPages.changed(posts, edited: now ?? [], removed: []) { posts = changed }
-                if now?.contains(where: { $0.id == threadId }) == true, onScreen { Task { await loadNewer() } }   // a new title?
+            .onChange(of: model.edited[channelId]) { _, now in
+                if let changed = ChannelPages.changed(posts, edited: now ?? [], removed: []) { posts = changed }
             }
-            .onChange(of: model.removed[threadId]) { _, now in
-                if let changed = ThreadPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
+            .onChange(of: model.removed[channelId]) { _, now in
+                if let changed = ChannelPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
             }
-            .onChange(of: model.sides) { _, sides in        // a root's side-thread line, as side.updated says
-                if let changed = Replies.applying(sides, to: posts) { posts = changed }
+            .onChange(of: model.knownChannel(channelId)?.title) { _, title in     // renamed, here or anywhere
+                if let title, channel != nil, channel?.title != title { channel?.title = title }
             }
-            .onChange(of: model.runRevs[threadId]) { _, _ in runsChanged += 1 }
-            .onChange(of: model.liveRuns[threadId]) { old, new in          // the runs as their events say
+            .onChange(of: model.threads) { _, threads in        // a post's thread line, as thread.updated says
+                if let changed = Replies.applying(threads, to: posts) { posts = changed }
+            }
+            .onChange(of: model.runRevs[channelId]) { _, _ in runsChanged += 1 }
+            .onChange(of: model.liveRuns[channelId]) { old, new in          // the runs as their events say
                 let now = LiveRuns.merged(runs, with: LiveRuns.changed(old, new))
                 if now != runs { runs = now }
             }
             // your post came in on the stream before core answered the send: shown once (MB-310)
-            .onChange(of: posts.last?.id) { _, _ in model.settleOutbox(threadId, with: posts.suffix(8)) }
+            .onChange(of: posts.last?.id) { _, _ in model.settleOutbox(channelId, with: posts.suffix(8)) }
             .task(id: runsChanged) {
                 guard runsChanged > 0 else { return }
                 try? await Task.sleep(for: .seconds(1))
@@ -920,12 +609,12 @@ struct ThreadView: View {
     }
 
     /// Whether the end stays in view as the posts grow (the scroll view's .sizeChanges anchor): your own post newest, or
-    /// the thread opening at its end and not scrolled yet with nothing newer from anyone else. Worked out from the posts in
+    /// the channel opening at its end and not scrolled yet with nothing newer from anyone else. Worked out from the posts in
     /// the same update, so a post from someone else lets go before it's laid out, not an update after.
     private var holdsEnd: Bool {
         guard focus == nil, lead == nil else { return false }
         guard let last = posts.last else { return true }
-        if newestMine { return atBottom }               // only at the end: up the thread, what's below changing moves nothing
+        if newestMine { return atBottom }               // only at the end: up the channel, what's below changing moves nothing
         return firstUnread == nil && !scrolled && last.id <= (heldThrough ?? .max)
     }
 
@@ -945,24 +634,24 @@ struct ThreadView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let lead {
                     lead
-                } else if let thread {
-                    header(thread)
+                } else if let channel {
+                    header(channel)
                 }
                 if earlier != nil {
                     EarlierPostsRow(loading: loadingEarlier) { scrolled = true; Task { await loadEarlier() } }
                 }
                 let shown = shownPosts
-                let placed = ThreadEvent.place(events, among: shown)
-                // one view per post, dividers inside it (PostEntry): a lazy stack otherwise walks the whole thread
+                let placed = ChannelEvent.place(events, among: shown)
+                // one view per post, dividers inside it (PostEntry): a lazy stack otherwise walks the whole channel
                 ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
                     postRow(row, after: placed.before[row.id] ?? [])
                 }
                 if !placed.after.isEmpty { eventRows(placed.after) }
-                ForEach((model.outbox[threadId] ?? []).filter { Replies.inMainStream($0.answer) }) { post in
+                ForEach((model.outbox[channelId] ?? []).filter { Replies.inMainStream($0.answer) }) { post in
                     OutgoingRow(post: post, me: model.me,
                                 onRetry: { Task { await deliver(post.id) } },
                                 onEdit: { edit(post) },
-                                onDelete: { model.discard(post.id, in: threadId) })
+                                onDelete: { model.discard(post.id, in: channelId) })
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
                 Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
@@ -977,8 +666,8 @@ struct ThreadView: View {
         .defaultScrollAnchor(holdsEnd ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($position)
         // earlier posts put in above leave the ones on screen where they were (MB-200, ThreadScroll)
-        .onScrollGeometryChange(for: ThreadScroll.Seen.self) { g in
-            ThreadScroll.Seen(top: g.contentOffset.y + g.contentInsets.top, height: g.contentSize.height)
+        .onScrollGeometryChange(for: ChannelScroll.Seen.self) { g in
+            ChannelScroll.Seen(top: g.contentOffset.y + g.contentInsets.top, height: g.contentSize.height)
         } action: { _, now in
             if let y = scroll.moved(to: now) {     // after this update: one made during it is lost
                 Task { @MainActor in position.scrollTo(point: CGPoint(x: 0, y: y)) }
@@ -991,9 +680,9 @@ struct ThreadView: View {
             nearTop = now
             if now { Task { await loadEarlier() } }
         }
-        .onScrollPhaseChange { _, phase in          // you scrolled (not the thread placing itself as it opens)
+        .onScrollPhaseChange { _, phase in          // you scrolled (not the channel placing itself as it opens)
             scroll.moving = phase != .idle
-            if phase == .idle { ScrollFrames.shared.stop() } else { ScrollFrames.shared.start("thread \(threadId)") }
+            if phase == .idle { ScrollFrames.shared.stop() } else { ScrollFrames.shared.start("channel \(channelId)") }
             guard [.tracking, .interacting, .decelerating].contains(phase) else { return }
             scrolled = true
             if landing.post != nil { landing.post = nil }       // a jump still placing itself stops: you're scrolling
@@ -1002,55 +691,55 @@ struct ThreadView: View {
     }
 
     /// One post, with what goes above it: a day divider, the new-posts line, what happened just before it.
-    private func postRow(_ row: PostEntry, after happened: [ThreadEvent]) -> some View {
+    private func postRow(_ row: PostEntry, after happened: [ChannelEvent]) -> some View {
         let m = row.message
-        return ThreadPostRow(row: row, happened: happened, newCount: newCount,
+        return ChannelPostRow(row: row, happened: happened, newCount: newCount,
                              highlighted: m.id == landed || arrived.contains(m.id), expanded: m.id == landed,
-                             landed: m.id == landed, pulse: pulse && m.id == landed, threadTask: thread?.task?.id,
+                             landed: m.id == landed, pulse: pulse && m.id == landed, channelTask: channel?.task?.id,
+                             threadWords: m.inThread.map { root in posts.first { $0.id == root }?.body ?? "" },
                              onQuote: { id in go(to: id) },
-                             onSide: { openSide(m, typing: false) },
-                             onReply: { openSide(m, typing: true) },
-                             onQuoteInThread: { quoteInThread(m) },
+                             onThread: { openThread(m, typing: false) },
+                             onReply: { openThread(m, typing: true) },
+                             onQuoteInChannel: { quoteInChannel(m) },
                              onReact: { e in Task { await react(m, e) } },
                              onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },
                              onDelete: { deleting = m })
         .equatable()
         .id(m.id)
-        .onAppear { if m.id == posts.last?.id { Perf.end("thread", PerfDrawn.thread(threadId, posts), from: opening) } }
+        .onAppear { if m.id == posts.last?.id { Perf.end("channel", PerfDrawn.channel(channelId, posts), from: opening) } }
         .onDisappear {                       // scrolled out of view once it had landed: its mark goes
             if m.id == landed, Date().timeIntervalSince(landedAt) > 1 { unland() }
         }
         .transition(.opacity)
     }
 
-    private func eventRows(_ happened: [ThreadEvent]) -> some View {
-        ThreadEventRows(happened: happened)
+    private func eventRows(_ happened: [ChannelEvent]) -> some View {
+        ChannelEventRows(happened: happened)
     }
 
     /// The posts drawn: under a task card, all but the first (the item's words, which the card shows).
     private var shownPosts: [Message] {
-        guard lead != nil else { return posts }
-        var shown: [Message] = []
-        for m in posts where m.id != threadId { shown.append(m) }
-        return shown
+        lead == nil || earlier != nil ? posts : Array(posts.dropFirst())
     }
 
-    private func header(_ t: ForumThread) -> some View {
+    private func header(_ t: Channel) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(t.title).font(.title3.bold()).tracking(TypeStyle.title3.kern).textSelection(.enabled)
                 .neonGlow(.titles)
                 .accessibilityIdentifier("thread-title")
             let meta = Group {
-                RefLink(Ref.channel(t.channelId)) {                // its channel (MB-660)
-                    Text(model.channels.first { $0.id == t.channelId }?.title ?? "").foregroundStyle(Tone.new)
+                if let item = t.item {
+                    RefLink(item.url) {                                  // what it's for (MB-660)
+                        Text(item.ref).foregroundStyle(Tone.new)
+                    }
+                    Text("·")
                 }
+                Text(t.isDM ? "Direct message" : "Channel \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
                 Text("·")
-                Text("Thread \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
-                Text("·")
-                Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
+                Text("\(t.postCount) post\(t.postCount == 1 ? "" : "s")")
             }
             Group {
-                if typeSize.isAccessibilitySize {     // the largest sizes: whole pieces, wrapping (they broke mid-word; iobugs, thread 7376)
+                if typeSize.isAccessibilitySize {     // the largest sizes: whole pieces, wrapping (they broke mid-word; iobugs, channel 7376)
                     FlowRow(spacing: 6) { meta }
                 } else {
                     HStack(spacing: 6) { meta }
@@ -1078,69 +767,69 @@ struct ThreadView: View {
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
     }
 
-    /// What this thread showed last, or was fetched ahead, on screen at once (ScreenCache.swift);
+    /// What this channel showed last, or was fetched ahead, on screen at once (ScreenCache.swift);
     /// load() refreshes it underneath.
     private func showCached() {
-        guard posts.isEmpty, let t = model.threadCache[threadId] else { return }
-        firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
-        newCount = t.thread.unread
-        thread = t.thread
+        guard posts.isEmpty, let t = model.channelCache[channelId] else { return }
+        firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.channel.unread, me: model.me?.id)
+        newCount = t.channel.unread
+        channel = t.channel
         posts = t.posts
         earlier = t.earlier
         present = t.present ?? []
         status = t.status ?? []
     }
 
-    /// The thread's newest posts after the earlier ones already loaded, and further back first when a
-    /// post that must show isn't in them (the one you were sent to, the first unread; ThreadPages.swift).
+    /// The channel's newest posts after the earlier ones already loaded, and further back first when a
+    /// post that must show isn't in them (the one you were sent to, the first unread; ChannelPages.swift).
     private func load() async {
         guard let api = model.api else { return }
         do {
             let knownBefore = posts.last?.id   // what came after it while core answered stays (your post, say)
-            let runEvents = model.liveRuns[threadId]   // and runs that started or ended meanwhile (LiveRuns)
-            // the thread, its newest posts, pins and runs in one request (MB-313), as on the Mac: in
+            let runEvents = model.liveRuns[channelId]   // and runs that started or ended meanwhile (LiveRuns)
+            // the channel, its newest posts, pins and runs in one request (MB-313), as on the Mac: in
             // parts, it was four
-            let (t, screenRuns) = try await api.threadScreen(threadId)
+            let (t, screenRuns) = try await api.channelScreen(channelId)
             let opening = readUpTo == 0        // before this load marks it read
-            var page = ThreadPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier),
+            var page = ChannelPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier),
                                           knownBefore: knownBefore)
             let want = landing
-            page = try await api.reachBack(in: t.thread, page, focus: want.post, unread: opening ? t.thread.unread : 0,
+            page = try await api.reachBack(in: t.channel, page, focus: want.post, unread: opening ? t.channel.unread : 0,
                                            me: model.me?.id, whole: lead != nil)
             if opening {
-                firstUnread = ReadPlace.firstUnread(in: page.posts, unread: t.thread.unread, me: model.me?.id)
-                newCount = t.thread.unread
+                firstUnread = ReadPlace.firstUnread(in: page.posts, unread: t.channel.unread, me: model.me?.id)
+                newCount = t.channel.unread
                 heldThrough = page.posts.last?.id    // what came since the cache is part of opening it (holdsEnd)
             }
-            if t.thread != thread { thread = t.thread }
-            model.archives.saw([t.thread])
+            if t.channel != channel { channel = t.channel }
+            model.archives.saw([t.channel])
             if page.earlier != earlier { earlier = page.earlier }
             loadedThrough = t.posts.last?.id
             if let post = want.post, want.ask > lookedFor, !page.posts.contains(where: { $0.id == post }) {
-                lookedFor = want.ask                  // not in the main stream: in a side thread, elsewhere, or gone
+                lookedFor = want.ask                  // not in the main stream: in a thread, elsewhere, or gone
                 Task { await notHere(post) }
             }
             if let shown = posts.first?.id, let first = page.posts.first?.id, first < shown { scroll.prepend() }
             if page.posts != posts {
                 if let last = page.posts.last?.id, !posts.contains(where: { $0.id == last }) {
-                    Perf.mark("thread shows post \(last) from the reload")
+                    Perf.mark("channel shows post \(last) from the reload")
                 }
                 show(page.posts)
-                let media = ThreadMedia.from(page.posts)
-                if media.count > (model.threadMedia[threadId]?.count ?? -1) { model.threadMedia[threadId] = media }
+                let media = ChannelMedia.from(page.posts)
+                if media.count > (model.channelMedia[channelId]?.count ?? -1) { model.channelMedia[channelId] = media }
                 prefetch(page.posts)
             }
             if (t.present ?? []) != present { present = t.present ?? [] }
             if (t.status ?? []) != status { status = t.status ?? [] }
-            let current = LiveRuns.merged(screenRuns, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
+            let current = LiveRuns.merged(screenRuns, with: LiveRuns.changed(runEvents, model.liveRuns[channelId]))
             if current != runs { runs = current }
             failure = nil
             if opening { markOpening() } else if let since = comeBack { cameBack(since) }   // before this load marks it read
             comeBack = nil
-            var seen = ThreadDetail(thread: t.thread, posts: page.posts, present: t.present, status: t.status,
+            var seen = ChannelDetail(channel: t.channel, posts: page.posts, present: t.present, status: t.status,
                                     earlier: page.earlier)     // kept for next time, as read, with what's loaded
-            seen.thread.unread = 0
-            seen.thread.mentions = 0
+            seen.channel.unread = 0
+            seen.channel.mentions = 0
             model.remember(seen)
             if onScreen || readUpTo == 0, let last = page.posts.last?.id, last > readUpTo {
                 readUpTo = last
@@ -1149,30 +838,30 @@ struct ThreadView: View {
         } catch { failure = LoadFailure(error) }
     }
 
-    /// Read up to `post`, once a burst of posts has passed. Its thread.read event carries the badges, so
+    /// Read up to `post`, once a burst of posts has passed. Its channel.read event carries the badges, so
     /// the board isn't asked for them again (a whole board refresh after each read was 4-6 requests).
     private func markRead(_ post: Int) {
         readMark?.cancel()
         readMark = Task {
             try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled, let api = model.api else { return }
-            try? await api.markThreadRead(threadId, upTo: post)
+            try? await api.markChannelRead(channelId, upTo: post)
         }
     }
 
-    /// What's new since the newest post core gave, when one arrives: the thread's head and pins, and
-    /// the posts after it, rather than the thread again (MB-200; patchbay, 1018 [3055]).
+    /// What's new since the newest post core gave, when one arrives: the channel's head and pins, and
+    /// the posts after it, rather than the channel again (MB-200; patchbay, 1018 [3055]).
     private func loadNewer() async {
-        guard let api = model.api, let through = loadedThrough, thread != nil else { return await load() }
+        guard let api = model.api, let through = loadedThrough, channel != nil else { return await load() }
         do {
-            let (t, more) = try await api.forumThread(threadId, after: through)
+            let (t, more) = try await api.channelDetail(channelId, after: through)
             if more { return await load() }              // over a page since: from the newest page
-            if t.thread != thread { thread = t.thread }
+            if t.channel != channel { channel = t.channel }
             loadedThrough = max(loadedThrough ?? 0, t.posts.last?.id ?? 0)
-            let all = ThreadPages.appended(t.posts, to: posts)
+            let all = ChannelPages.appended(t.posts, to: posts)
             if all != posts {
                 if let last = all.last?.id, !posts.contains(where: { $0.id == last }) {
-                    Perf.mark("thread shows post \(last) from the reload")
+                    Perf.mark("channel shows post \(last) from the reload")
                 }
                 show(all)
                 prefetch(t.posts)
@@ -1180,9 +869,9 @@ struct ThreadView: View {
             if (t.present ?? []) != present { present = t.present ?? [] }
             if (t.status ?? []) != status { status = t.status ?? [] }
             failure = nil
-            var seen = ThreadDetail(thread: t.thread, posts: all, present: t.present, status: t.status, earlier: earlier)
-            seen.thread.unread = 0
-            seen.thread.mentions = 0
+            var seen = ChannelDetail(channel: t.channel, posts: all, present: t.present, status: t.status, earlier: earlier)
+            seen.channel.unread = 0
+            seen.channel.mentions = 0
             model.remember(seen)
             if onScreen, let last = all.last?.id, last > readUpTo {
                 readUpTo = last
@@ -1191,11 +880,11 @@ struct ThreadView: View {
         } catch { failure = LoadFailure(error) }
     }
 
-    /// The agents at work here, after their runs change: the thread's own, in its head's answer (MB-313).
+    /// The agents at work here, after their runs change: the channel's own, in its head's answer (MB-313).
     private func loadRuns() async {
-        let runEvents = model.liveRuns[threadId]
-        guard let api = model.api, let active = try? await api.threadRuns(threadId) else { return }
-        let current = LiveRuns.merged(active, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
+        let runEvents = model.liveRuns[channelId]
+        guard let api = model.api, let active = try? await api.channelRuns(channelId) else { return }
+        let current = LiveRuns.merged(active, with: LiveRuns.changed(runEvents, model.liveRuns[channelId]))
         if current != runs { runs = current }
     }
 
@@ -1203,27 +892,27 @@ struct ThreadView: View {
     /// loaded. The scroll view keeps its place from the bottom, so the posts on screen stay put.
     private func loadEarlier() async {
         // only when there's something to fetch: each call flipped loadingEarlier twice, and each flip drew the
-        // thread again, on every scroll near the top of a thread that was all loaded (iothread, thread 7376)
-        guard !loadingEarlier, scrolled, nearTop, earlier != nil, let api = model.api, let thread else { return }
+        // channel again, on every scroll near the top of a channel that was all loaded (iothread, channel 7376)
+        guard !loadingEarlier, scrolled, nearTop, earlier != nil, let api = model.api, let channel else { return }
         loadingEarlier = true
         defer { loadingEarlier = false }
         while scrolled, nearTop, let cursor = earlier {
             do {
-                let page = try await api.earlierPosts(in: thread, before: cursor)
-                guard await ThreadScroll.wait(until: { !scroll.moving }, while: { appeared }) else { return }
+                let page = try await api.earlierPosts(in: channel, before: cursor)
+                guard await ChannelScroll.wait(until: { !scroll.moving }, while: { appeared }) else { return }
                 guard earlier == cursor else { return }        // a reload started over meanwhile
-                let all = ThreadPages.prepended(page, to: posts)
+                let all = ChannelPages.prepended(page, to: posts)
                 if all.posts.count > posts.count {             // none new: nothing to move the scroll view, or wait for
                     scroll.prepend()
                     posts = all.posts
                 }
                 earlier = all.earlier
-                Perf.mark("thread \(threadId) loads \(page.posts.count) earlier posts")
+                Perf.mark("channel \(channelId) loads \(page.posts.count) earlier posts")
             } catch {
                 model.notice = LoadFailure.line("Couldn't load earlier posts", error)
                 return
             }
-            guard await ThreadScroll.wait(until: { scroll.prepending == nil }, while: { appeared }) else { return }
+            guard await ChannelScroll.wait(until: { scroll.prepending == nil }, while: { appeared }) else { return }
             try? await Task.sleep(for: .milliseconds(100))      // moved down by them: still near the top?
         }
     }
@@ -1239,18 +928,18 @@ struct ThreadView: View {
                 wanted.append((a.asset.kind == "audio" ? a.version?.file("waveform") : a.thumb, px))
             }
         }
-        let images = ThreadMedia.from(posts).reversed().filter { $0.asset.kind == "image" }.prefix(6)
+        let images = ChannelMedia.from(posts).reversed().filter { $0.asset.kind == "image" }.prefix(6)
         wanted += images.map { ($0.version?.file("image"), AssetDetailView.imagePixels) }
         api.prefetchImages(wanted)
     }
 
-    /// Takes a pinned link off, as a post (`/unpin <link>`), so the thread shows who did.
-    private func unpin(_ pin: ThreadPin) async {
-        await attempt("Couldn't unpin") { _ = try await $0.reply(in: threadId, body: "/unpin \(pin.url)") }
+    /// Takes a pinned link off, as a post (`/unpin <link>`), so the channel shows who did.
+    private func unpin(_ pin: ChannelPin) async {
+        await attempt("Couldn't unpin") { _ = try await $0.post(in: channelId, body: "/unpin \(pin.url)") }
         await load()
     }
 
-    /// Puts the reply in the thread at once (greyed) and empties the box; `deliver` sends it.
+    /// Puts the reply in the channel at once (greyed) and empties the box; `deliver` sends it.
     private func send() -> UUID? {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = pending.compactMap { p in
@@ -1261,20 +950,20 @@ struct ThreadView: View {
         text = ""
         pending = []
         defer { answer = nil }
-        return model.queue(body, files: files, uploads: uploads, answer: answer, in: threadId)
+        return model.queue(body, files: files, uploads: uploads, answer: answer, in: channelId)
     }
 
     private func deliver(_ id: UUID) async {
-        guard let m = await model.deliver(id, in: threadId) else {
+        guard let m = await model.deliver(id, in: channelId) else {
             // archived meanwhile (MB-638): core's words said, and the post back in the reply box for when it's unarchived
-            if let post = model.outbox[threadId]?.first(where: { $0.id == id }), post.archived {
+            if let post = model.outbox[channelId]?.first(where: { $0.id == id }), post.archived {
                 edit(post)
                 await load()
             }
             return
         }
         withAnimation(.easeOut(duration: 0.2)) {          // the greyed post becomes the board's
-            _ = model.unqueue(id, in: threadId)
+            _ = model.unqueue(id, in: channelId)
             if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }
         }
         readUpTo = max(readUpTo, m.id)
@@ -1282,7 +971,7 @@ struct ThreadView: View {
 
     /// A post that wasn't sent, back in the reply box (after anything already typed there).
     private func edit(_ post: OutgoingPost) {
-        guard let post = model.unqueue(post.id, in: threadId) else { return }
+        guard let post = model.unqueue(post.id, in: channelId) else { return }
         text = text.isEmpty ? post.body : text + "\n" + post.body
         pending += post.files.map { f in
             let p = PendingUpload(name: f.name, kind: f.kind)
@@ -1321,16 +1010,16 @@ struct ThreadView: View {
     /// Reply to a post: into the reply box, starting with its author's @handle (unless it's yours).
     // MARK: replies (Support/Replies.swift)
 
-    /// A post's side thread: a tile beside the thread on the iPad, pushed in on the iPhone. `typing` (Reply, the swipe),
+    /// A post's thread: a tile beside the channel on the iPad, pushed in on the iPhone. `typing` (Reply, the swipe),
     /// its reply box ready; opened to read (the line under a root), the keyboard stays down (SideThreads.ready).
-    private func openSide(_ m: Message, typing: Bool) {
-        let ref = SideRef(thread: threadId, root: Replies.root(of: m))
-        if model.columns { SideThreads.open(ref, typing: typing) } else { SideThreads.ready(ref, typing: typing); sidePushed = ref }
+    private func openThread(_ m: Message, typing: Bool) {
+        let ref = ThreadRef(channel: channelId, root: Replies.root(of: m))
+        if model.columns { Threads.open(ref, typing: typing) } else { Threads.ready(ref, typing: typing); threadPushed = ref }
     }
 
-    /// Quote in thread: the reply box answers the post in the main stream, its quote over the box.
-    private func quoteInThread(_ m: Message) {
-        answer = Replies.quoteInThread(m)
+    /// Quote in channel: the reply box answers the post in the main stream, its quote over the box.
+    private func quoteInChannel(_ m: Message) {
+        answer = Replies.quoteInChannel(m)
         replyFocus += 1
     }
 
@@ -1363,13 +1052,13 @@ struct ThreadView: View {
         withAnimation(reduceMotion ? nil : Landed.fade) { landed = nil; pulse = false }
     }
 
-    /// On the iPhone a thread is pushed in by you (a list's row, search, a link): an open, as an ask is on the iPad. Its
+    /// On the iPhone a channel is pushed in by you (a list's row, search, a link): an open, as an ask is on the iPad. Its
     /// tiles are the iPad's own panes, made again as its layout changes, so there only an ask is (AppModel.show).
-    private var pushed: ThreadOpen? { model.columns ? nil : ThreadOpen(thread: threadId) }
+    private var pushed: ChannelOpen? { model.columns ? nil : ChannelOpen(channel: channelId) }
 
-    /// Where it opened, marked as a jump's post is (James, thread 649 [17099]), once core's posts are in: the first post you
+    /// Where it opened, marked as a jump's post is (James, channel 649 [17099]), once core's posts are in: the first post you
     /// hadn't read, else, opened by you, the newest. It's placed itself there already (the first unread's scroll, the
-    /// bottom anchor), so only the mark comes. Once; not for a thread opened at a post (its jump marks that), nor a task
+    /// bottom anchor), so only the mark comes. Once; not for a channel opened at a post (its jump marks that), nor a task
     /// card's.
     private func markOpening() {
         guard !openMarked else { return }
@@ -1381,19 +1070,19 @@ struct ThreadView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(550))      // after the first unread's scroll (400 ms)
             guard landing.post == nil else { return }           // a jump since: it marks its own post
-            if let open { ThreadOpens.shared.landed(open) }
+            if let open { ChannelOpens.shared.landed(open) }
             land(post)
         }
     }
 
     /// Opened again by you while it's open (the iPad's list, its tile focused): to the first post newer than it had read,
     /// else the newest, and marked, as a jump goes. Before its first load, that load marks it.
-    private func reopened(_ open: ThreadOpen) {
+    private func reopened(_ open: ChannelOpen) {
         guard open.n > (openAsk?.n ?? 0) else { return }
         openAsk = open
         guard openMarked, let post = OpenMark.post(in: posts, seen: readUpTo > 0 ? readUpTo : nil, firstUnread: nil,
                                                    me: model.me?.id, opened: true) else { return }
-        ThreadOpens.shared.landed(open)
+        ChannelOpens.shared.landed(open)
         go(to: post)
     }
 
@@ -1405,12 +1094,12 @@ struct ThreadView: View {
         go(to: post)
     }
 
-    /// A jump to a post that isn't in the main stream, after reaching back for it: in a side thread (its root here, the
-    /// side thread beside it at the post) or another thread, as core says, or gone, which `place` says in a line.
+    /// A jump to a post that isn't in the main stream, after reaching back for it: in a thread (its root here, the
+    /// thread beside it at the post) or another channel, as core says, or gone, which `place` says in a line.
     private func notHere(_ post: Int) async {
         guard let jump = await model.place(of: post) else { return }
-        if jump.thread == threadId, jump.root == nil {
-            model.notice = "Post \(post) isn't in this thread any more"
+        if jump.channel == channelId, jump.root == nil {
+            model.notice = "Post \(post) isn't in this channel any more"
         } else {
             model.show(jump)
         }
@@ -1447,7 +1136,7 @@ struct ThreadView: View {
 
     private func rename() async {
         guard !newTitle.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        await attempt("Couldn't rename") { thread = try await $0.renameThread(threadId, title: newTitle) }
+        await attempt("Couldn't rename") { channel = try await $0.renameChannel(channelId, to: newTitle) }
     }
 
     private func stop(_ run: AgentRun) async {
@@ -1461,116 +1150,6 @@ struct ThreadView: View {
     }
 }
 
-// MARK: - a new thread
-
-struct NewThreadSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State var channelId: Int?
-    @State private var title = ""
-    @State private var text = ""
-    @State private var pending: [PendingUpload] = []
-    @State private var picks: [PhotosPickerItem] = []
-    @State private var posting = false
-    @State private var error: String?
-    @FocusState private var titleFocused: Bool
-
-    private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
-    private var canPost: Bool {
-        channelId != nil && !title.trimmingCharacters(in: .whitespaces).isEmpty && !uploading && !posting
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let error {                      // at the top, where you're looking (not under the keyboard)
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Tone.needsYou)
-                            .accessibilityIdentifier("thread-error")
-                    }
-                }
-                Section {
-                    TextField("Title", text: $title, axis: .vertical)
-                        .font(.headline).lineLimit(1...3)
-                        .focused($titleFocused)
-                        .accessibilityIdentifier("thread-title-field")
-                    VStack(alignment: .leading, spacing: 6) {
-                        CommandSuggestions(text: $text)
-                        MentionSuggestions(text: $text, context: MentionContext(channel: channelId))
-                        TextField("What's it about? @mention people or agents", text: $text, axis: .vertical)
-                            .lineLimit(4...12)
-                            .accessibilityIdentifier("thread-body-field")
-                    }
-                }
-                Section {
-                    if !pending.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(pending) { p in PendingChip(upload: p) { p.cancel(); pending.removeAll { $0.id == p.id } } }
-                            }
-                        }
-                    }
-                    PhotosPicker(selection: $picks, maxSelectionCount: 12, matching: .any(of: [.images, .videos])) {
-                        Label("Add photos or videos", systemImage: "photo.on.rectangle.angled")
-                    }
-                }
-                Section("Post in") {
-                    Picker("Channel", selection: $channelId) {
-                        ForEach(model.channels) { c in Text(c.title).tag(Optional(c.id)) }
-                    }
-                }
-            }
-            .animation(.snappy(duration: 0.2), value: error)
-            .navigationTitle(posting ? "Posting…" : "New thread")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if posting {
-                        MarkLoader().accessibilityLabel("Posting")
-                    } else {
-                        Button("Post") { Task { await post() } }.disabled(!canPost)
-                            .accessibilityIdentifier("thread-post")
-                    }
-                }
-            }
-            .onChange(of: picks) { _, items in
-                guard !items.isEmpty, let api = model.api else { return }
-                picks = []
-                for item in items { Uploader.start(item, api: api, into: $pending) }
-            }
-            .onAppear { titleFocused = true }
-            .keepsDraft($title, place: "new-thread-title")
-            .keepsDraft($text, place: "new-thread-text")
-            .keepsDraftFiles($pending, place: "new-thread-text")
-            .onChange(of: title) { _, _ in error = nil }
-            .onChange(of: text) { _, _ in error = nil }
-        }
-    }
-
-    private func post() async {
-        guard let api = model.api, let channelId else { return }
-        posting = true
-        error = nil
-        defer { posting = false }
-        do {
-            let atts = pending.compactMap { $0.result }.map { ($0.id, Optional($0.versionId)) }
-            let t = try await api.startThread(in: channelId, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                              body: text.trimmingCharacters(in: .whitespacesAndNewlines), attachments: atts)
-            title = ""                                        // posted: its drafts go
-            text = ""
-            pending = []
-            await model.refreshBoard()
-            dismiss()
-            model.open(.thread(t.id), in: .board)
-        } catch {
-            self.error = LoadFailure(error).message           // core's reason, or "This device is offline."
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
-        }
-    }
-}
-
 // MARK: - inbox
 
 struct InboxView: View {
@@ -1581,8 +1160,8 @@ struct InboxView: View {
     @State private var failure: LoadFailure?
     @State private var loaded = false
     @State private var onScreen = false
-    /// your pinned posts and side threads, in place of what's for you (MB-849: Pinned took Followed's place; the side
-    /// threads you follow still send their replies to For you)
+    /// your pinned posts and threads, in place of what's for you (MB-849: Pinned took Followed's place; the side
+    /// channels you follow still send their replies to For you)
     @State private var pinned: Bool
 
     init(pinned: Bool = false) { _pinned = State(initialValue: pinned) }
@@ -1620,7 +1199,7 @@ struct InboxView: View {
             } else if loaded && items.isEmpty && needs.isEmpty && askedOfYou.isEmpty && model.needsRecords.isEmpty
                         && model.shownApprovals().isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
-                                       description: Text("What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here."))
+                                       description: Text("What's asked of you, mentions, direct messages, replies to you and threads you follow show up here."))
             } else if items.isEmpty && needs.isEmpty && askedOfYou.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
@@ -1658,7 +1237,7 @@ struct InboxView: View {
         // timer: a gap in the events says when to load it whole
         .reload(on: model.inboxRev) { if onScreen { await load() } }
         .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
-        // a reply in a pinned side thread: its "N new" (a reply where you follow is an inbox event too)
+        // a reply in a pinned thread: its "N new" (a reply where you follow is an inbox event too)
         .reload(on: model.boardRev) { if onScreen && pinned { await model.loadPins() } }
         .onAppear {
             onScreen = true
@@ -1679,12 +1258,12 @@ struct InboxView: View {
         ForEach(PostPin.byActivity(model.pins.list ?? [])) { pin in
             Button { open(pin) } label: { PinnedInboxRow(pin: pin) }
                 .buttonStyle(.plain)
-                .listRowBackground(model.isOpen(.thread(pin.thread)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                .listRowBackground(model.isOpen(.channel(pin.channel)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }.tint(.gray)
                 }
                 .contextMenu {
-                    Button { open(pin) } label: { Label(pin.side ? "Open side thread" : "Open post", systemImage: "arrow.up.right") }
+                    Button { open(pin) } label: { Label(pin.withThread ? "Open thread" : "Open post", systemImage: "arrow.up.right") }
                     Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }
                     Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
                 }
@@ -1693,7 +1272,7 @@ struct InboxView: View {
         }
     }
 
-    /// What's for you: what needs you, then mentions, DMs, replies to you and your side threads' posts.
+    /// What's for you: what needs you, then mentions, DMs, replies to you and your threads' posts.
     @ViewBuilder private var forYou: some View {
         if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
             Section { DeviceWaitingCards().listRowBackground(Color.clear) }
@@ -1712,7 +1291,7 @@ struct InboxView: View {
                     case .post(let item):
                         Button { open(item) } label: { NeedsYouRow(item: item) }
                             .buttonStyle(.plain)
-                            .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.thread(item.thread.id))))
+                            .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.channel(item.channel.id))))
                             .needsSwipe(.post(item.id))
                             .contextMenu {
                                 NeedsMenuItems(target: .post(item.id))
@@ -1741,7 +1320,7 @@ struct InboxView: View {
                 ForEach(asked) { item in
                     Button { open(item) } label: { NeedsYouRow(item: item, asked: true) }
                         .buttonStyle(.plain)
-                        .listRowBackground(AskedRowBackground(open: model.isOpen(.thread(item.thread.id))))
+                        .listRowBackground(AskedRowBackground(open: model.isOpen(.channel(item.channel.id))))
                         .needsSwipe(.post(item.id))
                         .contextMenu {
                             NeedsMenuItems(target: .post(item.id))
@@ -1758,21 +1337,17 @@ struct InboxView: View {
         Section {
             ForEach(shownAsked.isEmpty ? items : items.filter { !shownAsked.contains($0.message.id) }) { item in
                 let item = model.shown(item)                      // marked read here: at once (MB-623)
-                Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
+                Button { open(item) } label: { InboxRow(item: item) }
                     .buttonStyle(.plain)
-                    .listRowBackground(model.isOpen(.thread(threadId(item))) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
-                    .threadMenu(ThreadMenuRow(item)) {    // its thread read; if it's in your Needs you, its acts (MB-616)
-                        InboxRow.refs(item, in: model.channels)                    // and what it names (MB-660)
+                    .listRowBackground(model.isOpen(.channel(channelId(item))) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                    .channelMenu(ChannelMenuRow(item)) {    // its channel read; if it's in your Needs you, its acts (MB-616)
+                        InboxRow.refs(item)                    // and what it names (MB-660)
                     }
                     .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
             }
         } header: {
             if !waiting.isEmpty || !asked.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
         }
-    }
-
-    private func channelTitle(_ id: Int) -> String {
-        model.channels.first { $0.id == id }?.title ?? ""
     }
 
     private func load() async {
@@ -1786,7 +1361,7 @@ struct InboxView: View {
             if model.asked == nil || !model.liveUpdates { await model.loadAsked() }
             model.inboxCache = page
             model.needsYouCache = needs
-            model.prefetch(threads: (needs.map(\.thread.id) + page.items.map { $0.threadId ?? $0.message.threadId ?? $0.message.id })
+            model.prefetch(channels: (needs.map(\.channel.id) + page.items.map(\.message.channelId))
                 .reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }.map { ($0, nil) })
             failure = nil
             loaded = true
@@ -1798,31 +1373,29 @@ struct InboxView: View {
         } catch { failure = LoadFailure(error) }
     }
 
-    private func threadId(_ item: InboxItem) -> Int { item.threadId ?? item.message.threadId ?? item.message.id }
+    private func channelId(_ item: InboxItem) -> Int { item.message.channelId }
 
-    /// Its post (a jump, PostJump): in a side thread, its thread at the root and the side thread beside it at the post.
+    /// Its post (a jump, PostJump): in a thread, its channel at the root and the thread beside it at the post.
     private func open(_ item: InboxItem) {
-        model.engagements.note(.thread(threadId(item)), .mention)
-        model.show(PostJump(thread: threadId(item), post: item.message.id, root: item.message.sideOf), in: .inbox)
+        model.engagements.note(.channel(channelId(item)), .mention)
+        model.show(PostJump(channel: channelId(item), post: item.message.id, root: item.message.inThread), in: .inbox)
     }
 
-    /// A pin's post where it is, or a side pin's side thread, as the Pinned list opens it.
+    /// A pin's post where it is, or a side pin's thread, as the Pinned list opens it.
     private func open(_ pin: PostPin) {
         Task {
-            guard let jump = await model.pinPlace(pin) else { return }
-            model.engagements.note(.thread(jump.thread), .link)
-            model.show(jump, in: .inbox)
+            if let place = await model.pinPlace(pin) { model.show(place, in: .inbox) }
         }
     }
 
     private func open(_ item: NeedsYouItem) {
-        model.engagements.note(.thread(item.thread.id), .mention)
-        model.show(PostJump(thread: item.thread.id, post: item.message.id, root: item.message.sideOf), in: .inbox)
+        model.engagements.note(.channel(item.channel.id), .mention)
+        model.show(PostJump(channel: item.channel.id, post: item.message.id, root: item.message.inThread), in: .inbox)
     }
 
 }
 
-/// Needs you on its own (James, thread 9921 [12928]): a device waiting to be let in and the approvals asking to act as
+/// Needs you on its own (James, channel 9921 [12928]): a device waiting to be let in and the approvals asking to act as
 /// you, then decisions for you, agents' questions you haven't answered and the records (a program blocked in one of
 /// your shells, a session waiting for permission, a failed or done build), newest first, until you answer or mark them
 /// Done. The Inbox's top, as a list of its own: the iPhone's tab, the iPad's middle column.
@@ -1853,7 +1426,7 @@ struct NeedsYouView: View {
                 case .post(let item):
                     Button { open(item) } label: { NeedsYouRow(item: item) }
                         .buttonStyle(.plain)
-                        .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.thread(item.thread.id))))
+                        .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.channel(item.channel.id))))
                         .needsSwipe(.post(item.id))
                         .contextMenu {
                             NeedsMenuItems(target: .post(item.id))
@@ -1913,25 +1486,24 @@ struct NeedsYouView: View {
             let fresh = try await api.needsYou()
             if fresh != needs { needs = fresh }
             model.keepNeedsYou(fresh)
-            model.prefetch(threads: fresh.map { ($0.thread.id, nil) })
+            model.prefetch(channels: fresh.map { ($0.channel.id, nil) })
             failure = nil
             loaded = true
         } catch { failure = LoadFailure(error) }
     }
 
     private func open(_ item: NeedsYouItem) {
-        model.engagements.note(.thread(item.thread.id), .mention)
-        model.show(PostJump(thread: item.thread.id, post: item.message.id, root: item.message.sideOf), in: .needsYou)
+        model.engagements.note(.channel(item.channel.id), .mention)
+        model.show(PostJump(channel: item.channel.id, post: item.message.id, root: item.message.inThread), in: .needsYou)
     }
 
 }
 
 struct InboxRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// who you are: a mention of you in the post is red, as in the thread
+    /// who you are: a mention of you in the post is red, as in the channel
     @Environment(AppModel.self) private var model: AppModel?
     let item: InboxItem
-    let channel: String
 
     var body: some View {
         let m = item.message
@@ -1959,8 +1531,8 @@ struct InboxRow: View {
                         if item.unread { UnreadDot() }
                     }
                 }
-                if let title = item.threadTitle {
-                    (Text(title) + Text(" ") + Text("#\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
+                if let title = item.channelTitle {
+                    Text(title)
                         .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
@@ -1981,21 +1553,20 @@ struct InboxRow: View {
 
     /// What the row names besides the post it opens (MB-660), for its menu: who wrote it, its channel, its files, and the
     /// tasks, people and links in its text (drawn inside the row's button, so a tap on one opens the post).
-    static func refs(_ item: InboxItem, in channels: [Channel]) -> [RefTarget] {
+    static func refs(_ item: InboxItem) -> [RefTarget] {
         let m = item.message
         var out: [RefTarget] = []
         if let a = m.author { out.append(.member(a.handle, name: a.name)) }
-        let c = channels.first { $0.id == m.channelId }
-        out.append(.channel(m.channelId, name: c.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" } ?? ""))
+        out.append(.channel(m.channelId, title: item.channelTitle))
         out += m.attachments.prefix(3).map { RefTarget($0.asset.title, Ref.asset($0.asset.id), symbol: "doc") }
         return out + RefTargets.links(inPost: m.body)
     }
 
-    /// why it's here (Support/Replies.swift), where, and a side thread's post says so
+    /// why it's here (Support/Replies.swift), where, and a thread's post says so
     private var label: String {
         var why = InboxWhy.label(item.why)
-        if item.message.sideOf != nil && item.why != "side" { why += " in a side thread" }
-        return InboxWhy.showsChannel(item.why) ? "\(why) in \(channel)" : why
+        if item.message.inThread != nil && item.why != "follow" { why += " in a thread" }
+        return InboxWhy.showsChannel(item.why) ? "\(why) in \(item.channelTitle ?? "a channel")" : why
     }
 }
 
@@ -2011,7 +1582,7 @@ struct MessageAttachmentsView: View {
         ScrollView {
             if let message {
                 VStack(alignment: .leading, spacing: 12) {
-                    if !message.body.isEmpty { MessageText(text: message.body, attachments: message.attachments, channel: message.channelId) }
+                    if !message.body.isEmpty { MessageText(text: message.body, attachments: message.attachments) }
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, att in
                             NavigationLink(value: att.route(in: message)) {
@@ -2037,46 +1608,6 @@ struct MessageAttachmentsView: View {
 
 // MARK: - new channel / DM
 
-struct NewChannelSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var topic = ""
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("name, e.g. thumbnails", text: $name)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("What it's for (optional)", text: $topic)
-                }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
-            }
-            .navigationTitle("New channel")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        Task {
-                            do {
-                                let c = try await model.api!.createChannel(name: name, topic: topic.isEmpty ? nil : topic)
-                                await model.refreshBoard()
-                                dismiss()
-                                model.open(.channel(c.id), in: .board)
-                            } catch { self.error = LoadFailure(error).message }
-                        }
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
-        }
-        .presentationDetents([.medium])
-    }
-}
-
 struct NewDMSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -2101,7 +1632,7 @@ struct NewDMSheet: View {
     private func row(_ m: Member) -> some View {
         Button {
             Task {
-                if let c = try? await model.api?.openDM(with: m.handle) {
+                if let c = try? await model.api?.openDM(with: [m.handle]) {
                     await model.refreshBoard()
                     dismiss()
                     model.open(.channel(c.id), in: .board)
@@ -2128,58 +1659,26 @@ struct NewDMSheet: View {
     }
 }
 
-// MARK: - choosing a thread (share a file, sync a folder)
+// MARK: - choosing a channel (share a file, sync a folder)
 
-/// A channel, then one of its threads or a new one (with a title).
-struct ThreadPicker: View {
+/// One of your channels, to put something in.
+struct ChannelPicker: View {
     @Environment(AppModel.self) private var model
     @Binding var channelId: Int?
-    @Binding var threadId: Int?
-    @Binding var newTitle: String
-    @State private var threads: [ForumThread] = []
 
     var body: some View {
         Section("Channel") {
             Picker("Channel", selection: $channelId) {
-                ForEach(model.channels) { c in Text(c.title).tag(Optional(c.id)) }
+                ForEach(model.channels.sorted { $0.lastPostAt > $1.lastPostAt }) { c in Text(c.title).tag(Optional(c.id)) }
             }
+            .pickerStyle(.navigationLink)
         }
-        Section("Thread") {
-            Button { threadId = nil } label: {
-                HStack {
-                    Label("New thread", systemImage: "plus.bubble")
-                    Spacer()
-                    if threadId == nil { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                }
-            }
-            .foregroundStyle(.primary)
-            if threadId == nil {
-                TextField("Title", text: $newTitle).accessibilityIdentifier("picker-title")
-            }
-            ForEach(threads.prefix(15)) { t in
-                Button { threadId = t.id } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t.title).lineLimit(1)
-                            Text("#\(String(t.id)) · \(Fmt.ago(t.lastPostAt))").font(.mono(.caption2)).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if threadId == t.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                    }
-                }
-                .foregroundStyle(.primary)
-            }
-        }
-        .task(id: channelId) {
-            guard let channelId, let api = model.api else { threads = []; return }
-            threads = (try? await api.threads(in: channelId, limit: 15))?.threads ?? []
-            if let threadId, !threads.contains(where: { $0.id == threadId }) { self.threadId = nil }
-        }
+        .onAppear { channelId = channelId ?? model.channels.filter { !$0.isDM }.max { $0.lastPostAt < $1.lastPostAt }?.id }
     }
 }
 
-/// Post a file into a thread: a file already on the board (asset), or one on the Mac (path).
-struct ShareToThreadSheet: View {
+/// Post a file into a channel: a file already on the board (asset), or one on the Mac (path).
+struct ShareToChannelSheet: View {
     enum Item {
         case asset(Asset, versionId: Int?)
         case macFile(path: String, name: String)
@@ -2189,8 +1688,6 @@ struct ShareToThreadSheet: View {
     @Environment(\.dismiss) private var dismiss
     let item: Item
     @State private var channelId: Int?
-    @State private var threadId: Int?
-    @State private var newTitle = ""
     @State private var text = ""
     @State private var error: String?
     @State private var posting = false
@@ -2208,7 +1705,7 @@ struct ShareToThreadSheet: View {
                 Section("Say something (optional)") {
                     TextField("e.g. @scene can you fix the halo here?", text: $text, axis: .vertical).lineLimit(2...5)
                 }
-                ThreadPicker(channelId: $channelId, threadId: $threadId, newTitle: $newTitle)
+                ChannelPicker(channelId: $channelId)
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
             .navigationTitle("Share \(name)")
@@ -2217,16 +1714,8 @@ struct ShareToThreadSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Post") { Task { await post() } }
-                        .disabled(channelId == nil || (threadId == nil && newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
-                                  || posting)
+                        .disabled(channelId == nil || posting)
                 }
-            }
-            .onAppear {
-                if newTitle.isEmpty { newTitle = name }
-                if case .asset(let a, _) = item {
-                    channelId = model.channels.first { $0.projectSlug == a.project.slug }?.id
-                }
-                channelId = channelId ?? model.channels.first { !$0.isDM }?.id
             }
         }
     }
@@ -2238,19 +1727,12 @@ struct ShareToThreadSheet: View {
         do {
             switch item {
             case .asset(let a, let versionId):
-                if let threadId {
-                    _ = try await api.reply(in: threadId, body: text, attachments: [(a.id, versionId)])
-                    dismiss()
-                    model.open(.thread(threadId), in: .board)
-                } else {
-                    let t = try await api.startThread(in: channelId, title: newTitle, body: text, attachments: [(a.id, versionId)])
-                    dismiss()
-                    model.open(.thread(t.id), in: .board)
-                }
+                _ = try await api.post(in: channelId, body: text, attachments: [(a.id, versionId)])
+                dismiss()
+                model.open(.channel(channelId), in: .board)
             case .macFile(let path, _):
                 // the Mac makes the phone-friendly version, then posts it as you
                 var params: [String: JSONValue] = ["path": .string(path), "channel_id": .number(Double(channelId))]
-                if let threadId { params["thread_id"] = .number(Double(threadId)) } else { params["title"] = .string(newTitle) }
                 if !text.isEmpty { params["text"] = .string(text) }
                 _ = try await api.createRequest("publish", params: params)
                 dismiss()
@@ -2259,15 +1741,13 @@ struct ShareToThreadSheet: View {
     }
 }
 
-/// Auto-publish a folder or file on the Mac into a thread.
+/// Auto-publish a folder or file on the Mac into a channel.
 struct SyncSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let path: String
     var isFolder = true
     @State private var channelId: Int?
-    @State private var threadId: Int?
-    @State private var newTitle = ""
     @State private var includeExisting = false
     @State private var error: String?
 
@@ -2278,9 +1758,9 @@ struct SyncSheet: View {
                     Label(path, systemImage: isFolder ? "folder" : "doc").font(.mono(.subheadline))
                     Toggle("Also post what's there now", isOn: $includeExisting)
                 } footer: {
-                    Text("New and changed \(isFolder ? "files in this folder are" : "versions of this file are") posted into the thread as they're saved, marked ↻ auto-synced. Stop it from the thread's ⋯ menu.")
+                    Text("New and changed \(isFolder ? "files in this folder are" : "versions of this file are") posted into the channel as they're saved, marked ↻ auto-synced. Stop it from the channel's ⋯ menu.")
                 }
-                ThreadPicker(channelId: $channelId, threadId: $threadId, newTitle: $newTitle)
+                ChannelPicker(channelId: $channelId)
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
             .navigationTitle("Auto-sync")
@@ -2289,25 +1769,19 @@ struct SyncSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Sync") { Task { await create() } }
-                        .disabled(channelId == nil || (threadId == nil && newTitle.trimmingCharacters(in: .whitespaces).isEmpty))
+                        .disabled(channelId == nil)
                         .accessibilityIdentifier("sync-create")
                 }
-            }
-            .onAppear {
-                if newTitle.isEmpty { newTitle = "\(path.split(separator: "/").last.map(String.init) ?? path) (auto-synced)" }
-                let project = path.split(separator: "/").first.map(String.init)
-                channelId = model.channels.first { $0.projectSlug == project }?.id ?? model.channels.first { !$0.isDM }?.id
             }
         }
     }
 
     private func create() async {
-        guard let api = model.api else { return }
+        guard let api = model.api, let channelId else { return }
         do {
-            let s = try await api.createSync(path: path, channel: threadId == nil ? channelId : nil, thread: threadId,
-                                             title: threadId == nil ? newTitle : nil, includeExisting: includeExisting)
+            let s = try await api.createSync(path: path, channel: channelId, includeExisting: includeExisting)
             dismiss()
-            model.open(.thread(s.threadId), in: .board)
+            model.open(.channel(s.channelId), in: .board)
         } catch { self.error = LoadFailure(error).message }
     }
 }

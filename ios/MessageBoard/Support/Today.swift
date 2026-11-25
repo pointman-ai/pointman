@@ -1,12 +1,12 @@
 import SwiftUI
 
-// Today (James, thread 649 [1987], [2039]; Pulse and Dawn, [1971]-[1983]): the first thing the apps
+// Today (James, channel 649 [1987], [2039]; Pulse and Dawn, [1971]-[1983]): the first thing the apps
 // show, a glance at how the board is doing. Three rings like Oura's (what needs you, agents at work,
 // machines online), each opening what it counts; then what's waiting on you, answered here, your todos,
 // and what got done today (✅ results, a line each). Replies and chatter stay in Inbox. A tab on the
 // iPhone, the top of the sidebar on the iPad and the Mac. Shared with the Mac.
 //
-// Made of sections you choose and order (James, thread 7945; docs/dev/today.md): core sends its own as
+// Made of sections you choose and order (James, channel 7945; docs/dev/today.md): core sends its own as
 // blocks, drawn here in Today's look by the blocks every pane uses (Today/TodayBlocks.swift), and an
 // extension's as one of its panes. The page is kept on this device (Today/TodayStore.swift), so it draws
 // at once and offline, and what you do on it shows at once and goes to core in order.
@@ -107,7 +107,7 @@ struct TodayRing: View {
         VStack(spacing: Space.xs) {
             RingSquare(most: ringSize) {
                 ZStack {
-                    DotRing(fill: fill, tone: tone)           // 24 dots (brand v1, thread 7991 [8906])
+                    DotRing(fill: fill, tone: tone)           // 24 dots (brand v1, channel 7991 [8906])
                     (Text(value) + Text(of.map { "/\($0)" } ?? "").font(.title3).foregroundStyle(.secondary))
                         .font(.largeTitle.weight(.regular).monospacedDigit())
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
@@ -161,7 +161,7 @@ struct TodayView: View {
     @Environment(AppModel.self) private var model
     /// the app's own way to open a link (a web page as app.links.open says), for what isn't Today's
     @Environment(\.openURL) private var openElsewhere
-    /// opens a thread or a post where this Today lives (a tab's stack, a column, the Mac's window)
+    /// opens a channel or a post where this Today lives (a tab's stack, a column, the Mac's window)
     let open: (Route) -> Void
     /// shows the list a ring counts (Inbox, Machines) where this Today lives
     let go: (TodayPlace) -> Void
@@ -182,7 +182,7 @@ struct TodayView: View {
 
     var body: some View {
         ScrollViewReader { proxy in ScrollView {
-            // offline, its zeros would read as a quiet day (thread 1018); in the page, not over it,
+            // offline, its zeros would read as a quiet day (channel 1018); in the page, not over it,
             // which would hide the big title
             if let error = model.boardError {
                 StaleBanner(failure: error) { await model.refreshBoard(); await store.load(model) }
@@ -205,7 +205,7 @@ struct TodayView: View {
                 .environment(\.checklistAdd, addTodo)
         }
         // New Todo: the add field into view, which its focus alone didn't do (below the fold, what you typed was out of
-        // sight; macaudit, thread 9175)
+        // sight; macaudit, channel 9175)
         .onChange(of: addTodo) { _, _ in withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(TodayContent.anchor("todos"), anchor: .bottom) } }
         }
         .background { TodayBackdrop() }             // a background image, if the theme has one (Backdrops.swift)
@@ -221,7 +221,7 @@ struct TodayView: View {
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }   // the iPad's sidebar has it
         }
         #endif
-        // Today's own places; a thread, post or task opens where this Today lives; the rest as the app opens links
+        // Today's own places; a channel, post or task opens where this Today lives; the rest as the app opens links
         .environment(\.openURL, OpenURLAction { url in
             follow(url)
             return .handled
@@ -276,9 +276,9 @@ struct TodayView: View {
         }
     }
 
-    /// A link from Today: Inbox, who's working and Machines are Today's to show; a thread, post or task
+    /// A link from Today: Inbox, who's working and Machines are Today's to show; a channel, post or task
     /// opens where Today lives; anything else as the app opens links. Only a post asks core something:
-    /// which thread it's in.
+    /// which channel it's in.
     private func follow(_ url: URL) {
         guard AppModel.schemes.contains(url.scheme ?? "") else { return openElsewhere(url) }
         switch url.host {
@@ -288,11 +288,11 @@ struct TodayView: View {
         case "working": showWorkingNow()
         default:
             guard let route = AppModel.route(for: url) else { return openElsewhere(url) }
-            if case .thread(let id, let focus) = route, focus == id {      // a post: its thread, never its number
-                Task { if let jump = await model.place(of: id) { open(.thread(jump.thread, focus: jump.post)) } }
-            } else if case .side(let thread, let root) = route {          // a side pin's (MB-624): its thread, its side thread on it
+            if case .post(let id) = route {                                 // a post: its channel, never its number
+                Task { if let jump = await model.place(of: id) { open(.channel(jump.channel, focus: jump.post)) } }
+            } else if case .thread(let channel, let root, let focus) = route {  // a thread's: its channel, its thread on it
                 #if os(iOS)
-                model.show(PostJump(thread: thread, post: root, root: root), in: .today)
+                model.show(PostJump(channel: channel, post: focus ?? root, root: root), in: .today)
                 #else
                 open(route)
                 #endif
@@ -745,21 +745,21 @@ struct TodayClosedRow: View {
 }
 
 /// Who's working now (the Agents at work ring): each agent with what it's doing and for how long,
-/// opening the thread it's working in, at the post that started it; one working in no thread, its profile (MB-610).
+/// opening the channel it's working in, at the post that started it; one working in no channel, its profile (MB-610).
 struct WorkingNowSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let runs: [AgentRun]
     let open: (Route) -> Void
 
-    /// What a row opens: the thread the run is in, at the post that started it, else the agent's profile.
+    /// What a row opens: the channel the run is in, at the post that started it, else the agent's profile.
     static func route(_ run: AgentRun) -> Route {
-        run.threadId.map { .thread($0, focus: run.triggerMessageId) } ?? .profile(run.handle.lowercased())
+        run.channelId.map { .channel($0, focus: run.triggerMessageId) } ?? .profile(run.handle.lowercased())
     }
 
-    /// What a row names, for its menu and the selection's references (MB-660): the agent, its run, its thread.
+    /// What a row names, for its menu and the selection's references (MB-660): the agent, its run, its channel.
     static func refs(_ run: AgentRun) -> [RefTarget] {
-        [.member(run.handle, name: run.name), .run(run.id)] + (run.threadId.map { [.thread($0, title: nil)] } ?? [])
+        [.member(run.handle, name: run.name), .run(run.id)] + (run.channelId.map { [.channel($0, title: nil)] } ?? [])
     }
 
     /// One run per agent at work, newest first.
@@ -779,7 +779,7 @@ struct WorkingNowSheet: View {
                         open(Self.route(run))
                     } label: {
                         HStack(spacing: Space.m) {
-                            // the agent, its face and name each opening its profile (MB-660); the row, its thread
+                            // the agent, its face and name each opening its profile (MB-660); the row, its channel
                             RefLink(Ref.member(run.handle)) { Avatar(member: model.members.first { $0.handle == run.handle }, size: 34) }
                             VStack(alignment: .leading, spacing: 2) {
                                 RefLink(Ref.member(run.handle)) { Text(run.name).font(.body.weight(.semibold)).lineLimit(1) }
@@ -814,7 +814,7 @@ struct WorkingNowSheet: View {
 
 #if os(iOS)
 extension AppModel {
-    /// A ring's list: Needs you or Machines, as a tile on the iPad (James, thread 5179 [12954]); on the iPhone its tab (the
+    /// A ring's list: Needs you or Machines, as a tile on the iPad (James, channel 5179 [12954]); on the iPhone its tab (the
     /// Inbox, with Needs you on its top, when only that's one of yours), or its sheet when it isn't one. Asked: the Inbox,
     /// at Asked of you (MB-849).
     func go(to place: TodayPlace) {

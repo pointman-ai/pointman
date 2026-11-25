@@ -191,20 +191,16 @@ fn open_thread(root: &Entity<Root>, cx: &mut VisualTestContext, thread: &str) {
     draw(cx);
 }
 
-/// Two thread panels side by side: the planning thread, and another of its list clicked into the new panel.
+/// Two channel panels side by side: the planning channel, and another opened in the new panel (Channel in its picker).
 fn beside_a_thread(root: &Entity<Root>, cx: &mut VisualTestContext) {
     open_thread(root, cx, "ch_28818");
     act(root, cx, "panels.split_right");
-    let row = root.read_with(cx, |r, _| {
-        let ix = r
-            .items
-            .iter()
-            .position(|i| i.thread.is_some() && i.thread.as_deref() != Some("ch_28818"))
-            .expect("another thread in the list");
-        r.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied().expect("its row")
-    });
-    cx.simulate_click(row.center(), Modifiers::none());
+    let ks = Keystroke::parse("1").expect("a key");
+    cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)));
     draw(cx);
+    root.update(cx, |r, _| r.open_place(Place::Channel("ch_17421".into())));
+    draw(cx);
+    root.read_with(cx, |r, _| assert_eq!((r.panels.count(), r.current_thread().as_deref()), (2, Some("ch_17421"))));
 }
 
 /// The thread, and beside it the fixture's `pane` in a panel of its own, with the keys.

@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(started_ms(&v), Some(D0));
         let asked = traces_asked(&seen);
         assert_eq!(asked.len(), 1, "asked once, however often it was read: {asked:?}");
-        assert_eq!(arg(&asked[0], "thread").as_deref(), Some(THREAD), "{asked:?}");
+        assert_eq!(arg(&asked[0], "channel").as_deref(), Some(THREAD), "{asked:?}");
         assert_eq!(arg(&asked[0], "since"), None, "the newest: core's last day of work");
         // core streams this thread's run events here: the frame is stream.proto's, as its fixture has it
         assert_eq!(b.shared.traces.lock().unwrap().held, vec![THREAD.to_string()]);
@@ -406,7 +406,7 @@ mod tests {
         // its run's events, many at once
         let v = b.version();
         for _ in 0..10 {
-            crate::apply(&b.shared, event(json!({"thread": {"id": THREAD}, "runEvents": {"run": {"id": "run_1"}}})));
+            crate::apply(&b.shared, event(json!({"channel": {"id": THREAD}, "runEvents": {"run": {"id": "run_1"}}})));
         }
         wait_for("the page again", || b.trace(THREAD).unwrap().spans.len() == 3);
         assert!(first.elapsed() >= Duration::from_millis(700), "not before a second's gone: {:?}", first.elapsed());
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(asked.len(), 2, "ten events, one ask: {asked:?}");
         assert_eq!(arg(&asked[1], "since").as_deref(), Some(&*stamp(D0)), "from where it first started: {asked:?}");
         // a run of the thread ending says so too, by its run's thread
-        crate::apply(&b.shared, event(json!({"runUpdated": {"run": {"id": "run_1", "thread": {"id": THREAD}}}})));
+        crate::apply(&b.shared, event(json!({"runUpdated": {"run": {"id": "run_1", "channel": {"id": THREAD}}}})));
         wait_for("the page once more", || b.trace(THREAD).unwrap().spans.len() == 4);
         // the stream back after a drop: core forgot what it held, and events were missed
         rehold(&b.shared);

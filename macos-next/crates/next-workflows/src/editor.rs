@@ -2106,7 +2106,7 @@ impl WorkflowsView {
         let note = match kind.as_str() {
             "canary" => format!("Canarytokens posts its alert here: {gives}."),
             "schedule" => "Five fields: minute, hour, day, month, weekday. 0 9 * * 1-5 is 09:00 on weekdays.".into(),
-            "event" => "A workflow ignores every thread it has posted in, so “reply to each new post in Support” fires once per thread.".into(),
+            "event" => "A workflow ignores every channel it has posted in, so “reply to each new post in Support” fires once per channel.".into(),
             "webhook" => "Its address and secret are made in the Mac app's editor for now; Next doesn't make them yet.".into(),
             _ => format!("A {} trigger: edit it in the file (⌥⌘E).", file::trigger_name(&kind)),
         };

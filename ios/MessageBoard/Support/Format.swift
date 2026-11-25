@@ -82,13 +82,13 @@ enum Fmt {
 }
 
 /// What every link pass leaves alone: `code`, and text that's already a [link](…), whose label may hold escaped
-/// brackets (a board link's "↗ thread 7991 · \[8894\]"): skipping only to the first ], the thread pass linked
-/// "thread 7991" inside it again and the post showed the raw Markdown (James, thread 649 [9103]).
+/// brackets (a board link's "↗ channel 7991 · \[8894\]"): skipping only to the first ], the channel pass linked
+/// "channel 7991" inside it again and the post showed the raw Markdown (James, channel 649 [9103]).
 enum LinkSkip {
     static let pattern = #"(`+)[\s\S]*?\1|\[(?:\\.|[^\]\\\n])*\]\([^)\s]*\)"#
 }
 
-/// A web address written without its https:// ("spacesheep.dev/settings/api-keys") is a link too (James, thread
+/// A web address written without its https:// ("spacesheep.dev/settings/api-keys") is a link too (James, channel
 /// 1018 [9947]): a lowercase name with a dot, a top-level domain of letters, then a path. The path is what tells it
 /// from a file (Format.swift), a setting (app.today) or an event (today.updated), and the lowercase from a folder
 /// (Pointman.app/Contents); a folder's own endings (.xcodeproj/, .git/) never are. https:// and www. ones the
@@ -121,7 +121,7 @@ enum BareLinks {
 }
 
 /// Times a post writes in UTC ("11:30 UTC", "27 Oct 11:30 UTC", 2026-10-27T11:30:00Z) drawn in the reader's own time
-/// zone (MB-690; James, thread 649 [24188]): each becomes a link that reads in local time, and a tap on it says it as
+/// zone (MB-690; James, channel 649 [24188]): each becomes a link that reads in local time, and a tap on it says it as
 /// written. A bare time ("10:30") stays, since it could be anyone's clock. Only the drawing changes: the words, a
 /// copy, search and agents keep what was written. Text in `code` or in a link is left alone.
 enum LocalTimes {
@@ -237,11 +237,11 @@ extension EnvironmentValues {
     @Entry var postedAt: Date? = nil
 }
 
-/// Agents cite threads and posts by number: "thread 217" in a post links to the thread
-/// (messageboard://thread/217), and "[2578]", the way get_thread shows a post, to that post
-/// (messageboard://message/2578), which opens its thread there.
-enum ThreadRefs {
-    private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Tt]hread #?(\d+)\b"#)
+/// Agents cite channels and posts by number: "channel 217" in a post links to the channel
+/// (pointman://channel/217), and "[2578]", the way posts are cited, to that post
+/// (pointman://message/2578), which opens its channel there.
+enum ChannelRefs {
+    private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Cc]hannel #?(\d+)\b"#)
     // a number alone in brackets, not a [link](…), a reference link's [a][b], an escaped \[1\] or an index like rows[2]
     private static let post = try! NSRegularExpression(pattern: #"(?<![\w\\\[\]])\[([1-9]\d*)\](?![(\[\]])"#)
     // left alone: `code` and text that's already a [link](…)
@@ -251,7 +251,7 @@ enum ThreadRefs {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let skipped = skip.matches(in: text, range: whole).map(\.range)
-        let refs = ref.matches(in: text, range: whole).map { ($0, "thread") }
+        let refs = ref.matches(in: text, range: whole).map { ($0, "channel") }
             + post.matches(in: text, range: whole).map { ($0, "message") }
         var out = text
         for (m, kind) in refs.sorted(by: { $0.0.range.location > $1.0.range.location })
@@ -259,13 +259,13 @@ enum ThreadRefs {
             guard let range = Range(m.range, in: out) else { continue }
             let label = ns.substring(with: m.range).replacingOccurrences(of: "[", with: "\\[")
                 .replacingOccurrences(of: "]", with: "\\]")
-            out.replaceSubrange(range, with: "[\(label)](messageboard://\(kind)/\(ns.substring(with: m.range(at: 1))))")
+            out.replaceSubrange(range, with: "[\(label)](pointman://\(kind)/\(ns.substring(with: m.range(at: 1))))")
         }
         return out
     }
 }
 
-/// A task's ref in a post (MB-123) is a link to the task (James, thread 649 [3774]), for the
+/// A task's ref in a post (MB-123) is a link to the task (James, channel 649 [3774]), for the
 /// workspace's own project keys only, so UTF-8 or SHA-256 stay as they are. Code and links are left
 /// alone, and so is a ref inside a URL. The keys are kept across launches, for the posts drawn before
 /// the projects load (ProjectsModel.loadProjects).
@@ -306,37 +306,29 @@ enum TaskRefs {
     }
 }
 
-/// A board link pasted as it is (a post's Copy Link: pointman://thread/2318?post=3075) reads as a
-/// short one you can tap, "↗ Core Telemetry · [3075]", with the thread's title when the app has loaded
-/// it, and its channel first when that's another one: "↗ #mb › Core Telemetry · [3075]" (MB-228, MB-236;
-/// James, thread 1018 [3162], [3285]: [3075] as agents write it). Files' links have their own (MessageText.linkify).
+/// A board link pasted as it is (a post's Copy Link: pointman://channel/2318?post=3075) reads as a
+/// short one you can tap, "↗ Core Telemetry · [3075]", with the channel's title when the app has loaded
+/// it (MB-228, MB-236;
+/// James, channel 1018 [3162], [3285]: [3075] as agents write it). Files' links have their own (MessageText.linkify).
 enum BoardLinks {
-    /// A thread the app has loaded, for links to it.
-    struct Place: Equatable {
-        let title: String
-        let channel: Int
-    }
-
     private static let url = try! NSRegularExpression(
-        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:thread|message|channel|member|item|project|machine|run|extension|pane|call|job|approval|needs|terminal)/[^\s)\]>"'`]+"#)
+        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:channel|message|member|item|project|machine|run|extension|pane|call|job|approval|needs|terminal)/[^\s)\]>"'`]+"#)
     // left alone: `code` and text that's already a [link](…)
     private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
-    /// What a link reads as, or nil for one the apps don't open. `thread` gives a thread the app has
-    /// loaded, `here` the channel of the post the link is in, and `channel` a channel's name.
-    static func label(_ link: String, thread: (Int) -> Place? = { _ in nil }, here: Int? = nil,
-                      channel: (Int) -> String? = channelName) -> String? {
+    /// What a link reads as, or nil for one the apps don't open. `channel` gives the title of a channel
+    /// the app has loaded.
+    static func label(_ link: String, channel: (Int) -> String? = channelTitle) -> String? {
         guard let url = URL(string: link), let route = AppModel.route(for: url) else { return nil }
         switch route {
-        case .thread(let id, let focus) where url.host == "message":
-            return "[\(focus ?? id)]"
-        case .thread(let id, let focus):
-            let place = thread(id)
-            var name = place?.title ?? "thread \(id)"
-            if let place, let here, place.channel != here, let c = channel(place.channel) { name = "\(c) › \(name)" }
-            return focus.map { "\(name)\u{00A0}·\u{00A0}[\($0)]" } ?? name     // the post stays with the thread's name
-        case .channel(let id, _):
-            return channel(id) ?? "channel \(id)"
+        case .post(let id):
+            return "[\(id)]"
+        case .channel(let id, let focus):
+            let name = channel(id) ?? "channel \(id)"
+            return focus.map { "\(name)\u{00A0}·\u{00A0}[\($0)]" } ?? name     // the post stays with the channel's name
+        case .thread(let id, let root, let focus):
+            let name = channel(id) ?? "channel \(id)"
+            return focus.map { "\(name)\u{00A0}·\u{00A0}[\($0)]" } ?? "\(name)\u{00A0}·\u{00A0}thread of [\(root)]"
         case .profile(let handle):
             return "@\(handle)"
         case .machine(let name):
@@ -354,13 +346,10 @@ enum BoardLinks {
         }
     }
 
-    /// "#general", or a DM's title, once the app has its channels.
-    static func channelName(_ id: Int) -> String? {
-        Directory.shared.channel(id).map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
-    }
+    /// A channel's title, or a DM's, once the app has your channels.
+    static func channelTitle(_ id: Int) -> String? { Directory.shared.channel(id)?.title }
 
-    static func linkify(_ text: String, thread: (Int) -> Place? = { _ in nil }, here: Int? = nil,
-                        channel: (Int) -> String? = channelName) -> String {
+    static func linkify(_ text: String, channel: (Int) -> String? = channelTitle) -> String {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let skipped = skip.matches(in: text, range: whole).map(\.range)
@@ -369,7 +358,7 @@ enum BoardLinks {
         where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
             var s = ns.substring(with: m.range)
             while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }     // the sentence's, not the link's
-            guard let label = label(s, thread: thread, here: here, channel: channel),
+            guard let label = label(s, channel: channel),
                   let range = Range(NSRange(location: m.range.location, length: (s as NSString).length), in: out)
             else { continue }
             let escaped = label.replacingOccurrences(of: #"([\\\[\]*_`])"#, with: #"\\$1"#, options: .regularExpression)
@@ -448,7 +437,7 @@ enum GitHubLinks {
         }
     }
 
-    /// The same, as plain text: thread previews show the label instead of the URL.
+    /// The same, as plain text: channel previews show the label instead of the URL.
     static func shorten(_ text: String) -> String {
         replace(text) { link, _ in link.label }
     }
@@ -476,7 +465,7 @@ enum GitHubLinks {
     }
 }
 
-/// Links to an extension's own service drawn as pills, as GitHub's are (James, thread 649 [3299]:
+/// Links to an extension's own service drawn as pills, as GitHub's are (James, channel 649 [3299]:
 /// Spacesheep pages). An extension says what its links look like in its manifest's [[links]]:
 /// `match` with {parts} (https://spacesheep.dev/@{owner}/{space}) and what its pill shows. Core lists
 /// them with the extension (`detail.links`), and the apps draw those of extensions some node runs.
@@ -610,7 +599,7 @@ enum PostLinks {
 /// The capsules go behind each link's runs, line by line, so a pill wraps with the sentence and stays
 /// tappable. Selectable text ignores custom renderers (the system draws it), so on the Mac they're
 /// drawn behind the text from where its runs landed (Backdrop), and the text selects as any post's
-/// does (James, thread 1018 [9167]); elsewhere, and in a folded post, the Renderer draws them.
+/// does (James, channel 1018 [9167]); elsewhere, and in a folded post, the Renderer draws them.
 /// A link's runs in a post's text, marked so the Mac can find them in the laid-out text and show
 /// the pointing hand over them (SwiftUI's Text keeps the I-beam there).
 struct LinkRun: TextAttribute {}
@@ -675,7 +664,7 @@ enum LinkColour {
     }
 }
 
-/// `code` in a post reads as code (James, thread 649 [9749]): SwiftUI only gives it a monospaced font, and in a
+/// `code` in a post reads as code (James, channel 649 [9749]): SwiftUI only gives it a monospaced font, and in a
 /// post's text a command barely stood apart from the words around it. A soft fill behind it, as GitHub and Slack
 /// draw it, in the text's own colour so it suits every theme, light and dark, a step smaller as theirs is.
 enum InlineCode {

@@ -42,7 +42,7 @@ const A_END: u64 = 71_100;
 pub const NOTE_MOST: usize = 300;
 pub const NEEDED: &str = "Needed";
 pub const NOTE_LABEL: &str = "When to use (optional)";
-pub const NOTE_HINT: &str = "Agents read this. It isn't sealed.";
+pub const NOTE_HINT: &str = "Agents read this, and it's posted in the thread. It isn't sealed.";
 /// how long a store takes before the form says it's saving
 const SLOW: Duration = Duration::from_millis(400);
 

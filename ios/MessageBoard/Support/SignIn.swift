@@ -6,7 +6,7 @@ import Observation
 import AppKit
 #endif
 
-// Sign in with Pointman (thread 9927, shipwright's API shape [10443]): one WorkOS session per device, from
+// Sign in with Pointman (channel 9927, shipwright's API shape [10443]): one WorkOS session per device, from
 // AuthKit's hosted pages, and a short grant from api.pointman.ai for the workspace you pick, which its core
 // trades for the same app token a QR pairing gets. So cores trust only Pointman's grants and never see a
 // WorkOS secret. The session's refresh token stays in the Keychain, so switching workspace later doesn't
@@ -35,7 +35,7 @@ struct AccountsConfig: Equatable {
 
     /// Whether a link opens in the browser, never in a page pane: the console's, whose sign-in is the browser's (its
     /// cookies). On the sign-in screen a page pane was behind it, so Open console.pointman.ai did nothing (James,
-    /// thread 9793 [12814]).
+    /// channel 9793 [12814]).
     static func browserOnly(_ url: URL) -> Bool {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host()?.lowercased() == console.host()
     }
@@ -114,9 +114,9 @@ struct AccountWorkspace: Codable, Equatable, Hashable, Identifiable {
     }
 }
 
-/// pointman://workspace/<name>?url=<its core>, the console's Open (thread 9793 [10687]): the app, signed in to the
+/// pointman://workspace/<name>?url=<its core>, the console's Open (channel 9793 [10687]): the app, signed in to the
 /// workspace api.pointman.ai's /v1/me calls <name>. Already signed in to its core, it says so and asks nothing
-/// (AppModel.openWorkspace; James, thread 9927 [10914]). Otherwise, signed out, the first screen signs in straight
+/// (AppModel.openWorkspace; James, channel 9927 [10914]). Otherwise, signed out, the first screen signs in straight
 /// into it; signed in, Switch Workspace does (SignInViews.swift).
 struct WorkspaceLink: Identifiable, Equatable {
     let name: String
@@ -208,7 +208,7 @@ struct Accounts {
     struct Me: Codable, Equatable {
         let user: AccountUser
         let workspaces: [AccountWorkspace]
-        /// may make a workspace: a verified email, and room (sign-up is open; James, thread 9927 [11582])
+        /// may make a workspace: a verified email, and room (sign-up is open; James, channel 9927 [11582])
         var canCreate: Bool?
         /// every place is taken: asking puts you on the waitlist (`POST /v1/workspaces` is 503 `full`)
         var full: Bool?
@@ -569,7 +569,7 @@ final class SignInFlow {
 }
 
 /// The Mac's way to AuthKit's page: your default browser, not Apple's web sheet, which keeps Safari's cookies, so a
-/// session you'd signed in to at the console in Opera asked again (James, thread 9927 [10914]; shipwright, [10918]).
+/// session you'd signed in to at the console in Opera asked again (James, channel 9927 [10914]; shipwright, [10918]).
 /// The page opens in the browser (RFC 8252, PKCE as before) and AuthKit's pointman://auth/callback comes back
 /// through the app's own link handling (Navigator.handle), to the sign-in waiting for it by its `state`. A callback
 /// no sign-in is waiting for (an older one's, or one this app never asked for) is dropped. The verifier never leaves

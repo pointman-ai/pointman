@@ -133,6 +133,14 @@ pub fn runs(inl: &Inline, base: &Base, p: &Palette, me: &str) -> Vec<TextRun> {
     out
 }
 
+/// A run of words as a test's last draw painted it: its words, and the layout it was painted from.
+#[cfg(test)]
+pub(crate) type Painted = (String, gpui::TextLayout);
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PAINTED: std::cell::RefCell<Vec<Painted>> = const { std::cell::RefCell::new(vec![]) };
+}
+
 /// The words as an element. A click on a link or an @name raises `PostEvent::Open` (a name as `pm:member:<handle>`).
 /// `region` is where the text map learns about it: (post id, block number).
 pub fn rich(
@@ -170,6 +178,8 @@ pub fn rich(
         inl.spans.iter().find(|s| crate::ring::target(&s.kind).as_deref() == Some(want)).map(|s| s.range.clone())
     });
     let layout = styled.layout().clone();
+    #[cfg(test)]
+    let painted = (inl.text.clone(), layout.clone());
     let c = ctx.clone();
     let text = InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx: &mut App| {
         c.emit(PostEvent::Open(targets[ix].clone()), cx);
@@ -215,6 +225,10 @@ pub fn rich(
     }
     if let Some((post, block)) = region {
         el = el.child(track_text(ctx, post, block, inl.text.clone()));
+    }
+    #[cfg(test)]
+    {
+        el = el.child(canvas(|_, _, _| {}, move |_, _, _, _| PAINTED.with_borrow_mut(|l| l.push(painted))).absolute().size_full());
     }
     el.into_any_element()
 }

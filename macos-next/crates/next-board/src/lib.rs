@@ -55,7 +55,9 @@ pub mod search;
 // dd-chips (VEL-102): secrets' pointers in posts, and their chips
 pub mod secrets;
 pub mod profiles;
+pub mod project_channels;
 pub mod project_writes;
+pub mod followed;
 pub mod sidebar_groups;
 pub mod task_close;
 pub mod task_writes;
@@ -751,6 +753,16 @@ pub trait Board {
     fn browse_load(&self, _query: &str) -> ListLoad {
         ListLoad::Loading
     }
+    /// A project's open channels (by its id or key), newest activity first: those linked to it or to an item under it,
+    /// and those with a post about one (ListChannels' `item`); yours or not. None until core has answered; a live board
+    /// asks it the first time, and again once a channel has changed.
+    fn project_channels(&self, _project: &str) -> Option<Vec<Channel>> {
+        None
+    }
+    /// how far that has got
+    fn project_channels_load(&self, _project: &str) -> ListLoad {
+        ListLoad::Loading
+    }
     /// the Inbox: threads with something new for you
     fn inbox(&self) -> Vec<Thread>;
     /// Needs you: threads waiting on you
@@ -1256,6 +1268,14 @@ pub trait Board {
     /// are read (`ListFollows`, kept current by `follow.updated`)
     fn following(&self, _root: &str) -> Option<bool> {
         None
+    }
+    /// the threads you follow, newest reply first (ListFollows; followed.rs)
+    fn followed(&self) -> Vec<followed::Followed> {
+        vec![]
+    }
+    /// how far they've got: Loading until core first answers
+    fn followed_load(&self) -> ListLoad {
+        ListLoad::Loaded
     }
     /// follows its side thread (`CreateFollow {post}`), or stops (`DeleteFollow {post}`)
     fn follow(&mut self, _root: &str, _on: bool) -> Result<(), String> {
@@ -2728,11 +2748,11 @@ impl FixtureBoard {
         let p = posts.iter().chain(sides).filter(open).max_by_key(at).or(posts.last())?;
         let text = serde_json::to_value(p).ok().and_then(|v| v["blocks"].as_array().and_then(|b| b.iter().find_map(|b| b["text"]["markdown"].as_str().map(str::to_string)))).unwrap_or_default();
         let author = serde_json::to_value(p).ok().and_then(|v| v["author"]["handle"].as_str().or(v["author"]["name"].as_str()).map(str::to_string)).unwrap_or_default();
-        // where it is, as a card says it: #its-channel, or DM
+        // where it is, as a card says it: its channel's name, or DM
         let channel = self.channels.iter().find(|t| t.id == thread).map(|t| t);
         let context = match channel {
             Some(c) if c.kind.as_known() == Some(pb::channel::Kind::KIND_DM) => "DM".to_string(),
-            Some(c) => format!("#{}", c.name.clone().unwrap_or_default().to_lowercase()),
+            Some(c) => c.name.clone().unwrap_or_default(),
             None => String::new(),
         };
         let at = p.created_at.as_option().map(|t| iso(t.seconds));
@@ -3092,7 +3112,7 @@ fn synth_trace(row: &pb::traces_view::Row) -> pb::WaterfallView {
     let totals = row.totals.as_option().map(|t| json!({"ms": end_all, "costUsd": t.cost_usd, "tokens": t.tokens,
         "tokensCached": t.tokens_cached, "llmCalls": t.llm_calls, "toolCalls": t.tool_calls, "errors": t.errors}));
     from(json!({"title": row.title, "state": "STATE_DONE", "started": iso(start), "totals": totals,
-        "thread": {"id": row.channel.as_option().map(|t| t.id.clone()).unwrap_or_default()}, "spans": spans}))
+        "channel": {"id": row.channel.as_option().map(|t| t.id.clone()).unwrap_or_default()}, "spans": spans}))
 }
 
 fn synth(author: &str, texts: &[&str]) -> Vec<Post> {
@@ -3141,7 +3161,7 @@ impl Board for FixtureBoard {
     }
 
     fn channel(&self, id: &str) -> Option<Channel> {
-        self.channels.iter().find(|t| t.id == id).cloned()
+        self.channels.iter().find(|t| t.id == id && !self.threads_later.contains(&t.id)).cloned()
     }
 
     fn members(&self) -> Vec<Member> {
@@ -3303,7 +3323,7 @@ impl Board for FixtureBoard {
         // trace; `trace`, the planning thread's trace
         let planning = || -> Value {
             let mut v: Value = serde_json::from_str(TRACE_PLANNING).expect("the planning trace is JSON");
-            v["thread"] = json!({"id": "ch_28818"});
+            v["channel"] = json!({"id": "ch_28818"});
             v
         };
         for (i, a) in self.panes_asked.iter().enumerate() {
@@ -3605,7 +3625,7 @@ impl Board for FixtureBoard {
             return self.send(&made, out);
         }
         if !self.posts.iter().any(|(t, _)| t == thread) {
-            return Err(SendError(format!("no thread {thread}")));
+            return Err(SendError(format!("no channel {thread}")));
         }
         // every file read before anything posts: one that's gone stops the reply, as a failed upload would
         let mut read = vec![];
@@ -3801,6 +3821,10 @@ impl Board for FixtureBoard {
 
     fn following(&self, root: &str) -> Option<bool> {
         Some(self.writes.follows.iter().any(|r| r == root))
+    }
+
+    fn followed(&self) -> Vec<followed::Followed> {
+        self.fixture_followed()
     }
 
     fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
@@ -4299,6 +4323,12 @@ impl Board for FixtureBoard {
     }
     fn leave_channel(&mut self, channel: &str) -> Result<(), String> {
         self.fixture_leave_channel(channel)
+    }
+    fn project_channels(&self, project: &str) -> Option<Vec<Channel>> {
+        Some(self.fixture_project_channels(&self.key_of(project)))
+    }
+    fn project_channels_load(&self, _project: &str) -> ListLoad {
+        ListLoad::Loaded
     }
     fn browsed(&self, query: &str) -> Option<Vec<Channel>> {
         Some(self.fixture_browse(query))
@@ -5033,8 +5063,8 @@ mod tests {
         assert_eq!((after.needs_you, after.today_waiting), (before.needs_you, before.today_waiting));
         assert!(b.needs_you().iter().any(|t| t.id == "ch_28818"));
         assert_eq!(after.inbox_unread, before.inbox_unread - 2);
-        let ch = b.channels().into_iter().find(|c| c.id == "grp_2").unwrap();
-        assert_eq!(ch.mentions, 0);
+        let ch = b.channel("ch_28818").unwrap();
+        assert_eq!((ch.unread, ch.mentions), (0, 0));
     }
 
     /// VEL-160: Waiting on you's card for a thread with a decision in a side thread is the decision's, as core's is:

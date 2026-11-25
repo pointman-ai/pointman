@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// A thread's files, one page each: swipe left for the next, right for the previous. It opens
-/// on the file you tapped using what the thread already showed (so it appears at once), then
-/// loads the thread's full list (posts carry up to 12 files each) without moving you.
+/// A channel's files, one page each: swipe left for the next, right for the previous. It opens
+/// on the file you tapped using what the channel already showed (so it appears at once), then
+/// loads the channel's full list (posts carry up to 12 files each) without moving you.
 struct AssetPager: View {
     @Environment(AppModel.self) private var model
-    let threadId: Int
+    let channelId: Int
     let assetId: Int
     var version: Int?
     var seek: Double?
@@ -18,23 +18,23 @@ struct AssetPager: View {
         let id: String
         let assetId: Int
         let version: Int?
-        let media: ThreadMedia?
+        let media: ChannelMedia?
     }
 
-    init(threadId: Int, assetId: Int, version: Int?, seek: Double?, known: [ThreadMedia]) {
-        self.threadId = threadId
+    init(channelId: Int, assetId: Int, version: Int?, seek: Double?, known: [ChannelMedia]) {
+        self.channelId = channelId
         self.assetId = assetId
         self.version = version
         self.seek = seek
-        let key = ThreadMedia.key(assetId, version)
+        let key = ChannelMedia.key(assetId, version)
         startKey = key
         _selection = State(initialValue: key)
         _pages = State(initialValue: AssetPager.pages(from: known, start: key, assetId: assetId, version: version))
     }
 
-    /// The thread's files as pages; the one you opened keeps its key, so its page (and anything
+    /// The channel's files as pages; the one you opened keeps its key, so its page (and anything
     /// playing on it) stays put when the list is replaced.
-    private static func pages(from media: [ThreadMedia], start: String, assetId: Int, version: Int?) -> [Page] {
+    private static func pages(from media: [ChannelMedia], start: String, assetId: Int, version: Int?) -> [Page] {
         var pages = media.map { Page(id: $0.id, assetId: $0.asset.id, version: $0.version?.id, media: $0) }
         if let i = pages.firstIndex(where: { $0.id == start })
             ?? pages.firstIndex(where: { version == nil && $0.assetId == assetId }) {
@@ -47,7 +47,7 @@ struct AssetPager: View {
     }
 
     private var index: Int { pages.firstIndex { $0.id == selection } ?? 0 }
-    private var gallery: [ThreadMedia] { pages.compactMap(\.media).filter { $0.asset.kind == "image" || $0.version?.asIs == .image } }
+    private var gallery: [ChannelMedia] { pages.compactMap(\.media).filter { $0.asset.kind == "image" || $0.version?.asIs == .image } }
 
     var body: some View {
         TabView(selection: $selection) {
@@ -78,8 +78,8 @@ struct AssetPager: View {
     }
 
     private func load() async {
-        guard let api = model.api, let media = try? await api.threadMedia(threadId) else { return }
-        model.threadMedia[threadId] = media
+        guard let api = model.api, let media = try? await api.channelMedia(channelId) else { return }
+        model.channelMedia[channelId] = media
         let fresh = AssetPager.pages(from: media, start: startKey, assetId: assetId, version: version)
         if fresh != pages { pages = fresh }
         prefetchNeighbours()

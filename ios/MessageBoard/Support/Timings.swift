@@ -1,7 +1,7 @@
 import Foundation
 
 // What the apps time (Perf), sent to core so the latency bench (MB-197) reads every device's, the
-// iPhone's included, whose log can't be read from the Mac (MB-199; shape in thread 2255 [3494]):
+// iPhone's included, whose log can't be read from the Mac (MB-199; shape in channel 2255 [3494]):
 // RecordTimings {device, app, build, items: [{name, took, origin, detail, at}]}, at most once a minute
 // or 50 at once, from the board's refresh. A core without the call stops it for the session; one that
 // fails keeps them for the next try (at most 200). Shared with the Mac.

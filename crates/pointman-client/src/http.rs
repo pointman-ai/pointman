@@ -23,7 +23,7 @@ fn services() -> &'static [Service] {
     DOORS.get_or_init(|| doors(pointman_types::pool()))
 }
 
-/// A method's door by its name (`ListThreads`), or by `Service.Method`.
+/// A method's door by its name (`ListChannels`), or by `Service.Method`.
 pub fn door_of(method: &str) -> Result<&'static Door, Error> {
     static BY_NAME: OnceLock<HashMap<&'static str, &'static Door>> = OnceLock::new();
     let by_name = BY_NAME.get_or_init(|| {
@@ -283,11 +283,11 @@ mod tests {
 
     #[test]
     fn a_method_is_found_by_its_name_or_its_services() {
-        let d = door_of("ListThreads").unwrap();
+        let d = door_of("ListChannels").unwrap();
         assert_eq!(d.http, "GET");
-        assert!(door_of("ConversationService.ListThreads").is_ok() || door_of("ThreadService.ListThreads").is_ok());
+        assert!(door_of("ConversationService.ListChannels").is_ok() || door_of("ChannelService.ListChannels").is_ok());
         assert!(door_of("NoSuchMethod").is_err());
-        assert!(door_of("Nope.ListThreads").is_err());
+        assert!(door_of("Nope.ListChannels").is_err());
     }
 
     #[test]
@@ -300,13 +300,13 @@ mod tests {
 
     #[test]
     fn reads_go_in_the_path_and_query_and_writes_in_the_body() {
-        let (verb, url, body) = routed("ListThreads", json!({"workspace": {"id": "ws_1"}, "page": {"limit": 50}}));
+        let (verb, url, body) = routed("ListChannels", json!({"workspace": {"id": "ws_1"}, "page": {"limit": 50}}));
         assert_eq!((verb.as_str(), body), ("GET", false));
-        assert!(url.starts_with("/v1/workspaces/ws_1/threads"), "{url}");
+        assert!(url.starts_with("/v1/workspaces/ws_1/channels"), "{url}");
         assert!(url.contains("limit=50"), "{url}");
         let (verb, url, body) = routed(
             "CreatePost",
-            json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_868"}, "blocks": [{"text": {"markdown": "hi"}}]}),
+            json!({"workspace": {"id": "ws_1"}, "channel": {"id": "ch_868"}, "blocks": [{"text": {"markdown": "hi"}}]}),
         );
         assert_eq!((verb.as_str(), body), ("POST", true));
         assert!(url.starts_with("/v1/workspaces/ws_1/") && url.contains("posts"), "{url}");
@@ -328,7 +328,7 @@ mod tests {
         assert!(url.starts_with("/v1/workspaces/ws_1/telemetry/events?"), "{url}");
         assert!(url.contains("from_day=2026-11-05") && url.contains("to_day=2026-11-17") && url.contains("tz=480"), "{url}");
         assert_eq!(crate::route::day(&json!({"year": 2026, "month": 1, "day": 2})).as_deref(), Some("2026-01-02"));
-        assert_eq!(crate::route::day(&json!({"id": "thr_1"})), None, "not a day");
+        assert_eq!(crate::route::day(&json!({"id": "ch_1"})), None, "not a day");
         assert_eq!(crate::route::day(&json!({})), None);
     }
 
@@ -352,7 +352,7 @@ mod tests {
     fn a_bad_request_is_refused_before_it_is_sent() {
         let client = crate::Client::new("http://127.0.0.1:9", "t");
         let r: Result<Value, Error> =
-            futures::executor::block_on(client.call("ListThreads", &json!({"workspace": {"id": "ws_1"}, "bogus": 1})));
+            futures::executor::block_on(client.call("ListChannels", &json!({"workspace": {"id": "ws_1"}, "bogus": 1})));
         assert!(matches!(r, Err(Error::Request(_))), "{r:?}");
         let r: Result<Value, Error> = futures::executor::block_on(client.call("NoSuchMethod", &json!({})));
         assert!(matches!(r, Err(Error::Request(_))), "{r:?}");
