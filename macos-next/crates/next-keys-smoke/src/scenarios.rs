@@ -603,6 +603,16 @@ fn on_workflows(s: &mut harness::Smoke) {
     assert_eq!((panel_kind(s, tile), s.area()), ("workflows", Area::Thread), "the Workflows panel has the keys");
 }
 
+/// The Workflows panel has the keys, in a window wide enough for a workflow beside its list (VEL-191: one column under
+/// 696 points; half a 1920 window beside a thread is less).
+fn on_wide_workflows(s: &mut harness::Smoke) {
+    s.cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(1080.)));
+    s.draw();
+    on_workflows(s);
+    let drawn = |s: &mut harness::Smoke, id: u64| s.nodes().iter().any(|(i, _)| *i == id);
+    assert!(drawn(s, 170_001) && drawn(s, 170_003), "two columns: the list, a workflow beside it");
+}
+
 /// The kind of what a panel holds: "picker" for What goes here?, else its panel's.
 fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
     s.read(|r| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
@@ -1744,7 +1754,7 @@ fn g_workflows_list_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     s.sidebar_to("Workflows");
     s.press("enter");
-    on_workflows(&mut s);
+    on_wide_workflows(&mut s);
     let rows = 170_100..171_000;
     let first = s.selected_in(rows.clone());
     assert!(first.is_some(), "a workflow is selected");
@@ -1930,7 +1940,7 @@ fn g_workflows_editor_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    on_workflows(&mut s);
+    on_wide_workflows(&mut s);
     let rows = 170_100..171_000;
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     let saves = |s: &harness::Smoke| s.fixture.borrow().wf.saves.clone();
@@ -1993,7 +2003,7 @@ fn g_workflows_step_cards_and_pickers(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    on_workflows(&mut s);
+    on_wide_workflows(&mut s);
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     s.press("enter");
     assert_eq!(label(&mut s, 178_000).as_deref(), Some("Canary fired"), "↩ opens the canary's editor");
@@ -2043,7 +2053,7 @@ fn g_workflows_make_graph_filter_and_menus(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    on_workflows(&mut s);
+    on_wide_workflows(&mut s);
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     let file = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(i, _)| *i == 178_011).and_then(|(_, n)| n.value().map(String::from));
     let rows = 170_100..171_000;
@@ -2103,7 +2113,7 @@ fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    on_workflows(&mut s);
+    on_wide_workflows(&mut s);
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     let rows = 170_100..171_000;
     let go = |s: &mut harness::Smoke, words: &str| {
@@ -2164,6 +2174,68 @@ fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
         _ => None,
     });
     assert_eq!(at, Some(Some(next_machines::Stop::Machine("mac-m4".into()))), "the Machines panel has the keys, at mac-m4");
+}
+
+/// workflows, one column (VEL-191): in a panel with no room for two, ↩ on a row shows the workflow in the list's place,
+/// with the keys, ↩ again its editor (Make, its menu saying what shows), Esc goes back to the workflow and h to the list,
+/// on its row. gtm-traffic-refresh: the revision that runs, and in its editor the draft, marked, as in two columns.
+#[gpui::test]
+fn g_workflows_one_column_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+    s.draw();
+    on_workflows(&mut s);
+    let rows = 170_100..171_000;
+    let drawn = |s: &mut harness::Smoke, id: u64| s.nodes().iter().any(|(i, _)| *i == id);
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
+    // the list, the workflow, its editor: what the tree has of them
+    let shown = |s: &mut harness::Smoke| (drawn(s, 170_001), drawn(s, 170_003), label(s, 178_000));
+    let list: (bool, bool, Option<String>) = (true, false, None);
+    let flow: (bool, bool, Option<String>) = (false, true, None);
+    assert_eq!(shown(&mut s), list, "the list alone");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("Canary fired")), "{:?}", s.selected_in(rows.clone()));
+
+    s.press("enter");
+    assert_eq!(shown(&mut s), flow, "↩: the workflow in its place");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(170_003), "with the keys");
+    assert!(drawn(&mut s, 170_008), "the chevron back");
+    s.press("enter");
+    assert_eq!(label(&mut s, 178_000).as_deref(), Some("Canary fired"), "↩ again: its editor");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_010), "the Name has the keys");
+    assert_eq!(label(&mut s, 178_990).as_deref(), Some("Show the graph"));
+    assert!(label(&mut s, 170_004).is_some_and(|l| l.starts_with("Graph: ")), "Make shows the graph: {:?}", label(&mut s, 170_004));
+    s.press("escape");
+    assert_eq!(shown(&mut s), flow, "Esc: the workflow again");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(170_003), "with the keys");
+    s.press("h");
+    assert_eq!(shown(&mut s), list, "h: the list");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("Canary fired")), "on its row: {:?}", s.selected_in(rows.clone()));
+
+    // a draft: what runs, then in its editor the draft's own graph, marked
+    s.press("g>g");
+    for _ in 0..14 {
+        if s.selected_in(rows.clone()).is_some_and(|l| l.contains("draft waiting")) {
+            break;
+        }
+        s.press("j");
+    }
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.contains("draft waiting")), "{:?}", s.selected_in(rows.clone()));
+    s.press("enter");
+    assert_eq!(shown(&mut s), flow);
+    assert_eq!(label(&mut s, 170_004).as_deref(), Some("Graph: 3 nodes, 2 wires"), "the revision that runs");
+    assert_eq!(label(&mut s, 178_995), None, "no marks on it");
+    s.press("enter");
+    assert_eq!(label(&mut s, 170_004).as_deref(), Some("Graph: 4 nodes, 3 wires"), "the draft's, and the step it removed");
+    assert_eq!(
+        label(&mut s, 178_995).as_deref(),
+        Some("The draft against revision 13: 1 node added, 1 changed, 1 removed · 1 wire added, 1 removed")
+    );
+    s.press("escape");
+    s.press("h");
+    assert_eq!(shown(&mut s), list);
+    assert!(s.selected_in(rows).is_some_and(|l| l.contains("draft waiting")), "back on its row");
 }
 
 /// workflows (⇧⌘E with a Workflows panel). the keys go to that panel

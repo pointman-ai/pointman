@@ -1203,7 +1203,12 @@ fn the_list_is_alone_when_theres_no_room_beside_it(cx: &mut TestAppContext) {
         wide(cx, width);
         assert_eq!(columns(&v, cx), (true, both), "at {width}");
         let list = at(&v, cx, A_LIST).unwrap().size.width;
-        assert!((list - px(if both { 336. } else { width })).abs() < px(0.5), "at {width}: the list is {list:?}");
+        // beside the workflow it's 336 wide, the last point its border: what's drawn inside it has the other 335
+        assert!((list - px(if both { 335. } else { width })).abs() < px(0.5), "at {width}: the list is {list:?}");
+        if both {
+            let beside = at(&v, cx, A_DETAIL).unwrap().size.width;
+            assert!((beside - px(width - 336.)).abs() < px(0.5), "at {width}: the workflow beside it is {beside:?}");
+        }
         assert_eq!(open_name(&v, cx).as_deref(), Some("canary"), "what's open is kept at {width}");
     }
 }
