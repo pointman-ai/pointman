@@ -49,7 +49,7 @@ pub const RUNS: [&str; 6] = ["pinned.next", "pinned.previous", "pinned.first", "
 
 /// The empty list's words (PinnedEmpty).
 pub const EMPTY_TITLE: &str = "Nothing pinned yet";
-pub const EMPTY_NOTE: &str = "Pin a post or a side thread from its menu: it keeps its tint in the thread, and shows up here.";
+pub const EMPTY_NOTE: &str = "Pin a post or a thread from its menu: it keeps its tint in the channel, and shows up here.";
 /// before the board has read them (LoadingView)
 pub const LOADING: &str = "Loading…";
 

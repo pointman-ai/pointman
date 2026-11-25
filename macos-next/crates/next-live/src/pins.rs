@@ -61,7 +61,7 @@ mod tests {
     }
 
     fn pin(post: u32, at: &str, side: bool) -> Value {
-        json!({"post": {"id": format!("post_{post}")}, "channel": {"id": "ch_9"}, "side": side,
+        json!({"post": {"id": format!("post_{post}")}, "channel": {"id": "ch_9"}, "withThread": side,
                "pinnedAt": at, "author": {"id": "mem_5"}, "excerpt": format!("words of {post}")})
     }
 
@@ -74,8 +74,7 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/pins") => {
                     let linked = json!({"members": [{"id": "mem_5", "handle": "velocity", "name": "Velocity"}],
-                        "channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}],
-                        "threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]});
+                        "channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]});
                     if query.contains("after=pin_2") {
                         (200, json!({"postPins": [pin(3, "2026-11-01T00:00:00Z", false)], "linked": linked, "page": {}}))
                     } else {
@@ -110,7 +109,7 @@ mod tests {
         let pins = b.pins().expect("read with everything");
         assert_eq!(pins.iter().map(|p| p.post.as_str()).collect::<Vec<_>>(), ["post_1", "post_2", "post_3"], "both pages, newest first");
         assert!(pins[0].side);
-        assert_eq!((pins[0].author_name.as_str(), pins[0].place()), ("Velocity", "Planning · #pm-velocity · with its side thread".into()));
+        assert_eq!((pins[0].author_name.as_str(), pins[0].place()), ("Velocity", "Planning · with its thread".into()));
         let asked = lists(&seen);
         assert_eq!(asked.len(), 2, "{asked:?}");
         assert!(asked[0].contains("limit=200") && asked[1].contains("after=pin_2"), "{asked:?}");
