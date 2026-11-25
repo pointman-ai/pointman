@@ -97,7 +97,7 @@ fn kind(p: &Panel) -> &'static str {
         Panel::Workflows(_) => "workflows",
         Panel::Traces(_) => "traces",
         Panel::Trace(..) => "trace",
-        Panel::Panes(_) => "panes",
+        Panel::Extensions(_) => "extensions",
         Panel::Pane(..) => "pane",
         Panel::Terminal(..) => "terminal",
         Panel::Pinned(_) => "pinned",
@@ -207,17 +207,20 @@ fn beside_a_thread(root: &Entity<Root>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// The thread, and beside it an Extensions panel (⌘D's empty panel, "ext" and ↩ in its picker) on the fixture's `pane`,
-/// opened by a click on its button through the window's tree.
+/// The thread, and beside it the fixture's `pane` in a panel of its own, with the keys.
 fn extension_pane(root: &Entity<Root>, cx: &mut VisualTestContext, pane: &str) {
     open_thread(root, cx, "ch_28818");
-    act(root, cx, "panels.split_right");
-    for k in ["e", "x", "t", "enter"] {
-        let ks = Keystroke::parse(k).expect("a key");
-        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)));
-    }
+    let spec = root.read_with(cx, |r, _| {
+        let panes = r.board.borrow().panes();
+        panes.iter().find(|p| p.id.as_deref() == Some(pane)).map(next_panes::one::spec_of).expect("the fixture's pane")
+    });
+    cx.update(|window, cx| {
+        root.update(cx, |r, cx| {
+            r.open_pane_panel(&spec, None, window, cx);
+            r.enter_panel(false, window, cx);
+        })
+    });
     draw(cx);
-    click_in_tree(root, cx, |id| id == format!("pane-open-{pane}"));
 }
 
 /// A click, through the window's tree, on the first node whose id `pick` takes (as VoiceOver's press); none: nothing.

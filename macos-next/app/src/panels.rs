@@ -126,7 +126,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Workflows(_)) => "arrow.triangle.branch",
         // the trace extension's panes, as an extension's pane is
         Some(Panel::Traces(_) | Panel::Trace(..)) => "square.on.square",
-        Some(Panel::Panes(_)) => "puzzlepiece.extension",
+        Some(Panel::Extensions(_)) => "puzzlepiece.extension",
         // one extension's pane (PanelKind.pane)
         Some(Panel::Pane(..)) => "square.on.square",
         Some(Panel::Terminal(..)) => "apple.terminal",
@@ -559,8 +559,7 @@ pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(70
 
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
 /// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
-/// Extensions is the panes your extensions have open (next-panes' view: Release 18, Linear's board…), as the extensions
-/// manager the Mac app opens there isn't Next's.
+/// Extensions is the extensions manager, as the Mac app's (VEL-189); the panes extensions have open follow the kinds.
 pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Thread, "Channel", None),
     (Kind::Project, "Project", None),
@@ -596,8 +595,8 @@ pub enum Panel {
     Traces(Entity<next_trace::NavigatorView>),
     /// one thread's trace, popped out of a navigator (⌥↩), and its thread
     Trace(Entity<next_trace::TraceView>, String),
-    /// the panes extensions have open (Extensions): the fixture's, or the live board's as its stream brings them
-    Panes(Entity<next_panes::PanesView>),
+    /// the extensions manager (VEL-189, ExtensionsManager.swift)
+    Extensions(Entity<next_extensions::ManagerView>),
     /// one extension's pane in a panel of its own (VEL-89, Swift's `.pane` panel): its view keeps its spec; and the
     /// thread it was opened beside, if one
     Pane(Entity<next_panes::PanesView>, Option<i64>),
@@ -783,7 +782,8 @@ impl Panels {
             Panel::Workflows(v) => Some(v.focus_handle(cx)),
             Panel::Traces(v) => Some(v.focus_handle(cx)),
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
-            Panel::Panes(v) | Panel::Pane(v, _) => Some(v.focus_handle(cx)),
+            Panel::Extensions(v) => Some(v.focus_handle(cx)),
+            Panel::Pane(v, _) => Some(v.focus_handle(cx)),
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
@@ -1029,10 +1029,11 @@ impl Root {
             window.focus(&self.focus);
             return;
         };
-        // Pinned and Machines: the keys on their selected row, else the first (PinnedListView's `asked`)
+        // Pinned, Machines and Extensions: the keys on their selected row, else the first (PinnedListView's `asked`)
         match self.panels.held.get(&key) {
             Some(Panel::Pinned(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             Some(Panel::Machines(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            Some(Panel::Extensions(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             _ => {}
         }
         if let Some(handle) = self.panels.focused_view(cx) {
@@ -1175,19 +1176,12 @@ impl Root {
                 Panel::Traces(v)
             }
             Kind::Extensions => {
-                let v = next_panes::view(board, cx);
+                // read again as it's shown (a release out since)
+                board.borrow_mut().reload_extensions();
+                let v = next_extensions::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
-                // VEL-103: a credential block's Add, from any of its panes
-                cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_panes::PanesEvent, window, cx| match e {
-                    // VEL-103: a pane's trace popped out of its navigator: the extension's `trace` pane, a panel of its own
-                    next_panes::PanesEvent::Panel(spec) => {
-                        r.open_pane_panel(spec, None, window, cx);
-                    }
-                    next_panes::PanesEvent::Post(post) => r.pane_post(post, cx),
-                    _ => r.pane_credential(v, e, cx),
-                })
-                .detach();
-                Panel::Panes(v)
+                Root::watch_extensions(&v, window, cx);
+                Panel::Extensions(v)
             }
             Kind::Terminal => return self.terminal_panel(None, window, cx),
             Kind::Pinned => {
@@ -1970,7 +1964,7 @@ impl Root {
             Some(Panel::Workflows(v)) => ("Workflows".into(), v.clone().into_any_element()),
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
-            Some(Panel::Panes(v)) => ("Extensions".into(), v.clone().into_any_element()),
+            Some(Panel::Extensions(v)) => ("Extensions".into(), v.clone().into_any_element()),
             Some(Panel::Pane(v, _)) => (v.read(cx).title(), v.clone().into_any_element()),
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
@@ -2788,7 +2782,7 @@ impl Root {
                 Panel::Workflows(v) => (2, v.entity_id()),
                 Panel::Traces(v) => (3, v.entity_id()),
                 Panel::Trace(v, _) => (4, v.entity_id()),
-                Panel::Panes(v) => (5, v.entity_id()),
+                Panel::Extensions(v) => (5, v.entity_id()),
                 Panel::Pinned(v) => (6, v.entity_id()),
                 Panel::Machines(v) => (7, v.entity_id()),
                 Panel::Telemetry(v) => (8, v.entity_id()),
@@ -2890,7 +2884,7 @@ impl Root {
                 Some(Panel::Workflows(_)) => "Workflows".into(),
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
-                Some(Panel::Panes(_)) => "Extensions".into(),
+                Some(Panel::Extensions(_)) => "Extensions".into(),
                 Some(Panel::Pane(v, _)) => v.read(cx).title(),
                 Some(Panel::Pinned(_)) => "Pinned".into(),
                 Some(Panel::Machines(_)) => "Machines".into(),
@@ -3116,6 +3110,30 @@ impl Root {
         .detach();
     }
 
+    /// What the extensions manager asks: a pane in a panel of its own, with the keys; an MCP server's form in Settings; ←
+    /// gives the keys to the sidebar.
+    pub(super) fn watch_extensions(v: &Entity<next_extensions::ManagerView>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_extensions::ManagerEvent, window, cx| {
+            use next_extensions::ManagerEvent;
+            r.status.clear();
+            match e {
+                ManagerEvent::OpenPane(spec) => {
+                    if r.open_pane_panel(spec, None, window, cx).is_some() {
+                        r.enter_panel(false, window, cx);
+                    }
+                }
+                ManagerEvent::OpenSettings => r.show_settings(next_settings::pages::Page::Agents, cx),
+                ManagerEvent::Notice(words) => r.status = words.clone(),
+                ManagerEvent::Left => {
+                    r.area = Area::Sidebar;
+                    window.focus(&r.focus);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+    }
+
     pub(super) fn watch_navigator(v: &Entity<next_trace::NavigatorView>, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_trace::NavigatorEvent, window, cx| {
             // the Traces screen's navigator lists core's traces: only a pane's (VEL-103) says the rest
@@ -3138,7 +3156,7 @@ impl Root {
         let shows = |p: Option<&Panel>| match which {
             SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
             SidePanel::Machines => matches!(p, Some(Panel::Machines(_))),
-            SidePanel::Extensions => matches!(p, Some(Panel::Panes(_))),
+            SidePanel::Extensions => matches!(p, Some(Panel::Extensions(_))),
             SidePanel::Inbox => matches!(p, Some(Panel::Inbox)),
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
             // dd-tasks (VEL-104): a Project panel on the Roadmap
@@ -3997,7 +4015,7 @@ impl Root {
             Panel::Workflows(_) => What::Workflows,
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
-            Panel::Panes(_) => What::Extensions,
+            Panel::Extensions(v) => What::Extensions(v.read(cx).listing()),
             // VEL-103: rota's accounts pane is kept as Swift's Rota panel, its machine as its source
             Panel::Pane(v, _) if v.read(cx).spec().is_some_and(|s| is_rota(&s)) => What::Rota(rota_source(&v.read(cx).spec().unwrap_or_default())),
             Panel::Pane(v, thread) => What::Pane(v.read(cx).spec().unwrap_or_default(), *thread),
@@ -4341,7 +4359,13 @@ impl Root {
                         made
                     }
                     What::Workflows => self.make_panel(Kind::Workflows, window, cx),
-                    What::Extensions => self.make_panel(Kind::Extensions, window, cx),
+                    What::Extensions(listing) => {
+                        let made = self.make_panel(Kind::Extensions, window, cx);
+                        if let (Some(Panel::Extensions(v)), Some(l)) = (&made, listing) {
+                            v.update(cx, |v, cx| v.open_listing(l, cx));
+                        }
+                        made
+                    }
                     What::Pinned => self.make_panel(Kind::Pinned, window, cx),
                     What::Machines => self.make_panel(Kind::Machines, window, cx),
                     What::Telemetry => self.make_panel(Kind::Usage, window, cx),
@@ -6550,7 +6574,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_extensions_row_hosts_the_panes_and_their_controls_work_by_keys_and_clicks(cx: &mut TestAppContext) {
+    fn a_panes_controls_work_by_keys_and_clicks_in_a_panel_of_its_own(cx: &mut TestAppContext) {
         use next_board::PaneInput;
         use next_ui::accesskit::{ActionRequest, TreeId};
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
@@ -6579,25 +6603,19 @@ mod tests {
             }
             panic!("Tab never reached {id}");
         };
-        // ⌘D's empty panel, then "ext" and ↩ in its picker
+        // ⌘D's empty panel, then "release" and ↩ in its picker: the fixture's Release 18
         act(&root, cx, "panels.split_right");
         let key = |k: &str| Keystroke::parse(k).unwrap();
-        for k in ["e", "x", "t", "enter"] {
+        for k in ["r", "e", "l", "e", "a", "s", "e", "enter"] {
             cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key(k), window, cx)));
         }
         draw(cx);
         let panes = root.read_with(cx, |r, _| match r.panels.focused_panel() {
-            Some(Panel::Panes(v)) => v.clone(),
-            _ => panic!("an Extensions panel"),
+            Some(Panel::Pane(v, _)) => v.clone(),
+            _ => panic!("a pane panel"),
         });
         cx.update(|window, cx| assert!(panes.focus_handle(cx).is_focused(window), "the panel has the keys"));
-        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Extensions")));
-        assert!(named, "the panel is named in the window's tree");
-        // the fixture's Release 18, opened by a click on its button in the window's tree
-        let open = by_id(cx, "pane-open-pane_6").expect("the panes' buttons are in the window's tree");
         let click = |n: NodeId| ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: n, data: None };
-        cx.update(|window, cx| next_ui::a11y::perform(cx, window, click(open)));
-        draw(cx);
         assert!(by_id(cx, "pane-button-go-ship").is_some(), "Release 18's controls are in the tree");
         // Tab goes round its 11 controls (the checklist's add field and the two tabs among them), never stopping on the
         // credential
@@ -6628,6 +6646,50 @@ mod tests {
         let before = fx.borrow().pane_inputs.len();
         cx.update(|window, cx| next_ui::a11y::perform(cx, window, click(cred)));
         assert_eq!(fx.borrow().pane_inputs.len(), before);
+    }
+
+    /// VEL-189: the sidebar's Extensions, ⇧⌘X, an extension's link and What goes here? open the manager, one panel of it,
+    /// with the keys; it's kept on its page; a pane it opens is a panel of its own.
+    #[gpui::test]
+    fn the_extensions_row_opens_the_manager(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fx.clone());
+        let manager = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, _| match r.panels.focused_panel() {
+                Some(Panel::Extensions(v)) => v.clone(),
+                _ => panic!("the extensions manager"),
+            })
+        };
+        let before = root.read_with(cx, |r, _| r.panels.count());
+        act(&root, cx, "go.extensions");
+        let v = manager(cx);
+        cx.update(|window, cx| assert!(v.focus_handle(cx).is_focused(window), "with the keys"));
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let has = |cx: &mut VisualTestContext, id: &str| cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.author_id() == Some(id)));
+        assert!(has(cx, "extension-resolve"), "its rows are in the window's tree");
+        act(&root, cx, "go.extensions");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), before + 1, "the one open comes forward");
+        // a link to one: its page, kept for the next launch
+        root.update(cx, |r, cx| assert!(r.open_link("pointman://extensions/pointman-ai/desktop", cx)));
+        draw(cx);
+        draw(cx);
+        let v = manager(cx);
+        assert!(v.read_with(cx, |v, _| v.on_page && v.at.as_deref() == Some("desktop")));
+        let kept = root.update(cx, |r, cx| r.saved_panels(cx).tree.leaves()[1].content.clone().map(serde_json::Value::Object));
+        assert_eq!(kept, Some(serde_json::json!({"kind": "extensions", "listing": "pointman-ai/desktop"})), "as Swift keeps it");
+        root.update(cx, |r, cx| assert!(r.open_link("pm:extension:not-here", cx)));
+        draw(cx);
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "not-here isn't in this workspace");
+        // its pane, in a panel of its own
+        let spec = serde_json::json!({"extension": "release", "open": "release", "target": {}, "id": "pane_6"});
+        v.update(cx, |_, cx| cx.emit(next_extensions::ManagerEvent::OpenPane(spec.as_object().unwrap().clone())));
+        draw(cx);
+        root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::Pane(..))), "a panel of its own, with the keys"));
+        // ← from its list: the sidebar has the keys
+        v.update(cx, |_, cx| cx.emit(next_extensions::ManagerEvent::Left));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.area), Area::Sidebar);
     }
 
     #[test]

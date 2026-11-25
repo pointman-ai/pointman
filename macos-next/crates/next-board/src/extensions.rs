@@ -110,9 +110,10 @@ pub fn ordered(list: &[Extension]) -> Vec<Extension> {
 
 // ---------------------------------------------------------------- the manager's (VEL-189)
 
-/// Whether it's installed: on a node, in core, or ready (Marketplace.isInstalled).
+/// Whether it's installed: on a node, in core, or ready (Marketplace.isInstalled); an MCP server made here is, signed in to
+/// or not.
 pub fn installed(e: &Extension) -> bool {
-    !installed_on(e).is_empty() || runs_in_core(e) || e.state == pb::extension::State::STATE_READY
+    crate::mcp_writes::is_server(e) || !installed_on(e).is_empty() || runs_in_core(e) || e.state == pb::extension::State::STATE_READY
 }
 
 /// The online machines, once each, by name: where one can be added.

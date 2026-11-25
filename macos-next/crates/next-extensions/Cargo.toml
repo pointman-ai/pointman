@@ -1,0 +1,18 @@
+[package]
+name = "next-extensions"
+description = "The extensions manager: what the workspace has, each one's page, and adding, updating and removing it."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+next-board.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-panes.workspace = true
+next-ui.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

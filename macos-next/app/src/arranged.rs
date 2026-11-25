@@ -114,8 +114,10 @@ pub fn opens(spec: &Map<String, Value>) -> Opens {
             Some(l) => own(json!({"kind": "inbox", "list": l})),
             None => own(json!({"kind": "inbox"})),
         },
-        "extensions" if spec.contains_key("listing") => Opens::Not("an extension's page".into()),
-        "extensions" => own(json!({"kind": "extensions"})),
+        "extensions" => match word(spec, "listing") {
+            Some(l) => own(json!({"kind": "extensions", "listing": l})),
+            None => own(json!({"kind": "extensions"})),
+        },
         "terminal" => own(json!({"kind": "terminal", "pane": spec})),
         "" => Opens::Not("a pane".into()),
         k => Opens::Not(format!("a {k} pane")),
@@ -265,7 +267,13 @@ impl Root {
                 made
             }
             What::Workflows => self.make_panel(Kind::Workflows, window, cx)?,
-            What::Extensions => self.make_panel(Kind::Extensions, window, cx)?,
+            What::Extensions(listing) => {
+                let made = self.make_panel(Kind::Extensions, window, cx)?;
+                if let (Panel::Extensions(v), Some(l)) = (&made, listing) {
+                    v.update(cx, |v, cx| v.open_listing(l, cx));
+                }
+                made
+            }
             What::Pinned => self.make_panel(Kind::Pinned, window, cx)?,
             What::Machines => self.make_panel(Kind::Machines, window, cx)?,
             What::Telemetry => self.make_panel(Kind::Usage, window, cx)?,
