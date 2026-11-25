@@ -110,12 +110,11 @@ impl FixtureBoard {
     /// The pin the post makes, named as the fixture names its thread, channel and author.
     fn pin_of(&self, post: &str, side: bool) -> Option<Pin> {
         let (thread, p) = self.find_post(post)?;
-        let (channel, t) = self.threads.iter().find(|(_, t)| t.id == thread)?;
-        let ch = self.channels.iter().find(|c| &c.id == channel);
-        let ch_name = ch.map(|c| if crate::is_dm(c) { "a DM".to_string() } else { format!("#{}", c.name.as_deref().unwrap_or_default()) });
+        let t = self.channels.iter().find(|t| t.id == thread)?;
+        let title = if crate::is_dm(t) { "a DM".to_string() } else { crate::title(t) };
         let author = p.author.as_option().map(|a| a.name.clone());
         let name = author.and_then(|h| self.members.iter().find(|m| m.handle == h).map(|m| m.name.clone()).filter(|n| !n.is_empty()));
-        Some(provisional(&p, &thread, &t.title, ch_name.as_deref().map(|n| (channel.as_str(), n)), name, side, crate::unix_now()))
+        Some(provisional(&p, &thread, &title, None, name, side, crate::unix_now()))
     }
 
     fn set_pin(&mut self, post: &str, pin: Option<Pin>) {

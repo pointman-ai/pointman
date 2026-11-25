@@ -758,7 +758,7 @@ impl crate::FixtureBoard {
 
     /// `thread`'s first or last post in its main stream, as an item
     fn notify_item(&self, thread: &str, why: Why, first: bool) -> Option<Item> {
-        let t = self.threads.iter().find(|(_, t)| t.id == thread).map(|(_, t)| t)?;
+        let t = self.channels.iter().find(|t| t.id == thread)?;
         let posts = crate::Board::posts_shared(self, thread);
         let main = posts.iter().filter(|p| p.in_thread.as_option().is_none());
         let at = |p: &&Post| p.created_at.as_option().map(|t| t.seconds).unwrap_or(0);

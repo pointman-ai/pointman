@@ -154,7 +154,7 @@ impl FixtureBoard {
     }
 
     pub(crate) fn fixture_start_call(&mut self, thread: &str, agents: &[String]) -> Result<(), String> {
-        if !self.threads.iter().any(|(_, t)| t.id == thread) {
+        if !self.channels.iter().any(|t| t.id == thread) {
             return Err("That channel isn't on this board".into());
         }
         if agents.len() > 8 {
@@ -180,7 +180,7 @@ impl FixtureBoard {
                 // the node takes it at once, and the agents asked join with it
                 let members: Vec<Value> = agents.iter().map(|a| mem(a, &self.handle_of(a), self.is_agent_id(a), now)).collect();
                 let call: Call = from(json!({
-                    "id": id, "thread": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_LIVE",
+                    "id": id, "channel": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_LIVE",
                     "startedBy": who(ME, &self.me()), "startedAt": iso(now), "members": members, "joined": asked.clone(), "agents": asked,
                 }));
                 let next = self.calls.store.started(call.clone());

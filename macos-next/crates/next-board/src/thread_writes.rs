@@ -189,7 +189,7 @@ pub struct ListsFixture {
 impl FixtureBoard {
     /// A thread by its id, wherever the fixture has it.
     pub(crate) fn thread_mut(&mut self, thread: &str) -> Option<&mut Thread> {
-        self.threads.iter_mut().map(|(_, t)| t).find(|t| t.id == thread)
+        self.channels.iter_mut().find(|t| t.id == thread)
     }
 
     /// A test's: `thread` auto-synced from `path` (its sync's id `sync`), as core's ListThreads would say.
@@ -235,7 +235,7 @@ impl FixtureBoard {
         let title = title_of(title)?;
         let me = crate::Board::me(self);
         let admin = matches!(self.workspace.role, pb::member::Role::ROLE_OWNER | pb::member::Role::ROLE_ADMIN);
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
         can_rename(t, admin || started_by(t, &me, Some("mem_2")), &me)?;
         if t.name.as_deref() == Some(title.as_str()) {
             return Ok(());
@@ -247,7 +247,7 @@ impl FixtureBoard {
         if self.workspace.role == pb::member::Role::ROLE_GUEST {
             return Err(GUESTS.into());
         }
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
         if archived(t) == archive {
             return Ok(());
         }
@@ -266,7 +266,7 @@ impl FixtureBoard {
     }
 
     pub(crate) fn write_stop_sync(&mut self, thread: &str) -> Result<(), String> {
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
         let Some(sync) = t.sync.as_option().and_then(|s| s.id.clone()) else { return Err(NO_SYNC.into()) };
         self.change_thread(thread, format!("DeleteSync {sync}"), SYNC_REFUSED, |t| t.sync = Default::default())
     }

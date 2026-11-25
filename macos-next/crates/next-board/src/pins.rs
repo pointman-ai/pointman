@@ -48,8 +48,7 @@ impl Pin {
     /// Core's pin, named from `linked`; None without a post and a thread it can be opened by.
     pub fn from_core(p: &PostPin, linked: &pb::Linked) -> Option<Pin> {
         let post = p.post.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty())?;
-        let thread = p.thread.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty())?;
-        let channel = p.channel.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty());
+        let thread = p.channel.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty())?;
         let member = p.author.as_option().and_then(|a| linked.members.iter().find(|m| !a.id.is_empty() && m.id == a.id));
         let author = member.map(|m| m.handle.clone()).filter(|h| !h.is_empty());
         let author_name = match (member, &author) {
@@ -57,23 +56,23 @@ impl Pin {
             (_, Some(h)) => format!("@{h}"),
             _ => "someone who's gone".into(),
         };
-        let thread_title = linked.threads.iter().find(|t| t.id == thread).map(|t| t.title.clone()).unwrap_or_default();
-        let channel_name = channel
-            .as_deref()
-            .and_then(|c| linked.channels.iter().find(|x| x.id == c))
-            .map(|c| {
-                if c.kind.as_known() == Some(pb::channel::Kind::KIND_DM) {
-                    "a DM".to_string()
-                } else {
-                    format!("#{}", c.name.as_deref().unwrap_or_default())
-                }
+        let thread_title = linked
+            .channels
+            .iter()
+            .find(|c| c.id == thread)
+            .map(|c| match c.name.as_deref() {
+                Some(n) if !n.is_empty() => n.to_string(),
+                _ if c.kind.as_known() == Some(pb::channel::Kind::KIND_DM) => "a DM".into(),
+                _ => String::new(),
             })
             .unwrap_or_default();
+        // the old board's channel: none now (VEL-186 takes the fields with the names)
+        let (channel, channel_name) = (None, String::new());
         Some(Pin {
             post,
             thread,
             channel,
-            side: p.side,
+            side: p.with_thread,
             pinned_at: p.pinned_at.as_option().map(|t| t.seconds).unwrap_or(0),
             author,
             author_name,
@@ -100,8 +99,7 @@ impl Pin {
             if self.thread_title.is_empty() {
                 return None;
             }
-            let root = format!("post_{}", self.thread.strip_prefix("ch_").unwrap_or(&self.thread));
-            return Some(Place { thread: self.thread.clone(), post: root, side: false });
+            return Some(Place { thread: self.thread.clone(), post: self.post.clone(), side: false });
         }
         Some(Place { thread: self.thread.clone(), post: self.post.clone(), side: self.side })
     }

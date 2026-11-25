@@ -228,7 +228,7 @@ impl Default for TodayFixture {
             todos: vec![
                 t("todo_1", "Review VEL-48's list", Some("messageboard://item/VEL-48"), false),
                 t("todo_2", "Try Pointman Next's Today on the Air", None, false),
-                t("todo_3", "Answer the Planning thread", Some("messageboard://channel/28818"), false),
+                t("todo_3", "Answer the Planning thread", Some("messageboard://thread/28818"), false),
                 t("todo_4", "Merge round 12", None, true),
             ],
             next: 5,
@@ -307,9 +307,9 @@ impl TodayFixture {
                     .filter_map(|t| {
                         let CardPost { id: post, author, text, context, at } = last_post(&t.id)?;
                         let num = |s: &str| s.rsplit('_').next().unwrap_or(s).to_string();
-                        let mut item = json!({"id": post, "title": t.title, "subtitle": text, "who": {"name": author},
+                        let mut item = json!({"id": post, "title": crate::title(t), "subtitle": text, "who": {"name": author},
                             "icon": "hand.point.up.left.fill", "tone": "TONE_BAD", "badge": "Decision", "context": context,
-                            "link": format!("messageboard://channel/{}?post={}", num(&t.id), num(&post)),
+                            "link": format!("pointman://channel/{}?post={}", num(&t.id), num(&post)),
                             "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]});
                         if let Some(at) = at {
                             item["at"] = json!(at);
@@ -328,7 +328,7 @@ impl TodayFixture {
             "done" => {
                 let mut items = if !self.results { vec![] } else { vec![
                     json!({"id": "post_42392", "title": "✅ Terminal settings rows and Ghostty's look", "who": {"name": "vel29-term2-look"},
-                        "at": "2026-11-07T16:05:00Z", "link": "messageboard://channel/28818?post=42392"}),
+                        "at": "2026-11-07T16:05:00Z", "link": "messageboard://thread/28818?post=42392"}),
                     json!({"id": "task_1898", "title": "VEL-38 · Terminal: libghostty's view hosted in GPUI", "icon": "checkmark.circle.fill",
                         "tone": "TONE_GOOD", "who": {"name": "velocity"}, "at": "2026-11-07T10:00:50Z", "link": "messageboard://item/VEL-38"}),
                 ] };

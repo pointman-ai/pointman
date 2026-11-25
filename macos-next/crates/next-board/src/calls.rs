@@ -52,7 +52,7 @@ pub fn is_live(c: &Call) -> bool {
 
 /// its thread's id (`ch_N`)
 pub fn thread_of(c: &Call) -> &str {
-    c.thread.as_option().map(|t| t.id.as_str()).unwrap_or("")
+    c.channel.as_option().map(|t| t.id.as_str()).unwrap_or("")
 }
 
 /// the machine that hosts it, by name (its id where core gave no name)
@@ -715,7 +715,7 @@ mod tests {
     }
 
     fn live(id: &str, thread: &str, members: &[(&str, bool)]) -> Call {
-        call(json!({"id": id, "thread": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_LIVE",
+        call(json!({"id": id, "channel": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_LIVE",
                     "startedAt": "2026-11-12T10:00:00Z",
                     "members": members.iter().map(|(m, agent)| json!({"member": {"id": m}, "agent": agent})).collect::<Vec<_>>()}))
     }

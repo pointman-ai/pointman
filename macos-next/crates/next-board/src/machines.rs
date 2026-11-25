@@ -104,7 +104,7 @@ fn status() -> pb::WorkspaceStatus {
 fn runs() -> Vec<pb::Run> {
     let run = |id: &str, who: &str, state: &str, thread: &str, trigger: &str, started: &str, finished: Option<&str>, error: Option<&str>| -> pb::Run {
         let mut v = json!({"id": id, "agent": {"id": format!("mem_{}", 21000 + who.len()), "name": who}, "state": state,
-            "channel": {"id": "grp_2"}, "thread": {"id": thread}, "trigger": {"id": trigger}, "startedAt": started, "steps": 12});
+            "channel": {"id": "grp_2"}, "channel": {"id": thread}, "trigger": {"id": trigger}, "startedAt": started, "steps": 12});
         if let Some(f) = finished {
             v["finishedAt"] = json!(f);
         }
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(f.permission_rules("studio"), None, "not read");
         let events = f.telemetry_events("agents", 3).unwrap();
         assert!(events[0].what == pb::telemetry_event::What::WHAT_SPAWNED);
-        assert_eq!(events[0].thread.as_option().unwrap().id, "ch_28818");
+        assert_eq!(events[0].channel.as_option().unwrap().id, "ch_28818");
         assert!(f.telemetry_events("tokens", 3).is_none());
         let quiet = MachinesFixture::quiet();
         assert!(quiet.runs.iter().all(|r| r.state != pb::run::State::STATE_FAILED));
