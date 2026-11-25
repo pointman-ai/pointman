@@ -271,13 +271,19 @@ fn into_view(vcx: &mut VisualTestContext, input: &Entity<TextInput>) -> gpui::Bo
     vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn")
 }
 
-/// Workflows, a workflow's editor open on it (↩ on its row).
+/// Workflows, a workflow's editor open on it (↩ on its row; in a panel with one column ↩ shows it first, and again opens
+/// its editor).
 fn workflow_editor(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Entity<next_workflows::WorkflowsView>> {
     root.update_in(cx, |r, window, cx| r.run("go.workflows", window, cx));
     draw(cx);
     let v = root.read_with(cx, |r, _| r.workflows_view())?;
-    cx.update(|window, cx| v.update(cx, |v, cx| v.run("workflows.open", window, cx)));
-    draw(cx);
+    for _ in 0..2 {
+        if v.read_with(cx, |v, _| v.editor.is_none()) {
+            cx.update(|window, cx| v.update(cx, |v, cx| v.run("workflows.open", window, cx)));
+            draw(cx);
+        }
+    }
+    assert!(v.read_with(cx, |v, _| v.editor.is_some()), "its editor");
     Some(v)
 }
 

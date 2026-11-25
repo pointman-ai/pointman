@@ -1483,7 +1483,10 @@ impl WorkflowsView {
     pub fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor = None;
         self.fields = None;
-        self.area = crate::Area::List;
+        // in one column, opened from the workflow in the list's place: back on it
+        if !(self.one && self.open.is_some() && self.area == crate::Area::Detail) {
+            self.area = crate::Area::List;
+        }
         window.focus(&self.focus);
         cx.notify();
     }
@@ -1796,10 +1799,12 @@ impl WorkflowsView {
                 .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .bg(if default { if danger { p.alert } else { p.accent } } else { p.edge })
                 .text_color(if default { if danger { p.alert_ink } else { p.ink } } else { p.text })
+                .max_w_full()
+                .truncate()
                 .child(track(&self.rects, n))
                 .child(words)
         };
-        let tabs = div().flex().gap(rems(0.25)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
+        let tabs = div().flex().flex_wrap().max_w_full().gap(rems(0.25)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
             let on = *pg == e.page;
             let pg = *pg;
             div()
@@ -1817,10 +1822,13 @@ impl WorkflowsView {
                 .on_click(cx.listener(move |v, _, window, cx| v.editor_page(pg, window, cx)))
         }));
         let header = div()
+            .flex_none()
+            .w_full()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(rems(0.75))
-            .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::BOLD).child(e.title())).child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(e.subtitle())))
+            .child(div().flex_1().min_w(rems(6.5)).flex().flex_col().child(div().font_weight(FontWeight::BOLD).child(e.title())).child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(e.subtitle())))
             .child(tabs);
         let lines = |v: Vec<String>| {
             div().flex().flex_col().gap(rems(0.25)).children(v.into_iter().enumerate().map(|(i, l)| div().relative().typed(TypeStyle::Subheadline, p).child(track(&self.rects, A_LINE + i as u64)).child(l)))
@@ -1926,7 +1934,7 @@ impl WorkflowsView {
             Page::Test => lines(e.test_lines(&*board)).into_any_element(),
             Page::Log => lines(e.log_lines(self.now)).into_any_element(),
         };
-        let mut foot = div().flex().items_center().gap(rems(0.5)).pt(rems(0.5));
+        let mut foot = div().flex_none().w_full().flex().flex_wrap().justify_end().items_center().gap(rems(0.5)).pt(rems(0.5));
         if let Some(m) = &e.message {
             foot = foot.child(div().relative().flex_1().typed(TypeStyle::Subheadline, p).text_color(p.warm).child(track(&self.rects, A_MESSAGE)).child(m.clone()));
         } else {
@@ -1942,7 +1950,9 @@ impl WorkflowsView {
         let card = div()
             .relative()
             .w(rems(46.))
+            .max_w_full()
             .h(rems(36.))
+            .max_h_full()
             .p(rems(1.))
             .flex()
             .flex_col()
@@ -2531,6 +2541,7 @@ impl WorkflowsView {
                     div()
                         .relative()
                         .w(rems(22.))
+                        .max_w_full()
                         .max_h(rems(24.))
                         .p(rems(0.75))
                         .flex()
@@ -2594,6 +2605,7 @@ impl WorkflowsView {
                     div()
                         .relative()
                         .w(rems(30.))
+                        .max_w_full()
                         .p(rems(1.))
                         .flex()
                         .flex_col()
