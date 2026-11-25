@@ -296,6 +296,9 @@ fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, pinned: bool, p: &Palet
     let edge = |left: f32, color, node| div().absolute().left(pt(left)).top_0().bottom_0().w(pt(3.)).bg(color).child(track(&item.ctx.rects, node));
     div()
         .relative()
+        // its width said: under a day or "N new" line it was measured again without one, after the post was laid out, and
+        // the post's words were painted at that measure's width (VEL-187)
+        .w_full()
         .when_some(item.flash, |d, f| d.bg(alpha(p.accent, FLASH * f)))
         .child(row)
         .child(edge(0., color, A_MARK))
