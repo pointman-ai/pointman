@@ -48,11 +48,11 @@ final class WorkflowsTouchTests: XCTestCase {
         kept.removePersistentDomain(forName: "workflows-tile")
     }
 
-    /// Past five, iOS's More holds it: it's in the tabs where your sidebar has it.
-    func testItsATabWhereYourSidebarHasIt() {
+    /// Past five, iOS's More holds it: it's in the tabs where you put it (the iPhone's own setting, the iPad's sidebar).
+    func testItsATabWhereYouPutIt() {
         let model = AppModel()
         model.useColumns(false)
-        model.config = AppConfig(values: [SidebarLayout.itemsKey: .array(["today", "needs_you", "extensions", "board", "projects", "workflows"].map(JSONValue.string))])
+        model.config = AppConfig(values: [UIDevice.current.userInterfaceIdiom == .pad ? SidebarLayout.itemsKey : PhoneTabs.key: .array(["today", "needs_you", "extensions", "board", "projects", "workflows"].map(JSONValue.string))])
         XCTAssertEqual(model.tabs, [.today, .needsYou, .extensions, .board, .projects, .workflows])
         model.showList(.workflows)
         XCTAssertEqual(model.tab, .workflows)
