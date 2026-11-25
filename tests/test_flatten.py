@@ -71,7 +71,7 @@ UPDATE messages SET side_count = 1, side_last_id = 103, side_last_at = {NOW - 2 
 UPDATE messages SET side_count = 1, side_last_id = 132, side_last_at = {NOW - 4 * DAY} WHERE id = 131;
 INSERT INTO thread_reads (member_id, thread_id, last_read) VALUES (1, 100, 102), (1, 110, 110), (1, 130, 132), (1, 140, 140);
 INSERT INTO side_follows (member_id, root_id, last_read_id, followed_at, reason) VALUES
-    (1, 101, 103, 1, 'replied'), (1, 131, NULL, 1, 'started');
+    (1, 101, 103, 1, 'replied'), (1, 131, NULL, 1, 'started'), (1, 132, 132, 2, 'replied');
 INSERT INTO agent_runs (id, member_id, channel_id, thread_id, started_at) VALUES (1, 3, 8, 140, 1), (2, 3, 5, 100, 1);
 INSERT INTO syncs (id, path, channel_id, thread_id, created_at) VALUES (1, '/tmp/x', 6, 110, 1);
 INSERT INTO items (id, workspace_id, level, kind, ref, project_id, parent_id, title, state, category, rank, created_at,
@@ -186,7 +186,7 @@ def test_posts_keep_their_order_and_side_threads_become_threads(moved):
 def test_members_are_seeded_and_keep_what_they_read(moved):
     c, _ = moved
     got = set(rows(c, "SELECT channel_id, member_id, last_read FROM channel_members WHERE left_at IS NULL"))
-    # James posted in 100 within 14 days and read it; Ana visited it; bot and gone (agents, gone despawned: a /spawn
+    # James posted in 100 within 7 days and read it; Ana visited it; bot and gone (agents, gone despawned: a /spawn
     # brings it back as it was, loupe [33412]) ever posted. 110 was posted in and read 30 days ago: nobody. Archived
     # channels (6, 120): nobody
     assert {(ch, m) for ch, m, _ in got if ch in (6, 100, 110, 120)} == {(100, 1), (100, 2), (100, 3), (100, 4)}
@@ -201,10 +201,34 @@ def test_follows_move_with_their_threads(moved):
     c, _ = moved
     got = set(rows(c, "SELECT member_id, post_id, last_read_id, reason FROM thread_follows"))
     assert (1, 101, 103, "replied") in got
-    # a side thread inside a DM thread is part of that thread now: its follow moves to the thread's first post
-    assert not any(p == 131 for _, p, _, _ in got)
+    # a side thread inside a DM thread is part of that thread now: its follow moves to the thread's first post, and
+    # two follows inside one old DM thread become one (production had 4 such people and threads)
+    assert not any(p in (131, 132) for _, p, _, _ in got)
     assert (1, 130, 132, "started") in got and (3, 130, None, "started") in got
     assert (1, 140, 140, "started") in got and (3, 140, None, "replied") in got
+
+
+def test_merged_dm_threads_with_the_same_pin_or_a_follow_still_open(tmp_path):
+    url = _database(tmp_path, "dups")
+    try:
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute(OLD_SCHEMA.replace("EVENTS_LOCK", str(pg.EVENTS_LOCK)))
+            c.execute(OLD_BOARD)
+            # a third thread in the DM, with the same page pinned as in the second: neither is the oldest (130)
+            c.execute(f"""INSERT INTO messages (id, channel_id, author_id, thread_id, title, body, created_at, reply_count,
+                                                last_post_id)
+                          VALUES (150, 8, 1, NULL, 'Third topic', 'x', {NOW - DAY}, 0, 150);
+                          INSERT INTO thread_pins (thread_id, url, title, pinned_by, created_at)
+                          VALUES (140, 'https://a', 'first', 1, 1), (150, 'https://a', 'second', 1, 2);
+                          UPDATE side_follows SET done_at = 5 WHERE root_id = 131;
+                          SELECT setval(pg_get_serial_sequence('messages', 'id'), 1000)""")
+        flatten.rehearse(url, log=lambda _: None)
+        with psycopg.connect(url, autocommit=True) as c:
+            assert rows(c, "SELECT channel_id, title FROM channel_pins") == [(130, "first")]
+            # done with one side thread (131) and not the other (132): the thread they're both in isn't done
+            assert rows(c, "SELECT done_at FROM thread_follows WHERE member_id = 1 AND post_id = 130") == [(None,)]
+    finally:
+        _drop(url)
 
 
 def test_rows_keyed_by_threads_follow_their_channels(moved):
