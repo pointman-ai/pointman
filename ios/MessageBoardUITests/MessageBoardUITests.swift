@@ -1032,7 +1032,7 @@ final class MessageBoardUITests: XCTestCase {
         let words = "The posts on screen stay where they are while someone else's lands below, out of sight until you go down."
         let channel = try newChannel("Stays put \(n)", "A long channel to read at its end.")
         for i in 1...12 { try reply(channel, "Reply \(i) of \(n). " + Array(repeating: words, count: 3).joined(separator: " ")) }
-        let app = try launch(["-DailiesChannel", String(channel.dropFirst(4))])
+        let app = try launch(["-DailiesChannel", String(channel.dropFirst(3))])
         func post(_ prefix: String) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
         }
@@ -1531,7 +1531,7 @@ final class MessageBoardUITests: XCTestCase {
 
     /// By default the iPhone's tabs are Home, Threads, Inbox and You (MB-972), Today a row of Home's; the iPad's sidebar has
     /// Today, Needs you, Extensions and Home (James, channel 9921 [12920], [12928]). A list that isn't one of them opens
-    /// from Today's ring: on the iPhone in a sheet over the tabs until Done (loupe, [12943]).
+    /// from Today's ring: on the iPhone on You (loupe, channel 2800 [77633]).
     func testTheDefaultTabs() throws {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
@@ -1573,17 +1573,13 @@ final class MessageBoardUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         app.tabBars.buttons["Home"].tap()
         app.staticTexts["Today"].firstMatch.tap()                        // Home's row
-        // the ring, not a Machines pane's pill (a tile the iPad opened is a pane here: pane-chip-N)
-        let ring = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Machines' AND NOT (identifier BEGINSWITH 'pane-chip')")).firstMatch
-        XCTAssertTrue(ring.waitForExistence(timeout: 15), "Today's Machines ring")
+        let ring = app.buttons.matching(NSPredicate(format: "identifier == 'today-rings' AND label BEGINSWITH 'Nodes'")).firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 15), "Today's Nodes ring")
         ring.tap()
-        let done = app.buttons["list-sheet-done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 10), "Machines isn't a tab: its sheet, with Done")
-        XCTAssertTrue(app.navigationBars["Machines"].exists, "Machines, in the sheet")
-        shot(app, "default-machines-sheet")
-        done.tap()
-        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Done closes it")
-        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "back on Today, in Home")
+        XCTAssertTrue(app.navigationBars["Machines"].waitForExistence(timeout: 10), "Machines isn't a tab: You's page")
+        XCTAssertTrue(app.tabBars.buttons["You"].isSelected, "on You")
+        XCTAssertFalse(app.buttons["list-sheet-done"].exists, "no sheet")
+        shot(app, "default-machines-on-you")
     }
 
     /// Several agents at work: one pill above the reply box that opens their rows (MB-629); typing closes
