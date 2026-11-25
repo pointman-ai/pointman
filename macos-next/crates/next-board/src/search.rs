@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn files_match_by_their_name() {
         let mut b = FixtureBoard::new();
-        let file = b.channels().iter().flat_map(|c| b.threads(&c.id)).flat_map(|t| b.thread_files(&t.id).linked.files.clone())
+        let file = b.channels().iter().flat_map(|c| b.thread_files(&c.id).linked.files.clone())
             .find(|f| f.name.chars().any(char::is_alphabetic)).expect("the fixture has files");
         let word: String = file.name.split(|c: char| !c.is_alphanumeric()).find(|w| w.len() > 2).unwrap().to_string();
         b.search(&word);
@@ -253,7 +253,6 @@ mod tests {
             fn projects(&self) -> Vec<Project> { vec![] }
             fn channels(&self) -> Vec<Channel> { vec![] }
             fn groups(&self) -> Vec<Group> { vec![] }
-            fn threads(&self, _: &str) -> Vec<Thread> { vec![] }
             fn inbox(&self) -> Vec<Thread> { vec![] }
             fn needs_you(&self) -> Vec<Thread> { vec![] }
             fn tasks(&self, _: &str) -> Vec<Task> { vec![] }

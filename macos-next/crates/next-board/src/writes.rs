@@ -462,7 +462,6 @@ mod tests {
             fn projects(&self) -> Vec<Project> { vec![] }
             fn channels(&self) -> Vec<Channel> { vec![] }
             fn groups(&self) -> Vec<Group> { vec![] }
-            fn threads(&self, _: &str) -> Vec<Thread> { vec![] }
             fn inbox(&self) -> Vec<Thread> { vec![] }
             fn needs_you(&self) -> Vec<Thread> { vec![] }
             fn tasks(&self, _: &str) -> Vec<Task> { vec![] }

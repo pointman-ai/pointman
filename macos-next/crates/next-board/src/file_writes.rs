@@ -416,9 +416,6 @@ mod tests {
             fn groups(&self) -> Vec<crate::Group> {
                 vec![]
             }
-            fn threads(&self, _: &str) -> Vec<Thread> {
-                vec![]
-            }
             fn inbox(&self) -> Vec<Thread> {
                 vec![]
             }

@@ -88,11 +88,9 @@ mod tests {
     /// A post with no reactions, and its thread.
     fn bare_post(b: &FixtureBoard) -> (String, String) {
         for c in b.channels() {
-            for t in b.threads(&c.id) {
-                let acts = b.activity(&t.id);
-                if let Some(p) = b.posts(&t.id).into_iter().find(|p| !acts.iter().any(|a| a.post.as_option().is_some_and(|x| x.id == p.id) && !a.reactions.is_empty())) {
-                    return (t.id, p.id);
-                }
+            let acts = b.activity(&c.id);
+            if let Some(p) = b.posts(&c.id).into_iter().find(|p| !acts.iter().any(|a| a.post.as_option().is_some_and(|x| x.id == p.id) && !a.reactions.is_empty())) {
+                return (c.id, p.id);
             }
         }
         panic!("a post with no reactions")
