@@ -1360,6 +1360,12 @@ pub trait Board {
     fn workflows(&self) -> Vec<Workflow> {
         Vec::new()
     }
+    /// how far the workflows have got (ListWorkflows, when first asked for)
+    fn workflows_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// Asks core for the workflows again, and what it wouldn't give of them (Try Again, Reload).
+    fn reload_workflows(&mut self) {}
     /// a workflow by its name: its newest revision's file, its graph as core parsed it, and a draft's diff against the
     /// one that runs (GetWorkflow); None when there's none
     fn workflow(&self, _name: &str) -> Option<GetWorkflowResponse> {
@@ -2301,7 +2307,7 @@ pub struct FixtureBoard {
     pub wf: workflow_writes::WorkflowsFixture,
     /// everything added to the workspace (ListExtensions), MCP servers' saves and removals applied (mcp_writes.rs)
     pub extensions: Vec<Extension>,
-    /// lists' loads as a test sets them, keyed `channels`, `today`, `projects`, `search`, `terminals`; any other
+    /// lists' loads as a test sets them, keyed `channels`, `today`, `projects`, `search`, `terminals`, `workflows`; any other
     /// is Loaded
     pub loads: std::collections::HashMap<String, ListLoad>,
     /// no terminals listed (`with_terminals`: Open a terminal's stills with no rows)
@@ -4120,6 +4126,10 @@ impl Board for FixtureBoard {
 
     fn workflows(&self) -> Vec<Workflow> {
         self.wf.list(&workflows::fixture().workflows)
+    }
+
+    fn workflows_load(&self) -> ListLoad {
+        self.load("workflows")
     }
 
     fn switch_workflow(&mut self, name: &str, on: bool) -> Result<(), String> {

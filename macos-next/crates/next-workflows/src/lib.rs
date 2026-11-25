@@ -27,7 +27,7 @@ use gpui::{
 };
 use next_actions::{Action, Keys, Outcome, Stroke};
 use next_board::pb::workflow_run::State;
-use next_board::{SharedBoard, Workflow, WorkflowEvent, WorkflowRun};
+use next_board::{ListLoad, SharedBoard, Workflow, WorkflowEvent, WorkflowRun};
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pill_color, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
@@ -43,6 +43,8 @@ pub const A_LIST: u64 = 170_001;
 pub const A_SEARCH: u64 = 170_002;
 pub const A_DETAIL: u64 = 170_003;
 pub const A_CANVAS: u64 = 170_004;
+pub const A_LOAD: u64 = 170_005; // the list still coming, or why it didn't
+pub const A_RETRY: u64 = 170_006; // its Try Again
 pub const A_TAB: u64 = 170_010; // + page
 pub const A_ROW: u64 = 170_100; // + row, up to 900
 pub const A_NODE: u64 = 171_000; // + node, up to 1000
@@ -103,8 +105,35 @@ pub struct Open {
     pub event: usize,
     pub events_open: HashSet<usize>,
     pub state: GraphState,
+    /// what of it the board had as it was read (`Stamp`)
+    stamp: Stamp,
     /// an agent's draft waiting beside the revision that runs: Make's graph marks what it changes
     pub draft: Option<Draft>,
+}
+
+/// What the board had of a workflow as it was read: a live board's file, kinds, places, runs and events come after they're
+/// asked for, and a newer revision later, so one that differs now is read again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Stamp {
+    /// its revision, once its file is here
+    file: Option<i32>,
+    kinds: usize,
+    places: usize,
+    runs: usize,
+    events: usize,
+}
+
+impl Stamp {
+    fn of(board: &SharedBoard, name: &str) -> Stamp {
+        let b = board.borrow();
+        Stamp {
+            file: b.workflow(name).map(|g| g.workflow.as_option().map_or(0, |w| w.revision)),
+            kinds: b.workflow_schema().nodes.len(),
+            places: b.workflow_layout(name).map_or(0, |l| l.nodes.len()),
+            runs: b.workflow_runs(name).len(),
+            events: b.workflow_events(name).len(),
+        }
+    }
 }
 
 /// An agent's draft as Make's graph marks it (Swift's `graphDiff` and `drawn(over:)`): core's diff, the draft's graph
@@ -137,7 +166,23 @@ pub fn node_flag(problems: &[next_board::workflow_writes::Problem], id: &str) ->
 }
 
 impl Open {
+    /// The same one read again, where it was: its page, its graph's place and pick, its run and folds kept.
+    fn again(self, board: &SharedBoard, w: &Workflow) -> Open {
+        let new = Open::load(board, w);
+        Open {
+            page: self.page,
+            cards: self.cards,
+            run: self.run.min(new.runs.len().saturating_sub(1)),
+            run_events: self.run_events,
+            event: self.event.min(new.events.len().saturating_sub(1)),
+            events_open: self.events_open,
+            state: self.state,
+            ..new
+        }
+    }
+
     fn load(board: &SharedBoard, w: &Workflow) -> Open {
+        let stamp = Stamp::of(board, &w.name);
         let b = board.borrow();
         let got = b.workflow(&w.name);
         let graph = got.as_ref().and_then(|g| g.graph.as_option()).map(Graph::of).filter(|g| !g.nodes.is_empty());
@@ -171,6 +216,7 @@ impl Open {
             event: 0,
             events_open: HashSet::new(),
             state: GraphState::default(),
+            stamp,
             draft,
         }
     }
@@ -221,6 +267,10 @@ impl Open {
 
 pub struct WorkflowsView {
     board: SharedBoard,
+    /// the board's version as the rows and the open one were last read at (`follow_board`)
+    board_seen: u64,
+    /// how far the list has got
+    load: ListLoad,
     pub keys: Keys,
     pub rows: Vec<Workflow>,
     /// the rows the search finds, by their place in `rows`
@@ -289,8 +339,11 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
         .detach();
         let rows = board.borrow().workflows();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let (board_seen, load) = (board.borrow().version(), board.borrow().workflows_load());
         let mut v = WorkflowsView {
             board,
+            board_seen,
+            load,
             keys: Keys::builtin(),
             shown: (0..rows.len()).collect(),
             list: ListState::new(rows.len(), ListAlignment::Top, px(300.)),
@@ -337,9 +390,46 @@ impl WorkflowsView {
         self.shown.get(self.cursor).map(|i| &self.rows[*i])
     }
 
+    /// What the board says now, when it's moved on since it was last read (a live board's answers come after it's asked,
+    /// and others' changes later): the rows, the first opened beside them when they've only now come, and the open one
+    /// again when there's more of it.
+    fn follow_board(&mut self) {
+        let now = self.board.borrow().version();
+        if now == self.board_seen {
+            return;
+        }
+        self.board_seen = now;
+        let (rows, load) = (self.board.borrow().workflows(), self.board.borrow().workflows_load());
+        self.load = load;
+        let came = self.rows.is_empty() && !rows.is_empty();
+        if rows != self.rows {
+            self.read_rows();
+        }
+        if came && self.open.is_none() {
+            self.cursor = 0;
+            self.open = self.selected().cloned().map(|w| Open::load(&self.board, &w));
+        }
+        let Some(o) = &self.open else { return };
+        let stamp = Stamp::of(&self.board, &o.name);
+        // (its file gone for a moment, as a save has it read again: what's here stays till it comes)
+        if stamp == o.stamp || stamp.file.is_none() {
+            return;
+        }
+        if let Some(w) = self.rows.iter().find(|w| w.name == o.name).cloned() {
+            self.open = self.open.take().map(|o| o.again(&self.board, &w));
+        }
+    }
+
+    /// Try Again: the board is asked for the list again, saying so till it answers.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        self.load = ListLoad::Loading;
+        self.reload(cx);
+    }
+
     /// what `workflows.reload` does: asks the board again, the open one too
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.board.borrow_mut().refresh();
+        self.board.borrow_mut().reload_workflows();
         self.rows = self.board.borrow().workflows();
         let open = self.open.as_ref().map(|o| (o.name.clone(), o.page));
         self.refilter();
@@ -756,6 +846,11 @@ impl WorkflowsView {
                 self.select(self.shown.len().saturating_sub(1), cx);
                 true
             }
+            // the list's Try Again, the only thing there to press
+            "workflows.open" if self.failed().is_some() => {
+                self.retry(cx);
+                true
+            }
             "workflows.open" => {
                 // Swift's: Return on a row opens its editor, a sheet over the list (its graph stays beside it here)
                 self.open_row(self.cursor, cx);
@@ -1059,8 +1154,18 @@ impl WorkflowsView {
                 k("workflows.delete"),
             )
         };
-        let summary = w::summary(&self.rows);
+        // how many there are, once core has said (not "0 workflows" while it hasn't)
+        let known = !self.rows.is_empty() || self.load == ListLoad::Loaded;
+        let summary = if known { w::summary(&self.rows) } else { String::new() };
         let empty = self.shown.is_empty();
+        let stale = match &self.load {
+            ListLoad::Failed { why, offline } if !self.rows.is_empty() => {
+                let on_retry = cx.listener(|v, _, _, cx| v.retry(cx));
+                Some(next_ui::load::stale_banner("workflows-stale-retry", why, *offline, &p, on_retry))
+            }
+            _ => None,
+        };
+        let unread = self.unread(&p, cx);
         div()
             .relative()
             .flex()
@@ -1127,8 +1232,11 @@ impl WorkflowsView {
                             ),
                     ),
             )
+            .children(stale)
+            // still coming, or why it didn't
+            .children(unread)
             // none yet: the glyph in largeTitle, the words in headline, what a workflow is in callout, centred, 24 round
-            .when(empty && self.rows.is_empty(), |d| {
+            .when(known && self.rows.is_empty(), |d| {
                 d.child(
                     div()
                         .flex()
@@ -1151,6 +1259,48 @@ impl WorkflowsView {
             })
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
             .child(div().px(pt(Space::L)).py(pt(6.)).border_t_1().border_color(p.edge).typed(TypeStyle::Caption, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(hints))
+    }
+
+    /// Why there's nothing to list: the load that failed, when none is here from before.
+    fn failed(&self) -> Option<next_ui::load::LoadFailure> {
+        match &self.load {
+            ListLoad::Failed { why, offline } if self.rows.is_empty() => Some(next_ui::load::LoadFailure::of(why, *offline)),
+            _ => None,
+        }
+    }
+
+    /// In the list's place while there's nothing to list and core hasn't said there's none: "Loading…", or LoadFailedView's
+    /// symbol, title and words (LoadStates.swift:173) and Try Again.
+    fn unread(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.rows.is_empty() || self.load == ListLoad::Loaded {
+            return None;
+        }
+        let col = div().relative().flex().flex_col().items_center().gap(pt(Space::S)).p(pt(Space::XL)).text_center().child(track(&self.rects, A_LOAD));
+        let Some(f) = self.failed() else {
+            return Some(col.typed(TypeStyle::Callout, p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("Loading…").into_any_element());
+        };
+        Some(
+            col.child(icon(f.icon()).size(TypeStyle::LargeTitle.size()).color(p.faint))
+                .child(div().typed(TypeStyle::Headline, p).child(f.title()))
+                .child(div().typed(TypeStyle::Callout, p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(load_words(&f)))
+                .child(
+                    div()
+                        .id("workflows-retry")
+                        .relative()
+                        .mt(pt(Space::XS))
+                        .px(pt(Space::M))
+                        .py(pt(3.))
+                        .rounded(pt(Radius::CHIP))
+                        .bg(p.highlight)
+                        .typed(TypeStyle::Body, p)
+                        .text_color(p.top)
+                        .cursor_pointer()
+                        .child(track(&self.rects, A_RETRY))
+                        .child(next_board::agent_profiles::TRY_AGAIN)
+                        .on_click(cx.listener(|v, _, _, cx| v.retry(cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     fn detail_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1685,8 +1835,14 @@ fn json_lines(v: &serde_json::Value, p: &Palette) -> AnyElement {
         .into_any_element()
 }
 
+/// What a list that didn't load says under its title: why, and offline, that it comes back by itself.
+fn load_words(f: &next_ui::load::LoadFailure) -> String {
+    if f.offline { format!("{} It tries again by itself when you're back.", f.message) } else { f.message.clone() }
+}
+
 impl Render for WorkflowsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_board();
         if std::mem::take(&mut self.focus_rows) {
             window.focus(&self.focus);
         }
@@ -1896,6 +2052,21 @@ impl Screen for WorkflowsView {
             nodes.push((NodeId(id), n));
             kids.push(NodeId(id));
         }
+        if rects.contains_key(&A_LOAD) {
+            let mut n = Node::new(Role::Group);
+            n.set_label(self.failed().map_or("Loading…".to_string(), |f| format!("{}. {}", f.title(), load_words(&f))));
+            bounds(A_LOAD, &mut n);
+            nodes.push((NodeId(A_LOAD), n));
+            kids.push(NodeId(A_LOAD));
+        }
+        if rects.contains_key(&A_RETRY) {
+            let mut n = Node::new(Role::Button);
+            n.set_label(next_board::agent_profiles::TRY_AGAIN);
+            n.add_action(A11yAction::Click);
+            bounds(A_RETRY, &mut n);
+            nodes.push((NodeId(A_RETRY), n));
+            kids.push(NodeId(A_RETRY));
+        }
         let mut search = Node::new(Role::TextInput);
         search.set_label("Search workflows");
         search.set_value(self.search.read(cx).value().to_string());
@@ -2044,6 +2215,7 @@ impl Screen for WorkflowsView {
             return req.action == A11yAction::Click && self.editor_act(id, None, cx);
         }
         match (req.action, id) {
+            (A11yAction::Click, A_RETRY) => self.retry(cx),
             (A11yAction::Click, A_ASK_YES) if self.ask.is_some() => self.ask_yes(cx),
             (A11yAction::Click, A_ASK_NO) if self.ask.is_some() => self.ask_no(cx),
             // while it's up, nothing under it

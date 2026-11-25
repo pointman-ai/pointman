@@ -972,12 +972,14 @@ fn a_draft_and_cores_problems_are_marked_on_makes_graph(cx: &mut TestAppContext)
     assert!(m.iter().filter(|l| l.contains("problem")).count() == 1, "only the node it names: {m:?}");
 }
 
-/// VEL-191: a board like a live one: its workflows come after they're first asked for (`ready`), each
-/// file after that (`files`); `version` goes up as they do.
+/// VEL-191: a board like a live one: its workflows come after they're first asked for (`ready`; till then `load`), each
+/// file after that (`files`); `version` goes up as they do. `again`: how often it was asked for them again.
 pub struct Later {
     fixture: next_board::FixtureBoard,
     ready: bool,
     files: bool,
+    load: ListLoad,
+    again: usize,
     version: u64,
 }
 
@@ -996,6 +998,8 @@ impl next_board::Board for Later {
     fn read(&mut self, t: &str) { self.fixture.read(t) }
     fn version(&self) -> u64 { self.version }
     fn workflows(&self) -> Vec<Workflow> { if self.ready { self.fixture.workflows() } else { vec![] } }
+    fn workflows_load(&self) -> ListLoad { self.load.clone() }
+    fn reload_workflows(&mut self) { self.again += 1 }
     fn workflow(&self, n: &str) -> Option<next_board::pb::GetWorkflowResponse> { if self.files { self.fixture.workflow(n) } else { None } }
     fn workflow_schema(&self) -> next_board::WorkflowSchema { if self.files { self.fixture.workflow_schema() } else { Default::default() } }
     fn workflow_layout(&self, n: &str) -> Option<next_board::WorkflowLayout> { if self.files { self.fixture.workflow_layout(n) } else { None } }
@@ -1006,7 +1010,7 @@ fn on_later(cx: &mut TestAppContext) -> (Entity<WorkflowsView>, Rc<std::cell::Re
         next_theme::install(cx, "night");
         next_ui::text_input::bind_keys(cx);
     });
-    let later = Rc::new(std::cell::RefCell::new(Later { fixture: next_board::FixtureBoard::new(), ready: false, files: false, version: 1 }));
+    let later = Rc::new(std::cell::RefCell::new(Later { fixture: next_board::FixtureBoard::new(), ready: false, files: false, load: ListLoad::Loading, again: 0, version: 1 }));
     let board: SharedBoard = later.clone();
     let (host, cx) = cx.add_window_view(|_, cx| WorkflowsHost(view(board, cx)));
     let v = host.read_with(cx, |h, _| h.0.clone());
@@ -1034,7 +1038,7 @@ fn moved(later: &Rc<std::cell::RefCell<Later>>, cx: &mut VisualTestContext, chan
 fn workflows_that_come_after_it_opened_are_listed(cx: &mut TestAppContext) {
     let (v, later, cx) = on_later(cx);
     v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.open.is_some()), (0, false), "none yet"));
-    moved(&later, cx, |b| b.ready = true);
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
     v.read_with(cx, |v, _| {
         assert_eq!((v.rows.len(), v.shown.len()), (14, 14), "they came: listed");
         let o = v.open.as_ref().expect("the first opened beside the list");
@@ -1051,4 +1055,39 @@ fn workflows_that_come_after_it_opened_are_listed(cx: &mut TestAppContext) {
         assert_eq!((o.name.as_str(), o.page), ("canary", Page::Runs), "the same one, on the same page");
         assert!(o.graph.is_some() && o.layout.is_some(), "its graph, now that its file's here");
     });
+}
+
+/// What the list says in its place, for the tree: A_LOAD's words, and whether there's a Try Again.
+fn load_said(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> (Option<String>, bool) {
+    v.read_with(cx, |v, cx| {
+        let nodes = Screen::fragment(v, cx).nodes;
+        let label = |id: u64| nodes.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string));
+        (label(A_LOAD), label(A_RETRY).is_some())
+    })
+}
+
+/// VEL-191: while core hasn't said, the list says Loading…; one that didn't come says why, in core's words or that you're
+/// offline, with Try Again, which Return presses; only once core has said there's none is it "No workflows yet". What was
+/// listed stays while a later read fails.
+#[gpui::test]
+fn a_list_still_coming_or_that_failed_says_so(cx: &mut TestAppContext) {
+    let (v, later, cx) = on_later(cx);
+    cx.update(|window, cx| window.focus(&v.focus_handle(cx)));
+    moved(&later, cx, |_| {});
+    assert_eq!(load_said(&v, cx), (Some("Loading…".into()), false));
+    moved(&later, cx, |b| b.load = ListLoad::Failed { why: "You can't see this workspace's workflows".into(), offline: false });
+    assert_eq!(load_said(&v, cx), (Some("Can't load. You can't see this workspace's workflows".into()), true));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(later.borrow().again, 1, "Return: asked again");
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(load_said(&v, cx), (Some("Loading…".into()), false), "till core answers");
+    moved(&later, cx, |b| b.load = ListLoad::Failed { why: "connection refused".into(), offline: true });
+    let offline = "You're offline. The board isn't answering. It tries again by itself when you're back.";
+    assert_eq!(load_said(&v, cx), (Some(offline.into()), true));
+    moved(&later, cx, |b| b.load = ListLoad::Loaded);
+    assert_eq!(load_said(&v, cx), (None, false), "core says there's none: No workflows yet");
+    moved(&later, cx, |b| b.ready = true);
+    assert_eq!(v.read_with(cx, |v, _| v.rows.len()), 14);
+    moved(&later, cx, |b| b.load = ListLoad::Failed { why: "connection refused".into(), offline: true });
+    assert_eq!((v.read_with(cx, |v, _| v.rows.len()), load_said(&v, cx)), (14, (None, false)), "what it had stays");
 }
