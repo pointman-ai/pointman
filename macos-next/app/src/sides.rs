@@ -302,7 +302,7 @@ impl Root {
         let (root, replies) = {
             let b = self.board.borrow();
             let Some(root) = b.posts(&thread).get(ix).map(|p| p.id.clone()) else { return false };
-            let n = b.activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.side.as_option().map(|s| s.count)).unwrap_or(0);
+            let n = b.activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.thread.as_option().map(|s| s.replies)).unwrap_or(0);
             (root, n)
         };
         self.open_side(&thread, &root, None, SidePlace::Inside, replies == 0, window, cx);
@@ -517,10 +517,7 @@ impl Root {
             let v = side.posts.read(cx);
             let first = v.posts().first();
             let handle = first.and_then(|f| f.author.as_option()).map(|a| v.ctx().member_handle(&a.id, &a.name));
-            let title = match &handle {
-                Some(h) if !h.is_empty() => format!("Side thread · @{h}'s post"),
-                _ => "Thread".to_string(),
-            };
+            let title = "Thread".to_string();
             let root = first.map(|f| {
                 let a = f.author.as_option();
                 let h = handle.clone().unwrap_or_default();
@@ -529,7 +526,7 @@ impl Root {
                 let words: String = next_board::post_text(f).replace('\n', " ").chars().take(160).collect();
                 (h, name, agent, words)
             });
-            (title, v.thread_title().map(str::to_string), root)
+            (title, v.thread_title(), root)
         };
         let following = self.board.borrow().following(&side.root);
         let icon_button = |symbol: &'static str, part: u64| {

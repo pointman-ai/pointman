@@ -37,14 +37,14 @@ use next_actions::{Action, Keys};
 use next_board::{Attachment, Outgoing, Post, SharedBoard, Source, io_reason, post_text};
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
-use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
+use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role, Toggled};
 use next_ui::text_input::{Changed, Escaped, MenuKey, PastedFiles, PastedImage};
 use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use drafts::Drafts;
 use looks::secondary;
-use next_theme::tokens::{Fill, MONO, Radius, Space, TypeStyle, alpha, pt};
+use next_theme::tokens::{Fill, MONO, Radius, Space, TypeStyle, Typed, alpha, pt};
 use mention::{Kind, Picker, Suggestion};
 
 /// this screen's node ids (110_000..120_000)
@@ -1519,6 +1519,30 @@ mod tests {
         assert_eq!(sent.reply_to.as_option().map(|r| r.id.clone()), Some(first));
         assert!(sent.in_thread.as_option().is_none());
         assert!(w.read_with(cx, |r, _| r.quote.is_none() && r.target.reply_to.is_none()).unwrap(), "the next one is a plain reply");
+    }
+
+    /// "Also show in channel" (MB-827): offered in a thread only, off each time, its reply shown in the channel while it's on.
+    #[gpui::test]
+    fn a_threads_reply_shows_in_the_channel_too_when_its_box_says_so(cx: &mut TestAppContext) {
+        let (w, board) = setup(cx);
+        let first = board.borrow().posts("ch_30001")[0].id.clone();
+        let offered = |cx: &mut TestAppContext| w.read_with(cx, |r, cx| r.fragment(cx).nodes.into_iter().find(|(n, _)| n.0 == A_ALSO).and_then(|(_, n)| n.toggled())).unwrap();
+        open(&w, cx, Target::thread("ch_30001"));
+        assert_eq!(offered(cx), None, "not in the channel itself");
+        open(&w, cx, Target::side("ch_30001", &first));
+        assert_eq!(offered(cx), Some(Toggled::False));
+        let click = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(A_ALSO), target_tree: accesskit::TreeId::ROOT, data: None };
+        assert!(w.update(cx, |r, _, cx| r.act(&click, cx)).unwrap());
+        assert_eq!(offered(cx), Some(Toggled::True));
+        type_text(&w, cx, "for everyone");
+        press_send(&w, cx);
+        let sent = board.borrow().side_posts("ch_30001", &first).pop().unwrap();
+        assert!(sent.also_in_channel && sent.in_thread.as_option().is_some_and(|r| r.id == first));
+        assert_eq!(board.borrow().posts("ch_30001").pop().map(|p| p.id), Some(sent.id), "in the channel too");
+        assert_eq!(offered(cx), Some(Toggled::False), "off again for the next one");
+        type_text(&w, cx, "aside");
+        press_send(&w, cx);
+        assert!(!board.borrow().side_posts("ch_30001", &first).pop().unwrap().also_in_channel);
     }
 
     #[gpui::test]

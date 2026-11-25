@@ -310,7 +310,7 @@ impl Root {
         let p = self.find(thread, post)?;
         let in_thread = p.in_thread.as_option().map(|r| r.id.clone());
         let b = self.board.borrow();
-        let replies = b.activity(thread).iter().find(|a| a.post.as_option().is_some_and(|x| x.id == post)).and_then(|a| a.side.as_option().map(|s| s.count)).unwrap_or(0);
+        let replies = b.activity(thread).iter().find(|a| a.post.as_option().is_some_and(|x| x.id == post)).and_then(|a| a.thread.as_option().map(|s| s.replies)).unwrap_or(0);
         let has_side = replies > 0 || side == Some(post);
         let local_file = {
             use next_board::pb::__buffa::oneof::block::Family as F;
@@ -357,7 +357,7 @@ impl Root {
             }
         }
         let b = self.board.borrow();
-        b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread).is_some_and(|t| t.archived_at.as_option().is_some())
+        b.channel(thread).is_some_and(|t| t.archived_at.as_option().is_some())
     }
 
     /// Esc while a post's menu is open: React's six close first, then the menu.

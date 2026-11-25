@@ -281,7 +281,7 @@ fn a_decision_stays_waiting_on_you_once_its_thread_is_read_until_its_answered(cx
     assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some(thread.as_str()));
     root.read_with(cx, |r, _| {
         let b = r.board.borrow();
-        let t = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread).expect("its thread");
+        let t = b.channel(&thread).expect("its channel");
         assert_eq!((t.unread, t.mentions), (0, 0), "read");
         let now = b.counts();
         assert_eq!((now.needs_you, now.today_waiting), (before.needs_you, before.today_waiting), "the counts waiting on you stay");

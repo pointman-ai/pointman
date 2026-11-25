@@ -100,7 +100,7 @@ impl Root {
             return true;
         }
         let b = self.board.borrow();
-        b.channels().iter().any(|c| b.threads(&c.id).iter().any(|t| t.id == thread))
+        b.channels().iter().any(|c| c.id == thread)
     }
 }
 

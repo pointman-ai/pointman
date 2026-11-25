@@ -96,13 +96,7 @@ impl PanelRow {
             thread: i.thread.clone(),
             title: i.thread_title.clone(),
             why: why_word(i.why),
-            place: if i.dm {
-                "DM".into()
-            } else if i.channel_name.is_empty() {
-                String::new()
-            } else {
-                format!("#{}", i.channel_name)
-            },
+            place: if i.dm { "DM".into() } else { String::new() },
             at: i.at,
             unread: i.unread,
             handle: i.author.clone(),
@@ -776,9 +770,6 @@ mod tests {
         }
         fn groups(&self) -> Vec<Group> {
             self.inner.groups()
-        }
-        fn threads(&self, channel: &str) -> Vec<Thread> {
-            self.inner.threads(channel)
         }
         fn inbox(&self) -> Vec<Thread> {
             self.inner.inbox()

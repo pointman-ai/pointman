@@ -136,15 +136,12 @@ impl Why {
 pub struct Item {
     /// its id: post_12
     pub post: String,
-    /// its thread: ch_5
+    /// its channel: ch_5, and its name (a DM's people); empty when nobody's said
     pub thread: String,
     pub thread_title: String,
-    /// its channel's id, and its name without the #; empty when nobody's said
-    pub channel: String,
-    pub channel_name: String,
     /// a direct message: its own place, so the row names no channel
     pub dm: bool,
-    /// the post whose side thread it's in
+    /// the thread it's a reply in, by its first post
     pub in_thread: Option<String>,
     /// who wrote it: their handle, their name (their handle when they have none), and whether an agent or a robot
     pub author: String,
@@ -164,8 +161,8 @@ pub struct Item {
 }
 
 impl Item {
-    /// The row's first line (InboxRow's `kind`, with where when it says it): "Mentioned you in #pm-velocity",
-    /// "Replied to you in a side thread", "Direct message". Asked of you's and Needs you's say their kind alone.
+    /// The row's first line (InboxRow's `kind`): "Mentioned you", "Replied to you in a thread", "Direct message"; its
+    /// channel is the row's title. Asked of you's and Needs you's say their kind alone.
     pub fn kind(&self) -> String {
         let mut label = self.why.label().to_string();
         let inbox = !matches!(self.why, Why::Decision | Why::Question | Why::Request | Why::Stuck | Why::Offline);
@@ -174,9 +171,6 @@ impl Item {
         }
         if self.in_thread.is_some() && self.why != Why::Side {
             label.push_str(" in a thread");
-        }
-        if !self.dm && !self.channel_name.is_empty() {
-            label = format!("{label} in #{}", self.channel_name);
         }
         label
     }
@@ -206,34 +200,15 @@ pub fn words_of(p: &Post) -> String {
 }
 
 /// `post` as an item: names from `linked` (core's, beside the list), else from `thread` (the board's own copy of its
-/// thread) and `channels`; its author by their id, else by their handle.
+/// channel) and `channels`; its author by their id, else by their handle.
 pub fn item(post: &Post, why: Why, unread: bool, alert: bool, linked: &pb::Linked, thread: Option<&Thread>, channels: &[Channel]) -> Item {
-    // a post that doesn't say its thread: the board's, else a thread's first post's own id is its thread's number
-    let thread_id = post
-        .thread
-        .as_option()
-        .map(|t| t.id.clone())
-        .filter(|t| !t.is_empty())
-        .or_else(|| thread.map(|t| t.id.clone()))
-        .unwrap_or_else(|| post.id.replace("post_", "ch_"));
-    let summary = linked.threads.iter().find(|t| t.id == thread_id);
-    let thread_title = summary
-        .map(|t| t.title.clone())
-        .filter(|t| !t.is_empty())
-        .or_else(|| thread.map(|t| t.title.clone()))
-        .unwrap_or_default();
-    let channel = summary
-        .and_then(|t| t.channel.as_option().map(|c| c.id.clone()))
-        .or_else(|| thread.and_then(|t| t.channel.as_option().map(|c| c.id.clone())))
-        .unwrap_or_default();
-    let (channel_name, dm) = match (linked.channels.iter().find(|c| c.id == channel), channels.iter().find(|c| c.id == channel)) {
-        (_, Some(c)) => (if crate::is_dm(c) { String::new() } else { crate::title(c) }, crate::is_dm(c)),
-        (Some(c), None) => {
-            let dm = c.kind.to_i32() == 2;
-            (if dm { String::new() } else { c.name.clone().unwrap_or_default() }, dm)
-        }
-        (None, None) => (String::new(), false),
-    };
+    let id = post.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty()).or_else(|| thread.map(|t| t.id.clone())).unwrap_or_default();
+    let summary = linked.channels.iter().find(|c| c.id == id);
+    // the board's own copy knows a DM's people, which a summary doesn't carry
+    let own = channels.iter().find(|c| c.id == id).or(thread);
+    let dm = own.map(crate::is_dm).or_else(|| summary.map(|c| c.kind.to_i32() == 2)).unwrap_or_default();
+    let named = summary.and_then(|c| c.name.clone()).filter(|n| !n.is_empty());
+    let thread_title = named.or_else(|| own.map(crate::title)).unwrap_or_else(|| if dm { "Direct message".into() } else { String::new() });
     let by = post.author.as_option();
     let who = by.and_then(|by| {
         linked.members.iter().find(|m| !by.id.is_empty() && m.id == by.id).or_else(|| linked.members.iter().find(|m| !by.name.is_empty() && m.handle == by.name))
@@ -242,10 +217,8 @@ pub fn item(post: &Post, why: Why, unread: bool, alert: bool, linked: &pb::Linke
     let author_name = who.map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| author.clone());
     Item {
         post: post.id.clone(),
-        thread: thread_id,
+        thread: id,
         thread_title,
-        channel,
-        channel_name,
         dm,
         in_thread: post.in_thread.as_option().map(|s| s.id.clone()).filter(|s| !s.is_empty()),
         author,
@@ -349,7 +322,7 @@ pub struct Record {
     pub agent_handle: Option<String>,
     /// the node it's from, when core names one
     pub node: Option<String>,
-    /// the thread and post its button opens
+    /// the channel and post its button opens
     pub thread: Option<String>,
     pub post: Option<String>,
     /// its button, when it opens a link: (its label, the link)
@@ -381,7 +354,7 @@ impl Record {
             at: r.updated_at.as_option().map(|t| t.seconds).unwrap_or(0),
             agent_handle: agent_handle.filter(|h| !h.is_empty()),
             node: r.node.as_option().map(|n| n.name.clone()).filter(|n| !n.is_empty()),
-            thread: r.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty()),
+            thread: r.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty()),
             post: r.post.as_option().map(|p| p.id.clone()).filter(|p| !p.is_empty()),
             button,
         }
@@ -570,7 +543,7 @@ pub fn inbox_rows(inbox: &[Item], asked: &[Item]) -> (Vec<Item>, Vec<Item>) {
 /// What clicking a banner opens.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Open {
-    /// a post in its thread (in its side thread, when it's in one)
+    /// a post in its channel (in its thread, when it's a reply)
     Post { thread: String, post: String, in_thread: Option<String> },
     /// a record's button's link
     Link(String),
@@ -1017,12 +990,11 @@ mod tests {
     #[test]
     fn an_items_first_line_says_why_and_where() {
         let mut i = post(1, 1, "velocity", Why::Mention, true, true);
-        i.channel_name = "pm-velocity".into();
-        assert_eq!(i.kind(), "Mentioned you in #pm-velocity");
+        assert_eq!(i.kind(), "Mentioned you");
         i.in_thread = Some("post_0".into());
-        assert_eq!(i.kind(), "Mentioned you in a side thread in #pm-velocity");
+        assert_eq!(i.kind(), "Mentioned you in a thread");
         i.why = Why::Side;
-        assert_eq!(i.kind(), "Thread you follow in #pm-velocity", "a side thread's own reason says it once");
+        assert_eq!(i.kind(), "Thread you follow", "a thread's own reason says it once");
         (i.why, i.dm, i.in_thread) = (Why::Dm, true, None);
         assert_eq!(i.kind(), "Direct message", "a DM is its own place");
         i.why = Why::Question;
@@ -1057,25 +1029,23 @@ mod tests {
             "blocks": [{"id": "block_1", "text": {"markdown": "Hello **you**"}}, {"id": "block_2", "files": {"files": [{"file": {"id": "file_1"}}]}}]}));
         let linked: pb::Linked = crate::from(serde_json::json!({
             "members": [{"id": "mem_7", "kind": "KIND_AGENT", "handle": "velocity", "name": "Velocity"}],
-            "threads": [{"id": "ch_3", "title": "Planning", "channel": {"id": "grp_2"}}],
-            "channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]}));
+            "channels": [{"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning"}]}));
         let i = item(&p, Why::Mention, true, true, &linked, None, &[]);
-        assert_eq!((i.thread.as_str(), i.thread_title.as_str(), i.channel_name.as_str(), i.dm), ("ch_3", "Planning", "pm-velocity", false));
+        assert_eq!((i.thread.as_str(), i.thread_title.as_str(), i.dm), ("ch_3", "Planning", false));
         assert_eq!((i.author.as_str(), i.author_name.as_str(), i.agent), ("velocity", "Velocity", true));
         assert_eq!((i.words.as_str(), i.files, i.in_thread.as_deref()), ("Hello **you**", 1, Some("post_8")));
         assert_eq!(i.at, 1_794_322_800);
         // an author linked by handle alone (a ref with no id) is still named
         let by_handle: Post = crate::from(serde_json::json!({"id": "post_9", "channel": {"id": "ch_3"}, "author": {"name": "velocity"}}));
         assert_eq!(item(&by_handle, Why::Mention, true, true, &linked, None, &[]).author_name, "Velocity");
-        // a post that doesn't say its thread: the board's thread it was read from
+        // a post that doesn't say its channel: the board's channel it was read from
         let bare: Post = crate::from(serde_json::json!({"id": "post_9"}));
-        let t3: Thread = crate::from(serde_json::json!({"id": "ch_3", "title": "Planning"}));
+        let t3: Thread = crate::from(serde_json::json!({"id": "ch_3", "name": "Planning"}));
         assert_eq!(item(&bare, Why::Dm, true, true, &pb::Linked::default(), Some(&t3), &[]).thread, "ch_3");
-        // nothing linked: the board's own thread and channels, the author's handle as their name
-        let t: Thread = crate::from(serde_json::json!({"id": "ch_3", "title": "From the board", "channel": {"id": "grp_10"}}));
-        let dm: Channel = crate::from(serde_json::json!({"id": "grp_10", "kind": "KIND_DM"}));
-        let i = item(&p, Why::Dm, true, true, &pb::Linked::default(), Some(&t), &[dm]);
-        assert_eq!((i.thread_title.as_str(), i.dm, i.channel_name.as_str()), ("From the board", true, ""));
+        // nothing linked: the board's own channel, a DM named by its people, the author's handle as their name
+        let dm: Channel = crate::from(serde_json::json!({"id": "ch_3", "kind": "KIND_DM", "members": [{"id": "mem_7", "name": "velo"}]}));
+        let i = item(&p, Why::Dm, true, true, &pb::Linked::default(), None, &[dm]);
+        assert_eq!((i.thread_title.as_str(), i.dm), ("velo", true));
         assert_eq!((i.author.as_str(), i.author_name.as_str(), i.agent), ("velo", "velo", false));
     }
 
@@ -1104,7 +1074,7 @@ mod tests {
         let inbox = b.inbox_items().expect("the fixture's inbox is loaded");
         assert_eq!(inbox.iter().map(|i| i.why).collect::<Vec<_>>(), [Why::Dm, Why::Mention, Why::Reply, Why::Side]);
         assert!(inbox.iter().all(|i| !i.post.is_empty() && !i.thread_title.is_empty() && !i.author_name.is_empty()));
-        assert!(inbox[0].dm && inbox[1].channel_name == "pm-velocity");
+        assert!(inbox[0].dm && !inbox[1].dm);
         assert_eq!(b.asked_items().iter().map(|i| i.why).collect::<Vec<_>>(), [Why::Question]);
         assert_eq!(b.needs_items().iter().map(|i| i.why).collect::<Vec<_>>(), [Why::Decision]);
         assert_eq!(b.need_records().unwrap().iter().map(|r| r.state).collect::<Vec<_>>(), [RecordState::Blocked, RecordState::Error]);

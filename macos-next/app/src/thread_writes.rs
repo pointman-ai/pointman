@@ -402,7 +402,7 @@ impl Root {
     }
 
     /// The More menu's items over the open thread (ThreadMenuAbove, ThreadMoreItems): Copy Link; Rename… while it's
-    /// yours, open and not a task's; Archive or Unarchive Thread for a person; Stop Auto-Sync under a line while it
+    /// yours to rename, open and not a DM; Archive or Unarchive Channel for a person (not a DM's); Stop Auto-Sync under a line while it
     /// syncs (its `true`).
     pub(super) fn more_items(&self, open: &Item) -> Vec<(&'static str, &'static str, bool)> {
         let mut items = vec![("Copy Link", "thread.copy_link", false)];
@@ -411,7 +411,7 @@ impl Root {
         if info.as_ref().is_some_and(|t| tw::can_rename(t, b.started_it(t), &b.me()).is_ok()) {
             items.push(("Rename\u{2026}", "thread.rename", false));
         }
-        if b.can_archive() {
+        if b.can_archive() && !info.as_ref().is_some_and(next_board::is_dm) {
             items.push((if open.archived { "Unarchive Channel" } else { "Archive Channel" }, "thread.archive", false));
         }
         if open.sync.is_some() {
@@ -425,7 +425,7 @@ impl Root {
         let checked = {
             let b = self.board.borrow();
             match b.thread_info(thread) {
-                Some(t) => tw::can_rename(&t, b.started_it(&t), &b.me()).map(|()| t.title.clone()),
+                Some(t) => tw::can_rename(&t, b.started_it(&t), &b.me()).map(|()| next_board::title(&t)),
                 None => Err("That channel isn't on this board".into()),
             }
         };
@@ -599,8 +599,7 @@ impl Root {
         if !mentions {
             return self.run("list.reply", window, cx);
         }
-        let channel = self.board.borrow().thread_info(thread).and_then(|t| t.channel.as_option().map(|c| c.id.clone())).unwrap_or_default();
-        self.board.borrow_mut().find_mention(&channel, thread);
+        self.board.borrow_mut().find_mention(thread);
         self.lists.mention = Some(thread.to_string());
         cx.notify();
         true
@@ -1135,10 +1134,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let fixture: Fixture = Rc::new(RefCell::new(FixtureBoard::new()));
-        let channel = {
-            let b = fixture.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("its channel")
-        };
+        let channel = thread.to_string();
         let board: SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
@@ -1177,7 +1173,7 @@ mod tests {
     }
 
     fn title(fixture: &Fixture, thread: &str) -> String {
-        fixture.borrow().thread_info(thread).map(|t| t.title).unwrap_or_default()
+        fixture.borrow().thread_info(thread).map(|t| next_board::title(&t)).unwrap_or_default()
     }
 
     fn sync(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) {
@@ -1518,9 +1514,9 @@ mod tests {
         let (root, cx, fixture) = window(cx, PLANNING);
         let other = {
             let b = fixture.borrow();
-            b.channels().iter().flat_map(|c| b.threads(&c.id)).map(|t| t.id.clone()).find(|t| t != PLANNING).expect("another thread")
+            b.channels().iter().map(|t| t.id.clone()).find(|t| t != PLANNING).expect("another channel")
         };
-        let run: next_board::pb::Run = serde_json::from_value(serde_json::json!({"id": "run_77", "thread": {"id": other}})).expect("a run");
+        let run: next_board::pb::Run = serde_json::from_value(serde_json::json!({"id": "run_77", "channel": {"id": other}})).expect("a run");
         fixture.borrow_mut().machines.runs.insert(0, run);
         root.update(cx, |r, cx| r.open_link("pm:run:run_77", cx));
         draw(cx);
