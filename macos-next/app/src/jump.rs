@@ -28,7 +28,7 @@ const DM: &str = "Direct message";
 fn symbol_of(t: &Target) -> &'static str {
     match t {
         Target::Inbox => "tray",
-        Target::Channel(_) => "number",
+        Target::Channel(_) => crate::sidebar::CHANNEL_ICON,
         Target::Task(_) => "checklist",
         Target::Project(_) => "folder",
         Target::Profile(_) => "person",

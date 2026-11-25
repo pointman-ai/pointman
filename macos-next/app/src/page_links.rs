@@ -69,7 +69,7 @@ impl Root {
     /// what was added). Where no panel shows that thread, a line says so and nothing changes.
     pub(crate) fn add_to_reply(&mut self, thread: Option<String>, pick: &Pick, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tile) = thread.as_deref().and_then(|t| self.thread_tile(t)) else {
-            self.status = "Add to Chat: open the page's thread to put it in its reply".into();
+            self.status = "Add to Chat: open the page's channel to put it in its reply".into();
             cx.notify();
             return;
         };
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, cx| r.reply.read(cx).text(cx)), web::adding(&h1, "https://example.com/pricing", &want));
         // its thread not shown: nothing added, a line says why
         cx.update(|window, cx| root.update(cx, |r, cx| r.add_to_reply(Some("ch_404".into()), &h1, "https://example.com/", window, cx)));
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Add to Chat: open the page's thread to put it in its reply");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Add to Chat: open the page's channel to put it in its reply");
     }
 
     /// Your browser when you said so, or with page panels off: no panel; with them off, a line says why.

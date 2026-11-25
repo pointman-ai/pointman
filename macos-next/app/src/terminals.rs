@@ -144,7 +144,7 @@ mod mac {
                 return Ok(Shown::Keys);
             }
             if here.other_view {
-                return Err("Open a thread to put a terminal beside it".into());
+                return Err("Open a channel to put a terminal beside it".into());
             }
             if self.beside.is_none() {
                 let all = here.board.borrow().terminals();

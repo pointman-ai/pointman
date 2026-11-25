@@ -927,7 +927,7 @@ impl Root {
         }
         let first = items.first().copied();
         let mut m = Node::new(Role::Menu);
-        m.set_label("Thread");
+        m.set_label("Channel");
         if let Some(b) = rects.get(&A_ROW_MENU) {
             m.set_bounds(arect(*b));
         }

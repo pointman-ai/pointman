@@ -79,7 +79,7 @@ pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)>
         it("Search", "go.search"),
     ]);
     let today = vec![it("New Todo", "today.add_todo"), it("Todo History", "today.history")];
-    vec![("File", file), ("Thread", thread), ("View", view), ("Go", go), ("Today", today)]
+    vec![("File", file), ("Channel", thread), ("View", view), ("Go", go), ("Today", today)]
 }
 
 /// Sets the menu bar and the keys the menus show. Call again when your keys change, and when the call item's words do.
@@ -153,7 +153,7 @@ mod tests {
     /// dd-calls (VEL-109): the Thread menu's call item says what ⇧⌘H would do (CallToggle.title)
     #[test]
     fn the_thread_menus_call_item_says_what_the_key_would_do() {
-        let thread = layout(&[], "Leave the Call").into_iter().find(|m| m.0 == "Thread").unwrap().1;
+        let thread = layout(&[], "Leave the Call").into_iter().find(|m| m.0 == "Channel").unwrap().1;
         assert!(thread.iter().flatten().any(|(title, id)| title == "Leave the Call" && id == "thread.start_call"));
     }
 }

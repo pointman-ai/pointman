@@ -128,7 +128,7 @@ const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
 const OPENING_SHOWN: std::time::Duration = std::time::Duration::from_millis(400);
 /// VEL-142: what the status line says while a thread link waits, and when its thread never comes
 const OPENING: &str = "Opening\u{2026}";
-const NOT_OPENED: &str = "Couldn't open the thread";
+const NOT_OPENED: &str = "Couldn't open the channel";
 /// how long a link from outside the app waits for the board's first load (offline, or signed out: it never comes)
 const UNLOADED_LINK: std::time::Duration = std::time::Duration::from_secs(60);
 pub const A_SIDE: u64 = 100;
@@ -1182,7 +1182,7 @@ impl Root {
                     self.side_wanted = Some((thread.to_string(), root, Some(post.to_string())));
                     self.status.clear();
                 }
-                None => self.status = format!("Post {} is in a thread Next can't find", number(post)),
+                None => self.status = format!("Post {} is in a channel Next can't find", number(post)),
             },
             _ => {
                 self.pending_link = Some((link.to_string(), Instant::now()));
@@ -2123,7 +2123,7 @@ impl Root {
                 .child(initials)
                 .into_any_element();
         }
-        let color = if icon == "number" { p.dim } else { p.text };
+        let color = if icon == sidebar::CHANNEL_ICON { p.dim } else { p.text };
         next_theme::icon(icon.to_string()).size(TypeStyle::Body.size()).color(color).into_any_element()
     }
 
@@ -2901,6 +2901,10 @@ impl Render for Root {
             self.today_keys = has;
         } else if std::mem::take(&mut self.today_keys) && self.today.read(cx).has_keys(window, cx) {
             window.focus(&self.focus); // Today's gone from the column: its keys come back to the window
+        }
+        // a channel has no list (MB-821): keys sent to one (a link, ⌘K, an Esc) are its posts'
+        if self.area == Area::List && !self.list_shown() && !self.shows_view() {
+            self.area = Area::Thread;
         }
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(window, cx);
@@ -3884,7 +3888,7 @@ impl Screen for Root {
                 bounds(A_THREAD_ROW + *i as u64, &mut n);
                 nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
             }
-            threads.set_label(format!("{}: {} threads", self.place_title(), self.items.len()));
+            threads.set_label(format!("{}: {} channels", self.place_title(), self.items.len()));
             threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
         }
         bounds(A_THREADS, &mut threads);
@@ -3895,7 +3899,7 @@ impl Screen for Root {
         let divider = columns && rects.contains_key(&A_DIVIDER);
         if divider {
             let mut n = Node::new(Role::Splitter);
-            n.set_label("Divider between the thread and the terminal");
+            n.set_label("Divider between the channel and the terminal");
             n.set_numeric_value((self.pane_share() as f64 * 100.).round());
             n.set_min_numeric_value(0.);
             n.set_max_numeric_value(100.);

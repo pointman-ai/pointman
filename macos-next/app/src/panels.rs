@@ -562,7 +562,7 @@ pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(70
 /// Extensions is the panes your extensions have open (next-panes' view: Release 18, Linear's board…), as the extensions
 /// manager the Mac app opens there isn't Next's.
 pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
-    (Kind::Thread, "Thread", None),
+    (Kind::Thread, "Channel", None),
     (Kind::Project, "Project", None),
     (Kind::Rota, "Rota", None),
     (Kind::Terminal, "Terminal", None),
@@ -1946,7 +1946,7 @@ impl Root {
                     .thread
                     .as_ref()
                     .and_then(|t| self.thread_title(t))
-                    .unwrap_or_else(|| "Pick a thread in the list".into());
+                    .unwrap_or_else(|| "Pick a channel".into());
                 // the thread as its own view draws it, its header with its title (ThreadView): the strip names it too
                 let col = div()
                     .flex_1()
@@ -1955,7 +1955,7 @@ impl Root {
                     .min_w_0()
                     // none yet: what opens here (PanelsView.swift:595, ContentUnavailableView)
                     .when(slot.thread.is_none(), |d| {
-                        d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here."))
+                        d.child(unavailable(&p, "bubble.left", "Pick a channel", "A channel picked in the sidebar opens here."))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
                     // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift); an
@@ -3054,7 +3054,7 @@ impl Root {
     pub fn open_pin(&mut self, thread: &str, post: &str, side: bool, cx: &mut Context<Self>) {
         self.status.clear();
         if !self.open_thread_found(thread) {
-            self.status = "Couldn't find that pin's thread on this board".into();
+            self.status = "Couldn't find that pin's channel on this board".into();
         } else {
             // a deleted post's pin: its thread, at its start
             self.reveal(thread, post);
@@ -3076,7 +3076,7 @@ impl Root {
             match e {
                 MachinesEvent::OpenThread { thread } => {
                     if !r.open_thread_found(thread) {
-                        r.status = "Couldn't find that thread on this board".into();
+                        r.status = "Couldn't find that channel on this board".into();
                     }
                 }
                 MachinesEvent::OpenTerminal { machine } => {
@@ -3574,15 +3574,15 @@ impl Root {
         b.channel(id).map(|c| next_board::title(&c))
     }
 
-    /// The window's own thread panel while no thread is on it (PanelsView.swift:571): "No thread selected" and what to
+    /// The window's own thread panel while no thread is on it (PanelsView.swift:571): "No channel selected" and what to
     /// do, over the whole panel, with no reply box
     fn no_thread(&self, cx: &gpui::App) -> AnyElement {
         let p = palette(cx).clone();
         let note = match self.key_symbol("new.thread") {
-            Some(k) => format!("Pick a thread, or start one with {k}."),
-            None => "Pick a thread, or start one.".into(),
+            Some(k) => format!("Pick a channel, or make one with {k}."),
+            None => "Pick a channel, or make one.".into(),
         };
-        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No thread selected", &note)).into_any_element()
+        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No channel selected", &note)).into_any_element()
     }
 
     /// The thread the window's own thread panel shows, for its strip: the one on screen (kept while the list shows
@@ -5352,7 +5352,7 @@ mod tests {
             r.sync_board(cx);
         });
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the thread", "not put down to the board");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the channel", "not put down to the board");
         assert_eq!(thread(&root, cx), None, "nothing opened in its place");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})), "still kept on it");
         // another panel beside it: kept here and saved to core, the first panel still on its thread
@@ -5379,7 +5379,7 @@ mod tests {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-gone", 999999);
         assert!(root.update(cx, |r, cx| r.open_link("pointman://channel/999999", cx)), "every channel's threads are in: no wait");
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the thread");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the channel");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 999999})), "still kept on it");
         // a link to it from a post, with no panel kept on it, says so as before
         root.update(cx, |r, _| r.panels.reopen = None);
