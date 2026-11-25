@@ -178,7 +178,7 @@ final class PaneInstructionsTests: XCTestCase {
         XCTAssertEqual(t.tree.panel(first.id)?.content?.instructions?.by, "board")
         XCTAssertEqual(t.tree.leaves.compactMap { $0.content?.instructions }.count, 5)
         XCTAssertTrue(try XCTUnwrap(first.content).isChannel(18010))
-        XCTAssertFalse(PanelContent.side(18010, root: 1).isChannel(18010), "a thread's isn't its channel's")
+        XCTAssertFalse(PanelContent.thread(18010, root: 1).isChannel(18010), "a thread's isn't its channel's")
     }
 
     // MARK: Hide
@@ -234,11 +234,11 @@ final class PaneInstructionsRenderTests: XCTestCase {
     private func model() throws -> AppModel {
         let api = API(baseURL: URL(string: "https://instructions-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let channel: [String: Any] = [   // GetThread with its posts, as typed /v1 answers it
-            "channel": Typed.channel(649, title: "Releases", replies: 1, extra: ["lastPostAt": "2026-10-22T08:58:00Z"]),
+        let channel: [String: Any] = [   // GetChannel with its posts, as typed /v1 answers it
+            "channel": Typed.channel(649, name: "Releases", extra: ["lastPostAt": "2026-10-22T08:58:00Z"]),
             "posts": [Typed.post(901, channel: 649, author: 6, text: "Build 412 is waiting for the App Store review.",
                                  at: "2026-10-22T08:58:00Z")],
-            "linked": Typed.linked(members: [Typed.james, Typed.member(6, "loupe")], channels: [Typed.channelSummary(649, title: "Releases")])]
+            "linked": Typed.linked(members: [Typed.james, Typed.member(6, "loupe")], channels: [Typed.channelSummary(649, name: "Releases")])]
         let me = #"{"me": {"id": "mem_5", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
@@ -257,9 +257,7 @@ final class PaneInstructionsRenderTests: XCTestCase {
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
         model.channelCache[649] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetChannelResponse.self, from: Typed.json(channel)))
-        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 3, "name": "message-board", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0,
-            "title": "message-board"]))]
+        model.channels = [Channel(id: 649, kind: "channel", title: "Releases", createdAt: 1, lastPostAt: 1, joined: true)]
         return model
     }
 

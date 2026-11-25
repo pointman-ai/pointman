@@ -24,9 +24,9 @@ final class RenderTests: XCTestCase {
 
     private func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double,
                          decision: [String: Any]? = nil) -> [String: Any] {
-        var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": author, "body": body,
+        var m: [String: Any] = ["id": id, "channel_id": 649, "author": author, "body": body,
                                 "kind": "message", "meta": [:], "created_at": now - ago, "deleted": false,
-                                "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                "attachments": [], "attachment_count": 0, "reactions": [],
                                 "mentions": []]
         if let decision { m["decision"] = decision }
         return m
@@ -40,7 +40,7 @@ final class RenderTests: XCTestCase {
         let model = AppModel()
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
-        model.oldChannels = []
+        model.channels = []
         model.nodes = nodes
         model.extensions = extensions
         return model
@@ -54,25 +54,23 @@ final class RenderTests: XCTestCase {
             decode(NeedsYouItem.self, ["kind": "decision",
                                        "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
                                                           ago: 600, decision: decision),
-                                       "channel": ["id": 649, "title": "UI/UX"],
-                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+                                       "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]]),
             decode(NeedsYouItem.self, ["kind": "question",
                                        "message": message(1202, by: shipwright, "@james should the badge count only what needs you?",
                                                           ago: 3600),
-                                       "channel": ["id": 868, "title": "Architecture PRD"],
-                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+                                       "channel": ["id": 868, "title": "Architecture PRD", "kind": "channel"]]),
         ]
         let items = try [
             decode(InboxItem.self, ["message": message(1203, by: shipwright, "✅ Jump to latest is live on both apps.", ago: 7200),
-                                    "why": "reply", "unread": true, "thread_id": 649, "thread_title": "UI/UX"]),
+                                    "why": "reply", "unread": true, "channel_title": "UI/UX"]),
             decode(InboxItem.self, ["message": message(1204, by: boardsmith, "@james profile pictures are live.", ago: 86400),
-                                    "why": "mention", "unread": false, "thread_id": 221, "thread_title": "Agents spawning agents"]),
+                                    "why": "mention", "unread": false, "channel_title": "Agents spawning agents"]),
         ]
         return VStack(alignment: .leading, spacing: 0) {
             Text("NEEDS YOU").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 8)
             ForEach(needs) { NeedsYouRow(item: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
             Text("EVERYTHING ELSE").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 12)
-            ForEach(items) { InboxRow(item: $0, oldChannel: "#board-eng").padding(.horizontal, 16).padding(.vertical, 6); Divider() }
+            ForEach(items) { InboxRow(item: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
         }
     }
 
@@ -86,7 +84,7 @@ final class RenderTests: XCTestCase {
             decode(Message.self, message(3, by: boardsmith, "@james one call before avatars: which image generator?", ago: 600,
                                          decision: decision)),
         ]
-        let run = AgentRun(id: 1, handle: "shipwright", name: "Shipwright", oldChannelId: 3, channelId: 649, triggerMessageId: nil,
+        let run = AgentRun(id: 1, handle: "shipwright", name: "Shipwright", channelId: 649, triggerMessageId: nil,
                            status: "running", sessionId: nil, startedAt: now - 14 * 60, finishedAt: nil, costUsd: nil,
                            error: nil, summary: nil, activity: "Running the tests", steps: 29)
         return VStack(alignment: .leading, spacing: 0) {
@@ -133,20 +131,20 @@ final class RenderTests: XCTestCase {
     func testRenderSearch() throws {
         let query = "deploys from:@shipwright"
         var first = message(1290, by: shipwright, "✅ **The router is deployed** on the server. Deploys leave it alone unless deploy/router changed.", ago: 600)
-        first["thread_id"] = 868
+        first["channel_id"] = 868
         let results = try decode(SearchResults.self, [
             "messages": [first, message(1210, by: shipwright, "Both apps are deployed: the Mac at 02:10, the iPhone when it's back on the network.", ago: 86400)],
-            "channels": [["id": 868, "title": "Architecture", "channel_id": 3, "post_ids": [1290, 1288, 1270]],
-                        ["id": 649, "title": "UI/UX: deploys overnight", "channel_id": 3, "post_ids": [1210]]],
+            "channels": [["id": 868, "title": "Architecture", "kind": "channel", "post_ids": [1290, 1288, 1270]],
+                        ["id": 649, "title": "UI/UX: deploys overnight", "kind": "channel", "post_ids": [1210]]],
             "assets": [],
         ])
         let words = BoardSearch.words(query)
         let members = try model().members
         try render("search", VStack(alignment: .leading, spacing: 8) {
-            SearchChips(query: .constant(query), members: members, oldChannels: []).row.padding(.horizontal, 16)
-            SearchChips(query: .constant("is:decision after:2026-09-25"), members: members, oldChannels: []).row.padding(.horizontal, 16)
+            SearchChips(query: .constant(query), members: members, channels: []).row.padding(.horizontal, 16)
+            SearchChips(query: .constant("is:decision after:2026-09-25"), members: members, channels: []).row.padding(.horizontal, 16)
             ForEach(BoardSearch.hits(results)) { hit in
-                SearchHitRow(hit: hit, words: words, oldChannel: "#board-eng").padding(.horizontal, 16)
+                SearchHitRow(hit: hit, words: words).padding(.horizontal, 16)
                 Divider()
             }
         }.padding(.vertical, 8))
@@ -264,22 +262,20 @@ final class RenderTests: XCTestCase {
             decode(NeedsYouItem.self, ["kind": "decision",
                                        "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
                                                           ago: 600, decision: decision),
-                                       "channel": ["id": 649, "title": "UI/UX"],
-                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+                                       "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]]),
             decode(NeedsYouItem.self, ["kind": "question",
                                        "message": message(1202, by: shipwright, "@james can the node graph store move into its own package?",
                                                           ago: 1320),
-                                       "channel": ["id": 868, "title": "Architecture"],
-                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+                                       "channel": ["id": 868, "title": "Architecture", "kind": "channel"]]),
         ]
         let events = try [
             decode(InboxItem.self, ["message": message(1203, by: shipwright, "✅ **Inbox keeps Needs you on top** on iPhone, iPad and Mac.", ago: 900),
-                                    "why": "mention", "unread": true, "thread_id": 649, "thread_title": "UI/UX"]),
+                                    "why": "mention", "unread": true, "channel_title": "UI/UX"]),
             decode(InboxItem.self, ["message": message(1204, by: boardsmith, "@james which image generator for avatars?", ago: 600,
                                                        decision: decision),
-                                    "why": "mention", "unread": true, "thread_id": 649, "thread_title": "UI/UX"]),
+                                    "why": "mention", "unread": true, "channel_title": "UI/UX"]),
             decode(InboxItem.self, ["message": message(1205, by: boardsmith, "✅ The stream works in production.", ago: 3600),
-                                    "why": "reply", "unread": false, "thread_id": 1808, "thread_title": "The stream and the node"]),
+                                    "why": "reply", "unread": false, "channel_title": "The stream and the node"]),
         ]
         let working = try [run(1, "shipwright", "Shipwright", "running", ago: 840), run(2, "boardsmith", "Boardsmith", "running", ago: 300)]
         let today = try working + [run(3, "loupe", "Loupe", "done", ago: 5000), run(4, "patchbay", "Patchbay", "done", ago: 7000),
@@ -347,8 +343,7 @@ final class RenderTests: XCTestCase {
         }
         let needs = try [decode(NeedsYouItem.self, ["kind": "question",
                                                    "message": message(1202, by: shipwright, "@james which accent?", ago: 600),
-                                                   "channel": ["id": 649, "title": "UI/UX"],
-                                                   "channel": ["id": 3, "name": "board-eng", "kind": "channel"]])]
+                                                   "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]])]
         let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
         let state = TodayStateBefore(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
                                machinesOnline: 1, machines: 2)
@@ -378,8 +373,7 @@ final class RenderTests: XCTestCase {
         }
         let needs = try [decode(NeedsYouItem.self, ["kind": "question",
                                                    "message": message(1202, by: shipwright, "@james which accent?", ago: 600),
-                                                   "channel": ["id": 649, "title": "UI/UX"],
-                                                   "channel": ["id": 3, "name": "board-eng", "kind": "channel"]])]
+                                                   "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]])]
         let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
         let state = TodayStateBefore(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
                                machinesOnline: 1, machines: 2)
@@ -692,33 +686,21 @@ final class RenderTests: XCTestCase {
         }
     }
 
-    /// The channel list and a channel's threads (rows: a List doesn't draw here).
+    /// Your channels' rows, and a DM's (rows: a List doesn't draw here).
     private func lists() throws -> some View {
-        func oldChannel(_ id: Int, _ name: String, unread: Int, mentions: Int, dm: Bool = false) throws -> oldChannel {
-            var c: [String: Any] = ["id": id, "kind": dm ? "dm" : "channel", "created_at": now - 86400,
-                                    "last_message_at": now - Double(id) * 900, "unread": unread, "last_read": 0,
-                                    "mentions": mentions, "title": dm ? "Boardsmith" : "#\(name)", "thread_count": 42,
-                                    "latest_thread": ["id": 649, "title": "UI/UX"]]
-            if dm { c["members"] = [james, boardsmith] } else { c["name"] = name }
-            return try decode(oldChannel.self, c)
+        func channel(_ id: Int, _ title: String, unread: Int, mentions: Int, sync: Bool = false, dm: Bool = false) throws -> Channel {
+            var c = Channel(id: id, kind: dm ? "dm" : "channel", title: title, createdAt: now - 86400, lastPostAt: now - Double(id),
+                            lastPost: LastPost(author: "shipwright", authorName: "Shipwright",
+                                               body: "✅ Jump to latest is live on both apps.", createdAt: now - 600),
+                            postCount: 68, unread: unread, mentions: mentions, joined: true)
+            if dm { c.members = try [james, boardsmith].map { try decode(Member.self, $0) } }
+            if sync { c.sync = SyncRef(id: 1, path: "youtube/scene/renders") }
+            return c
         }
-        func channel(_ id: Int, _ title: String, unread: Int, mentions: Int, sync: Bool = false) throws -> Channel {
-            var t: [String: Any] = ["id": id, "channel_id": 3, "title": title, "created_at": now - 86400, "kind": "message",
-                                    "last_post_at": now - Double(id), "reply_count": 67, "unread": unread, "mentions": mentions,
-                                    "preview": "", "last_post": ["author": "shipwright", "author_name": "Shipwright",
-                                                                 "body": "✅ Jump to latest is live on both apps.",
-                                                                 "created_at": now - 600],
-                                    "attachments": [], "attachment_count": 3]
-            if sync { t["sync"] = ["id": 1, "path": "youtube/scene/renders"] }
-            return try decode(Channel.self, t)
-        }
-        let oldChannels = try [oldChannel(1, "board-eng", unread: 3, mentions: 0), oldChannel(2, "", unread: 2, mentions: 1, dm: true),
-                            oldChannel(3, "general", unread: 0, mentions: 0)]
         let channels = try [channel(649, "UI/UX", unread: 4, mentions: 0),
-                           channel(868, "Architecture PRD: core decides, nodes execute", unread: 2, mentions: 2, sync: true)]
+                            channel(868, "Architecture PRD: core decides, nodes execute", unread: 2, mentions: 2, sync: true),
+                            channel(3, "General", unread: 0, mentions: 0), channel(2, "Boardsmith", unread: 2, mentions: 1, dm: true)]
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(oldChannels) { oldChannelRow(oldChannel: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
-            Color.clear.frame(height: 16)
             ForEach(channels) { ChannelRow(channel: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
         }
     }
@@ -801,11 +783,8 @@ final class RenderTests: XCTestCase {
             message(2, by: shipwright, "On it: `app.panes.opacity` for every pane, `app.panes.terminal.opacity` for the terminal's own, and its theme.", ago: 600),
             message(3, by: boardsmith, "The sky shows through both now. Slide them in Settings › Panes.", ago: 60),
         ]
-        let channel: [String: Any] = ["id": 649, "channel_id": 3, "title": "Feature Requests", "created_at": now - 86400,
-                                     "kind": "message", "last_post_at": now, "reply_count": 2, "unread": 0, "mentions": 0,
-                                     "preview": "", "attachments": [], "attachment_count": 0]
-        model.channelCache[649] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["channel": channel, "posts": posts]))
+        model.channelCache[649] = ChannelDetail(channel: Channel(id: 649, kind: "channel", title: "Feature Requests", createdAt: 1, lastPostAt: 1, joined: true),
+                                                posts: try posts.map { try decode(Message.self, $0) })
         let session = TerminalSession(.shell(on: "mac-m4", in: "~/Documents/message-board"))
         model.terminal = session
         model.terminals = [session]
@@ -906,7 +885,7 @@ final class RenderTests: XCTestCase {
         let model = AppModel(api: api)
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
-        model.oldChannels = []
+        model.channels = []
         model.columns = true
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "synced-panels"))
         defaults.removePersistentDomain(forName: "synced-panels")
@@ -939,7 +918,7 @@ final class RenderTests: XCTestCase {
         let mb = Typed.projectSummary(1, key: "MB", title: "Message Board")
         let task = Typed.task(737, "No full-screen pages on the Mac: an agent's profile, and every other page, opens in a panel of its own",
                               "In progress", "active", ref: "MB-737", work: ["owner": ["id": "mem_2"]])
-        let channel = Typed.channelSummary(26805, oldChannel: 3, title: "30Oct MacOS Opt")
+        let channel = Typed.channelSummary(26805, name: "30Oct MacOS Opt")
         let words = "The fix is pushed as **22cf70b5**: the image's double-click goes in its catcher, as the video's does."
         let files: [String: Any] = ["files": ["files": [["file": ["id": "file_3701"], "width": 640, "height": 400]]]]
         let shot: [String: Any] = ["id": "file_3701", "name": "media-150.png", "kind": "image", "number": 1, "version": ["id": "ver_9001"],
@@ -952,7 +931,7 @@ final class RenderTests: XCTestCase {
             Typed.mePath: Typed.me(),
             Typed.path("/members/loupe/profile"): [
                 "member": loupe,
-                "profile": ["member": ["id": "mem_2", "name": "Loupe"], "posts": 412, "channels": 38, "firstPostAt": "2026-10-02T08:00:00Z",
+                "profile": ["member": ["id": "mem_2", "name": "Loupe"], "posts": 412, "channelsMade": 38, "firstPostAt": "2026-10-02T08:00:00Z",
                             "lastPostAt": at, "channels": [["channel": ["id": "ch_3"], "posts": 390]]],
                 "posts": [Typed.post(30668, channel: 26805, text: "MB-737 and MB-736 are **clear to ship at 4f951ce2**.", at: at),
                           Typed.post(30663, channel: 26805, text: "22cf70b5 **approved**, with one small change for pin mode.",
@@ -1061,28 +1040,22 @@ final class RenderTests: XCTestCase {
         }
 
         let model = try model()
-        model.oldChannels = [try decode(oldChannel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400,
-                                                    "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"])]
-        func channel(_ id: Int, _ title: String, _ preview: String) -> [String: Any] {
-            ["id": id, "channel_id": 3, "title": title, "author": james, "created_at": now - 86400, "kind": "channel",
-             "last_post_at": now - Double(id), "reply_count": 4, "unread": 0, "mentions": 0, "preview": preview,
-             "attachments": [], "attachment_count": 0]
+        model.channels = [(649, "UI/UX", "the edges of the background fade to black"),
+                          (5827, "Feature Requests", "an opacity config for each pane"),
+                          (2255, "Node Session Management", "the Rust pointman is on main")].map { id, title, words in
+            Channel(id: id, kind: "channel", title: title, createdAt: now - 86400, lastPostAt: now - Double(id),
+                    lastPost: LastPost(author: "james", authorName: "James", body: words, createdAt: now - Double(id)), postCount: 5, joined: true)
         }
-        let channels = [channel(649, "UI/UX", "the edges of the background fade to black"),
-                       channel(5827, "Feature Requests", "an opacity config for each pane"),
-                       channel(2255, "Node Session Management", "the Rust pointman is on main")]
-        model.oldChannelCache[3] = try channels.map { try decode(Channel.self, $0) }
         let posts = [
             message(1, by: james, "can we add a (configurable) effect to our pm app backgrounds called vignette - the edges of the background area fade to black, for users using VR or AR glasses", ago: 900),
             message(2, by: shipwright, "`app.vignette`, a number from 0 to 1, default 0 (off): how strongly the background darkens toward the window's edges.", ago: 600),
             message(3, by: boardsmith, "Only the background fades. Panels, cards and text stay as they are, so they float on black at the edges.", ago: 60),
         ]
-        model.channelCache[649] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["channel": channels[0], "posts": posts]))
-        model.channelCache[5827] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["channel": channels[1], "posts": [message(4, by: james, "can we also have an opacity config for each pane?", ago: 9000)]]))
+        model.channelCache[649] = ChannelDetail(channel: model.channels[0], posts: try posts.map { try decode(Message.self, $0) })
+        model.channelCache[5827] = ChannelDetail(channel: model.channels[1], posts: [
+            try decode(Message.self, message(4, by: james, "can we also have an opacity config for each pane?", ago: 9000))])
         model.columns = true
-        model.sidebarPick = .oldChannel(3)
+        model.sidebarPick = .board
         let kept = try XCTUnwrap(UserDefaults(suiteName: "vignette-proof"))
         kept.removePersistentDomain(forName: "vignette-proof")
         let tiles = TouchTiles(defaults: kept, key: "tiles")
@@ -1142,16 +1115,14 @@ final class ChannelKeyboardTests: XCTestCase {
         let now = Date().timeIntervalSince1970
         let author: [String: Any] = ["id": 3, "handle": "shipwright", "name": "Shipwright", "kind": "agent"]
         let posts: [[String: Any]] = (1...200).map { i in
-            ["id": i, "channel_id": 1, "thread_id": 1, "author": author,
+            ["id": i, "channel_id": 1, "author": author,
              "body": String(repeating: "Post \(i), long enough to wrap onto a few lines. ", count: 1 + i % 4),
              "kind": "message", "meta": [:], "created_at": now - Double(200 - i) * 60, "deleted": false,
-             "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
+             "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
         }
-        let channel: [String: Any] = ["id": 1, "channel_id": 1, "title": "A long channel", "created_at": now - 86400,
-                                     "kind": "message", "last_post_at": now, "reply_count": 199, "unread": 0, "mentions": 0, "preview": "",
-                                     "attachments": [], "attachment_count": 0]
-        let detail = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["channel": channel, "posts": posts]))
+        let detail = ChannelDetail(channel: Channel(id: 1, kind: "channel", title: "A long channel", createdAt: 1, lastPostAt: 1, joined: true), posts: try posts.map {
+            try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: $0))
+        })
         let model = AppModel()
         model.channelCache[1] = detail
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

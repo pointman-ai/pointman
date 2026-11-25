@@ -352,26 +352,23 @@ final class CallStoreTests: XCTestCase {
 
     // MARK: busy agents (VOICE-40)
 
-    /// Call.waiting as the apps keep it: each busy agent's run and thread, the thread's channel by the answer's Linked; a
+    /// Call.waiting as the apps keep it: each busy agent's run and its channel, named by the answer's Linked; a
     /// wait with no run is one whose run has just ended. An event's Call reads the same, with its page's Linked.
-    func oldTestCoresWaitingReadsWithItsThreadsChannel() throws {
+    func testCoresWaitingReadsWithItsChannel() throws {
         let since = Date(timeIntervalSince1970: 1_000)
         let typed = Components.Schemas.Call(agents: [.init("mem_16"), .init("mem_17"), .init("mem_18")], id: "call_4",
                                             machine: .init("mac-m4"), state: "STATE_LIVE", channel: .init(7),
                                             waiting: [.init(agent: .init("mem_16"), run: .init("run_77"), since: since, channel: .init(101)),
                                                       .init(agent: .init("mem_17"), run: .init("run_78"), since: since, channel: .init(102)),
                                                       .init(agent: .init("mem_18"), since: since)])
-        let linked = Linked(.init(oldChannels: [.init(id: "ch_3", kind: "KIND_CHANNEL", name: "board-eng"),
-                                             .init(id: "ch_9", kind: "KIND_DM", name: "dm-1-16")],
-                                  channels: [.init(oldChannel: .init(3), id: "ch_101", title: "v1"),
-                                            .init(oldChannel: .init(9), id: "ch_102", title: "a DM")]))
+        let linked = Linked(.init(channels: [.init(id: "ch_101", kind: "KIND_CHANNEL", name: "v1"), .init(id: "ch_102", kind: "KIND_DM")]))
         let call = try XCTUnwrap(CallState(typed, linked: linked))
         XCTAssertEqual(call.waiting, [
-            .init(agent: "mem_16", run: "run_77", channel: 101, oldChannel: 3, oldChannelName: "board-eng", since: since),
-            .init(agent: "mem_17", run: "run_78", channel: 102, oldChannel: 9, oldChannelName: "dm-1-16", dm: true, since: since),
+            .init(agent: "mem_16", run: "run_77", channel: 101, channelName: "v1", since: since),
+            .init(agent: "mem_17", run: "run_78", channel: 102, dm: true, since: since),
             .init(agent: "mem_18", since: since),
         ])
-        XCTAssertEqual(CallState(typed)?.waiting.first?.oldChannelName, nil, "no Linked: the channel alone, its channel the app's")
+        XCTAssertEqual(CallState(typed)?.waiting.first?.channelName, nil, "no Linked: the channel alone, its name the app's")
         XCTAssertEqual(CallState(typed)?.waiting.first?.channel, 101)
 
         let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: "evt_9"), linked: linked))
@@ -421,12 +418,12 @@ final class CallStoreTests: XCTestCase {
                          Member(id: 9, handle: "ana", name: "Ana", kind: "human", description: nil, lastSeen: nil, wake: nil)]
         var call = CallState(id: "call_1", channel: 7, machine: "mac-m4", members: [.init(member: "mem_1")],
                              agents: ["mem_16", "mem_17", "mem_18"],
-                             waiting: [.init(agent: "mem_16", run: "run_77", channel: 101, oldChannel: 3, oldChannelName: "board-eng"),
+                             waiting: [.init(agent: "mem_16", run: "run_77", channel: 101, channelName: "v1"),
                                        .init(agent: "mem_17", run: "run_78", channel: 102, dm: true),
                                        .init(agent: "mem_18")])
         let busy = model.busy(call, forced: ["mem_17"])
         XCTAssertEqual(busy.map(\.handle), ["loupe", "cairn", "scout"])
-        XCTAssertEqual(busy.map(CallWords.busy), ["Busy: finishing a run in #board-eng", "Stopping its run to join", "Joining"])
+        XCTAssertEqual(busy.map(CallWords.busy), ["Busy: finishing a run in v1", "Stopping its run to join", "Joining"])
         XCTAssertEqual(busy.map(\.forceable), [true, false, false])
         XCTAssertEqual(CallWords.busy(.init(handle: "x", member: "mem_2", channel: 5)), "Busy: finishing a run", "its channel unknown")
         XCTAssertEqual(model.busy(call)[1].place, "a DM")
@@ -534,14 +531,14 @@ final class CallBusyRenderTests: XCTestCase {
         await core.has(CallState(id: "call_7", channel: 7, machine: "mac-m4", startedAt: Date().addingTimeInterval(-372),
                                  members: [.init(member: "mem_9"), .init(member: "mem_16", agent: true)],
                                  agents: ["mem_16", "mem_18", "mem_17"], post: 812,
-                                 waiting: [.init(agent: "mem_18", run: "run_77", channel: 101, oldChannel: 3, oldChannelName: "board-eng"),
-                                           .init(agent: "mem_17", run: "run_78", channel: 102, oldChannel: 4, oldChannelName: "pm-voice")]))
+                                 waiting: [.init(agent: "mem_18", run: "run_77", channel: 101, channelName: "v1"),
+                                           .init(agent: "mem_17", run: "run_78", channel: 102, channelName: "Relays")]))
         model.calls.reset(api: core, me: "mem_9")
         try await model.calls.join("call_7")
         await model.calls.forceInvite("mem_17")                       // Cairn's run is stopping; Scout's still going
         let call = try XCTUnwrap(model.calls.mine)
         XCTAssertEqual(model.busy(call, forced: model.calls.forced).map(CallWords.busy),
-                       ["Busy: finishing a run in #board-eng", "Stopping its run to join"])
+                       ["Busy: finishing a run in v1", "Stopping its run to join"])
 
         let talk: [[String: Any]] = [
             ["kind": "joined", "handle": "james", "role": "person"],

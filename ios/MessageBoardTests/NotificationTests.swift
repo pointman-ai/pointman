@@ -6,10 +6,10 @@ import XCTest
 /// buttons a decision gets.
 final class NotificationTests: XCTestCase {
     private func message(_ id: Int, by handle: String, authorId: Int, decision: [String: Any]? = nil) throws -> Message {
-        var json: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649,
+        var json: [String: Any] = ["id": id, "channel_id": 649,
                                    "author": ["id": authorId, "handle": handle, "name": handle.capitalized, "kind": "agent"],
                                    "body": "@james which image generator?", "kind": "message", "meta": [:],
-                                   "created_at": 1, "deleted": false, "reply_count": 0, "attachments": [],
+                                   "created_at": 1, "deleted": false, "attachments": [],
                                    "attachment_count": 0, "reactions": [], "mentions": ["james"]]
         if let decision { json["decision"] = decision }
         return try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: json))

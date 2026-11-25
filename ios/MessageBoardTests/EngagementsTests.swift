@@ -100,7 +100,7 @@ final class EngagementsTests: XCTestCase {
         let log = log()
         log.note(.channel(5, focus: 40), .search, query: "  deploy logs ")
         log.note(.item("MB-14"), .mention, query: "dropped: not a search")
-        log.note(.oldChannel(2), .list)            // not a visit's
+        log.note(.thread(2, root: 9), .list)       // not a visit's
         log.note(.channel(6), .link)
         _ = log.open("ch_5")
         _ = log.open("MB-14")

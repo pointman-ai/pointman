@@ -33,7 +33,7 @@ final class MachinesTests: XCTestCase {
         let nodes = [NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: false)]
         let status = ServerStatus(server: .init(version: "1", storage: "local", time: 0), agents: [],
                                   counts: .init(assets: 0, versions: 0, openNotes: 0, openRequests: 0, storedBytes: 0), nodes: nodes)
-        let run = AgentRun(id: 5611, handle: "refwork", name: "Refwork", oldChannelId: 3, channelId: 22629, triggerMessageId: 22781,
+        let run = AgentRun(id: 5611, handle: "refwork", name: "Refwork", channelId: 22629, triggerMessageId: 22781,
                            status: "failed", sessionId: nil, startedAt: now - 60, finishedAt: now - 30, costUsd: nil,
                            error: "it stopped", summary: nil, activity: nil, steps: nil)
         let problems = MachineHealth.problems(status: status, runs: [run], keys: [], now: now)
