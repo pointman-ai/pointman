@@ -88,20 +88,13 @@ struct HomeSections: View {
 
 /// One part: its header, its channels (folded away in a folded group), and what's behind Show all.
 private struct HomeSection: View {
-    @Environment(AppModel.self) private var model
     let home: GroupsModel
     let part: HomePart
     let groups: [ChannelGroup]
 
     var body: some View {
         Section {
-            // rows of a ForEach, which is what a list takes drops among
-            ForEach([part]) { _ in
-                HomeHeader(home: home, part: part, groups: groups).homeRow()
-            }
-            .dropDestination(for: String.self) { texts, index in
-                drop(texts) { $0.dropped(onHeader: part, above: index == 0, groups: groups) }
-            }
+            HomeHeader(home: home, part: part, groups: groups).homeRow()
             if !part.folded {
                 if part.isEmpty { empty } else { rows }
             }
@@ -112,10 +105,6 @@ private struct HomeSection: View {
         let shown = part.shown.map(\.id)
         ForEach(part.shown) { channel in
             HomeRow(home: home, channel: channel, groups: groups, shown: shown)
-                .draggable(HomeDrag.channel(channel.id).text) { HomeDragPreview(title: channel.title, symbol: HomeIcon.channel) }
-        }
-        .dropDestination(for: String.self) { texts, index in
-            drop(texts) { $0.dropped(on: part, at: index, of: shown, groups: groups) }
         }
         if part.more > 0 || part.showingAll {
             Button { withAnimation(.snappy(duration: 0.2)) { toggleAll() } } label: {
@@ -133,37 +122,20 @@ private struct HomeSection: View {
 
     /// A part with no channels: where one can come from.
     @ViewBuilder private var empty: some View {
-        ForEach([part]) { _ in
-            Group {
-                switch part.id {
-                case .group: HomeEmptyLabel("Drag a channel here")
-                case .channels: HomeEmptyLabel(groups.isEmpty ? "No channels yet. Join one from Browse channels." : "All your channels are in groups")
-                case .dms:
-                    Button { home.asking = .newMessage } label: { HomeActionLabel(title: "Message someone", symbol: "square.and.pencil") }
-                        .buttonStyle(.plain)
-                }
+        Group {
+            switch part.id {
+            case .group: HomeEmptyLabel("Empty. Move a channel here from its menu.")
+            case .channels: HomeEmptyLabel(groups.isEmpty ? "No channels yet. Join one from Browse channels." : "All your channels are in groups")
+            case .dms:
+                Button { home.asking = .newMessage } label: { HomeActionLabel(title: "Message someone", symbol: "square.and.pencil") }
+                    .buttonStyle(.plain)
             }
-            .homeRow()
         }
-        .dropDestination(for: String.self) { texts, _ in
-            drop(texts) { $0.dropped(on: part, at: 0, of: [], groups: groups) }
-        }
+        .homeRow()
     }
 
     private func toggleAll() {
         if part.showingAll { home.all.remove(part.id) } else { home.all.insert(part.id) }
-    }
-
-    /// The first of what's dropped that is a channel or a group of yours; anything else does nothing.
-    private func drop(_ texts: [String], _ change: (HomeDrag) -> GroupChange?) {
-        let known = texts.lazy.compactMap(HomeDrag.init).first { drag in
-            switch drag {
-            case .channel(let id): model.channels.contains { $0.id == id }
-            case .group(let id): groups.contains { $0.id == id }
-            }
-        }
-        guard let known, let change = change(known) else { return }
-        withAnimation(.snappy(duration: 0.2)) { home.change(change, model) }
     }
 }
 
@@ -207,7 +179,6 @@ private struct HomeHeader: View {
                 .accessibilityLabel("\(group.name) group options")
             }
             .contextMenu { HomeGroupItems(home: home, group: group, groups: groups) }
-            .draggable(HomeDrag.group(group.id).text) { HomeDragPreview(title: group.name, symbol: "folder") }
         } else {
             HStack(spacing: Space.s) {
                 title.accessibilityAddTraits(.isHeader)
@@ -331,17 +302,6 @@ private struct HomeEmptyLabel: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .padding(.leading, HomeRow.textInset)
             .contentShape(Rectangle())
-    }
-}
-
-private struct HomeDragPreview: View {
-    let title: String
-    let symbol: String
-
-    var body: some View {
-        Label(title, systemImage: symbol).lineLimit(1)
-            .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.control))
     }
 }
 
