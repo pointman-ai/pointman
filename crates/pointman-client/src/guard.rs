@@ -128,7 +128,7 @@ pub const READS: &[&str] = &[
 /// channel they name, or by their post's channel (asked of core first, with GetPost). A CreatePost names its channel, or
 /// the post whose thread it goes in.
 const BY_THREAD: &[&str] = &["CreatePost", "UpdateChannelReadState"];
-const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou", "AnswerDecision", "LinkPost", "UnlinkPost"];
+const BY_POST: &[&str] = &["UpdateThreadReadState", "UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou", "AnswerDecision", "LinkPost", "UnlinkPost"];
 
 /// The writes that make a reply's files (VEL-84; upload.rs): they name no thread, so [`Writes::Thread`] lets them through
 /// only for a post in its thread ([`For::Thread`], [`crate::Client::call_for`]). `UploadBytes` is the plain PUT of an
@@ -307,7 +307,7 @@ mod tests {
         for r in READS {
             assert!(crate::http::door_of(r).is_ok(), "{r} isn't a method of the API");
         }
-        for w in ["TakeInbox", "UpdateChannelReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob",
+        for w in ["TakeInbox", "UpdateChannelReadState", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob",
             // answering a decision (VEL-83)
             "AnswerDecision", "SettleDecision",
             // Needs you's and the inbox's writes, beside the reads that list them (VEL-82)
@@ -370,9 +370,13 @@ mod tests {
         assert!(check(&w, "CreatePost", &json!({"inThread": {"id": "post_in"}}), "tok", &ask).is_ok());
         assert!(is_withheld(check(&w, "CreatePost", &json!({"inThread": {"id": "post_out"}}), "tok", &ask)), "a thread in another channel");
         assert!(is_withheld(check(&w, "CreatePost", &json!({"channel": {"id": "ch_9"}, "inThread": {"id": "post_out"}}), "tok", &ask)), "both named");
+        // a thread read names its first post, as a post's writes do: only where core has that post
+        assert!(check(&w, "UpdateThreadReadState", &json!({"post": {"id": "post_in"}}), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "UpdateThreadReadState", &json!({"post": {"id": "post_out"}}), "tok", &ask)));
+        assert!(is_withheld(check(&Writes::None, "UpdateThreadReadState", &json!({"post": {"id": "post_in"}}), "tok", &no_ask)));
         assert!(check(&w, "UpdatePost", &json!({"post": {"id": "post_in"}}), "tok", &ask).is_ok());
         assert!(is_withheld(check(&w, "DeletePost", &json!({"post": {"id": "post_out"}}), "tok", &ask)));
-        assert_eq!(asked.borrow()[0], ("GetPost".to_string(), json!({"post": {"id": "post_in"}})));
+        assert!(asked.borrow().contains(&("GetPost".to_string(), json!({"post": {"id": "post_in"}}))));
         assert!(is_withheld(check(&w, "TakeInbox", &json!({}), "tok", &ask)));
         assert!(is_withheld(check(&w, "CreateTask", &json!({"channel": {"id": "ch_9"}}), "tok", &ask)), "only a post's writes");
         let said = check(&w, "CreatePost", &json!({"channel": {"id": "ch_1"}}), "tok", &ask).unwrap_err().to_string();

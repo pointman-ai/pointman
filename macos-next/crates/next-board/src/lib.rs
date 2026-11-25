@@ -946,8 +946,11 @@ pub trait Board {
     fn run_command(&mut self, command: &str, _args: &str, _thread: Option<&str>) -> Result<String, SendError> {
         Err(SendError(format!("/{command} can't run on this board yet")))
     }
-    /// marks a thread read
+    /// marks a channel read (Next's own name for it: VEL-186): its own posts, not the replies in its threads
     fn read(&mut self, thread: &str);
+    /// Marks the thread of `root` (a post in `channel`) read, all of it (UpdateThreadReadState): nothing new in its line
+    /// at once. Nothing when it has nothing unread.
+    fn read_thread(&mut self, _channel: &str, _root: &str) {}
     /// Makes a channel (CreateChannel), you in it, with its first post when there's one (`out`; its files' uploads
     /// started with `start_upload` for channel "", `tickets` in `out.files`' order): the channel, or core's words.
     fn create_channel_with(&mut self, name: &str, topic: Option<&str>, out: &Outgoing, _tickets: &[u64]) -> Result<Channel, String> {
@@ -4052,6 +4055,16 @@ impl Board for FixtureBoard {
         if let Some(t) = self.channels.iter_mut().find(|t| t.id == thread) {
             t.unread = 0;
             t.mentions = 0;
+        }
+    }
+
+    fn read_thread(&mut self, channel: &str, root: &str) {
+        let Some((_, r)) = self.context.iter_mut().find(|(t, _)| t == channel) else { return };
+        for a in r.activity.iter_mut().filter(|a| a.post.as_option().is_some_and(|p| p.id == root)) {
+            if let Some(t) = a.thread.as_option_mut().filter(|t| t.unread > 0) {
+                t.unread = 0;
+                self.changes += 1;
+            }
         }
     }
 
