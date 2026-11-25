@@ -635,6 +635,7 @@ final class MacAppTests: XCTestCase {
         let ask = SecretRequest(name: "browser.spark-prod-demo", why: "w", by: "scene", status: "open",
                                 fields: [CredentialField(name: "EMAIL", title: "Email", plain: true), CredentialField(name: "PASSWORD", title: "PASSWORD")])
         XCTAssertEqual(SecretRequestCard.draft(for: ask, post: 1, thread: 2).rows?.rows.map(\.name), ["EMAIL", "PASSWORD"])
+        XCTAssertEqual(Keys.shared.label("form.done"), "⌘↩")
 
         // Sign in yourself: the pane answer, on the form's machine
         let got = try BoardV1.decode(Components.Schemas.GetSignInResponse.self,

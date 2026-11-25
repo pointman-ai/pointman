@@ -2632,6 +2632,10 @@ extension Components {
             internal var fields: [Components.Schemas.SecretField]?
             /// - Remark: Generated from `#/components/schemas/AskSecret/name`.
             internal var name: Swift.String?
+            /// What the form is called, in plain words (MB-935): Card for Zoom Pro; unset: its name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskSecret/title`.
+            internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskSecret/why`.
             internal var why: Swift.String?
             /// Creates a new `AskSecret`.
@@ -2639,19 +2643,23 @@ extension Components {
             /// - Parameters:
             ///   - fields: The values it asked for by name (MB-926): the form's first rows.
             ///   - name:
+            ///   - title: What the form is called, in plain words (MB-935): Card for Zoom Pro; unset: its name.
             ///   - why:
             internal init(
                 fields: [Components.Schemas.SecretField]? = nil,
                 name: Swift.String? = nil,
+                title: Swift.String? = nil,
                 why: Swift.String? = nil
             ) {
                 self.fields = fields
                 self.name = name
+                self.title = title
                 self.why = why
             }
             internal enum CodingKeys: String, CodingKey {
                 case fields
                 case name
+                case title
                 case why
             }
         }

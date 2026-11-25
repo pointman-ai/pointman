@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 250)
+        XCTAssertEqual(keys.actions.count, 251)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -228,6 +228,8 @@ final class KeysTests: XCTestCase {
             // Add a Step does (another place), ⇧⌘. shows or hides as Finder's hidden files, ⇧⌘⌫ removes, ⌘S saves
             "form.add_value": ["opt+cmd+a"], "form.show_value": ["shift+cmd+."], "form.remove_value": ["shift+cmd+delete"],
             "form.save_sign_in": ["cmd+s"],
+            // an agent's form's Done (MB-935): ⌘↩, as a workflow's Save and the instructions' Done
+            "form.done": ["cmd+enter"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }
@@ -412,7 +414,7 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(Keys.shared.action(for: add, in: "form", on: "mac")?.id, "form.add_value")
         XCTAssertEqual(Keys.shared.action(for: add, in: "workflows", on: "mac")?.id, "workflows.add_step")
         XCTAssertNil(Keys.shared.action(for: add, several: false, on: "mac"))
-        for id in ["form.add_value", "form.show_value", "form.remove_value", "form.save_sign_in"] {
+        for id in ["form.add_value", "form.show_value", "form.remove_value", "form.save_sign_in", "form.done"] {
             XCTAssertEqual(Keys.shared.action(id)?.place, "form", id)
             XCTAssertNil(Keys.shared.shortcut(id), "\(id): no menu's")
             XCTAssertTrue(Keys.shared.actions(on: "ipad").allSatisfy { $0.id != id }, "\(id): the Mac's")

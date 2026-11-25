@@ -459,6 +459,8 @@ final class AppModel {
     var follows: [SideFollow]?
     /// files added to a draft, by its place, while you're elsewhere (Support/Drafts.swift, MB-179)
     @ObservationIgnored var draftFiles: [String: [PendingUpload]] = [:]
+    /// agents' forms opened here, by their posts, with what's typed in them (Support/AskedForm.swift, MB-935)
+    var askedForms: [Int: AskedDraft] = [:]
     /// what's going on in a thread as `thread.status` events say, by thread (Support/ThreadStatus.swift)
     var threadStatus: [Int: [StatusLine]] = [:]
     /// who's in a thread as `thread.present` events say, by thread
@@ -1764,6 +1766,7 @@ final class AppModel {
         needsRecords = []
         restoring = false
         approvals = []                                   // another board's, or none
+        askedForms = [:]
         approvalsDecidedHere = []
         countNeedsYou()
     }

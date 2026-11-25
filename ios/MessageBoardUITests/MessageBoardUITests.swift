@@ -425,8 +425,8 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertFalse(after.contains("secrets"), "nothing of the command is left to post: \(after)")
     }
 
-    /// An agent's ask_secret is a card with "Add it" (MB-68): it opens the sheet with the name
-    /// filled in, stores it as the answer to that request, and the card then says it's in the vault.
+    /// An agent's ask_secret is a card with Continue (MB-68, MB-935): it opens the form, stores it as the answer
+    /// to that request, and the card then says it's in the vault.
     /// TEST_RUNNER_DAILIES_SECRET_THREAD: a thread with an open request for a secret the vault doesn't
     /// have yet (one it has becomes a "may I use it" decision instead); _SECRET_NAME if it isn't
     /// GRAFANA_API_KEY.
@@ -434,20 +434,19 @@ final class MessageBoardUITests: XCTestCase {
         guard let thread = env["DAILIES_SECRET_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_SECRET_THREAD") }
         let name = env["DAILIES_SECRET_NAME"] ?? "GRAFANA_API_KEY"
         let app = try launch(["-DailiesThread", thread])
-        let add = app.buttons["secret-request-add"].firstMatch
-        XCTAssertTrue(scroll(app, to: add), "the request's card has Add it")
+        let add = app.buttons["secret-request-continue"].firstMatch
+        XCTAssertTrue(scroll(app, to: add), "the request's card has Continue")
         shot(app, "secret-request-1-card")
         add.tap()
-        let value = app.secureTextFields["secret-value"].firstMatch
+        let value = app.secureTextFields["asked-field-\(name)"].firstMatch
         XCTAssertTrue(value.waitForExistence(timeout: 5), "the sheet opened")
-        XCTAssertEqual(app.textFields["secret-name"].firstMatch.value as? String, name)
         value.typeText("glc_end-to-end-check")
         shot(app, "secret-request-2-sheet")
-        app.buttons["secret-store"].firstMatch.tap()
+        app.buttons["asked-done"].firstMatch.tap()
         XCTAssertTrue(value.waitForNonExistence(timeout: 15), "stored, and the sheet closed")
         let done = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'In the vault for @'")).firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 10), "the card says it's in")
-        XCTAssertFalse(app.buttons["secret-request-add"].exists)
+        XCTAssertFalse(app.buttons["secret-request-continue"].exists)
         sleep(2)
         shot(app, "secret-request-3-stored")
     }

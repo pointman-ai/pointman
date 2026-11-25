@@ -74,7 +74,7 @@ final class SecretsTests: XCTestCase {
         XCTAssertThrowsError(try VaultSeal.seal(payload, to: "not a key", secret: 1))
     }
 
-    /// An agent's request on its post (MB-68): read from its Ask block, and "Add it" answers that post, for that name,
+    /// An agent's request on its post (MB-68): read from its Ask block, and its form answers that post, for that name,
     /// in its thread.
     func testARequestAndItsDraft() throws {
         let ask = try BoardV1.decode(Components.Schemas.Ask.self, from: Data(#"""
@@ -90,7 +90,6 @@ final class SecretsTests: XCTestCase {
         XCTAssertEqual(draft.name, "GRAFANA_API_KEY")
         XCTAssertEqual(draft.request, 2902)
         XCTAssertEqual(draft.thread, 2318)
-        XCTAssertEqual(draft.asker, "scene")
     }
 }
 
@@ -657,21 +656,15 @@ final class OpenFormRenderTests: XCTestCase {
     static let browser = ExtensionForm(ext: "browser", machine: "mac-m4",
                                        form: CredentialForm(id: "login", title: "Test login", item: "browser.{label}", signIn: true, open: true))
 
-    static func typed(_ start: [CredentialField] = []) -> OpenRows {
-        var rows = OpenRows(starting: start)
-        if start.isEmpty {
-            let first = rows.rows[0].id
-            rows.rename(first, "email")
-            rows.toggle(first)
-            rows.set(first, value: "demo@spark.example")
-            let pw = rows.add()!
-            rows.rename(pw, "password")
-            rows.set(pw, value: "correct horse")
-        } else {
-            rows.set(rows.rows[0].id, value: "https://admin.spark.example/login")
-            rows.set(rows.rows[1].id, value: "demo@spark.example")
-            rows.set(rows.rows[2].id, value: "correct horse")
-        }
+    static func typed() -> OpenRows {
+        var rows = OpenRows()
+        let first = rows.rows[0].id
+        rows.rename(first, "email")
+        rows.toggle(first)
+        rows.set(first, value: "demo@spark.example")
+        let pw = rows.add()!
+        rows.rename(pw, "password")
+        rows.set(pw, value: "correct horse")
         let extra = rows.add()!
         rows.rename(extra, "otp-secret")
         return rows
@@ -688,13 +681,7 @@ final class OpenFormRenderTests: XCTestCase {
         var browser = SecretDraft(form: Self.browser)
         browser.label = "spark"
         browser.rows = Self.typed()
-        let ask = SecretRequest(name: "browser.spark-prod-demo", why: "to sign in to Spark's admin", by: "browserlogin", status: "open",
-                                fields: [CredentialField(name: "URL", title: "Sign-in page", plain: true),
-                                         CredentialField(name: "EMAIL", title: "Email", plain: true),
-                                         CredentialField(name: "PASSWORD", title: "Password")])
-        var askDraft = SecretRequestCard.draft(for: ask, post: 56990, thread: 40337)
-        askDraft.rows = Self.typed(ask.fields ?? [])
-        for (name, draft) in [("browser", browser), ("ask", askDraft), ("pane", browser)] {
+        for (name, draft) in [("browser", browser), ("pane", browser)] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let kept = KeptSecretForm(draft)
                 kept.start = "https://admin.spark.example/login"
@@ -896,12 +883,12 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertEqual(rows.rows.map(\.name), [""], "one row to name")
     }
 
-    /// An agent's ask with `fields` (MB-926 §3): the card's Add it opens the open form with those rows first, under the
+    /// An agent's ask with `fields` (MB-926 §3): the card's form has those rows, under the
     /// name asked for, and what's stored is the one record.
     func testAnAskWithFieldsOpensItsRows() throws {
         let ask = try BoardV1.decode(Components.Schemas.Ask.self, from: Data(#"""
         {"asker": {"id": "mem_4"}, "state": "STATE_OPEN", "secret": {"name": "browser.spark-prod-demo", "why": "to sign in to Spark",
-         "fields": [{"name": "URL", "title": "Sign-in page", "plain": true}, {"name": "EMAIL", "plain": true}, {"name": "PASSWORD"},
+         "title": "Spark's admin", "fields": [{"name": "URL", "title": "Sign-in page", "plain": true}, {"name": "EMAIL", "plain": true}, {"name": "PASSWORD"},
                     {"title": "nameless"}, {"name": "OTP", "optional": true}]}}
         """#.utf8))
         let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(members: [Typed.member(4, "scene")]))))
@@ -911,21 +898,21 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertEqual(request.fields?.map(\.optional), [false, false, false, true])
         XCTAssertEqual(request.fields?[0].title, "Sign-in page")
         XCTAssertEqual(request.fields?[1].title, "EMAIL", "no title: its name")
+        XCTAssertEqual(request.shown, "Spark's admin")
         let draft = SecretRequestCard.draft(for: request, post: 56990, thread: 40337)
         XCTAssertEqual(draft.name, "browser.spark-prod-demo")
         XCTAssertEqual(draft.request, 56990)
         XCTAssertTrue(draft.needsForm)
-        var rows = try XCTUnwrap(draft.rows)
+        let rows = try XCTUnwrap(draft.rows)
         XCTAssertEqual(rows.rows.map(\.name), ["URL", "EMAIL", "PASSWORD", "OTP"])
         XCTAssertEqual(rows.rows.map(\.fixed), [true, true, true, false])
-        XCTAssertNotNil(rows.add(), "and + Add a value")
         // without fields, the card's form is the one value, as before
         let plainAsk = SecretRequest(name: "GRAFANA_API_KEY", why: "w", by: "scene", status: "open")
         XCTAssertNil(SecretRequestCard.draft(for: plainAsk, post: 1, thread: 2).rows)
+        XCTAssertEqual(plainAsk.shown, "GRAFANA_API_KEY", "no title: its name")
         // the request's fields survive the post's meta (Codable)
         let back = try JSONDecoder().decode(SecretRequest.self, from: JSONEncoder().encode(request))
-        XCTAssertEqual(back.fields?.map(\.name), request.fields?.map(\.name))
-        _ = rows.remove(rows.rows[3].id)
+        XCTAssertEqual(back, request)
     }
 
     /// Sign in yourself (EXT-156): a sign-in that answers with a pane opens that pane of the form's extension on the form's

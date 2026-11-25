@@ -1609,6 +1609,13 @@ doc = "The value with the cursor, but one an agent asked for by name; the cursor
 on = ["mac"]
 
 [[action]]
+id = "form.done"
+name = "Done"
+keys = ["cmd+enter"]
+doc = "In an agent's form: store it, or go to the first value it still needs"
+on = ["mac"]
+
+[[action]]
 id = "form.save_sign_in"
 name = "Save the Sign-in"
 keys = ["cmd+s"]
