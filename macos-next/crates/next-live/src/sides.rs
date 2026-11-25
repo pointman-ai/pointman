@@ -314,7 +314,8 @@ mod tests {
         assert_eq!(got[1].in_thread.as_option().map(|r| r.id.as_str()), Some("post_1"));
         let asked: Vec<String> = side_lists(&seen).into_iter().filter(|p| p.contains("in_thread=post_1")).collect();
         assert_eq!(asked.len(), 1, "{asked:?}");
-        assert!(asked[0].contains("ch_1") && asked[0].contains("limit=200"), "{asked:?}");
+        // by the post alone: core takes a channel or a thread, never both
+        assert!(!asked[0].contains("channel") && asked[0].contains("limit=200") && asked[0].contains("order=ORDER_OLDEST"), "{asked:?}");
         // the main stream is as it was, its root's line from core
         assert_eq!(ids(&b.posts("ch_1")), ["post_1", "post_2"]);
         assert_eq!(line(&b), (1, "post_5".into(), 0, "mem_3".into()));
