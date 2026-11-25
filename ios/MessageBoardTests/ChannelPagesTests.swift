@@ -111,14 +111,14 @@ final class ChannelPagesTests: XCTestCase {
 
     func testEditsReactionsAndDeletesApplyInPlace() {
         var root = post(1)
-        root.title = "The thread"
+        root.title = "The channel"
         let shown = [root] + posts(2...5)
         var edited = post(1, body: "reworded")                      // an event's post has no title
         edited.reactions = [Reaction(emoji: "👍", count: 1, handles: ["m2"], mine: false)]
         let changed = ChannelPages.changed(shown, edited: [edited, post(99, body: "not loaded")], removed: [3])
         XCTAssertEqual(changed?.map(\.id), [1, 2, 4, 5])
         XCTAssertEqual(changed?.first?.body, "reworded")
-        XCTAssertEqual(changed?.first?.title, "The thread")
+        XCTAssertEqual(changed?.first?.title, "The channel")
         XCTAssertEqual(changed?.first?.reactions.count, 1)
         XCTAssertNil(ChannelPages.changed(shown, edited: [post(99)], removed: [42]), "nothing loaded changed")
     }
@@ -207,8 +207,8 @@ final class ChannelPagesTests: XCTestCase {
         XCTAssertNil(opens.fresh(channel: 4))
         let first = opens.ask(channel: 4)
         XCTAssertEqual(opens.fresh(channel: 4), first)
-        XCTAssertNil(opens.fresh(channel: 5), "another thread's")
-        XCTAssertNil(opens.fresh(channel: 4, root: 7), "the thread's isn't its side thread's")
+        XCTAssertNil(opens.fresh(channel: 5), "another channel's")
+        XCTAssertNil(opens.fresh(channel: 4, root: 7), "the channel's isn't its thread's")
         opens.landed(first)
         XCTAssertNil(opens.fresh(channel: 4), "a view made again for the same open doesn't flash again")
         let again = opens.ask(channel: 4)
@@ -216,7 +216,7 @@ final class ChannelPagesTests: XCTestCase {
         XCTAssertEqual(opens.fresh(channel: 4), again)
         let thread = opens.ask(channel: 4, root: 7)
         XCTAssertEqual(opens.fresh(channel: 4, root: 7), thread)
-        XCTAssertNil(opens.fresh(channel: 4), "the latest ask is its side thread's")
+        XCTAssertNil(opens.fresh(channel: 4), "the latest ask is its thread's")
     }
 
     @MainActor func testASideChannelAJumpOpenedMarksTheJumpsPostNotItsNewest() async {
@@ -225,7 +225,7 @@ final class ChannelPagesTests: XCTestCase {
         Threads.opening(ThreadRef(channel: 40_001, root: 40_002))
         XCTAssertEqual(ChannelOpens.shared.latest?.n, before, "no open: the jump marks its own post")
         Threads.opening(ThreadRef(channel: 40_001, root: 40_003))
-        XCTAssertEqual(ChannelOpens.shared.latest?.root, 40_003, "another side thread of it: an open")
+        XCTAssertEqual(ChannelOpens.shared.latest?.root, 40_003, "another thread of it: an open")
     }
 
     /// Against a board (TEST_RUNNER_DAILIES_SERVER/_TOKEN, and _LONG_THREAD: a channel of more than 50
@@ -247,7 +247,7 @@ final class ChannelPagesTests: XCTestCase {
             all = ChannelPages.prepended(try await api.earlierPosts(in: opened.channel, before: cursor), to: all.posts)
             pages += 1
         }
-        XCTAssertEqual(all.posts.first?.id, channel, "the thread's first post")
+        XCTAssertEqual(all.posts.first?.id, channel, "the channel's first post")
         XCTAssertEqual(all.posts.first?.title, opened.channel.title)
         XCTAssertEqual(all.posts.count, opened.channel.replyCount + 1)
         XCTAssertEqual(Set(all.posts.map(\.id)).count, all.posts.count)

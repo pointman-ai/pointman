@@ -61,7 +61,7 @@ final class TodayTests: XCTestCase {
         {"telemetryEvents": [
           {"at": "2026-10-05T10:00:00Z", "what": "WHAT_RENAMED", "agent": "cairn", "old": "pm"},
           {"at": "2026-10-05T11:00:00Z", "what": "WHAT_SPAWNED", "agent": "docs-oct5", "by": "gtm", "how": "/spawn", "machine": {"name": "M4 Max"},
-           "thread": {"id": "ch_2850"}},
+           "channel": {"id": "ch_2850"}},
           {"at": "2026-10-05T09:00:00Z", "what": "WHAT_JOINED", "agent": "youtube-22", "by": "youtube-22", "how": "session", "folder": "~/Documents/youtube"},
           {"at": "2026-10-05T12:00:00Z", "what": "WHAT_DESPAWNED", "agent": "docs-oct5", "by": "gtm"}]}
         """#

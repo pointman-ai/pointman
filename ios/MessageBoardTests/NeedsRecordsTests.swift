@@ -52,7 +52,7 @@ final class NeedsRecordsTests: XCTestCase {
                                       "kind": "message", "meta": [:], "created_at": at, "deleted": false, "reply_count": 0,
                                       "attachments": [], "attachment_count": 0, "reactions": [], "mentions": ["james"]]
         return try API.decoder.decode(NeedsYouItem.self, from: JSONSerialization.data(withJSONObject: [
-            "kind": "question", "message": message, "thread": ["id": 649, "title": "UI/UX"],
+            "kind": "question", "message": message, "channel": ["id": 649, "title": "UI/UX"],
             "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]))
     }
 

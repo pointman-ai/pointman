@@ -47,7 +47,7 @@ final class LinkTaskTests: XCTestCase {
         let got = try await BoardV1(api).suggestTasks("post_5", limit: 5, in: "ws_1")
         XCTAssertEqual(core.sent(), [#"POST \#(Typed.path("/tasks:suggest")) {"limit":5,"post":{"id":"post_5"}}"#])
         XCTAssertEqual(got.map(\.task.ref), ["MB-1", "MB-3"])
-        XCTAssertEqual(got.map(\.why), ["names the relay", "same thread"])
+        XCTAssertEqual(got.map(\.why), ["names the relay", "same channel"])
         XCTAssertEqual(got.first?.task.id, "item_1")
     }
 
@@ -256,7 +256,7 @@ final class LinkTaskTests: XCTestCase {
                                                   oldChannel: 3))
         let channel = try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 900, "channel_id": 3, "title": "UI/UX", "author": ["id": 1, "handle": "james", "name": "James", "kind": "human"],
-            "created_at": 1.0, "kind": "thread", "last_post_at": 2.0, "reply_count": 1, "unread": 0, "mentions": 0, "preview": "",
+            "created_at": 1.0, "kind": "channel", "last_post_at": 2.0, "reply_count": 1, "unread": 0, "mentions": 0, "preview": "",
             "attachments": [], "attachment_count": 0] as [String: Any]))
         model.channelCache[900] = ChannelDetail(channel: channel, posts: [post])
         return (model, core)
@@ -317,7 +317,7 @@ final class LinkCore: @unchecked Sendable {
         case Typed.path("/tasks:suggest"):
             state.withLock { $0.sent.append("POST \(path) \(body)") }
             return (200, ["suggestions": [["task": ["id": "task_1"], "score": 0.9, "why": "names the relay"],
-                                          ["task": ["id": "task_3"], "score": 0.4, "why": "same thread"]], "linked": linked])
+                                          ["task": ["id": "task_3"], "score": 0.4, "why": "same channel"]], "linked": linked])
         case Typed.path("/posts:search"):
             return (200, ["posts": [Any](), "items": [["id": "task_3"]] + (wide ? [["id": "task_801"], ["id": "task_44"]] : []), "linked": linked])
         default:

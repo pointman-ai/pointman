@@ -327,7 +327,7 @@ final class MoveTaskTests: XCTestCase {
                                  milestone: Int? = nil, channel: Int? = nil, rank: String = "a", revision: Int = 1,
                                  former: [String] = []) -> [String: Any] {
         var work: [String: Any] = [:]
-        if let channel { work["thread"] = Typed.id("ch", channel) }
+        if let channel { work["channel"] = Typed.id("ch", channel) }
         var extra: [String: Any] = [:]
         if let parent, let p = BoardV1.idNumber(parent) { extra[parentLevel == "epic" ? "epic" : "parentTask"] = Typed.id(parentLevel, p) }
         if let sprint { extra["sprint"] = Typed.id("sprint", sprint) }

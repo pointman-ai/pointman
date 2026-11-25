@@ -175,7 +175,7 @@ final class ExtensionsPageTests: XCTestCase {
             return try decode(Message.self, m)
         }
         let channel = try decode(Channel.self, ["id": 649, "channel_id": 3, "title": "UI/UX", "author": james, "created_at": now - 7200,
-                                                   "kind": "thread", "last_post_at": now - 60, "reply_count": 4, "unread": 0, "mentions": 0,
+                                                   "kind": "channel", "last_post_at": now - 60, "reply_count": 4, "unread": 0, "mentions": 0,
                                                    "preview": "", "attachments": [], "attachment_count": 0])
         model.channelCache[649] = ChannelDetail(channel: channel, posts: [
             try post(649, james, "i want the client logos appearing on agent profile images, in place of the current star icon", ago: 7200),
@@ -546,7 +546,7 @@ final class ExtensionsPageIndex: URLProtocol {
         card("pointman-ai", "codex", "Codex CLI", "0.2.0", "official", "client", true, "OpenAI's coding agent, for agents to run on."),
         card("pointman-ai", "linear", "Linear", "0.5.0", "official", "process", true, "Linear's issues as boards, and their links as pills."),
         card("lumen-dev", "darksky", "Dark Sky", "1.2.0", "verified", "process", true, "Tonight's sky where your machines are."),
-        card("kat-codes", "kanji", "Kanji", "0.1.1", "community", "process", true, "A kanji a day, in a pane by your thread."),
+        card("kat-codes", "kanji", "Kanji", "0.1.1", "community", "process", true, "A kanji a day, in a pane by your channel."),
         card("jdoe", "pomodoro", "Pomodoro", "0.3.0", "community", "process", false, "Work in 25 minutes, then rest."),
     ]
 

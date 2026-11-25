@@ -56,7 +56,7 @@ final class TodayLookTests: XCTestCase {
         func need(_ kind: String, _ id: Int, by: [String: Any], _ body: String, ago: Double, channel: (Int, String),
                   oldChannel: [String: Any] = ["id": 3, "name": "board-eng", "kind": "channel"], decision: [String: Any]? = nil) throws -> NeedsYouItem {
             try decode(NeedsYouItem.self, ["kind": kind, "message": message(id, by: by, body, ago: ago, channel: channel.0, decision: decision),
-                                           "thread": ["id": channel.0, "title": channel.1], "channel": oldChannel])
+                                           "channel": ["id": channel.0, "title": channel.1], "channel": oldChannel])
         }
         func task(_ ref: String, _ title: String, owner: String?, ago: Double) throws -> BoardV1.Item {
             BoardV1.Item(id: "item_\(ref)", level: "task", kind: "task", title: title, state: "Done", category: "done", ref: ref,
@@ -79,7 +79,7 @@ final class TodayLookTests: XCTestCase {
             result(1301, by: shipwright, "✅ **Inbox keeps Needs you on top** on iPhone, iPad and Mac.", ago: 900),
             result(1302, by: boardsmith, "@james ✅ The stream works in production.\nMore below.", ago: 3600),
             result(1303, by: loupe, "✅ `Today` keeps its look, made of blocks", ago: 5400),
-            result(1304, by: shipwright, "**✅ Fixed:** the reply box keeps a draft per thread", ago: 7200),
+            result(1304, by: shipwright, "**✅ Fixed:** the reply box keeps a draft per channel", ago: 7200),
         ]
         let closed = try [task("MB-410", "Needs you and delivery", owner: "shipwright", ago: 1800),
                           task("MB-399", "Agent profiles, the node's half", owner: "loupe", ago: 6000),

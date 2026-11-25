@@ -162,7 +162,7 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(calls.myMember?.muted, true, "a hand leaves the mute as it is")
         let log = await core.log
         XCTAssertEqual(Array(log.suffix(2)), ["update call_1 muted true", "update call_1 hand true"])
-        XCTAssertEqual(calls.live(channel: 7)?.member(Self.me)?.hand, true, "the thread's card hears it too")
+        XCTAssertEqual(calls.live(channel: 7)?.member(Self.me)?.hand, true, "the channel's card hears it too")
     }
 
     func testAMuteCoreRefusesGoesBack() async throws {
@@ -240,7 +240,7 @@ final class CallStoreTests: XCTestCase {
         let calls = CallStore(api: StandInCalls(), me: Self.me)
         var call = CallState(id: "call_3", channel: 5, machine: "mac-m4", state: .starting)
         calls.apply("call.started", call)
-        XCTAssertEqual(calls.live(channel: 5)?.state, .starting, "a starting call is the thread's")
+        XCTAssertEqual(calls.live(channel: 5)?.state, .starting, "a starting call is the channel's")
         call.state = .live
         call.members = [.init(member: "mem_2")]
         call.joined = ["mem_2"]
@@ -339,7 +339,7 @@ final class CallStoreTests: XCTestCase {
         ended.endReason = "END_REASON_SHUTDOWN"
         XCTAssertEqual(CallState(ended)?.state, .ended, "an end reason without a state is an end")
         XCTAssertEqual(CallState(ended)?.endReason, .shutdown)
-        XCTAssertNil(CallState(.init(id: "call_5")), "no thread, no call")
+        XCTAssertNil(CallState(.init(id: "call_5")), "no channel, no call")
 
         let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: "evt_9"), linked: .none))
         XCTAssertEqual(event.type, "call.updated")
@@ -371,7 +371,7 @@ final class CallStoreTests: XCTestCase {
             .init(agent: "mem_17", run: "run_78", channel: 102, oldChannel: 9, oldChannelName: "dm-1-16", dm: true, since: since),
             .init(agent: "mem_18", since: since),
         ])
-        XCTAssertEqual(CallState(typed)?.waiting.first?.oldChannelName, nil, "no Linked: the thread alone, its channel the app's")
+        XCTAssertEqual(CallState(typed)?.waiting.first?.oldChannelName, nil, "no Linked: the channel alone, its channel the app's")
         XCTAssertEqual(CallState(typed)?.waiting.first?.channel, 101)
 
         let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: "evt_9"), linked: linked))

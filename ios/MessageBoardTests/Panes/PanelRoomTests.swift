@@ -55,9 +55,9 @@ final class PanelRoomTests: XCTestCase {
         tiles.newPane(.channel(1))
         tiles.room = CGSize(width: 800, height: 1100)
         tiles.newPane(PanelContent(kind: .inbox))
-        XCTAssertEqual(tiles.tree.shape, "v50(thread,inbox)")
+        XCTAssertEqual(tiles.tree.shape, "v50(channel,inbox)")
         tiles.room = CGSize(width: 1400, height: 800)
         tiles.newPane(PanelContent(kind: .page))
-        XCTAssertEqual(tiles.tree.shape, "v50(thread,h50(inbox,page))")
+        XCTAssertEqual(tiles.tree.shape, "v50(channel,h50(inbox,page))")
     }
 }

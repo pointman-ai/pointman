@@ -418,7 +418,7 @@ struct NeedsYouRowBefore: View {
                         Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
-                Text(item.channel.title ?? "Thread \(item.channel.id)").fontWeight(.semibold)
+                Text(item.channel.title ?? "Channel \(item.channel.id)").fontWeight(.semibold)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium)
                  + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(m.body), me: model.me?.handle)).foregroundStyle(.secondary))   // @you red (brand v2)

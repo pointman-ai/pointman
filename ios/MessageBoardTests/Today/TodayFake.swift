@@ -57,7 +57,7 @@ enum TodayFake {
         let items: [JSONValue] = s.needs.prefix(3).map { item in
             let m = item.message
             var o: [String: JSONValue] = [
-                "id": .string("post_\(m.id)"), "title": .string(item.channel.title ?? "Thread \(item.channel.id)"),
+                "id": .string("post_\(m.id)"), "title": .string(item.channel.title ?? "Channel \(item.channel.id)"),
                 "subtitle": .string(m.body), "at": .string(iso(m.createdAt)),
                 "icon": .string(item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill"),
                 "tone": .string("bad"), "badge": .string(item.label),

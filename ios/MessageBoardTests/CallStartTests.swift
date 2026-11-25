@@ -435,7 +435,7 @@ final class CallStartTests: XCTestCase {
                     ("loupe", "First audio is 0.1 s for Kokoro, 0.2 for Orpheus."), ("james", "Kokoro then. Cairn, can you file it?"),
                     ("cairn", "Filed as VOICE-18, under the engine."), ("james", "Thanks. Anything else before we stop?"),
                     ("loupe", "Only the barge-in timing: 0.24 s, inside Spark's rule."), ("cairn", "That's fine for tonight."),
-                    ("james", "Good."), ("loupe", "I'll post the bench in the thread."), ("cairn", "And I'll review it."),
+                    ("james", "Good."), ("loupe", "I'll post the bench in the channel."), ("cairn", "And I'll review it."),
                     ("james", "Talk tomorrow."), ("loupe", "Bye."), ("cairn", "Bye.")]
         let lines = said.enumerated().map { i, line -> String in
             let at = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600 + Double(i) * 50))
@@ -490,7 +490,7 @@ final class CallStartTests: XCTestCase {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         let needsRow = NeedsRecordRow(record: NeedRecord(id: "core/calls/call_5", state: "blocked", title: "@loupe started a call in “v1”",
-                                                         msg: "Join it from its card in the thread.",
+                                                         msg: "Join it from its card in the channel.",
                                                          action: NeedAction(label: "Join", open: "pointman://channel/21421?post=950"),
                                                          version: 1, updatedAt: Date().timeIntervalSince1970 - 42)) { _ in }
         let picking = Binding.constant(false)
@@ -567,7 +567,7 @@ final class CallStartTests: XCTestCase {
 
 /// Core saying no to a join.
 private struct Refused: LocalizedError {
-    var errorDescription: String? { "You can't see that thread" }
+    var errorDescription: String? { "You can't see that channel" }
 }
 
 /// CallStore as the views see it, kept here: what's asked of it, in order.
