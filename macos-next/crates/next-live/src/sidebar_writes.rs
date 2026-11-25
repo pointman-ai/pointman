@@ -1,17 +1,17 @@
 //! Your sidebar's groups and your channels on core (MB-821; next_board::sidebar_groups): ListGroups, then CreateGroup,
 //! UpdateGroup, DeleteGroup and MoveChannel; a channel's rename (UpdateChannel), archive and restore, join and leave,
 //! Mark Read (UpdateChannelReadState), and Browse channels (BrowseChannels). Each write shows here at once, then goes on
-//! the writer (writes.rs); one core turns down is put back, its line waiting for the app. Making a group and joining a
-//! channel wait for core's answer: only it knows the group's id, and the channel as your list has it.
+//! the writer (writes.rs); one core turns down is put back, its line waiting for the app. Making a group waits for
+//! core's answer, as making a channel does (create.rs): only core knows its id. Joining shows when core answers.
 
 use std::sync::Arc;
 
-use next_board::sidebar_groups::{self as sg, Group, Spot};
-use next_board::{Channel, ListLoad, pb};
+use next_board::sidebar_groups::{self as sg, Spot};
+use next_board::{Channel, Group, ListLoad, pb};
 use pointman_client::Client;
 use serde_json::Value;
 
-use crate::writes::{Back, Job, Work, not_found, send, send_work, words};
+use crate::writes::{Back, Job, not_found, send, words};
 use crate::{Shared, State, Want, call_as, failed};
 
 /// What's kept of your groups and of Browse channels.
@@ -31,7 +31,7 @@ pub(crate) fn list(shared: &Shared, client: &Client) -> Result<(), String> {
         e.to_string()
     })?;
     let mut st = shared.state.lock().unwrap();
-    st.sidebar.groups = got.groups.iter().map(sg::of).collect();
+    st.sidebar.groups = got.groups;
     st.sidebar.load = Some(ListLoad::Loaded);
     Ok(())
 }
@@ -58,20 +58,30 @@ pub(crate) fn browse_now(shared: &Shared, client: &Client, query: &str) -> Resul
     }
 }
 
-/// Browse's channels for `query` as kept, asked for when they're another query's (what was shown stays until they come).
-pub(crate) fn browse(shared: &Shared, query: &str) -> (Vec<Channel>, ListLoad) {
+/// Browse's words: asked of core unless they're the ones it has or is asking (what was shown stays until they come).
+pub(crate) fn browse(shared: &Shared, query: &str) {
     let query = query.trim();
-    let mut st = shared.state.lock().unwrap();
-    if let Some((q, channels, load)) = &st.sidebar.browse
-        && q == query
     {
-        return (channels.clone(), load.clone());
+        let mut st = shared.state.lock().unwrap();
+        if st.sidebar.browse.as_ref().is_some_and(|(q, _, load)| q == query && !matches!(load, ListLoad::Failed { .. })) {
+            return;
+        }
+        let kept = st.sidebar.browse.take().map(|(_, c, _)| c).unwrap_or_default();
+        st.sidebar.browse = Some((query.to_string(), kept, ListLoad::Loading));
     }
-    let kept = st.sidebar.browse.take().map(|(_, c, _)| c).unwrap_or_default();
-    st.sidebar.browse = Some((query.to_string(), kept.clone(), ListLoad::Loading));
-    drop(st);
+    shared.changed();
     shared.want(Want::Browse(query.to_string()));
-    (kept, ListLoad::Loading)
+}
+
+/// What Browse has for `query`: None until core has answered it.
+pub(crate) fn browsed(shared: &Shared, query: &str) -> Option<Vec<Channel>> {
+    let st = shared.state.lock().unwrap();
+    st.sidebar.browse.as_ref().filter(|(q, _, load)| q == query.trim() && !matches!(load, ListLoad::Loading)).map(|(_, c, _)| c.clone())
+}
+
+pub(crate) fn browse_load(shared: &Shared, query: &str) -> ListLoad {
+    let st = shared.state.lock().unwrap();
+    st.sidebar.browse.as_ref().filter(|(q, ..)| q == query.trim()).map_or(ListLoad::Loading, |(_, _, load)| load.clone())
 }
 
 /// Browse read again the next time it's shown.
@@ -106,43 +116,21 @@ fn change(shared: &Arc<Shared>, client: &Client, method: &'static str, req: Valu
     Ok(())
 }
 
-/// CreateGroup, then MoveChannel for the channel it's made for; both in one turn of the writer, so the move has its id.
-/// The group shows when core answers.
-pub(crate) fn create_group(shared: &Arc<Shared>, client: &Client, name: &str, channel: Option<&str>) -> Result<(), String> {
+/// CreateGroup, last: the group as core made it, or its words.
+pub(crate) fn create_group(shared: &Shared, client: &Client, name: &str) -> Result<Group, String> {
     let name = sg::checked(name, "group")?;
-    let channel = channel.map(str::to_string);
-    let asked = channel.clone();
-    send_work(shared, client, Work::Run {
-        run: Box::new(move |_, client| {
-            let made: pb::CreateGroupResponse =
-                call_as(client, "CreateGroup", serde_json::json!({"name": name})).map_err(|e| e.to_string())?;
-            let group = made.group.into_option().ok_or("Core's answer had no group.")?;
-            let moved = match &asked {
-                Some(c) => {
-                    let spot = Spot { group: Some(group.id.clone()), after: None };
-                    call_as::<Value>(client, "MoveChannel", sg::move_request(c, &spot)).is_ok()
-                }
-                None => false,
-            };
-            Ok(serde_json::json!({"id": group.id, "name": group.name, "moved": moved}))
-        }),
-        back: Box::new(|_, e| Some(format!("{}: {}", sg::GROUP_REFUSED, words(e)))),
-        took: Box::new(move |st, v| {
-            let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-            let id = text("id");
-            if !st.sidebar.groups.iter().any(|g| g.id == id) {
-                st.sidebar.groups.push(Group { id: id.clone(), name: text("name"), ..Default::default() });
-            }
-            match &channel {
-                Some(c) if v.get("moved").and_then(Value::as_bool) == Some(true) => {
-                    sg::place(&mut st.sidebar.groups, c, &Spot { group: Some(id), after: None });
-                }
-                Some(_) => st.refused.push(sg::MOVE_REFUSED.into()),
-                None => {}
-            }
-        }),
-    });
-    Ok(())
+    let made: pb::CreateGroupResponse = call_as(client, "CreateGroup", serde_json::json!({"name": name})).map_err(|e| match failed(&e) {
+        ListLoad::Failed { why, .. } => why,
+        _ => sg::GROUP_REFUSED.into(),
+    })?;
+    let group = made.group.into_option().ok_or("Core's answer had no group.")?;
+    let mut st = shared.state.lock().unwrap();
+    if !st.sidebar.groups.iter().any(|g| g.id == group.id) {
+        st.sidebar.groups.push(group.clone());
+    }
+    drop(st);
+    shared.changed();
+    Ok(group)
 }
 
 pub(crate) fn rename_group(shared: &Arc<Shared>, client: &Client, group: &str, name: &str) -> Result<(), String> {
@@ -170,8 +158,9 @@ pub(crate) fn move_group(shared: &Arc<Shared>, client: &Client, group: &str, aft
     change(shared, client, "UpdateGroup", sg::move_group_request(group, after), sg::GROUP_MOVE_REFUSED, |gs| sg::place_group(gs, group, after))
 }
 
-pub(crate) fn move_channel(shared: &Arc<Shared>, client: &Client, channel: &str, spot: &Spot) -> Result<(), String> {
-    change(shared, client, "MoveChannel", sg::move_request(channel, spot), sg::MOVE_REFUSED, |gs| sg::place(gs, channel, spot))
+pub(crate) fn move_channel(shared: &Arc<Shared>, client: &Client, channel: &str, group: Option<&str>, after: Option<&str>) -> Result<(), String> {
+    let spot = Spot { group: group.map(str::to_string), after: after.map(str::to_string) };
+    change(shared, client, "MoveChannel", sg::move_request(channel, &spot), sg::MOVE_REFUSED, |gs| sg::place(gs, channel, &spot))
 }
 
 /// Its new name at once, then UpdateChannel; the old one back if core turns it down and it's still this one.
@@ -280,7 +269,7 @@ mod tests {
     use std::time::Duration;
 
     use next_board::Board;
-    use next_board::sidebar_groups::{Spot, group_of};
+    use next_board::sidebar_groups::{group_of, ids};
     use serde_json::{Value, json};
 
     use crate::LiveBoard;
@@ -349,23 +338,24 @@ mod tests {
         let (b, _) = open();
         let g = &b.groups()[0];
         assert_eq!((g.id.as_str(), g.name.as_str(), g.folded), ("grp_1", "Work", true));
-        assert_eq!(g.channels, ["ch_3"]);
+        assert_eq!(ids(g).collect::<Vec<_>>(), ["ch_3"]);
     }
 
     #[test]
     fn a_channel_moves_at_once_then_core_is_told() {
         let (mut b, sent) = open();
-        b.move_channel("ch_2", &Spot { group: Some("grp_1".into()), after: Some("ch_3".into()) }).unwrap();
-        assert_eq!(b.groups()[0].channels, ["ch_3", "ch_2"], "at once");
+        b.move_channel("ch_2", Some("grp_1"), Some("ch_3")).unwrap();
+        assert_eq!(ids(&b.groups()[0]).collect::<Vec<_>>(), ["ch_3", "ch_2"], "at once");
         wait_for("core told", || sent.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p.ends_with("/channels/ch_2/move")));
     }
 
     #[test]
-    fn a_new_group_shows_with_the_channel_it_was_made_for() {
-        let (mut b, sent) = open();
-        b.create_group("Ops", Some("ch_2")).unwrap();
-        wait_for("the group", || sent.lock().unwrap().iter().any(|(_, p, _)| p.ends_with("/move")));
-        wait_for("it's shown", || b.groups().iter().any(|g| g.name == "Ops"));
+    fn a_new_group_shows_as_core_made_it() {
+        let (mut b, _) = open();
+        let made = b.create_group(" Ops ").unwrap();
+        assert_eq!((made.id.as_str(), made.name.as_str()), ("grp_2", "Ops"));
+        assert!(b.groups().iter().any(|g| g.id == "grp_2"), "at once");
+        assert_eq!(b.create_group("refused").unwrap_err(), "not that name", "core's words");
     }
 
     #[test]
@@ -385,7 +375,8 @@ mod tests {
     #[test]
     fn a_channel_joined_from_browse_is_yours() {
         let (mut b, _) = open();
-        wait_for("browse", || b.browse("").0.iter().any(|c| c.id == "ch_9"));
+        b.browse("");
+        wait_for("browse", || b.browsed("").is_some_and(|l| l.iter().any(|c| c.id == "ch_9")));
         b.join_channel("ch_9").unwrap();
         wait_for("it's yours", || b.channels().iter().any(|c| c.id == "ch_9"));
         assert!(group_of(&b.groups(), "ch_9").is_none());
