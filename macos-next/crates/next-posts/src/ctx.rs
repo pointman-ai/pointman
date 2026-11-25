@@ -268,6 +268,9 @@ pub struct PostItem {
     pub show_header: bool,
     /// the post it answers, as "name: its first words"
     pub quote: Option<(String, String)>,
+    /// in the channel, a reply shown there too: the thread it's in, by its first post, and that post's first words (empty
+    /// when the board hasn't it): "Replied in a thread: …" (MB-827)
+    pub thread_of: Option<(String, String)>,
     /// picked with the keyboard, the keys in the posts: its tasks' and links' chips show (at rest a post has none,
     /// MessageViews.swift:244)
     pub selected: bool,
@@ -289,7 +292,7 @@ pub struct PostItem {
     /// the first post you hadn't read when the thread opened: the thread's unread count then, for the "N new" line
     /// over it (ReadPlace.swift's NewPostsDivider)
     pub new_posts: Option<usize>,
-    /// in a side thread's view: no "N replies ›" line under it (it's that thread); on its root, how many replies
+    /// in a thread's view: no "N replies ›" line under it (it's that thread); on its root, how many replies
     /// follow, for the "N replies" rule under it (SideThread.swift:333)
     pub in_side: bool,
     pub side_replies: Option<usize>,

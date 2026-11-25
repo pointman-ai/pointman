@@ -301,7 +301,9 @@ impl Root {
         let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
         let (root, replies) = {
             let b = self.board.borrow();
-            let Some(root) = b.posts(&thread).get(ix).map(|p| p.id.clone()) else { return false };
+            // a reply shown in the channel too: the thread it's in
+            let Some(p) = b.posts(&thread).get(ix).cloned() else { return false };
+            let root = p.in_thread.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty()).unwrap_or(p.id);
             let n = b.activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.thread.as_option().map(|s| s.replies)).unwrap_or(0);
             (root, n)
         };
