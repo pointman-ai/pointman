@@ -1,4 +1,4 @@
-//! The extensions manager (VEL-189): a grid of the workspace's extensions, as cards (James's picture, pointman://asset/7779),
+//! The extensions manager (VEL-189): a grid of the workspace's extensions, as cards,
 //! and each one's page: what it is, the machines it's on with each one's version and state, its panes, its commands, and
 //! Add, Update and Remove. What it says and does is iOS's (ios/MessageBoard/Marketplace/ExtensionsManager.swift).
 //!
