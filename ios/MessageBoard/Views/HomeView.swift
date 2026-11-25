@@ -62,6 +62,10 @@ struct HomeSections: View {
 
     var body: some View {
         let groups = home.groups(model)
+        let rows = model.columns ? [Tab.threads] : PhoneTabs.homeRows(model.tabs)
+        if !rows.isEmpty {
+            Section { ForEach(rows) { place($0).homeRow(open: false) } }
+        }
         if model.channels.isEmpty && groups.isEmpty, let failure = model.boardError ?? home.failure {
             LoadFailedRow(failure: failure) { await home.refresh(model) }.homeRow()
         } else if home.waits(model) || (model.channels.isEmpty && model.me == nil) {
@@ -82,6 +86,24 @@ struct HomeSections: View {
                 .homeRow()
                 .accessibilityIdentifier("browse-channels")
             }
+        }
+    }
+
+    /// Today, Needs you or Threads over your groups: on top of Home; on the iPad, Threads in Home's place.
+    @ViewBuilder private func place(_ tab: Tab) -> some View {
+        if model.columns {
+            Button { model.sidebarPick = SidebarPick(tab) } label: {
+                HStack {
+                    PlaceLabel(title: tab.name, symbol: tab.symbol)
+                    Spacer(minLength: Space.s)
+                    PlaceBadge(tab: tab)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("place-\(tab.rawValue)")
+        } else {
+            PlaceRow(tab: tab)
         }
     }
 }

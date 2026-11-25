@@ -43,6 +43,10 @@ struct DiskCache {
     func today() -> KeptToday? { read("today-page.json") }
     func save(today: KeptToday) { write(today, "today-page.json") }
 
+    /// the threads you follow (FollowedThreads)
+    func follows() -> [ThreadFollow]? { read("flat/follows.json") }
+    func save(follows: [ThreadFollow]) { write(follows, "flat/follows.json") }
+
     func board() -> KeptBoard? { read("flat/board.json") }
     func save(board: KeptBoard) { write(board, "flat/board.json") }
 

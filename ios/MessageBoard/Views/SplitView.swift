@@ -77,6 +77,7 @@ struct SplitView: View {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
         case .projects: ProjectsView()
         case .board: HomeView()
+        case .threads: ThreadsListView()
         case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
         }
     }
@@ -149,7 +150,7 @@ struct BoardSidebar: View {
         switch pick {
         case .today: .today
         case .projects: .projects
-        case .board: .board
+        case .board, .threads: .board
         }
     }
 
