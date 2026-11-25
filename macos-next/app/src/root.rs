@@ -4368,7 +4368,7 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Channel("ch_32002".into())));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()), None, "not here yet");
         fixture.borrow_mut().threads_later.clear();
-        fixture.borrow_mut().create_channel("another", None).unwrap();
+        next_board::Board::create_channel(&mut *fixture.borrow_mut(), "another", None).unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_32002"));
     }
