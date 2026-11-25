@@ -144,7 +144,7 @@ fn s01d_a_paste_goes_in_whole(cx: &mut TestAppContext) {
 
 /// A post in the API's own JSON, by `who`, at the end of `thread` (as the stream would bring it).
 fn post_json(id: &str, thread: &str, who: (&str, &str), blocks: serde_json::Value) -> next_board::Post {
-    serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": thread}, "author": {"id": who.0, "name": who.1},
+    serde_json::from_value(serde_json::json!({"id": id, "channel": {"id": thread}, "author": {"id": who.0, "name": who.1},
         "createdAt": "2026-11-07T09:30:00Z", "blocks": blocks}))
     .expect("a post")
 }
