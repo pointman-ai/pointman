@@ -47,7 +47,7 @@ struct BoardV1 {
         let status: Int
         let code: String
         let message: String
-        /// the field it's about, when core names one (a 409 on `thread`: it's archived, MB-638)
+        /// the field it's about, when core names one (a 409 on `channel`: it's archived, MB-638)
         var field: String? = nil
         var errorDescription: String? { message }
     }
@@ -113,10 +113,10 @@ struct BoardV1 {
     /// Events neither app uses: every agent's rows at work changing ended the long poll about once a
     /// second on James's board (with run and status events, 25-81 polls a minute, thread 7376 [7455]).
     static let ignored = ["work.updated"]
-    /// Events that change something in place and can wait a few seconds: a thread's status and faces, a
+    /// Events that change something in place and can wait a few seconds: a channel's status and faces, a
     /// run's step, a job, a project's item, a reaction, an agent's settings, a machine's node. They come
     /// together, every `gatherFor` seconds at most, or at once with a post.
-    static let gathered = ["thread.status", "thread.present", "run.updated", "job.updated", "item.created",
+    static let gathered = ["channel.status", "channel.present", "run.updated", "job.updated", "item.created",
                            "item.updated", "item.moved", "reaction.changed", "agent.updated", "node.updated"]
     static let gatherFor = 5.0
 
@@ -125,8 +125,8 @@ struct BoardV1 {
 
     /// POSTs core never takes twice, so sent again after a lost connection as a read is (Wire.repeatable):
     /// a decision's answer or settling (once per decision; a second says it's decided), an approval or
-    /// a refusal, a permission's approve or decline, marking read or seen, a side thread's follow
-    /// done, Needs you's done. A new post or thread isn't on it: its Idempotency-Key covers it, and
+    /// a refusal, a permission's approve or decline, marking read or seen, a thread's follow
+    /// done, Needs you's done. A new post or channel isn't on it: its Idempotency-Key covers it, and
     /// unsent it stays in the outbox with Retry.
     static let repeatable: Set<String> = ["answerDecision", "settleDecision", "approveApproval", "denyApproval", "approvePermission",
                                           "declinePermission", "updateThreadReadState", "updateChannelReadState",
@@ -352,56 +352,56 @@ struct BoardV1 {
         var pageUrl: String
     }
 
-    /// A thread's screen in one request (MB-313): its head, its newest posts (`newest` of them, oldest
+    /// A channel's screen in one request (MB-313): its head, its newest posts (`newest` of them, oldest
     /// first, as the apps' own models) with the cursor for the posts before those (`earlier`; nil when
-    /// they start at the thread's first post), its pins, the runs going on in it, and who to suggest after
-    /// "@" in its reply box (as …/available gives them for the thread).
-    func threadScreen(_ id: Int, in ws: String, newest: Int = ThreadPages.first)
-        async throws -> (detail: ThreadDetail?, runs: [AgentRun], mentions: [MentionCandidate]) {
-        let got = try await typedThread("thr_\(id)", in: ws, posts: newest, runs: true, available: true)
+    /// they start at the channel's first post), its pins, the runs going on in it, and who to suggest after
+    /// "@" in its reply box (as …/available gives them for the channel).
+    func channelScreen(_ id: Int, in ws: String, newest: Int = ChannelPages.first)
+        async throws -> (detail: ChannelDetail?, runs: [AgentRun], mentions: [MentionCandidate]) {
+        let got = try await typedChannel("ch_\(id)", in: ws, posts: newest, runs: true, available: true)
         let linked = Linked(got.linked)
         return (V1Models.detail(got), (got.runs ?? []).compactMap { V1Models.run($0, linked: linked) },
                 (got.available ?? []).compactMap { V1Models.candidate($0, linked: linked) })
     }
 
-    /// A thread with only the posts after `post` (the newest a screen has from core), oldest first:
-    /// what a new post's reload needs, not the whole thread again (MB-200). `more`: over a page of them.
+    /// A channel with only the posts after `post` (the newest a screen has from core), oldest first:
+    /// what a new post's reload needs, not the whole channel again (MB-200). `more`: over a page of them.
     /// Its pins come in its head's answer: two requests, not three.
-    func threadDetail(_ id: Int, in ws: String, after post: Int) async throws -> (detail: ThreadDetail?, more: Bool) {
-        let thr = "thr_\(id)"
-        async let head = typedThread(thr, in: ws, posts: nil)
-        let page = try await posts(thr, in: ws, after: "post_\(post)")
+    func channelDetail(_ id: Int, in ws: String, after post: Int) async throws -> (detail: ChannelDetail?, more: Bool) {
+        let ch = "ch_\(id)"
+        async let head = typedChannel(ch, in: ws, posts: nil)
+        let page = try await posts(ch, in: ws, after: "post_\(post)")
         guard let h = V1Models.detail(try await head) else { return (nil, page.next != nil) }
-        return (ThreadDetail(thread: h.thread, posts: page.items, present: h.present, status: h.status), page.next != nil)
+        return (ChannelDetail(channel: h.channel, posts: page.items, present: h.present, status: h.status), page.next != nil)
     }
 
-    /// A thread's head (GetThread) with its pins, its newest `posts` of them when asked, and the runs going on in it
+    /// A channel's head (GetChannel) with its pins, its newest `posts` of them when asked, and the runs going on in it
     /// and who's available to mention there when asked.
-    func typedThread(_ thr: String, in ws: String, posts: Int?, pins: Bool = true, runs: Bool = false,
-                     available: Bool = false) async throws -> Components.Schemas.GetThreadResponse {
-        let query = Operations.GetThread.Input.Query(includePosts: posts == nil ? nil : true, includePins: pins ? true : nil,
-                                                     limit: posts.map(Int32.init), includeRuns: runs ? true : nil,
-                                                     includeAvailable: available ? true : nil)
-        switch try await client.getThread(path: .init(workspace_id: ws, thread_id: thr), query: query) {
+    func typedChannel(_ ch: String, in ws: String, posts: Int?, pins: Bool = true, runs: Bool = false,
+                      available: Bool = false) async throws -> Components.Schemas.GetChannelResponse {
+        let query = Operations.GetChannel.Input.Query(includePosts: posts == nil ? nil : true, includePins: pins ? true : nil,
+                                                      limit: posts.map(Int32.init), includeRuns: runs ? true : nil,
+                                                      includeAvailable: available ? true : nil)
+        switch try await client.getChannel(path: .init(workspace_id: ws, channel_id: ch), query: query) {
         case .ok(let ok): return try ok.body.json
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// The runs going on in a thread, in its head's answer (MB-313).
-    func threadRuns(_ id: Int, in ws: String) async throws -> [AgentRun] {
-        let got = try await typedThread("thr_\(id)", in: ws, posts: nil, pins: false, runs: true)
+    /// The runs going on in a channel, in its head's answer (MB-313).
+    func channelRuns(_ id: Int, in ws: String) async throws -> [AgentRun] {
+        let got = try await typedChannel("ch_\(id)", in: ws, posts: nil, pins: false, runs: true)
         let linked = Linked(got.linked)
         return (got.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
     }
 
-    /// Every file in a thread, first to last and each version once, for the media pager: each version's renditions from
-    /// its summary in Linked.
-    func threadFiles(_ id: Int, in ws: String) async throws -> [ThreadMedia] {
-        switch try await client.listThreadFiles(path: .init(workspace_id: ws, thread_id: "thr_\(id)")) {
+    /// Every file in a channel and its threads, first to last and each version once, for the media pager: each version's
+    /// renditions from its summary in Linked.
+    func channelFiles(_ id: Int, in ws: String) async throws -> [ChannelMedia] {
+        switch try await client.listChannelFiles(path: .init(workspace_id: ws, channel_id: "ch_\(id)")) {
         case .ok(let ok):
             let got = try ok.body.json, linked = Linked(got.linked)
-            return (got.threadFiles ?? []).compactMap { V1Models.media($0, linked: linked) }
+            return (got.channelFiles ?? []).compactMap { V1Models.media($0, linked: linked) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

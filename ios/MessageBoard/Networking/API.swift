@@ -87,7 +87,7 @@ struct API {
         let v1 = v1
         let got = try await v1.launch(in: try await ws(), since: since)
         let me = got.me?.me.map(BoardV1.Me.init)
-        if let me { await v1.learn(me) }                  // first: channels are titled by who you are
+        if let me { await v1.learn(me) }                  // first: DMs are titled by who you are
         let agents = got.agents.map { a in
             let linked = Linked(a.linked)
             return Dictionary((a.agents ?? []).compactMap { BoardV1.Agent($0, linked: linked) }.map { ($0.handle, $0) },
@@ -99,7 +99,7 @@ struct API {
             members: got.members.map { ($0.members ?? []).map { V1Models.member($0, agents: agents) } },
             channels: got.channels.map { c in
                 let linked = Linked(c.linked)
-                return (c.channels ?? []).compactMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) }
+                return (c.channels ?? []).compactMap { V1Models.channel($0, linked: linked) }
             },
             inbox: got.inbox.map { V1Models.inbox($0) },
             needsYou: got.needsYou.map { n in
@@ -163,160 +163,160 @@ struct API {
         var errors: [String: String]
     }
 
-    // MARK: channels
+    // MARK: channels and your groups
 
-    func channels() async throws -> [Channel] {
-        let ws = try await ws()
-        let got = try await v1.channels(in: ws)
-        return got.channels.compactMap { V1Models.channel($0, linked: got.linked, me: Directory.shared.me) }
+    /// Your channels and DMs, every page. `archived`: only the archived ones (true), only the open ones (false), or both.
+    func channels(archived: Bool? = false) async throws -> [Channel] {
+        try await v1.channels(in: try await ws(), archived: archived)
     }
 
-    func channel(_ id: Int) async throws -> Channel {
-        guard let channel = try await channels().first(where: { $0.id == id }) else {
-            throw BoardV1.Failure(status: 404, code: "not_found", message: "That channel isn't here any more.")
-        }
-        return channel
+    func channel(_ id: Int) async throws -> Channel { try await v1.channel("ch_\(id)", in: try await ws()) }
+
+    /// The channels you're not in, newest first, with the words in their name or topic; `after`: the last page's `next`.
+    func browseChannels(_ query: String? = nil, after: String? = nil, limit: Int = 50) async throws -> ChannelPage {
+        let page = try await v1.browse(query, in: try await ws(), after: after, limit: limit)
+        return ChannelPage(channels: page.items, hasMore: page.next != nil, next: page.next)
     }
 
-    func createChannel(name: String, topic: String?) async throws -> Channel {
-        let (made, linked) = try await v1.newChannel(name, topic: topic, in: try await ws())
-        return try V1Models.channel(made, linked: linked, me: Directory.shared.me).orThrow()
+    /// Makes a channel, with its first post when there's something to say: you're in it.
+    func createChannel(name: String, topic: String? = nil, body: String = "", attachments: [(Int, Int?)] = []) async throws -> Channel {
+        try await v1.newChannel(name, topic: topic, text: body, files: attachments.map { "file_\($0.0)" }, in: try await ws())
     }
 
     func renameChannel(_ id: Int, to name: String) async throws -> Channel {
-        let (c, linked) = try await v1.renameChannel("ch_\(id)", in: try await ws(), to: name)
-        return try V1Models.channel(c, linked: linked, me: Directory.shared.me).orThrow()
+        try await v1.renameChannel("ch_\(id)", in: try await ws(), to: name)
     }
 
-    func deleteChannel(_ id: Int) async throws {
-        try await v1.deleteChannel("ch_\(id)", in: try await ws())
+    /// Archives a channel, or brings it back (MB-638): the channel as core has it now.
+    func archiveChannel(_ id: Int) async throws -> Channel { try await v1.archiveChannel("ch_\(id)", in: try await ws()) }
+    func restoreChannel(_ id: Int) async throws -> Channel { try await v1.restoreChannel("ch_\(id)", in: try await ws()) }
+
+    func joinChannel(_ id: Int) async throws -> Channel { try await v1.joinChannel("ch_\(id)", in: try await ws()) }
+    func leaveChannel(_ id: Int) async throws { try await v1.leaveChannel("ch_\(id)", in: try await ws()) }
+    func channelMembers(_ id: Int) async throws -> [Member] { try await v1.channelMembers("ch_\(id)", in: try await ws()) }
+
+    /// The DM with these people: one per set of people.
+    func openDM(with handles: [String]) async throws -> Channel {
+        try await v1.openDM(with: handles, in: try await ws())
     }
 
-    func restoreChannel(_ id: Int) async throws -> Channel {
-        let (c, linked) = try await v1.restoreChannel("ch_\(id)", in: try await ws())
-        return try V1Models.channel(c, linked: linked, me: Directory.shared.me).orThrow()
+    /// Your groups, in your order.
+    func groups() async throws -> [ChannelGroup] { try await v1.groups(in: try await ws()) }
+    func createGroup(_ name: String) async throws -> ChannelGroup { try await v1.newGroup(name, in: try await ws()) }
+    func renameGroup(_ id: Int, to name: String) async throws -> ChannelGroup {
+        try await v1.editGroup("grp_\(id)", in: try await ws(), name: name)
+    }
+    func foldGroup(_ id: Int, _ folded: Bool) async throws -> ChannelGroup {
+        try await v1.editGroup("grp_\(id)", in: try await ws(), folded: folded)
+    }
+    /// Puts a group after another, or first.
+    func moveGroup(_ id: Int, after: Int?) async throws -> ChannelGroup {
+        try await v1.editGroup("grp_\(id)", in: try await ws(), after: .some(after.map { "grp_\($0)" }))
+    }
+    func deleteGroup(_ id: Int) async throws { try await v1.deleteGroup("grp_\(id)", in: try await ws()) }
+    /// Puts a channel in one of your groups (nil: none), after another there (nil: first); the group it's in now.
+    func moveChannel(_ id: Int, to group: Int?, after: Int? = nil) async throws -> ChannelGroup? {
+        try await v1.moveChannel("ch_\(id)", to: group.map { "grp_\($0)" }, after: after.map { "ch_\($0)" }, in: try await ws())
     }
 
-    func openDM(with handle: String) async throws -> Channel {
-        let (dm, linked) = try await v1.openDM(with: [handle], in: try await ws())
-        return try V1Models.channel(dm, linked: linked, me: Directory.shared.me).orThrow()
-    }
+    // MARK: posts
 
-    // MARK: threads and posts
-
-    /// A channel's threads, latest activity first; `after`: the last page's `next`. `archived`: only the archived ones
-    /// (true), only the open ones (false), or both (nil; MB-638).
-    func threads(in channel: Int, after: String? = nil, limit: Int = 40, archived: Bool? = nil) async throws -> ThreadPage {
-        let page = try await v1.threads("ch_\(channel)", in: try await ws(), after: after, limit: min(limit, 100), archived: archived)
-        return ThreadPage(threads: page.items, hasMore: page.next != nil, next: page.next)
-    }
-
-    /// Archives a thread, or brings it back (MB-638): the thread as core has it now.
-    func archiveThread(_ id: Int) async throws -> ForumThread { try await v1.archiveThread("thr_\(id)", in: try await ws()) }
-    func restoreThread(_ id: Int) async throws -> ForumThread { try await v1.restoreThread("thr_\(id)", in: try await ws()) }
-
-    /// Your unread posts that @mention you in a channel or one of its threads, oldest first: the ones its @N counts
-    /// (MB-611). Nil from a core without them yet (a 404), where the badge works them out itself (MentionWalk.unseen).
-    func mentions(in channel: Int, thread: Int? = nil) async throws -> [MentionStop]? {
+    /// Your unread posts that @mention you in a channel and its threads, oldest first: the ones its @N counts (MB-611).
+    func mentions(in channel: Int) async throws -> [MentionStop] {
         let ws = try await ws()
         var stops: [MentionStop] = []
         var after: String?
-        do {
-            for _ in 0..<5 {
-                let page = try await v1.mentions(in: "ch_\(channel)", thread: thread.map { "thr_\($0)" }, ws: ws, after: after)
-                stops += page.items.compactMap { m in
-                    guard let post = BoardV1.number(m.post), let t = BoardV1.number(m.thread) else { return nil }
-                    return MentionStop(thread: t, post: post, order: post)
-                }
-                guard let next = page.next else { break }
-                after = next
+        for _ in 0..<5 {
+            let page = try await v1.mentions(in: "ch_\(channel)", ws: ws, after: after)
+            stops += page.items.compactMap { m in
+                guard let post = BoardV1.number(m.post), let ch = BoardV1.number(m.channel) else { return nil }
+                return MentionStop(channel: ch, post: post, order: post, inThread: BoardV1.number(m.inThread))
             }
-        } catch let failure as BoardV1.Failure where failure.status == 404 && stops.isEmpty {
-            return nil
+            guard let next = page.next else { break }
+            after = next
         }
         return stops
     }
 
-    func startThread(in channel: Int, title: String, body: String, attachments: [(Int, Int?)] = []) async throws -> ForumThread {
-        try await v1.newThread(in: "ch_\(channel)", ws: try await ws(), title: title, text: body,
-                               files: attachments.map { "file_\($0.0)" })
-    }
-
-    /// A thread's screen in one request (MB-313): the thread with its newest posts (MB-200: `earlier`
+    /// A channel's screen in one request (MB-313): the channel with its newest posts (MB-200: `earlier`
     /// pages back, `earlierPosts`) and pins, and the runs going on in it.
-    func threadScreen(_ id: Int) async throws -> (detail: ThreadDetail, runs: [AgentRun]) {
-        let got = try await v1.threadScreen(id, in: try await ws())
+    func channelScreen(_ id: Int) async throws -> (detail: ChannelDetail, runs: [AgentRun]) {
+        let got = try await v1.channelScreen(id, in: try await ws())
         API.mentions.withLock { $0[mentionKey(id)] = (Date(), got.mentions) }
         return (try got.detail.orThrow(), got.runs)
     }
 
-    /// Who to suggest after "@" in a thread, as its own answer brought them in the last 5 minutes: the
-    /// reply box needn't ask for them (it was a request a thread opened).
-    func keptMentions(thread: Int) -> [MentionCandidate]? {
-        guard let kept = API.mentions.withLock({ $0[mentionKey(thread)] }), Date().timeIntervalSince(kept.at) < 300 else { return nil }
+    /// Who to suggest after "@" in a channel, as its own answer brought them in the last 5 minutes: the
+    /// reply box needn't ask for them (it was a request a channel opened).
+    func keptMentions(channel: Int) -> [MentionCandidate]? {
+        guard let kept = API.mentions.withLock({ $0[mentionKey(channel)] }), Date().timeIntervalSince(kept.at) < 300 else { return nil }
         return kept.list
     }
 
     private static let mentions = Locked<[String: (at: Date, list: [MentionCandidate])]>([:])
-    private func mentionKey(_ thread: Int) -> String { "\(baseURL.absoluteString) \(token) \(thread)" }
+    private func mentionKey(_ channel: Int) -> String { "\(baseURL.absoluteString) \(token) \(channel)" }
 
-    /// The runs going on in a thread, in its head's answer.
-    func threadRuns(_ id: Int) async throws -> [AgentRun] {
-        try await v1.threadRuns(id, in: try await ws())
+    /// The runs going on in a channel, in its head's answer.
+    func channelRuns(_ id: Int) async throws -> [AgentRun] {
+        try await v1.channelRuns(id, in: try await ws())
     }
 
-    /// A thread with only the posts after `post`, oldest first; `more` when there are over a page of them.
-    func forumThread(_ id: Int, after post: Int) async throws -> (detail: ThreadDetail, more: Bool) {
-        let got = try await v1.threadDetail(id, in: try await ws(), after: post)
+    /// A channel with only the posts after `post`, oldest first; `more` when there are over a page of them.
+    func channelDetail(_ id: Int, after post: Int) async throws -> (detail: ChannelDetail, more: Bool) {
+        let got = try await v1.channelDetail(id, in: try await ws(), after: post)
         return (try got.detail.orThrow(), got.more)
     }
 
-    /// A thread's posts before `cursor` (ThreadDetail.earlier), oldest first, and the cursor for the
+    /// A channel's posts before `cursor` (ChannelDetail.earlier), oldest first, and the cursor for the
     /// ones before those: what scrolling up brings in.
-    func earlierPosts(in thread: ForumThread, before cursor: String, limit: Int = ThreadPages.more) async throws -> ThreadPages.Page {
-        let page = try await v1.posts("thr_\(thread.id)", in: try await ws(), after: cursor, newest: true, limit: limit, of: thread)
-        return ThreadPages.Page(posts: page.items.reversed(), earlier: page.next)
+    func earlierPosts(in channel: Int, before cursor: String, limit: Int = ChannelPages.more) async throws -> ChannelPages.Page {
+        let page = try await v1.posts("ch_\(channel)", in: try await ws(), after: cursor, newest: true, limit: limit)
+        return ChannelPages.Page(posts: page.items.reversed(), earlier: page.next)
     }
 
-    /// Every file in a thread, first to last, for swiping through them.
-    func threadMedia(_ id: Int) async throws -> [ThreadMedia] {
-        try await v1.threadFiles(id, in: try await ws())
+    /// Every file in a channel and its threads, first to last, for swiping through them.
+    func channelMedia(_ id: Int) async throws -> [ChannelMedia] {
+        try await v1.channelFiles(id, in: try await ws())
     }
 
-    func reply(in thread: Int, body: String, attachments: [(Int, Int?)] = [], answer: PostAnswer? = nil) async throws -> Message {
-        try await v1.reply(in: "thr_\(thread)", ws: try await ws(), text: body, files: attachments.map { "file_\($0.0)" },
-                           answer: answer)
+    /// A post in a channel, or (`answer`) a reply in a thread there.
+    func post(in channel: Int, body: String, attachments: [(Int, Int?)] = [], answer: PostAnswer? = nil) async throws -> Message {
+        try await v1.post(in: "ch_\(channel)", ws: try await ws(), text: body, files: attachments.map { "file_\($0.0)" },
+                          answer: answer)
     }
 
-    // MARK: side threads (docs/dev/replies.md, Support/Replies.swift)
+    // MARK: threads (docs/dev/replies.md, Support/Replies.swift)
 
-    /// A side thread: its root, then its replies in time order (every page of them).
-    func sideThread(_ root: Int, in thread: Int) async throws -> [Message] {
+    /// A thread: its first post, then its replies in time order (every page of them).
+    func thread(_ root: Int) async throws -> [Message] {
         let ws = try await ws()
         var out: [Message] = []
         var after: String?
         repeat {
-            let page = try await v1.sidePosts("thr_\(thread)", root: "post_\(root)", in: ws, after: after)
+            let page = try await v1.threadPosts("post_\(root)", in: ws, after: after)
             out += page.items
             after = page.next
         } while after != nil && out.count < 2000
         return out
     }
 
+    /// Follow a thread, or stop.
     func follow(_ root: Int, on: Bool) async throws {
         try await v1.follow("post_\(root)", in: try await ws(), on: on)
     }
 
-    func follows(unread: Bool = false) async throws -> [SideFollow] {
+    func follows(unread: Bool = false) async throws -> [ThreadFollow] {
         try await v1.follows(in: try await ws(), unread: unread)
     }
 
-    func markThreadRead(_ id: Int, upTo message: Int? = nil) async throws {
-        try await v1.read("thr_\(id)", in: try await ws(), through: message.map { "post_\($0)" })
+    /// Marks a channel read up to a post, or all of it.
+    func markChannelRead(_ id: Int, upTo message: Int? = nil) async throws {
+        try await v1.readChannel("ch_\(id)", in: try await ws(), through: message.map { "post_\($0)" })
     }
 
-    func renameThread(_ id: Int, title: String) async throws -> ForumThread {
-        try await v1.renameThread("thr_\(id)", in: try await ws(), to: title)
+    /// Marks a thread (its first post) read up to a reply, or all of it.
+    func markThreadRead(_ root: Int, upTo reply: Int? = nil) async throws {
+        try await v1.readThread("post_\(root)", in: try await ws(), through: reply.map { "post_\($0)" })
     }
 
     /// Your reaction on a post, on if it wasn't, off if it was; the post as it is now.
@@ -414,9 +414,9 @@ struct API {
         return (all, after == nil)
     }
 
-    /// Pins a post, alone or with its side thread; the pin as core has it now.
-    func pin(_ post: Int, side: Bool) async throws -> PostPin? {
-        try await v1.pin("post_\(post)", side: side, in: try await ws())
+    /// Pins a post, alone or with its thread; the pin as core has it now.
+    func pin(_ post: Int, withThread: Bool) async throws -> PostPin? {
+        try await v1.pin("post_\(post)", withThread: withThread, in: try await ws())
     }
 
     func unpin(_ post: Int) async throws {
@@ -427,7 +427,7 @@ struct API {
         try await v1.search(q, in: try await ws(), limit: limit)
     }
 
-    /// A visit to a thread or a task starts (Support/Engagements.swift): its id, for the close.
+    /// A visit to a channel or a task starts (Support/Engagements.swift): its id, for the close.
     func openEngagement(_ subject: String, from source: BoardV1.EngageSource, query: String?) async throws -> String {
         try await v1.openEngagement(subject, from: source, query: query, in: try await ws())
     }
@@ -437,9 +437,9 @@ struct API {
         try await v1.closeEngagement(id, dwell: dwell, readToEnd: readToEnd, in: try await ws())
     }
 
-    /// Who to suggest after "@" here: those in this thread, then this channel, then who'd answer now.
-    func mentionCandidates(thread: Int? = nil, channel: Int? = nil, asset: Int? = nil) async throws -> [MentionCandidate] {
-        try await v1.available(in: try await ws(), thread: thread.map { "thr_\($0)" }, channel: channel.map { "ch_\($0)" })
+    /// Who to suggest after "@" here: those in this channel, then who'd answer now.
+    func mentionCandidates(channel: Int? = nil, asset: Int? = nil) async throws -> [MentionCandidate] {
+        try await v1.available(in: try await ws(), channel: channel.map { "ch_\($0)" })
     }
 
     // MARK: agents' runs and machines' jobs
@@ -797,14 +797,11 @@ struct API {
         try await v1.post("post_\(id)", in: try await ws())
     }
 
-    /// A project's threads, by its key (MB): its channel's and its items' own, latest activity first, at most 500; the
-    /// trace navigator's project chip (EXT-70; core's release 48, shipwright 17979 [19198]).
-    func projectThreads(_ key: String) async throws -> [Int] {
-        try await v1.projectThreads(key, in: try await ws())
+    /// A project's channels, by its key (MB), an epic's or a task's, by its ref: those linked to it or to anything under
+    /// it, and those with a post about one of them; the trace navigator's project chip (EXT-70).
+    func channels(of item: String) async throws -> [Int] {
+        try await v1.channels(of: item, in: try await ws())
     }
-
-    /// Marks every thread in a channel read.
-    func markChannelRead(_ channel: Int) async throws { try await v1.readChannel("ch_\(channel)", in: try await ws()) }
 
     /// Your inbox seen up to a post; what's unread in it now, for the badge.
     @discardableResult
@@ -814,8 +811,8 @@ struct API {
 
     /// What a post can start with: "/" in a composer lists these.
     func commands() async throws -> [BoardCommand] { try await v1.commands(in: try await ws()) }
-    func runCommand(_ text: String, thread: Int? = nil) async throws -> String {
-        try await v1.runCommand(text, thread: thread, in: try await ws())
+    func runCommand(_ text: String, channel: Int? = nil, inThread: Int? = nil) async throws -> String {
+        try await v1.runCommand(text, channel: channel, inThread: inThread, in: try await ws())
     }
 
     // MARK: machines
@@ -846,9 +843,9 @@ struct API {
         return V1Models.listing(try await folder, syncs: all.compactMap { V1Models.syncRef($0, linked: linked) })
     }
 
-    func createSync(path: String, channel: Int?, thread: Int?, title: String?, includeExisting: Bool) async throws -> Sync {
-        let (sync, linked) = try await v1.newSync(path: path, channel: channel.map { "ch_\($0)" }, thread: thread.map { "thr_\($0)" },
-                                                  title: title, includeExisting: includeExisting, in: try await ws())
+    func createSync(path: String, channel: Int, inThread: Int? = nil, includeExisting: Bool) async throws -> Sync {
+        let (sync, linked) = try await v1.newSync(path: path, channel: "ch_\(channel)", inThread: inThread.map { "post_\($0)" },
+                                                  includeExisting: includeExisting, in: try await ws())
         return try V1Models.sync(sync, linked: linked).orThrow()
     }
 
@@ -1621,10 +1618,10 @@ struct Transfer: Equatable, CustomStringConvertible {
     var kind: String { "\(proto) \(reused ? "reused" : "new")" }
 }
 
-/// Every request to core, tallied by route (ids folded: /v1/workspaces/{id}/threads/{id}) and logged
+/// Every request to core, tallied by route (ids folded: /v1/workspaces/{id}/channels/{id}) and logged
 /// beside the PERF lines (MB-307, MB-311): once a minute "REQS <n>/min" with the busiest routes, each
 /// one over a second as "SLOWREQ", and for a few seconds after a click, each one as "CLICKREQ <click>"
-/// (what a thread click asks core for). The events stream's long polls are counted apart: they're
+/// (what a channel click asks core for). The events stream's long polls are counted apart: they're
 /// meant to wait. Shared with the Mac.
 final class Requests: @unchecked Sendable {
     static let shared = Requests()
