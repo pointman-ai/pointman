@@ -179,7 +179,7 @@ struct GeneralSection: View {
             let settings = model.config ?? AppConfig()
             let pick = { (open: AppConfig.LinksOpen) in model.saveConfig { _ in [AppConfig.linksKey: .string(open.rawValue)] } }
             Picker(selection: Binding(get: { settings.linksOpen }, set: pick)) {
-                Text("A pane beside the thread").tag(AppConfig.LinksOpen.pane)
+                Text("A pane beside the channel").tag(AppConfig.LinksOpen.pane)
                 Text("Your browser").tag(AppConfig.LinksOpen.browser)
             } label: { SettingName("Open web links in", settings.file(AppConfig.linksKey)) }
             .settingStop(SettingsItem.links.id, change: { by in
@@ -217,7 +217,7 @@ struct NotificationsSection: View {
     var body: some View {
         Section {
             #if os(macOS)
-            Toggle("Banners for mentions, DMs and replies in your threads", isOn: $on)
+            Toggle("Banners for mentions, DMs and replies in threads you follow", isOn: $on)
                 .onChange(of: on) { _, on in Notifier.enabled = on }
                 .settingStop(SettingsItem.notifications.id, activate: { on.toggle() })
                 .accessibilityIdentifier("general-notifications")

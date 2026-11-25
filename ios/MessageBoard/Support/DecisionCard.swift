@@ -182,7 +182,7 @@ struct DecisionCard: View {
     @ViewBuilder
     private func whereLink(_ d: Decision) -> some View {
         if d.isSettled, let a = d.answer, let post = a.messageId,
-           let url = URL(string: "messageboard://thread/\(message.channelId)?post=\(post)") {
+           let url = URL(string: "pointman://channel/\(message.channelId)?post=\(post)") {
             Link(destination: url) {
                 Label(a.how == "asked_again" ? "See the new question" : a.how == "reply" ? "See the reply" : "See where",
                       systemImage: "arrow.turn.down.right")
@@ -305,7 +305,7 @@ struct DecisionCard: View {
                     wordsLabel("Already decided")
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().clickable()
-                .accessibilityHint("Say which option was decided in the thread, or what")
+                .accessibilityHint("Say which option was decided in the channel, or what")
             }
             .disabled(sending != nil)
             .padding(.leading, 8)

@@ -44,8 +44,8 @@ struct TileContent: View {
                     ChannelView(channelId: channel, focus: focusPost(channel)).id(channel)
                 }
             } else {
-                ContentUnavailableView("Pick a thread", systemImage: "bubble.left",
-                                       description: Text("A thread picked in the list opens here."))
+                ContentUnavailableView("Pick a channel", systemImage: "bubble.left",
+                                       description: Text("A channel picked in the list opens here."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { SkyBackground() }
             }
@@ -115,7 +115,7 @@ enum TileTitles {
         guard let content else { return "New panel" }
         switch content.kind {
         case .channel where content.root != nil: return model.threadTitle(channel: content.channel ?? 0, root: content.root ?? 0)
-        case .channel: return content.channel.map { model.knownChannel($0)?.title ?? "Thread \($0)" } ?? "Thread"
+        case .channel: return content.channel.map { model.knownChannel($0)?.title ?? "Channel \($0)" } ?? "Channel"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .profile: return content.handle.map { h in model.members.first { $0.handle == h }?.name ?? "@\(h)" } ?? content.kind.title
@@ -212,7 +212,7 @@ struct TileChooser: View {
         VStack(spacing: Space.m) {
             KeyPicker(title: "What goes here?", prompt: "Find what goes here", rows: rows, numbered: true, focusWhen: false,
                       pick: { r, _ in choose(r) })
-            Text("Or pick a thread in the list: it opens in the panel with the focus.")
+            Text("Or pick a channel in the list: it opens in the panel with the focus.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: 300)
         }
@@ -462,8 +462,8 @@ struct TerminalTile: View {
                     .accessibilityIdentifier("terminal-reopen")
                 }
                 TerminalMachines { take($0) }
-                Text(model.columns ? "An agent's session, opened from its thread, opens in a terminal panel like this one."
-                                   : "An agent's session, opened from its thread, shows in the terminal sheet.")
+                Text(model.columns ? "An agent's session, opened from its channel, opens in a terminal panel like this one."
+                                   : "An agent's session, opened from its channel, shows in the terminal sheet.")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             .frame(maxWidth: 520, alignment: .leading)

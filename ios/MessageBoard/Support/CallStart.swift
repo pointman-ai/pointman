@@ -290,7 +290,7 @@ struct StartCallPicker: View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: Space.s) {
             Text(title).font(.headline).lineLimit(1)
-            Text("Anyone who can see this thread can join.").font(.caption).foregroundStyle(.secondary)
+            Text("Anyone who can see this channel can join.").font(.caption).foregroundStyle(.secondary)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 2) {
@@ -347,7 +347,7 @@ struct StartCallPicker: View {
                 let here = rows.filter { $0.here != nil }
                 let others = rows.filter { $0.here == nil }
                 if !here.isEmpty {
-                    Section("In this thread") { ForEach(here) { toggleRow($0) } }
+                    Section("In this channel") { ForEach(here) { toggleRow($0) } }
                 }
                 if !others.isEmpty {
                     Section(here.isEmpty ? "Agents" : "Other agents") { ForEach(others) { toggleRow($0) } }
@@ -376,7 +376,7 @@ struct StartCallPicker: View {
             if let note {
                 Text(note).font(.caption).foregroundStyle(Tone.needsYou).accessibilityIdentifier("call-start-note")
             }
-            Label("Transcribed into this thread. No sound is kept.", systemImage: "captions.bubble")
+            Label("Transcribed into this channel. No sound is kept.", systemImage: "captions.bubble")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -551,7 +551,7 @@ struct CallButton: View {
                 }
                 .tint(state == .start ? nil : Tone.done)                 // a live call's Join, green (loupe, 21420 [21512])
                     .help(state == .start ? help("Start a call here, with the agents you pick", "thread.start_call")
-                                          : help("Join this thread's call", "thread.start_call"))
+                                          : help("Join this channel's call", "thread.start_call"))
             }
         }
         .accessibilityIdentifier("thread-call")

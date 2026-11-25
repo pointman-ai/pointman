@@ -95,10 +95,10 @@ struct CommandSuggestions: View {
         return BoardCommand(
             name: "secrets",
             usage: "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret> [flags]"
-                + " · /secrets reveal <secret> --signed <Signed> · /secrets ask <secret> --why <text> --thread <thread id>"
+                + " · /secrets reveal <secret> --signed <Signed> · /secrets ask <secret> --why <text> --channel <channel id>"
                 + " · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
             summary: "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or "
-                + "`pointman secrets add`); share posts one's pointer in the thread again, to reveal and copy",
+                + "`pointman secrets add`); share posts one's pointer in the channel again, to reveal and copy",
             args: [.init(name: "action", hint: nil, choices: ["list", "get", "update", "revoke", "reveal", "ask", "add", "share"], optional: nil,
                          rest: nil, prefixes: nil, choicesBy: nil),
                    .init(name: "name", hint: "its name, like GRAFANA_API_KEY", choices: nil, optional: nil, rest: nil, prefixes: nil,

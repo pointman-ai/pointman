@@ -379,12 +379,12 @@ struct MessageRow: View {
         }
         if !archived {
             Button { onReply() } label: {
-                Label(inChannel ? (message.inThread == nil ? "Reply in side thread" : "Reply") : "Reply in thread",
+                Label(inChannel ? (message.inThread == nil ? "Reply in thread" : "Reply") : "Reply in thread",
                       systemImage: "arrowshape.turn.up.left")
             }
         }
         if let onQuoteInChannel, !message.deleted, !archived {
-            Button { onQuoteInChannel() } label: { Label("Quote in thread", systemImage: "quote.opening") }
+            Button { onQuoteInChannel() } label: { Label("Quote in channel", systemImage: "quote.opening") }
         }
         if inChannel, message.thread != nil, let on = model.following(Replies.root(of: message)) {
             Button {
@@ -392,7 +392,7 @@ struct MessageRow: View {
                     do { try await model.setFollowing(Replies.root(of: message), !on) }
                     catch { model.notice = LoadFailure.line("Couldn't \(on ? "unfollow" : "follow")", error) }
                 }
-            } label: { Label(on ? "Unfollow side thread" : "Follow side thread", systemImage: on ? "bell.slash" : "bell") }
+            } label: { Label(on ? "Unfollow thread" : "Follow thread", systemImage: on ? "bell.slash" : "bell") }
         }
         if !message.deleted {
             ForEach(message.tasks, id: \.id) { task in

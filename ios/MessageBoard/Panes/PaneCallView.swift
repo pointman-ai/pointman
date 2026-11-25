@@ -349,14 +349,14 @@ struct CallStatus: View {
     @ViewBuilder private var badge: some View {
         if transcribed, feed.room.ended != nil {      // ended: no dot that says it's recording (loupe [21612])
             Button { card?() } label: {
-                Label("Transcript in the thread", systemImage: "text.bubble").font(.caption.weight(.medium))
+                Label("Transcript in the channel", systemImage: "text.bubble").font(.caption.weight(.medium))
                     .padding(.horizontal, Space.s).padding(.vertical, 3)
                     .background(Color.secondary.opacity(Fill.chip), in: Capsule())
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .disabled(card == nil)
-            .help("Open the call's card in its thread")
+            .help("Open the call's card in its channel")
             .accessibilityIdentifier("call-transcript-link")
         } else if transcribed {
             Label {
@@ -367,7 +367,7 @@ struct CallStatus: View {
             .fixedSize()
             .padding(.horizontal, Space.s).padding(.vertical, 3)
             .background(Color.secondary.opacity(Fill.chip), in: Capsule())
-            .help("Its words are kept in the thread when it ends. No sound is kept.")
+            .help("Its words are kept in the channel when it ends. No sound is kept.")
             .accessibilityIdentifier("call-transcribed")
         }
     }
@@ -550,7 +550,7 @@ struct CallForceAsk: ViewModifier {
     }
 
     static func question(_ handle: String) -> String { "Stop @\(handle)'s run and bring it into the call?" }
-    static let line = "Its run stops as your Stop would, and its thread says why. It joins as soon as the run has ended."
+    static let line = "Its run stops as your Stop would, and its channel says why. It joins as soon as the run has ended."
 }
 
 /// The Mac's keys on a call's faces (keys.toml's call.next_face, call.previous_face, call.force_invite): a selected face,

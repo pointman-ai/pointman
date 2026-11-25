@@ -404,7 +404,7 @@ struct CallProblem: LocalizedError, Equatable {
                 ended[gone.id] = gone
             }
         } catch {
-            failure = LoadFailure.line("Couldn't load the thread's call", error)
+            failure = LoadFailure.line("Couldn't load the channel's call", error)
         }
     }
 

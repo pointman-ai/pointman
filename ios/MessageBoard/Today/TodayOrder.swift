@@ -164,7 +164,7 @@ struct TodayOrder: Equatable {
         case "needs_you": return Row(id: id, title: "Waiting on you", detail: "Decisions, and runs that are stuck", symbol: "hand.raised")
         case "todos": return Row(id: id, title: "Todos", detail: "Yours, ticked off through the day", symbol: "checklist")
         case "done": return Row(id: id, title: "Done today", detail: "Results and tasks closed", symbol: "checkmark.circle")
-        case "pinned": return Row(id: id, title: "Pinned", detail: "Your pinned posts and side threads", symbol: "pin")
+        case "pinned": return Row(id: id, title: "Pinned", detail: "Your pinned posts and threads", symbol: "pin")
         default:
             let (ext, name) = parts(id)
             let words = name.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")

@@ -284,7 +284,7 @@ struct NeedsRecordRow: View {
         if let channel = record.channel {
             RefLink(Ref.channel(channel)) { content() }
                 #if os(macOS)
-                .help("Open its thread")
+                .help("Open its channel")
                 #endif
         } else {
             content()

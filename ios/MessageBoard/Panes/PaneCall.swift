@@ -1186,5 +1186,5 @@ extension AppModel {
     }
 
     /// what an extension's call pane gets (the voice extension's, before VOICE-16): calls are the apps' own now
-    static let callsBuiltIn = "Calls are built into Pointman now: start one with the thread's Call button."
+    static let callsBuiltIn = "Calls are built into Pointman now: start one with the channel's Call button."
 }

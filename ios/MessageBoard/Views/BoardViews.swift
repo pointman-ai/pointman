@@ -469,7 +469,7 @@ struct ChannelView: View {
             }
         }
         .background { SkyBackground() }
-        .navigationTitle(title ?? channel?.title ?? "Thread")
+        .navigationTitle(title ?? channel?.title ?? "Channel")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $threadPushed) { ref in ThreadView(channel: ref.channel, root: ref.root) }
         .toolbar {
@@ -505,7 +505,7 @@ struct ChannelView: View {
                         }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel("Thread options")
+                .accessibilityLabel("Channel options")
             }
         }
         .overlay {
@@ -516,7 +516,7 @@ struct ChannelView: View {
         .safeAreaInset(edge: .top, spacing: 0) {    // posts on screen, but the last refresh failed
             if channel != nil, let failure { StaleBanner(failure: failure) { await load() } }
         }
-        .alert("Rename thread", isPresented: $renaming) {
+        .alert("Rename channel", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
             Button("Save") { Task { await rename() } }
             Button("Cancel", role: .cancel) {}
@@ -1084,7 +1084,7 @@ struct ChannelView: View {
     private func notHere(_ post: Int) async {
         guard let jump = await model.place(of: post) else { return }
         if jump.channel == channelId, jump.root == nil {
-            model.notice = "Post \(post) isn't in this thread any more"
+            model.notice = "Post \(post) isn't in this channel any more"
         } else {
             model.show(jump)
         }
@@ -1121,7 +1121,7 @@ struct ChannelView: View {
 
     private func rename() async {
         guard !newTitle.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        await attempt("Couldn't rename") { channel = try await $0.renameChannel(channelId, title: newTitle) }
+        await attempt("Couldn't rename") { channel = try await $0.renameChannel(channelId, to: newTitle) }
     }
 
     private func stop(_ run: AgentRun) async {
@@ -1184,7 +1184,7 @@ struct InboxView: View {
             } else if loaded && items.isEmpty && needs.isEmpty && askedOfYou.isEmpty && model.needsRecords.isEmpty
                         && model.shownApprovals().isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
-                                       description: Text("What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here."))
+                                       description: Text("What's asked of you, mentions, direct messages, replies to you and threads you follow show up here."))
             } else if items.isEmpty && needs.isEmpty && askedOfYou.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
@@ -1248,7 +1248,7 @@ struct InboxView: View {
                     Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }.tint(.gray)
                 }
                 .contextMenu {
-                    Button { open(pin) } label: { Label(pin.thread ? "Open side thread" : "Open post", systemImage: "arrow.up.right") }
+                    Button { open(pin) } label: { Label(pin.thread ? "Open thread" : "Open post", systemImage: "arrow.up.right") }
                     Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }
                     Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
                 }

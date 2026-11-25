@@ -55,7 +55,7 @@ struct MachinePermissionsList: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("permissions-\(name)")
                 }
-                Text("From \(file) on \(MachineNames.shared.name(machine)). Agents ask for more with a card in their thread.")
+                Text("From \(file) on \(MachineNames.shared.name(machine)). Agents ask for more with a card in their channel.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if let problem {
                 Text(problem).font(.callout).foregroundStyle(.secondary)

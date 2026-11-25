@@ -317,7 +317,7 @@ struct KeyAction: Identifiable, Equatable {
     static func groupName(_ group: String) -> String {
         switch group {
         case "sidebar": "In the Sidebar"
-        case "list": "In the Thread List"
+        case "list": "In the Channel List"
         case "needs": "In Needs You"                         // its selected row's Mark Complete and Dismiss (MB-616)
         case "post": "On a Selected Post"
         case "pinned": "In Pinned"                           // its selected row's keys (MB-624)

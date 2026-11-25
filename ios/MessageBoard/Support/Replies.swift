@@ -94,8 +94,8 @@ enum Replies {
     /// A thread's name, one look for it everywhere (James, channel 649 [14224]): its panel's strip and tile, the
     /// top of it, the iPhone's title. Whose post it's on: "Thread · @loupe's post".
     static func threadTitle(by handle: String?) -> String {
-        guard let handle, !handle.isEmpty else { return "Side thread" }
-        return "Side thread · @\(handle)'s post"
+        guard let handle, !handle.isEmpty else { return "Thread" }
+        return "Thread · @\(handle)'s post"
     }
 
     /// A thread's symbol, wherever it's named: one bubble with lines, where a channel has two.
@@ -214,9 +214,9 @@ struct ThreadRootLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).clickable()
-        .help(keys.isEmpty ? "Go to \(quote.name)'s post in the thread" : "Go to \(quote.name)'s post in the thread (\(keys))")
-        .accessibilityLabel("Side thread on \(quote.name)'s post: \(Replies.quoteText(quote))")
-        .accessibilityHint("Goes to that post in the thread")
+        .help(keys.isEmpty ? "Go to \(quote.name)'s post in the channel" : "Go to \(quote.name)'s post in the channel (\(keys))")
+        .accessibilityLabel("Thread on \(quote.name)'s post: \(Replies.quoteText(quote))")
+        .accessibilityHint("Goes to that post in the channel")
         .accessibilityIdentifier("side-root")
     }
 }
@@ -244,10 +244,10 @@ struct ThreadLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).clickable()
-        .help("Open the side thread: \(Replies.peopleText(thread.people)) replied")
+        .help("Open the thread: \(Replies.peopleText(thread.people)) replied")
         .contextMenu { RefMenuItems(thread.people.map { RefTarget.member($0) }) }   // who replied (MB-660)
         .accessibilityLabel(Replies.threadLine(thread) + ", from " + Replies.peopleText(thread.people))
-        .accessibilityHint("Opens the side thread")
+        .accessibilityHint("Opens the thread")
         .accessibilityIdentifier("side-line")
     }
 
@@ -287,7 +287,7 @@ struct AnswerBar: View {
                 }
             }
             if let alsoInChannel {
-                Toggle("Also post in the thread", isOn: alsoInChannel)
+                Toggle("Also post in the channel", isOn: alsoInChannel)
                     #if os(macOS)
                     .toggleStyle(.checkbox).inAccent(Tone.new)     // its white tick on the accent (AccentToggle, MB-803)
                     #else

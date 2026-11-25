@@ -773,7 +773,7 @@ extension EnvironmentValues {
                                uniquingKeysWith: { first, _ in first })
         return (page.posts ?? []).compactMap { p in
             guard let id = BoardV1.number(p.id), let m = shown[id], let channel = p.channel?.number else { return nil }
-            return Entry(message: m, channel: channel, channelTitle: linked.channel(p.channel)?.title ?? "Thread \(channel)")
+            return Entry(message: m, channel: channel, channelTitle: V1Models.brief(p.channel, linked: linked)?.title ?? "Channel \(channel)")
         }
     }
 
@@ -872,7 +872,7 @@ struct TaskPostsSection: View {
         .hoverTarget()
         .overlay(alignment: .bottom) { if e.id != posts.entries.last?.id || posts.next != nil { Divider().padding(.leading, Space.m) } }
         .accessibilityLabel("\(e.message.author?.name ?? "Someone") in \(e.channelTitle), \(Fmt.ago(e.message.createdAt)): \(Replies.quoteText(Replies.quote(of: e.message)))")
-        .accessibilityHint("Opens the post in its thread")
+        .accessibilityHint("Opens the post in its channel")
         .accessibilityIdentifier("task-post-\(e.id)")
         .contextMenu {                                   // who wrote it and its channel, past the row's own tap (MB-660)
             RefMenuItems(((e.message.author).map { [RefTarget.member($0.handle, name: $0.name)] } ?? [])

@@ -348,7 +348,7 @@ struct TraceNavigator: View {
                     TraceText.duration(took), TraceText.money(item.totals.cost)].joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                Text(item.title.isEmpty ? item.channel.map { "Thread \($0)" } ?? "A trace" : item.title)
+                Text(item.title.isEmpty ? item.channel.map { "Channel \($0)" } ?? "A trace" : item.title)
                     .fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: Space.s)
                 if item.state == .live {
@@ -388,7 +388,7 @@ struct TraceNavigator: View {
 
     private func linkRow(_ link: (channel: Int?, post: Int?)) -> some View {
         Button { Task { await openLink(link) } } label: {
-            Label(link.channel.map { "Open thread \($0)'s trace" } ?? "Open the trace of post \(link.post ?? 0)'s thread",
+            Label(link.channel.map { "Open channel \($0)'s trace" } ?? "Open the trace of post \(link.post ?? 0)'s channel",
                   systemImage: "arrow.right.circle")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Space.m)

@@ -381,7 +381,7 @@ struct PinMenuItems: View {
     }
 
     #if os(macOS)
-    static let withThread = "Pin with Side Thread"
+    static let withThread = "Pin with Thread"
     #else
     static let withThread = "Pin with thread"
     #endif

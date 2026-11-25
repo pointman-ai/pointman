@@ -433,8 +433,8 @@ struct FileBrowserView: View {
         .confirmationDialog(choosing?.name ?? "", isPresented: Binding(
             get: { choosing != nil }, set: { if !$0 { choosing = nil } }), titleVisibility: .visible) {
             if let entry = choosing {
-                Button("Share to a thread…") { sharing = entry }
-                Button("Auto-sync to a thread…") { syncing = entry }
+                Button("Share to a channel…") { sharing = entry }
+                Button("Auto-sync to a channel…") { syncing = entry }
             }
         } message: {
             Text(model.macOnline ? "The Mac makes a phone-sized copy and posts it."
@@ -457,7 +457,7 @@ struct FileBrowserView: View {
     @ViewBuilder
     private func menu(_ entry: FileEntry) -> some View {
         Button { sharing = entry } label: {
-            Label(entry.dir ? "Share everything in here…" : "Share to a thread…", systemImage: "bubble.left.and.bubble.right")
+            Label(entry.dir ? "Share everything in here…" : "Share to a channel…", systemImage: "bubble.left.and.bubble.right")
         }
         if let sync = entry.sync, sync.path == entry.path {
             Button(role: .destructive) { Task { await stopSync(sync) } } label: {
@@ -465,7 +465,7 @@ struct FileBrowserView: View {
             }
         } else if entry.sync == nil {
             Button { syncing = entry } label: {
-                Label("Auto-sync to a thread…", systemImage: "arrow.triangle.2.circlepath")
+                Label("Auto-sync to a channel…", systemImage: "arrow.triangle.2.circlepath")
             }
         }
         if let sync = entry.sync, let channel = sync.channelId {     // the channel it syncs to (MB-660)
@@ -485,7 +485,7 @@ struct FileBrowserView: View {
                 Text(e.name).lineLimit(1)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
                 if let sync = e.sync {
-                    Label(sync.path == e.path ? "Auto-syncs to “\(sync.channelTitle ?? "a thread")”"
+                    Label(sync.path == e.path ? "Auto-syncs to “\(sync.channelTitle ?? "a channel")”"
                                               : "Auto-synced (\(sync.path))",
                           systemImage: "arrow.triangle.2.circlepath")
                         .font(.caption2.weight(.medium)).foregroundStyle(.tint).lineLimit(1)

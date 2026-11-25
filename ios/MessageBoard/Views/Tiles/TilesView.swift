@@ -343,7 +343,7 @@ private struct TileMenuItems: View {
         if case .channel? = panel.content?.kind, let t = panel.content?.channel {
             Button {
                 UIPasteboard.general.string = PostActions.channel(t)
-                model.notice = "Copied the thread's link"
+                model.notice = "Copied the channel's link"
             } label: { Label("Copy Link", systemImage: "link") }
             Divider()
         }
@@ -530,7 +530,7 @@ struct PanelCommands: Commands {
             item("Split Down", "panels.split_down")
             item("Close Panel", "panels.close").disabled(!model.columns || tiles.isSingle && !tiles.threads.onThread(tiles.focused))
             item("Reopen Closed Panel", "panels.reopen")
-            item("Move Side Thread to a Panel", "panels.side_out")
+            item("Move Thread to a Panel", "panels.side_out")
                 .disabled(!model.columns || tiles.threads.thread(in: tiles.focused) == nil)
             item("Even Out", "panels.even")
             Divider()

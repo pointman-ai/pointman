@@ -10,6 +10,6 @@ enum PostActions {
     /// A channel's link (pointman://, James, channel 1018 [3161]; the apps still open messageboard://).
     /// Posted, it reads as the channel's title (BoardLinks).
     static func channel(_ id: Int, post: Int? = nil) -> String {
-        "pointman://thread/\(id)" + (post.map { "?post=\($0)" } ?? "")
+        "pointman://channel/\(id)" + (post.map { "?post=\($0)" } ?? "")
     }
 }

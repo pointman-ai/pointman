@@ -572,9 +572,9 @@ struct ThreadView: View {
                     #endif
             }
             #if os(macOS)
-            .help(Keys.shared.hint("Close the side thread", "panels.close"))
+            .help(Keys.shared.hint("Close the thread", "panels.close"))
             #endif
-            .accessibilityLabel("Close the side thread")
+            .accessibilityLabel("Close the thread")
             .accessibilityIdentifier("side-close")
         }
         .buttonStyle(.borderless)
@@ -798,7 +798,7 @@ struct ThreadView: View {
         guard let on = model.following(root) else { return }
         do {
             try await model.setFollowing(root, !on)
-            model.notice = on ? "Stopped following the side thread" : "Following the side thread: its replies come to your inbox"
+            model.notice = on ? "Stopped following the thread" : "Following the thread: its replies come to your inbox"
         } catch { model.notice = LoadFailure.line("Couldn't \(on ? "unfollow" : "follow")", error) }
     }
 
@@ -911,7 +911,7 @@ struct ThreadView: View {
             if let handle = m.author?.handle { openURL(Ref.member(handle)) } else { model.notice = "That post has no author to open" }
         case "post.replied_to":                         // the reply it answers here, as its quote goes there (MB-610)
             if let to = m.replyTo, to != root { landing = JumpLanding(post: to, ask: landing.ask + 1) }
-            else { model.notice = "That post answers the side thread's post, above" }
+            else { model.notice = "That post answers the thread's first post, above" }
         case "post.show_in_finder": Task { await LocalFiles.shared.show(post: m, model: model) }   // its file on this Mac
         case "post.to_reply":
             postsFocused = false

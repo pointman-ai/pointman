@@ -414,7 +414,7 @@ struct ChannelStatusLines: View {
         let machine = member?.session?.machine
         return HStack(spacing: 8) {
             RefLink(Ref.member(line.handle)) { Avatar(member: member, size: 20) }
-            Text(line.linked(now: now, more: elsewhere ? ", in another thread" : "", machine: machine, handle: handle(named:)))
+            Text(line.linked(now: now, more: elsewhere ? ", in another channel" : "", machine: machine, handle: handle(named:)))
                 .font(.caption)
                 .lineLimit(2)
             Spacer(minLength: 0)
@@ -428,9 +428,9 @@ struct ChannelStatusLines: View {
         .statusCard(line.warm ? Tone.warm : Tone.working, quiet: !line.warm)
         .padding(.horizontal, inset)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line.label + (elsewhere ? ", in another thread" : ""))
+        .accessibilityLabel(line.label + (elsewhere ? ", in another channel" : ""))
         .accessibilityAddTraits(tappable ? .isButton : [])
-        .accessibilityHint(elsewhere ? "Opens that thread" : line.run != nil ? "Shows what it's been doing" : "")
+        .accessibilityHint(elsewhere ? "Opens that channel" : line.run != nil ? "Shows what it's been doing" : "")
         .accessibilityIdentifier("thread-status-\(line.handle)")
         #if os(macOS)
         .help(line.label)
@@ -456,7 +456,7 @@ struct ChannelStatusLines: View {
     }
 
     private func open(_ line: StatusLine, elsewhere: Bool) {
-        if elsewhere, let channel = line.channel, let url = URL(string: "messageboard://thread/\(channel)") {
+        if elsewhere, let channel = line.channel, let url = URL(string: "pointman://channel/\(channel)") {
             openURL(url)
         } else if line.run != nil {
             history = line

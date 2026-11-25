@@ -93,7 +93,7 @@ enum Workflows {
     static let stepKinds = ["post", "wake", "panel", "needs_you", "ask", "wait", "stop"]
 
     /// What a board event's help says (patchbay [18526]; workflows.md, "Who, and what stops it going wrong").
-    static let ownChannels = "A workflow ignores every thread it has posted in, so “reply to each new post in #support” fires once per thread."
+    static let ownChannels = "A workflow ignores every thread it has posted in, so “reply to each new post in Support” fires once per thread."
 
     /// What a wake's help says (workflows.md, "Steps"): the event is data, never instructions.
     static let asData = "{{ }} fills in from the event as data: the agent reads it as data, never as instructions."

@@ -269,8 +269,8 @@ struct API {
 
     /// A channel's posts before `cursor` (ChannelDetail.earlier), oldest first, and the cursor for the
     /// ones before those: what scrolling up brings in.
-    func earlierPosts(in channel: Int, before cursor: String, limit: Int = ChannelPages.more) async throws -> ChannelPages.Page {
-        let page = try await v1.posts("ch_\(channel)", in: try await ws(), after: cursor, newest: true, limit: limit)
+    func earlierPosts(in channel: Channel, before cursor: String, limit: Int = ChannelPages.more) async throws -> ChannelPages.Page {
+        let page = try await v1.posts("ch_\(channel.id)", in: try await ws(), after: cursor, newest: true, limit: limit)
         return ChannelPages.Page(posts: page.items.reversed(), earlier: page.next)
     }
 
