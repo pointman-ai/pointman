@@ -42,14 +42,6 @@ pub const A_LIST_BAR: u64 = 2058;
 /// the least the list's title keeps beside the call's pill ("#pm-velo…"); narrower, the pill gives way
 pub const TITLE_FLOOR: f32 = 96.;
 
-/// What of the call's pill the list's toolbar draws, and whether New Thread and Mark All Read give way to it (VEL-109).
-/// The default: none of it, the buttons as with no call.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct PillFit {
-    pub look: Option<bar::PillLook>,
-    pub hide_buttons: bool,
-}
-
 /// The list toolbar's width and the pill's faces', clock's and Leave's, in px, as last laid out (`call_pill_sizes`).
 /// None until they are.
 pub fn pill_sizes(rects: &next_ui::Rects) -> Option<[f32; 4]> {
@@ -60,24 +52,16 @@ pub fn pill_sizes(rects: &next_ui::Rects) -> Option<[f32; 4]> {
 
 /// The most of the pill the list's toolbar has room for (`sizes`: its width, then the faces', the clock's and Leave's,
 /// in px; `rem` px to 16 pt) with its title kept at TITLE_FLOOR. As it narrows the faces give way first, then Open's
-/// chip, then (`buttons`: a channel's toolbar has them) New Thread and Mark All Read, then the clock and Leave; with
-/// none of it, the buttons are back as with no call (VEL-109). Not measured yet: none, for a frame.
-pub fn pill_fit(sizes: Option<[f32; 4]>, rem: f32, buttons: bool) -> PillFit {
+/// chip, then the clock and Leave (VEL-109). Not measured yet: none, for a frame.
+pub fn pill_fit(sizes: Option<[f32; 4]>, rem: f32) -> Option<bar::PillLook> {
     use bar::PillLook::{All, Chip, Clock};
-    let Some([toolbar, faces, clock, leave]) = sizes else { return PillFit::default() };
+    let [toolbar, faces, clock, leave] = sizes?;
     let u = rem / 16.;
     // columns::toolbar_measured with the lights: their room and the sidebar's switch, a gap, the title, and the end's
     // padding; then a gap before each item after the title
     let fixed = (Shell::LIGHTS_ROOM + Parts::HOVER_TARGET + Space::S + TITLE_FLOOR + Space::M) * u;
     let gap = Space::S * u;
-    let tries: &[(bar::PillLook, bool)] = if buttons { &[(All, false), (Chip, false), (Clock, false), (Clock, true)] } else { &[(All, false), (Chip, false), (Clock, false)] };
-    for &(look, hide_buttons) in tries {
-        let glass = if buttons && !hide_buttons { gap + super::list::buttons_width(u) } else { 0. };
-        if fixed + gap + look.width(u, faces, clock, leave) + glass <= toolbar + 0.5 {
-            return PillFit { look: Some(look), hide_buttons };
-        }
-    }
-    PillFit::default()
+    [All, Chip, Clock].into_iter().find(|look| fixed + gap + look.width(u, faces, clock, leave) <= toolbar + 0.5)
 }
 
 /// ⇧⌘H in an archived thread with no call (StartCall refuses one, MB-638)
@@ -175,7 +159,7 @@ impl Root {
     /// you're in a call.
     pub(super) fn call_bar_element(&self, pill: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let b = Bar::of(&self.board)?;
-        let look = if pill { Some(self.pill_fit.look?) } else { None };
+        let look = if pill { Some(self.pill_fit?) } else { None };
         let p = palette(cx).clone();
         let me = cx.entity().downgrade();
         let on: bar::OnBar = Rc::new(move |a, window, cx| {
@@ -208,7 +192,7 @@ impl Root {
     /// the toolbar, with the pill's faces, clock and Leave at their own widths (`pill_sizes`). Once they're laid out, a
     /// check: if they now say another look than the one drawn (a face joined, the window's zoom), one more frame. They
     /// don't change with the look drawn, so it settles at once.
-    pub(super) fn call_pill_sizes(&self, buttons: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn call_pill_sizes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let b = Bar::of(&self.board)?;
         let p = palette(cx).clone();
         let drawn = self.pill_fit;
@@ -216,7 +200,7 @@ impl Root {
         let root = cx.entity().downgrade();
         let check = gpui::canvas(
             move |_, window, _| {
-                if pill_fit(pill_sizes(&rects), f32::from(window.rem_size()), buttons) != drawn {
+                if pill_fit(pill_sizes(&rects), f32::from(window.rem_size())) != drawn {
                     window.on_next_frame(move |_, cx| {
                         root.update(cx, |_, cx| cx.notify()).ok();
                     });
@@ -863,7 +847,7 @@ mod tests {
         draw(cx);
         let at = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied());
         let fit = root.read_with(cx, |r, _| r.pill_fit);
-        assert!(fit.look.is_some_and(|l| l != bar::PillLook::All), "the clock and Leave: {fit:?}");
+        assert!(fit.is_some_and(|l| l != bar::PillLook::All), "the clock and Leave: {fit:?}");
         // what this frame drew (the list forgets its rects as it draws; gpui's debug_bounds keeps every frame's)
         let toolbar = at(&root, cx, A_LIST_BAR).expect("the toolbar");
         let pill = at(&root, cx, bar::A_PILL).expect("the pill");
@@ -884,12 +868,11 @@ mod tests {
             tree.nodes.iter().filter_map(|(_, n)| n.author_id().map(str::to_string)).collect()
         };
         assert!(["call-bar", "call-bar-open", "call-bar-leave"].iter().all(|w| ids.iter().any(|i| i == w)), "the pill's clock and Leave in the tree: {ids:?}");
-        // the same sizes in a list about 400 pt wide: the buttons are back; in 4 pt, none of the pill, as with no call
+        // the same sizes in a list about 400 pt wide: the pill; in 4 pt, none of it
         let sizes = root.read_with(cx, |r, _| pill_sizes(&r.rects)).expect("measured");
-        let wider = pill_fit(Some([400., sizes[1], sizes[2], sizes[3]]), 16., true);
-        assert!(wider.look.is_some() && !wider.hide_buttons, "at 400 pt the pill and the buttons: {wider:?}");
-        assert_eq!(pill_fit(Some([4., sizes[1], sizes[2], sizes[3]]), 16., true), PillFit::default(), "in 4 pt: nothing of it half shown");
-        assert_eq!(pill_fit(None, 16., true), PillFit::default(), "not measured yet: none, for a frame");
+        assert!(pill_fit(Some([400., sizes[1], sizes[2], sizes[3]]), 16.).is_some(), "at 400 pt the pill");
+        assert_eq!(pill_fit(Some([4., sizes[1], sizes[2], sizes[3]]), 16.), None, "in 4 pt: nothing of it half shown");
+        assert_eq!(pill_fit(None, 16.), None, "not measured yet: none, for a frame");
         // out of the call: no pill
         assert!(root.update(cx, |r, cx| r.call_bar_press(bar::A_PILL_LEAVE, cx)));
         draw(cx);
@@ -897,32 +880,23 @@ mod tests {
         assert!(at(&root, cx, bar::A_PILL).is_none(), "no pill");
     }
 
-    /// The pill's looks, the most first, as the toolbar narrows: in a channel the buttons give way after Open's chip and
-    /// before the clock and Leave; where there are none, the clock and Leave go after the chip.
+    /// The pill's looks, the most first, as the toolbar narrows: the faces give way, then Open's chip, then the clock and
+    /// Leave.
     #[test]
-    fn the_pill_gives_way_faces_then_chip_then_buttons_then_clock_and_leave() {
+    fn the_pill_gives_way_faces_then_chip_then_clock_and_leave() {
         use bar::PillLook::{All, Chip, Clock};
         let (faces, clock, leave) = (60., 30., 30.);
-        let fits = |width: f32, buttons: bool| pill_fit(Some([width, faces, clock, leave]), 16., buttons);
+        let fits = |width: f32| pill_fit(Some([width, faces, clock, leave]), 16.);
         let mut seen = vec![];
         for w in (0..=600).rev() {
-            let f = fits(w as f32, true);
+            let f = fits(w as f32);
             if seen.last() != Some(&f) {
                 seen.push(f);
             }
         }
-        let fit = |look, hide_buttons| PillFit { look: Some(look), hide_buttons };
-        assert_eq!(seen, [fit(All, false), fit(Chip, false), fit(Clock, false), fit(Clock, true), PillFit::default()], "in a channel");
-        let mut seen = vec![];
-        for w in (0..=600).rev() {
-            let f = fits(w as f32, false);
-            if seen.last() != Some(&f) {
-                seen.push(f);
-            }
-        }
-        assert_eq!(seen, [fit(All, false), fit(Chip, false), fit(Clock, false), PillFit::default()], "with no buttons");
+        assert_eq!(seen, [Some(All), Some(Chip), Some(Clock), None]);
         // twice the zoom: twice the room for the same points
-        assert_eq!(pill_fit(Some([2. * 400., 2. * faces, 2. * clock, 2. * leave]), 32., true), fits(400., true));
+        assert_eq!(pill_fit(Some([2. * 400., 2. * faces, 2. * clock, 2. * leave]), 32.), fits(400.));
     }
 
     /// The bar's Open brings the call's panel forward; its Leave leaves and closes that panel, as the panel's own Leave

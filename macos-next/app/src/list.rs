@@ -26,23 +26,12 @@ const BADGE_H: f32 = 18.;
 const UNAVAILABLE_TITLE: f32 = 26.;
 /// ThreadRow's dot for new (ThreadListView.swift:371): 7 pt, a point under the one UnreadDot elsewhere (Parts::DOT)
 const ROW_DOT: f32 = 7.;
-/// a toolbar item on the glass, and its symbol, as measured on mac-main-light.png (1280 by 833 pt at 2x)
-const TOOL_W: f32 = 34.;
-const TOOL_H: f32 = 35.;
-const TOOL_SYMBOL: f32 = 17.;
 /// the list's rows start this far under the toolbar (mac-main-light.png: the first row's tint 62 pt from the window's top)
 const LIST_TOP: f32 = 10.;
 /// the separator between rows: the text's colour this faint (NSColor.separatorColor is black at 10%, white at 10%)
 const SEPARATOR: f32 = 0.1;
 /// where the toolbar's title words end (their own width): the call's pill gives way to them (in its 2050 band)
 pub const A_LIST_TITLE: u64 = 2059;
-/// New Thread and Mark All Read's glass, while it's drawn (it gives way to the call's pill's clock and Leave)
-pub const A_LIST_BUTTONS: u64 = 2060;
-
-/// New Thread and Mark All Read on their glass, in px (`u` px a point): the two buttons and the glass's 1 px edges
-pub(crate) fn buttons_width(u: f32) -> f32 {
-    2. * TOOL_W * u + 2.
-}
 
 impl Root {
     /// The list's part of the toolbar (MainWindow.swift's see-through title bar; ThreadListView.swift:92-105): the
@@ -51,7 +40,7 @@ impl Root {
         let mut trailing = vec![];
         // dd-calls (VEL-109): the call you're in, as a pill, while ⌘B hides the sidebar and its bar, as much of it as
         // there's room for (calls.rs pill_fit); and what that's measured by, unseen
-        let sizes = if self.sidebar_shown { None } else { self.call_pill_sizes(false, cx) };
+        let sizes = if self.sidebar_shown { None } else { self.call_pill_sizes(cx) };
         if sizes.is_some()
             && let Some(pill) = self.call_bar_element(true, cx)
         {
@@ -326,29 +315,6 @@ impl Root {
             }))
             .into_any_element()
     }
-}
-
-/// A toolbar item on the glass (macOS 26's toolbar, as mac-main's stills show it): 34 by 35 pt, its symbol at 17 pt in
-/// the text's colour, a soft fill under the pointer (Tokens.swift HoverTarget).
-fn tool_button(id: &'static str, symbol: &'static str, run: &'static str, p: &Palette, cx: &mut Context<Root>) -> AnyElement {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .flex_none()
-        .w(pt(TOOL_W))
-        .h(pt(TOOL_H))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .cursor_pointer()
-        .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
-        .child(icon(symbol).size(TOOL_SYMBOL).color(p.text))
-        .on_click(cx.listener(move |r, _, window, cx| {
-            r.run(run, window, cx);
-            cx.notify();
-        }))
-        .into_any_element()
 }
 
 /// An ink button (Tokens.swift:259, .inkButton()): the highlight, its words in the sky's colour, the callout.
