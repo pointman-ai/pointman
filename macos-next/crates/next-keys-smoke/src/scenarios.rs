@@ -271,7 +271,8 @@ fn s01c_show_more_stays_open(cx: &mut TestAppContext) {
     // the thread left and opened again
     s.update(|r, _| r.open_item(1));
     assert_ne!(s.thread().as_deref(), Some(thread.as_str()), "another thread");
-    s.update(|r, _| r.open_item(0));
+    // (read, it has left the Inbox: back by its own place)
+    s.update(|r, _| r.open_place(Place::Channel(thread.clone())));
     s.draw();
     assert_eq!(s.thread().as_deref(), Some(thread.as_str()), "back");
     // the reopened thread opens at its newest: the plan, two posts up, brought into view to read its height
@@ -3617,8 +3618,10 @@ fn g_statuspill_status_lines(cx: &mut TestAppContext) {
     s.press("opt+cmd+s");
     s.update(|r, _| r.open_item(1));
     assert_ne!(s.thread().as_deref(), Some(thread.as_str()), "another thread");
-    s.update(|r, _| r.open_item(0));
+    // (read, it has left the Inbox: back by its own place)
+    s.update(|r, _| r.open_place(Place::Channel(thread.clone())));
     s.draw();
+    assert_eq!(s.thread().as_deref(), Some(thread.as_str()), "back");
     let kept = (open(&mut s, &three), rows(&mut s));
     assert_eq!(kept, (true, 3), "open, it stays open leaving the thread and coming back");
     let mut four = three.clone();
@@ -3672,11 +3675,6 @@ fn landed(s: &mut harness::Smoke, id: &str) -> bool {
 /// A link tapped in a post, as a post's words write it.
 fn tap_link(s: &mut harness::Smoke, link: &str) {
     s.update(|r, cx| r.open_link(link, cx));
-}
-
-/// The thread panel's place in the open channel's list, by thread id.
-fn item_of(s: &mut harness::Smoke, thread: &str) -> usize {
-    s.read(|r| r.items.iter().position(|i| i.thread.as_deref() == Some(thread))).unwrap_or_else(|| panic!("{thread} in the list"))
 }
 
 /// jumps, the side threads' half (main.swift:3508): a link to a post in a side thread opens its side thread inside its
@@ -3785,8 +3783,7 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     // a post in another panel's thread: that panel focused, at the post
     s.press("ctrl+w>v");
     s.press("1");
-    let another = item_of(&mut s, "ch_6000");
-    s.update(|r, _| r.open_item(another));
+    s.update(|r, _| r.open_place(Place::Channel("ch_6000".into())));
     let ps = s.panels();
     assert_eq!((ps.len(), s.thread().as_deref()), (2, Some("ch_6000")), "a second panel, on thread 6000");
     s.press("ctrl+w>h");
@@ -4338,7 +4335,8 @@ fn g_sideinpanel_side_thread_keys(cx: &mut TestAppContext) {
     s.press("opt+cmd+right");
     assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((true, false)), "⌥⌘→: the side thread's posts");
     // narrow: one over the other, ⌥⌘↑ ⌥⌘↓ between them
-    s.cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(900.)));
+    // (no list beside a channel: its panel is the window's but for the sidebar, under 660 pt here)
+    s.cx.simulate_resize(gpui::size(gpui::px(850.), gpui::px(900.)));
     s.draw();
     s.draw();
     let (list, side) = halves(&mut s);
@@ -4361,10 +4359,7 @@ fn g_sideinpanel_side_thread_keys(cx: &mut TestAppContext) {
     s.press("enter");
     assert!(side_inside(&mut s).is_some(), "another side thread inside the thread's panel");
     s.press("escape opt+cmd+left");
-    s.update(|r, _| {
-        let other = r.items.iter().position(|i| i.thread.as_deref() != Some("ch_30003")).expect("another thread");
-        r.open_item(other);
-    });
+    s.update(|r, _| r.open_place(Place::Channel("ch_31002".into())));
     s.draw();
     assert_eq!(s.read(|r| r.panels.inside.len()), 0, "the panel on another thread: the one inside closed");
     assert!(s.read(|r| r.panels.held.values().any(|p| matches!(p, panels::Panel::Side(_)))), "the one in its own panel stays");
