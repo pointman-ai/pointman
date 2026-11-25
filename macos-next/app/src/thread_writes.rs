@@ -126,8 +126,8 @@ pub struct Lists {
     pub mention: Option<String>,
     /// what the sidebar's U brings back (sidebar_menu.rs)
     pub undo: Option<super::sidebar_menu::Undo>,
-    /// a workflow link's workflow, opened once the Workflows screen is there
-    pub workflow: Option<String>,
+    /// a workflow link's workflow, opened in the Workflows panel (which is, once it's true) when it has come
+    pub workflow: Option<(String, bool)>,
 }
 
 /// A row's menu items: their words, what they do, and whether a line goes over it (Swift's Divider after the
@@ -632,7 +632,7 @@ impl Root {
         }
     }
 
-    /// A link to a project or an epic (its board), a workflow (the Workflows screen on it), or Settings.
+    /// A link to a project or an epic (its board), a workflow (the Workflows panel on it), or Settings.
     pub(super) fn open_kind(&mut self, kind: &str, id: &str, cx: &mut Context<Self>) {
         match kind {
             "project" | "epic" => {
@@ -657,12 +657,7 @@ impl Root {
                     None => self.status = format!("Couldn't find that {kind} on this board"),
                 }
             }
-            "workflow" => {
-                self.open_place(crate::sidebar::Place::Workflows);
-                self.area = Area::List;
-                self.focus_view = true;
-                self.lists.workflow = Some(id.to_string());
-            }
+            "workflow" => self.lists.workflow = Some((id.to_string(), false)),
             "settings" => self.open_settings(cx),
             _ => {}
         }
@@ -838,9 +833,14 @@ impl Root {
             self.row_menu_run(&menu, run, &words, window, cx);
         }
         forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
-        // a workflow link's workflow, now that its screen is there
-        if let Some(name) = self.lists.workflow.clone()
+        // a workflow link's workflow: its panel first, then, once the list has come, the workflow in it
+        if let Some((_, open @ false)) = self.lists.workflow.as_mut() {
+            *open = true;
+            self.open_side_panel(super::sidebar::SidePanel::Workflows, window, cx);
+        }
+        if let Some((name, _)) = self.lists.workflow.clone()
             && let Some(v) = self.workflows_view()
+            && !v.read(cx).waiting()
         {
             self.lists.workflow = None;
             if !v.update(cx, |v, cx| v.open_by_name(&name, cx)) {
@@ -1526,7 +1526,7 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), next_board::thread_writes::RUN_GONE);
     }
 
-    /// A project's link opens its board, an epic's its project's, a workflow's the Workflows screen on it.
+    /// A project's link opens its board, an epic's its project's, a workflow's the Workflows panel on it.
     #[gpui::test]
     fn project_epic_and_workflow_links_open_them(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, PLANNING);
@@ -1542,8 +1542,8 @@ mod tests {
         let flow = fixture.borrow().workflows().into_iter().next().expect("a workflow").name;
         link(&root, cx, &format!("pm:workflow:{flow}"));
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Workflows);
-        let v = root.read_with(cx, |r, _| r.workflows_view()).expect("the Workflows screen");
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Project("VEL".into()), "the window stays where it was");
+        let v = root.read_with(cx, |r, _| r.workflows_view()).expect("the Workflows panel");
         assert_eq!(v.read_with(cx, |v, _| v.selected().map(|w| w.name.clone())), Some(flow), "on it");
     }
 

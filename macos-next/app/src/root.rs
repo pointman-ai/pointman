@@ -213,7 +213,6 @@ pub struct Root {
     telemetry: Option<Entity<next_trace::TelemetryView>>,
     pub projects: Option<Entity<next_projects::ProjectsView>>,
     files: Option<Entity<next_files::FilesView>>,
-    workflows: Option<Entity<next_workflows::WorkflowsView>>,
     /// the Terminals screen and the terminal beside the open thread (terminals.rs)
     pub terminals: Terminals,
     /// how much of the column the pane beside each thread takes (layout.rs); in memory unless main loads the file
@@ -461,7 +460,6 @@ impl Root {
             telemetry: None,
             projects: None,
             files: None,
-            workflows: None,
             terminals: Terminals::default(),
             layouts: Layouts::default(),
             divider_room: Cell::new(None),
@@ -625,7 +623,7 @@ impl Root {
             Place::Today | Place::NeedsYou => b.needs_you().iter().map(of).collect(),
             Place::Inbox => b.inbox().iter().map(of).collect(),
             Place::Threads => b.followed().iter().map(|f| Item::followed(f, &*b, &me)).collect(),
-            Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals => vec![],
+            Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Terminals => vec![],
             // the channel itself, as the one thread its place has (MB-821): no list beside it
             Place::Channel(id) => b.channel(id).iter().map(of).collect(),
             Place::Project(key) => b
@@ -1750,22 +1748,12 @@ impl Root {
                 self.open_place(Place::Inbox);
                 true
             }
-            // ⇧⌘E: to a Workflows panel if one is open, else the Workflows screen, with the keys either way
+            // ⇧⌘E: to the Workflows panel if one is open, else one opened beside what's there, with the keys either way
             "go.workflows" => {
-                let tile = self.panels.tiles.leaves().iter().map(|t| t.id).find(|t| {
-                    matches!(self.panels.key_of(*t).and_then(|k| self.panels.held.get(&k)), Some(panels::Panel::Workflows(_)))
-                });
-                if let Some(t) = tile.filter(|_| !self.shows_view()) {
-                    self.panels.tiles.focus(t);
-                    self.enter_panel(false, window, cx);
-                    return true;
-                }
-                if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&Place::Workflows)) {
+                if let Some(ix) = self.rows.iter().position(|r| r.panel() == Some(sidebar::SidePanel::Workflows)) {
                     self.cursor = ix;
                 }
-                self.open_place(Place::Workflows);
-                self.area = Area::List;
-                self.focus_view = true;
+                self.open_side_panel(sidebar::SidePanel::Workflows, window, cx);
                 true
             }
             "go.next_channel" | "go.previous_channel" => {
@@ -3252,7 +3240,7 @@ impl Root {
     }
 
     fn is_view(place: &Place) -> bool {
-        matches!(place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals)
+        matches!(place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Terminals)
     }
 
     /// dd-tasks (VEL-115): a sheet is over the screen on show (Projects' settings, a Move or Duplicate picker): the keys
@@ -3334,18 +3322,6 @@ impl Root {
                 (v.clone().into(), v.focus_handle(cx))
             }
             Place::Terminals => self.terminals.screen(&self.board, id, cx),
-            Place::Workflows => {
-                if self.workflows.is_none() {
-                    let v = next_workflows::view(self.board.clone(), cx);
-                    // the band over it says "Workflows": the list's top doesn't again (Swift has it once, in a panel)
-                    v.update(cx, |v, _| v.set_heading(false));
-                    a11y::add_screen_for(cx, id, &v);
-                    Self::watch_workflows(&v, cx);
-                    self.workflows = Some(v);
-                }
-                let v = self.workflows.clone()?;
-                (v.clone().into(), v.focus_handle(cx))
-            }
             _ => return None,
         };
         // dd-tasks (VEL-115): a sheet over the screen takes the keys wherever they were (the sidebar's at launch, or a
@@ -3575,9 +3551,17 @@ impl Root {
     }
 
     /// The Files screen, once it's been shown.
-    /// The Workflows place's screen, once it's been shown.
+    /// The Workflows panels' views, the focused panel's first.
+    pub fn workflows_views(&self) -> Vec<Entity<next_workflows::WorkflowsView>> {
+        let view = |p: &panels::Panel| if let panels::Panel::Workflows(v) = p { Some(v.clone()) } else { None };
+        let mut all: Vec<_> = self.panels.focused_panel().and_then(view).into_iter().collect();
+        all.extend(self.panels.held.values().filter_map(view).filter(|v| all.first() != Some(v)).collect::<Vec<_>>());
+        all
+    }
+
+    /// The focused Workflows panel's view, else another's.
     pub fn workflows_view(&self) -> Option<Entity<next_workflows::WorkflowsView>> {
-        self.workflows.clone()
+        self.workflows_views().into_iter().next()
     }
 
     pub fn files_view(&self) -> Option<Entity<next_files::FilesView>> {
@@ -3656,7 +3640,6 @@ impl Root {
             Place::Telemetry => "Telemetry".into(),
             Place::Projects => "Projects".into(),
             Place::Files => "Files".into(),
-            Place::Workflows => "Workflows".into(),
             Place::Terminals => "Terminals".into(),
             Place::Project(k) => format!("{k} tasks"),
             Place::Channel(id) => self.board.borrow().channel(id).as_ref().map(next_board::title).unwrap_or_default(),
@@ -6029,7 +6012,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn files_and_workflows_fill_the_window_and_only_the_open_one_is_in_the_tree(cx: &mut TestAppContext) {
+    fn files_fills_the_window_and_only_it_is_in_the_tree(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
@@ -6038,27 +6021,41 @@ mod tests {
         cx.update(|_, cx| a11y::add_screen(cx, &root));
         let window = cx.update(|window, _| window.window_handle().window_id());
         let has = |ids: &[u64], r: std::ops::Range<u64>| ids.iter().any(|id| r.contains(id));
-        let (workflows, files) = (170_000..180_000, 180_000..190_000);
-
         root.update(cx, |r, _| r.open_place(Place::Files));
         cx.update(|window, cx| window.draw(cx).clear());
         let open = ids(cx, window);
-        assert!(has(&open, files.clone()), "Files' own nodes are there");
-        assert!(!has(&open, workflows.clone()), "no Workflows nodes with Files open");
+        assert!(has(&open, 180_000..190_000), "Files' own nodes are there");
         assert!(!open.contains(&A_THREADS), "no thread list");
         assert!(!has(&open, 110_000..120_000), "no reply box");
+    }
 
-        root.update(cx, |r, _| r.open_place(Place::Workflows));
-        cx.update(|window, cx| window.draw(cx).clear());
-        let open = ids(cx, window);
-        assert!(has(&open, workflows), "Workflows' own nodes are there");
-        assert!(!has(&open, files), "no Files nodes with Workflows open");
-        assert!(!open.contains(&A_THREADS) && !has(&open, 110_000..120_000));
-        // its name once: in the band over it, not again at the list's top (Swift's Workflows has one)
-        assert_eq!(root.read_with(cx, |r, _| r.place_title()), "Workflows");
-        assert!(!root.read_with(cx, |r, cx| r.workflows.as_ref().expect("the screen").read(cx).heading()), "no heading under the band");
-        let panel = cx.update(|_, cx| next_workflows::view(next_board::fixture(), cx));
-        assert!(panel.read_with(cx, |v, _| v.heading()), "a panel's has it, as Swift's");
+    /// VEL-191: the sidebar's Workflows row and ⇧⌘E open a Workflows panel beside the thread, with the keys; again, the
+    /// same panel. Before, Workflows took the whole window.
+    #[gpui::test]
+    fn workflows_opens_in_a_panel_beside_the_thread(cx: &mut TestAppContext) {
+        for from_sidebar in [true, false] {
+            let (root, cx) = planning(next_board::fixture(), cx);
+            let (thread, place) = root.read_with(cx, |r, _| (r.current_thread(), r.place.clone()));
+            assert!(thread.is_some());
+            for _ in 0..2 {
+                root.update_in(cx, |r, window, cx| {
+                    if from_sidebar {
+                        let row = r.rows.iter().find(|x| x.title() == "Workflows").expect("its row");
+                        let panel = row.panel().expect("it opens a panel");
+                        r.open_side_panel(panel, window, cx);
+                    } else {
+                        assert!(r.run("go.workflows", window, cx));
+                    }
+                });
+                cx.update(|window, cx| window.draw(cx).clear());
+                root.read_with(cx, |r, _| {
+                    assert!(matches!(r.panels.focused_panel(), Some(panels::Panel::Workflows(_))), "its panel has the keys");
+                    assert_eq!(r.workflows_views().len(), 1, "one of them");
+                    assert_eq!((r.place.clone(), r.area), (place.clone(), Area::Thread), "the window stays where it was");
+                    assert_eq!(r.current_thread(), thread, "the thread beside it");
+                });
+            }
+        }
     }
 
     // ---- links in posts (VEL-47 round 7)

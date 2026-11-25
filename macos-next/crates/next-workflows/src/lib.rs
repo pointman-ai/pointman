@@ -284,9 +284,6 @@ pub struct WorkflowsView {
     pub area: Area,
     /// the rows take the keys at the next frame (Esc in an empty search)
     focus_rows: bool,
-    /// whether the list's top says "Workflows" (WorkflowsList.swift's header): not under a band that already does, as
-    /// the window's own screen has it
-    heading: bool,
     /// a line at the foot: a sequence's keys so far, or what isn't built yet
     pub status: String,
     /// a question or a dry run over the list (ask.rs): Return says yes, Esc cancels
@@ -354,7 +351,6 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
             open: None,
             area: Area::List,
             focus_rows: false,
-            heading: true,
             status: String::new(),
             ask: None,
             editor: None,
@@ -532,13 +528,9 @@ impl WorkflowsView {
         }
     }
 
-    /// Whether the list's top says "Workflows": off where a band over it names the screen already.
-    pub fn set_heading(&mut self, on: bool) {
-        self.heading = on;
-    }
-
-    pub fn heading(&self) -> bool {
-        self.heading
+    /// The list hasn't come (it's still asked for, or it failed): what it'd have isn't known.
+    pub fn waiting(&self) -> bool {
+        self.rows.is_empty() && self.load != ListLoad::Loaded
     }
 
     pub fn set_search(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -1185,7 +1177,7 @@ impl WorkflowsView {
                     .p(pt(Space::L))
                     .border_b_1()
                     .border_color(p.edge)
-                    .when(self.heading, |d| d.child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child("Workflows")))
+                    .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child("Workflows"))
                     .child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(summary))
                     // "Make a workflow" (the ink button: the highlight, the sky's colour on it) beside the search, a
                     // field filled with the quaternary, the accent's edge while you type (WorkflowsList.swift:77-106)

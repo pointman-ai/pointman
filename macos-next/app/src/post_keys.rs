@@ -195,7 +195,7 @@ impl Root {
         self.open_link(&format!("pm:post:{to}"), cx);
     }
 
-    /// w: Workflows (its panel, if one is open, else its screen) with the post's workflow open beside the list.
+    /// w: the Workflows panel with the post's workflow open beside the list.
     fn show_workflow(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.run("go.workflows", window, cx);
         self.post_keys.workflow = Some(name);
@@ -236,11 +236,10 @@ impl Root {
             self.answer_in_words(&thread, &post, side.as_deref(), window, cx);
         }
         let Some(name) = self.post_keys.workflow.clone() else { return };
-        let panel = self.panels.focused_key().and_then(|k| match self.panels.held.get(&k) {
-            Some(super::panels::Panel::Workflows(v)) => Some(v.clone()),
-            _ => None,
-        });
-        let Some(v) = panel.or_else(|| self.workflows.clone()) else { return };
+        let Some(v) = self.workflows_view() else { return };
+        if v.read(cx).waiting() {
+            return;
+        }
         self.post_keys.workflow = None;
         v.update(cx, |v, cx| {
             v.set_search(&name, cx);

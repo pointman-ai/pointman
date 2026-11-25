@@ -277,9 +277,9 @@ fn into_view(vcx: &mut VisualTestContext, input: &Entity<TextInput>) -> gpui::Bo
 
 /// Workflows, a workflow's editor open on it (↩ on its row).
 fn workflow_editor(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Entity<next_workflows::WorkflowsView>> {
-    root.update(cx, |r, _| r.open_place(Place::Workflows));
+    root.update_in(cx, |r, window, cx| r.run("go.workflows", window, cx));
     draw(cx);
-    let v = root.read_with(cx, |r, _| r.workflows.clone())?;
+    let v = root.read_with(cx, |r, _| r.workflows_view())?;
     cx.update(|window, cx| v.update(cx, |v, cx| v.run("workflows.open", window, cx)));
     draw(cx);
     Some(v)
@@ -449,7 +449,7 @@ fn cases() -> Vec<Case> {
         Case {
             name: "Workflows",
             set: |root, cx| {
-                root.update(cx, |r, _| r.open_place(Place::Workflows));
+                root.update_in(cx, |r, window, cx| r.run("go.workflows", window, cx));
                 draw(cx);
             },
         },

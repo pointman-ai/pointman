@@ -3139,6 +3139,7 @@ impl Root {
             SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
             SidePanel::Machines => matches!(p, Some(Panel::Machines(_))),
             SidePanel::Extensions => matches!(p, Some(Panel::Panes(_))),
+            SidePanel::Workflows => matches!(p, Some(Panel::Workflows(_))),
             SidePanel::Inbox => matches!(p, Some(Panel::Inbox)),
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
             // dd-tasks (VEL-104): a Project panel on the Roadmap
@@ -3156,6 +3157,7 @@ impl Root {
                     SidePanel::Pinned => Kind::Pinned,
                     SidePanel::Machines => Kind::Machines,
                     SidePanel::Extensions => Kind::Extensions,
+                    SidePanel::Workflows => Kind::Workflows,
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
                     SidePanel::Roadmap => Kind::Project,
