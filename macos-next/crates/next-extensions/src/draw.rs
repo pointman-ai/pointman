@@ -10,7 +10,7 @@ use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, ov
 use next_theme::{Palette, icon, palette};
 use next_ui::{a11y, forget, stale_banner, track};
 
-use crate::page::{self, Button, Line};
+use crate::page::{Button, Line};
 use crate::*;
 
 /// the rail's width; a page's beside the grid; a page's words, at most
