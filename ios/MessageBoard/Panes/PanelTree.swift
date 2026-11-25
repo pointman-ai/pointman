@@ -341,10 +341,10 @@ indirect enum PanelNode: Codable, Hashable {
     /// the half of `target` on that side (`v` for upper or lower, `h` for left or right), the same change
     /// as an agent's `move_pane`. False when there's nothing to move.
     @discardableResult
-    mutating func move(_ id: UUID, onto target: UUID, _ thread: PanelDirection) -> Bool {
+    mutating func move(_ id: UUID, onto target: UUID, _ side: PanelDirection) -> Bool {
         guard id != target, panel(target) != nil else { return false }
         var t = self
-        guard let gone = t.close(id), t.split(target, thread.axis, with: gone.panel, before: !thread.forward) else { return false }
+        guard let gone = t.close(id), t.split(target, side.axis, with: gone.panel, before: !side.forward) else { return false }
         self = t
         return true
     }

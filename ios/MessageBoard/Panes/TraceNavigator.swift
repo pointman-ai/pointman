@@ -41,7 +41,7 @@ struct PaneTraceSummaries: Hashable {
         var byKey: [String: Item] = [:]
         for list in lists {
             for item in list.items {
-                let key = item.channel.map { "thread:\($0)" } ?? item.id
+                let key = item.channel.map { "channel:\($0)" } ?? item.id
                 guard var had = byKey[key] else {
                     order.append(key)
                     byKey[key] = item
@@ -119,14 +119,14 @@ struct PaneTraceSummaries: Hashable {
 
 /// A board link to a channel or a post, pasted into the navigator's search: the channel it's in (a post's is asked for).
 enum TraceLinks {
-    /// `pointman://channel/17979?post=18763` or `pointman://message/18763`: (channel, nil) or (nil, post).
+    /// `pointman://channel/17979?post=18763` or `pointman://post/18763`: (channel, nil) or (nil, post).
     static func parse(_ text: String) -> (channel: Int?, post: Int?)? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: t), let scheme = url.scheme, AppModel.schemes.contains(scheme),
               let host = url.host, let n = Int(url.pathComponents.dropFirst().first ?? "") else { return nil }
         switch host {
-        case "thread": return (n, nil)
-        case "message", "post": return (nil, n)
+        case "channel": return (n, nil)
+        case "post": return (nil, n)
         default: return nil
         }
     }
@@ -437,21 +437,21 @@ struct TraceNavigator: View {
         return out
     }
 
-    /// A trace's channel, as a number (`17979` or `thr_17979`).
+    /// A trace's channel, as a number (`17979` or `ch_17979`).
     static func channel(_ id: String?) -> Int? {
         guard let id else { return nil }
-        return Int(id.hasPrefix("thr_") ? String(id.dropFirst(4)) : id)
+        return Int(id.hasPrefix("ch_") ? String(id.dropFirst(3)) : id)
     }
 
     /// The pane's a trace of that channel (a picked one replaces the last when it's open, not before).
     static func isTrace(_ pane: PaneSession, of channel: Int?) -> Bool {
         guard let channel, let r = pane.request else { return true }
-        return r.open != "trace" || r.target == .object(["thread": .number(Double(channel))])
+        return r.open != "trace" || r.target == .object(["channel": .number(Double(channel))])
     }
 
     /// A picked trace's request: Trace's `trace` pane for its channel, on every machine that runs it.
     static func request(ext: String, channel: Int) -> PaneRequest {
-        PaneRequest(ext: ext, open: "trace", target: .object(["thread": .number(Double(channel))]))
+        PaneRequest(ext: ext, open: "trace", target: .object(["channel": .number(Double(channel))]))
     }
 
     private func open(_ item: PaneTraceSummaries.Item, keys: Bool = false) {
@@ -480,7 +480,7 @@ struct TraceNavigator: View {
     /// A channel's trace into a panel of its own, where there's room (PanelsView's openPanel), and gone from the right.
     private func popOut(_ channel: Int?) {
         guard let channel else { return }
-        let content = PanelContent(kind: .pane, pane: .ext(ext, open: "trace", target: .object(["thread": .number(Double(channel))])))
+        let content = PanelContent(kind: .pane, pane: .ext(ext, open: "trace", target: .object(["channel": .number(Double(channel))])))
         if TraceProbe.on { TraceProbe.popped = content }
         NotificationCenter.default.post(name: Notification.Name("mb.openPanel"), object: content)
         close()
@@ -507,12 +507,12 @@ struct TraceNavigator: View {
     private func checkProjects() async {
         await model?.refreshProjectKeys()
         guard let key = model?.projects.projects.lazy.compactMap(\.ref).first, let api = model?.api else { return }
-        projectsReady = (try? await api.projectChannels(key)) != nil
+        projectsReady = (try? await api.channels(of: key)) != nil
     }
 
     private func loadProject(_ key: String?) async {
         guard let key, let api = model?.api else { projectChannels = nil; return }
-        projectChannels = (try? await api.projectChannels(key)).map(Set.init)
+        projectChannels = (try? await api.channels(of: key)).map(Set.init)
     }
 
     // MARK: keys

@@ -27,7 +27,7 @@ enum PanelLayoutBridge {
         switch c.kind {
         case .channel:
             var spec = PaneLayout.Spec.channel(c.channel.map { "ch_\($0)" })
-            if let root = c.root { spec.raw["root"] = .string("post_\(root)") }   // a thread's (docs/dev/replies.md)
+            if let root = c.root { spec.raw["thread"] = .string("post_\(root)") }   // a thread's (docs/dev/replies.md)
             return spec
         case .terminal:
             if let s = c.session, let target = terminal(s) { return terminalSpec(target) }
@@ -139,7 +139,7 @@ enum PanelLayoutBridge {
         switch s.kind {
         case "channel":
             guard let channel = number("channel", "ch_") else { return nil }
-            return number("root", "post_").map { .thread(channel, root: $0) } ?? .channel(channel)
+            return number("thread", "post_").map { .thread(channel, root: $0) } ?? .channel(channel)
         case "terminal":
             return PanelContent(kind: .terminal, pane: s)
         case "inbox":                               // a list that isn't one reads as the inbox (and is kept, as `pane`)

@@ -452,10 +452,10 @@ struct PaneTraceView: View {
     /// A compact trace's ↩: `/trace channel <n>` (patchbay, 17979 [18125]), run in that channel (commands/run), whose answer
     /// opens the whole trace.
     static func openWhole(_ trace: PaneTrace, model: AppModel?) {
-        guard let channel = trace.channel, let n = Int(channel.hasPrefix("thr_") ? String(channel.dropFirst(4)) : channel),
+        guard let channel = trace.channel, let n = Int(channel.hasPrefix("ch_") ? String(channel.dropFirst(3)) : channel),
               let api = model?.api else { return }
         Task { @MainActor in
-            do { _ = try await api.runCommand("/trace thread \(n)", channel: n) }
+            do { _ = try await api.runCommand("/trace channel \(n)", channel: n) }
             catch { model?.notice = LoadFailure(error).message }
         }
     }
@@ -1188,7 +1188,7 @@ private struct TraceCompact: View {
 
 // MB-660: what a trace names opens it: its channel, a run's page, an agent's profile, the machine it ran on.
 extension PaneTrace {
-    /// its channel's number: `thr_21420` or `21420`
+    /// its channel's number: `ch_21420` or `21420`
     var channelNumber: Int? { channel.flatMap { Int($0.drop(while: { !$0.isNumber })) } }
 
     /// what it names, for a menu: its channel, its agents and the machines they're on

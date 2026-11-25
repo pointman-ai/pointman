@@ -1298,7 +1298,7 @@ struct SecretRequestCard: View {
                                         [("@\(request.by)", request.by)] + (storerHandle.map { [(storer ?? "", $0)] } ?? [])))
                     .font(.caption).foregroundStyle(.secondary)
             } else if model.me?.isAgent == false {           // people store secrets; agents ask
-                Button { draft = Self.draft(for: request, post: message.id, channel: message.channelId ?? message.id) } label: {
+                Button { draft = Self.draft(for: request, post: message.id, channel: message.channelId) } label: {
                     Label("Add it", systemImage: "lock.fill").font(.callout.weight(.semibold))
                 }
                 .inkButton()

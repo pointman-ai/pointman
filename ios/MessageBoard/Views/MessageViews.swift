@@ -324,20 +324,6 @@ struct MessageRow: View {
                 if let thread = message.thread, let onThread {
                     ThreadLine(thread: thread, onOpen: onThread)
                 }
-                if message.replyCount > 0 && !inChannel {
-                    NavigationLink(value: Route.channel(message.id)) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrowshape.turn.up.left.fill").font(.caption2)
-                            Text("\(message.replyCount) repl\(message.replyCount == 1 ? "y" : "ies")")
-                                .font(.caption.weight(.semibold))
-                            if let t = message.lastReplyAt {
-                                Text(Fmt.ago(t)).font(.mono(.caption)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .foregroundStyle(Tone.new)
-                    }
-                    .buttonStyle(.plain)
-                }
             }
         }
         .padding(.horizontal, 12)

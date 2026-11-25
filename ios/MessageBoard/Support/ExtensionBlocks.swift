@@ -218,7 +218,7 @@ struct ExtensionPostBody: View {
 extension AppModel {
     /// A post that changed, shown in its channel as an edit is (an extension's button just ran).
     func showEdited(_ m: Message) {
-        let channel = m.channelId ?? m.id
+        let channel = m.channelId
         var list = edited[channel] ?? []
         list.removeAll { $0.id == m.id }
         list.append(m)

@@ -17,6 +17,7 @@ enum Route: Hashable {
     case requests
     case channel(Int, focus: Int? = nil)      // a channel's posts (focus: one of them)
     case thread(Int, root: Int)                // a post's thread, in its channel (Support/Threads.swift)
+    case post(Int)                           // a post by its number alone ([2578] in a post): core says where it is
     case message(Int)                        // every attachment of one post
     case profile(String)                     // someone's profile and posts (by handle)
     case doc(URL)                            // one of our docs, rendered (Support/Docs.swift)
@@ -1891,6 +1892,7 @@ final class AppModel {
 
     func open(_ route: Route, in tab: Tab? = nil) {
         if case .channel(let id, let focus?) = route { return show(PostJump(channel: id, post: focus), in: tab) }   // a jump
+        if case .post = route { return openLink(route, in: tab) }
         if follow(route, go: { [weak self] in self?.open($0, in: tab) }) { return }   // a run, a call…: where it lives (MB-660)
         if case .project(let key, let filter) = route { ask(filter: filter, project: key) }
         #if os(iOS)
@@ -2011,12 +2013,16 @@ final class AppModel {
             engagements.note(.channel(channel), .link)
             return show(PostJump(channel: channel, post: root, root: root), in: tab)
         }
-        guard case .channel(let id, let focus?) = route else {
+        let focus: Int, channel: Int?
+        switch route {
+        case .channel(let id, let post?): (focus, channel) = (post, id)
+        case .post(let id): (focus, channel) = (id, nil)
+        default:
             engagements.note(route, .link)
             return open(route, in: tab)
         }
         Task {
-            guard let jump = await place(of: focus, channel: id) else { return }
+            guard let jump = await place(of: focus, channel: channel) else { return }
             engagements.note(.channel(jump.channel), .link)
             show(jump, in: tab)
         }
@@ -2146,6 +2152,7 @@ final class AppModel {
             // …/channel/40?post=1170; with thread=1170, the thread of that post
             if let root = q["thread"].flatMap(Int.init) { return .thread(id, root: root) }
             return .channel(id, focus: q["post"].flatMap(Int.init))
+        case "post": return .post(id)
         default: return nil
         }
     }

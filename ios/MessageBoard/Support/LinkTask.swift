@@ -77,13 +77,13 @@ extension AppModel {
 
     /// A post with the tasks core now gives it, in the channel cache and in the open channel (as an edit's event leaves it).
     /// Core's answer to link and unlink has the post and its tasks but no activity, so what it doesn't carry (reactions,
-    /// mentions, named, a first post's reply count) stays as the cached post has it: only `task` and `items` are taken.
+    /// mentions, named, its thread) stays as the cached post has it: only `task` and `items` are taken.
     func put(_ answered: Message, was post: Message) {
-        let cached = (answered.channelId ?? post.channelId ?? answered.id).flatMap { channelCache[$0]?.posts.first { $0.id == answered.id } }
+        let cached = channelCache[answered.channelId]?.posts.first { $0.id == answered.id }
         var m = cached ?? post
         m.task = answered.task
         m.items = answered.items
-        let channel = m.channelId ?? post.channelId ?? m.id        // a channel's first post has no threadId: its channel is its own id
+        let channel = m.channelId
         if let kept = channelCache[channel], let i = kept.posts.firstIndex(where: { $0.id == m.id }) {
             var posts = kept.posts
             posts[i] = m

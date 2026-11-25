@@ -676,8 +676,8 @@ struct ProjectItemView: View {
         }
     }
 
-    /// The first comment: makes the item's thread (in its project's channel, titled with its ref)
-    /// and posts in it; the card then shows the channel.
+    /// The first comment: makes the item's channel (named with its ref) and posts in it; the card then
+    /// shows the channel.
     private func startChannel() {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = pending.compactMap { p in p.result.map { ($0.id, Optional($0.versionId)) } }
@@ -688,7 +688,7 @@ struct ProjectItemView: View {
             guard let (api, ws) = await session() else { return }
             do {
                 guard let n = Self.number(try await BoardV1(api).channel(of: key, level: item?.level ?? "task", in: ws)) else { return }
-                _ = try await api.reply(in: n, body: body, attachments: files)
+                _ = try await api.post(in: n, body: body, attachments: files)
                 text = ""
                 pending = []
                 failed = nil
@@ -876,7 +876,7 @@ struct TaskPostsSection: View {
         .accessibilityIdentifier("task-post-\(e.id)")
         .contextMenu {                                   // who wrote it and its channel, past the row's own tap (MB-660)
             RefMenuItems(((e.message.author).map { [RefTarget.member($0.handle, name: $0.name)] } ?? [])
-                         + [RefTarget.channel(e.message.channelId ?? e.message.id, title: e.channelTitle)]
+                         + [RefTarget.channel(e.message.channelId, title: e.channelTitle)]
                          + RefTargets.links(inPost: e.message.body))
         }
     }

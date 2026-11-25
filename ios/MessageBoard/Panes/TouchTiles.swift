@@ -56,8 +56,9 @@ final class TouchTiles: TileTree {
     @ObservationIgnored private let key: String
     @ObservationIgnored private var kept: LayoutSync?
 
-    /// The tests run inside the app, with its settings: they keep their panels under a key of their own
-    static let key = NSClassFromString("XCTestCase") == nil ? "panels.touch.v1" : "panels.touch.tests"
+    /// v2: its panels name channels (v1's, an app from before the flatter board's, stays as it was). The tests run inside the
+    /// app, with its settings: they keep their panels under a key of their own
+    static let key = NSClassFromString("XCTestCase") == nil ? "panels.touch.v2" : "panels.touch.tests"
 
     init(defaults: UserDefaults = .standard, key: String = TouchTiles.key) {
         self.defaults = defaults

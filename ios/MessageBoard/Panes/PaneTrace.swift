@@ -567,7 +567,7 @@ extension PaneTrace {
         var order: [String] = []
         var byKey: [String: [Part]] = [:]
         for p in parts {
-            let key = p.trace.channel.map { "thread:\($0)" } ?? "\(MachineNames.shared.name(p.machine))/\(p.block)"
+            let key = p.trace.channel.map { "channel:\($0)" } ?? "\(MachineNames.shared.name(p.machine))/\(p.block)"
             if byKey[key] == nil { order.append(key) }
             byKey[key, default: []].append(p)
         }
