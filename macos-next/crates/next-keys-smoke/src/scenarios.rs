@@ -596,13 +596,13 @@ fn close_focused_panel(s: &mut harness::Smoke) {
     s.draw();
 }
 
-/// The kind of what a panel holds: "picker" for What goes here?, else its panel's.
 /// The Workflows panel is the focused one, with the keys (VEL-191).
 fn on_workflows(s: &mut harness::Smoke) {
     let tile = s.focused_panel();
     assert_eq!((panel_kind(s, tile), s.area()), ("workflows", Area::Thread), "the Workflows panel has the keys");
 }
 
+/// The kind of what a panel holds: "picker" for What goes here?, else its panel's.
 fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
     s.read(|r| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
         None => "picker",
@@ -1739,7 +1739,6 @@ fn g_workflows_list_keys(cx: &mut TestAppContext) {
     s.sidebar_to("Workflows");
     s.press("enter");
     on_workflows(&mut s);
-    s.press("l");
     let rows = 170_100..171_000;
     let first = s.selected_in(rows.clone());
     assert!(first.is_some(), "a workflow is selected");
@@ -2184,7 +2183,6 @@ fn g_graph_keys(cx: &mut TestAppContext) {
     s.sidebar_to("Workflows");
     s.press("enter");
     on_workflows(&mut s);
-    s.press("l");
     s.press("opt+cmd+g");
     let nodes = 171_000..172_000;
     assert!(s.nodes().iter().any(|(id, _)| nodes.contains(id)), "⌥⌘G: the workflow's graph, with the keys");
