@@ -59,7 +59,7 @@ pub struct PanelRow {
     pub title: String,
     /// why it's there, as InboxWhy has it (Replies.swift:106): "dm", "mention", "needs" or "new"
     pub why: &'static str,
-    /// its channel as "#pm-velocity", or "DM" for a direct message
+    /// "DM" for a direct message, else empty: its title is the channel's name
     pub place: String,
     /// when it last moved, in seconds since 1970
     pub at: i64,
@@ -77,15 +77,8 @@ pub struct PanelRow {
 impl PanelRow {
     /// `t`'s row in `which` list.
     pub fn of(t: &next_board::Thread, which: Which, b: &dyn Board) -> PanelRow {
-        let channel_id = t.channel.as_option().map(|c| c.id.clone()).unwrap_or_default();
-        let channels = b.channels();
-        let channel = channels.iter().find(|c| c.id == channel_id);
-        let dm = channel.is_some_and(next_board::is_dm);
-        let place = match channel {
-            Some(_) if dm => "DM".to_string(),
-            Some(c) => format!("#{}", next_board::title(c)),
-            None => String::new(),
-        };
+        let dm = next_board::is_dm(t);
+        let place = if dm { "DM".to_string() } else { String::new() };
         let why = match which {
             Which::NeedsYou => "needs",
             Which::Inbox if dm => "dm",
@@ -96,10 +89,10 @@ impl PanelRow {
         let (handle, name, words) = match b.thread_last_post(&t.id) {
             Some(last) => (last.author.clone(), last.author_name.clone(), flatten(&last.preview)),
             None => {
-                let by = t.started_by.as_option();
+                let by = t.created_by.as_option();
                 let handle = by.map(|m| m.name.clone()).unwrap_or_default();
                 let name = members.iter().find(|m| by.is_some_and(|by| m.id == by.id) || m.handle == handle).map(|m| m.name.clone());
-                (handle.clone(), name.unwrap_or(handle), flatten(t.preview.as_deref().unwrap_or_default()))
+                (handle.clone(), name.unwrap_or(handle), String::new())
             }
         };
         // an agent or a robot: a rounded square with its handle's letters (ProfilePicture.swift's AvatarFace)
@@ -107,7 +100,7 @@ impl PanelRow {
         let last = t.last_post_at.as_option().map(|at| at.seconds).unwrap_or(0);
         PanelRow {
             thread: t.id.clone(),
-            title: t.title.clone(),
+            title: next_board::title(t),
             why,
             place,
             at: if last > 0 { last } else { t.created_at.as_option().map(|at| at.seconds).unwrap_or(0) },
@@ -120,7 +113,7 @@ impl PanelRow {
         }
     }
 
-    /// InboxWhy.label, with where when it says it ("Mentioned you in #pm-velocity"; a direct message is its own place)
+    /// InboxWhy.label; its channel is the row's title
     pub fn kind(&self) -> String {
         if let Some(i) = &self.item {
             return i.label.clone();
@@ -129,7 +122,7 @@ impl PanelRow {
             "mention" => "Mentioned you",
             "dm" => "Direct message",
             "reply" => "Replied to you",
-            "side" => "Side thread you follow",
+            "side" => "Thread you follow",
             "needs" => "Needs you",
             _ => "New",
         };
@@ -246,7 +239,7 @@ impl Root {
                         Which::Inbox => (
                             "tray",
                             "Nothing for you yet",
-                            "What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here.",
+                            "What's asked of you, mentions, direct messages, replies to you and threads you follow show up here.",
                         ),
                         Which::NeedsYou => (
                             "checkmark.circle",

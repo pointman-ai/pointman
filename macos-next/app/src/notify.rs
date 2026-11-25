@@ -96,13 +96,7 @@ impl PanelRow {
             thread: i.thread.clone(),
             title: i.thread_title.clone(),
             why: why_word(i.why),
-            place: if i.dm {
-                "DM".into()
-            } else if i.channel_name.is_empty() {
-                String::new()
-            } else {
-                format!("#{}", i.channel_name)
-            },
+            place: if i.dm { "DM".into() } else { String::new() },
             at: i.at,
             unread: i.unread,
             handle: i.author.clone(),
@@ -507,9 +501,9 @@ impl Root {
             Open::Post { thread, post, .. } if post.is_empty() => {
                 self.show_thread(&thread, cx);
             }
-            // a post in a side thread opens inside its thread's panel at it (open_link's `not_in_thread`)
-            Open::Post { thread, post, .. } => {
-                self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+            // a reply opens in its thread, inside its channel's panel
+            Open::Post { thread, post, in_thread } => {
+                self.open_link(&crate::links::post(&thread, &post, in_thread.as_deref()), cx);
             }
             Open::Link(link) => {
                 self.open_link(&link, cx);
@@ -526,8 +520,8 @@ impl Root {
             Open::Post { thread, post, .. } if post.is_empty() => {
                 self.show_thread(&thread, cx);
             }
-            Open::Post { thread, post, .. } => {
-                self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+            Open::Post { thread, post, in_thread } => {
+                self.open_link(&crate::links::post(&thread, &post, in_thread.as_deref()), cx);
             }
             Open::Link(link) => {
                 self.open_link(&link, cx);
@@ -776,9 +770,6 @@ mod tests {
         }
         fn groups(&self) -> Vec<Group> {
             self.inner.groups()
-        }
-        fn threads(&self, channel: &str) -> Vec<Thread> {
-            self.inner.threads(channel)
         }
         fn inbox(&self) -> Vec<Thread> {
             self.inner.inbox()
@@ -1041,7 +1032,7 @@ mod tests {
                 ("dm", "Direct message".to_string(), "bubble.left.fill"),
                 ("mention", "Mentioned you in #pm-velocity".to_string(), "at"),
                 ("reply", "Replied to you in #pm-velocity".to_string(), "arrowshape.turn.up.left.fill"),
-                ("side", "Side thread you follow in #random".to_string(), "bubble.left.and.bubble.right.fill"),
+                ("side", "Thread you follow in #random".to_string(), "bubble.left.and.bubble.right.fill"),
             ]
         );
         let keys: Vec<&str> = inbox.iter().map(|r| r.key()).collect();

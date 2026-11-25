@@ -183,7 +183,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         if !a.reactions.is_empty() {
             body = body.child(reactions(item, p, base));
         }
-        if let Some(side) = a.side.as_option().filter(|s| s.count > 0 && !item.in_side) {
+        if let Some(side) = a.thread.as_option().filter(|s| s.replies > 0 && !item.in_side) {
             // "3 replies · 1 new ›" and nothing else (MessageViews.swift:532's QuietSideLine): who replied is in its
             // accessibility label, as the Swift app has it in the tooltip
             let (c2, post_id) = (ctx.clone(), post.id.clone());
@@ -198,7 +198,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                     .typed(TypeStyle::Footnote, p)
                     .cursor_pointer()
                     .child(track(&ctx.rects, base + OFF_SIDE))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if side.count == 1 { "1 reply".to_string() } else { format!("{} replies", side.count) }))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if side.replies == 1 { "1 reply".to_string() } else { format!("{} replies", side.replies) }))
                     .when(side.unread > 0, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(format!("· {} new", side.unread))))
                     .child(icon("chevron.right").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
                     .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(post_id.clone()), cx)),
@@ -343,9 +343,9 @@ pub const FACE: f32 = 34.;
 /// the reading column: face, gap and words (MessageViews.swift:384)
 pub const COLUMN: f32 = 640.;
 
-/// A pinned post's mark, and what its node says (Swift's PinMark): "Pinned", or "Pinned with its side thread".
+/// A pinned post's mark, and what its node says (Swift's PinMark): "Pinned", or "Pinned with its thread".
 pub fn pin_words(side: bool) -> &'static str {
-    if side { "Pinned with its side thread" } else { "Pinned" }
+    if side { "Pinned with its thread" } else { "Pinned" }
 }
 
 /// BOT beside a robot's name (ProfileView.swift:23's RobotMark): the label style, secondary, on a chip's fill

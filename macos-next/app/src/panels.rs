@@ -1983,7 +1983,7 @@ impl Root {
             }
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
-            Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
+            Some(Panel::Side(s)) => ("Thread".into(), self.side_element(s, id, false, cx)),
             Some(Panel::Card(c)) => (c.title(cx), c.element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
@@ -2898,7 +2898,7 @@ impl Root {
                 Some(Panel::Telemetry(_)) => "Telemetry".into(),
                 Some(Panel::Inbox) => "Inbox".into(),
                 Some(Panel::NeedsYou) => "Needs you".into(),
-                Some(Panel::Side(_)) => "Side thread".into(),
+                Some(Panel::Side(_)) => "Thread".into(),
                 Some(Panel::Page(v)) => v.read(cx).title(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
@@ -4256,7 +4256,7 @@ impl Root {
             Some(t) => {
                 if !self.open_thread_found(&t) {
                     if let Some(n) = kept::thread_number(&t) {
-                        self.pending_link = Some((format!("pointman://thread/{n}"), std::time::Instant::now()));
+                        self.pending_link = Some((format!("pointman://channel/{n}"), std::time::Instant::now()));
                         // VEL-142: kept in what's saved while it opens, and if it doesn't come in time
                         self.panels.reopen = self.panels.active.clone().map(|k| (k, t.clone()));
                     }
@@ -5301,7 +5301,7 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.panels.reopen.clone().map(|(_, t)| t)).as_deref(), Some("ch_28818"));
         // the board moves on, the channel's threads still loading: it waits, and doesn't give up; nothing's said for
         // 400 ms, then that it's opening (no number: nobody knows a thread by it)
-        assert!(!root.update(cx, |r, cx| r.open_link("pointman://thread/28818", cx)), "it waits");
+        assert!(!root.update(cx, |r, cx| r.open_link("pointman://channel/28818", cx)), "it waits");
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "", "nothing said yet");
         root.update(cx, |r, cx| {
             if let Some((_, since)) = r.pending_link.as_mut() {
@@ -5379,12 +5379,12 @@ mod tests {
     fn a_kept_thread_no_channel_has_says_so_and_its_panel_keeps_it(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-gone", 999999);
-        assert!(root.update(cx, |r, cx| r.open_link("pointman://thread/999999", cx)), "every channel's threads are in: no wait");
+        assert!(root.update(cx, |r, cx| r.open_link("pointman://channel/999999", cx)), "every channel's threads are in: no wait");
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the thread");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 999999})), "still kept on it");
         // a link to it from a post, with no panel kept on it, says so as before
         root.update(cx, |r, _| r.panels.reopen = None);
-        assert!(root.update(cx, |r, cx| r.open_link("pointman://thread/999999", cx)));
+        assert!(root.update(cx, |r, cx| r.open_link("pointman://channel/999999", cx)));
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 999999 on this board");
         crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);

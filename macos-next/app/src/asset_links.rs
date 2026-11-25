@@ -76,7 +76,7 @@ mod tests {
         };
         // tapped in a post: a thread is open
         root.update(cx, |r, cx| {
-            r.open_link("pointman://thread/28818", cx);
+            r.open_link("pointman://channel/28818", cx);
         });
         cx.update(|window, cx| window.draw(cx).clear());
         root.update(cx, |r, cx| r.open_link("pointman://asset/9001?v=9101", cx));
@@ -116,7 +116,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
         root.update(cx, |r, cx| {
-            r.open_link("pointman://thread/30003", cx);
+            r.open_link("pointman://channel/30003", cx);
         });
         cx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(file_panel(&root, cx), None, "none yet");
@@ -144,7 +144,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
         root.update(cx, |r, cx| {
-            r.open_link("pointman://thread/30003", cx);
+            r.open_link("pointman://channel/30003", cx);
         });
         cx.update(|window, cx| window.draw(cx).clear());
         root.update_in(cx, |r, window, cx| r.open_side("ch_30003", "post_70008", None, panels::SidePlace::Inside, false, window, cx));

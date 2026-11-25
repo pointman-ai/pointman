@@ -400,7 +400,7 @@ fn cases() -> Vec<Case> {
             },
         },
         Case {
-            name: "New Thread",
+            name: "New Channel",
             set: |root, cx| {
                 open_thread(root, cx, "ch_28818");
                 act(root, cx, "new.thread");

@@ -21,7 +21,7 @@ pub type Item = Option<(String, String)>;
 pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)> {
     let it = |name: &str, id: &str| Some((name.to_string(), id.to_string()));
     let file = vec![
-        it("New Thread", "new.thread"),
+        it("New Channel", "new.thread"),
         it("New Channel…", "new.channel"),
         it("New Direct Message…", "new.dm"),
         None,
@@ -33,15 +33,15 @@ pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)>
         it("Select a Post", "thread.select_post"),
         it("Edit Your Last Post…", "thread.edit_last"),
         it("Jump to Latest", "thread.jump_latest"),
-        it("Go to the Side Thread's Post", "thread.side_root"),
+        it("Go to the Thread's First Post", "thread.side_root"),
         None,
         it("Copy Link", "thread.copy_link"),
-        it("Rename Thread…", "thread.rename"),
+        it("Rename Channel…", "thread.rename"),
         it("Stop the Agent Working Here", "thread.stop_agent"),
         it("Show or Hide Agents at Work", "thread.status"),
         None,
         it(call, "thread.start_call"),
-        it("Archive Thread", "thread.archive"),
+        it("Archive Channel", "thread.archive"),
         it("Mark Channel Read", "thread.mark_channel_read"),
     ];
     let view = vec![
@@ -66,10 +66,10 @@ pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)>
     }
     go.extend([
         None,
-        it("Next Unread Thread", "go.next_unread"),
-        it("Previous Unread Thread", "go.previous_unread"),
-        it("Next Thread", "go.next_thread"),
-        it("Previous Thread", "go.previous_thread"),
+        it("Next Unread Channel", "go.next_unread"),
+        it("Previous Unread Channel", "go.previous_unread"),
+        it("Next Channel", "go.next_thread"),
+        it("Previous Channel", "go.previous_thread"),
         it("Next Channel", "go.next_channel"),
         it("Previous Channel", "go.previous_channel"),
         None,
