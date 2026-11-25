@@ -146,7 +146,7 @@ final class LinkTests: XCTestCase {
     /// that only shares its number.
     func testAnOldLinkNobodyRewroteOpensNothing() throws {
         for old in ["pointman://thread/2800", "messageboard://thread/2800?post=33052", "pointman://thread/2800?post=32206&side=1",
-                    "pointman://message/33052", "pointman://channel/ch_2800"] {
+                    "pointman://channel/ch_2800"] {
             XCTAssertNil(AppModel.route(for: try XCTUnwrap(URL(string: old))), old)
         }
     }

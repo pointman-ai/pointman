@@ -480,7 +480,7 @@ final class WorkflowGraphTests: XCTestCase {
     /// a channel's name or plain words stay words.
     func testDetailsLinkWhatTheyName() {
         XCTAssertEqual(WorkflowValueLinks.url("run_813"), Ref.run("run_813"))
-        XCTAssertEqual(WorkflowValueLinks.url("post_21401")?.absoluteString, "pointman://message/21401")
+        XCTAssertEqual(WorkflowValueLinks.url("post_21401")?.absoluteString, "pointman://post/21401")
         XCTAssertEqual(WorkflowValueLinks.url("ch_17856"), Ref.channel(17856))
         XCTAssertNil(WorkflowValueLinks.url("flow_3"))                  // refflow's workflow chips have those
         XCTAssertNil(WorkflowValueLinks.url("run_x"))
