@@ -49,7 +49,8 @@ pub fn parse(link: &str) -> Link {
     let path = path.split('#').next().unwrap_or("");
     let mut parts = path.split('/').filter(|p| !p.is_empty());
     if parts.clone().next() == Some("extensions") {
-        return Link::Extension(parts.nth(2).map(str::to_lowercase));
+        let (publisher, id) = (parts.nth(1), parts.next());
+        return Link::Extension(publisher.zip(id).map(|(p, id)| format!("{p}/{}", id.to_lowercase())));
     }
     let (Some(host), Some(one)) = (parts.next(), parts.last()) else { return Link::Unknown(link.into()) };
     let q = |name: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
@@ -174,7 +175,7 @@ mod tests {
         assert_eq!(parse("pm:thread:thr_28818"), Link::Unknown("thread".into()), "a thread has no id of its own");
         assert_eq!(parse("pm:file:file_2610"), Link::File { file: "file_2610".into(), version: None, seek: None });
         assert_eq!(parse("pointman://extensions"), Link::Extension(None));
-        assert_eq!(parse("pointman://extensions/pointman-ai/Cam"), Link::Extension(Some("cam".into())));
+        assert_eq!(parse("pointman://extensions/pointman-ai/Cam"), Link::Extension(Some("pointman-ai/cam".into())));
         assert_eq!(parse("pointman://extension/cam"), Link::Extension(Some("cam".into())));
         assert_eq!(parse("pm:member:velocity"), Link::NotHere { kind: "member".into(), id: "velocity".into() });
         assert_eq!(parse("pm:task:"), Link::Unknown("task".into()));

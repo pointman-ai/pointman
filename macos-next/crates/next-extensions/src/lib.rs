@@ -1,18 +1,20 @@
-//! The extensions manager (VEL-189): a grid of the workspace's extensions, as cards,
-//! and each one's page: what it is, the machines it's on with each one's version and state, its panes, its commands, and
-//! Add, Update and Remove. What it says and does is iOS's (ios/MessageBoard/Marketplace/ExtensionsManager.swift).
+//! The extensions manager (VEL-189): a grid of the workspace's extensions and then the marketplace's, as cards,
+//! and each one's page: what it is, the machines it's on with each one's version and state, its panes, its commands, what
+//! it can do, and Install, Add, Update and Remove. What it says and does is iOS's (ios/MessageBoard/Marketplace/ExtensionsManager.swift).
 //!
 //! Wide, a rail of filters stands left of the grid (All, Installed, Needs you, Just added, then the kinds there are);
-//! narrower, they're chips over it. A page opens over the grid; very wide, beside it. Nothing here is a pop-up: Remove is
-//! asked on the page. Its lines are page.rs's and the drawing draw.rs's.
+//! narrower, they're chips over it. A page opens over the grid; very wide, beside it. Nothing here is a pop-up: Remove,
+//! and Install from a publisher Pointman hasn't verified, are asked on the page. Its lines are page.rs's and the drawing draw.rs's.
 //!
 //! Keys are keys.toml's `extensions.*`: h j k l and the arrows move in the grid and past its edge into the filters, ↩
 //! opens a page, / searches, c takes the next kind and b all of them, i adds (m picks the machine), u updates, ⌫ or dd
 //! removes. On a page j and k move through its buttons, ↩ presses one, h or Esc goes back. A letter typed in the grid
 //! that none of these is goes nowhere: searching starts with /.
 //!
-//! Not here yet: the marketplace's own (searching it, icons, a page's README and versions), accounts (EXT-178's form). Node
-//! ids 250_000 to 259_999.
+//! All and the kinds show the marketplace after what's here, the search's words asked of the index once they settle; the
+//! other filters are this workspace's alone. A card from there has `publisher/id` for an id until the workspace has it.
+//!
+//! Not here yet: a page's README and versions, accounts (EXT-178's form). Node ids 250_000 to 259_999.
 
 mod draw;
 pub mod page;
@@ -25,6 +27,7 @@ use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEv
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::agents_writes::{Change, REMOVE_WHY, REMOVE_YES, remove_ask};
 use next_board::extensions::{self as words, Step};
+use next_board::marketplace::{self as mk, Answer, Card, Query};
 use next_board::{Extension, ListLoad, Pane, SharedBoard};
 use next_ui::a11y::{Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
@@ -53,6 +56,9 @@ pub const A_NO: u64 = 250_010;
 pub const A_FIELD: u64 = 250_011;
 /// the header's Installed
 pub const A_INSTALLED: u64 = 250_012;
+/// the marketplace's line under the grid, and its button (Show More, Retry)
+pub const A_MARKET: u64 = 250_013;
+pub const A_MORE: u64 = 250_014;
 /// a filter: + its place
 pub const A_FILTER0: u64 = 250_020;
 /// an extension's card: + its place (up to `CARDS`)
@@ -79,6 +85,10 @@ pub const EMPTY_TITLE: &str = "No extensions yet";
 pub const EMPTY_NOTE: &str = "What this workspace adds shows here: commands and tools for agents, panes, MCP servers.";
 pub const NONE_TITLE: &str = "Nothing here";
 pub const SEARCH: &str = "Search extensions";
+pub const SEARCHING: &str = "Searching the marketplace\u{2026}";
+pub const MORE: &str = "Show More";
+/// how long the search's words settle before the index is asked
+const SETTLE: Duration = Duration::from_millis(300);
 
 /// What the manager asks of the window it's in.
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +214,16 @@ pub struct ManagerView {
     pub button: usize,
     /// Remove, asked on the page: from every machine (None), or these
     pub asking: Option<Option<Vec<String>>>,
+    /// Install's warning, asked on the page: onto every machine (None), or these
+    pub warning: Option<Option<Vec<String>>>,
+    /// what the marketplace answered for `query`, and each of its cards as the grid takes one
+    pub market: Answer,
+    found: Vec<(Card, Extension)>,
+    pub query: Query,
+    /// the kinds the marketplace has
+    kinds: Vec<usize>,
+    /// how many times the search's words changed
+    typed: usize,
     /// where Add puts it: every machine, or this one
     pub target: Option<String>,
     pub field: Entity<TextInput>,
@@ -244,6 +264,7 @@ impl ManagerView {
         });
         cx.subscribe(&field, |v, _, _: &Changed, cx| {
             v.at = None;
+            v.settle(cx);
             cx.notify();
         })
         .detach();
@@ -253,7 +274,7 @@ impl ManagerView {
                 MenuKey::Cancel if !f.read(cx).value().is_empty() => {
                     f.update(cx, |t, cx| t.set_text("", cx));
                     v.at = None;
-                    return cx.notify();
+                    return v.ask_market(cx);
                 }
                 _ => {}
             }
@@ -262,7 +283,7 @@ impl ManagerView {
         })
         .detach();
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
-        ManagerView {
+        let mut v = ManagerView {
             board,
             shown,
             filter: Filter::All,
@@ -270,6 +291,12 @@ impl ManagerView {
             zone: Zone::Grid,
             button: 0,
             asking: None,
+            warning: None,
+            market: Answer::default(),
+            found: vec![],
+            query: Query::default(),
+            kinds: vec![],
+            typed: 0,
             target: None,
             field,
             keys,
@@ -282,7 +309,9 @@ impl ManagerView {
             wanted: None,
             keys_back: false,
             ticking: false,
-        }
+        };
+        v.read_market();
+        v
     }
 
     /// Reads it all again from the board. The keys stay on their card while it's still there, else go to the grid's first;
@@ -290,7 +319,14 @@ impl ManagerView {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.shown = Shown::read(&self.board);
         self.keys.adopt(&self.board.borrow().your_keys());
-        if self.at.as_ref().is_some_and(|id| self.shown.get(id).is_none()) {
+        self.read_market();
+        // one from the marketplace that's in the workspace now is the workspace's
+        if let Some(id) = self.at.as_deref().and_then(|at| self.find(at)).map(|e| e.id) {
+            self.at = Some(id);
+        }
+        let (gone, on_page) = (self.at.as_ref().is_some_and(|id| self.find(id).is_none()), self.zone == Zone::Page);
+        // a page asked for by its address is on its way
+        if gone && !(on_page && self.at.as_deref().is_some_and(mk::is_path)) {
             self.at = None;
             self.leave_page();
         }
@@ -311,24 +347,189 @@ impl ManagerView {
     /// Asks the board for them again (Retry).
     pub fn ask_again(&mut self, cx: &mut Context<Self>) {
         self.board.borrow_mut().reload_extensions();
+        self.market_again();
         self.reload(cx);
+    }
+
+    // ---- the marketplace
+
+    /// Reads what the index answered for `query` (the board asks it), and the kinds its first page has.
+    fn read_market(&mut self) {
+        let b = self.board.borrow();
+        self.market = b.market(&self.query);
+        let first = b.market(&Query::default());
+        drop(b);
+        self.found = self.market.cards.iter().map(|c| (c.clone(), c.extension())).collect();
+        self.kinds = (0..words::KINDS.len()).filter(|i| first.cards.iter().any(|c| c.is_kind(words::KINDS[*i].0))).collect();
+    }
+
+    /// The marketplace is shown: every filter but this workspace's own, once what's here is known.
+    fn in_market(&self) -> bool {
+        let known = !self.shown.all.is_empty() || (!self.shown.loading && self.shown.failed.is_none());
+        known && matches!(self.filter, Filter::All | Filter::Kind(_))
+    }
+
+    fn words(&self, cx: &App) -> String {
+        self.field.read(cx).value().trim().to_lowercase()
+    }
+
+    /// Asks the index for the filter and the words there are now.
+    fn ask_market(&mut self, cx: &mut Context<Self>) {
+        let kind = match self.filter {
+            Filter::Kind(i) => Some(words::KINDS[i].0),
+            _ => None,
+        };
+        self.query = Query { words: self.words(cx), kind };
+        self.read_market();
+        cx.notify();
+    }
+
+    /// The same, once the words have settled.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        self.typed += 1;
+        let typed = self.typed;
+        cx.spawn(async move |v, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            let _ = v.update(cx, |v, cx| {
+                if v.typed == typed {
+                    v.ask_market(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Retry, where the index couldn't be asked.
+    fn market_again(&mut self) {
+        if matches!(self.market.load, ListLoad::Failed { .. }) {
+            self.board.borrow_mut().market_retry(&self.query);
+        }
+    }
+
+    /// The line under the grid, and its button's words: still searching, why it couldn't be, or more to show.
+    pub fn market_line(&self) -> (String, Option<&'static str>) {
+        if !self.in_market() {
+            return (String::new(), None);
+        }
+        match &self.market.load {
+            ListLoad::Loading => (SEARCHING.into(), None),
+            ListLoad::Failed { why, .. } => (why.clone(), Some("Retry")),
+            ListLoad::Loaded => (String::new(), self.market.more.then_some(MORE)),
+        }
+    }
+
+    /// The line's button.
+    pub fn market_press(&mut self, cx: &mut Context<Self>) {
+        match self.market.load {
+            ListLoad::Failed { .. } => self.market_again(),
+            _ => self.board.borrow_mut().market_more(&self.query),
+        }
+        self.reload(cx);
+    }
+
+    /// A card of the marketplace's, by its path, where the workspace hasn't got it.
+    pub fn card_of(&self, id: &str) -> Option<Card> {
+        if !mk::is_path(id) {
+            return None;
+        }
+        let listed = self.found.iter().find(|(c, _)| c.path() == id).map(|(c, _)| c.clone());
+        listed.or_else(|| self.board.borrow().market_page(id).0.map(|d| d.card)).filter(|c| mk::record(c, &self.shown.all).is_none())
+    }
+
+    /// By its id here, or its path in the marketplace: the workspace's own where it has it.
+    fn find(&self, id: &str) -> Option<Extension> {
+        if let Some(e) = self.shown.get(id) {
+            return Some(e.clone());
+        }
+        let name = id.split_once('/')?.1;
+        // the workspace's, unless it's an MCP server made here that shares the id
+        match self.shown.get(name).filter(|e| !next_board::mcp_writes::is_server(e)) {
+            Some(e) => Some(e.clone()),
+            None => self.card_of(id).map(|c| c.extension()),
+        }
+    }
+
+    /// Its icon on this Mac: its card's, or its publisher's card's for one that's here.
+    fn icon_of(&self, e: &Extension) -> Option<std::path::PathBuf> {
+        let b = self.board.borrow();
+        let url = match self.found.iter().find(|(c, _)| c.path() == e.id) {
+            Some((c, _)) => c.icon.clone(),
+            None if mk::is_path(&e.id) => b.market_page(&e.id).0?.card.icon,
+            None => {
+                let owner = e.source.as_option()?.repo.split_once('/')?.0.to_string();
+                b.market_of(&owner).into_iter().find(|c| c.id == e.id)?.icon
+            }
+        };
+        if url.is_empty() { None } else { b.market_icon(&url) }
+    }
+
+    /// What it can do, as its page in the marketplace says: its lines, else how that's got.
+    fn can(&self, e: &Extension) -> Result<Vec<mk::Can>, String> {
+        let Some(path) = path_of(e) else { return Ok(vec![]) };
+        match self.board.borrow().market_page(&path) {
+            (Some(d), _) => Ok(mk::can(&d)),
+            (None, ListLoad::Loading) => Err(LOADING.into()),
+            (None, ListLoad::Failed { why, .. }) if mk::is_path(&e.id) => Err(why),
+            // one that's here and not in the index says nothing
+            _ => Ok(vec![]),
+        }
+    }
+
+    /// What a page asked for by its address says until it's here: that it's loading, or why it isn't there.
+    fn missing(&self) -> Option<String> {
+        let at = self.at.as_deref().filter(|at| self.zone == Zone::Page && self.find(at).is_none())?;
+        Some(match self.board.borrow().market_page(at).1 {
+            ListLoad::Failed { why, .. } => why,
+            _ => LOADING.into(),
+        })
+    }
+
+    fn install(&mut self, card: &Card, machines: Option<Vec<String>>, confirmed: bool, cx: &mut Context<Self>) {
+        // core wanted the warning confirmed where the index didn't
+        let asked_back = self.board.borrow().extension_change(&card.id).is_some_and(|c| c.refused.as_deref() == Some(mk::UNVERIFIED));
+        if !confirmed && (card.unverified() || asked_back) {
+            self.warning = Some(machines);
+            self.page_scroll.set_offset(point(px(0.), px(0.)));
+            return;
+        }
+        let done = self.board.borrow_mut().install_from_market(card, machines, confirmed);
+        if let Err(why) = done {
+            cx.emit(ManagerEvent::Notice(why));
+        }
+        self.button = 0;
+        self.reload(cx);
+    }
+
+    fn question(&self) -> bool {
+        self.asking.is_some() || self.warning.is_some()
     }
 
     // ---- the grid
 
-    /// The filters: the four, then each kind something here is.
+    /// The filters: the four, then each kind something here or in the marketplace is.
     pub fn filters(&self) -> Vec<Filter> {
-        let kinds = (0..words::KINDS.len()).filter(|i| self.shown.all.iter().any(|e| words::is_kind(e, words::KINDS[*i].0)));
+        let kinds = (0..words::KINDS.len()).filter(|i| self.kinds.contains(i) || self.shown.all.iter().any(|e| words::is_kind(e, words::KINDS[*i].0)));
         [Filter::All, Filter::Installed, Filter::NeedsYou, Filter::JustAdded].into_iter().chain(kinds.map(Filter::Kind)).collect()
     }
 
-    /// The cards the filter and the search leave, in order; Just added, the newest first.
+    /// The cards the filter and the search leave, in order (Just added, the newest first), then the marketplace's. One
+    /// that's here and only the index matches comes in its place there.
     pub fn cards(&self, cx: &App) -> Vec<Extension> {
-        let (now, q) = (next_board::unix_now(), self.field.read(cx).value().trim().to_lowercase());
+        let (now, q) = (next_board::unix_now(), self.words(cx));
         let has = |e: &Extension| [e.name.as_str(), e.id.as_str(), e.summary.as_deref().unwrap_or_default()].iter().any(|w| w.to_lowercase().contains(&q));
         let mut out: Vec<Extension> = self.shown.all.iter().filter(|e| self.filter.takes(e, now) && has(e)).take(CARDS).cloned().collect();
         if self.filter == Filter::JustAdded {
             out.sort_by_key(|e| std::cmp::Reverse(words::added_at(e)));
+        }
+        if self.in_market() {
+            // until the index answers these words, what it gave for the last ones that has them
+            let settled = self.query.words == q;
+            for (c, e) in self.found.iter().filter(|(_, e)| settled || has(e)) {
+                let e = mk::record(c, &self.shown.all).unwrap_or(e);
+                if out.len() < CARDS && !out.iter().any(|o| o.id == e.id) {
+                    out.push(e.clone());
+                }
+            }
         }
         out
     }
@@ -354,14 +555,14 @@ impl ManagerView {
         self.filter = f;
         self.at = None;
         self.grid_scroll.set_offset(point(px(0.), px(0.)));
-        cx.notify();
+        self.ask_market(cx);
     }
 
     /// The card with the keys, else the first shown: whose page it is.
     pub fn picked(&self, cx: &App) -> Option<Extension> {
-        match self.at.as_deref().and_then(|id| self.shown.get(id)) {
-            Some(e) => Some(e.clone()),
-            None => self.cards(cx).into_iter().next(),
+        match self.at.as_deref() {
+            Some(at) if self.zone == Zone::Page => self.find(at),
+            at => at.and_then(|id| self.find(id)).or_else(|| self.cards(cx).into_iter().next()),
         }
     }
 
@@ -390,6 +591,10 @@ impl ManagerView {
             (0, 1) if i + cols >= cards.len() && i / cols < (cards.len() - 1) / cols => cards.len() - 1,
             _ => (i as isize + dx + dy * cols as isize).max(0) as usize,
         };
+        // onto the last row: the next page comes
+        if to + cols >= cards.len() && self.in_market() && self.market.more {
+            self.board.borrow_mut().market_more(&self.query);
+        }
         self.at = cards.get(to).or(cards.get(i)).map(|e| e.id.clone());
         self.reveal = true;
     }
@@ -430,6 +635,8 @@ impl ManagerView {
     // ---- the page
 
     fn step_of(&self, id: &str) -> Option<Step> {
+        // a change is kept by the workspace's id, which a path ends with
+        let id = id.rsplit('/').next().unwrap_or(id);
         let c = self.board.borrow().extension_change(id)?;
         words::step(&c, self.shown.get(id), &self.shown.online, next_board::unix_now())
     }
@@ -448,6 +655,8 @@ impl ManagerView {
             edits: self.shown.edits,
             busy: self.working(&e.id),
             target: self.target.as_deref(),
+            card: self.card_of(&e.id).as_ref(),
+            can: &self.can(&e),
         });
         l.truncate(LINES);
         l
@@ -470,13 +679,14 @@ impl ManagerView {
             self.reveal = true;
         }
         self.asking = None;
+        self.warning = None;
         self.button = 0;
         self.page_scroll.set_offset(point(px(0.), px(0.)));
     }
 
     /// Its page, with the keys; an MCP server made here opens Settings, where its form is.
     pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(e) = self.shown.get(id).cloned() else { return };
+        let Some(e) = self.find(id) else { return };
         self.leave_page();
         self.at = Some(e.id.clone());
         if next_board::mcp_writes::is_server(&e) {
@@ -493,28 +703,42 @@ impl ManagerView {
         }
     }
 
-    /// Opens an extension's page by its id (a link's, a kept panel's). False: the workspace hasn't got it.
+    /// Opens an extension's page by its id or its `publisher/id` (a link's, a kept panel's): the workspace's, else the
+    /// marketplace's. False: an id the workspace hasn't got.
     pub fn point_at(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
-        if self.shown.get(id).is_none() {
+        if self.find(id).is_some() {
+            self.open(id, cx);
+            return true;
+        }
+        if !mk::is_path(id) {
             return false;
         }
-        self.open(id, cx);
+        if self.shown.loading {
+            self.wanted = Some(id.to_string());
+            return true;
+        }
+        // its page, once the index has answered for it
+        self.leave_page();
+        (self.at, self.zone) = (Some(id.to_string()), Zone::Page);
+        cx.notify();
         true
     }
 
     /// The page it's on as the Mac app keeps it, `publisher/id` (its repo's owner, pointman-ai for core's own); None: its
     /// grid, or one with no page.
     pub fn listing(&self) -> Option<String> {
-        let e = self.shown.get(self.at.as_deref()?).filter(|_| self.zone == Zone::Page)?;
-        let owner = e.source.as_option().and_then(|s| s.repo.split_once('/')).map_or("pointman-ai", |(o, _)| o);
-        Some(format!("{owner}/{}", e.id))
+        let at = self.at.as_deref().filter(|_| self.zone == Zone::Page)?;
+        if mk::is_path(at) {
+            return Some(at.to_string());
+        }
+        let e = self.shown.get(at)?;
+        Some(path_of(e).unwrap_or_else(|| format!("pointman-ai/{}", e.id)))
     }
 
     /// A kept `publisher/id`'s page, now or once the board has it (it's still loading at launch).
     pub fn open_listing(&mut self, listing: &str, cx: &mut Context<Self>) {
-        let id = listing.rsplit('/').next().unwrap_or(listing).to_string();
-        if !self.point_at(&id, cx) && self.shown.loading {
-            self.wanted = Some(id);
+        if !self.point_at(listing, cx) && self.shown.loading {
+            self.wanted = Some(listing.to_string());
         }
     }
 
@@ -563,7 +787,10 @@ impl ManagerView {
                 },
             },
             "extensions.search" => self.search(window, cx),
-            "extensions.browse" if !on_page => self.set_filter(Filter::All, cx),
+            "extensions.browse" if !on_page => {
+                self.market_again();
+                self.set_filter(Filter::All, cx);
+            }
             // the kinds in turn, then all
             "extensions.kind" if !on_page => {
                 let kinds: Vec<Filter> = self.filters().into_iter().filter(|f| matches!(f, Filter::Kind(_))).collect();
@@ -581,6 +808,7 @@ impl ManagerView {
                     return true;
                 }
                 let stop = match id {
+                    "extensions.install" if mk::is_path(&e.id) => Some(Stop::Install(self.target.clone().map(|t| vec![t]))),
                     "extensions.install" => page::add(&e, &self.shown.online, self.target.as_deref()).map(Stop::Change),
                     "extensions.update" => page::update(&e).map(Stop::Change),
                     _ => page::remove(&e).map(Stop::Remove),
@@ -614,6 +842,14 @@ impl ManagerView {
                 self.page_scroll.set_offset(point(px(0.), px(0.)));
             }
             Stop::Change(change) => self.send(change.clone(), cx),
+            Stop::Install(machines) => {
+                let Some(card) = self.picked(cx).and_then(|e| self.card_of(&e.id)) else { return };
+                if self.shown.online.is_empty() && card.kind != "core" {
+                    return cx.emit(ManagerEvent::Notice(page::NO_MACHINE.into()));
+                }
+                self.zone = Zone::Page;
+                self.install(&card, machines.clone(), false, cx);
+            }
         }
         cx.notify();
     }
@@ -628,16 +864,21 @@ impl ManagerView {
         self.reload(cx);
     }
 
-    /// Remove's yes.
+    /// Remove's yes, or the warning's.
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
         if let Some(from) = self.asking.take() {
             self.send(Change::Remove(from), cx);
+        } else if let Some(machines) = self.warning.take()
+            && let Some(card) = self.picked(cx).and_then(|e| self.card_of(&e.id))
+        {
+            self.install(&card, machines, true, cx);
         }
     }
 
-    /// Remove's no.
+    /// Its no.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.asking = None;
+        self.warning = None;
         cx.notify();
     }
 
@@ -648,7 +889,7 @@ impl ManagerView {
         }
         let plain = e.keystroke.modifiers.number_of_modifiers() == 0;
         // the question has the keys: Return is its yes, Esc its no
-        if self.asking.is_some() && plain {
+        if self.question() && plain {
             match e.keystroke.key.as_str() {
                 "enter" => self.confirm(cx),
                 "escape" => self.cancel(cx),
@@ -673,6 +914,7 @@ impl ManagerView {
                     Zone::Grid if !self.field.read(cx).value().is_empty() => {
                         self.field.update(cx, |t, cx| t.set_text("", cx));
                         self.at = None;
+                        self.ask_market(cx);
                     }
                     Zone::Grid => return,
                 }
@@ -685,7 +927,7 @@ impl ManagerView {
 
     /// While a change is on its way, the screen looks again each second: the machines' time to say runs out by itself.
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.ticking || !self.shown.all.iter().any(|e| self.working(&e.id)) {
+        if self.ticking || !self.shown.all.iter().chain(self.found.iter().map(|(_, e)| e)).any(|e| self.working(&e.id)) {
             return;
         }
         self.ticking = true;
@@ -702,7 +944,11 @@ impl ManagerView {
     /// Nothing to show: loading, why it couldn't load with Retry, none yet, or none that match.
     fn state_words(&self) -> (Option<&'static str>, String, String) {
         match &self.shown.failed {
-            _ if !self.shown.all.is_empty() => (None, NONE_TITLE.into(), format!("No extension matches {}.", self.filter.words())),
+            _ if !self.shown.all.is_empty() || (self.in_market() && (self.market.load != ListLoad::Loaded || !self.query.words.is_empty())) => match &self.market.load {
+                ListLoad::Loading if self.in_market() => (None, SEARCHING.into(), String::new()),
+                ListLoad::Failed { why, .. } if self.in_market() => (None, NONE_TITLE.into(), why.clone()),
+                _ => (None, NONE_TITLE.into(), format!("No extension matches {}.", self.filter.words())),
+            },
             Some((why, offline)) => {
                 let f = LoadFailure::of(why, *offline);
                 (Some(f.icon()), f.title().into(), f.message)
@@ -732,7 +978,7 @@ impl Screen for ManagerView {
             return None;
         }
         let here = match self.zone {
-            _ if self.asking.is_some() => A_YES,
+            _ if self.question() => A_YES,
             Zone::Page if self.buttons(cx).is_empty() => A_PAGE,
             Zone::Page => A_BUTTON0 + self.button as u64,
             Zone::Filters => A_FILTER0 + self.filters().iter().position(|f| *f == self.filter).unwrap_or(0) as u64,
@@ -787,25 +1033,28 @@ impl Screen for ManagerView {
         let mut cards = vec![];
         for (i, e) in self.cards(cx).iter().enumerate() {
             let badge = words::badge(e, &self.shown.online, self.working(&e.id)).map(|b| b.words().to_string());
-            let said: Vec<String> = [Some(e.name.clone()), Some(page::under_name(e)), badge, words::problem(e), e.summary.clone()].into_iter().flatten().collect();
+            let said: Vec<String> = [Some(e.name.clone()), Some(self.under_name(e)), badge, words::problem(e), e.summary.clone()].into_iter().flatten().collect();
             let on = picked.as_ref().is_some_and(|p| p.id == e.id);
             cards.extend(put(A_CARD0 + i as u64, Role::ListItem, said.join(", "), format!("extension-{}", e.id), true, Some(on), vec![]));
         }
         kids.extend(put(A_GRID, Role::List, "Extensions".into(), "extensions-grid".into(), false, None, cards));
+        let (line, press) = self.market_line();
+        kids.extend(put(A_MARKET, Role::Status, line, "extensions-market".into(), false, None, vec![]));
+        kids.extend(put(A_MORE, Role::Button, press.unwrap_or_default().into(), "extensions-more".into(), true, None, vec![]));
         if let Some(e) = picked.filter(|_| self.zone == Zone::Page) {
             let mut page = vec![];
             page.extend(put(A_BACK, Role::Button, "Extensions".into(), "extension-back".into(), true, None, vec![]));
-            let named: Vec<String> = [Some(e.name.clone()), Some(page::under_name(&e)), e.summary.clone(), words::adds(&e), words::problem(&e)].into_iter().flatten().collect();
+            let named: Vec<String> = [Some(e.name.clone()), Some(self.under_name(&e)), e.summary.clone(), words::adds(&e), words::problem(&e)].into_iter().flatten().collect();
             page.extend(put(A_NAME, Role::Heading, named.join(", "), "extension-name".into(), false, None, vec![]));
             let step = match self.step_of(&e.id) {
                 Some(Step::Working(w) | Step::Done(w) | Step::Failed(w)) => w,
                 None => String::new(),
             };
             page.extend(put(A_STEP, Role::Status, step, "extension-step".into(), false, None, vec![]));
-            if let Some(from) = &self.asking {
-                let yes = put(A_YES, Role::Button, REMOVE_YES.into(), "extension-yes".into(), true, None, vec![]);
+            if let Some((ask, why, word)) = self.ask_words(&e) {
+                let yes = put(A_YES, Role::Button, word.into(), "extension-yes".into(), true, None, vec![]);
                 let no = put(A_NO, Role::Button, "Cancel".into(), "extension-no".into(), true, None, vec![]);
-                let ask = format!("{} {REMOVE_WHY}", remove_ask(&e.name, from));
+                let ask = [ask, why].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
                 page.extend(put(A_ASK, Role::Group, ask, "extension-ask".into(), false, None, yes.into_iter().chain(no).collect()));
             }
             let mut b = 0;
@@ -825,6 +1074,10 @@ impl Screen for ManagerView {
             }
             kids.extend(put(A_PAGE, Role::Group, e.name.clone(), "extension-page".into(), false, None, page));
         }
+        if let Some(why) = self.missing() {
+            let back = put(A_BACK, Role::Button, "Extensions".into(), "extension-back".into(), true, None, vec![]);
+            kids.extend(put(A_PAGE, Role::Group, why, "extension-page".into(), false, None, back.into_iter().collect()));
+        }
         let mut root = Node::new(Role::Group);
         root.set_label("Extensions");
         root.set_children(kids);
@@ -841,6 +1094,7 @@ impl Screen for ManagerView {
         let place = |base: u64, most: usize| id.checked_sub(base).map(|i| i as usize).filter(|i| *i < most);
         match id {
             A_RETRY if click => self.ask_again(cx),
+            A_MORE if click => self.market_press(cx),
             A_BACK if click => self.leave_page(),
             A_YES if click => self.confirm(cx),
             A_NO if click => self.cancel(cx),
@@ -881,7 +1135,32 @@ impl Screen for ManagerView {
     }
 }
 
+/// An extension's page in the marketplace: its own path, or its repo's owner and its id; None for one of core's own or
+/// an MCP server made here.
+fn path_of(e: &Extension) -> Option<String> {
+    if mk::is_path(&e.id) {
+        return Some(e.id.clone());
+    }
+    let owner = e.source.as_option()?.repo.split_once('/')?.0;
+    Some(format!("{owner}/{}", e.id))
+}
+
 impl ManagerView {
+    /// "Extension · 0.9.1"; a marketplace card's says who publishes it.
+    fn under_name(&self, e: &Extension) -> String {
+        self.card_of(&e.id).map_or_else(|| page::under_name(e), |c| c.under_name())
+    }
+
+    /// The question on the page, what it means, and its yes: Remove's, or the unverified publisher's warning.
+    fn ask_words(&self, e: &Extension) -> Option<(String, String, &'static str)> {
+        if let Some(from) = &self.asking {
+            return Some((remove_ask(&e.name, from), REMOVE_WHY.into(), REMOVE_YES));
+        }
+        self.warning.as_ref()?;
+        let card = self.card_of(&e.id)?;
+        Some((format!("Install {}?", card.name), mk::warning(&card), mk::INSTALL_YES))
+    }
+
     /// The header's Installed: only those, or all again.
     fn toggle_installed(&mut self, cx: &mut Context<Self>) {
         let f = if self.filter == Filter::Installed { Filter::All } else { Filter::Installed };

@@ -3,6 +3,7 @@
 
 use next_board::agents_writes::{Change, addable, installed_on, runs_in_core};
 use next_board::extensions::{OnMachine, kind_word, list, on_machines, update_to, version};
+use next_board::marketplace as mk;
 use next_board::{Extension, Pane, pb};
 use serde_json::{Map, Value};
 
@@ -13,6 +14,8 @@ pub enum Stop {
     Change(Change),
     /// asked first, on the page
     Remove(Option<Vec<String>>),
+    /// from the marketplace, onto every machine (None) or these; asked first where its publisher isn't verified
+    Install(Option<Vec<String>>),
     /// a pane in a panel of its own, by its spec
     Pane(Map<String, Value>),
 }
@@ -40,7 +43,7 @@ pub enum Line {
     Row { title: String, detail: String, alert: bool, buttons: Vec<Button> },
     /// buttons of the page's own, under its name
     Actions(Vec<Button>),
-    Note(&'static str),
+    Note(String),
 }
 
 pub const MEMBERS: &str = "Only the workspace's owners and admins change extensions.";
@@ -50,6 +53,8 @@ pub const MACHINES: &str = "Machines";
 pub const PANES: &str = "Panes";
 pub const COMMANDS: &str = "Commands";
 pub const AGENTS: &str = "Agents";
+pub const CAN: &str = "What it can do";
+pub const NO_MACHINE: &str = "None of your machines is online to install it on.";
 
 /// What the page is drawn from.
 pub struct Given<'a> {
@@ -62,6 +67,10 @@ pub struct Given<'a> {
     pub busy: bool,
     /// where Add puts it: every machine, or this one (`extensions.machine`)
     pub target: Option<&'a str>,
+    /// its card, where it's the marketplace's alone
+    pub card: Option<&'a mk::Card>,
+    /// what it can do, or how reading that's got
+    pub can: &'a Result<Vec<mk::Can>, String>,
 }
 
 /// The machines Remove takes it from: for a coding client, those Pointman added it to (a person's own is left alone).
@@ -115,6 +124,23 @@ pub fn lines(g: &Given) -> Vec<Line> {
     let e = g.e;
     let mut out = vec![];
     let can = g.edits && !g.busy;
+    if let Some(card) = g.card {
+        if can && (!g.online.is_empty() || card.kind == "core") {
+            let words = g.target.map_or("Install on Every Machine".into(), |t| format!("Install on {t}"));
+            let stop = Stop::Install(g.target.map(|t| vec![t.to_string()]));
+            out.push(Line::Actions(vec![Button { main: true, ..Button::new(words, stop) }]));
+        } else if can {
+            out.push(Line::Note(NO_MACHINE.into()));
+        }
+        if card.unverified() {
+            out.push(Line::Note(mk::UNVERIFIED_NOTE.into()));
+        }
+        if !g.edits {
+            out.push(Line::Note(MEMBERS.into()));
+        }
+        out.extend(can_lines(g.can));
+        return out;
+    }
 
     let mut actions = vec![];
     if can {
@@ -137,7 +163,7 @@ pub fn lines(g: &Given) -> Vec<Line> {
         out.push(Line::Actions(actions));
     }
     if !g.edits && !runs_in_core(e) {
-        out.push(Line::Note(MEMBERS));
+        out.push(Line::Note(MEMBERS.into()));
     }
 
     let on = on_machines(e);
@@ -190,7 +216,17 @@ pub fn lines(g: &Given) -> Vec<Line> {
             out.push(Line::Row { title: format!("@{}", a.name), detail: String::new(), alert: false, buttons: vec![] });
         }
     }
+    out.extend(can_lines(g.can));
     out
+}
+
+/// What it can do, as the marketplace says; why it can't be read, or nothing.
+fn can_lines(can: &Result<Vec<mk::Can>, String>) -> Vec<Line> {
+    let rest: Vec<Line> = match can {
+        Ok(list) => list.iter().map(|c| Line::Row { title: c.title.clone(), detail: c.detail.clone(), alert: c.strong, buttons: vec![] }).collect(),
+        Err(why) => vec![Line::Note(why.clone())],
+    };
+    if rest.is_empty() { vec![] } else { std::iter::once(Line::Heading(CAN)).chain(rest).collect() }
 }
 
 /// A machine's line: its version and state, and that it's off when it is.

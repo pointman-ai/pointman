@@ -1,9 +1,10 @@
 //! The extensions manager, drawn: the header, the filters (a rail, or chips), the grid of cards and a page (lib.rs has
 //! what they say and do).
 
-use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, Render, SharedString, Stateful, Window, canvas, div, point, prelude::*, px};
+use std::path::PathBuf;
+
+use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ObjectFit, Render, SharedString, Stateful, Window, canvas, div, img, point, prelude::*, px};
 use next_board::Extension;
-use next_board::agents_writes::{REMOVE_WHY, REMOVE_YES, remove_ask};
 use next_board::extensions::{self as words, Badge, Step};
 use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon, palette};
@@ -29,8 +30,8 @@ pub fn monogram(name: &str, id: &str) -> String {
     letters.to_uppercase()
 }
 
-/// Its round icon with a thin ring: its letters, until the marketplace's icons are here.
-fn face(e: &Extension, size: f32, p: &Palette) -> Div {
+/// Its round icon with a thin ring: the marketplace's, else its letters.
+fn face(e: &Extension, icon: Option<PathBuf>, size: f32, p: &Palette) -> Div {
     div()
         .flex_none()
         .size(pt(size))
@@ -43,7 +44,10 @@ fn face(e: &Extension, size: f32, p: &Palette) -> Div {
         .justify_center()
         .typed(if size > ICON { TypeStyle::Title2 } else { TypeStyle::Headline }, p)
         .text_color(p.dim)
-        .child(monogram(&e.name, &e.id))
+        .map(|d| match icon {
+            Some(path) => d.child(img(path).size_full().rounded_full().object_fit(ObjectFit::Cover)),
+            None => d.child(monogram(&e.name, &e.id)),
+        })
 }
 
 /// A small capsule of words.
@@ -185,7 +189,7 @@ impl ManagerView {
 
     /// A card: its tag (its state once installed, else its kind), its icon and name in the middle, two lines of summary.
     fn card(&self, ix: usize, e: &Extension, on: bool, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (id, kind) = (e.id.clone(), words::kind_word(e));
+        let (id, kind) = (e.id.clone(), self.card_of(&e.id).map_or_else(|| words::kind_word(e), |c| c.kind_word()));
         let badge = words::badge(e, &self.shown.online, self.working(&e.id));
         let top = match badge {
             None => tag(kind, None, p),
@@ -219,7 +223,7 @@ impl ManagerView {
                     .flex_col()
                     .items_center()
                     .gap(pt(Space::S))
-                    .child(face(e, ICON, p))
+                    .child(face(e, self.icon_of(e), ICON, p))
                     .child(div().max_w_full().truncate().typed(TypeStyle::Headline, p).font_weight(FontWeight::MEDIUM).text_color(p.text).child(e.name.clone())),
             )
             .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).line_clamp(2).child(e.summary.clone().unwrap_or_default()))
@@ -262,15 +266,36 @@ impl ManagerView {
             .size_full()
             .child(track(&self.rects, A_GRID))
             .child(
-                div().id("extensions-grid").size_full().overflow_y_scroll().track_scroll(&self.grid_scroll).p(pt(Space::L)).child(
-                    div().flex().flex_col().rounded(pt(Radius::CARD)).border_1().border_color(line).overflow_hidden().children(rows),
-                ),
+                div()
+                    .id("extensions-grid")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.grid_scroll)
+                    .p(pt(Space::L))
+                    .child(div().flex().flex_col().rounded(pt(Radius::CARD)).border_1().border_color(line).overflow_hidden().children(rows))
+                    .children(self.market_el(p, cx)),
             )
             .into_any_element()
     }
 
+    /// The marketplace's line under the grid: searching, why it couldn't be, Show More.
+    fn market_el(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let (line, press) = self.market_line();
+        if line.is_empty() && press.is_none() {
+            return None;
+        }
+        let words = (!line.is_empty()).then(|| div().relative().typed(TypeStyle::Callout, p).text_color(p.dim).child(track(&self.rects, A_MARKET)).child(line));
+        let button = press.map(|w| {
+            press_el(("extensions-more", 0), w.to_string(), Look::Plain, false, p).child(track(&self.rects, A_MORE)).on_click(cx.listener(|v, _, window, cx| {
+                window.focus(&v.focus);
+                v.market_press(cx);
+            }))
+        });
+        Some(div().flex().justify_center().items_center().gap(pt(Space::M)).pt(pt(Space::L)).children(words).children(button))
+    }
+
     fn button_el(&self, ix: usize, b: &Button, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let on = keys_here && self.zone == Zone::Page && self.asking.is_none() && self.button == ix;
+        let on = keys_here && self.zone == Zone::Page && !self.question() && self.button == ix;
         let stop = b.stop.clone();
         press_el(("extension-button", ix), b.words.clone(), if b.main { Look::Main } else { Look::Plain }, on, p)
             .child(track(&self.rects, A_BUTTON0 + ix as u64))
@@ -282,14 +307,8 @@ impl ManagerView {
             .into_any_element()
     }
 
-    /// The page of `e`: its name, its change's line, Remove's question, then its lines.
-    fn page_el(&self, e: &Extension, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let step = self.step_of(&e.id).map(|s| match s {
-            Step::Working(w) => (w, p.dim),
-            Step::Done(w) => (w, p.done),
-            Step::Failed(w) => (w, p.alert),
-        });
-        let back = div()
+    fn back_el(&self, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
             .id("extension-back")
             .relative()
             .flex()
@@ -304,15 +323,40 @@ impl ManagerView {
             .on_click(cx.listener(|v, _, _, cx| {
                 v.leave_page();
                 cx.notify();
-            }));
+            }))
+    }
+
+    /// A page that isn't here yet: that it's loading, or why not.
+    fn missing_el(&self, why: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .relative()
+            .size_full()
+            .p(pt(Space::L))
+            .flex()
+            .flex_col()
+            .gap(pt(Space::M))
+            .child(track(&self.rects, A_PAGE))
+            .child(div().flex().child(self.back_el(p, cx)))
+            .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(why))
+            .into_any_element()
+    }
+
+    /// The page of `e`: its name, its change's line, Remove's question, then its lines.
+    fn page_el(&self, e: &Extension, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let step = self.step_of(&e.id).map(|s| match s {
+            Step::Working(w) => (w, p.dim),
+            Step::Done(w) => (w, p.done),
+            Step::Failed(w) => (w, p.alert),
+        });
         let dim = |w: String| div().typed(TypeStyle::Caption, p).text_color(p.dim).child(w);
+        let back = self.back_el(p, cx);
         let name = div()
             .relative()
             .flex()
             .items_start()
             .gap(pt(Space::M))
             .child(track(&self.rects, A_NAME))
-            .child(face(e, PAGE_ICON, p))
+            .child(face(e, self.icon_of(e), PAGE_ICON, p))
             .child(
                 div()
                     .flex_1()
@@ -321,15 +365,15 @@ impl ManagerView {
                     .flex_col()
                     .gap(pt(Space::XS))
                     .child(div().typed(TypeStyle::Title2, p).font_weight(FontWeight::BOLD).text_color(p.text).child(e.name.clone()))
-                    .child(dim(page::under_name(e)))
+                    .child(dim(self.under_name(e)))
                     .children(e.summary.clone().filter(|s| !s.is_empty()).map(|s| div().typed(TypeStyle::Body, p).text_color(p.text).child(s)))
                     .children(words::adds(e).map(dim))
                     .children(words::problem(e).map(|w| div().typed(TypeStyle::Callout, p).font_weight(FontWeight::MEDIUM).text_color(p.alert).child(w))),
             );
         let mut body = div().flex().flex_col().gap(pt(Space::S)).max_w(pt(PAGE_WIDTH)).p(pt(Space::L)).child(back).child(name);
         body = body.children(step.map(|(w, c)| div().relative().typed(TypeStyle::Callout, p).text_color(c).child(track(&self.rects, A_STEP)).child(w)));
-        if let Some(from) = &self.asking {
-            body = body.child(self.ask_el(e, from, p, cx));
+        if let Some((ask, why, yes)) = self.ask_words(e) {
+            body = body.child(self.ask_el(ask, why, yes, p, cx));
         }
         let mut ix = 0;
         for (i, l) in self.lines(cx).iter().enumerate() {
@@ -344,7 +388,7 @@ impl ManagerView {
             };
             body = body.child(match l {
                 Line::Heading(t) => row.pt(pt(Space::M)).typed(TypeStyle::Headline, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(*t),
-                Line::Note(t) => row.typed(TypeStyle::Caption, p).text_color(p.dim).child(*t),
+                Line::Note(t) => row.typed(TypeStyle::Caption, p).text_color(p.dim).child(t.clone()),
                 Line::Actions(list) => row.flex().flex_wrap().gap(pt(Space::S)).children(buttons(list)),
                 Line::Row { title, detail, alert, buttons: list } => row
                     .flex()
@@ -373,9 +417,9 @@ impl ManagerView {
             .into_any_element()
     }
 
-    /// Remove's question, on the page: what it does, its yes (↩) and no (Esc).
-    fn ask_el(&self, e: &Extension, from: &Option<Vec<String>>, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let yes = press_el(("extension-ask", 0), format!("{REMOVE_YES} \u{21a9}"), Look::Alert, false, p).child(track(&self.rects, A_YES));
+    /// A question on the page (Remove's, an unverified publisher's): what it does, its yes (↩) and no (Esc).
+    fn ask_el(&self, ask: String, why: String, yes: &str, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let yes = press_el(("extension-ask", 0), format!("{yes} \u{21a9}"), Look::Alert, false, p).child(track(&self.rects, A_YES));
         let no = press_el(("extension-ask", 1), "Cancel \u{238b}".to_string(), Look::Plain, false, p).child(track(&self.rects, A_NO));
         div()
             .relative()
@@ -388,8 +432,8 @@ impl ManagerView {
             .border_1()
             .border_color(alpha(p.alert, Fill::EDGE))
             .child(track(&self.rects, A_ASK))
-            .child(div().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(remove_ask(&e.name, from)))
-            .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(REMOVE_WHY))
+            .child(div().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(ask))
+            .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(why))
             .child(
                 div()
                     .flex()
@@ -401,8 +445,8 @@ impl ManagerView {
 
     fn state_el(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (symbol, title, note) = self.state_words();
-        let loading = title == LOADING;
-        let retry = self.shown.failed.is_some() && self.shown.all.is_empty();
+        let loading = title == LOADING || title == SEARCHING;
+        let retry = (self.shown.failed.is_some() && self.shown.all.is_empty()) || self.market_line().1 == Some("Retry");
         div()
             .relative()
             .size_full()
@@ -476,7 +520,8 @@ impl Render for ManagerView {
         let p = palette(cx).clone();
         let keys_here = self.focus.is_focused(window);
         let beside = self.width.get() >= BESIDE;
-        let page = self.picked(cx).filter(|_| self.zone == Zone::Page).map(|e| self.page_el(&e, keys_here, &p, cx));
+        let page = self.picked(cx).filter(|_| self.zone == Zone::Page).map(|e| self.page_el(&e, keys_here, &p, cx))
+            .or_else(|| self.missing().map(|why| self.missing_el(why, &p, cx)));
         let body = match page {
             Some(page) if !beside => div().flex_1().min_h_0().child(page),
             page => div()
