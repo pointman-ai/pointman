@@ -232,7 +232,7 @@ struct MainTabs: View {
         }
         // what you're looking at goes to every pane, and with each open
         .onChange(of: model.detailRoot?.channelID, initial: true) { _, channel in
-            model.paneHubFor?.hub.context(PaneContext(channel: channel.map { "thr_\($0)" }))
+            model.paneHubFor?.hub.context(PaneContext(channel: channel.map { "ch_\($0)" }))
         }
         // the panes beside the Board: the content moves to the card in front, and a swipe that made it taps
         .environment(cards)
@@ -480,7 +480,6 @@ struct RouteView: View {
         case .folder(let path): FileBrowserView(path: path)
         case .requests: RequestsView()
         case .profile(let handle): ProfileView(handle: handle)
-        case .oldChannel(let id, let focus): CategoryView(oldChannelId: id, focus: focus)
         case .channel(let id, let focus): ChannelView(channelId: id, focus: focus)
         case .thread(let channel, let root): ThreadView(channel: channel, root: root)
         case .message(let id): MessageAttachmentsView(messageId: id)

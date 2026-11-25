@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
             return
         }
-        let channel = int("thread_id"), oldChannel = int("channel_id"), asset = int("asset_id")
+        let channel = int("channel_id"), asset = int("asset_id")
         let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
         let approval = info["approval"] as? String      // "mac-m4 asks to act as you" (channel 10562)
         let link = (info["link"] as? String).flatMap(URL.init(string:))     // a record's own object (MB-660)
@@ -135,7 +135,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             else if let link { UIApplication.shared.open(link) }       // as a link to it opens: onOpenURL
             else if let list { model?.go(list) }
             else if let channel { model?.openFromPush(.channel(channel, focus: int("message_id"))) }
-            else if let oldChannel { model?.open(.oldChannel(oldChannel, focus: int("message_id")), in: .board) }
             else if let asset { model?.open(.asset(asset), in: .board) }
             else { model?.go(to: .needsYou) }             // Needs you: its tab or sheet, or its row in the iPad's columns
         }
@@ -240,7 +239,7 @@ enum BackgroundRefresh {
         if let url = r.button?.url, AppModel.schemes.contains(url.scheme?.lowercased() ?? "") {
             info["link"] = url.absoluteString
         } else if let channel = r.channel {
-            info["thread_id"] = channel
+            info["channel_id"] = channel
         }
         return info
     }

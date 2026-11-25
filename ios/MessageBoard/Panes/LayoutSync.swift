@@ -132,9 +132,9 @@ final class LayoutSync {
     /// The tree without which channel each channel pane shows: the same layout, whatever's being read.
     static func shape(_ n: PaneLayout.Node) -> PaneLayout.Node {
         switch n {
-        case .pane(let s) where s.kind == "thread":
+        case .pane(let s) where s.kind == "channel":
             var raw = s.raw
-            raw["thread"] = nil
+            raw["channel"] = nil
             if raw["root"] != nil { raw["root"] = .bool(true) }     // a thread's panel, whichever root it's on
             return .pane(PaneLayout.Spec(raw))
         case .pane:

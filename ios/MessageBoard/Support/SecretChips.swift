@@ -639,7 +639,7 @@ struct SecretText: View {
             ForEach(Array(SecretPointers.blocks(text).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let t):
-                    MessageText(text: t, attachments: message?.attachments ?? [], oldChannel: message?.oldChannelId)
+                    MessageText(text: t, attachments: message?.attachments ?? [])
                 case .line(let pieces):
                     FlowLine {
                         ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
@@ -661,7 +661,7 @@ struct SecretText: View {
 
     /// A piece as the post's text draws it: links, mentions, `code`.
     private func attributed(_ t: String) -> AttributedString {
-        MessageText.attributed(t, me: model?.me?.handle, channel: { model?.knownChannel($0) }, here: message?.oldChannelId)
+        MessageText.attributed(t, me: model?.me?.handle, channel: { model?.knownChannel($0)?.title ?? BoardLinks.channelTitle($0) })
     }
 
     /// Its words, with a gap (nil) where there was space, so a line wraps by words.

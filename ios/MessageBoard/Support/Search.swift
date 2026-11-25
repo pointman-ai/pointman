@@ -41,16 +41,14 @@ struct SearchFilter: Hashable {
 struct SearchHit: Identifiable, Hashable {
     let channel: Int
     let title: String
-    let oldChannelId: Int
+    /// a DM's: its title is who it's with
+    var isDM = false
     let post: Message?
     let matches: Int
 
     var id: Int { channel }
-    /// Where opening it lands: the matching post, unless that's the channel's first.
-    var focus: Int? {
-        guard let post, post.channelId != nil else { return nil }
-        return post.id
-    }
+    /// Where opening it lands: the matching post.
+    var focus: Int? { post?.id }
 
     /// The jump to its post, in its thread when it's in one (MB-610): beside its channel, at the post, rather than
     /// the main stream reached back through for a post that isn't there.
@@ -132,7 +130,7 @@ enum BoardSearch {
         switch (f.key, f.value.lowercased()) {
         case ("from", _):
             return "From " + (members.first { $0.handle.lowercased() == f.value.lowercased() }?.name ?? "@\(f.value)")
-        case ("in", _): return "In #\(f.value)"
+        case ("in", _): return "In " + (Int(f.value.dropFirst(3)).flatMap { Directory.shared.channel($0)?.title } ?? f.value)
         case ("after", _), ("before", _):
             guard let d = day.date(from: f.value) else { return f.token }
             let shown = d.formatted(.dateTime.day().month(.abbreviated))
@@ -149,21 +147,20 @@ enum BoardSearch {
         let posts = Dictionary(results.messages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         if let channels = results.channels {
             return channels.map { t in
-                SearchHit(channel: t.id, title: t.title ?? "Thread \(t.id)", oldChannelId: t.oldChannelId,
+                SearchHit(channel: t.id, title: t.title ?? "Channel \(t.id)", isDM: t.kind == "dm",
                           post: t.postIds.lazy.compactMap { posts[$0] }.first, matches: t.postIds.count)
             }
         }
         var order: [Int] = []
         var groups: [Int: [Message]] = [:]
         for m in results.messages {
-            let t = m.channelId ?? m.id
+            let t = m.channelId
             if groups[t] == nil { order.append(t) }
             groups[t, default: []].append(m)
         }
         return order.compactMap { t in
             guard let found = groups[t], let best = found.first else { return nil }
-            let title = found.first { $0.id == t }?.title
-            return SearchHit(channel: t, title: title ?? "Thread \(t)", oldChannelId: best.oldChannelId, post: best,
+            return SearchHit(channel: t, title: best.channelTitle ?? "Channel \(t)", post: best,
                              matches: found.count)
         }
     }
@@ -258,7 +255,7 @@ enum BoardSearch {
 struct SearchChips: View {
     @Binding var query: String
     let members: [Member]
-    let oldChannels: [oldChannel]
+    let channels: [Channel]
     var me: Member? = nil
     /// space before the first chip, lined up with what's above
     var inset: CGFloat = Space.l
@@ -322,12 +319,12 @@ struct SearchChips: View {
 
     /// The five busiest channels; the rest under More.
     @ViewBuilder private var places: some View {
-        let all = oldChannels.filter { !$0.isDM && $0.name != nil }.sorted { $0.activity > $1.activity }
-        ForEach(Array(all.prefix(5))) { c in Button("#\(c.name ?? "")") { set(SearchFilter(key: "in", value: c.name ?? "")) } }
+        let all = channels.filter { !$0.isDM }.sorted { $0.lastPostAt > $1.lastPostAt }
+        ForEach(Array(all.prefix(5))) { c in Button(c.title) { set(SearchFilter(key: "in", value: "ch_\(c.id)")) } }
         if all.count > 5 {
             Menu("More") {
-                ForEach(Array(all.dropFirst(5)).sorted { ($0.name ?? "") < ($1.name ?? "") }) { c in
-                    Button("#\(c.name ?? "")") { set(SearchFilter(key: "in", value: c.name ?? "")) }
+                ForEach(Array(all.dropFirst(5)).sorted { $0.title < $1.title }) { c in
+                    Button(c.title) { set(SearchFilter(key: "in", value: "ch_\(c.id)")) }
                 }
             }
         }
@@ -412,12 +409,11 @@ private extension View {
 // MARK: - a result
 
 /// A channel that matched: the face and words of its best post, the title, where and when, and how
-/// many of its posts matched. Laid out like a thread in a channel (Mail's scale on the iPhone).
+/// many of its posts matched. Laid out like a channel in your list (Mail's scale on the iPhone).
 struct SearchHitRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let hit: SearchHit
     let words: [String]
-    let oldChannel: String
     var me: Member? = nil
 
     var body: some View {
@@ -451,10 +447,6 @@ struct SearchHitRow: View {
                 let meta = typeSize.isAccessibilitySize      // the largest sizes: one under another
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: Space.s))
                 meta {
-                    RefLink(RefTarget.oldChannel(hit.oldChannelId, name: oldChannel).url) { Text(oldChannel).lineLimit(1) }   // its channel
-                        #if os(macOS)
-                        .help("Open \(oldChannel)")
-                        #endif
                     Text("#\(hit.channel)").font(.mono(.caption)).fixedSize()
                     if hit.matches > 1 { Text("\(hit.matches) posts match").fixedSize() }
                 }
@@ -465,13 +457,12 @@ struct SearchHitRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// What it names, for its row's menu and the selection's references (MB-660): who wrote the post, its channel, its
+    /// What it names, for its row's menu and the selection's references (MB-660): who wrote the post, its
     /// channel, and the links in the post.
     @MainActor
-    static func refs(_ hit: SearchHit, oldChannel: String) -> [RefTarget] {
+    static func refs(_ hit: SearchHit) -> [RefTarget] {
         var out: [RefTarget] = []
         if let a = hit.post?.author { out.append(.member(a.handle, name: a.name)) }
-        out.append(.oldChannel(hit.oldChannelId, name: oldChannel))
         out.append(.channel(hit.channel, title: hit.title))
         return out + (hit.post.map { RefTargets.links(inPost: $0.body) } ?? [])
     }

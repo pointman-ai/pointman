@@ -139,14 +139,13 @@ enum TileTitles {
 }
 
 extension TileTitles {
-    /// under a panel's title: a thread's channel, the machine a pane is on, or the agent that opened it
+    /// under a panel's title: a channel's item, the machine a pane is on, or the agent that opened it
     @MainActor
     static func subtitle(_ content: PanelContent?, model: AppModel) -> String? {
         guard let content else { return nil }
         switch content.kind {
         case .channel:
-            guard let t = content.channel, let oldChannel = model.knownChannel(t)?.oldChannel else { return nil }
-            return model.oldChannels.first { $0.id == oldChannel }.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
+            return content.channel.flatMap { model.knownChannel($0) }?.item.map { "\($0.ref) \($0.title)" }
         case .pane, .terminal:
             if let by = content.pane?.raw["opened_by"]?.string, by != model.me?.handle { return "opened by @\(by)" }
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
@@ -158,7 +157,7 @@ extension TileTitles {
         }
     }
 
-    /// What its title and subtitle name besides the panel itself, for its menu (MB-660): a thread's channel, the agent
+    /// What its title and subtitle name besides the panel itself, for its menu (MB-660): a channel's item, the agent
     /// and machine of a terminal, who opened a pane, its machine and extension, the extension a project comes from.
     @MainActor
     static func refs(_ content: PanelContent?, model: AppModel) -> [RefTarget] {
@@ -172,9 +171,9 @@ extension TileTitles {
         }
         switch content.kind {
         case .channel:
-            guard let t = content.channel, let id = model.knownChannel(t)?.oldChannel,
-                  let c = model.oldChannels.first(where: { $0.id == id }) else { break }
-            out.append(.oldChannel(id, name: c.isDM ? c.title : "#\(c.name ?? c.title)"))
+            guard let t = content.channel, let item = model.knownChannel(t)?.item else { break }
+            out.append(RefTarget("\(item.ref) \(item.title)", item.url,
+                                 symbol: "checklist"))
         case .pane, .terminal:
             if case .object(let t)? = content.pane?.raw["terminal"] {
                 if let a = PanelLayoutBridge.agent(of: t), !a.gone { out.append(.member(a.handle)) }

@@ -238,10 +238,10 @@ extension EnvironmentValues {
 }
 
 /// Agents cite channels and posts by number: "channel 217" in a post links to the channel
-/// (messageboard://channel/217), and "[2578]", the way get_thread shows a post, to that post
-/// (messageboard://message/2578), which opens its channel there.
+/// (pointman://channel/217), and "[2578]", the way posts are cited, to that post (pointman://post/2578, the app's own:
+/// it opens its channel there).
 enum ChannelRefs {
-    private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Tt]hread #?(\d+)\b"#)
+    private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Cc]hannel #?(\d+)\b"#)
     // a number alone in brackets, not a [link](…), a reference link's [a][b], an escaped \[1\] or an index like rows[2]
     private static let post = try! NSRegularExpression(pattern: #"(?<![\w\\\[\]])\[([1-9]\d*)\](?![(\[\]])"#)
     // left alone: `code` and text that's already a [link](…)
@@ -251,15 +251,15 @@ enum ChannelRefs {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let skipped = skip.matches(in: text, range: whole).map(\.range)
-        let refs = ref.matches(in: text, range: whole).map { ($0, "thread") }
-            + post.matches(in: text, range: whole).map { ($0, "message") }
+        let refs = ref.matches(in: text, range: whole).map { ($0, "channel") }
+            + post.matches(in: text, range: whole).map { ($0, "post") }
         var out = text
         for (m, kind) in refs.sorted(by: { $0.0.range.location > $1.0.range.location })
         where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
             guard let range = Range(m.range, in: out) else { continue }
             let label = ns.substring(with: m.range).replacingOccurrences(of: "[", with: "\\[")
                 .replacingOccurrences(of: "]", with: "\\]")
-            out.replaceSubrange(range, with: "[\(label)](messageboard://\(kind)/\(ns.substring(with: m.range(at: 1))))")
+            out.replaceSubrange(range, with: "[\(label)](pointman://\(kind)/\(ns.substring(with: m.range(at: 1))))")
         }
         return out
     }
@@ -308,35 +308,26 @@ enum TaskRefs {
 
 /// A board link pasted as it is (a post's Copy Link: pointman://channel/2318?post=3075) reads as a
 /// short one you can tap, "↗ Core Telemetry · [3075]", with the channel's title when the app has loaded
-/// it, and its channel first when that's another one: "↗ #mb › Core Telemetry · [3075]" (MB-228, MB-236;
+/// it (MB-228, MB-236;
 /// James, channel 1018 [3162], [3285]: [3075] as agents write it). Files' links have their own (MessageText.linkify).
 enum BoardLinks {
-    /// A channel the app has loaded, for links to it.
-    struct Place: Equatable {
-        let title: String
-        let oldChannel: Int
-    }
-
     private static let url = try! NSRegularExpression(
-        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:thread|message|channel|member|item|project|machine|run|extension|pane|call|job|approval|needs|terminal)/[^\s)\]>"'`]+"#)
+        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:channel|post|member|item|project|machine|run|extension|pane|call|job|approval|needs|terminal)/[^\s)\]>"'`]+"#)
     // left alone: `code` and text that's already a [link](…)
     private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
-    /// What a link reads as, or nil for one the apps don't open. `channel` gives a channel the app has
-    /// loaded, `here` the channel of the post the link is in, and `channel` a channel's name.
-    static func label(_ link: String, channel: (Int) -> Place? = { _ in nil }, here: Int? = nil,
-                      oldChannel: (Int) -> String? = oldChannelName) -> String? {
+    /// What a link reads as, or nil for one the apps don't open. `channel` gives the title of a channel
+    /// the app has loaded.
+    static func label(_ link: String, channel: (Int) -> String? = channelTitle) -> String? {
         guard let url = URL(string: link), let route = AppModel.route(for: url) else { return nil }
         switch route {
-        case .channel(let id, let focus) where url.host == "message":
-            return "[\(focus ?? id)]"
+        case .post(let id):
+            return "[\(id)]"
         case .channel(let id, let focus):
-            let place = channel(id)
-            var name = place?.title ?? "thread \(id)"
-            if let place, let here, place.oldChannel != here, let c = oldChannel(place.oldChannel) { name = "\(c) › \(name)" }
+            let name = channel(id) ?? "channel \(id)"
             return focus.map { "\(name)\u{00A0}·\u{00A0}[\($0)]" } ?? name     // the post stays with the channel's name
-        case .oldChannel(let id, _):
-            return oldChannel(id) ?? "channel \(id)"
+        case .thread(let id, let root):
+            return "\(channel(id) ?? "channel \(id)")\u{00A0}·\u{00A0}thread of [\(root)]"
         case .profile(let handle):
             return "@\(handle)"
         case .machine(let name):
@@ -354,13 +345,10 @@ enum BoardLinks {
         }
     }
 
-    /// "#general", or a DM's title, once the app has its channels.
-    static func oldChannelName(_ id: Int) -> String? {
-        Directory.shared.oldChannel(id).map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
-    }
+    /// A channel's title, or a DM's, once the app has your channels.
+    static func channelTitle(_ id: Int) -> String? { Directory.shared.channel(id)?.title }
 
-    static func linkify(_ text: String, channel: (Int) -> Place? = { _ in nil }, here: Int? = nil,
-                        oldChannel: (Int) -> String? = oldChannelName) -> String {
+    static func linkify(_ text: String, channel: (Int) -> String? = channelTitle) -> String {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let skipped = skip.matches(in: text, range: whole).map(\.range)
@@ -369,7 +357,7 @@ enum BoardLinks {
         where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
             var s = ns.substring(with: m.range)
             while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }     // the sentence's, not the link's
-            guard let label = label(s, channel: channel, here: here, oldChannel: oldChannel),
+            guard let label = label(s, channel: channel),
                   let range = Range(NSRange(location: m.range.location, length: (s as NSString).length), in: out)
             else { continue }
             let escaped = label.replacingOccurrences(of: #"([\\\[\]*_`])"#, with: #"\\$1"#, options: .regularExpression)

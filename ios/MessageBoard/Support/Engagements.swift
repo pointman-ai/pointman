@@ -93,10 +93,10 @@ final class Engagements {
         }
     }
 
-    /// What a route's visit is to: a channel (`thr_12`) or an item (its id or ref); nil for anything else.
+    /// What a route's visit is to: a channel (`ch_12`) or an item (its id or ref); nil for anything else.
     nonisolated static func subject(_ route: Route) -> String? {
         switch route {
-        case .channel(let id, _): "thr_\(id)"
+        case .channel(let id, _): "ch_\(id)"
         case .item(let id): id
         default: nil
         }
@@ -263,7 +263,7 @@ final class Engagements {
 // MARK: - on a screen
 
 extension View {
-    /// This screen shows `subject` (a channel, `thr_12`; an item, its id or ref): a visit opens as it comes on
+    /// This screen shows `subject` (a channel, `ch_12`; an item, its id or ref): a visit opens as it comes on
     /// screen, and closes when it goes or another subject takes its place. nil: it's no visit of its own (a
     /// channel under its task's card). `onScreen`: false while something covers it that SwiftUI doesn't say
     /// (the iPhone's pane cards).

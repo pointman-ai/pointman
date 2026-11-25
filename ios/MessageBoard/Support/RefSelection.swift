@@ -154,13 +154,13 @@ struct SelectionRefPicker: View {
 
 extension RefTargets {
     /// What a post names, for ⌥⌘L on it (MB-660): who wrote it and the machine it came from, the post it answers, its
-    /// tasks, what its words link, its files, its thread, and where it is (its thread and channel, when asked).
+    /// tasks, what its words link, its files, its thread, and where it is (its channel, when asked).
     @MainActor
-    static func post(_ m: Message, channel: (id: Int, title: String?)? = nil, oldChannel: (id: Int, name: String)? = nil) -> [RefTarget] {
+    static func post(_ m: Message, channel: (id: Int, title: String?)? = nil) -> [RefTarget] {
         var out: [RefTarget] = []
         if let a = m.author, !a.handle.isEmpty { out.append(.member(a.handle, name: a.name)) }
         if let machine = m.machine, !machine.isEmpty { out.append(RefTarget(machine, Ref.machine(machine), symbol: "desktopcomputer")) }
-        if let to = m.replyTo, let t = m.channelId { out.append(RefTarget("The post it answers", Ref.post(to, channel: t), symbol: "arrowshape.turn.up.left")) }
+        if let to = m.replyTo { out.append(RefTarget("The post it answers", Ref.post(to, channel: m.channelId), symbol: "arrowshape.turn.up.left")) }
         for t in m.tasks {
             if let url = t.link { out.append(RefTarget([t.ref, t.title].compactMap { $0 }.joined(separator: " "), url, symbol: "checklist")) }
         }
@@ -169,11 +169,10 @@ extension RefTargets {
         }
         out += links(inPost: m.body, limit: 12)
         for a in m.attachments { out.append(RefTarget(a.asset.title, Ref.asset(a.asset.id), symbol: "doc")) }
-        if m.replyCount > 0, let t = m.channelId ?? channel?.id {
-            out.append(RefTarget("Its side thread", URL(string: "pointman://thread/\(t)?post=\(m.id)&side=1")!, symbol: "bubble.left"))
+        if m.thread != nil {
+            out.append(RefTarget("Its thread", Ref.thread(m.id, channel: m.channelId), symbol: "bubble.left"))
         }
         if let channel { out.append(.channel(channel.id, title: channel.title)) }
-        if let oldChannel { out.append(.oldChannel(oldChannel.id, name: oldChannel.name)) }
         var seen = Set<URL>()
         return out.filter { seen.insert($0.url).inserted }
     }

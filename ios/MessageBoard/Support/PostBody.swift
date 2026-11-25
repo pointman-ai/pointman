@@ -108,7 +108,7 @@ struct PostBody: View {
                 // folded, it can't be selected: on the Mac a click handed it to AppKit's selection field,
                 // which laid out every line over the posts below (MB-241), and clipping that field froze
                 // the app at 100% CPU (channel 1018, 7 Oct). Show more, then select.
-                MessageText(text: text, attachments: message?.attachments ?? [], oldChannel: message?.oldChannelId,
+                MessageText(text: text, attachments: message?.attachments ?? [],
                             selectable: !folded)
                     .lineLimit(folded ? PostShape.foldLines : nil)
             } else {
@@ -118,7 +118,7 @@ struct PostBody: View {
                         case .text(let text) where SecretPointers.has(text):
                             SecretText(text: text, message: message)
                         case .text(let text):
-                            MessageText(text: text, attachments: message?.attachments ?? [], oldChannel: message?.oldChannelId,
+                            MessageText(text: text, attachments: message?.attachments ?? [],
                                         selectable: shown.lines == nil)
                                 .lineLimit(shown.lines)
                         case .table(let table):

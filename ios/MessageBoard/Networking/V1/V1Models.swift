@@ -275,7 +275,7 @@ enum V1Models {
         guard let who = got.member else { return nil }
         let linked = Linked(got.linked), s = got.profile
         let channels = (s?.channels ?? []).compactMap { c -> MemberProfile.ChannelCount? in
-            linked.channel(c.channel).map { MemberProfile.ChannelCount(name: $0.name ?? "", posts: Int(c.posts ?? 0)) }
+            brief(c.channel, linked: linked).map { MemberProfile.ChannelCount(id: $0.id, name: $0.title ?? "", posts: Int(c.posts ?? 0)) }
         }
         let posts = messages(got.posts ?? [], activity: got.activity, linked: linked).map { m in
             ProfilePost(message: m, channel: brief(.init(m.channelId), linked: linked))

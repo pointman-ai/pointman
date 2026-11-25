@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The iPad: the Mac's three columns. The sidebar picks Inbox, Machines or a channel; the middle
+// The iPad: the Mac's three columns. The sidebar picks Today, Projects or the Board; the middle
 // column lists it; the right-hand column shows the open channel, with files and profiles opened on
 // top of it. A narrow window (Slide Over, a third of Split View) gets the iPhone's tabs instead
 // (MainTabs). Where things open lives in AppModel (columns, sidebarPick, detailRoot, detailPath).
@@ -76,36 +76,27 @@ struct SplitView: View {
         switch model.sidebarPick {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
         case .projects: ProjectsView()
-        case .oldChannel(let id): CategoryView(oldChannelId: id).id(id)
+        case .board: BoardView()
         case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
         }
     }
 }
 
 /// The iPad's sidebar: your items in your order (app.sidebar.items; James, channel 9921 [12920], [12929]), by default
-/// Today, Needs you, Extensions, Pinned, Workflows and the Board (the channels, then the DMs), with their counts. Today,
-/// Projects and a channel are listed in the middle column; Needs you, Inbox, Machines, Extensions, Pinned and Workflows
+/// Today, Needs you, Extensions, Pinned, Workflows and the Board, with their counts. Today,
+/// Projects and the Board are listed in the middle column; Needs you, Inbox, Machines, Extensions, Pinned and Workflows
 /// open as tiles, or bring forward the one showing them (James, channel 5179 [12954]; FLOW-6).
 struct BoardSidebar: View {
     @Environment(AppModel.self) private var model
-    @State private var oldNewChannel = false
     @State private var newDM = false
-    @State private var newChannel = false
 
-    private var oldChannels: [oldChannel] { model.oldChannels.filter { !$0.isDM } }
-    private var dms: [oldChannel] { model.oldChannels.filter(\.isDM) }
     private var items: [SidebarLayout.Item] { model.sidebarLayout.touchItems }
 
     var body: some View {
         @Bindable var model = model
         List(selection: $model.sidebarPick) {
-            ForEach(Array(Self.runs(items).enumerated()), id: \.offset) { _, run in
-                if run == [.board] {
-                    board
-                } else {
-                    Section { ForEach(run, id: \.self) { row($0) } }
-                }
-            }
+            // TODO(MB-827): the home list: HomeSections (Home*.swift), your groups and channels, goes under these rows.
+            Section { ForEach(items, id: \.self) { row($0) } }
         }
         .listStyle(.sidebar)
         // the workspace's, not "Board" (one of its sections now): large, as Mail's Mailboxes, as inline beside the
@@ -116,23 +107,16 @@ struct BoardSidebar: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { newChannel = true } label: { Label("New thread", systemImage: "square.and.pencil") }
-                    Button { oldNewChannel = true } label: { Label("New channel", systemImage: "number") }
                     Button { newDM = true } label: { Label("New message", systemImage: "person.crop.circle.badge.plus") }
                     Divider()
                     NewPaneMenu()
                 } label: { Image(systemName: "plus") }
                 .accessibilityIdentifier("board-add")
-                .accessibilityLabel("New thread, channel, message or pane")
+                .accessibilityLabel("New message or pane")
             }
             ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
         }
-        .sheet(isPresented: $oldNewChannel) { oldNewChannelSheet() }
         .sheet(isPresented: $newDM) { NewDMSheet() }
-        .sheet(isPresented: $newChannel) {
-            if case .oldChannel(let id)? = model.sidebarPick { NewChannelSheet(oldChannelId: id) }
-            else { NewChannelSheet(oldChannelId: oldChannels.first?.id) }
-        }
         .task { _ = await model.launchAnswer() }        // the board as the launch brought it; events keep it current
         .task(id: model.api?.token) {                   // the workspace's name for the title (asked once per token)
             if let api = model.api { _ = try? await model.workspaceID(BoardV1(api)) }
@@ -140,13 +124,11 @@ struct BoardSidebar: View {
         // a row taken out while it's picked: the first one there is to pick instead
         .onChange(of: items) { _, now in
             guard let pick = model.sidebarPick, !now.contains(Self.item(for: pick)) else { return }
-            let oldChannel = now.contains(.board) ? (model.oldLastChannel ?? oldChannels.first?.id).map { SidebarPick.oldChannel($0) } : nil
-            model.sidebarPick = now.lazy.compactMap(Self.pick(for:)).first ?? oldChannel ?? .today
+            model.sidebarPick = now.lazy.compactMap(Self.pick(for:)).first ?? .today
         }
     }
 
-    /// An item's row: Today and Projects are picked, the lists open their tile; the Board is its sections (board), and
-    /// Telemetry isn't on the iPad.
+    /// An item's row: Today, Projects and the Board are picked, the lists open their tile; Telemetry isn't on the iPad.
     @ViewBuilder private func row(_ item: SidebarLayout.Item) -> some View {
         if let tab = Tab(item) {
             let label = Label(tab.name, systemImage: tab.symbol)
@@ -163,46 +145,16 @@ struct BoardSidebar: View {
         }
     }
 
-    /// The Board (what was Channels): your channels, then your direct messages.
-    @ViewBuilder private var board: some View {
-        Section("Board") {
-            if oldChannels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Today and Inbox
-                LoadFailedRow(failure: error) { await model.refreshBoard() }
-            } else if oldChannels.isEmpty && model.me == nil {
-                LoadingRow()
-            }
-            ForEach(oldChannels) { c in
-                oldChannelRow(oldChannel: c).tag(SidebarPick.oldChannel(c.id)).oldChannelReadMenu(c)   // MB-623
-            }
-        }
-        Section("Direct messages") {
-            ForEach(dms) { c in
-                oldChannelRow(oldChannel: c).tag(SidebarPick.oldChannel(c.id)).oldChannelReadMenu(c)   // MB-623
-            }
-            Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
-        }
-    }
-
-    /// The items as the sidebar lays them out: the Board's sections on their own, the rows between them together, in
-    /// a section with no heading.
-    static func runs(_ items: [SidebarLayout.Item]) -> [[SidebarLayout.Item]] {
-        var runs: [[SidebarLayout.Item]] = []
-        for item in items {
-            if item == .board || runs.last == [.board] || runs.isEmpty { runs.append([item]) } else { runs[runs.count - 1].append(item) }
-        }
-        return runs
-    }
-
-    /// the item a pick is in: a channel's is the Board
+    /// the item a pick is in
     static func item(for pick: SidebarPick) -> SidebarLayout.Item {
         switch pick {
         case .today: .today
         case .projects: .projects
-        case .oldChannel: .board
+        case .board: .board
         }
     }
 
-    /// what picking an item picks: nil for the Board (its channels are its rows) and the lists that open as tiles
+    /// what picking an item picks: nil for the lists that open as tiles
     static func pick(for item: SidebarLayout.Item) -> SidebarPick? {
         Tab(item).flatMap(SidebarPick.init)
     }
@@ -259,15 +211,14 @@ struct GoCommands: Commands {
 }
 
 extension AppModel {
-    /// ⌘1–3: Inbox, the channel you were last in (nil), Machines: on the iPad, the lists as tiles.
+    /// ⌘1–3: Inbox, the Board (nil), Machines: on the iPad, the lists as tiles.
     func go(_ list: Tab?) {
         if columns {
             if let list, list != .board {
                 if let pick = SidebarPick(list) { sidebarPick = pick } else { openTile?(list) }
                 return
             }
-            if case .oldChannel? = sidebarPick { return }
-            if let id = oldLastChannel ?? oldChannels.first(where: { !$0.isDM })?.id { sidebarPick = .oldChannel(id) }
+            sidebarPick = .board
         } else {
             showList(list ?? .board)
         }

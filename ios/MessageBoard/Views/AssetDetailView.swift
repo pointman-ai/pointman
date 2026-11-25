@@ -48,7 +48,7 @@ struct AssetDetailView: View {
     @State private var confirmDelete = false
     @State private var toast: String?
     @State private var offline = false
-    @State private var oldPostingToChannel = false
+    @State private var postingToChannel = false
     @State private var discussions: [Message] = []
 
     private var versions: [Version] { asset?.versions ?? [] }
@@ -110,7 +110,7 @@ struct AssetDetailView: View {
         .fullScreenCover(item: $comparing) { c in
             CompareView(before: c.before, after: c.after, beforeLabel: c.beforeLabel, afterLabel: c.afterLabel)
         }
-        .sheet(isPresented: $oldPostingToChannel) {
+        .sheet(isPresented: $postingToChannel) {
             if let asset { ShareToChannelSheet(item: .asset(asset, versionId: version?.id)) }
         }
         .confirmationDialog("Delete this from the review server?", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -321,22 +321,22 @@ struct AssetDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("On the board").font(.headline)
             ForEach(discussions) { m in
-                NavigationLink(value: Route.channel(m.channelId ?? m.id, focus: m.id)) {      // at the post (MB-610)
+                NavigationLink(value: Route.channel(m.channelId, focus: m.id)) {      // at the post (MB-610)
                     HStack(alignment: .top, spacing: 10) {
                         authorLink(m) { Avatar(member: m.author, size: 28) }     // who wrote it, its channel (MB-660)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 authorLink(m) { Text(m.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
-                                RefLink(Ref.oldChannel(m.oldChannelId)) {
-                                    Text(m.oldChannelTitle ?? "").font(.caption).foregroundStyle(.secondary)
+                                RefLink(Ref.channel(m.channelId)) {
+                                    Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Text(Fmt.ago(m.createdAt)).font(.mono(.caption2)).foregroundStyle(.secondary)
                             }
                             Text(MessageText.attributed(m.body.components(separatedBy: "\n\n📝").first ?? m.body))
                                 .font(.callout).lineLimit(3).multilineTextAlignment(.leading)
-                            if m.replyCount > 0 {
-                                Text("\(m.replyCount) \(m.replyCount == 1 ? "reply" : "replies")")
+                            if let replies = m.thread?.count {
+                                Text("\(replies) \(replies == 1 ? "reply" : "replies")")
                                     .font(.caption.weight(.medium)).foregroundStyle(Tone.new)
                             }
                         }
@@ -360,7 +360,7 @@ struct AssetDetailView: View {
     static func refs(_ m: Message) -> [RefTarget] {
         var out: [RefTarget] = []
         if let a = m.author { out.append(.member(a.handle, name: a.name)) }
-        if let title = m.oldChannelTitle { out.append(.oldChannel(m.oldChannelId, name: title)) }
+        if let title = m.channelTitle { out.append(.channel(m.channelId, title: title)) }
         return out + RefTargets.links(inPost: m.body)
     }
 
@@ -443,7 +443,7 @@ struct AssetDetailView: View {
                 }
             }
             if let asset {
-                Button { oldPostingToChannel = true } label: { Label("Share to a thread…", systemImage: "bubble.left.and.bubble.right") }
+                Button { postingToChannel = true } label: { Label("Share to a channel…", systemImage: "bubble.left.and.bubble.right") }
                 if asset.kind == "timeline", let tl = version?.timeline {
                     Button { Task { await request("resolve_render", ["timeline": .string(tl.name)], "Render queued on the Mac") } } label: {
                         Label("Render a fresh preview", systemImage: "arrow.clockwise")

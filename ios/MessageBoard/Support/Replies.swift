@@ -102,14 +102,14 @@ enum Replies {
     static let threadSymbol = "bubble.left.and.bubble.right"
 }
 
-/// Why something's in your inbox (docs/dev/replies.md: mention, dm, reply, side, needs), as its row says it.
+/// Why something's in your inbox (docs/dev/replies.md: mention, dm, reply, follow, needs), as its row says it.
 enum InboxWhy {
     static func icon(_ why: String) -> String {
         switch why {
         case "mention": "at"
         case "dm": "bubble.left.fill"
         case "reply": "arrowshape.turn.up.left.fill"
-        case "side": "bubble.left.and.bubble.right.fill"
+        case "follow": "bubble.left.and.bubble.right.fill"
         case "needs": "hand.raised.fill"
         default: "tray.fill"
         }
@@ -121,14 +121,14 @@ enum InboxWhy {
         case "mention": "Mentioned you"
         case "dm": "Direct message"
         case "reply": "Replied to you"
-        case "side": "Side thread you follow"
+        case "follow": "Thread you follow"
         case "needs": "Needs you"
         default: "New"
         }
     }
 
     /// Where it says which channel it's in: everything but a DM, which is its own place.
-    static func oldShowsChannel(_ why: String) -> Bool { why != "dm" }
+    static func showsChannel(_ why: String) -> Bool { why != "dm" }
 
     /// Needs you and a mention of you are red, as everywhere else (Tokens.swift: a mention of you asks for you); the rest
     /// are the accent.
@@ -136,7 +136,7 @@ enum InboxWhy {
 }
 
 extension PanelContent {
-    /// A channel panel on one root's thread (layout `{"kind": "channel", "channel": …, "root": …}`).
+    /// A channel panel on one root's thread (layout `{"kind": "channel", "channel": …, "thread": …}`).
     static func thread(_ channel: Int, root: Int) -> PanelContent {
         var c = PanelContent.channel(channel)
         c.root = root

@@ -16,7 +16,7 @@ enum LivePosts {
     /// a reaction, a post with files or a decision).
     static func message(_ e: BoardEvent) -> (channel: Int, message: Message)? {
         guard e.type == "post.created", let m = e.post, m.attachmentCount == 0, m.decision == nil else { return nil }
-        return (m.channelId ?? m.id, m)
+        return (m.channelId, m)
     }
 
     /// `known` with the arrived posts it doesn't have yet added, in order; nil when there are none.

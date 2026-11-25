@@ -50,21 +50,19 @@ struct CallState: Equatable, Identifiable, Sendable {
         /// the run it's finishing (`run_N`) and that run's channel; nil once the run has just ended and its join is on its way
         var run: String?
         var channel: Int?
-        /// that thread's channel, as the call's Linked names it: what "in #pm-voice" says
-        var oldChannel: Int?
-        var oldChannelName: String?
+        /// that channel's name, as the call's Linked has it: what "in pm-voice" says
+        var channelName: String?
         var dm = false
         var since: Date?
 
         var id: String { agent }
 
-        init(agent: String, run: String? = nil, channel: Int? = nil, oldChannel: Int? = nil, oldChannelName: String? = nil,
+        init(agent: String, run: String? = nil, channel: Int? = nil, channelName: String? = nil,
              dm: Bool = false, since: Date? = nil) {
             self.agent = agent
             self.run = run
             self.channel = channel
-            self.oldChannel = oldChannel
-            self.oldChannelName = oldChannelName
+            self.channelName = channelName
             self.dm = dm
             self.since = since
         }

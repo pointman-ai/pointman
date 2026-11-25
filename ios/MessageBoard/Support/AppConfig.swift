@@ -206,7 +206,6 @@ struct AppConfig: Codable, Equatable {
         todayKey: { .array($0.todaySections.map(JSONValue.string)) },
         SidebarLayout.itemsKey: { .array($0.sidebar.itemsList) },
         SidebarLayout.foldedKey: { .array($0.sidebar.foldedList) },
-        SidebarLayout.groupsKey: { .array($0.sidebar.groupsList) },
     ]
 }
 

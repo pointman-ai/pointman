@@ -4,7 +4,7 @@ import os
 
 // MB-201 (experiment; latency epic MB-196): the screen cache survives a relaunch. ScreenCache keeps 30
 // channels in memory, so after a relaunch or a force quit every channel was cold again. Now the channels
-// (the newest 100 opened or fetched ahead), the inbox, Needs you and the channels' lists are also kept
+// (the newest 100 opened or fetched ahead), the inbox, Needs you and your channels are also kept
 // on this device, one folder per board and token, so a channel opened before shows at once and the
 // load underneath brings what's new. It's the app's Caches folder: the system may clear it, and
 // signing out does. Shared with the Mac.
@@ -22,8 +22,8 @@ struct DiskCache {
         folder = caches.appending(path: "\(PairedBoard.folder())/boards/\(key)", directoryHint: .isDirectory)
     }
 
-    func channel(_ id: Int) -> ChannelDetail? { read("threads/\(id).json") }
-    func save(_ detail: ChannelDetail) { write(detail, "threads/\(detail.channel.id).json", keep: Self.keepChannels) }
+    func channel(_ id: Int) -> ChannelDetail? { read("channels/\(id).json") }
+    func save(_ detail: ChannelDetail) { write(detail, "channels/\(detail.channel.id).json", keep: Self.keepChannels) }
 
     func inbox() -> InboxPage? { read("inbox.json") }
     func inbox(then done: @escaping @MainActor (InboxPage) -> Void) { later("inbox.json", done) }
@@ -45,30 +45,6 @@ struct DiskCache {
     func config() -> AppConfig? { read("config.json") }
     func save(config: AppConfig) { write(config, "config.json") }
 
-    /// Each channel's threads (JSON's keys are strings, so the ids go as text).
-    func oldChannels() -> [Int: [Channel]]? {
-        guard let stored: [String: [Channel]] = read("channels.json") else { return nil }
-        var out: [Int: [Channel]] = [:]
-        for (k, v) in stored { if let id = Int(k) { out[id] = v } }
-        return out
-    }
-
-    /// The same, read off the main thread: every channel's list is the biggest thing kept, and the first
-    /// screen doesn't need it.
-    func oldChannels(then done: @escaping @MainActor ([Int: [Channel]]) -> Void) {
-        later("channels.json") { (stored: [String: [Channel]]) in
-            var out: [Int: [Channel]] = [:]
-            for (k, v) in stored { if let id = Int(k) { out[id] = v } }
-            done(out)
-        }
-    }
-
-    func save(oldChannels: [Int: [Channel]]) {
-        var stored: [String: [Channel]] = [:]
-        for (k, v) in oldChannels { stored[String(k)] = v }
-        write(stored, "channels.json")
-    }
-
     /// Everything kept for this board (signing out), after any writes still on their way.
     func clear() {
         let folder = folder
@@ -89,8 +65,8 @@ struct DiskCache {
         }
     }
 
-    /// Encoded and written (atomically) off the main thread, one at a time in the order asked: every channel's
-    /// list, or a long channel, is tens of ms of JSON, and encoding it on the main thread was a hitch with
+    /// Encoded and written (atomically) off the main thread, one at a time in the order asked: your
+    /// channels, or a long one, are tens of ms of JSON, and encoding it on the main thread was a hitch with
     /// each change (iolaunch, channel 7376). A write overtaken by a newer one of the same file is skipped.
     /// With `keep`, the folder keeps only the newest that many files.
     private func write<T: Encodable>(_ value: T, _ name: String, keep: Int? = nil) {
@@ -125,10 +101,11 @@ struct DiskCache {
     }
 }
 
-/// The channels, who's on the board and you, as last loaded (iolaunch, thread 7376): the Board's list,
+/// Your channels and groups, who's on the board and you, as last loaded (iolaunch, thread 7376): the Board's list,
 /// the iPad's sidebar and the faces show at once after a relaunch, not "Loading…" until core answers.
 struct KeptBoard: Codable, Equatable {
-    let oldChannels: [oldChannel]
+    let channels: [Channel]
+    let groups: [ChannelGroup]
     let members: [Member]
     let me: Member?
 }

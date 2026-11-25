@@ -22,16 +22,19 @@ enum Ref {
     }
 
     /// pointman://channel/40?post=1170: a post, in its channel.
-    static func post(_ id: Int, channel: Int) -> URL { link("thread", String(channel), post: id) }
+    static func post(_ id: Int, channel: Int) -> URL { link("channel", String(channel), post: id) }
+
+    /// pointman://channel/40?thread=1170: a post's thread, in its channel; &post=1180 at a reply there.
+    static func thread(_ root: Int, channel: Int, post: Int? = nil) -> URL {
+        link("channel", String(channel), query: [URLQueryItem(name: "thread", value: String(root))]
+             + (post.map { [URLQueryItem(name: "post", value: String($0))] } ?? []))
+    }
 
     /// pointman://channel/40
-    static func channel(_ id: Int) -> URL { link("thread", String(id)) }
+    static func channel(_ id: Int) -> URL { link("channel", String(id)) }
 
     /// pointman://asset/12: a file, at its latest version.
     static func asset(_ id: Int) -> URL { link("asset", String(id)) }
-
-    /// pointman://channel/3: a channel's threads.
-    static func oldChannel(_ id: Int) -> URL { link("channel", String(id)) }
 
     /// pointman://project/MB: a project's board, by its key; ?milestone=milestone_3, ?sprint=sprint_2 or ?label=NAME,
     /// its board filtered to them (ProjectFilter).
@@ -168,7 +171,7 @@ enum RefLinks {
 
 /// Each kind of thing a person can open, as its link names it (channel 22629 [22754]).
 enum RefKind: String, CaseIterable, Hashable, Sendable {
-    case task, member, channel, post, oldChannel, file, project, machine, run
+    case task, member, channel, thread, post, file, project, machine, run
     case ext = "extension"
     case pane, workflow
     case workflowRun = "workflow run"
@@ -181,9 +184,8 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
         switch url.host?.lowercased() {
         case "item": self = .task
         case "member": self = .member
-        case "thread": self = query.contains { $0.name == "post" } ? .post : .channel
-        case "message": self = .post
-        case "channel": self = .oldChannel
+        case "channel": self = query.contains { $0.name == "post" } ? .post : query.contains { $0.name == "thread" } ? .thread : .channel
+        case "post": self = .post
         case "asset": self = .file
         case "project": self = .project
         case "machine": self = .machine
@@ -204,7 +206,7 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
     /// Its label is data, set in Geist Mono (brand v2): a #channel, a post's number, a machine's name.
     var data: Bool {
         switch self {
-        case .oldChannel, .post, .machine: true
+        case .post, .machine: true
         default: false
         }
     }
@@ -214,9 +216,9 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .task: "checklist"
         case .member: "person.crop.circle"
-        case .channel: "bubble.left.and.bubble.right"
+        case .channel: "number"
+        case .thread: "bubble.left.and.bubble.right"
         case .post: "text.bubble"
-        case .oldChannel: "number"
         case .file: "doc"
         case .project: "rectangle.split.3x1"
         case .machine: "desktopcomputer"
@@ -399,14 +401,9 @@ struct RefTarget: Hashable {
         return RefTarget(name.map { $0.isEmpty ? at : $0 } ?? at, Ref.member(handle), symbol: RefKind.member.glyph)
     }
 
-    /// a channel's threads; a DM by its people's names
-    static func oldChannel(_ id: Int, name: String) -> RefTarget {
-        RefTarget(name.isEmpty ? "channel \(id)" : name, Ref.oldChannel(id), symbol: RefKind.oldChannel.glyph)
-    }
-
-    /// a channel, by its title
+    /// a channel, by its title; a DM by its people's names
     static func channel(_ id: Int, title: String?) -> RefTarget {
-        RefTarget(title.map { $0.isEmpty ? "thread \(id)" : "“\($0)”" } ?? "thread \(id)", Ref.channel(id),
+        RefTarget(title.map { $0.isEmpty ? "channel \(id)" : "“\($0)”" } ?? "channel \(id)", Ref.channel(id),
                   symbol: RefKind.channel.glyph)
     }
 }

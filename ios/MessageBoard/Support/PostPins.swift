@@ -20,8 +20,10 @@ enum PinKind: String, Codable, Hashable, Sendable {
 struct PostPin: Identifiable, Hashable, Sendable {
     let post: Int
     let channel: Int
-    let oldChannel: Int?
-    let thread: Bool
+    /// a reply's: the thread it's in, by its first post
+    var inThread: Int? = nil
+    /// pinned with its thread: it opens there
+    let withThread: Bool
     /// when you pinned it
     let pinnedAt: Double
     /// who wrote it: their handle (nil: someone who's gone), and how core names them
@@ -29,10 +31,9 @@ struct PostPin: Identifiable, Hashable, Sendable {
     let authorLabel: String
     /// its text on one line, at most 200 characters; empty once it's deleted
     let excerpt: String
-    /// its thread's title and its channel ("#board-eng", "a DM"), as core names them for you
+    /// its channel's title (a DM's people), as core names it for you
     let channelTitle: String
-    let oldChannelName: String
-    /// deleted since (or its thread or channel is): its row says so, and it's still yours to unpin
+    /// deleted since: its row says so, and it's still yours to unpin
     let missing: Bool
     /// its newest activity, its thread's newest reply else the post's own time (core's active_at, MB-849); nil from
     /// a core before it
@@ -41,7 +42,7 @@ struct PostPin: Identifiable, Hashable, Sendable {
     var unread = 0
 
     var id: Int { post }
-    var kind: PinKind { thread ? .thread : .post }
+    var kind: PinKind { withThread ? .thread : .post }
 
     /// what the Inbox's Pinned tab sorts by, newest first: its activity, else when you pinned it
     var active: Double { activeAt ?? pinnedAt }
@@ -52,19 +53,17 @@ struct PostPin: Identifiable, Hashable, Sendable {
         return missing ? "Deleted post" : excerpt
     }
 
-    /// Under the title in the Inbox's Pinned tab: what it is, where, and when it was last active ("thread ·
-    /// #board-eng · 4 min. ago").
+    /// Under the title in the Inbox's Pinned tab: what it is, and when it was last active ("thread ·
+    /// 4 min. ago").
     var meta: String {
-        [missing ? "deleted post" : thread ? "side thread" : "post", oldChannelName, Fmt.ago(active)]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
+        [missing ? "deleted post" : withThread ? "thread" : "post", Fmt.ago(active)].joined(separator: " · ")
     }
 
     /// For VoiceOver in the Inbox's Pinned tab: its title, how many are new, what it is, by whom, where and when.
     var spokenInInbox: String {
         var parts = [title]
         if unread > 0 { parts.append("\(unread) new") }
-        parts.append(missing ? "deleted post" : "\(thread ? "pinned side thread" : "pinned post") by \(authorName): \(excerpt)")
-        if !oldChannelName.isEmpty { parts.append("in \(oldChannelName)") }
+        parts.append(missing ? "deleted post" : "\(withThread ? "pinned thread" : "pinned post") by \(authorName): \(excerpt)")
         parts.append("active \(Fmt.ago(active))")
         return parts.joined(separator: ", ")
     }
@@ -80,19 +79,18 @@ struct PostPin: Identifiable, Hashable, Sendable {
     /// Its author's name, as the app knows them, else as core wrote them (`@loupe`).
     var authorName: String { author.flatMap { Directory.shared.member($0)?.name } ?? authorLabel }
 
-    /// Under its text: its thread and channel, and that it's pinned with its thread.
+    /// Under its text: its channel, and that it's pinned with its thread.
     var place: String {
-        ([channelTitle, oldChannelName].filter { !$0.isEmpty }.joined(separator: " · ")) + (thread ? " · with its side thread" : "")
+        channelTitle + (withThread ? " · with its thread" : "")
     }
 
-    /// What it names, for its row's menu and the selection's references (MB-660): its author, its thread, its channel
+    /// What it names, for its row's menu and the selection's references (MB-660): its author, its channel
     /// and the links in its text.
     @MainActor
     var refs: [RefTarget] {
         var out: [RefTarget] = []
         if let author { out.append(.member(author, name: authorName)) }
         out.append(.channel(channel, title: channelTitle))
-        if let oldChannel { out.append(.oldChannel(oldChannel, name: oldChannelName)) }
         return out + (missing ? [] : RefTargets.links(inPost: excerpt))
     }
 
@@ -101,45 +99,40 @@ struct PostPin: Identifiable, Hashable, Sendable {
         "\(missing ? "Deleted post" : excerpt), by \(authorName), in \(place), pinned \(Fmt.ago(pinnedAt))"
     }
 
-    init(post: Int, channel: Int, oldChannel: Int?, thread: Bool, pinnedAt: Double, author: String?, authorLabel: String,
-         excerpt: String, channelTitle: String, oldChannelName: String, missing: Bool) {
+    init(post: Int, channel: Int, withThread: Bool, pinnedAt: Double, author: String?, authorLabel: String,
+         excerpt: String, channelTitle: String, missing: Bool) {
         self.post = post
         self.channel = channel
-        self.oldChannel = oldChannel
-        self.thread = thread
+        self.withThread = withThread
         self.pinnedAt = pinnedAt
         self.author = author
         self.authorLabel = authorLabel
         self.excerpt = excerpt
         self.channelTitle = channelTitle
-        self.oldChannelName = oldChannelName
         self.missing = missing
     }
 
-    /// Core's pin, its author, thread and channel named from `linked`; nil without a post and a thread it can be opened
+    /// Core's pin, its author and channel named from `linked`; nil without a post and a channel it can be opened
     /// by. Someone who's gone isn't in `linked`; a deleted post's pin is `missing`, its excerpt empty.
     init?(_ p: Components.Schemas.PostPin, linked: Linked) {
         guard let post = p.post?.number, let channel = p.channel?.number else { return nil }
         let author = linked.member(p.author)?.handle
-        let oldChannel = linked.oldChannel(p.oldChannel)
-        self.init(post: post, channel: channel, oldChannel: p.oldChannel?.number, thread: p.thread ?? false,
+        self.init(post: post, channel: channel, withThread: p.withThread ?? false,
                   pinnedAt: BoardV1.seconds(p.pinnedAt) ?? 0,
                   author: author, authorLabel: author.map { "@\($0)" } ?? "someone who's gone", excerpt: p.excerpt ?? "",
-                  channelTitle: linked.channel(p.channel)?.title ?? "",
-                  oldChannelName: oldChannel.map { BoardV1.word($0.kind, "KIND_") == "dm" ? "a DM" : "#\($0.name ?? "")" } ?? "",
+                  channelTitle: V1Models.brief(p.channel, linked: linked)?.title ?? "",
                   missing: p.missing ?? false)
+        inThread = p.inThread?.number
         activeAt = BoardV1.seconds(p.activeAt)            // the Inbox's Pinned tab's order and "N new" (MB-849)
         unread = Int(p.unread ?? 0)
     }
 
-    /// The row a pin made here shows until core's comes back: from the post, its thread and channel as the app has them.
-    @MainActor init(_ m: Message, thread: Bool, model: AppModel) {
-        let channel = m.channelId ?? m.id
-        let oldChannel = model.oldChannels.first { $0.id == m.oldChannelId } ?? Directory.shared.oldChannel(m.oldChannelId)
-        self.init(post: m.id, channel: channel, oldChannel: m.oldChannelId, thread: thread, pinnedAt: Date().timeIntervalSince1970,
+    /// The row a pin made here shows until core's comes back: from the post, and its channel as the app has it.
+    @MainActor init(_ m: Message, withThread: Bool, model: AppModel) {
+        self.init(post: m.id, channel: m.channelId, withThread: withThread, pinnedAt: Date().timeIntervalSince1970,
                   author: m.author?.handle, authorLabel: m.author.map { "@\($0.handle)" } ?? "someone who's gone",
-                  excerpt: Self.excerpt(m.body), channelTitle: model.knownChannel(channel)?.title ?? m.title ?? "",
-                  oldChannelName: oldChannel.map { $0.isDM ? "a DM" : "#\($0.name ?? $0.title)" } ?? "", missing: m.deleted)
+                  excerpt: Self.excerpt(m.body), channelTitle: model.knownChannel(m.channelId)?.title ?? "", missing: m.deleted)
+        inThread = m.inThread
     }
 
     /// A post's text on one line, at most 200 characters, as core's excerpt is.
@@ -168,7 +161,7 @@ struct PostPin: Identifiable, Hashable, Sendable {
         var said: String {
             switch now {
             case .post?: "Pinned"
-            case .thread?: "Pinned with its side thread"
+            case .thread?: "Pinned with its thread"
             case nil: "Unpinned"
             }
         }
@@ -284,7 +277,7 @@ extension AppModel {
     /// Pins the post (`.side`: with its thread) or unpins it (nil): at once here, then core, with Undo for 5 s
     /// (`undo` false: Undo's own call).
     func pin(_ m: Message, _ kind: PinKind?, undo: Bool = true) {
-        pin(post: m.id, kind, was: pins.kind(of: m), row: kind.map { PostPin(m, thread: $0 == .thread, model: self) }, undo: undo)
+        pin(post: m.id, kind, was: pins.kind(of: m), row: kind.map { PostPin(m, withThread: $0 == .thread, model: self) }, undo: undo)
     }
 
     /// Unpins one of the list's.
@@ -316,7 +309,7 @@ extension AppModel {
         guard let api, board == pins.board else { return }
         do {
             if let kind {
-                let pin = try await api.pin(post, thread: kind == .thread)
+                let pin = try await api.pin(post, withThread: kind == .thread)
                 guard board == pins.board, pins.mark(post)?.kind == kind else { return }
                 if let pin { pins.set(post, kind, row: pin) }
             } else {
@@ -354,7 +347,7 @@ extension AppModel {
     /// A pin's post, from its row: its thread for one pinned with it (its root on top), else the post where it
     /// is (core says, for one in a thread). A deleted one's channel, if that's still there.
     func pinPlace(_ p: PostPin) async -> PostJump? {
-        if p.thread && !p.missing { return PostJump(channel: p.channel, post: p.post, root: p.post) }
+        if p.withThread && !p.missing { return PostJump(channel: p.channel, post: p.post, root: p.post) }
         if p.missing { return p.channelTitle.isEmpty ? nil : PostJump(channel: p.channel, post: p.channel) }
         return await place(of: p.post, channel: p.channel)
     }
@@ -390,7 +383,7 @@ struct PinMenuItems: View {
     #if os(macOS)
     static let withThread = "Pin with Side Thread"
     #else
-    static let withThread = "Pin with side thread"
+    static let withThread = "Pin with thread"
     #endif
 }
 
@@ -409,7 +402,7 @@ enum PinKeys {
             model.pin(m, model.pins.kind(of: m) == .thread ? nil : .thread)
         } else {
             let key = Keys.shared.symbols("post.pin")
-            model.notice = "Only a side thread's first post pins with it" + (key.isEmpty ? "" : ": \(key) pins this one")
+            model.notice = "Only a thread's first post pins with it" + (key.isEmpty ? "" : ": \(key) pins this one")
         }
         return true
     }
@@ -422,7 +415,7 @@ struct PinMark: View {
     var body: some View {
         HStack(spacing: Space.xs) {
             Image(systemName: "pin.fill").foregroundStyle(Tone.pinned)
-            Text(kind == .thread ? "Pinned with its side thread" : "Pinned").foregroundStyle(.secondary)
+            Text(kind == .thread ? "Pinned with its thread" : "Pinned").foregroundStyle(.secondary)
         }
         .font(.caption.weight(.medium))
         .accessibilityElement(children: .combine)
@@ -454,7 +447,7 @@ struct PinsUndoToast: View {
     }
 }
 
-/// A pin's row: its author, its text (or "Deleted post"), its thread and channel, and when you pinned it.
+/// A pin's row: its author, its text (or "Deleted post"), its channel, and when you pinned it.
 struct PinnedRow: View {
     let pin: PostPin
 
@@ -463,7 +456,7 @@ struct PinnedRow: View {
             author { Avatar(member: pin.author.flatMap(Directory.shared.member), size: 30) }
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: pin.thread ? "pin.circle.fill" : "pin.fill").font(.caption2).foregroundStyle(Tone.pinned)
+                    Image(systemName: pin.withThread ? "pin.circle.fill" : "pin.fill").font(.caption2).foregroundStyle(Tone.pinned)
                     author { Text(pin.authorName).font(.subheadline.weight(.semibold)).lineLimit(1) }
                     Spacer(minLength: 4)
                     Text(Fmt.ago(pin.pinnedAt)).font(.mono(.caption)).foregroundStyle(.secondary).fixedSize()
@@ -496,19 +489,18 @@ struct PinnedRow: View {
         }
     }
 
-    /// its thread (the row opens it), then its channel, which opens on its own
+    /// its channel, which opens on its own
     @ViewBuilder private var place: some View {
-        if let oldChannel = pin.oldChannel, !pin.oldChannelName.isEmpty {
-            HStack(spacing: 0) {
-                if !pin.channelTitle.isEmpty { Text(pin.channelTitle + " · ") }
-                RefLink(RefTarget.oldChannel(oldChannel, name: pin.oldChannelName).url) { Text(pin.oldChannelName) }
-                    #if os(macOS)
-                    .help("Open \(pin.oldChannelName)")
-                    #endif
-                if pin.thread { Text(" · with its side thread") }
-            }
-        } else {
+        if pin.channelTitle.isEmpty {
             Text(pin.place)
+        } else {
+            HStack(spacing: 0) {
+                RefLink(RefTarget.channel(pin.channel, title: pin.channelTitle).url) { Text(pin.channelTitle) }
+                    #if os(macOS)
+                    .help("Open \(pin.channelTitle)")
+                    #endif
+                if pin.withThread { Text(" · with its thread") }
+            }
         }
     }
 }
@@ -523,7 +515,7 @@ struct PinnedInboxRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: pin.thread ? "pin.circle.fill" : "pin.fill")
+            Image(systemName: pin.withThread ? "pin.circle.fill" : "pin.fill")
                 .font(.callout).foregroundStyle(Tone.pinned)
                 .frame(width: min(chip, 44), height: min(chip, 44))
                 .background(Tone.pinned.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.control))
@@ -570,7 +562,7 @@ struct PinnedEmpty: View {
                                    description: Text("This board can't pin posts yet: it needs updating."))
         } else if model.pins.list?.isEmpty == true {
             ContentUnavailableView("Nothing pinned yet", systemImage: "pin",
-                                   description: Text("Pin a post or a side thread from its menu: it keeps its tint in the thread, and shows up here."))
+                                   description: Text("Pin a post or a thread from its menu: it keeps its tint in the channel, and shows up here."))
         } else if model.pins.list == nil, let failure = model.pins.failure {
             LoadFailedView(failure: failure) { await model.loadPins() }
         } else if model.pins.list == nil {
@@ -595,7 +587,7 @@ struct PinnedView: View {
                         Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }.tint(.gray)
                     }
                     .contextMenu {
-                        Button { open(pin) } label: { Label(pin.thread ? "Open side thread" : "Open post", systemImage: "arrow.up.right") }
+                        Button { open(pin) } label: { Label(pin.withThread ? "Open thread" : "Open post", systemImage: "arrow.up.right") }
                         Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }
                         Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
                     }

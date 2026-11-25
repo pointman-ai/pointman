@@ -330,12 +330,8 @@ struct CallBar: View {
         }
     }
 
-    /// "v1 · #pm-voice"
-    private func title(_ call: CallLook) -> String {
-        guard let place = model.knownChannel(call.channel) else { return "Call" }
-        let oldChannel = model.oldChannels.first { $0.id == place.oldChannel }.flatMap(\.name)
-        return oldChannel.map { "\(place.title) · #\($0)" } ?? place.title
-    }
+    /// its channel's title
+    private func title(_ call: CallLook) -> String { model.knownChannel(call.channel)?.title ?? "Call" }
 
     private func sidebar(_ call: CallLook, _ calls: any CallPlace) -> some View {
         VStack(alignment: .leading, spacing: Space.s) {

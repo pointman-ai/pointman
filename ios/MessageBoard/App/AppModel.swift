@@ -15,7 +15,6 @@ enum Route: Hashable {
     case asset(Int, seek: Double? = nil, version: Int? = nil, channel: Int? = nil)   // channel: swipe through its files
     case folder(String)
     case requests
-    case oldChannel(Int, focus: Int? = nil)     // a channel's threads
     case channel(Int, focus: Int? = nil)      // a channel's posts (focus: one of them)
     case thread(Int, root: Int)                // a post's thread, in its channel (Support/Threads.swift)
     case message(Int)                        // every attachment of one post
@@ -55,27 +54,28 @@ struct RouteLink<Label: View>: View {
 #endif
 
 #if os(iOS)
-/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's
-/// channels. Needs you, Inbox, Machines, Extensions, Pinned and Workflows open as tiles instead (James, channel 5179
+/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or the Board.
+/// Needs you, Inbox, Machines, Extensions, Pinned and Workflows open as tiles instead (James, channel 5179
 /// [12954]: openTile; FLOW-6).
 enum SidebarPick: Hashable {
-    case today, projects, oldChannel(Int)
+    case today, projects, board
 
-    /// the iPhone's tab for it: a channel's is the Board
+    /// the iPhone's tab for it
     var tab: Tab {
         switch self {
         case .today: .today
         case .projects: .projects
-        case .oldChannel: .board
+        case .board: .board
         }
     }
 
-    /// the row for a tab; nil for the Board, whose rows are its channels, and for the lists that open as tiles
+    /// the row for a tab; nil for the lists that open as tiles
     init?(_ tab: Tab) {
         switch tab {
         case .today: self = .today
         case .projects: self = .projects
-        case .needsYou, .inbox, .extensions, .mac, .board, .pinned, .workflows: return nil
+        case .board: self = .board
+        case .needsYou, .inbox, .extensions, .mac, .pinned, .workflows: return nil
         }
     }
 }
@@ -170,11 +170,7 @@ final class AppModel {
     // not to a tab. The right-hand column shows `detailRoot` (a channel, or a folder from Machines)
     // with `detailPath` (files, profiles) opened on top of it.
     var columns = false
-    var sidebarPick: SidebarPick? = .today {
-        didSet { if case .oldChannel(let id)? = sidebarPick { oldLastChannel = id } }
-    }
-    /// the channel ⌘2 goes back to
-    var oldLastChannel: Int?
+    var sidebarPick: SidebarPick? = .today
     /// On the iPhone, a list that isn't one of your tabs, opened by a ring, a link or a key: in a sheet over the tabs,
     /// with its own stack (paths[its tab]), until Done (loupe, channel 9921 [12943]; the Mac opens those too)
     var listSheet: Tab?
@@ -208,7 +204,10 @@ final class AppModel {
     var me: Member? {
         didSet { if me?.id != oldValue?.id { calls.me = me.map { "mem_\($0.id)" } } }
     }
-    var oldChannels: [oldChannel] = []
+    /// your channels and DMs (those you're in), the open ones; events keep them current
+    var channels: [Channel] = []
+    /// your groups, in your order: a channel of yours in none of them is in the plain list
+    var groups: [ChannelGroup] = []
     var members: [Member] = []
     @ObservationIgnored private var membersLoaded = Date.distantPast
     /// you, as core said this launch (`me` may be this device's copy from the last one)
@@ -236,7 +235,6 @@ final class AppModel {
     /// when each thread and channel was marked read here and core took it: its rows show read until a post after then
     /// (core's list may not have it yet)
     var channelsRead: [Int: Double] = [:]
-    var oldChannelsRead: [Int: Double] = [:]
     /// core answered a record's dismiss as a route it hasn't got (one before release 45): a blocked or failed record
     /// can't be dismissed yet, and its menu says so
     var recordDismissMissing = false
@@ -262,9 +260,7 @@ final class AppModel {
     /// why the last board refresh failed (offline or not), until one works
     var boardError: LoadFailure?
 
-    // live updates (API v1's events): a revision per channel that open views watch, moved by what changes
-    // its list of channels (not a run's step or a reaction)
-    var oldChannelRevs: [Int: String] = [:]
+    // live updates (API v1's events)
     /// goes up with every page of events: lists across channels (inbox, Needs you) reload on it
     var boardRev = 0
     /// goes up with the events that can change your inbox (its count moved, a read, a post gone, a
@@ -287,9 +283,6 @@ final class AppModel {
     @ObservationIgnored var commandMenu: [BoardCommand]?
     @ObservationIgnored var commandMenuAt = Date.distantPast
     // kept on this device too (DiskCache, MB-201), so a relaunch opens on them
-    @ObservationIgnored var oldChannelCache: [Int: [Channel]] = [:] {
-        didSet { if !restoring { disk?.save(oldChannels: oldChannelCache) } }
-    }
     @ObservationIgnored var inboxCache: InboxPage? {
         didSet { if !restoring, let inboxCache { disk?.save(inbox: inboxCache) } }
     }
@@ -640,10 +633,7 @@ final class AppModel {
             paths[tab, default: []].append(.asset(args.integer(forKey: "DailiesAsset")))
         }
         if args.integer(forKey: "DailiesChannel") > 0 {
-            paths[tab, default: []].append(.oldChannel(args.integer(forKey: "DailiesChannel")))
-        }
-        if args.integer(forKey: "DailiesThread") > 0 {
-            paths[tab, default: []].append(.channel(args.integer(forKey: "DailiesThread")))
+            paths[tab, default: []].append(.channel(args.integer(forKey: "DailiesChannel")))
         }
         #endif
         #if os(iOS)
@@ -668,8 +658,8 @@ final class AppModel {
     /// This board's cache on this device (MB-201).
     var disk: DiskCache? { DiskCache(api: api) }
 
-    /// What this device kept of the inbox, Needs you and the channels' lists, back at once after a
-    /// relaunch; channels come back one by one as they're opened (cachedThread).
+    /// What this device kept of the inbox, Needs you and your channels, back at once after a
+    /// relaunch; channels come back one by one as they're opened (cachedChannel).
     func restoreFromDisk() {
         guard let disk else { return }
         restoring = true
@@ -681,11 +671,11 @@ final class AppModel {
             needsRecords = kept
         }
         if config == nil { config = disk.config() }
-        if oldChannelCache.isEmpty { disk.oldChannels { [weak self] in self?.restore(oldChannels: $0) } }
-        if oldChannels.isEmpty, let kept = disk.board() {
+        if channels.isEmpty, let kept = disk.board() {
             keptBoard = kept
-            oldChannels = kept.oldChannels
-            Directory.shared.learn(oldChannels: kept.oldChannels)
+            channels = kept.channels
+            groups = kept.groups
+            Directory.shared.learn(channels: kept.channels)
             if members.isEmpty {                         // core's list replaces them on the first refresh
                 members = kept.members
                 Directory.shared.learn(members: kept.members)
@@ -700,15 +690,6 @@ final class AppModel {
         restoring = true
         defer { restoring = false }
         inboxCache = kept
-    }
-
-    /// The channels' lists as this device kept them; any loaded while they were read win (and then all
-    /// of them are kept again, as the load's save had only its own).
-    private func restore(oldChannels kept: [Int: [Channel]]) {
-        let loaded = oldChannelCache
-        restoring = loaded.isEmpty
-        defer { restoring = false }
-        oldChannelCache = kept.merging(loaded) { _, new in new }
     }
 
     var isPaired: Bool { api != nil }
@@ -860,16 +841,14 @@ final class AppModel {
             let needMe = !meLoaded, needMembers = members.isEmpty || Date().timeIntervalSince(membersLoaded) > 60
             async let people = needMembers ? (try? await api.members()) : nil
             if members.isEmpty { learn(await people) }
-            async let chans = api.oldChannels()
+            async let chans = api.channels()
+            async let mine = try? api.groups()
             async let unread = api.unreadInbox()
             async let waiting = try? api.needsYou()
             async let records = Self.liveEventsOff ? (try? await api.needsRecords()) : nil
             async let who = needMe ? (try? await api.whoami())?.member : nil
-            let list = lessReading(try await chans)
-            if list != oldChannels {
-                oldChannels = list
-                Directory.shared.learn(oldChannels: list)
-            }
+            keep(channels: try await chans)
+            if let g = await mine, g != groups { groups = g }
             let before = inboxUnread
             inboxUnread = try await unread
             if let n = await waiting { keepNeedsYou(n) }
@@ -935,12 +914,10 @@ final class AppModel {
             if who.member != me { me = who.member }
         }
         learn(l.members)
-        if let list = l.oldChannels.map(lessReading) {
-            if list != oldChannels {
-                oldChannels = list
-                Directory.shared.learn(oldChannels: list)
-            }
+        if let list = l.channels {
+            keep(channels: list.filter { $0.archived == nil })
             boardError = nil
+            Task { await loadGroups() }                  // the launch has no groups: kept ones show meanwhile
         }
         let before = inboxUnread
         if let inbox = l.inbox, inbox.unread != inboxUnread { inboxUnread = inbox.unread }
@@ -980,9 +957,24 @@ final class AppModel {
         }
     }
 
-    /// The channels, members and you on this device for the next launch, when they've changed.
+    /// Your channels as core has them now, less what's being marked read here.
+    private func keep(channels list: [Channel]) {
+        let list = lessReading(list)
+        guard list != channels else { return }
+        channels = list
+        Directory.shared.learn(channels: list)
+    }
+
+    /// Your groups as core has them now.
+    func loadGroups() async {
+        guard let api, let g = try? await api.groups(), g != groups else { return }
+        groups = g
+        keepBoard()
+    }
+
+    /// The channels, groups, members and you on this device for the next launch, when they've changed.
     private func keepBoard() {
-        let now = KeptBoard(oldChannels: oldChannels, members: members, me: me)
+        let now = KeptBoard(channels: channels, groups: groups, members: members, me: me)
         guard now != keptBoard else { return }
         keptBoard = now
         disk?.save(board: now)
@@ -1043,7 +1035,6 @@ final class AppModel {
                 liveUpdates = true
                 if starting { continue }                 // from now on
                 if page.gap {                            // too far behind to catch up from events
-                    for id in oldChannels.map(\.id) { oldChannelRevs[id] = eventCursor }
                     gaps += 1
                     Task { await loadNeedsRecords() }           // a needs_you.changed may be in the gap
                     if asked != nil { Task { await loadAsked() } }   // its Asked of you too (MB-849)
@@ -1120,11 +1111,6 @@ final class AppModel {
         boardRev += 1
         var projectsChanged = false
         for e in events {
-            // only what changes a channel's list: a run's step, a reaction, a thread's status or faces
-            // change in place (LiveRuns, LiveThreadState), and reloaded an open channel's list each time
-            if let ch = e.oldChannel, Self.listEvents.contains(e.type) {
-                oldChannelRevs[ch] = e.cursor
-            }
             if e.type.hasPrefix("call.") {                       // call.started, call.updated, call.ended
                 calls.apply(e.type, e.call)
                 continue
@@ -1170,10 +1156,6 @@ final class AppModel {
                 Task { await refreshThemes(force: true) }
                 continue
             }
-            if e.type == "thread.archived" || e.type == "thread.restored" {   // here or anywhere (MB-638): lists and the channel
-                applyArchive(e)
-                continue
-            }
             if e.type == "pin.added" || e.type == "pin.removed" {     // one of yours, here or on another device (MB-624)
                 applyPin(e)
                 continue
@@ -1182,7 +1164,7 @@ final class AppModel {
                 todayStore.changed(e.todaySections, self)
                 continue
             }
-            if e.type == "side.updated" {                   // a thread's line: its replies now (docs/dev/replies.md)
+            if e.type == "thread.updated" {                 // a thread's line: its replies now (docs/dev/replies.md)
                 if let root = e.root, let s = e.thread { threads[root] = s }
                 continue
             }
@@ -1198,19 +1180,20 @@ final class AppModel {
             }
             guard let channel = e.channel else { continue }
             switch e.type {
-            case "thread.status":
+            case "channel.status":
                 let lines = e.status ?? []
                 if channelStatus[channel] != lines { channelStatus[channel] = lines }
-            case "thread.present":
+            case "channel.present":
                 let here = e.present ?? []
                 if channelPresent[channel] != here { channelPresent[channel] = here }
-            case "thread.created", "post.created":
+            case "channel.created", "post.created":
                 // a thread's post: only that thread reloads, unless it's in the stream too
                 if let root = e.post?.inThread {
                     threadRevs[root] = e.cursor
                     if e.post?.alsoInChannel != true { break }
                 }
                 channelRevs[channel] = e.cursor
+                if let p = e.post { posted(p) }
             case "post.edited", "reaction.changed", "question.updated", "permission.updated":   // cards follow their pane, or their node
                 guard var m = e.post else { break }
                 if let q = e.question { m.question = q }
@@ -1247,25 +1230,41 @@ final class AppModel {
         await projects.loadProjects(api, ws: ws)
     }
 
-    /// A channel made, renamed, given a topic, archived, deleted or brought back; someone joining or changing
-    /// their name, face or kind; an agent's settings (whether it wakes); a machine's node; Needs you's list.
+    /// A channel made, renamed, given a topic or item, archived or brought back; you joining or leaving one; one of your
+    /// groups; someone joining or changing their name, face or kind; an agent's settings (whether it wakes); a machine's node; Needs you's list.
     /// True: it was one of these, and it's done.
     private func applyInPlace(_ e: BoardEvent) -> Bool {
         switch e.type {
-        case "channel.updated", "channel.deleted", "channel.restored":
-            guard let id = e.oldChannel else { return true }
-            var list = oldChannels
-            if e.type != "channel.deleted", let c = e.oldChannelInfo {
-                if let i = list.firstIndex(where: { $0.id == id }) { list[i] = c } else { list.append(c) }
-            } else if e.type == "channel.restored" {
-                Task { await refreshBoard() }               // one core didn't describe: the board has it
-                return true
-            } else {
-                list.removeAll { $0.id == id }               // archived or deleted (James, channel 649 [11146])
+        case "channel.created", "channel.updated", "channel.archived", "channel.restored":
+            if e.type == "channel.archived" || e.type == "channel.restored" { applyArchive(e) }   // here or anywhere (MB-638)
+            guard let id = e.channel else { return true }
+            guard let c = e.channelInfo else {
+                if e.type == "channel.updated" { channels.removeAll { $0.id == id } }   // not one you see now
+                return e.type != "channel.created"
             }
-            if list != oldChannels {
-                oldChannels = list
-                Directory.shared.learn(oldChannels: list)
+            var list = channels.filter { $0.id != id }
+            if c.joined && c.archived == nil {
+                let i = channels.firstIndex { $0.id == id }
+                list.insert(lessReading(c), at: i ?? list.count)
+            }
+            if list != channels {
+                channels = list
+                Directory.shared.learn(channels: list)
+            }
+            return e.type != "channel.created"              // its first post is drawn as a new post is
+        case "channel.members":                             // you joined or left one, here or on another device
+            guard let id = e.channel, let who = e.member, who.id == me?.id else { return true }
+            if e.joined == true {
+                if !channels.contains(where: { $0.id == id }) { Task { await learnChannel(id) } }
+            } else {
+                channels.removeAll { $0.id == id }
+            }
+        case "group.updated":                               // one of yours made, changed or deleted, here or on another device
+            if let gone = e.groupGone {
+                groups.removeAll { $0.id == gone }
+            } else if let g = e.group {
+                if let i = groups.firstIndex(where: { $0.id == g.id }) { groups[i] = g } else { groups.append(g) }
+                Task { await loadGroups() }                 // their order, which the event doesn't say
             }
         case "member.created", "member.updated":
             if let gone = e.memberGone, gone != me?.id {        // no longer listed: an agent taken away
@@ -1334,13 +1333,32 @@ final class AppModel {
         if problems != machineProblems { machineProblems = problems }
     }
 
-    /// The events that change what a channel's list of threads shows: its threads, their last posts,
-    /// titles, counts and unread dots.
-    private static let listEvents: Set<String> = ["thread.created", "post.created", "post.edited", "post.deleted", "thread.read"]
+    /// A new post in a channel of yours: its row's newest post and time. One of your own in a channel you're not in puts
+    /// you in it.
+    private func posted(_ m: Message) {
+        guard let i = channels.firstIndex(where: { $0.id == m.channelId }) else {
+            if m.author?.id == me?.id { Task { await learnChannel(m.channelId) } }
+            return
+        }
+        guard m.id > (channels[i].lastPostId ?? 0) else { return }
+        var c = channels[i]
+        c.lastPostId = m.id
+        c.lastPostAt = m.createdAt
+        if let who = m.author { c.lastPost = LastPost(author: who.handle, authorName: who.name, body: m.body, createdAt: m.createdAt) }
+        if m.inThread == nil { c.postCount += 1 }
+        channels[i] = c
+    }
+
+    /// A channel you've just come to be in, in your list as core has it.
+    private func learnChannel(_ id: Int) async {
+        guard let api, let c = try? await api.channel(id), c.joined, c.archived == nil else { return }
+        if let i = channels.firstIndex(where: { $0.id == id }) { channels[i] = c } else { channels.append(c) }
+        Directory.shared.learn(channels: channels)
+    }
 
     /// The events that move the badges, each with `counts`; the rest (a status, faces, an edit, a
     /// reaction, a run, at-work rows, items, agents) don't.
-    private static let badgeEvents: Set<String> = ["thread.created", "post.created", "post.deleted", "thread.read"]
+    private static let badgeEvents: Set<String> = ["channel.created", "post.created", "post.deleted", "channel.read", "thread.read"]
 
     /// The badges after a page of events. A post's events carry them (`counts`: its channel's unread
     /// and mentions and your inbox, MB-311; shipwright's 8f8fb7c), and so does a read's, so the board
@@ -1348,15 +1366,15 @@ final class AppModel {
     private func badges(from events: [BoardEvent]) {
         var told = false, inbox = false
         for e in events where Self.badgeEvents.contains(e.type) {
-            if e.type == "thread.read" || e.type == "post.deleted" { inbox = true }    // a row's dot, or a row gone
+            if e.type == "channel.read" || e.type == "thread.read" || e.type == "post.deleted" { inbox = true }    // a row's dot, or a row gone
             guard let c = e.counts else { continue }
             told = true
-            if let ch = e.oldChannel, let i = oldChannels.firstIndex(where: { $0.id == ch }) {
-                var now = oldChannels[i]
+            if let ch = e.channel, let i = channels.firstIndex(where: { $0.id == ch }) {
+                var now = channels[i]
                 now.unread = c.unread
                 now.mentions = c.mentions
                 now = lessReading(now)                       // core's, less what's being marked read here (MB-623)
-                if now.unread != oldChannels[i].unread || now.mentions != oldChannels[i].mentions { oldChannels[i] = now }
+                if now.unread != channels[i].unread || now.mentions != channels[i].mentions { channels[i] = now }
             }
             if inboxUnread != c.inbox {
                 inboxUnread = c.inbox
@@ -1615,26 +1633,17 @@ final class AppModel {
     // MARK: Mark as Read (MB-623, Support/ChannelMenu.swift)
 
     /// Marks it read: its rows read and its badges down at once, with Undo for `needsUndoFor`, then the call. A channel
-    /// is read whole (with the threads in it you follow), a thread up to its newest post, a channel every
-    /// channel in it. If core doesn't take it, it's back, with core's words.
+    /// is read whole (with the threads in it you follow), a thread up to its newest post. If core doesn't take it, it's back, with core's words.
     func markRead(_ target: ReadTarget) {
         guard api != nil, !readPending.contains(where: { $0.target == target && !$0.going }) else { return }
         var unread = 0, mentions = 0
         switch target {
-        case .channel(let id, let ch):
-            if let i = oldChannels.firstIndex(where: { $0.id == ch }) {
-                let t = oldChannelCache[ch]?.first { $0.id == id }
-                unread = min(oldChannels[i].unread, (t?.unread ?? 0) > 0 ? 1 : 0)     // a channel counts threads
-                mentions = min(oldChannels[i].mentions, t?.mentions ?? 0)
-                oldChannels[i].unread -= unread
-                oldChannels[i].mentions -= mentions
-            }
-        case .oldChannel(let ch):
-            if let i = oldChannels.firstIndex(where: { $0.id == ch }) {
-                unread = oldChannels[i].unread
-                mentions = oldChannels[i].mentions
-                oldChannels[i].unread = 0
-                oldChannels[i].mentions = 0
+        case .channel(let id):
+            if let i = channels.firstIndex(where: { $0.id == id }) {
+                unread = channels[i].unread
+                mentions = channels[i].mentions
+                channels[i].unread = 0
+                channels[i].mentions = 0
             }
         case .thread: break                                   // a thread's replies aren't in its channel's badge
         }
@@ -1654,25 +1663,24 @@ final class AppModel {
         giveBack(pending)
     }
 
-    /// Whether a thread's rows show it read: it's being marked read here (it, or its channel), or core took that
-    /// since its last post. `at`: its newest post's time, as the row has it.
-    func readHere(channel: Int, oldChannel: Int?, at: Double) -> Bool {
+    /// Whether a channel's rows show it read: it's being marked read here, or core took that since its last post. `at`:
+    /// its newest post's time, as the row has it.
+    func readHere(channel: Int, at: Double) -> Bool {
         readPending.contains {
             switch $0.target {
-            case .channel(let id, _): id == channel
-            case .oldChannel(let ch): ch == oldChannel
+            case .channel(let id): id == channel
             case .thread: false
             }
-        } || (channelsRead[channel] ?? 0) >= at || oldChannel.map { (oldChannelsRead[$0] ?? 0) >= at } == true
+        } || (channelsRead[channel] ?? 0) >= at
     }
 
-    /// A channel's thread as its row shows it: none unread, no @N, once it's marked read here; archived or not as last
+    /// A channel as its row shows it: none unread, no @N, once it's marked read here; archived or not as last
     /// heard (MB-638).
     func shown(_ t: Channel) -> Channel {
         var out = t
         let archive = archives.state(t)
         if archive != t.archived { out.archived = archive }
-        guard t.unread > 0 || t.mentions > 0, readHere(channel: t.id, oldChannel: t.oldChannelId, at: t.lastPostAt) else { return out }
+        guard t.unread > 0 || t.mentions > 0, readHere(channel: t.id, at: t.lastPostAt) else { return out }
         out.unread = 0
         out.mentions = 0
         return out
@@ -1680,27 +1688,25 @@ final class AppModel {
 
     /// An inbox row as it shows: no dot once its channel is marked read here.
     func shown(_ item: InboxItem) -> InboxItem {
-        guard item.unread, readHere(channel: item.channelId ?? item.message.channelId ?? item.message.id,
-                                    oldChannel: item.message.oldChannelId, at: item.message.createdAt) else { return item }
+        guard item.unread, readHere(channel: item.message.channelId, at: item.message.createdAt) else { return item }
         var read = item
         read.unread = false
         return read
     }
 
     /// Core's counts for a channel, less what's being marked read here: an event's or a list's, sent before core had it.
-    func lessReading(_ c: oldChannel) -> oldChannel {
+    func lessReading(_ c: Channel) -> Channel {
         var out = c
         for p in readPending {
             switch p.target {
-            case .oldChannel(c.id): out.unread = 0; out.mentions = 0
-            case .channel(_, c.id): out.unread = max(0, out.unread - p.unread); out.mentions = max(0, out.mentions - p.mentions)
+            case .channel(c.id): out.unread = 0; out.mentions = 0
             default: break
             }
         }
         return out
     }
 
-    func lessReading(_ list: [oldChannel]) -> [oldChannel] { readPending.isEmpty ? list : list.map(lessReading) }
+    func lessReading(_ list: [Channel]) -> [Channel] { readPending.isEmpty ? list : list.map(lessReading) }
 
     /// The call, once Undo has run out (unless it was undone, or another board signed in to since). Core took it: it
     /// stays read until something newer. Anything else: unread again, saying why in core's words.
@@ -1710,16 +1716,14 @@ final class AppModel {
         readPending[i].going = true
         do {
             switch pending.target {
-            case .channel(let id, _): try await api.markChannelRead(id)
-            case .thread(_, let channel, let through): try await api.markChannelRead(channel, upTo: through)
-            case .oldChannel(let ch): try await api.oldMarkChannelRead(ch)
+            case .channel(let id): try await api.markChannelRead(id)
+            case .thread(let root, _, let through): try await api.markThreadRead(root, upTo: through)
             }
             guard pending.board == boardGeneration else { return }
             let at = pending.at.timeIntervalSince1970
             switch pending.target {
-            case .channel(let id, _): channelsRead[id] = max(channelsRead[id] ?? 0, at)
+            case .channel(let id): channelsRead[id] = max(channelsRead[id] ?? 0, at)
             case .thread(let root, _, _): threadRead(root)
-            case .oldChannel(let ch): oldChannelsRead[ch] = max(oldChannelsRead[ch] ?? 0, at); reloadBoardSoon()
             }
             readPending.removeAll { $0.id == pending.id }
         } catch {
@@ -1735,12 +1739,12 @@ final class AppModel {
         guard pending.unread > 0 || pending.mentions > 0 else { return }
         let ch: Int
         switch pending.target {
-        case .channel(_, let c), .oldChannel(let c): ch = c
+        case .channel(let c): ch = c
         case .thread: return
         }
-        guard let i = oldChannels.firstIndex(where: { $0.id == ch }) else { return }
-        oldChannels[i].unread += pending.unread
-        oldChannels[i].mentions += pending.mentions
+        guard let i = channels.firstIndex(where: { $0.id == ch }) else { return }
+        channels[i].unread += pending.unread
+        channels[i].mentions += pending.mentions
     }
 
     /// Another board, or none: its records go with what was asked and seen, and what's on its way from it is
@@ -1753,7 +1757,6 @@ final class AppModel {
         needsPending = []                                // what was waiting for the board before goes nowhere
         readPending = []
         channelsRead = [:]
-        oldChannelsRead = [:]
         recordDismissMissing = false
         pins.forget()
         archives.forget()
@@ -1786,7 +1789,7 @@ final class AppModel {
 
     /// DMs and mentions waiting, like Slack's badge.
     var boardBadge: Int {
-        oldChannels.reduce(0) { $0 + ($1.isDM ? $1.unread : $1.mentions) }
+        channels.reduce(0) { $0 + ($1.isDM ? $1.unread : $1.mentions) }
     }
 
     /// Goes up with each Force Reload (the Mac's View menu): the board's screens are made again on it.
@@ -1805,7 +1808,6 @@ final class AppModel {
         prefetchLine = []
         prefetchTried = []
         channelMedia = [:]
-        oldChannelCache = [:]
         inboxCache = nil
         needsYouCache = nil
         asked = nil
@@ -1842,7 +1844,8 @@ final class AppModel {
         meLoaded = false
         keptBoard = nil
         launching = nil
-        oldChannels = []
+        channels = []
+        groups = []
         members = []
     }
 
@@ -1922,15 +1925,10 @@ final class AppModel {
     }
 
     #if os(iOS)
-    /// Opens a route in the iPad's columns: a channel in the middle (and its focus on the right),
-    /// a channel, a project's board or the Roadmap in the tiles on the right, and anything else on top of what's open there. `replace`:
+    /// Opens a route in the iPad's columns: a channel, a project's board or the Roadmap in the tiles on the right, and anything else on top of what's open there. `replace`:
     /// a row in the middle column (a folder from Machines) takes the right-hand column over instead.
     func show(_ route: Route, from tab: Tab? = nil, replace: Bool = false) {
         switch route {
-        case .oldChannel(let id, let focus):
-            sidebarPick = .oldChannel(id)
-            detailRoot = focus.map { .channel($0) }
-            detailPath = []
         case .channel(let id, let focus?):         // a jump: its post's channel goes there, the one on screen too
             show(PostJump(channel: id, post: focus), in: tab)
         case .channel(let id, nil):                // opened by you: its tile marks where it lands (ThreadOpens)
@@ -1980,7 +1978,6 @@ final class AppModel {
             for route in carried { show(route, from: from) }
         } else {
             var stack: [Route] = []
-            if case .oldChannel(let id)? = sidebarPick { stack.append(.oldChannel(id)) }
             if let detailRoot { stack.append(detailRoot) }
             let to = sidebarPick?.tab ?? .board
             if tabs.contains(to) { tab = to } else { listSheet = to }      // a row that isn't a tab: its list's sheet
@@ -2004,16 +2001,13 @@ final class AppModel {
         return nil
     }
 
-    /// A thread's title and channel, if the app has it (the thread opened, or its channel's list loaded).
-    func knownChannel(_ id: Int) -> BoardLinks.Place? {
-        (channelCache[id]?.channel ?? oldChannelCache.values.lazy.flatMap { $0 }.first { $0.id == id })
-            .map { BoardLinks.Place(title: $0.title, oldChannel: $0.oldChannelId) }
-    }
+    /// A channel, if the app has it (one of yours, or opened before).
+    func knownChannel(_ id: Int) -> Channel? { channels.first { $0.id == id } ?? channelCache[id]?.channel }
 
-    /// Opens a link's route. A link to a post (`pointman://channel/40?post=1170`, messageboard://message/1893) is a jump
-    /// to it (PostJump): where it is first (core takes a channel's id for a channel), then its channel at it.
+    /// Opens a link's route. A link to a post (`pointman://channel/40?post=1170`) is a jump
+    /// to it (PostJump): where it is first, then its channel at it.
     func openLink(_ route: Route, in tab: Tab? = nil) {
-        if case .thread(let channel, let root) = route {          // a thread's link (…&side=1, a side pin): its root on top
+        if case .thread(let channel, let root) = route {          // a thread's link (?thread=): its root on top
             engagements.note(.channel(channel), .link)
             return show(PostJump(channel: channel, post: root, root: root), in: tab)
         }
@@ -2022,7 +2016,7 @@ final class AppModel {
             return open(route, in: tab)
         }
         Task {
-            guard let jump = await place(of: focus, channel: focus == id ? nil : id) else { return }
+            guard let jump = await place(of: focus, channel: id) else { return }
             engagements.note(.channel(jump.channel), .link)
             show(jump, in: tab)
         }
@@ -2038,8 +2032,8 @@ final class AppModel {
         }
     }
 
-    /// A thread's name (Replies.sideTitle): whose post it's on, from its channel as the app has it, else as the side
-    /// channel itself loaded it (`sideRoots`).
+    /// A thread's name (Replies.threadTitle): whose post it's on, from its channel as the app has it, else as the
+    /// thread itself loaded it (`threadRoots`).
     func threadTitle(channel: Int, root: Int) -> String {
         Replies.threadTitle(by: channelCache[channel]?.posts.first { $0.id == root }?.author?.handle ?? threadRoots[root])
     }
@@ -2055,7 +2049,7 @@ final class AppModel {
         guard let api else { return nil }
         do {
             let m = try await api.message(post)
-            return PostJump(channel: m.channelId ?? m.id, post: post, root: m.inThread)
+            return PostJump(channel: m.channelId, post: post, root: m.inThread)
         } catch let failure as BoardV1.Failure where failure.status == 404 || failure.status == 403 {
             notice = "Post \(post) isn't there: it was deleted, or isn't yours to see"
         } catch {
@@ -2109,7 +2103,7 @@ final class AppModel {
         return Bundle.main.bundleIdentifier == PairedBoard.macDev ? own.union(own.map { $0 + "-dev" }) : own
     }()
 
-    /// messageboard://asset/12?v=34&t=81.5, messageboard://channel/3, messageboard://thread/40
+    /// pointman://asset/12?v=34&t=81.5, pointman://channel/40, pointman://channel/40?thread=1170
     nonisolated static func route(for url: URL) -> Route? {
         guard Self.schemes.contains(url.scheme ?? "") else { return nil }
         if url.host == "member", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
@@ -2148,12 +2142,10 @@ final class AppModel {
             // a moment in the file: t=nan or inf went to the player as a seek it can't make (iobugs)
             let seek = q["t"].flatMap(Double.init).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             return .asset(id, seek: seek, version: q["v"].flatMap(Int.init))
-        case "channel": return .oldChannel(id)
-        case "thread":
-            // …/channel/40?post=1170; with &side=1, that post's thread, the post on top (a side pin, MB-624)
-            if q["side"] == "1", let root = q["post"].flatMap(Int.init) { return .thread(id, root: root) }
+        case "channel":
+            // …/channel/40?post=1170; with thread=1170, the thread of that post
+            if let root = q["thread"].flatMap(Int.init) { return .thread(id, root: root) }
             return .channel(id, focus: q["post"].flatMap(Int.init))
-        case "message": return .channel(id, focus: id)
         default: return nil
         }
     }

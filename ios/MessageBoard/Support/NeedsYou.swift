@@ -83,10 +83,8 @@ struct NeedsYouRow: View {
     let tint: Color
     /// "Decision", "Request" or "Question"
     let label: String
-    /// where it is: "#board-eng" or "DM"
+    /// where it is, when the title doesn't say: "DM"
     let context: String?
-    /// its channel, which `context` opens (MB-660)
-    var oldChannel: Int? = nil
     let at: Double?
     let title: String
     /// what they said (markdown)
@@ -94,14 +92,13 @@ struct NeedsYouRow: View {
     /// the decision's options, on a line
     let note: String?
 
-    init(face: Member?, icon: String, tint: Color, label: String, context: String?, oldChannel: Int? = nil, at: Double?,
+    init(face: Member?, icon: String, tint: Color, label: String, context: String?, at: Double?,
          title: String, text: String, note: String?) {
         self.face = face
         self.icon = icon
         self.tint = tint
         self.label = label
         self.context = context
-        self.oldChannel = oldChannel
         self.at = at
         self.title = title
         self.text = text
@@ -114,9 +111,9 @@ struct NeedsYouRow: View {
         self.init(face: m.author, icon: item.symbol,
                   // a decision here waits on you: Needs you's red (brand v2); a request or question, Asked of you's orange
                   tint: asked ? Tone.warm : Tone.needsYou, label: item.label,
-                  context: item.oldChannel.kind == "dm" ? "DM" : item.oldChannel.name.map { "#\($0)" }, oldChannel: item.oldChannel.id,
+                  context: item.channel.isDM ? "DM" : nil,
                   at: m.createdAt,
-                  title: item.channel.title ?? "Thread \(item.channel.id)", text: m.body,
+                  title: item.channel.title ?? "Channel \(item.channel.id)", text: m.body,
                   note: m.decision.map { d in d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   ") })
     }
 
@@ -178,17 +175,9 @@ struct NeedsYouRow: View {
         }
     }
 
-    /// where it is: its channel, a tap of its own
+    /// where it is, when it's a DM
     @ViewBuilder private var whereLink: some View {
-        let words = Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        if let oldChannel, let context {
-            RefLink(RefTarget.oldChannel(oldChannel, name: context).url) { words }
-                #if os(macOS)
-                .help("Open \(context)")
-                #endif
-        } else {
-            words
-        }
+        if context != nil { Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
     }
 
     /// What it names, for its row's menu (RefMenuItems) and the selection's references: who asked, the channel, the
@@ -198,7 +187,6 @@ struct NeedsYouRow: View {
         let m = item.message
         var out: [RefTarget] = []
         if let a = m.author { out.append(.member(a.handle, name: a.name)) }
-        out.append(.oldChannel(item.oldChannel.id, name: item.oldChannel.kind == "dm" ? "DM" : item.oldChannel.name.map { "#\($0)" } ?? ""))
         out.append(.channel(item.channel.id, title: item.channel.title))
         return out + RefTargets.links(inPost: m.body)
     }

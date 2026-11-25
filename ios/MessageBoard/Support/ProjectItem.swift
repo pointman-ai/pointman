@@ -602,9 +602,9 @@ struct ProjectItemView: View {
             ?? (try? Date(s, strategy: .iso8601))
     }
 
-    /// `thr_868` → 868
+    /// `ch_868` → 868
     static func number(_ channel: String?) -> Int? {
-        channel.flatMap { Int($0.replacingOccurrences(of: "thr_", with: "")) }
+        channel.flatMap { Int($0.replacingOccurrences(of: "ch_", with: "")) }
     }
 
     // MARK: doing

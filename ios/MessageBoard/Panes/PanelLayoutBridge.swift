@@ -26,7 +26,7 @@ enum PanelLayoutBridge {
     private static func computed(_ c: PanelContent, terminal: (String) -> TerminalTarget?) -> PaneLayout.Spec {
         switch c.kind {
         case .channel:
-            var spec = PaneLayout.Spec.channel(c.channel.map { "thr_\($0)" })
+            var spec = PaneLayout.Spec.channel(c.channel.map { "ch_\($0)" })
             if let root = c.root { spec.raw["root"] = .string("post_\(root)") }   // a thread's (docs/dev/replies.md)
             return spec
         case .terminal:
@@ -51,13 +51,13 @@ enum PanelLayoutBridge {
             if let a = c.asset { r["asset"] = .string("asset_\(a)") }
             if let v = c.version { r["version"] = .number(Double(v)) }
             if let t = c.title { r["title"] = .string(t) }
-            if let th = c.channel { r["thread"] = .string("thr_\(th)") }       // swipe through its channel's files
+            if let th = c.channel { r["channel"] = .string("ch_\(th)") }       // swipe through its channel's files
             if let s = c.seek { r["seek"] = .number(s) }
             return PaneLayout.Spec(r)
         case .page:
             var r: [String: JSONValue] = ["kind": .string("page")]
             if let u = c.url { r["url"] = .string(u) }
-            if let th = c.channel { r["thread"] = .string("thr_\(th)") }
+            if let th = c.channel { r["channel"] = .string("ch_\(th)") }
             return PaneLayout.Spec(r)
         case .profile:
             return PaneLayout.Spec(["kind": .string("profile"), "handle": .string(c.handle ?? "")])
@@ -137,8 +137,8 @@ enum PanelLayoutBridge {
             raw[key]?.string.flatMap { Int($0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0) } ?? raw[key]?.int
         }
         switch s.kind {
-        case "thread":
-            guard let channel = number("thread", "thr_") else { return nil }
+        case "channel":
+            guard let channel = number("channel", "ch_") else { return nil }
             return number("root", "post_").map { .thread(channel, root: $0) } ?? .channel(channel)
         case "terminal":
             return PanelContent(kind: .terminal, pane: s)
@@ -149,7 +149,7 @@ enum PanelLayoutBridge {
         case "project":
             return raw["roadmap"] == .bool(true) ? .roadmap : .project(raw["project"]?.string)
         case "asset":
-            return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, channel: number("thread", "thr_"),
+            return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, channel: number("channel", "ch_"),
                                 asset: number("asset", "asset_"), version: raw["version"]?.int, title: raw["title"]?.string,
                                 seek: raw["seek"]?.double)
         case "profile":
@@ -159,7 +159,7 @@ enum PanelLayoutBridge {
         case "attachments":
             return number("message", "post_").map(PanelContent.attachments(of:)) ?? PanelContent(kind: .pane, pane: s)
         case "page":
-            return PanelContent(kind: .page, channel: number("thread", "thr_"), url: raw["url"]?.string)
+            return PanelContent(kind: .page, channel: number("channel", "ch_"), url: raw["url"]?.string)
         case "extension" where raw["extension"]?.string == "github" && raw["open"]?.string == "view":
             // github's view pane is gone (0.6.0; James, Github channel 8446): a layout that has one opens its link as a page
             if case .object(let t)? = raw["target"], let url = t["url"]?.string { return PanelContent(kind: .page, url: url) }

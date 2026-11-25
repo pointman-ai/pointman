@@ -86,7 +86,7 @@ extension AppModel {
             u.result.map { OutgoingFile(name: u.name, kind: u.kind, assetId: $0.id, versionId: $0.versionId) }
         }
         do {
-            let m = try await api.reply(in: channel, body: post.body,
+            let m = try await api.post(in: channel, body: post.body,
                                         attachments: files.map { ($0.assetId, Optional($0.versionId)) }, answer: post.answer)
             Perf.end("send-\(id)", files.isEmpty ? "" : "\(files.count) file\(files.count == 1 ? "" : "s")", as: "send")
             return m
@@ -95,7 +95,7 @@ extension AppModel {
             if (LoadFailure.cause(of: error) as? BoardV1.Failure)?.archivedChannel == true {
                 // archived since it was opened (MB-638): core's words, and the channel shows it at once
                 if let i = outbox[channel]?.firstIndex(where: { $0.id == id }) { outbox[channel]?[i].archived = true }
-                refusedArchived(channel, oldChannel: nil)
+                refusedArchived(channel)
                 notice = LoadFailure(error).message
             }
             return nil

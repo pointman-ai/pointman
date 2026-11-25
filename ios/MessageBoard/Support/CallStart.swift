@@ -161,12 +161,12 @@ extension AppModel {
         }
     }
 
-    /// "#pm-voice", "a DM": where a busy agent's run is
+    /// "Planning", "a DM": where a busy agent's run is
     private func place(of w: CallState.Wait) -> String? {
         guard let channel = w.channel else { return nil }
-        let oldChannel = oldChannels.first { $0.id == (w.oldChannel ?? knownChannel(channel)?.oldChannel) }
-        if w.dm || oldChannel?.isDM == true { return "a DM" }
-        return (w.oldChannelName ?? oldChannel?.name).flatMap { $0.isEmpty ? nil : "#" + $0 }
+        let known = knownChannel(channel)
+        if w.dm || known?.isDM == true { return "a DM" }
+        return (w.channelName ?? known?.title).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

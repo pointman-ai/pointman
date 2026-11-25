@@ -185,8 +185,8 @@ struct PaneLayout: Codable, Hashable {
         }
 
         static func channel(_ id: String?) -> Spec {
-            var r: [String: JSONValue] = ["kind": .string("thread")]
-            if let id { r["thread"] = .string(id) }
+            var r: [String: JSONValue] = ["kind": .string("channel")]
+            if let id { r["channel"] = .string(id) }
             return Spec(r)
         }
 

@@ -483,9 +483,9 @@ extension BoardV1 {
         }
     }
 
-    /// Posts, channels, files and tasks that match, best first.
-    func search(_ q: String, in ws: String, limit: Int? = nil) async throws -> SearchResults {
-        let body = Components.Schemas.SearchPostsRequest(limit: limit.map(Int32.init), query: q)
+    /// Posts, channels, files and tasks that match, best first: the workspace's, or one channel's (`ch_12`).
+    func search(_ q: String, channel: String? = nil, in ws: String, limit: Int? = nil) async throws -> SearchResults {
+        let body = Components.Schemas.SearchPostsRequest(channel: channel.map { .init($0) }, limit: limit.map(Int32.init), query: q)
         switch try await client.searchPosts(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok(let ok): return V1Models.search(try ok.body.json)
         case .undocumented(let status, let payload): throw await Failure(status, payload)

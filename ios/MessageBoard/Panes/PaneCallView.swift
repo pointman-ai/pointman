@@ -994,7 +994,7 @@ struct CallTranscript: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.m) {
                 if let card {
-                    if !card.body.isEmpty { MessageText(text: card.body, oldChannel: card.oldChannelId) }     // its refs open, as a post's (MB-660)
+                    if !card.body.isEmpty { MessageText(text: card.body) }     // its refs open, as a post's (MB-660)
                     if let components = card.components { PostComponentsView(components: components) }
                 }
                 if card?.components == nil {

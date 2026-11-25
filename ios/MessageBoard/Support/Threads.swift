@@ -411,12 +411,12 @@ struct ThreadView: View {
             }
             #endif
             .jumpToLatest(posts: posts, proxy: proxy)       // above the reply box: the replies that came while you read
-            // over its posts, as a channel's title is, and staying put while they scroll, so it's always clear it's a side
-            // channel (James, channel 649 [17184])
+            // over its posts, as a channel's title is, and staying put while they scroll, so it's always clear it's a
+            // thread (James, channel 649 [17184])
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let archive = model.archives.state(of: channel) {     // its channel is archived (MB-638): readable, no replies
-                    ArchivedBar(channel: channel, oldChannel: model.knownChannel(channel)?.oldChannel, archive: archive)
+                    ArchivedBar(channel: channel, archive: archive)
                 } else {
                     replyBox(proxy)
                 }
@@ -600,15 +600,15 @@ struct ThreadView: View {
                     .padding(.horizontal, Space.l)
             }
             #if os(macOS)
-            Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread", sending: false,
-                     mentions: MentionContext(channel: channel, oldChannel: model.knownChannel(channel)?.oldChannel), thread: root,
+            Composer(text: $text, pending: $pending, placeholder: "Reply in the thread", sending: false,
+                     mentions: MentionContext(channel: channel), thread: root,
                      onEscape: posts.isEmpty ? nil : { toPostsUnpicked() }, sendsWhileUploading: true) { sent(proxy) }
-                .keepsDraft($text, place: "side-\(root)")
+                .keepsDraft($text, place: "thread-\(root)")
             #else
-            Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread",
-                     mentions: MentionContext(channel: channel, oldChannel: model.knownChannel(channel)?.oldChannel), sending: false,
+            Composer(text: $text, pending: $pending, placeholder: "Reply in the thread",
+                     mentions: MentionContext(channel: channel), sending: false,
                      focusTrigger: typeTrigger, typing: $typing, sendsWhileUploading: true) { sent(proxy) }
-                .keepsDraft($text, place: "side-\(root)")
+                .keepsDraft($text, place: "thread-\(root)")
             #endif
         }
         .padding(.top, over ? Space.s : 0)

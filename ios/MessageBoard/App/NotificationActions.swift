@@ -83,7 +83,7 @@ enum NotificationActions {
     static func act(action: String, text: String?, info: [AnyHashable: Any]) -> Act? {
         func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
         let message = int("message_id")
-        let channel = int("thread_id") ?? message
+        let channel = int("channel_id")
         switch action {
         case reply:
             let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -110,7 +110,7 @@ enum NotificationActions {
         do {
             switch act {
             case .reply(let channel, let body):
-                _ = try await api.reply(in: channel, body: body)
+                _ = try await api.post(in: channel, body: body)
                 try? await api.markChannelRead(channel)
             case .answer(let message, let choice):
                 _ = try await api.answer(message, choice: choice)
@@ -126,7 +126,7 @@ enum NotificationActions {
             case .reply(let channel, let body):
                 content.title = "Your reply didn't send"
                 content.body = body
-                content.userInfo = ["thread_id": channel]
+                content.userInfo = ["channel_id": channel]
             case .answer(let message, let choice):
                 content.title = "Your answer didn't send"
                 content.body = "Option \(choice). Tap to answer in the app."
@@ -162,8 +162,8 @@ enum NotificationActions {
         content.title = m.author?.name ?? "Pointman"
         if let channelTitle { content.subtitle = channelTitle }
         content.body = m.body.isEmpty ? "Shared \(m.attachmentCount) file\(m.attachmentCount == 1 ? "" : "s")" : m.body
-        let channel = m.channelId ?? m.id
-        var info: [String: Any] = ["channel_id": m.oldChannelId, "message_id": m.id, "thread_id": channel]
+        let channel = m.channelId
+        var info: [String: Any] = ["channel_id": channel, "message_id": m.id]
         if let author = m.author?.handle { info["author"] = author }
         if let me { info["me"] = me.handle }
         content.userInfo = info
@@ -173,7 +173,7 @@ enum NotificationActions {
         } else {
             content.categoryIdentifier = needs ? NeedsBanner.postCategory : postCategory
         }
-        content.threadIdentifier = "thread-\(channel)"
+        content.threadIdentifier = "channel-\(channel)"
         content.sound = .default
         return content
     }

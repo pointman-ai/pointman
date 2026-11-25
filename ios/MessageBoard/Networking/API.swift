@@ -423,8 +423,10 @@ struct API {
         try await v1.unpin("post_\(post)", in: try await ws())
     }
 
+    /// `in:ch_12` in what's typed (the In chip) searches that channel: core takes it apart from the words.
     func search(_ q: String, limit: Int? = nil) async throws -> SearchResults {
-        try await v1.search(q, in: try await ws(), limit: limit)
+        let channel = BoardSearch.filters(q).first { $0.key == "in" && $0.value.hasPrefix("ch_") }
+        return try await v1.search(channel == nil ? q : BoardSearch.clearing("in", in: q), channel: channel?.value, in: try await ws(), limit: limit)
     }
 
     /// A visit to a channel or a task starts (Support/Engagements.swift): its id, for the close.

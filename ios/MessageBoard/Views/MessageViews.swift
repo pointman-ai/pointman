@@ -31,8 +31,6 @@ struct MessageText: View {
     @Environment(\.postedAt) private var postedAt
     let text: String
     var attachments: [Attachment] = []
-    /// the channel of the post it's in: links to threads elsewhere name their channel (BoardLinks)
-    var oldChannel: Int? = nil
     /// false while it's folded (PostBody): selecting text that's cut off misbehaved on the Mac
     var selectable = true
 
@@ -46,10 +44,10 @@ struct MessageText: View {
     var body: some View {
         let made = TextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                                       uniquingKeysWith: { a, _ in a }),
-                                                   me: model?.me?.handle, here: oldChannel,
+                                                   me: model?.me?.handle,
                                                    links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys,
                                                    posted: postedAt, zone: TimeZone.current.identifier),
-                                       channel: { model?.knownChannel($0) })
+                                       channel: { model?.knownChannel($0)?.title ?? BoardLinks.channelTitle($0) })
         let attributed = made.text
         Group {
             if made.pills {                     // GitHub links drawn as pills (copy from the post's menu)
@@ -65,17 +63,15 @@ struct MessageText: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks),
-    /// and `channel` a channel's name.
+    /// `channel` gives the title of a channel the app has loaded, for its links (BoardLinks).
     static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil,
-                           channel: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
+                           channel: (Int) -> String? = BoardLinks.channelTitle,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                            tasks: Set<String> = TaskRefs.keys,
-                           oldChannel: (Int) -> String? = BoardLinks.oldChannelName,
                            person: (String) -> Bool = MentionLinks.known, posted: Date? = nil) -> AttributedString {
         // core's references first (MB-660): the apps' own passes link what core didn't mark
         let core = PostRefs.linkify(text, PostRefs.refs(for: text))
-        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), channel: channel, here: here, oldChannel: oldChannel),
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), channel: channel),
                                          run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
         let linked = TaskRefs.linkify(ChannelRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
@@ -110,7 +106,7 @@ struct MessageText: View {
 
 /// MessageText's text, made once per text and what it's made with (iothread, channel 7376): a channel's
 /// rows draw again and again as it scrolls and updates, and every draw ran each linkify pass and the
-/// Markdown parser again. A link to a thread or a channel is named from what the app has loaded, so an
+/// Markdown parser again. A link to a channel is named from what the app has loaded, so an
 /// entry holds only while those lookups still give what they gave.
 @MainActor
 enum TextMemo {
@@ -118,7 +114,6 @@ enum TextMemo {
     struct Context: Equatable {
         let titles: [Int: String]
         let me: String?
-        let here: Int?
         let links: [ExtensionLinks.Rule]
         let tasks: Set<String>
         /// the post's time and the reader's zone, for its UTC times (MB-690)
@@ -131,8 +126,7 @@ enum TextMemo {
 
     private struct Made {
         let context: Context
-        let channels: [Int: BoardLinks.Place?]
-        let oldChannels: [Int: String?]
+        let channels: [Int: String?]
         /// the @names it asked whether the app knows (a link to their profile, or bold words)
         let people: [String: Bool]
         let text: AttributedString
@@ -147,32 +141,29 @@ enum TextMemo {
     static let limit = 3000
 
     static func attributed(_ text: String, _ context: Context,
-                           channel: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool) {
+                           channel: (Int) -> String?) -> (text: AttributedString, pills: Bool) {
         let refs = PostRefs.refs(for: text)
         if let m = made[text], m.context == context, m.refs == refs, m.channels.allSatisfy({ channel($0.key) == $0.value }),
-           m.oldChannels.allSatisfy({ BoardLinks.oldChannelName($0.key) == $0.value }),
            m.people.allSatisfy({ MentionLinks.known($0.key) == $0.value }) {
             return (m.text, m.pills)
         }
-        var channels: [Int: BoardLinks.Place?] = [:]
-        var oldChannels: [Int: String?] = [:]
+        var channels: [Int: String?] = [:]
         var people: [String: Bool] = [:]
         let out = MessageText.attributed(text, titles: context.titles, me: context.me,
                                          channel: { id in let place = channel(id); channels.updateValue(place, forKey: id); return place },
-                                         here: context.here, links: context.links, tasks: context.tasks,
-                                         oldChannel: { id in let name = BoardLinks.oldChannelName(id); oldChannels.updateValue(name, forKey: id); return name },
+                                         links: context.links, tasks: context.tasks,
                                          person: { h in let known = MentionLinks.known(h); people[h] = known; return known },
                                          posted: context.posted)
         let pills = PillText.has(out, links: context.links)
         if made.count >= limit { made.removeAll(keepingCapacity: true) }
-        made[text] = Made(context: context, channels: channels, oldChannels: oldChannels, people: people, text: out, pills: pills, refs: refs)
+        made[text] = Made(context: context, channels: channels, people: people, text: out, pills: pills, refs: refs)
         return (out, pills)
     }
 
     /// Made as MessageText.attributed makes it by default: a list's preview of a post.
     /// `me`: your handle, so a mention of you is red, as in the channel (MentionsOfYou)
     static func attributed(_ text: String, me: String? = nil) -> AttributedString {
-        attributed(text, .init(titles: [:], me: me, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
+        attributed(text, .init(titles: [:], me: me, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
                    channel: { _ in nil }).text
     }
 }
@@ -289,7 +280,7 @@ struct MessageRow: View {
                     ExtensionPostBody(message: message)
                 } else if let spec = message.chart {
                     if let caption = message.chartCaption {
-                        MessageText(text: caption, attachments: message.attachments, oldChannel: message.oldChannelId)
+                        MessageText(text: caption, attachments: message.attachments)
                     }
                     ChartCard(spec: spec)
                         .overlay(alignment: .topTrailing) {
@@ -965,11 +956,10 @@ private extension UITextInput where Self: UIView {
 /// Where a composer is, so "@" can suggest who's been active there.
 struct MentionContext: Hashable {
     var channel: Int? = nil
-    var oldChannel: Int? = nil
     var asset: Int? = nil
 }
 
-/// While the word being typed starts with @: who's in this channel, then this board, then the
+/// While the word being typed starts with @: who's in this channel, then the
 /// agents that would answer now. Sessions working elsewhere, and people who aren't here, only show
 /// up once what you type matches them (dimmed if they wouldn't answer now). Robots come last, under
 /// their own heading: a mention wakes none of them (EXT-83).
@@ -1077,11 +1067,7 @@ struct MentionSuggestions: View {
     }
 
     private func detail(_ c: MentionCandidate) -> String {
-        if let t = c.lastInChannel { return "Posted in this thread \(Fmt.ago(t))" }
-        if let t = c.oldLastInChannel {
-            let board = model.oldChannels.first { $0.id == context.oldChannel }?.title ?? "this board"
-            return "Posted in \(board) \(Fmt.ago(t))"
-        }
+        if let t = c.lastInChannel { return "Posted in this channel \(Fmt.ago(t))" }
         if let s = c.session {
             return s.open ? "Session in \(s.folder), open now" : "Session in \(s.folder), resumes when mentioned"
         }
@@ -1095,7 +1081,7 @@ struct MentionSuggestions: View {
 
     private func load() async {
         guard let api = model.api,
-              let got = try? await api.mentionCandidates(channel: context.channel, oldChannel: context.oldChannel,
+              let got = try? await api.mentionCandidates(channel: context.channel,
                                                          asset: context.asset) else { return }
         candidates = got
         loadedAt = Date()

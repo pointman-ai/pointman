@@ -99,6 +99,9 @@ struct ChannelItem: Codable, Hashable {
     /// MB-12; a project's key
     let ref: String
     let title: String
+
+    /// what its link opens: its card, or a project's board
+    var url: URL { level == "project" ? Ref.project(ref) : URL(string: "pointman://item/\(ref)")! }
 }
 
 /// A channel something only names: what it's called, and whether it's a DM. No title: one the app doesn't know.
@@ -823,7 +826,8 @@ struct MemberProfile {
         let channels: [ChannelCount]
     }
 
-    struct ChannelCount: Decodable {
+    struct ChannelCount {
+        let id: Int
         let name: String
         let posts: Int
     }

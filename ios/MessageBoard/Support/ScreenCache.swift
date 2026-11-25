@@ -2,7 +2,7 @@ import Foundation
 
 // Every action answers within 100 ms (ui-rules.md, rule 1), and from Bali a round trip to the board
 // is about 220 ms: so a screen opens with what it showed last, at once, and refreshes underneath.
-// The threads you're likely to open next (the newest unread ones in a channel, the ones your inbox
+// The channels you're likely to open next (the newest unread ones, the ones your inbox
 // points at) are fetched ahead, so even a first open is instant. Shared with the Mac.
 
 extension AppModel {
@@ -78,22 +78,12 @@ extension AppModel {
 }
 
 extension AppModel {
-    /// The inbox and the two busiest channels ahead (after launch, and when the inbox changes), so even
-    /// their first open is instant. Needs you's list comes with its count (keepNeedsYou).
+    /// The inbox ahead (after launch, and when it changes), so even its first open is instant. Needs you's list comes
+    /// with its count (keepNeedsYou), and your channels with the launch.
     func prefetchLists(inboxChanged: Bool) {
-        guard let api else { return }
-        if inboxCache == nil || inboxChanged {
-            Task(priority: .utility) {
-                if let i = try? await api.inbox() { inboxCache = i }
-            }
-        }
-        let busiest = oldChannels.filter { !$0.isDM && oldChannelCache[$0.id] == nil }.sorted { $0.activity > $1.activity }.prefix(2)
-        for c in busiest {
-            Task(priority: .utility) {
-                if oldChannelCache[c.id] == nil, let page = try? await api.channels(in: c.id, archived: ArchivedLook.current.listed) {
-                    oldChannelCache[c.id] = page.channels                // as its list will ask: the open ones beside a fold (MB-638)
-                }
-            }
+        guard let api, inboxCache == nil || inboxChanged else { return }
+        Task(priority: .utility) {
+            if let i = try? await api.inbox() { inboxCache = i }
         }
     }
 }
