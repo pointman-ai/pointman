@@ -1,11 +1,11 @@
 import Foundation
 import SwiftUI
 
-// The engagement log from the apps (James, thread 9495: search and recsys; core's engage.py). A visit opens when
-// a thread or a task comes on screen, saying where it was opened from, and closes when it goes, with the seconds
+// The engagement log from the apps (James, channel 9495: search and recsys; core's engage.py). A visit opens when
+// a channel or a task comes on screen, saying where it was opened from, and closes when it goes, with the seconds
 // it was on screen and whether its end was seen. Core counts each closed visit good or bad for what it showed,
 // and that ranks search. A screen makes one call, `.engagement(subject)`, and says where its end is with
-// `.readToEnd(_:)`; what opens a thread or a task says how first (`note`), or a row on screen offers it
+// `.readToEnd(_:)`; what opens a channel or a task says how first (`note`), or a row on screen offers it
 // (`offer`, RouteLink). Nothing here is retried or shown: a call that fails is dropped. Shared with the Mac.
 
 @MainActor
@@ -38,7 +38,7 @@ final class Engagements {
         fileprivate var counted: TimeInterval = 0
         fileprivate var since: TimeInterval?
         fileprivate var onScreen = true
-        /// its end is on screen now (a thread's newest post, a task's last line), and was during this visit
+        /// its end is on screen now (a channel's newest post, a task's last line), and was during this visit
         fileprivate var atEnd = false
         fileprivate(set) var readToEnd = false
         /// open; closed by the background (it opens again when it's back on screen); or over
@@ -93,10 +93,10 @@ final class Engagements {
         }
     }
 
-    /// What a route's visit is to: a thread (`thr_12`) or an item (its id or ref); nil for anything else.
+    /// What a route's visit is to: a channel (`thr_12`) or an item (its id or ref); nil for anything else.
     nonisolated static func subject(_ route: Route) -> String? {
         switch route {
-        case .thread(let id, _): "thr_\(id)"
+        case .channel(let id, _): "thr_\(id)"
         case .item(let id): id
         default: nil
         }
@@ -263,9 +263,9 @@ final class Engagements {
 // MARK: - on a screen
 
 extension View {
-    /// This screen shows `subject` (a thread, `thr_12`; an item, its id or ref): a visit opens as it comes on
+    /// This screen shows `subject` (a channel, `thr_12`; an item, its id or ref): a visit opens as it comes on
     /// screen, and closes when it goes or another subject takes its place. nil: it's no visit of its own (a
-    /// thread under its task's card). `onScreen`: false while something covers it that SwiftUI doesn't say
+    /// channel under its task's card). `onScreen`: false while something covers it that SwiftUI doesn't say
     /// (the iPhone's pane cards).
     func engagement(_ subject: String?, onScreen: Bool = true) -> some View {
         modifier(EngagementVisit(subject: subject, onScreen: onScreen))
@@ -338,7 +338,7 @@ private struct EndOnScreen: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
-/// Held a second before it counts: a thread opening at its end on its way to where you left off hasn't been
+/// Held a second before it counts: a channel opening at its end on its way to where you left off hasn't been
 /// read to the end.
 private struct ReadToEnd: ViewModifier {
     let at: Bool

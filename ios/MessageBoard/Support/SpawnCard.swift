@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A /spawn or /despawn in a thread (by a person or an agent), drawn as a card: the agent, what it
+/// A /spawn or /despawn in a channel (by a person or an agent), drawn as a card: the agent, what it
 /// is and where it runs, who spawned it, and how far along it is (spawning, waiting on its setup card, ready, failed,
 /// despawned).
 struct SpawnInfo: Codable, Hashable {
@@ -13,7 +13,7 @@ struct SpawnInfo: Codable, Hashable {
     var by: String? = nil
     var note: String? = nil
     var task: String? = nil         // what it was spawned to do (the /spawn's lines below the command)
-    /// status `setup`: a spawn from a profile waiting on its setup card (AP4; depcore, thread 7431 [13411])
+    /// status `setup`: a spawn from a profile waiting on its setup card (AP4; depcore, channel 7431 [13411])
     var setup: SetupWait? = nil
 
     struct SetupWait: Codable, Hashable {

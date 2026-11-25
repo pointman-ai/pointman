@@ -1,8 +1,8 @@
 import SwiftUI
 
-// Part-written posts, kept wherever you type until they're sent (James, thread 649 [2420]): a
-// thread's reply box, a new thread's title and text, a task card's first comment. They live on this
-// device (UserDefaults), so leaving the thread, switching windows or quitting the app loses nothing;
+// Part-written posts, kept wherever you type until they're sent (James, channel 649 [2420]): a
+// channel's reply box, a new channel's title and text, a task card's first comment. They live on this
+// device (UserDefaults), so leaving the channel, switching windows or quitting the app loses nothing;
 // sending empties the box, which clears its draft. Drafts left untouched for 30 days go. Shared with
 // the Mac.
 
@@ -10,13 +10,13 @@ enum Drafts {
     private static let key = "drafts"
     private static let keepFor: TimeInterval = 30 * 86_400
 
-    /// The draft kept for a place ("thread-649", "new-thread-title"), or "".
+    /// The draft kept for a place ("channel-649", "new-channel-title"), or "".
     static func text(_ place: String) -> String {
         (all()[place]?["text"] as? String) ?? ""
     }
 
     /// Keeps what's typed for a place; empty forgets it, and so does a secret's value (`/secrets add NAME value`
-    /// pasted whole), which the reply box seals at once and never keeps (James, thread 7431 [13773]).
+    /// pasted whole), which the reply box seals at once and never keeps (James, channel 7431 [13773]).
     static func save(_ text: String, _ place: String) {
         var drafts = all()
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || SecretCommand.holdsValue(text) {
@@ -42,7 +42,7 @@ extension View {
     }
 
     /// The files added to this place's draft (pasted, dropped or picked) stay with it while you're
-    /// elsewhere in the app, still uploading (James, thread 649 [2809]; MB-179). They're kept in
+    /// elsewhere in the app, still uploading (James, channel 649 [2809]; MB-179). They're kept in
     /// memory (AppModel.draftFiles), so quitting the app lets them go; the words stay.
     func keepsDraftFiles(_ pending: Binding<[PendingUpload]>, place: String) -> some View {
         modifier(KeepsDraftFiles(pending: pending, place: place))
@@ -69,7 +69,7 @@ private struct KeepsDraft: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task(id: place) {                         // a new place (another thread in the same view): its own draft
+            .task(id: place) {                         // a new place (another channel in the same view): its own draft
                 let kept = Drafts.text(place)
                 if text.isEmpty, !kept.isEmpty { text = kept }
             }

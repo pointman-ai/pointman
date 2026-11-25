@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The iPad: the Mac's three columns. The sidebar picks Inbox, Machines or a channel; the middle
-// column lists it; the right-hand column shows the open thread, with files and profiles opened on
+// column lists it; the right-hand column shows the open channel, with files and profiles opened on
 // top of it. A narrow window (Slide Over, a third of Split View) gets the iPhone's tabs instead
 // (MainTabs). Where things open lives in AppModel (columns, sidebarPick, detailRoot, detailPath).
 
@@ -21,29 +21,29 @@ struct SplitView: View {
                 .searchable(text: $query, prompt: "Search the board")
                 .navigationSplitViewColumnWidth(min: 300, ideal: Self.list, max: 460)
         } detail: {
-            // the right-hand column is tiles (MB-290): a thread opens in the focused panel (or where it's
-            // open already), and anything else over the tiles, as it did over the thread
+            // the right-hand column is tiles (MB-290): a channel opens in the focused panel (or where it's
+            // open already), and anything else over the tiles, as it did over the channel
             @Bindable var model = model
             NavigationStack(path: $model.detailPath) {
                 TilesView()
                     .navigationDestination(for: Route.self) { RouteView(route: $0) }
             }
             .onChange(of: model.detailRoot, initial: true) { _, root in place(root) }
-            // a jump (PostJump): its thread's tile, each time, though `detailRoot` is the same as the last one's
+            // a jump (PostJump): its channel's tile, each time, though `detailRoot` is the same as the last one's
             .onChange(of: PostJumps.shared.latest) { _, jump in
                 if let jump { withAnimation(TilesView.spring) { tiles.show(jump: jump) } }
             }
-            // A terminal shown outside the tiles (a machine's row, an agent's session from its thread or profile, a
+            // A terminal shown outside the tiles (a machine's row, an agent's session from its channel or profile, a
             // question's card, the banner's Show, a terminal's link) goes in a terminal tile, as one opened in a tile
             // does: the columns have no terminal sheet (James, 5179 [10123]). Initial too: a sheet up as the window
             // widened into columns becomes a tile.
             .onChange(of: model.terminalShown, initial: true) { _, shown in
                 if shown { withAnimation(TilesView.spring) { tiles.placeShownTerminal(model) } }
             }
-            .onChange(of: tiles.focused) { _, _ in           // the list marks the focused panel's thread, project or Roadmap
+            .onChange(of: tiles.focused) { _, _ in           // the list marks the focused panel's channel, project or Roadmap
                 guard let content = tiles.focusedPanel?.content else { return }
-                if let t = content.thread, content.kind == .thread, model.detailRoot?.threadID != t {
-                    model.detailRoot = .thread(t)
+                if let t = content.channel, content.kind == .channel, model.detailRoot?.channelID != t {
+                    model.detailRoot = .channel(t)
                 } else if content.kind == .project,
                           let shown = content.roadmap == true ? Route.roadmap : content.project.map { Route.project($0) },
                           model.detailRoot != shown {
@@ -61,8 +61,8 @@ struct SplitView: View {
 
     private func place(_ root: Route?) {
         switch root {
-        case .thread(let id, _)?:
-            withAnimation(TilesView.spring) { tiles.show(thread: id) }
+        case .channel(let id, _)?:
+            withAnimation(TilesView.spring) { tiles.show(channel: id) }
         case .project?, .roadmap?:
             break                                   // its tile, which AppModel.show asked for (showBoard)
         case let route?:
@@ -76,24 +76,24 @@ struct SplitView: View {
         switch model.sidebarPick {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
         case .projects: ProjectsView()
-        case .channel(let id): CategoryView(channelId: id).id(id)
+        case .oldChannel(let id): CategoryView(oldChannelId: id).id(id)
         case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
         }
     }
 }
 
-/// The iPad's sidebar: your items in your order (app.sidebar.items; James, thread 9921 [12920], [12929]), by default
+/// The iPad's sidebar: your items in your order (app.sidebar.items; James, channel 9921 [12920], [12929]), by default
 /// Today, Needs you, Extensions, Pinned, Workflows and the Board (the channels, then the DMs), with their counts. Today,
 /// Projects and a channel are listed in the middle column; Needs you, Inbox, Machines, Extensions, Pinned and Workflows
-/// open as tiles, or bring forward the one showing them (James, thread 5179 [12954]; FLOW-6).
+/// open as tiles, or bring forward the one showing them (James, channel 5179 [12954]; FLOW-6).
 struct BoardSidebar: View {
     @Environment(AppModel.self) private var model
-    @State private var newChannel = false
+    @State private var oldNewChannel = false
     @State private var newDM = false
-    @State private var newThread = false
+    @State private var newChannel = false
 
-    private var channels: [Channel] { model.channels.filter { !$0.isDM } }
-    private var dms: [Channel] { model.channels.filter(\.isDM) }
+    private var oldChannels: [oldChannel] { model.oldChannels.filter { !$0.isDM } }
+    private var dms: [oldChannel] { model.oldChannels.filter(\.isDM) }
     private var items: [SidebarLayout.Item] { model.sidebarLayout.touchItems }
 
     var body: some View {
@@ -116,8 +116,8 @@ struct BoardSidebar: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { newThread = true } label: { Label("New thread", systemImage: "square.and.pencil") }
-                    Button { newChannel = true } label: { Label("New channel", systemImage: "number") }
+                    Button { newChannel = true } label: { Label("New thread", systemImage: "square.and.pencil") }
+                    Button { oldNewChannel = true } label: { Label("New channel", systemImage: "number") }
                     Button { newDM = true } label: { Label("New message", systemImage: "person.crop.circle.badge.plus") }
                     Divider()
                     NewPaneMenu()
@@ -127,11 +127,11 @@ struct BoardSidebar: View {
             }
             ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
         }
-        .sheet(isPresented: $newChannel) { NewChannelSheet() }
+        .sheet(isPresented: $oldNewChannel) { oldNewChannelSheet() }
         .sheet(isPresented: $newDM) { NewDMSheet() }
-        .sheet(isPresented: $newThread) {
-            if case .channel(let id)? = model.sidebarPick { NewThreadSheet(channelId: id) }
-            else { NewThreadSheet(channelId: channels.first?.id) }
+        .sheet(isPresented: $newChannel) {
+            if case .oldChannel(let id)? = model.sidebarPick { NewChannelSheet(oldChannelId: id) }
+            else { NewChannelSheet(oldChannelId: oldChannels.first?.id) }
         }
         .task { _ = await model.launchAnswer() }        // the board as the launch brought it; events keep it current
         .task(id: model.api?.token) {                   // the workspace's name for the title (asked once per token)
@@ -140,8 +140,8 @@ struct BoardSidebar: View {
         // a row taken out while it's picked: the first one there is to pick instead
         .onChange(of: items) { _, now in
             guard let pick = model.sidebarPick, !now.contains(Self.item(for: pick)) else { return }
-            let channel = now.contains(.board) ? (model.lastChannel ?? channels.first?.id).map { SidebarPick.channel($0) } : nil
-            model.sidebarPick = now.lazy.compactMap(Self.pick(for:)).first ?? channel ?? .today
+            let oldChannel = now.contains(.board) ? (model.oldLastChannel ?? oldChannels.first?.id).map { SidebarPick.oldChannel($0) } : nil
+            model.sidebarPick = now.lazy.compactMap(Self.pick(for:)).first ?? oldChannel ?? .today
         }
     }
 
@@ -166,18 +166,18 @@ struct BoardSidebar: View {
     /// The Board (what was Channels): your channels, then your direct messages.
     @ViewBuilder private var board: some View {
         Section("Board") {
-            if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Today and Inbox
+            if oldChannels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Today and Inbox
                 LoadFailedRow(failure: error) { await model.refreshBoard() }
-            } else if channels.isEmpty && model.me == nil {
+            } else if oldChannels.isEmpty && model.me == nil {
                 LoadingRow()
             }
-            ForEach(channels) { c in
-                ChannelRow(channel: c).tag(SidebarPick.channel(c.id)).channelReadMenu(c)   // MB-623
+            ForEach(oldChannels) { c in
+                oldChannelRow(oldChannel: c).tag(SidebarPick.oldChannel(c.id)).oldChannelReadMenu(c)   // MB-623
             }
         }
         Section("Direct messages") {
             ForEach(dms) { c in
-                ChannelRow(channel: c).tag(SidebarPick.channel(c.id)).channelReadMenu(c)   // MB-623
+                oldChannelRow(oldChannel: c).tag(SidebarPick.oldChannel(c.id)).oldChannelReadMenu(c)   // MB-623
             }
             Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
         }
@@ -198,7 +198,7 @@ struct BoardSidebar: View {
         switch pick {
         case .today: .today
         case .projects: .projects
-        case .channel: .board
+        case .oldChannel: .board
         }
     }
 
@@ -213,7 +213,7 @@ struct BoardSidebar: View {
 struct RouteLink<Label: View>: View {
     @Environment(AppModel.self) private var model
     let route: Route
-    /// how a thread or a task opened here was opened (a list, a search and its words), for the engagement log
+    /// how a channel or a task opened here was opened (a list, a search and its words), for the engagement log
     var from: Engagements.Source? = nil
     var query: String? = nil
     @ViewBuilder var label: Label
@@ -266,14 +266,14 @@ extension AppModel {
                 if let pick = SidebarPick(list) { sidebarPick = pick } else { openTile?(list) }
                 return
             }
-            if case .channel? = sidebarPick { return }
-            if let id = lastChannel ?? channels.first(where: { !$0.isDM })?.id { sidebarPick = .channel(id) }
+            if case .oldChannel? = sidebarPick { return }
+            if let id = oldLastChannel ?? oldChannels.first(where: { !$0.isDM })?.id { sidebarPick = .oldChannel(id) }
         } else {
             showList(list ?? .board)
         }
     }
 
-    /// A list on the iPhone: its tab, or when it isn't one of yours, its sheet over the tabs (loupe, thread 9921
+    /// A list on the iPhone: its tab, or when it isn't one of yours, its sheet over the tabs (loupe, channel 9921
     /// [12943]: a ring or a link that did nothing would read as broken).
     func showList(_ list: Tab) {
         if tabs.contains(list) {

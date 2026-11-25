@@ -1,6 +1,6 @@
 import SwiftUI
 
-// A post's text as a thread shows it: long posts fold after about 8 lines ("Show more"), tables
+// A post's text as a channel shows it: long posts fold after about 8 lines ("Show more"), tables
 // are drawn as tables (PostTables.swift), fenced code as code (PostCode, coloured by Syntax.swift,
 // with Copy), and an agent's "✅"
 // result reads as finished, in a card of its own. Shared with the Mac (SwiftUI only).
@@ -77,8 +77,8 @@ enum PostShape {
 struct PostBody: View {
     let text: String
     /// the post they're the words of; nil: yours still on its way (OutgoingRow), drawn as it will be once it's in, so
-    /// it doesn't jump as it lands: a long one folded to a few lines shrank the side thread under its scroll position,
-    /// which showed nothing (James, thread 1018 [16905])
+    /// it doesn't jump as it lands: a long one folded to a few lines shrank the thread under its scroll position,
+    /// which showed nothing (James, channel 1018 [16905])
     let message: Message?
     /// open from the start (the post you came to read)
     var expanded = false
@@ -107,8 +107,8 @@ struct PostBody: View {
             } else if parts.count == 1, case .text = parts[0] {
                 // folded, it can't be selected: on the Mac a click handed it to AppKit's selection field,
                 // which laid out every line over the posts below (MB-241), and clipping that field froze
-                // the app at 100% CPU (thread 1018, 7 Oct). Show more, then select.
-                MessageText(text: text, attachments: message?.attachments ?? [], channel: message?.channelId,
+                // the app at 100% CPU (channel 1018, 7 Oct). Show more, then select.
+                MessageText(text: text, attachments: message?.attachments ?? [], oldChannel: message?.oldChannelId,
                             selectable: !folded)
                     .lineLimit(folded ? PostShape.foldLines : nil)
             } else {
@@ -118,7 +118,7 @@ struct PostBody: View {
                         case .text(let text) where SecretPointers.has(text):
                             SecretText(text: text, message: message)
                         case .text(let text):
-                            MessageText(text: text, attachments: message?.attachments ?? [], channel: message?.channelId,
+                            MessageText(text: text, attachments: message?.attachments ?? [], oldChannel: message?.oldChannelId,
                                         selectable: shown.lines == nil)
                                 .lineLimit(shown.lines)
                         case .table(let table):
@@ -148,8 +148,8 @@ struct PostBody: View {
     }
 }
 
-/// The long posts opened with Show more, by post id, while the app runs (James, thread 1018 [6780]), rather than
-/// in the post's view, whose own state went whenever SwiftUI made the view again (the thread left and come back
+/// The long posts opened with Show more, by post id, while the app runs (James, channel 1018 [6780]), rather than
+/// in the post's view, whose own state went whenever SwiftUI made the view again (the channel left and come back
 /// to, a panel moved). Any view of the post, in any panel, shows it open.
 @MainActor @Observable
 final class OpenPosts {
@@ -240,7 +240,7 @@ struct PostCode: View {
     }
 }
 
-/// Each code block's colours, made once per block and palette (iothread, thread 7376): a thread draws
+/// Each code block's colours, made once per block and palette (iothread, channel 7376): a channel draws
 /// its blocks again as it scrolls and updates, and colouring one is the highlighter over every line,
 /// and a guess at its language when the fence names none.
 @MainActor
@@ -265,7 +265,7 @@ enum CodeColours {
     }
 }
 
-/// A code block's Copy (James, thread 649 [2994]; MB-207): the whole block, as written, to the
+/// A code block's Copy (James, channel 649 [2994]; MB-207): the whole block, as written, to the
 /// clipboard; it says "Copied" for a moment.
 private struct CopyCode: View {
     let text: String

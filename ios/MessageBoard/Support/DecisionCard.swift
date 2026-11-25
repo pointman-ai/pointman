@@ -2,7 +2,7 @@ import SwiftUI
 
 // Decisions as buttons (Hick, Fitts, Tesler): an agent's question with 2–4 options, its pick
 // marked "Recommended", answered with one tap or in your own words ("Other…"). The answer goes in
-// the thread as your reply and wakes only the agent that asked. Decided in the conversation
+// the channel as your reply and wakes only the agent that asked. Decided in the conversation
 // instead ("Already decided", a reply naming an option, the agent saying so), it's settled. Once
 // answered or settled, the card says what was decided, by whom and where, and goes quiet. Open and
 // yours to answer, it's Needs you, lit (brand v2, MB-800); open and waiting on someone else, warm.
@@ -12,12 +12,12 @@ struct DecisionCard: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let decision: Decision
-    /// the decision as the board returned it, before the thread reloads
+    /// the decision as the board returned it, before the channel reloads
     @State private var answered: Decision?
     /// a tap that came after someone else had answered or settled it
     @State private var late = false
     @State private var sending: Int?             // the option on its way; 0 for your own words
-    /// your last tap, and why it didn't go through, by the card with Try again (thread 1018 [14080])
+    /// your last tap, and why it didn't go through, by the card with Try again (channel 1018 [14080])
     @State private var tried: Tap?
     @State private var failure: String?
     /// your tap is being sent again after a lost connection, and that's taken a while (TryingAgain)
@@ -182,7 +182,7 @@ struct DecisionCard: View {
     @ViewBuilder
     private func whereLink(_ d: Decision) -> some View {
         if d.isSettled, let a = d.answer, let post = a.messageId,
-           let url = URL(string: "messageboard://thread/\(message.threadId ?? message.id)?post=\(post)") {
+           let url = URL(string: "messageboard://thread/\(message.channelId ?? message.id)?post=\(post)") {
             Link(destination: url) {
                 Label(a.how == "asked_again" ? "See the new question" : a.how == "reply" ? "See the reply" : "See where",
                       systemImage: "arrow.turn.down.right")
@@ -254,7 +254,7 @@ struct DecisionCard: View {
             .fixedSize()
     }
 
-    /// "Other…" (answer in your own words) and "Already decided" (it was decided in the thread:
+    /// "Other…" (answer in your own words) and "Already decided" (it was decided in the channel:
     /// which option, or what, in words), from the card.
     @ViewBuilder
     private func yourWords(_ d: Decision) -> some View {

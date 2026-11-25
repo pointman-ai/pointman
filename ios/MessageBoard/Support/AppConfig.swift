@@ -120,9 +120,9 @@ struct AppConfig: Codable, Equatable {
 
     static let linksKey = "app.links.open"
 
-    /// Where a web link you tap opens (James, thread 5404 [7152]).
+    /// Where a web link you tap opens (James, channel 5404 [7152]).
     enum LinksOpen: String {
-        /// in the app: a page panel beside the thread, on the iPhone over it
+        /// in the app: a page panel beside the channel, on the iPhone over it
         case pane
         /// in your default browser
         case browser
@@ -130,7 +130,7 @@ struct AppConfig: Codable, Equatable {
 
     var linksOpen: LinksOpen { values[Self.linksKey]?.string.flatMap(LinksOpen.init) ?? .pane }
 
-    // How see-through panes are, and whose colours a terminal has (James, thread 5827 [6494]).
+    // How see-through panes are, and whose colours a terminal has (James, channel 5827 [6494]).
     static let opacityKey = "app.panes.opacity"
     static let terminalOpacityKey = "app.panes.terminal.opacity"
     static let terminalThemeKey = "app.panes.terminal.theme"
@@ -150,11 +150,11 @@ struct AppConfig: Codable, Equatable {
         return id
     }
 
-    /// Vim keys in the Mac's reply box (James, thread 649 [6925]): off unless set.
+    /// Vim keys in the Mac's reply box (James, channel 649 [6925]): off unless set.
     static let vimKey = "app.compose.vim"
     var composeVim: Bool { values[Self.vimKey]?.bool ?? false }
 
-    /// This Mac's node (James, thread 1018 [13711]): on unless set off, and turned off for one Mac on its own
+    /// This Mac's node (James, channel 1018 [13711]): on unless set off, and turned off for one Mac on its own
     /// layer (`ownLayer`). The Mac turns it on at launch; iPad and iPhone run none.
     static let macNodeKey = "app.mac.node"
     var macNode: Bool { values[Self.macNodeKey]?.bool ?? true }
@@ -169,7 +169,7 @@ struct AppConfig: Codable, Equatable {
         return min(1, max(leastOpacity, v))
     }
 
-    // The background fading to black toward the window's edges, for VR and AR glasses (James, thread 649 [6942]).
+    // The background fading to black toward the window's edges, for VR and AR glasses (James, channel 649 [6942]).
     static let vignetteKey = "app.vignette"
 
     /// How strongly the background darkens toward the window's edges, 0 (off, as it's always been) to 1

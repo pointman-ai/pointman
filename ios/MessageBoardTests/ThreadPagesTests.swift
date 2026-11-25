@@ -1,7 +1,7 @@
 import XCTest
 @testable import MessageBoard
 
-/// A thread opens on its newest posts and pages back as you scroll up (MB-200, Support/ThreadPages.swift).
+/// A thread opens on its newest posts and pages back as you scroll up (MB-200, Support/ChannelPages.swift).
 final class ThreadPagesTests: XCTestCase {
     private func post(_ id: Int, by author: Int = 2, body: String = "", deleted: Bool = false) -> Message {
         Message(id: id, channelId: 1, threadId: id == 1 ? nil : 1,

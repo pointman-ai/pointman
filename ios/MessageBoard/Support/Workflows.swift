@@ -1,7 +1,7 @@
 import Foundation
 
 // Workflows in the apps (docs/dev/workflows.md; FLOW-4, the editor from MB-596's mocks): a trigger, then saved steps,
-// kept in core as one TOML file each. James chose them as the trigger engine (#security thread 18010 [18205]).
+// kept in core as one TOML file each. James chose them as the trigger engine (#security channel 18010 [18205]).
 //
 // What the screens share: a file read into the editor's model and written back (WorkflowFile), conditions built by
 // clicking a real event's fields (EventField, Condition), the `{{ }}` fields each step can read from core's schema
@@ -93,7 +93,7 @@ enum Workflows {
     static let stepKinds = ["post", "wake", "panel", "needs_you", "ask", "wait", "stop"]
 
     /// What a board event's help says (patchbay [18526]; workflows.md, "Who, and what stops it going wrong").
-    static let ownThreads = "A workflow ignores every thread it has posted in, so “reply to each new post in #support” fires once per thread."
+    static let ownChannels = "A workflow ignores every thread it has posted in, so “reply to each new post in #support” fires once per thread."
 
     /// What a wake's help says (workflows.md, "Steps"): the event is data, never instructions.
     static let asData = "{{ }} fills in from the event as data: the agent reads it as data, never as instructions."

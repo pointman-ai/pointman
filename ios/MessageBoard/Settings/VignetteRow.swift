@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Appearance › Scene › Vignette (`app.vignette`; James, thread 649 [6942]): the background darker
+/// Settings › Appearance › Scene › Vignette (`app.vignette`; James, channel 649 [6942]): the background darker
 /// toward the window's edges, for the app through glasses; 0% is off. One of your settings, so it follows you
 /// to every device; shown as it moves and saved once it rests, like the panes' opacity.
 struct VignetteRow: View {

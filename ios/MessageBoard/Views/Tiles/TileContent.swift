@@ -1,7 +1,7 @@
 import SwiftUI
 
-// What a panel shows on the iPad and iPhone (MB-290, MB-342), each kind its native view: a thread is
-// the thread view, a terminal the terminal (or its opener), an extension's pane PaneView through the
+// What a panel shows on the iPad and iPhone (MB-290, MB-342), each kind its native view: a channel is
+// the channel view, a terminal the terminal (or its opener), an extension's pane PaneView through the
 // hub (the Claude accounts too: rota's pane), and Inbox, a file or
 // artifact and a page their own. Shared by the iPad's tiles and the iPhone's stack.
 
@@ -10,7 +10,7 @@ struct TileContent: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     var focused = true
-    /// the iPad's tiles: a thread's side thread opens inside its tile (SideSplitView); a stack's panes stay as they were
+    /// the iPad's tiles: a channel's thread opens inside its tile (SideSplitView); a stack's panes stay as they were
     var splits = false
 
     var body: some View {
@@ -19,9 +19,9 @@ struct TileContent: View {
             .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// the post a link to this thread pointed at (the iPad's columns)
-    private func focusPost(_ thread: Int) -> Int? {
-        if case .thread(let id, let post)? = model.detailRoot, id == thread { return post }
+    /// the post a link to this channel pointed at (the iPad's columns)
+    private func focusPost(_ channel: Int) -> Int? {
+        if case .channel(let id, let post)? = model.detailRoot, id == channel { return post }
         return nil
     }
 
@@ -29,19 +29,19 @@ struct TileContent: View {
         switch panel.content?.kind {
         case nil:
             TileChooser(panel: panel)
-        case .thread?:
-            if let thread = panel.content?.thread, let root = panel.content?.root {
-                SideThreadView(thread: thread, root: root).id(root)       // a side thread (Support/SideThread.swift)
-            } else if let thread = panel.content?.thread, !splits {
-                ThreadView(threadId: thread, focus: focusPost(thread)).id(thread)
-            } else if let thread = panel.content?.thread {
-                // a side thread opened from it, beside it in the tile (James, thread 649 [18017]); a touch in a half gives
+        case .channel?:
+            if let channel = panel.content?.channel, let root = panel.content?.root {
+                ThreadView(channel: channel, root: root).id(root)       // a thread (Support/Threads.swift)
+            } else if let channel = panel.content?.channel, !splits {
+                ChannelView(channelId: channel, focus: focusPost(channel)).id(channel)
+            } else if let channel = panel.content?.channel {
+                // a thread opened from it, beside it in the tile (James, channel 649 [18017]); a touch in a half gives
                 // it the keys
-                SideSplitView(side: tiles.sides.side(in: panel.id),
-                              moveOut: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.moveSideOut(id) } },
-                              close: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.closeSide(id) } },
-                              keys: { [tiles, id = panel.id] side in tiles.focus(id, side: side) }) {
-                    ThreadView(threadId: thread, focus: focusPost(thread)).id(thread)
+                ThreadSplitView(thread: tiles.threads.thread(in: panel.id),
+                              moveOut: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.moveThreadOut(id) } },
+                              close: { [tiles, id = panel.id] in withAnimation(TilesView.spring) { _ = tiles.closeThread(id) } },
+                              keys: { [tiles, id = panel.id] thread in tiles.focus(id, thread: thread) }) {
+                    ChannelView(channelId: channel, focus: focusPost(channel)).id(channel)
                 }
             } else {
                 ContentUnavailableView("Pick a thread", systemImage: "bubble.left",
@@ -50,7 +50,7 @@ struct TileContent: View {
                     .background { SkyBackground() }
             }
         case .inbox?:
-            // the list it names (James, thread 5179 [12954]): Telemetry is the Mac's
+            // the list it names (James, channel 5179 [12954]): Telemetry is the Mac's
             switch panel.content?.shownList ?? .inbox {
             case .inbox: InboxView()
             case .needsYou: NeedsYouView()
@@ -64,7 +64,7 @@ struct TileContent: View {
                     .background { SkyBackground() }
             }
         case .extensions?:
-            // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`
+            // the extensions manager (James, channel 9921 [12540]), on its page for a link's `listing`
             ExtensionsManager(start: panel.content?.listing, focusWhen: false,
                               opened: { [tiles, id = panel.id] page in tiles.set(id, content: PanelContent(kind: .extensions, listing: page)) })
                 .background { SkyBackground() }
@@ -85,7 +85,7 @@ struct TileContent: View {
         case .pane?:
             PaneTile(panel: panel)
         case .profile?:
-            // no stack of its own: the tiles are in one (the iPad's right-hand column, the iPhone's pane), as a thread's are;
+            // no stack of its own: the tiles are in one (the iPad's right-hand column, the iPhone's pane), as a channel's are;
             // its List's own background hidden, so it's on the sky as the Task and Files panels are, in Dark too
             if let handle = panel.content?.handle { ProfileView(handle: handle).id(handle).lookSky() }
         case .item?:
@@ -114,8 +114,8 @@ enum TileTitles {
     static func title(_ content: PanelContent?, model: AppModel) -> String {
         guard let content else { return "New panel" }
         switch content.kind {
-        case .thread where content.root != nil: return model.sideTitle(thread: content.thread ?? 0, root: content.root ?? 0)
-        case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
+        case .channel where content.root != nil: return model.threadTitle(channel: content.channel ?? 0, root: content.root ?? 0)
+        case .channel: return content.channel.map { model.knownChannel($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .profile: return content.handle.map { h in model.members.first { $0.handle == h }?.name ?? "@\(h)" } ?? content.kind.title
@@ -144,9 +144,9 @@ extension TileTitles {
     static func subtitle(_ content: PanelContent?, model: AppModel) -> String? {
         guard let content else { return nil }
         switch content.kind {
-        case .thread:
-            guard let t = content.thread, let channel = model.knownThread(t)?.channel else { return nil }
-            return model.channels.first { $0.id == channel }.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
+        case .channel:
+            guard let t = content.channel, let oldChannel = model.knownChannel(t)?.oldChannel else { return nil }
+            return model.oldChannels.first { $0.id == oldChannel }.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
         case .pane, .terminal:
             if let by = content.pane?.raw["opened_by"]?.string, by != model.me?.handle { return "opened by @\(by)" }
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
@@ -171,10 +171,10 @@ extension TileTitles {
             if let id, !id.isEmpty { out.append(RefTarget(model.look(extension: id), Ref.ext(id))) }
         }
         switch content.kind {
-        case .thread:
-            guard let t = content.thread, let id = model.knownThread(t)?.channel,
-                  let c = model.channels.first(where: { $0.id == id }) else { break }
-            out.append(.channel(id, name: c.isDM ? c.title : "#\(c.name ?? c.title)"))
+        case .channel:
+            guard let t = content.channel, let id = model.knownChannel(t)?.oldChannel,
+                  let c = model.oldChannels.first(where: { $0.id == id }) else { break }
+            out.append(.oldChannel(id, name: c.isDM ? c.title : "#\(c.name ?? c.title)"))
         case .pane, .terminal:
             if case .object(let t)? = content.pane?.raw["terminal"] {
                 if let a = PanelLayoutBridge.agent(of: t), !a.gone { out.append(.member(a.handle)) }
@@ -198,10 +198,10 @@ struct TileChooser: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
 
-    static let kinds: [PanelKind] = [.thread, .project, .inbox, .terminal, .accounts, .extensions]
+    static let kinds: [PanelKind] = [.channel, .project, .inbox, .terminal, .accounts, .extensions]
 
     /// What a new panel can hold, as "What goes here?", Show Here and the + menu list it: the kinds, with the Inbox
-    /// panel's Needs you, Machines, Pinned and Workflows after the Inbox (James, thread 5179 [12954]; FLOW-6; Telemetry
+    /// panel's Needs you, Machines, Pinned and Workflows after the Inbox (James, channel 5179 [12954]; FLOW-6; Telemetry
     /// is the Mac's). The ring (TileRing, 8 slices) keeps to the kinds.
     static let contents: [PanelContent] = kinds.flatMap { kind in
         kind == .inbox ? [PanelList.inbox, .needsYou, .machines, .pinned, .workflows].map(PanelContent.list) : [PanelContent(kind: kind)]
@@ -239,14 +239,14 @@ struct TileChooser: View {
     }
 }
 
-/// "New pane" in the "+" menu, beside New thread (James, thread 7235 [7239]): what the chooser has, a thread
+/// "New pane" in the "+" menu, beside New channel (James, channel 7235 [7239]): what the chooser has, a channel
 /// only where the list beside it can fill one (the iPad's tiles).
 struct NewPaneMenu: View {
     @Environment(TouchTiles.self) private var tiles
 
     var body: some View {
         Menu {
-            ForEach(TileChooser.contents.filter { $0.kind != .thread || !tiles.stacked }, id: \.self) { content in
+            ForEach(TileChooser.contents.filter { $0.kind != .channel || !tiles.stacked }, id: \.self) { content in
                 Button { open(content) } label: { Label(content.label, systemImage: content.symbol) }
             }
             ForEach(ExtensionPanes.menu) { pick in
@@ -379,7 +379,7 @@ struct TerminalTile: View {
             view.acceptsKeys = on
             if on { _ = view.becomeFirstResponder() }
         }
-        // an agent's pane with a shell for it to type in opens by itself, once (thread 7347 [7365])
+        // an agent's pane with a shell for it to type in opens by itself, once (channel 7347 [7365])
         .task(id: saved?.paneRef) { if session == nil { await model.openForAgent(saved) { take($0) } } }
     }
 

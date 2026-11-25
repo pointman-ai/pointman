@@ -3,10 +3,10 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Videos play in the thread (MB-268; James, thread 649 [3896]): the play button on a video's card
+// Videos play in the channel (MB-268; James, channel 649 [3896]): the play button on a video's card
 // starts it right there, with the system's controls, in the clip's own shape (a vertical clip stays
 // vertical). One plays at a time: the app has one player for them, so starting another stops the
-// first. It pauses when it's scrolled out of view or its thread closes. The file page stays one tap
+// first. It pauses when it's scrolled out of view or its channel closes. The file page stays one tap
 // away: the card's expand button, its title bar and its menu. Shared with the Mac.
 
 @MainActor

@@ -1,8 +1,8 @@
 import SwiftUI
 
-// The board's search (GET /v1/workspaces/{ws}/search, thread 868): results are threads, best first, each opening
+// The board's search (GET /v1/workspaces/{ws}/search, channel 868): results are channels, best first, each opening
 // at its best matching post, with the words that matched in bold (Mail's search), tasks that match above them (a ref
-// typed whole, AGC-16, is that task, first: thread 9495). Filters live in
+// typed whole, AGC-16, is that task, first: channel 9495). Filters live in
 // the query, written the way the board reads them (from:@x in:#y has:file is:decision
 // after:/before:YYYY-MM-DD), and show as chips (Slack's search filters): tapping a chip writes its
 // filter into the query and × takes it out, so typing one and tapping one are the same thing.
@@ -36,25 +36,25 @@ struct SearchFilter: Hashable {
     }
 }
 
-/// A thread that matched: where it is, its best matching post (nil when only its title matched
+/// A channel that matched: where it is, its best matching post (nil when only its title matched
 /// and that post wasn't sent), and how many of its posts matched.
 struct SearchHit: Identifiable, Hashable {
-    let thread: Int
+    let channel: Int
     let title: String
-    let channelId: Int
+    let oldChannelId: Int
     let post: Message?
     let matches: Int
 
-    var id: Int { thread }
-    /// Where opening it lands: the matching post, unless that's the thread's first.
+    var id: Int { channel }
+    /// Where opening it lands: the matching post, unless that's the channel's first.
     var focus: Int? {
-        guard let post, post.threadId != nil else { return nil }
+        guard let post, post.channelId != nil else { return nil }
         return post.id
     }
 
-    /// The jump to its post, in its side thread when it's in one (MB-610): beside its thread, at the post, rather than
+    /// The jump to its post, in its thread when it's in one (MB-610): beside its channel, at the post, rather than
     /// the main stream reached back through for a post that isn't there.
-    var jump: PostJump? { focus.map { PostJump(thread: thread, post: $0, root: post?.sideOf) } }
+    var jump: PostJump? { focus.map { PostJump(channel: channel, post: $0, root: post?.inThread) } }
 }
 
 enum BoardSearch {
@@ -143,27 +143,27 @@ enum BoardSearch {
 
     // MARK: results
 
-    /// The threads that matched, best first, each with its best post. An older server sends only
-    /// posts: they're grouped by thread, in their order.
+    /// The channels that matched, best first, each with its best post. An older server sends only
+    /// posts: they're grouped by channel, in their order.
     static func hits(_ results: SearchResults) -> [SearchHit] {
         let posts = Dictionary(results.messages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        if let threads = results.threads {
-            return threads.map { t in
-                SearchHit(thread: t.id, title: t.title ?? "Thread \(t.id)", channelId: t.channelId,
+        if let channels = results.channels {
+            return channels.map { t in
+                SearchHit(channel: t.id, title: t.title ?? "Thread \(t.id)", oldChannelId: t.oldChannelId,
                           post: t.postIds.lazy.compactMap { posts[$0] }.first, matches: t.postIds.count)
             }
         }
         var order: [Int] = []
         var groups: [Int: [Message]] = [:]
         for m in results.messages {
-            let t = m.threadId ?? m.id
+            let t = m.channelId ?? m.id
             if groups[t] == nil { order.append(t) }
             groups[t, default: []].append(m)
         }
         return order.compactMap { t in
             guard let found = groups[t], let best = found.first else { return nil }
             let title = found.first { $0.id == t }?.title
-            return SearchHit(thread: t, title: title ?? "Thread \(t)", channelId: best.channelId, post: best,
+            return SearchHit(channel: t, title: title ?? "Thread \(t)", oldChannelId: best.oldChannelId, post: best,
                              matches: found.count)
         }
     }
@@ -258,7 +258,7 @@ enum BoardSearch {
 struct SearchChips: View {
     @Binding var query: String
     let members: [Member]
-    let channels: [Channel]
+    let oldChannels: [oldChannel]
     var me: Member? = nil
     /// space before the first chip, lined up with what's above
     var inset: CGFloat = Space.l
@@ -322,7 +322,7 @@ struct SearchChips: View {
 
     /// The five busiest channels; the rest under More.
     @ViewBuilder private var places: some View {
-        let all = channels.filter { !$0.isDM && $0.name != nil }.sorted { $0.activity > $1.activity }
+        let all = oldChannels.filter { !$0.isDM && $0.name != nil }.sorted { $0.activity > $1.activity }
         ForEach(Array(all.prefix(5))) { c in Button("#\(c.name ?? "")") { set(SearchFilter(key: "in", value: c.name ?? "")) } }
         if all.count > 5 {
             Menu("More") {
@@ -411,13 +411,13 @@ private extension View {
 
 // MARK: - a result
 
-/// A thread that matched: the face and words of its best post, the title, where and when, and how
+/// A channel that matched: the face and words of its best post, the title, where and when, and how
 /// many of its posts matched. Laid out like a thread in a channel (Mail's scale on the iPhone).
 struct SearchHitRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let hit: SearchHit
     let words: [String]
-    let channel: String
+    let oldChannel: String
     var me: Member? = nil
 
     var body: some View {
@@ -451,11 +451,11 @@ struct SearchHitRow: View {
                 let meta = typeSize.isAccessibilitySize      // the largest sizes: one under another
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: Space.s))
                 meta {
-                    RefLink(RefTarget.channel(hit.channelId, name: channel).url) { Text(channel).lineLimit(1) }   // its channel
+                    RefLink(RefTarget.oldChannel(hit.oldChannelId, name: oldChannel).url) { Text(oldChannel).lineLimit(1) }   // its channel
                         #if os(macOS)
-                        .help("Open \(channel)")
+                        .help("Open \(oldChannel)")
                         #endif
-                    Text("#\(hit.thread)").font(.mono(.caption)).fixedSize()
+                    Text("#\(hit.channel)").font(.mono(.caption)).fixedSize()
                     if hit.matches > 1 { Text("\(hit.matches) posts match").fixedSize() }
                 }
                 .font(.caption).foregroundStyle(.secondary)
@@ -466,13 +466,13 @@ struct SearchHitRow: View {
     }
 
     /// What it names, for its row's menu and the selection's references (MB-660): who wrote the post, its channel, its
-    /// thread, and the links in the post.
+    /// channel, and the links in the post.
     @MainActor
-    static func refs(_ hit: SearchHit, channel: String) -> [RefTarget] {
+    static func refs(_ hit: SearchHit, oldChannel: String) -> [RefTarget] {
         var out: [RefTarget] = []
         if let a = hit.post?.author { out.append(.member(a.handle, name: a.name)) }
-        out.append(.channel(hit.channelId, name: channel))
-        out.append(.thread(hit.thread, title: hit.title))
+        out.append(.oldChannel(hit.oldChannelId, name: oldChannel))
+        out.append(.channel(hit.channel, title: hit.title))
         return out + (hit.post.map { RefTargets.links(inPost: $0.body) } ?? [])
     }
 
@@ -502,7 +502,7 @@ struct SearchTaskRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            // the row's width from a spacer, as a thread row's first line has it: with a flexible frame instead, the Mac's
+            // the row's width from a spacer, as a channel row's first line has it: with a flexible frame instead, the Mac's
             // list now and then measured the row 24 pt tall (keys-smoke's clicks, 21 Oct)
             HStack(spacing: 0) {
                 TaskChipLabel(task: task).fixedSize()

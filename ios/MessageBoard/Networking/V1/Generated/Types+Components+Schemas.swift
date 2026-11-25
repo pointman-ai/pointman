@@ -2195,6 +2195,56 @@ extension Components {
                 case permission
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ArchiveChannelRequest`.
+        internal struct ArchiveChannelRequest: Codable, Hashable, Sendable {
+            /// The channel.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ArchiveChannelRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef
+            /// - Remark: Generated from `#/components/schemas/ArchiveChannelRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `ArchiveChannelRequest`.
+            ///
+            /// - Parameters:
+            ///   - channel: The channel.
+            ///   - workspace:
+            internal init(
+                channel: Components.Schemas.ChannelRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.channel = channel
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+                case workspace
+            }
+        }
+        /// What ArchiveChannel answers: the channel, archived, with the summaries of what it links.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ArchiveChannelResponse`.
+        internal struct ArchiveChannelResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ArchiveChannelResponse/channel`.
+            internal var channel: Components.Schemas.Channel?
+            /// - Remark: Generated from `#/components/schemas/ArchiveChannelResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `ArchiveChannelResponse`.
+            ///
+            /// - Parameters:
+            ///   - channel:
+            ///   - linked:
+            internal init(
+                channel: Components.Schemas.Channel? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.channel = channel
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ArchiveProjectRequest`.
         internal struct ArchiveProjectRequest: Codable, Hashable, Sendable {
             /// The project: its id or key (MB).
@@ -3055,6 +3105,68 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/BrowseChannelsRequest`.
+        internal struct BrowseChannelsRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/BrowseChannelsRequest/page`.
+            internal var page: Components.Schemas.PageRequest?
+            /// Words in its name or topic; unset: every channel you're not in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/BrowseChannelsRequest/query`.
+            internal var query: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/BrowseChannelsRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `BrowseChannelsRequest`.
+            ///
+            /// - Parameters:
+            ///   - page:
+            ///   - query: Words in its name or topic; unset: every channel you're not in.
+            ///   - workspace:
+            internal init(
+                page: Components.Schemas.PageRequest? = nil,
+                query: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.page = page
+                self.query = query
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case page
+                case query
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/BrowseChannelsResponse`.
+        internal struct BrowseChannelsResponse: Codable, Hashable, Sendable {
+            /// the newest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/BrowseChannelsResponse/channels`.
+            internal var channels: [Components.Schemas.Channel]?
+            /// - Remark: Generated from `#/components/schemas/BrowseChannelsResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/BrowseChannelsResponse/page`.
+            internal var page: Components.Schemas.PageInfo?
+            /// Creates a new `BrowseChannelsResponse`.
+            ///
+            /// - Parameters:
+            ///   - channels: the newest first
+            ///   - linked:
+            ///   - page:
+            internal init(
+                channels: [Components.Schemas.Channel]? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                page: Components.Schemas.PageInfo? = nil
+            ) {
+                self.channels = channels
+                self.linked = linked
+                self.page = page
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channels
+                case linked
+                case page
             }
         }
         /// - Remark: Generated from `#/components/schemas/Call`.
@@ -4562,10 +4674,119 @@ extension Components {
                 case workspace
             }
         }
+        /// A file posted in a channel or its threads, at the version its post attached: what swiping through the channel's media pages over.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ChannelFile`.
+        internal struct ChannelFile: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ChannelFile/file`.
+            internal var file: Components.Schemas.FileRef?
+            /// that version's number
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelFile/number`.
+            internal var number: Swift.Int32?
+            /// - Remark: Generated from `#/components/schemas/ChannelFile/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// a note's moment, when the post is a note on a video
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelFile/timecode`.
+            internal var timecode: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ChannelFile/version`.
+            internal var version: Components.Schemas.FileVersionRef?
+            /// Creates a new `ChannelFile`.
+            ///
+            /// - Parameters:
+            ///   - file:
+            ///   - number: that version's number
+            ///   - post:
+            ///   - timecode: a note's moment, when the post is a note on a video
+            ///   - version:
+            internal init(
+                file: Components.Schemas.FileRef? = nil,
+                number: Swift.Int32? = nil,
+                post: Components.Schemas.PostRef? = nil,
+                timecode: Swift.String? = nil,
+                version: Components.Schemas.FileVersionRef? = nil
+            ) {
+                self.file = file
+                self.number = number
+                self.post = post
+                self.timecode = timecode
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case file
+                case number
+                case post
+                case timecode
+                case version
+            }
+        }
         /// Known values: KIND_UNSPECIFIED, KIND_CHANNEL, KIND_DM
         ///
         /// - Remark: Generated from `#/components/schemas/ChannelKind`.
         internal typealias ChannelKind = Swift.String
+        /// Someone in a channel (ListChannelMembers): who, and since when. A DM's members are always in it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ChannelMember`.
+        internal struct ChannelMember: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ChannelMember/joinedAt`.
+            internal var joinedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/ChannelMember/member`.
+            internal var member: Components.Schemas.MemberRef?
+            /// Creates a new `ChannelMember`.
+            ///
+            /// - Parameters:
+            ///   - joinedAt:
+            ///   - member:
+            internal init(
+                joinedAt: Foundation.Date? = nil,
+                member: Components.Schemas.MemberRef? = nil
+            ) {
+                self.joinedAt = joinedAt
+                self.member = member
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case joinedAt
+                case member
+            }
+        }
+        /// A link pinned to a channel for everyone in it: `/pin <link> [title]` in the channel pins one, `/unpin` takes it off.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ChannelPin`.
+        internal struct ChannelPin: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ChannelPin/pinnedAt`.
+            internal var pinnedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/ChannelPin/pinnedBy`.
+            internal var pinnedBy: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/ChannelPin/title`.
+            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ChannelPin/url`.
+            internal var url: Swift.String?
+            /// Creates a new `ChannelPin`.
+            ///
+            /// - Parameters:
+            ///   - pinnedAt:
+            ///   - pinnedBy:
+            ///   - title:
+            ///   - url:
+            internal init(
+                pinnedAt: Foundation.Date? = nil,
+                pinnedBy: Components.Schemas.MemberRef? = nil,
+                title: Swift.String? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.pinnedAt = pinnedAt
+                self.pinnedBy = pinnedBy
+                self.title = title
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case pinnedAt
+                case pinnedBy
+                case title
+                case url
+            }
+        }
         /// A channel: a list of posts, each with its thread. By id only, since names repeat (MB-822).
         ///
         /// - Remark: Generated from `#/components/schemas/ChannelRef`.
@@ -6801,6 +7022,54 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case issue
+                case linked
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CreateGroupRequest`.
+        internal struct CreateGroupRequest: Codable, Hashable, Sendable {
+            /// Its name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateGroupRequest/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CreateGroupRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `CreateGroupRequest`.
+            ///
+            /// - Parameters:
+            ///   - name: Its name.
+            ///   - workspace:
+            internal init(
+                name: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.name = name
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CreateGroupResponse`.
+        internal struct CreateGroupResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CreateGroupResponse/group`.
+            internal var group: Components.Schemas.Group?
+            /// - Remark: Generated from `#/components/schemas/CreateGroupResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `CreateGroupResponse`.
+            ///
+            /// - Parameters:
+            ///   - group:
+            ///   - linked:
+            internal init(
+                group: Components.Schemas.Group? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.group = group
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case group
                 case linked
             }
         }
@@ -13747,6 +14016,93 @@ extension Components {
                 case linked
             }
         }
+        /// What GetChannel answers: the channel, who's in it and what's going on, and what it was asked to include.
+        ///
+        /// - Remark: Generated from `#/components/schemas/GetChannelResponse`.
+        internal struct GetChannelResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/activity`.
+            internal var activity: [Components.Schemas.PostActivity]?
+            /// include_available: whom the reply box suggests for @, best first
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/available`.
+            internal var available: [Components.Schemas.Available]?
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/channel`.
+            internal var channel: Components.Schemas.Channel?
+            /// include_posts: ListPosts' `after` for the posts before those, with order newest
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/earlier`.
+            internal var earlier: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// include_pins: links pinned to it, first first
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/pins`.
+            internal var pins: [Components.Schemas.ChannelPin]?
+            /// include_posts: the newest, oldest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/posts`.
+            internal var posts: [Components.Schemas.Post]?
+            /// who's in it now
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/present`.
+            internal var present: [Components.Schemas.Presence]?
+            /// include_runs: agents' runs going on in it, newest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/runs`.
+            internal var runs: [Components.Schemas.Run]?
+            /// what's going on in it; empty when nothing is
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetChannelResponse/status`.
+            internal var status: [Components.Schemas.StatusLine]?
+            /// Creates a new `GetChannelResponse`.
+            ///
+            /// - Parameters:
+            ///   - activity:
+            ///   - available: include_available: whom the reply box suggests for @, best first
+            ///   - channel:
+            ///   - earlier: include_posts: ListPosts' `after` for the posts before those, with order newest
+            ///   - linked:
+            ///   - pins: include_pins: links pinned to it, first first
+            ///   - posts: include_posts: the newest, oldest first
+            ///   - present: who's in it now
+            ///   - runs: include_runs: agents' runs going on in it, newest first
+            ///   - status: what's going on in it; empty when nothing is
+            internal init(
+                activity: [Components.Schemas.PostActivity]? = nil,
+                available: [Components.Schemas.Available]? = nil,
+                channel: Components.Schemas.Channel? = nil,
+                earlier: Swift.String? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                pins: [Components.Schemas.ChannelPin]? = nil,
+                posts: [Components.Schemas.Post]? = nil,
+                present: [Components.Schemas.Presence]? = nil,
+                runs: [Components.Schemas.Run]? = nil,
+                status: [Components.Schemas.StatusLine]? = nil
+            ) {
+                self.activity = activity
+                self.available = available
+                self.channel = channel
+                self.earlier = earlier
+                self.linked = linked
+                self.pins = pins
+                self.posts = posts
+                self.present = present
+                self.runs = runs
+                self.status = status
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case available
+                case channel
+                case earlier
+                case linked
+                case pins
+                case posts
+                case present
+                case runs
+                case status
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/GetConfigResponse`.
         internal struct GetConfigResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/GetConfigResponse/config`.
@@ -16865,6 +17221,56 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/JoinChannelRequest`.
+        internal struct JoinChannelRequest: Codable, Hashable, Sendable {
+            /// The channel.
+            ///
+            /// - Remark: Generated from `#/components/schemas/JoinChannelRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef
+            /// - Remark: Generated from `#/components/schemas/JoinChannelRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `JoinChannelRequest`.
+            ///
+            /// - Parameters:
+            ///   - channel: The channel.
+            ///   - workspace:
+            internal init(
+                channel: Components.Schemas.ChannelRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.channel = channel
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+                case workspace
+            }
+        }
+        /// What JoinChannel answers: the channel, with you in it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/JoinChannelResponse`.
+        internal struct JoinChannelResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JoinChannelResponse/channel`.
+            internal var channel: Components.Schemas.Channel?
+            /// - Remark: Generated from `#/components/schemas/JoinChannelResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `JoinChannelResponse`.
+            ///
+            /// - Parameters:
+            ///   - channel:
+            ///   - linked:
+            internal init(
+                channel: Components.Schemas.Channel? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.channel = channel
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/JoinDeviceRequest`.
         internal struct JoinDeviceRequest: Codable, Hashable, Sendable {
             /// The device to let in.
@@ -17507,6 +17913,33 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/LeaveChannelRequest`.
+        internal struct LeaveChannelRequest: Codable, Hashable, Sendable {
+            /// The channel.
+            ///
+            /// - Remark: Generated from `#/components/schemas/LeaveChannelRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef
+            /// - Remark: Generated from `#/components/schemas/LeaveChannelRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `LeaveChannelRequest`.
+            ///
+            /// - Parameters:
+            ///   - channel: The channel.
+            ///   - workspace:
+            internal init(
+                channel: Components.Schemas.ChannelRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.channel = channel
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/LeaveChannelResponse`.
+        internal typealias LeaveChannelResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/LeaveDeviceRequest`.
         internal struct LeaveDeviceRequest: Codable, Hashable, Sendable {
             /// The device to take out.
@@ -17973,6 +18406,62 @@ extension Components {
                 case page
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ListChannelFilesResponse`.
+        internal struct ListChannelFilesResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ListChannelFilesResponse/channelFiles`.
+            internal var channelFiles: [Components.Schemas.ChannelFile]?
+            /// each file's name, kind and picture
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListChannelFilesResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `ListChannelFilesResponse`.
+            ///
+            /// - Parameters:
+            ///   - channelFiles:
+            ///   - linked: each file's name, kind and picture
+            internal init(
+                channelFiles: [Components.Schemas.ChannelFile]? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.channelFiles = channelFiles
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channelFiles
+                case linked
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ListChannelMembersResponse`.
+        internal struct ListChannelMembersResponse: Codable, Hashable, Sendable {
+            /// their names and pictures
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListChannelMembersResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/ListChannelMembersResponse/members`.
+            internal var members: [Components.Schemas.ChannelMember]?
+            /// - Remark: Generated from `#/components/schemas/ListChannelMembersResponse/page`.
+            internal var page: Components.Schemas.PageInfo?
+            /// Creates a new `ListChannelMembersResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked: their names and pictures
+            ///   - members:
+            ///   - page:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                members: [Components.Schemas.ChannelMember]? = nil,
+                page: Components.Schemas.PageInfo? = nil
+            ) {
+                self.linked = linked
+                self.members = members
+                self.page = page
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case members
+                case page
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ListChannelsResponse`.
         internal struct ListChannelsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListChannelsResponse/channels`.
@@ -18326,6 +18815,33 @@ extension Components {
                 case linked
                 case page
                 case repos
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ListGroupsResponse`.
+        internal struct ListGroupsResponse: Codable, Hashable, Sendable {
+            /// in your order
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListGroupsResponse/groups`.
+            internal var groups: [Components.Schemas.Group]?
+            /// their channels
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListGroupsResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `ListGroupsResponse`.
+            ///
+            /// - Parameters:
+            ///   - groups: in your order
+            ///   - linked: their channels
+            internal init(
+                groups: [Components.Schemas.Group]? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.groups = groups
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case groups
+                case linked
             }
         }
         /// - Remark: Generated from `#/components/schemas/ListHealthResponse`.
@@ -20372,6 +20888,72 @@ extension Components {
                 case toState
                 case undoOf
                 case undoneAt
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MoveChannelRequest`.
+        internal struct MoveChannelRequest: Codable, Hashable, Sendable {
+            /// Its place: after this channel of the group's; unset: first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveChannelRequest/after`.
+            internal var after: Components.Schemas.ChannelRef?
+            /// The channel, or a DM.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveChannelRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef
+            /// The group of yours to put it in; unset: none (ungrouped).
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveChannelRequest/group`.
+            internal var group: Components.Schemas.GroupRef?
+            /// - Remark: Generated from `#/components/schemas/MoveChannelRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `MoveChannelRequest`.
+            ///
+            /// - Parameters:
+            ///   - after: Its place: after this channel of the group's; unset: first.
+            ///   - channel: The channel, or a DM.
+            ///   - group: The group of yours to put it in; unset: none (ungrouped).
+            ///   - workspace:
+            internal init(
+                after: Components.Schemas.ChannelRef? = nil,
+                channel: Components.Schemas.ChannelRef,
+                group: Components.Schemas.GroupRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.after = after
+                self.channel = channel
+                self.group = group
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case channel
+                case group
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MoveChannelResponse`.
+        internal struct MoveChannelResponse: Codable, Hashable, Sendable {
+            /// the group it's in now; unset: none
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveChannelResponse/group`.
+            internal var group: Components.Schemas.Group?
+            /// - Remark: Generated from `#/components/schemas/MoveChannelResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `MoveChannelResponse`.
+            ///
+            /// - Parameters:
+            ///   - group: the group it's in now; unset: none
+            ///   - linked:
+            internal init(
+                group: Components.Schemas.Group? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.group = group
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case group
+                case linked
             }
         }
         /// A move of an item from one project to another, kept so it can be undone.
@@ -23132,6 +23714,31 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case next
+            }
+        }
+        /// Every list is paged the same way: pass `next` back as `after`.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PageRequest`.
+        internal struct PageRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PageRequest/after`.
+            internal var after: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PageRequest/limit`.
+            internal var limit: Swift.Int32?
+            /// Creates a new `PageRequest`.
+            ///
+            /// - Parameters:
+            ///   - after:
+            ///   - limit:
+            internal init(
+                after: Swift.String? = nil,
+                limit: Swift.Int32? = nil
+            ) {
+                self.after = after
+                self.limit = limit
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case limit
             }
         }
         /// A one-time code that signs a new device in as you (an iPad, a second phone): it works once, for 10 minutes, and the device gets its own app, which you can sign out on its own.
@@ -33786,6 +34393,86 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case offer
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateGroupRequest`.
+        internal struct UpdateGroupRequest: Codable, Hashable, Sendable {
+            /// Its place among your groups: after this one. Named in update_mask and left out: first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateGroupRequest/after`.
+            internal var after: Components.Schemas.GroupRef?
+            /// Folded (true) or open (false) in your sidebar.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateGroupRequest/folded`.
+            internal var folded: Swift.Bool?
+            /// The group.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateGroupRequest/group`.
+            internal var group: Components.Schemas.GroupRef
+            /// Its new name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateGroupRequest/name`.
+            internal var name: Swift.String?
+            /// Which of them to change: the fields given when unset. A field named here and left out is cleared.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateGroupRequest/updateMask`.
+            internal var updateMask: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UpdateGroupRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `UpdateGroupRequest`.
+            ///
+            /// - Parameters:
+            ///   - after: Its place among your groups: after this one. Named in update_mask and left out: first.
+            ///   - folded: Folded (true) or open (false) in your sidebar.
+            ///   - group: The group.
+            ///   - name: Its new name.
+            ///   - updateMask: Which of them to change: the fields given when unset. A field named here and left out is cleared.
+            ///   - workspace:
+            internal init(
+                after: Components.Schemas.GroupRef? = nil,
+                folded: Swift.Bool? = nil,
+                group: Components.Schemas.GroupRef,
+                name: Swift.String? = nil,
+                updateMask: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.after = after
+                self.folded = folded
+                self.group = group
+                self.name = name
+                self.updateMask = updateMask
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case folded
+                case group
+                case name
+                case updateMask
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateGroupResponse`.
+        internal struct UpdateGroupResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UpdateGroupResponse/group`.
+            internal var group: Components.Schemas.Group?
+            /// - Remark: Generated from `#/components/schemas/UpdateGroupResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `UpdateGroupResponse`.
+            ///
+            /// - Parameters:
+            ///   - group:
+            ///   - linked:
+            internal init(
+                group: Components.Schemas.Group? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.group = group
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case group
+                case linked
             }
         }
         /// - Remark: Generated from `#/components/schemas/UpdateInboxReadStateRequest`.

@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-// Tiles (James, thread 649 [4106], design asset 1392): the thread pane is one tree of splits, tmux's
-// way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, a web page, Inbox,
+// Tiles (James, channel 649 [4106], design asset 1392): the channel pane is one tree of splits, tmux's
+// way. A panel shows one thing (a channel, the Claude accounts, a file, an artifact, a web page, Inbox,
 // a project's board); a split puts two side by side (h) or one over the other (v), the first taking
 // `ratio` of the room. With one panel it's the app as it always was. Everything here is plain values,
 // so it's tested on its own (PanelTreeTests); the Mac's Panels.swift keeps the window's tree, and
@@ -10,13 +10,13 @@ import Foundation
 
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
-    case thread, accounts, terminal, file, artifact, page, inbox, pane, project, extensions
+    case channel, accounts, terminal, file, artifact, page, inbox, pane, project, extensions
     /// someone's profile, a task's card and a post's attachments: what pushed a page over the Mac's panels (MB-737)
     case profile, item, attachments
 
     var id: String { rawValue }
 
-    /// A panel saved as `github`, the GitHub pane that's gone (James, Github thread 8446), comes back as a
+    /// A panel saved as `github`, the GitHub pane that's gone (James, Github channel 8446), comes back as a
     /// page of its link: the Mac's window and layouts and the iPad's tiles are kept as they were saved.
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -28,8 +28,8 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .thread: "Thread"
-        case .accounts: "Rota"                          // rota's pane (James, thread 8028 [8035])
+        case .channel: "Thread"
+        case .accounts: "Rota"                          // rota's pane (James, channel 8028 [8035])
         case .terminal: "Terminal"
         case .file: "File"
         case .artifact: "Artifact"
@@ -46,7 +46,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .thread: "bubble.left"
+        case .channel: "bubble.left"
         case .accounts: "gauge.with.dots.needle.50percent"
         case .terminal: "apple.terminal"
         case .file: "doc"
@@ -63,7 +63,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// What an Inbox panel lists (James, thread 5179 [12954]): the inbox, Needs you, the machines or Telemetry, the four
+/// What an Inbox panel lists (James, channel 5179 [12954]): the inbox, Needs you, the machines or Telemetry, the four
 /// in the one panel kind there was, your pins (MB-624) and the workflows, their list and editor (FLOW-6: "workflows
 /// should exist as a panel type", 21252 [21273]); its layout entry's `list` (none: the inbox). One that isn't one of them
 /// reads as the inbox.
@@ -105,8 +105,8 @@ enum PanelList: String, Codable, CaseIterable {
 /// A panel's content: its kind and what of that kind.
 struct PanelContent: Codable, Hashable {
     var kind: PanelKind
-    var thread: Int? = nil
-    /// a thread panel on one root's side thread, not its main stream (Support/SideThread.swift)
+    var channel: Int? = nil
+    /// a channel panel on one root's thread, not its main stream (Support/Threads.swift)
     var root: Int? = nil
     /// a file's or an artifact's asset, and a file's version (nil: its latest)
     var asset: Int? = nil
@@ -118,13 +118,13 @@ struct PanelContent: Codable, Hashable {
     /// a terminal panel's session (TerminalSession.id), while one is open in it
     var session: String? = nil
     /// a page's address (a Spacesheep page, one of our docs, any web page);
-    /// `thread` is the thread it was opened from, where Add to Chat puts what's picked on a page
+    /// `channel` is the channel it was opened from, where Add to Chat puts what's picked on a page
     var url: String? = nil
     /// an extension's pane, or a terminal, as core's layout says to open it (Panes/PaneLayout.swift)
     var pane: PaneLayout.Spec? = nil
     /// a Project panel's project, by key (MB, ALA); nil while it asks which (Panes/ProjectPane.swift)
     var project: String? = nil
-    /// a Project panel on every project's plan, the Roadmap (MB-81), not one project's (James, thread 2141 [16126])
+    /// a Project panel on every project's plan, the Roadmap (MB-81), not one project's (James, channel 2141 [16126])
     var roadmap: Bool? = nil
     /// an Extensions panel's page, `publisher/id` (pointman://extensions/…); nil: Browse
     var listing: String? = nil
@@ -140,7 +140,7 @@ struct PanelContent: Codable, Hashable {
     /// a file panel's place in a video or sound, in seconds
     var seek: Double? = nil
 
-    static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
+    static func channel(_ id: Int) -> PanelContent { .init(kind: .channel, channel: id) }
 
     /// Someone's profile.
     static func profile(_ handle: String) -> PanelContent { .init(kind: .profile, handle: handle) }
@@ -178,11 +178,11 @@ struct PanelContent: Codable, Hashable {
     /// The list an Inbox panel shows; nil for any other kind.
     var shownList: PanelList? { kind == .inbox ? list ?? .inbox : nil }
 
-    /// What it's called and its icon before what's in it: a side thread's (Replies.sideTitle), an Inbox panel's list's
+    /// What it's called and its icon before what's in it: a thread's (Replies.sideTitle), an Inbox panel's list's
     /// (Needs you, Machines), else its kind's.
-    var label: String { root != nil ? Replies.sideTitle(by: nil) : roadmap == true ? "Roadmap" : shownList?.title ?? kind.title }
+    var label: String { root != nil ? Replies.threadTitle(by: nil) : roadmap == true ? "Roadmap" : shownList?.title ?? kind.title }
     var symbol: String {
-        root != nil ? Replies.sideSymbol : roadmap == true ? "chart.bar.doc.horizontal" : shownList?.symbol ?? kind.symbol
+        root != nil ? Replies.threadSymbol : roadmap == true ? "chart.bar.doc.horizontal" : shownList?.symbol ?? kind.symbol
     }
 }
 
@@ -225,8 +225,8 @@ indirect enum PanelNode: Codable, Hashable {
 
     func panel(_ id: UUID) -> Panel? { leaves.first { $0.id == id } }
 
-    /// The tree's splits, sizes (rounded) and kinds of panel, without ids or which thread each shows:
-    /// what a saved layout is compared by, so opening another thread doesn't count as a change.
+    /// The tree's splits, sizes (rounded) and kinds of panel, without ids or which channel each shows:
+    /// what a saved layout is compared by, so opening another channel doesn't count as a change.
     var shape: String {
         switch self {
         case .leaf(let p):
@@ -341,10 +341,10 @@ indirect enum PanelNode: Codable, Hashable {
     /// the half of `target` on that side (`v` for upper or lower, `h` for left or right), the same change
     /// as an agent's `move_pane`. False when there's nothing to move.
     @discardableResult
-    mutating func move(_ id: UUID, onto target: UUID, _ side: PanelDirection) -> Bool {
+    mutating func move(_ id: UUID, onto target: UUID, _ thread: PanelDirection) -> Bool {
         guard id != target, panel(target) != nil else { return false }
         var t = self
-        guard let gone = t.close(id), t.split(target, side.axis, with: gone.panel, before: !side.forward) else { return false }
+        guard let gone = t.close(id), t.split(target, thread.axis, with: gone.panel, before: !thread.forward) else { return false }
         self = t
         return true
     }
@@ -528,7 +528,7 @@ enum PanelDropZone: Equatable {
     }
 }
 
-/// Where a panel opened with no side named goes (James, thread 5179 [10027], [10042]), as tiling window managers
+/// Where a panel opened with no side named goes (James, channel 5179 [10027], [10042]), as tiling window managers
 /// place a new window by default (bspwm's longest_side, Hyprland's dwindle, Pop Shell): the panel it's opened from
 /// splits along its longer side, so a wide one takes it on its right and a tall one below, and each half comes
 /// out as near square as that panel allows. Each kind has a least room it works in: a line of text of about 45
@@ -539,7 +539,7 @@ enum PanelPlacement {
     /// The least room, in points, a panel of this kind works in (nil: one asking what goes in it).
     static func least(_ kind: PanelKind?) -> CGSize {
         switch kind {
-        case .thread?, .file?, .artifact?, .profile?, .item?, .attachments?: CGSize(width: 360, height: 280)
+        case .channel?, .file?, .artifact?, .profile?, .item?, .attachments?: CGSize(width: 360, height: 280)
         case .inbox?: CGSize(width: 320, height: 280)
         case .terminal?: CGSize(width: 580, height: 280)
         case .page?: CGSize(width: 420, height: 320)

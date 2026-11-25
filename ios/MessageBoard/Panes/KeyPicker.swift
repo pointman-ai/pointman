@@ -82,9 +82,9 @@ enum KeyPicks {
 /// Each numbered picker's numbers, by the panel it's in, for the Mac's key monitor (PanelKeys): a digit pressed while
 /// that panel has the keys picks its row, whether or not the picker's field has the caret. Left to the field, a digit
 /// did nothing: with the caret elsewhere in the panel nothing heard it, and in the field it wasn't a key SwiftUI's
-/// onKeyPress hears (James, thread 1018 [6652], [9944]). Each with the picker that set it: when a panel swaps one picker
+/// onKeyPress hears (James, channel 1018 [6652], [9944]). Each with the picker that set it: when a panel swaps one picker
 /// for another (What goes here? → Terminal), the old one's onDisappear runs after the new one has set its numbers, and
-/// cleared them, so 1 to 9 did nothing there until the panel was left and entered again (James, thread 1018 [16781]).
+/// cleared them, so 1 to 9 did nothing there until the panel was left and entered again (James, channel 1018 [16781]).
 @MainActor
 enum KeyPickerNumbers {
     static var pickers: [UUID: (picker: UUID, pick: (Int) -> Bool)] = [:]
@@ -148,7 +148,7 @@ struct KeyPicker: View {
         VStack(spacing: Space.m) {
             if let title { Text(title).font(.headline) }
             // as tall as its rows, up to 460, and never more than its panel leaves it: held at its full height
-            // (fixedSize), it ran past a short panel's edge, under the panel below at 150% (macaudit, thread 9175)
+            // (fixedSize), it ran past a short panel's edge, under the panel below at 150% (macaudit, channel 9175)
             UpTo(most: 460, withinOffer: true) { VStack(spacing: Space.xs) {
                 field
                 ScrollViewReader { proxy in
@@ -174,7 +174,7 @@ struct KeyPicker: View {
         }
         // and again once it's in the window: shown in place of another picker in its panel (What goes here? →
         // Terminal), it appeared while the old one's field still had the keys, and with the panel focused all along
-        // nothing else asked again, so ↑/↓ and Return went nowhere (James, thread 1018 [16781])
+        // nothing else asked again, so ↑/↓ and Return went nowhere (James, channel 1018 [16781])
         .task {
             await Task.yield()
             if focusWhen, !focused { focused = true }
@@ -315,7 +315,7 @@ struct KeyPicker: View {
         .contextMenu {                                  // what it names, to look at before picking it (MB-660)
             if let link = r.link {
                 if let open { Button { open(link) } label: { Label("Open", systemImage: "arrow.up.forward.square") } }
-                Button { ThreadMenuItems.copy(link.absoluteString) } label: { Label("Copy Link", systemImage: "link") }
+                Button { ChannelMenuItems.copy(link.absoluteString) } label: { Label("Copy Link", systemImage: "link") }
             }
         }
         .disabled(r.unavailable != nil)

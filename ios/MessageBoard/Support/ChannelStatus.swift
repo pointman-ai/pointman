@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What's going on in a thread, from core (`status` on a thread's read, MB-101; thread 2484 [2575]):
+/// What's going on in a channel, from core (`status` on a channel's read, MB-101; channel 2484 [2575]):
 /// a line for each agent at work in it or owing it something, so nobody has to ask "still running?".
 /// A run keeps its own row with Stop (WorkingRow), which turns warm when its line says it's gone quiet
 /// or its machine is offline; everything else (waiting on someone, a promise passed) is one short line.
@@ -21,9 +21,9 @@ struct StatusLine: Codable, Hashable, Identifiable {
     /// when it said it would report
     var expectBy: Double? = nil
     var run: Int? = nil
-    /// the thread it's working in, when that's another one (an open item's owner and doers show in
-    /// the item's thread wherever they are)
-    var thread: Int? = nil
+    /// the channel it's working in, when that's another one (an open item's owner and doers show in
+    /// the item's channel wherever they are)
+    var channel: Int? = nil
     var id: String { handle }
 
     /// someone may need to look: stuck, late, or its machine gone
@@ -86,14 +86,14 @@ struct StatusLine: Codable, Hashable, Identifiable {
     }
 
     /// What it names, for its menu and the selection's references (MB-660): the agent, those it waits for, its run,
-    /// the thread it's in when that's another, its machine.
+    /// the channel it's in when that's another, its machine.
     func refs(here: Int?, machine: String?, handle find: (String) -> String?) -> [RefTarget] {
         var out: [RefTarget] = [.member(handle, name: name)]
         for (i, who) in waitingOn.enumerated() {
             if let h = handle(waiting: i) ?? find(who) { out.append(.member(h, name: who)) }
         }
         if let run { out.append(.run(run)) }
-        if let thread, thread != here { out.append(.thread(thread, title: nil)) }
+        if let channel, channel != here { out.append(.channel(channel, title: nil)) }
         if let machine { out.append(.machine(machine)) }
         return out
     }
@@ -154,13 +154,13 @@ enum StatusKind: Int, CaseIterable, Comparable {
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 }
 
-/// What's going on in a thread above its reply box, as one set (MB-629): the status lines without a run row, and the runs
+/// What's going on in a channel above its reply box, as one set (MB-629): the status lines without a run row, and the runs
 /// with their own lines. One shows as its row; more fold into the pill (ThreadStatusFold).
-struct ThreadStatusSet: Equatable {
+struct ChannelStatusSet: Equatable {
     /// the lines without a run row (StatusLine.unmatched), in core's order
     let lines: [StatusLine]
     let runs: [AgentRun]
-    /// all the thread's lines, for the runs that have one
+    /// all the channel's lines, for the runs that have one
     let status: [StatusLine]
 
     init(status: [StatusLine], runs: [AgentRun]) {
@@ -217,37 +217,37 @@ struct ThreadStatusSet: Equatable {
     static func lights(_ old: Set<String>, _ new: Set<String>) -> Bool { !new.isSubset(of: old) }
 }
 
-/// Which threads' pills are open, and on which set of lines: one stays open, leaving the thread and coming back, until that
+/// Which channels' pills are open, and on which set of lines: one stays open, leaving the channel and coming back, until that
 /// set changes (MB-629). Observed.
 @MainActor @Observable final class StatusPills {
     static let shared = StatusPills()
     private var opened: [Int: Set<String>] = [:]
 
-    func isOpen(_ thread: Int, _ set: ThreadStatusSet) -> Bool { set.folds && opened[thread] == set.key }
+    func isOpen(_ channel: Int, _ set: ChannelStatusSet) -> Bool { set.folds && opened[channel] == set.key }
 
-    func toggle(_ thread: Int, _ set: ThreadStatusSet) {
+    func toggle(_ channel: Int, _ set: ChannelStatusSet) {
         guard set.folds else { return }
-        opened[thread] = isOpen(thread, set) ? nil : set.key
+        opened[channel] = isOpen(channel, set) ? nil : set.key
     }
 
-    func fold(_ thread: Int) { if opened[thread] != nil { opened[thread] = nil } }
+    func fold(_ channel: Int) { if opened[channel] != nil { opened[channel] = nil } }
 
     /// the set changed: an open one folds, and stays folded if it comes back as it was
-    func changed(_ thread: Int, to key: Set<String>) { if let was = opened[thread], was != key { opened[thread] = nil } }
+    func changed(_ channel: Int, to key: Set<String>) { if let was = opened[channel], was != key { opened[channel] = nil } }
 }
 
-/// Everything going on in a thread, just above the reply box (MB-629; James, 649 [20276]: "when multiple agent actions /
-/// stuck / etc are in a single thread they all pile up making it hard to read"). One line shows as its row. More fold into
+/// Everything going on in a channel, just above the reply box (MB-629; James, 649 [20276]: "when multiple agent actions /
+/// stuck / etc are in a single channel they all pile up making it hard to read"). One line shows as its row. More fold into
 /// one pill that counts them by kind, most urgent first ("2 late · 2 waiting · 6 working"), in the most urgent's tint. A tap
 /// opens their rows above it, as they were; a tap on the pill or a swipe down folds them. It stays open until the set of
-/// lines changes, and a new one lights the pill for a moment rather than pushing the thread up.
-struct ThreadStatusFold: View {
+/// lines changes, and a new one lights the pill for a moment rather than pushing the channel up.
+struct ChannelStatusFold: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let set: ThreadStatusSet
-    /// the thread's posts, for the runs' estimates
+    let set: ChannelStatusSet
+    /// the channel's posts, for the runs' estimates
     let posts: [Message]
-    /// the thread they're in: its pill's open or folded is kept per thread
+    /// the channel they're in: its pill's open or folded is kept per channel
     let here: Int
     /// the side margin, the same as the run rows' (12 on the phone, 16 on the Mac)
     var inset: CGFloat = 12
@@ -263,7 +263,7 @@ struct ThreadStatusFold: View {
         let open = StatusPills.shared.isOpen(here, set)
         VStack(spacing: 6) {
             if !set.folds {
-                if let run = set.runs.first { row(run) } else { ThreadStatusLines(lines: set.lines, here: here, inset: inset) }
+                if let run = set.runs.first { row(run) } else { ChannelStatusLines(lines: set.lines, here: here, inset: inset) }
             } else {
                 if open {
                     UpTo(most: Self.tallest, withinOffer: true) {   // as tall as the rows, up to a point; then they scroll
@@ -280,7 +280,7 @@ struct ThreadStatusFold: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: open)
         .onChange(of: set.key) { old, new in
             StatusPills.shared.changed(here, to: new)
-            if set.folds, ThreadStatusSet.lights(old, new) { lights += 1 }
+            if set.folds, ChannelStatusSet.lights(old, new) { lights += 1 }
         }
         .task(id: lights) {
             guard lights > 0 else { return }
@@ -293,7 +293,7 @@ struct ThreadStatusFold: View {
     /// their rows as they were before the pill: the lines without a run, then the runs, with Stop
     private var rows: some View {
         VStack(spacing: 6) {
-            if !set.lines.isEmpty { ThreadStatusLines(lines: set.lines, here: here, inset: inset) }
+            if !set.lines.isEmpty { ChannelStatusLines(lines: set.lines, here: here, inset: inset) }
             ForEach(set.runs) { run in row(run) }
         }
     }
@@ -387,12 +387,12 @@ struct ThreadStatusFold: View {
 
 /// The lines without a run row, just above the reply box: an agent waiting on its helpers, one
 /// that's late with what it promised, one whose machine is offline. Each a face and a few words.
-/// A tap opens the thread it's working in, when that's another one, else what its run has been doing.
-struct ThreadStatusLines: View {
+/// A tap opens the channel it's working in, when that's another one, else what its run has been doing.
+struct ChannelStatusLines: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let lines: [StatusLine]
-    /// the thread they're shown in
+    /// the channel they're shown in
     var here: Int? = nil
     /// the side margin, the same as the run rows' (12 on the phone, 16 on the Mac)
     var inset: CGFloat = 12
@@ -408,7 +408,7 @@ struct ThreadStatusLines: View {
     }
 
     private func row(_ line: StatusLine, now: Double) -> some View {
-        let elsewhere = line.thread.map { $0 != here } ?? false
+        let elsewhere = line.channel.map { $0 != here } ?? false
         let tappable = elsewhere || line.run != nil
         let member = model.members.first { $0.handle == line.handle }
         let machine = member?.session?.machine
@@ -456,7 +456,7 @@ struct ThreadStatusLines: View {
     }
 
     private func open(_ line: StatusLine, elsewhere: Bool) {
-        if elsewhere, let thread = line.thread, let url = URL(string: "messageboard://thread/\(thread)") {
+        if elsewhere, let channel = line.channel, let url = URL(string: "messageboard://thread/\(channel)") {
             openURL(url)
         } else if line.run != nil {
             history = line
@@ -554,7 +554,7 @@ struct RunHistory: View {
             Text(Fmt.time(Date(timeIntervalSince1970: step.at))).font(.mono(.caption))
                 .foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
-                // what it names (a task, a thread, a file, a page) opens (MB-660)
+                // what it names (a task, a channel, a file, a page) opens (MB-660)
                 Text(RefText.attributed(step.activity)).font(.callout.weight(latest ? .semibold : .regular))
                 if let n = step.steps, n > 0 {
                     Text(n == 1 ? "1 step" : "\(n) steps").font(.caption).foregroundStyle(.secondary)
@@ -577,17 +577,17 @@ struct RunHistory: View {
     }
 }
 
-/// Keeps a thread's status lines and faces current between its loads, from `thread.status` and
-/// `thread.present` events (AppModel.threadStatus, threadPresent).
-struct LiveThreadState: ViewModifier {
+/// Keeps a channel's status lines and faces current between its loads, from `channel.status` and
+/// `channel.present` events (AppModel.threadStatus, threadPresent).
+struct LiveChannelState: ViewModifier {
     @Environment(AppModel.self) private var model
-    let thread: Int
+    let channel: Int
     @Binding var status: [StatusLine]
     @Binding var present: [Presence]
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: model.threadStatus[thread]) { _, now in if let now, now != status { status = now } }
-            .onChange(of: model.threadPresent[thread]) { _, now in if let now, now != present { present = now } }
+            .onChange(of: model.channelStatus[channel]) { _, now in if let now, now != status { status = now } }
+            .onChange(of: model.channelPresent[channel]) { _, now in if let now, now != present { present = now } }
     }
 }

@@ -226,9 +226,9 @@ struct ChannelDetail: Codable {
     var channel: Channel
     let posts: [Message]
     var present: [Presence]? = nil
-    /// what's going on in it (Support/ThreadStatus.swift)
+    /// what's going on in it (Support/ChannelStatus.swift)
     var status: [StatusLine]? = nil
-    /// the cursor for the posts before these (Support/ThreadPages.swift); nil when they start at the
+    /// the cursor for the posts before these (Support/ChannelPages.swift); nil when they start at the
     /// channel's first post
     var earlier: String? = nil
 }

@@ -18,8 +18,8 @@ struct PaneTrace: Hashable {
     var spans: [Span]
     /// EXT-55's Live pane (loupe, 17979 [18063]): a one-line header, folded to agents, and ↩ opens the whole trace
     var compact = false
-    /// the thread it traces: ↩ on a compact one runs `/trace thread <n>`
-    var thread: String?
+    /// the channel it traces: ↩ on a compact one runs `/trace channel <n>`
+    var channel: String?
     /// the machine whose agents these are (Trace 0.1.3); a trace merged from several has none
     var machine: String?
 
@@ -499,8 +499,8 @@ extension PaneTrace.Tree {
 // MARK: - several machines
 
 // A trace pane opens on every machine that runs Trace (EXT-65; James, 17979 [18763]: "I would expect traces to show
-// me all activity across all nodes"), and each machine sends only its own agents. These make them one: a thread's
-// waterfall from every machine, and one Live list where a thread with runs on several machines is one trace. Span
+// me all activity across all nodes"), and each machine sends only its own agents. These make them one: a channel's
+// waterfall from every machine, and one Live list where a channel with runs on several machines is one trace. Span
 // ids repeat across machines (`a:<handle>` after a move; patchbay [18773]), so a merged span's id is its machine and
 // its own id, `mac-m4/a:pm-cli`; an input goes back to the pane it came from with the span's own id (loupe [18774]).
 
@@ -524,7 +524,7 @@ extension PaneTrace {
         return (part, o.span)
     }
 
-    /// Several machines' traces of one thread as one: every span, its id and parent prefixed with its machine, its
+    /// Several machines' traces of one channel as one: every span, its id and parent prefixed with its machine, its
     /// times moved onto the earliest `started`, and the totals added up again (each part's are its own machine's).
     /// Live while any part is.
     static func merged(_ parts: [Part]) -> PaneTrace? {
@@ -553,21 +553,21 @@ extension PaneTrace {
         return PaneTrace(title: parts.first { !$0.trace.title.isEmpty }?.trace.title ?? first.trace.title,
                          state: parts.contains { $0.trace.state == .live } ? .live : .done,
                          started: base, totals: totals, spans: spans,
-                         compact: parts.allSatisfy(\.trace.compact), thread: parts.compactMap(\.trace.thread).first,
+                         compact: parts.allSatisfy(\.trace.compact), channel: parts.compactMap(\.trace.channel).first,
                          machine: nil)
     }
 
     /// The machines a merged trace's agents ran on, by name.
     var machines: [String] { Array(Set(spans.compactMap(\.machine))).sorted() }
 
-    /// Every machine's Live list as one: a thread's traces from several machines merged into one (by `thread`; one
-    /// without a thread stays its machine's own), the running ones first, newest first, then the ones that ended, the
-    /// latest first. Each is keyed by its thread, for its row.
+    /// Every machine's Live list as one: a channel's traces from several machines merged into one (by `channel`; one
+    /// without a channel stays its machine's own), the running ones first, newest first, then the ones that ended, the
+    /// latest first. Each is keyed by its channel, for its row.
     static func live(_ parts: [Part]) -> [(id: String, trace: PaneTrace)] {
         var order: [String] = []
         var byKey: [String: [Part]] = [:]
         for p in parts {
-            let key = p.trace.thread.map { "thread:\($0)" } ?? "\(MachineNames.shared.name(p.machine))/\(p.block)"
+            let key = p.trace.channel.map { "thread:\($0)" } ?? "\(MachineNames.shared.name(p.machine))/\(p.block)"
             if byKey[key] == nil { order.append(key) }
             byKey[key, default: []].append(p)
         }

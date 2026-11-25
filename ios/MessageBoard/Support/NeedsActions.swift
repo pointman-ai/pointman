@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-// Mark complete and Dismiss on every Needs-you item (MB-616; James, thread 649 [18966]: "the "needs you" ones - right
+// Mark complete and Dismiss on every Needs-you item (MB-616; James, channel 649 [18966]: "the "needs you" ones - right
 // click > dismiss / mark complete"), wherever it shows: Needs you's list (the iPhone's tab, the iPad's column and tile,
 // the Mac's panel), the Inbox's Needs you, Today's Waiting on you, a post that's in your Needs you, and its banner.
 // Right-click on the Mac, a long press on the iPhone and iPad, a row's swipe there, and ⌘↩ and ⌘⌫ on the Mac's
@@ -21,7 +21,7 @@ enum NeedsAct: String, CaseIterable, Sendable {
     var short: String { self == .complete ? "Complete" : "Dismiss" }
     /// the toast's
     var said: String { self == .complete ? "Marked complete" : "Dismissed" }
-    /// the toast's for `n` at once (a thread's, MB-623)
+    /// the toast's for `n` at once (a channel's, MB-623)
     func said(_ n: Int) -> String { n == 1 ? said : self == .complete ? "Marked \(n) complete" : "Dismissed \(n)" }
     var symbol: String { self == .complete ? "checkmark.circle" : "xmark.circle" }
     /// its key's action in keys.toml
@@ -78,7 +78,7 @@ struct NeedsPending: Identifiable, Equatable {
     let undoable: Bool
     /// on its way to core: too late to undo
     var going = false
-    /// the acts done together (a thread's Needs-you posts from its row's menu, MB-623): one Undo takes them all back
+    /// the acts done together (a channel's Needs-you posts from its row's menu, MB-623): one Undo takes them all back
     var batch = UUID()
     /// when it was done: the toast shows the newest
     let at = Date()
@@ -125,7 +125,7 @@ extension View {
 #endif
 
 /// "Dismissed · Undo" while the newest act waits to go: at the foot of the Mac's window and of the iPhone's and
-/// iPad's screens, where ArrangedToast is. It goes when the call does. A thread's Needs-you posts done together are
+/// iPad's screens, where ArrangedToast is. It goes when the call does. A channel's Needs-you posts done together are
 /// one ("Dismissed 3"), and so is a Mark as Read (MB-623): Undo takes back the newest.
 struct NeedsUndoToast: View {
     @Environment(AppModel.self) private var model

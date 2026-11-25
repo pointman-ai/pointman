@@ -1,57 +1,57 @@
 import SwiftUI
 
-// A side thread (docs/dev/replies.md): its root, then its replies in time order with their quotes, and a reply
-// box that answers in it, with "Also post in the thread", and Follow. It opens beside its thread inside the thread's
-// own panel on the Mac and tile on the iPad (InPanelSides, SideSplit; James, thread 649 [18017]), and moves to a panel
-// of its own from there (the thread panel kind with a `root`); it's pushed in on the iPhone. Shared with the Mac;
+// A thread (docs/dev/replies.md): its root, then its replies in time order with their quotes, and a reply
+// box that answers in it, with "Also post in the channel", and Follow. It opens beside its channel inside the channel's
+// own panel on the Mac and tile on the iPad (InPanelSides, SideSplit; James, channel 649 [18017]), and moves to a panel
+// of its own from there (the channel panel kind with a `root`); it's pushed in on the iPhone. Shared with the Mac;
 // the rows and the reply box are each app's own.
 
-/// A side thread to open: its thread and its root.
-struct SideRef: Codable, Hashable {
-    let thread: Int
+/// A thread to open: its channel and its root.
+struct ThreadRef: Codable, Hashable {
+    let channel: Int
     let root: Int
 }
 
-/// Side threads open inside their thread's panel, beside its main stream (James, thread 649 [18017]; MB-592), by panel,
+/// Threads open inside their channel's panel, beside its main stream (James, channel 649 [18017]; MB-592), by panel,
 /// and which half of each has the keys. The Mac's Panels and the iPad's TouchTiles keep them, outside core's layout: a
-/// panel's side thread goes when the panel shows anything else (another thread, a layout), and one moved to a panel of
+/// panel's thread goes when the panel shows anything else (another channel, a layout), and one moved to a panel of
 /// its own is that panel's content instead. Plain values, so the tests run it on its own (SideSplitTests).
-struct InPanelSides: Codable, Hashable {
-    /// each split panel's side thread
-    private(set) var open: [UUID: SideRef] = [:]
-    /// the split panels whose side thread has the keys; the rest, their main stream
+struct InPanelThreads: Codable, Hashable {
+    /// each split panel's thread
+    private(set) var open: [UUID: ThreadRef] = [:]
+    /// the split panels whose thread has the keys; the rest, their main stream
     private(set) var keyed: Set<UUID> = []
 
     var isEmpty: Bool { open.isEmpty }
-    func side(in panel: UUID) -> SideRef? { open[panel] }
-    /// whether `panel`'s side thread has its keys
-    func onSide(_ panel: UUID) -> Bool { keyed.contains(panel) && open[panel] != nil }
+    func thread(in panel: UUID) -> ThreadRef? { open[panel] }
+    /// whether `panel`'s thread has its keys
+    func onThread(_ panel: UUID) -> Bool { keyed.contains(panel) && open[panel] != nil }
 
     /// `ref` beside `panel`'s main stream (in place of the one there), with the keys.
-    mutating func show(_ ref: SideRef, in panel: UUID) {
+    mutating func show(_ ref: ThreadRef, in panel: UUID) {
         open[panel] = ref
         keyed.insert(panel)
     }
 
-    /// `panel`'s side thread closed: its main stream has the whole panel and the keys. False if it had none.
+    /// `panel`'s thread closed: its main stream has the whole panel and the keys. False if it had none.
     @discardableResult mutating func close(_ panel: UUID) -> Bool {
         keyed.remove(panel)
         return open.removeValue(forKey: panel) != nil
     }
 
-    /// The keys to `panel`'s side thread (`side`) or its main stream.
-    mutating func setKeys(_ panel: UUID, side: Bool) {
-        if side && open[panel] != nil { keyed.insert(panel) } else { keyed.remove(panel) }
+    /// The keys to `panel`'s thread (`side`) or its main stream.
+    mutating func setKeys(_ panel: UUID, thread: Bool) {
+        if thread && open[panel] != nil { keyed.insert(panel) } else { keyed.remove(panel) }
     }
 
-    /// Only the side threads whose panel still shows their thread's main stream: a panel switched to another thread,
-    /// or closed, closes the one inside it (James: "when we switch to a new thread in that panel the subthread should
+    /// Only the threads whose panel still shows their channel's main stream: a panel switched to another channel,
+    /// or closed, closes the one inside it (James: "when we switch to a new channel in that panel the subthread should
     /// auto-close").
     mutating func keep(in tree: PanelNode) {
         guard !open.isEmpty else { return }
         var shown: [UUID: PanelContent] = [:]
         for p in tree.leaves { shown[p.id] = p.content }
-        let kept = open.filter { id, ref in shown[id]?.isThread(ref.thread) == true }
+        let kept = open.filter { id, ref in shown[id]?.isChannel(ref.channel) == true }
         if kept.count != open.count {
             open = kept
             keyed = keyed.filter { kept[$0] != nil }
@@ -59,15 +59,15 @@ struct InPanelSides: Codable, Hashable {
     }
 }
 
-/// How a panel holds its thread and the side thread open in it: side by side where it's wide enough for two threads,
-/// else the side thread under the thread (James, thread 649 [18017]: "a narrow panel stacks them").
-enum SideSplit {
+/// How a panel holds its channel and the thread open in it: side by side where it's wide enough for two channels,
+/// else the thread under the channel (James, channel 649 [18017]: "a narrow panel stacks them").
+enum ThreadSplit {
     /// the least width for the two side by side
     static let wide: CGFloat = 660
 
     static func axis(_ size: CGSize) -> PanelAxis { size.width >= wide ? .h : .v }
 
-    /// the thread's share of the panel, side by side and stacked, as the line between them was last left (SideSplitView)
+    /// the channel's share of the panel, side by side and stacked, as the line between them was last left (SideSplitView)
     static let shareH = "sideSplit.h"
     static let shareV = "sideSplit.v"
     static let shareStart: (h: Double, v: Double) = (0.5, 0.45)
@@ -76,8 +76,8 @@ enum SideSplit {
         return defaults.object(forKey: shareV) as? Double ?? shareStart.v
     }
 
-    /// The two halves of a panel's `room`, the thread's first, with `share` of it (a 1 pt line between them).
-    static func halves(_ room: CGRect, share: Double) -> (main: CGRect, side: CGRect) {
+    /// The two halves of a panel's `room`, the channel's first, with `share` of it (a 1 pt line between them).
+    static func halves(_ room: CGRect, share: Double) -> (main: CGRect, thread: CGRect) {
         let s = min(0.8, max(0.2, share))
         if axis(room.size) == .h {
             let w = (room.width * s).rounded()
@@ -91,46 +91,46 @@ enum SideSplit {
 
     /// From a split panel's half, the way to its other half (left or right, up or down as they're laid out); nil any
     /// other way, which goes on to the panels beside it.
-    static func across(_ d: PanelDirection, onSide: Bool, axis: PanelAxis) -> Bool {
+    static func across(_ d: PanelDirection, onThread: Bool, axis: PanelAxis) -> Bool {
         guard d.axis == axis else { return false }
-        return onSide ? !d.forward : d.forward
+        return onThread ? !d.forward : d.forward
     }
 }
 
-/// A thread's panel with a side thread open in it (InPanelSides): the thread and the side thread beside it, or under
-/// it in a narrow panel, split where you drag the line between them. The thread stays the same view as the side
-/// thread comes and goes, and as the two go from side by side to one over the other, so its draft and place stay.
-struct SideSplitView<Main: View>: View {
-    let side: SideRef?
-    /// the side thread's buttons: to a panel of its own, and closed
+/// A channel's panel with a thread open in it (InPanelSides): the channel and the thread beside it, or under
+/// it in a narrow panel, split where you drag the line between them. The channel stays the same view as the side
+/// channel comes and goes, and as the two go from side by side to one over the other, so its draft and place stay.
+struct ThreadSplitView<Main: View>: View {
+    let thread: ThreadRef?
+    /// the thread's buttons: to a panel of its own, and closed
     let moveOut: () -> Void
     let close: () -> Void
-    /// a touch or click in a half: the keys to it (true: the side thread's)
+    /// a touch or click in a half: the keys to it (true: the thread's)
     var keys: (Bool) -> Void = { _ in }
     @ViewBuilder var main: Main
-    @AppStorage(SideSplit.shareH) private var shareH = SideSplit.shareStart.h
-    @AppStorage(SideSplit.shareV) private var shareV = SideSplit.shareStart.v
+    @AppStorage(ThreadSplit.shareH) private var shareH = ThreadSplit.shareStart.h
+    @AppStorage(ThreadSplit.shareV) private var shareV = ThreadSplit.shareStart.v
     @State private var dragFrom: Double?
 
     var body: some View {
         GeometryReader { geo in
-            let axis = SideSplit.axis(geo.size)
-            let halves = SideSplit.halves(CGRect(origin: .zero, size: geo.size), share: axis == .h ? shareH : shareV)
+            let axis = ThreadSplit.axis(geo.size)
+            let halves = ThreadSplit.halves(CGRect(origin: .zero, size: geo.size), share: axis == .h ? shareH : shareV)
             let layout = axis == .h ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 main
-                    .frame(width: side == nil ? geo.size.width : halves.main.width,
-                           height: side == nil ? geo.size.height : halves.main.height)
+                    .frame(width: thread == nil ? geo.size.width : halves.main.width,
+                           height: thread == nil ? geo.size.height : halves.main.height)
                     #if os(iOS)
                     // a finger down in a half gives it the keys, as one in a tile focuses the tile (TilePanel)
                     .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in keys(false) },
-                                         including: side == nil ? .subviews : .all)
+                                         including: thread == nil ? .subviews : .all)
                     #endif
-                if let side {
+                if let thread {
                     divider(axis, geo.size)
-                    SideThreadView(thread: side.thread, root: side.root, inPanel: InPanelSide(moveOut: moveOut, close: close))
-                        .id(side.root)
-                        .frame(width: halves.side.width, height: halves.side.height)
+                    ThreadView(channel: thread.channel, root: thread.root, inPanel: InPanelThread(moveOut: moveOut, close: close))
+                        .id(thread.root)
+                        .frame(width: halves.thread.width, height: halves.thread.height)
                         #if os(iOS)
                         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in keys(true) })
                         #endif
@@ -161,74 +161,74 @@ struct SideSplitView<Main: View>: View {
                             if axis == .h { shareH = now } else { shareV = now }
                         }
                         .onEnded { _ in dragFrom = nil })
-                    .onTapGesture(count: 2) { if axis == .h { shareH = SideSplit.shareStart.h } else { shareV = SideSplit.shareStart.v } }
+                    .onTapGesture(count: 2) { if axis == .h { shareH = ThreadSplit.shareStart.h } else { shareV = ThreadSplit.shareStart.v } }
             }
             .zIndex(1)
             .accessibilityHidden(true)
     }
 }
 
-/// A side thread open inside its thread's panel: its header's buttons move it to a panel of its own, or close it.
-struct InPanelSide {
+/// A thread open inside its channel's panel: its header's buttons move it to a panel of its own, or close it.
+struct InPanelThread {
     let moveOut: () -> Void
     let close: () -> Void
 }
 
 extension Notification.Name {
-    /// Open a side thread beside its thread (object: SideRef): the Mac's panels and the iPad's tiles take it.
-    static let openSideThread = Notification.Name("openSideThread")
-    /// Quote a post in its thread's main stream (object: Message): that thread's reply box takes it.
-    static let quoteInThread = Notification.Name("quoteInThread")
+    /// Open a thread beside its channel (object: SideRef): the Mac's panels and the iPad's tiles take it.
+    static let openThread = Notification.Name("openSideThread")
+    /// Quote a post in its channel's main stream (object: Message): that channel's reply box takes it.
+    static let quoteInChannel = Notification.Name("quoteInThread")
 }
 
-enum SideThreads {
-    /// The side thread whose reply box takes the keys as it opens (Reply, Return on a post): once.
+enum Threads {
+    /// The thread whose reply box takes the keys as it opens (Reply, Return on a post): once.
     @MainActor static var typingIn: Int?
-    /// The side thread whose posts take the keys as it opens, its newest picked (the Mac's Return on a post that has one:
-    /// MB-682, James, thread 5179 [23634]): once.
+    /// The thread whose posts take the keys as it opens, its newest picked (the Mac's Return on a post that has one:
+    /// MB-682, James, channel 5179 [23634]): once.
     @MainActor static var readingIn: Int?
 
-    /// Opens a side thread beside its thread; `typing` (Reply, Return on a post), with the reply box ready to type in;
+    /// Opens a thread beside its channel; `typing` (Reply, Return on a post), with the reply box ready to type in;
     /// `reading`, its posts with the keys.
-    @MainActor static func open(_ ref: SideRef, typing: Bool = true, reading: Bool = false) {
+    @MainActor static func open(_ ref: ThreadRef, typing: Bool = true, reading: Bool = false) {
         ready(ref, typing: typing)
         readingIn = reading ? ref.root : nil
-        NotificationCenter.default.post(name: .openSideThread, object: ref)
+        NotificationCenter.default.post(name: .openThread, object: ref)
     }
 
     /// Whether `ref`'s reply box takes the keys as it opens: only when it's opened to reply. Opened to read (its line under
-    /// a post), the keyboard stays down: on a phone it took half the screen (James, thread 649 [20276]).
-    @MainActor static func ready(_ ref: SideRef, typing: Bool) {
+    /// a post), the keyboard stays down: on a phone it took half the screen (James, channel 649 [20276]).
+    @MainActor static func ready(_ ref: ThreadRef, typing: Bool) {
         typingIn = typing ? ref.root : nil
     }
 
-    /// Whether the reply box shows "Also post in the thread" on the iPhone and iPad: while you write a reply (the cursor in
-    /// the box, or something in it), or with it on. The rest of the time the posts have its row (James, thread 649 [20276]).
+    /// Whether the reply box shows "Also post in the channel" on the iPhone and iPad: while you write a reply (the cursor in
+    /// the box, or something in it), or with it on. The rest of the time the posts have its row (James, channel 649 [20276]).
     static func showsAlso(typing: Bool, text: String, files: Bool, on: Bool) -> Bool {
         typing || on || files || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// A side thread opening beside its thread (what takes `.openSideThread`): an open by you, so it marks its newest reply
+    /// A thread opening beside its channel (what takes `.openSideThread`): an open by you, so it marks its newest reply
     /// (ThreadOpens), unless a jump to one of its posts opened it, whose post is marked instead.
-    @MainActor static func opening(_ ref: SideRef) {
-        if PostJumps.shared.fresh(thread: ref.thread, root: ref.root) == nil { ThreadOpens.shared.ask(thread: ref.thread, root: ref.root) }
+    @MainActor static func opening(_ ref: ThreadRef) {
+        if PostJumps.shared.fresh(channel: ref.channel, root: ref.root) == nil { ChannelOpens.shared.ask(channel: ref.channel, root: ref.root) }
     }
 }
 
-/// A side thread's posts' room, as its scroll view has it: how tall what shows of them is, and how far their end is
+/// A thread's posts' room, as its scroll view has it: how tall what shows of them is, and how far their end is
 /// below it.
-struct SideRoom: Equatable {
+struct ThreadRoom: Equatable {
     var shown: CGFloat
     var fromEnd: CGFloat
 
     /// The room shrank from below (the keyboard came up, the row and the box over it grew) while their end was in view:
-    /// it stays in view, as the thread keeps its newest post over the keyboard. Read where you'd scrolled to, it's left.
-    static func keepsEnd(_ old: SideRoom, _ new: SideRoom) -> Bool {
+    /// it stays in view, as the channel keeps its newest post over the keyboard. Read where you'd scrolled to, it's left.
+    static func keepsEnd(_ old: ThreadRoom, _ new: ThreadRoom) -> Bool {
         new.shown < old.shown - 1 && old.fromEnd < 120
     }
 }
 
-struct SideThreadView: View {
+struct ThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(macOS)
@@ -237,10 +237,10 @@ struct SideThreadView: View {
     #else
     @Environment(\.dismiss) private var dismiss
     #endif
-    let thread: Int
+    let channel: Int
     let root: Int
-    /// open inside its thread's panel (SideSplitView): its buttons to a panel of its own and closed; nil, a panel's own
-    var inPanel: InPanelSide? = nil
+    /// open inside its channel's panel (SideSplitView): its buttons to a panel of its own and closed; nil, a panel's own
+    var inPanel: InPanelThread? = nil
 
     /// the root, then its replies
     @State private var posts: [Message] = []
@@ -250,7 +250,7 @@ struct SideThreadView: View {
     @State private var pending: [PendingUpload] = []
     /// the reply in it you're answering (Reply on one), drawn as its quote over the box; nil: the root
     @State private var answer: PostAnswer?
-    @State private var alsoInThread = false
+    @State private var alsoInChannel = false
     @State private var editing: Message?
     @State private var editText = ""
     @State private var deleting: Message?
@@ -263,7 +263,7 @@ struct SideThreadView: View {
     @State private var readsKeys = false
     #endif
     @State private var typeTrigger = 0
-    /// the posts' room in the panel, over the reply box: a short side thread fills it
+    /// the posts' room in the panel, over the reply box: a short thread fills it
     @State private var room: CGFloat = 0
     /// a jump to one of its posts (PostJumps): the post and the ask, the post it landed on (marked until you move on)
     /// and its flash
@@ -274,34 +274,34 @@ struct SideThreadView: View {
     /// the ask that made the mark: only that landing goes with it
     @State private var landedAsk = 0
     /// opening it (ThreadOpens, James 649 [17099]): the ask by you that opened it, and whether where it opened is marked
-    @State private var openAsk: ThreadOpen?
+    @State private var openAsk: ChannelOpen?
     @State private var openMarked = false
-    /// on screen, not under a screen pushed on it (the iPhone's: a jump back to its thread steps back only from the top)
+    /// on screen, not under a screen pushed on it (the iPhone's: a jump back to its channel steps back only from the top)
     @State private var onTop = false
     #if os(macOS)
     @FocusState private var postsFocused: Bool
     #else
-    /// the cursor's in the reply box (Also post in the thread shows while you write)
+    /// the cursor's in the reply box (Also post in the channel shows while you write)
     @State private var typing = false
     #endif
 
     private var rootPost: Message? { posts.first { $0.id == root } }
     private var replies: [Message] { posts.filter { $0.id != root } }
-    private var outgoing: [OutgoingPost] { (model.outbox[thread] ?? []).filter { $0.answer?.sideOf == root } }
-    private var threadTitle: String? { model.knownThread(thread)?.title ?? model.threadCache[thread]?.thread.title }
-    /// "Side thread · @loupe's post" (Replies.sideTitle), as its panel's strip says it
-    private var title: String { rootPost.map { Replies.sideTitle(by: $0.author?.handle) } ?? model.sideTitle(thread: thread, root: root) }
-    /// "Side thread · @loupe's post", the @handle opening their profile (MB-660)
+    private var outgoing: [OutgoingPost] { (model.outbox[channel] ?? []).filter { $0.answer?.inThread == root } }
+    private var channelTitle: String? { model.knownChannel(channel)?.title ?? model.channelCache[channel]?.channel.title }
+    /// "Thread · @loupe's post" (Replies.sideTitle), as its panel's strip says it
+    private var title: String { rootPost.map { Replies.threadTitle(by: $0.author?.handle) } ?? model.threadTitle(channel: channel, root: root) }
+    /// "Thread · @loupe's post", the @handle opening their profile (MB-660)
     private var linkedTitle: AttributedString {
         var out = AttributedString(title)
         if let handle = rootPost?.author?.handle, let r = out.range(of: "@" + handle) { out[r].link = Ref.member(handle) }
         return out
     }
 
-    /// "in <its thread's title>", the title opening the thread
-    private func linkedThread(_ title: String) -> AttributedString {
+    /// "in <its channel's title>", the title opening the channel
+    private func linkedChannel(_ title: String) -> AttributedString {
         var name = AttributedString(title)
-        name.link = Ref.thread(thread)
+        name.link = Ref.channel(channel)
         return AttributedString("in ") + name
     }
 
@@ -346,19 +346,19 @@ struct SideThreadView: View {
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
                                     onEdit: { back(post) },
-                                    onDelete: { model.discard(post.id, in: thread) })
+                                    onDelete: { model.discard(post.id, in: channel) })
                     }
                     Color.clear.frame(height: 9).id("bottom")
                 }
-                // a short side thread sits at the bottom as tall as its room, so it's clicked where it's drawn: put there
+                // a short thread sits at the bottom as tall as its room, so it's clicked where it's drawn: put there
                 // by the scroll view's alignment anchor, it was drawn at the bottom but hit-tested at the top, and a
-                // click on the root's Show more did nothing (James, thread 649 [13552]; the thread's own, 1018 [10811])
+                // click on the root's Show more did nothing (James, channel 649 [13552]; the channel's own, 1018 [10811])
                 .frame(minHeight: room, alignment: .bottom)
             }
             .onScrollGeometryChange(for: CGFloat.self) { g in
                 max(0, g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(.down)
             } action: { _, now in room = now }
-            // it opens at its newest reply; Show more then opens a post downwards, as in the thread, rather than
+            // it opens at its newest reply; Show more then opens a post downwards, as in the channel, rather than
             // keeping the bottom where it was and pushing what you were reading up out of sight
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .overlay {
@@ -367,18 +367,18 @@ struct SideThreadView: View {
                 }
             }
             #if os(iOS)
-            // the keyboard put away as in the thread (James, thread 649 [20276]): drag the posts down (Messages), or tap them
+            // the keyboard put away as in the channel (James, channel 649 [20276]): drag the posts down (Messages), or tap them
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             })
             // the keyboard (and the row and box over it) takes room from below without moving the posts, so at the newest
             // reply the newest went behind it: when the posts' room shrinks at their end, they keep their end in view
-            .onScrollGeometryChange(for: SideRoom.self) { g in
-                SideRoom(shown: (g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(),
+            .onScrollGeometryChange(for: ThreadRoom.self) { g in
+                ThreadRoom(shown: (g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(),
                          fromEnd: (g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY).rounded())
             } action: { old, new in
-                if SideRoom.keepsEnd(old, new) { proxy.scrollTo("bottom", anchor: .bottom) }
+                if ThreadRoom.keepsEnd(old, new) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             #endif
             #if os(macOS)
@@ -391,7 +391,7 @@ struct SideThreadView: View {
                     .accessibilityHidden(true)
             }
             .onChange(of: nav?.postsFocus) { _, now in
-                guard now == true, let nav, nav.panels.focusedSide == SideRef(thread: thread, root: root), !posts.isEmpty else { return }
+                guard now == true, let nav, nav.panels.focusedThread == ThreadRef(channel: channel, root: root), !posts.isEmpty else { return }
                 nav.postsFocus = false
                 if selected == nil || !posts.contains(where: { $0.id == selected }) { selected = posts.last?.id }
                 postsFocused = true
@@ -411,21 +411,21 @@ struct SideThreadView: View {
             }
             #endif
             .jumpToLatest(posts: posts, proxy: proxy)       // above the reply box: the replies that came while you read
-            // over its posts, as a thread's title is, and staying put while they scroll, so it's always clear it's a side
-            // thread (James, thread 649 [17184])
+            // over its posts, as a channel's title is, and staying put while they scroll, so it's always clear it's a side
+            // channel (James, channel 649 [17184])
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let archive = model.archives.state(of: thread) {     // its thread is archived (MB-638): readable, no replies
-                    ArchivedBar(thread: thread, channel: model.knownThread(thread)?.channel, archive: archive)
+                if let archive = model.archives.state(of: channel) {     // its channel is archived (MB-638): readable, no replies
+                    ArchivedBar(channel: channel, oldChannel: model.knownChannel(channel)?.oldChannel, archive: archive)
                 } else {
                     replyBox(proxy)
                 }
             }
-            .environment(\.threadArchived, model.archives.state(of: thread) != nil)
+            .environment(\.channelArchived, model.archives.state(of: channel) != nil)
             .onChange(of: posts.last?.id) { old, _ in
-                model.settleOutbox(thread, with: posts.suffix(8))
+                model.settleOutbox(channel, with: posts.suffix(8))
                 // to the newest as it opens, and to your own reply; someone else's never moves where you're reading
-                // (MB-854, James, thread 649 [34401]): Jump to Latest counts it. A jump's post stays in view.
+                // (MB-854, James, channel 649 [34401]): Jump to Latest counts it. A jump's post stays in view.
                 guard landing.post == nil, old == nil || (model.me != nil && posts.last?.author?.id == model.me?.id) else { return }
                 withAnimation { proxy.scrollTo("bottom") }
             }
@@ -440,10 +440,10 @@ struct SideThreadView: View {
                 if !Task.isCancelled { land(post) }
             }
             .onChange(of: PostJumps.shared.latest) { _, jump in      // a link to one of its posts: there
-                guard let jump, jump.thread == thread else { return }
+                guard let jump, jump.channel == channel else { return }
                 if jump.root == root { landing = JumpLanding(post: jump.post, ask: landing.ask + 1) }
                 #if os(iOS)
-                // to a post in its thread's main stream, on the iPhone: back to the thread it's pushed in on, which goes there
+                // to a post in its channel's main stream, on the iPhone: back to the channel it's pushed in on, which goes there
                 if jump.root == nil, !model.columns, onTop { dismiss() }
                 #endif
             }
@@ -473,59 +473,59 @@ struct SideThreadView: View {
         .task { if model.follows == nil { await model.loadFollows() } }
         .onAppear {                              // opened by a jump to one of its posts: it lands there
             onTop = true
-            if let jump = PostJumps.shared.fresh(thread: thread, root: root) { landing = JumpLanding(post: jump.post, ask: 1) }
-            if openAsk == nil { openAsk = ThreadOpens.shared.fresh(thread: thread, root: root) ?? pushed }   // you opened it
+            if let jump = PostJumps.shared.fresh(channel: channel, root: root) { landing = JumpLanding(post: jump.post, ask: 1) }
+            if openAsk == nil { openAsk = ChannelOpens.shared.fresh(channel: channel, root: root) ?? pushed }   // you opened it
         }
-        .onChange(of: ThreadOpens.shared.latest) { _, open in      // opened again while it's open (Reply, its line): its newest
-            if let open, open.thread == thread, open.root == root { reopened(open) }
+        .onChange(of: ChannelOpens.shared.latest) { _, open in      // opened again while it's open (Reply, its line): its newest
+            if let open, open.channel == channel, open.root == root { reopened(open) }
             #if os(macOS)
-            if SideThreads.readingIn == root { SideThreads.readingIn = nil; readsKeys = true }
+            if Threads.readingIn == root { Threads.readingIn = nil; readsKeys = true }
             #endif
         }
         .onDisappear { onTop = false }
         .onAppear {
             #if os(macOS)
-            if SideThreads.readingIn == root { SideThreads.readingIn = nil; readsKeys = true }
+            if Threads.readingIn == root { Threads.readingIn = nil; readsKeys = true }
             #endif
-            guard SideThreads.typingIn == root else { return }
-            SideThreads.typingIn = nil
+            guard Threads.typingIn == root else { return }
+            Threads.typingIn = nil
             typeTrigger += 1
             #if os(macOS)
             Task { try? await Task.sleep(for: .milliseconds(150)); nav?.replyFocus = true }
             #endif
         }
         // others' posts as they arrive; one events couldn't draw whole (files) reloads it
-        .onChange(of: model.sideArrived[root]) { _, arrived in
+        .onChange(of: model.threadArrived[root]) { _, arrived in
             if let arrived, let merged = Replies.merged(posts, with: arrived) { posts = merged; markRead() }
         }
-        .reload(on: model.sideRevs[root], every: .milliseconds(1500)) { await load() }
-        .onChange(of: model.edited[thread]) { _, now in
-            if let changed = ThreadPages.changed(posts, edited: now ?? [], removed: []) { posts = changed }
+        .reload(on: model.threadRevs[root], every: .milliseconds(1500)) { await load() }
+        .onChange(of: model.edited[channel]) { _, now in
+            if let changed = ChannelPages.changed(posts, edited: now ?? [], removed: []) { posts = changed }
         }
-        .onChange(of: model.removed[thread]) { _, now in
-            if let changed = ThreadPages.changed(posts, edited: [], removed: now ?? []) { posts = changed }
+        .onChange(of: model.removed[channel]) { _, now in
+            if let changed = ChannelPages.changed(posts, edited: [], removed: now ?? []) { posts = changed }
         }
         .onChange(of: model.gaps) { _, _ in Task { await load() } }
     }
 
-    /// Over its posts, pinned: what it is, whose post it's on and the thread it's in, and Follow; then that post as a
-    /// quote's line, which goes to it in the thread (James, thread 649 [14224]).
+    /// Over its posts, pinned: what it is, whose post it's on and the channel it's in, and Follow; then that post as a
+    /// quote's line, which goes to it in the channel (James, channel 649 [14224]).
     private var header: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             HStack(spacing: Space.s) {
-                Image(systemName: Replies.sideSymbol).foregroundStyle(.secondary)
+                Image(systemName: Replies.threadSymbol).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     if showsTitle {
                         Text(linkedTitle).font(.headline).lineLimit(1)
                             .accessibilityIdentifier("side-title")
                     }
-                    if let threadTitle { Text(linkedThread(threadTitle)).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if let channelTitle { Text(linkedChannel(channelTitle)).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: Space.s)
                 followButton
                 if let inPanel { panelButtons(inPanel) }
             }
-            if let r = rootPost { SideRootLine(root: r, keys: rootKeys) { goToRoot() } }
+            if let r = rootPost { ThreadRootLine(root: r, keys: rootKeys) { goToRoot() } }
         }
         .padding(.horizontal, Space.l).padding(.top, Space.m).padding(.bottom, Space.s)
         .frame(maxWidth: .infinity)
@@ -550,9 +550,9 @@ struct SideThreadView: View {
         .accessibilityIdentifier("side-follow")
     }
 
-    /// Inside its thread's panel: to a panel of its own, as side threads opened before (James, thread 649 [18017]), and
-    /// closed, the thread taking the whole panel again.
-    private func panelButtons(_ inPanel: InPanelSide) -> some View {
+    /// Inside its channel's panel: to a panel of its own, as threads opened before (James, channel 649 [18017]), and
+    /// closed, the channel taking the whole panel again.
+    private func panelButtons(_ inPanel: InPanelThread) -> some View {
         Group {
             Button { inPanel.moveOut() } label: {
                 Image(systemName: "rectangle.portrait.and.arrow.right")
@@ -581,32 +581,32 @@ struct SideThreadView: View {
         .foregroundStyle(.secondary)
     }
 
-    /// "Also post in the thread" over the reply box: always on the Mac; on the iPhone and iPad while you write a reply, so
+    /// "Also post in the channel" over the reply box: always on the Mac; on the iPhone and iPad while you write a reply, so
     /// the rest of the time the posts have its row (SideThreads.showsAlso).
     private var showsAlso: Bool {
         #if os(macOS)
         true
         #else
-        SideThreads.showsAlso(typing: typing, text: text, files: !pending.isEmpty, on: alsoInThread)
+        Threads.showsAlso(typing: typing, text: text, files: !pending.isEmpty, on: alsoInChannel)
         #endif
     }
 
-    /// The reply box: what it answers, "Also post in the thread", and the box itself.
+    /// The reply box: what it answers, "Also post in the channel", and the box itself.
     private func replyBox(_ proxy: ScrollViewProxy) -> some View {
         let over = showsAlso || answer?.quote != nil
         return VStack(alignment: .leading, spacing: Space.xs) {
             if over {
-                AnswerBar(answer: $answer, alsoInThread: showsAlso ? $alsoInThread : nil)
+                AnswerBar(answer: $answer, alsoInChannel: showsAlso ? $alsoInChannel : nil)
                     .padding(.horizontal, Space.l)
             }
             #if os(macOS)
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread", sending: false,
-                     mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel), side: root,
+                     mentions: MentionContext(channel: channel, oldChannel: model.knownChannel(channel)?.oldChannel), thread: root,
                      onEscape: posts.isEmpty ? nil : { toPostsUnpicked() }, sendsWhileUploading: true) { sent(proxy) }
                 .keepsDraft($text, place: "side-\(root)")
             #else
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread",
-                     mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel), sending: false,
+                     mentions: MentionContext(channel: channel, oldChannel: model.knownChannel(channel)?.oldChannel), sending: false,
                      focusTrigger: typeTrigger, typing: $typing, sendsWhileUploading: true) { sent(proxy) }
                 .keepsDraft($text, place: "side-\(root)")
             #endif
@@ -618,7 +618,7 @@ struct SideThreadView: View {
     }
 
     @ViewBuilder private func row(_ m: Message, _ proxy: ScrollViewProxy) -> some View {
-        // in a side thread every reply answers its root: only a reply to another reply shows its quote
+        // in a thread every reply answers its root: only a reply to another reply shows its quote
         let quote = m.replyTo != nil && m.replyTo != root ? m.replyQuote : nil
         let on = m.id == landed
         let task = m.id == root ? nil : rootPost?.task?.id      // the root's task: its replies about it leave their chip off
@@ -627,13 +627,13 @@ struct SideThreadView: View {
             MessageRow(message: m, highlighted: on, selected: postsFocused && m.id == selected, quote: quote,
                        onQuote: { id in jump(to: id, proxy) }, onReply: { answerPost(m) },
                        onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m },
-                       threadTask: task, sideRoot: m.id == root, ring: postsFocused && m.id == selected ? ringed : nil)
+                       channelTask: task, threadRoot: m.id == root, ring: postsFocused && m.id == selected ? ringed : nil)
                 .landedMark(on && !(postsFocused && m.id == selected), pulse: pulse && on)
             #else
-            MessageRow(message: m, inThread: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
+            MessageRow(message: m, inChannel: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
                        onReply: { answerPost(m) }, onReact: { e in Task { await react(m, e) } },
-                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m }, threadTask: task,
-                       sideRoot: m.id == root)
+                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m }, channelTask: task,
+                       threadRoot: m.id == root)
                 .landedMark(on, pulse: pulse && on)
             #endif
         }
@@ -642,7 +642,7 @@ struct SideThreadView: View {
 
     /// Reply on a post in it: the box answers that post (the root needs no quote: everything here answers it).
     private func answerPost(_ m: Message) {
-        answer = m.id == root ? nil : PostAnswer(replyTo: m.id, sideOf: root, quote: Replies.quote(of: m))
+        answer = m.id == root ? nil : PostAnswer(replyTo: m.id, inThread: root, quote: Replies.quote(of: m))
         typeTrigger += 1
         #if os(macOS)
         postsFocused = false
@@ -676,10 +676,10 @@ struct SideThreadView: View {
         withAnimation(reduceMotion ? nil : Landed.fade) { landed = nil; pulse = false }
     }
 
-    /// The post it's on, in the thread itself (its line at the top; on the Mac thread.side_root's key): a jump there, its
-    /// thread's panel focused or opened, the post marked. On the iPhone, back to the thread it was pushed in on.
+    /// The post it's on, in the channel itself (its line at the top; on the Mac channel.side_root's key): a jump there, its
+    /// channel's panel focused or opened, the post marked. On the iPhone, back to the channel it was pushed in on.
     private func goToRoot() {
-        let jump = PostJump(thread: thread, post: root)
+        let jump = PostJump(channel: channel, post: root)
         #if os(macOS)
         nav?.go(jump)
         #else
@@ -690,10 +690,10 @@ struct SideThreadView: View {
     private func load() async {
         guard let api = model.api else { return }
         do {
-            let got = try await api.sideThread(root, in: thread)
+            let got = try await api.thread(root, in: channel)
             if got != posts { posts = got }
-            if let handle = got.first(where: { $0.id == root })?.author?.handle, model.sideRoots[root] != handle {
-                model.sideRoots[root] = handle            // its panel's name, before its thread has loaded
+            if let handle = got.first(where: { $0.id == root })?.author?.handle, model.threadRoots[root] != handle {
+                model.threadRoots[root] = handle            // its panel's name, before its channel has loaded
             }
             failure = nil
             if !loaded { markOpening() }          // its replies and what's unread, before this load marks them read
@@ -702,23 +702,23 @@ struct SideThreadView: View {
         } catch { failure = LoadFailure(error) }
     }
 
-    /// On the iPhone a side thread is pushed in by you (Reply, its line, a link): an open, as an ask is elsewhere.
-    private var pushed: ThreadOpen? {
+    /// On the iPhone a thread is pushed in by you (Reply, its line, a link): an open, as an ask is elsewhere.
+    private var pushed: ChannelOpen? {
         #if os(iOS)
-        model.columns ? nil : ThreadOpen(thread: thread, root: root)
+        model.columns ? nil : ChannelOpen(channel: channel, root: root)
         #else
         nil
         #endif
     }
 
-    /// Where it opened, marked as a jump's post is (James, thread 649 [17099]): the first reply you hadn't read, else,
+    /// Where it opened, marked as a jump's post is (James, channel 649 [17099]): the first reply you hadn't read, else,
     /// opened by you (ThreadOpens), the newest; none for the root alone, nor when a jump opened it at a post. The newest
     /// is in view already (it opens at its end), so only the mark comes; an earlier one is gone to, as a jump goes.
     private func markOpening() {
         guard !openMarked else { return }
         openMarked = true
         let r = replies
-        let unread = rootPost?.side?.unread ?? model.threadCache[thread]?.posts.first(where: { $0.id == root })?.side?.unread ?? 0
+        let unread = rootPost?.thread?.unread ?? model.channelCache[channel]?.posts.first(where: { $0.id == root })?.thread?.unread ?? 0
         guard landing.post == nil,
               let post = OpenMark.post(in: r, seen: nil, firstUnread: ReadPlace.firstUnread(in: r, unread: unread, me: model.me?.id),
                                        me: model.me?.id, opened: openAsk != nil) else { return }
@@ -726,30 +726,30 @@ struct SideThreadView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))      // drawn, and at its end
             guard landing.post == nil else { return }           // a jump since: it marks its own post
-            if let open { ThreadOpens.shared.landed(open) }
+            if let open { ChannelOpens.shared.landed(open) }
             if post == r.last?.id { land(post) } else { landing = JumpLanding(post: post, ask: landing.ask + 1) }
         }
     }
 
     /// Opened again by you while it's open: to its newest reply, marked, as a jump goes. Before its first load, that load
     /// marks it.
-    private func reopened(_ open: ThreadOpen) {
+    private func reopened(_ open: ChannelOpen) {
         guard open.n > (openAsk?.n ?? 0) else { return }
         openAsk = open
         guard openMarked, let post = replies.last(where: { !$0.deleted })?.id else { return }
-        ThreadOpens.shared.landed(open)
+        ChannelOpens.shared.landed(open)
         landing = JumpLanding(post: post, ask: landing.ask + 1)
     }
 
-    /// Read to its newest post (its read point, not the thread's), and its line's new count gone.
+    /// Read to its newest post (its read point, not the channel's), and its line's new count gone.
     private func markRead() {
         let r = replies
-        guard let newest = r.last?.id else { return }       // the root alone: a main-stream post, whose read is the thread's
+        guard let newest = r.last?.id else { return }       // the root alone: a main-stream post, whose read is the channel's
         var people: [String] = []
         for h in r.compactMap(\.author?.handle) where !people.contains(h) { people.append(h) }
-        let known = r.isEmpty ? nil : SideInfo(count: r.count, lastAt: r.last?.createdAt, lastId: r.last?.id,
+        let known = r.isEmpty ? nil : ThreadInfo(count: r.count, lastAt: r.last?.createdAt, lastId: r.last?.id,
                                                people: Array(people.prefix(5)), unread: 0)
-        Task { await model.markSideRead(root, in: thread, through: newest, known: known) }
+        Task { await model.markThreadRead(root, in: channel, through: newest, known: known) }
     }
 
     private func sent(_ proxy: ScrollViewProxy) {
@@ -759,13 +759,13 @@ struct SideThreadView: View {
         }
         let uploads = pending.filter { $0.result == nil }
         guard !body.isEmpty || !files.isEmpty || !uploads.isEmpty else { return }
-        let a = PostAnswer(replyTo: answer?.replyTo ?? root, sideOf: root, alsoInThread: alsoInThread, quote: answer?.quote)
+        let a = PostAnswer(replyTo: answer?.replyTo ?? root, inThread: root, alsoInChannel: alsoInChannel, quote: answer?.quote)
         unland()
         text = ""
         pending = []
         answer = nil
-        alsoInThread = false
-        let id = model.queue(body, files: files, uploads: uploads, answer: a, in: thread)
+        alsoInChannel = false
+        let id = model.queue(body, files: files, uploads: uploads, answer: a, in: channel)
         Task {
             try? await Task.sleep(for: .milliseconds(50))
             withAnimation { proxy.scrollTo("bottom") }
@@ -774,13 +774,13 @@ struct SideThreadView: View {
     }
 
     private func deliver(_ id: UUID) async {
-        guard let m = await model.deliver(id, in: thread) else {
-            // its thread archived meanwhile (MB-638): core's words said, and the reply back in the box for when it's unarchived
-            if let post = model.outbox[thread]?.first(where: { $0.id == id }), post.archived { back(post) }
+        guard let m = await model.deliver(id, in: channel) else {
+            // its channel archived meanwhile (MB-638): core's words said, and the reply back in the box for when it's unarchived
+            if let post = model.outbox[channel]?.first(where: { $0.id == id }), post.archived { back(post) }
             return
         }
         withAnimation(.easeOut(duration: 0.2)) {
-            _ = model.unqueue(id, in: thread)
+            _ = model.unqueue(id, in: channel)
             if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }
         }
         if model.following(root) == false { await model.loadFollows() }    // replying follows it
@@ -788,10 +788,10 @@ struct SideThreadView: View {
 
     /// A post that wasn't sent, back in the box.
     private func back(_ post: OutgoingPost) {
-        guard let post = model.unqueue(post.id, in: thread) else { return }
+        guard let post = model.unqueue(post.id, in: channel) else { return }
         text = text.isEmpty ? post.body : text + "\n" + post.body
         if let a = post.answer, a.replyTo != root { answer = a }
-        alsoInThread = post.answer?.alsoInThread ?? false
+        alsoInChannel = post.answer?.alsoInChannel ?? false
     }
 
     private func toggleFollow() async {
@@ -829,7 +829,7 @@ struct SideThreadView: View {
     }
 
     #if os(macOS)
-    /// The posts' keys (keys.toml's `post.*`), as in the thread: Return answers the selected reply here (a side thread has
+    /// The posts' keys (keys.toml's `post.*`), as in the channel: Return answers the selected reply here (a thread has
     /// none of its own), ⇧↩ with its quote; h/l ring its items (MB-682).
     private func postKey(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
         let ids = posts.map(\.id)
@@ -861,11 +861,11 @@ struct SideThreadView: View {
             return .ignored
         }
         if selected == nil, PostKeys.picksFirst(id) { return select(ids.last) }   // none picked (Esc from the box): the newest first
-        if PinKeys.press(id, m, sideRoot: m.id == root, model: model) { return .handled }      // ⇧P, ⌥⇧P (MB-624)
+        if PinKeys.press(id, m, threadRoot: m.id == root, model: model) { return .handled }      // ⇧P, ⌥⇧P (MB-624)
         if ShowInCallKeys.press(id, m, model: model) { return .handled }                       // C (VOICE-16)
         if FoldKeys.press(id, m, model: model) { return .handled }                             // z (MB-685)
-        if let archive = model.archives.state(of: thread), ThreadArchiveKeys.changes.contains(id) {   // MB-638
-            model.notice = ThreadArchiveKeys.refused(archive, model)
+        if let archive = model.archives.state(of: channel), ChannelArchiveKeys.changes.contains(id) {   // MB-638
+            model.notice = ChannelArchiveKeys.refused(archive, model)
             return .handled
         }
         switch id {
@@ -876,7 +876,7 @@ struct SideThreadView: View {
         case "post.react": reacting = true; ringed = nil
         case "post.edit": if mine { editing = m } else { model.notice = "You can only edit your own posts" }
         case "post.delete": if mine { deleting = m } else { model.notice = "You can only delete your own posts" }
-        case "post.reply", "post.open_side": answerPost(m)        // no side thread of a side thread: ↩ answers it here
+        case "post.reply", "post.open_side": answerPost(m)        // no thread of a thread: ↩ answers it here
         case "post.quote": answerPost(m)                           // here, with its quote over the box (the root needs none)
         case "post.item_next", "post.item_previous":    // h/l: the ring on to its next item, or the one before (MB-682)
             let all = items(of: m)
@@ -926,7 +926,7 @@ struct SideThreadView: View {
         return .handled
     }
 
-    /// Esc in its reply box (MB-682, James, thread 5179 [23634]): its posts take the keys with none picked, the draft kept.
+    /// Esc in its reply box (MB-682, James, channel 5179 [23634]): its posts take the keys with none picked, the draft kept.
     private func toPostsUnpicked() {
         reacting = false
         selected = nil
@@ -936,7 +936,7 @@ struct SideThreadView: View {
 
     /// A post's items here, as h/l ring them: each row draws its face; a reply about the root's task leaves its chip off.
     private func items(of m: Message) -> [PostItem] {
-        PostItems.of(m, threadTask: m.id == root ? nil : rootPost?.task?.id, model: model)
+        PostItems.of(m, channelTask: m.id == root ? nil : rootPost?.task?.id, model: model)
     }
 
     /// ↩ on a ringed item: what a click on it does (a task's card gives its Posts the keys, as T does).

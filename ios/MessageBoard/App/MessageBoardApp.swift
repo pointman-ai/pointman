@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // play review audio even with the silent switch on: off the main thread, where it held the first
-        // frame back ~45 ms (iolaunch, thread 7376)
+        // frame back ~45 ms (iolaunch, channel 7376)
         Task.detached(priority: .userInitiated) {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         }
@@ -115,8 +115,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if action != UNNotificationDefaultActionIdentifier, action != UNNotificationDismissActionIdentifier,
            let act = NotificationActions.act(action: action, text: (response as? UNTextInputNotificationResponse)?.userText,
                                              info: info) {
-            if case .open(let thread, let focus) = act {
-                await MainActor.run { model?.openFromPush(.thread(thread, focus: focus)) }
+            if case .open(let channel, let focus) = act {
+                await MainActor.run { model?.openFromPush(.channel(channel, focus: focus)) }
             } else if case .approve(let approval) = act {     // its card, approving: Face ID asks there
                 await MainActor.run { model?.approvalAsked = ApprovalAsked(id: approval, approving: true) }
             } else if let api = await boardAPI() {
@@ -124,9 +124,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
             return
         }
-        let thread = int("thread_id"), channel = int("channel_id"), asset = int("asset_id")
+        let channel = int("thread_id"), oldChannel = int("channel_id"), asset = int("asset_id")
         let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
-        let approval = info["approval"] as? String      // "mac-m4 asks to act as you" (thread 10562)
+        let approval = info["approval"] as? String      // "mac-m4 asks to act as you" (channel 10562)
         let link = (info["link"] as? String).flatMap(URL.init(string:))     // a record's own object (MB-660)
         let list = (info["list"] as? String).flatMap(Tab.init(rawValue:))   // "3 more on Pointman": the Inbox
         await MainActor.run {
@@ -134,8 +134,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             else if let approval { model?.approvalAsked = ApprovalAsked(id: approval) }
             else if let link { UIApplication.shared.open(link) }       // as a link to it opens: onOpenURL
             else if let list { model?.go(list) }
-            else if let thread { model?.openFromPush(.thread(thread, focus: int("message_id"))) }
-            else if let channel { model?.open(.channel(channel, focus: int("message_id")), in: .board) }
+            else if let channel { model?.openFromPush(.channel(channel, focus: int("message_id"))) }
+            else if let oldChannel { model?.open(.oldChannel(oldChannel, focus: int("message_id")), in: .board) }
             else if let asset { model?.open(.asset(asset), in: .board) }
             else { model?.go(to: .needsYou) }             // Needs you: its tab or sheet, or its row in the iPad's columns
         }
@@ -183,10 +183,10 @@ enum BackgroundRefresh {
         let needs = Set((await waiting ?? []).map(\.message.id) + page.items.filter { $0.why == "needs" }.map(\.message.id))
         let key = "lastNotifiedMessage"
         let since = UserDefaults.standard.integer(forKey: key)
-        var fresh: [(Message, String?)] = Banners.posts(page.items, since: since).map { ($0.message, $0.threadTitle) }
+        var fresh: [(Message, String?)] = Banners.posts(page.items, since: since).map { ($0.message, $0.channelTitle) }
         for d in await waiting ?? [] where d.isDecision && d.message.id > since
             && !fresh.contains(where: { $0.0.id == d.message.id }) {
-            fresh.append((d.message, d.thread.title))
+            fresh.append((d.message, d.channel.title))
         }
         fresh.sort { $0.0.id > $1.0.id }
         guard let newest = fresh.first else { return }
@@ -196,7 +196,7 @@ enum BackgroundRefresh {
         for (m, title) in shown.reversed() {
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(
                 identifier: "message-\(m.id)",
-                content: NotificationActions.content(for: m, threadTitle: title, me: me, needs: needs.contains(m.id)),
+                content: NotificationActions.content(for: m, channelTitle: title, me: me, needs: needs.contains(m.id)),
                 trigger: nil))
         }
         if fresh.count > shown.count {                   // and the rest in one line
@@ -233,14 +233,14 @@ enum BackgroundRefresh {
     }
 
     /// A record's banner's userInfo: its acts' (NeedsBanner.info), and what a tap opens (MB-660: it opened Needs you, not
-    /// what the record's about): its button's link when that's one of the board's own (a terminal, a thread), as its
-    /// button opens it, else the thread core gives it; with neither, Needs you still. A web page stays on its button.
+    /// what the record's about): its button's link when that's one of the board's own (a terminal, a channel), as its
+    /// button opens it, else the channel core gives it; with neither, Needs you still. A web page stays on its button.
     static func info(_ r: NeedRecord) -> [String: Any] {
         var info = NeedsBanner.info(r)
         if let url = r.button?.url, AppModel.schemes.contains(url.scheme?.lowercased() ?? "") {
             info["link"] = url.absoluteString
-        } else if let thread = r.thread {
-            info["thread_id"] = thread
+        } else if let channel = r.channel {
+            info["thread_id"] = channel
         }
         return info
     }

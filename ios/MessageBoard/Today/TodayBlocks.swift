@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The blocks Today is made of, drawn in Today's look wherever they are (docs/dev/today.md, "The look stays
-// Today's"; James, thread 7945 [7955]): a `ring` is TodayRing, in Today's row of rings; a `cards` list is
+// Today's"; James, channel 7945 [7955]): a `ring` is TodayRing, in Today's row of rings; a `cards` list is
 // Waiting on you's cards (NeedsYouRow on LookSurface, swiped for Done); a `lines` list is Done today's rows
 // (TodayDoneRow, TodayClosedRow) with "Show all N"; a `checklist` is your todos. PaneBlockView draws these
 // for every pane, Today's sections included, so there's no second look. What's done in them goes out
@@ -506,13 +506,13 @@ extension PaneBlock.Checklist {
     }
 }
 
-/// A todo's text drawn as a post's is (James, thread 649 [9103]): a thread's link as its title, a post's as [N], a
+/// A todo's text drawn as a post's is (James, channel 649 [9103]): a channel's link as its title, a post's as [N], a
 /// file's short, and task refs and web links as links. A tap on the text opens the todo's own link, else the first
 /// in its text; Edit is in its menu.
 @MainActor
 enum TodoText {
     static func attributed(_ text: String, model: AppModel?) -> AttributedString {
-        MessageText.attributed(text, thread: { model?.knownThread($0) }, links: model?.linkRules ?? ExtensionLinks.rules)
+        MessageText.attributed(text, channel: { model?.knownChannel($0) }, links: model?.linkRules ?? ExtensionLinks.rules)
     }
 
     /// What a tap on the text opens: the todo's own link, else the first in its text.

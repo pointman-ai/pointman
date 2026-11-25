@@ -5,7 +5,7 @@ import UIKit
 import AppKit
 #endif
 
-// GitHub through the board's GitHub App (patchbay, thread 1832 [1914]; docs/dev/extensions.md, "The
+// GitHub through the board's GitHub App (patchbay, channel 1832 [1914]; docs/dev/extensions.md, "The
 // GitHub App"): Settings › Extensions › GitHub connects GitHub accounts to the workspace (Connect
 // installs the App in the browser) and picks which channel follows which repo; GitHub link pills in
 // posts show what a PR or issue is now (open, draft, merged, closed) and its CI. Shared with the Mac,
@@ -69,7 +69,7 @@ enum GitHub {
 
     /// Whether a state can still change, so it's worth asking again soon. A commit never changes,
     /// only its checks: one whose checks have passed or failed was asked about every minute while on
-    /// screen, ~10 calls a minute in a thread of commit links (sprint, thread 6216). One with none yet may
+    /// screen, ~10 calls a minute in a channel of commit links (sprint, channel 6216). One with none yet may
     /// be just pushed, its CI not started, so it's asked as before.
     static func settled(_ live: BoardV1.GitHubLink) -> Bool {
         if live.kind == "commit" { return ["passing", "failing"].contains(live.checks ?? "") }
@@ -82,7 +82,7 @@ enum GitHub {
     }
 
     /// "#board-eng and #general", or "Not followed".
-    static func channels(_ ids: [String], names: [String: String]) -> String {
+    static func oldChannels(_ ids: [String], names: [String: String]) -> String {
         let named = ids.map { "#" + (names[$0] ?? $0) }
         switch named.count {
         case 0: return "Not followed"
@@ -134,7 +134,7 @@ enum GitHub {
         let page = account(repo).map { [RefTarget("\(repo) on GitHub", $0, symbol: "safari")] } ?? []
         return page + followedIn.compactMap { ch in
             guard let id = Int(ch.replacingOccurrences(of: "ch_", with: "")) else { return nil }
-            return .channel(id, name: "#" + (names[ch] ?? "channel \(id)"))
+            return .oldChannel(id, name: "#" + (names[ch] ?? "channel \(id)"))
         }
     }
 
@@ -150,11 +150,11 @@ enum GitHub {
 /// installation, so only for accounts it's installed on (anything else can't answer), at most once a
 /// minute a link while it's on screen (ten for one that's settled), and kept on this device between
 /// launches (github-links.json in the board's cache folder): after a launch every pill on screen was
-/// plain until asked again, 13 asks in the sprint thread's first seconds (thread 6216).
+/// plain until asked again, 13 asks in the sprint channel's first seconds (channel 6216).
 ///
 /// Each link has a box of its own, so news of one link re-draws only the posts showing it. In one
 /// shared dictionary, every answer re-laid out every pill post on screen, once per link asked: a
-/// thread full of commit links did that dozens of times as it opened, and the Mac froze (thread 1018).
+/// channel full of commit links did that dozens of times as it opened, and the Mac froze (channel 1018).
 @MainActor
 @Observable
 final class GitHubLinkStates {
@@ -185,7 +185,7 @@ final class GitHubLinkStates {
     /// Whether a link can wait ten minutes before it's asked again: settled (GitHub.settled), or a
     /// commit still without checks after three answers, about three minutes. The repos' commits mostly
     /// have none the GitHub App sees (9 Oct), so asking each every minute for checks that never come was
-    /// ~10 calls a minute in a thread of them; one just pushed whose CI starts within that is still seen.
+    /// ~10 calls a minute in a channel of them; one just pushed whose CI starts within that is still seen.
     func canWait(_ key: String) -> Bool {
         guard let live = boxes[key]?.link else { return false }
         if GitHub.settled(live) { return true }
@@ -501,21 +501,21 @@ struct GitHubSettingsView: View {
         guard let repos else { return nil }
         let have = Set(repos.map { $0.repo.lowercased() })
         var extra: [String: [String]] = [:]
-        for f in follows where !have.contains(f.repo.lowercased()) { extra[f.repo, default: []].append(f.channel) }
+        for f in follows where !have.contains(f.repo.lowercased()) { extra[f.repo, default: []].append(f.oldChannel) }
         let all = repos + extra.map { BoardV1.GitHubRepo(account: String($0.key.split(separator: "/").first ?? ""),
                                                          followedIn: $0.value, isPrivate: false, repo: $0.key) }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return GitHub.ordered(q.isEmpty ? all : all.filter { $0.repo.lowercased().contains(q) })
     }
 
-    private var channelNames: [String: String] {
-        Dictionary(model.channels.map { ("ch_\($0.id)", $0.name ?? $0.title) }, uniquingKeysWith: { a, _ in a })
+    private var oldChannelNames: [String: String] {
+        Dictionary(model.oldChannels.map { ("ch_\($0.id)", $0.name ?? $0.title) }, uniquingKeysWith: { a, _ in a })
     }
 
     private func repoRow(_ r: BoardV1.GitHubRepo) -> some View {
         NavigationLink {
-            GitHubRepoChannels(repo: r.repo, followedIn: r.followedIn, canChange: !guest) { channel, on in
-                try await setFollow(r.repo, channel, on)
+            oldGitHubRepoChannels(repo: r.repo, followedIn: r.followedIn, canChange: !guest) { oldChannel, on in
+                try await setFollow(r.repo, oldChannel, on)
             }
         } label: {
             HStack(spacing: Space.m) {
@@ -523,14 +523,14 @@ struct GitHubSettingsView: View {
                     .accessibilityLabel(r.isPrivate ? "Private" : "Public")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.repo.split(separator: "/").last.map(String.init) ?? r.repo)
-                    Text(r.account + " · " + GitHub.channels(r.followedIn, names: channelNames))
+                    Text(r.account + " · " + GitHub.oldChannels(r.followedIn, names: oldChannelNames))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .accessibilityElement(children: .combine)
         }
         // the row opens which channels follow it; its menu opens the repo on GitHub and each of those channels (MB-660)
-        .contextMenu { RefMenuItems(GitHub.repoTargets(r.repo, followedIn: r.followedIn, names: channelNames)) }
+        .contextMenu { RefMenuItems(GitHub.repoTargets(r.repo, followedIn: r.followedIn, names: oldChannelNames)) }
     }
 
     // MARK: loading and changes
@@ -618,41 +618,41 @@ struct GitHubSettingsView: View {
     }
 
     /// A channel starts or stops following a repo; the list then shows it.
-    private func setFollow(_ repo: String, _ channel: String, _ on: Bool) async throws {
+    private func setFollow(_ repo: String, _ oldChannel: String, _ on: Bool) async throws {
         guard let api = model.api else { return }
         let v1 = BoardV1(api)
         guard let ws = try await model.workspaceID(v1) else { return }
         if on {
-            follows.append(try await v1.follow(repo, in: channel, ws: ws))
+            follows.append(try await v1.follow(repo, in: oldChannel, ws: ws))
         } else {
-            for f in follows where f.repo.lowercased() == repo.lowercased() && f.channel == channel {
+            for f in follows where f.repo.lowercased() == repo.lowercased() && f.oldChannel == oldChannel {
                 try await v1.unfollow(f.id, in: ws)
             }
-            follows.removeAll { $0.repo.lowercased() == repo.lowercased() && $0.channel == channel }
+            follows.removeAll { $0.repo.lowercased() == repo.lowercased() && $0.oldChannel == oldChannel }
         }
         repos = repos?.map { r in
             guard r.repo.lowercased() == repo.lowercased() else { return r }
             var r = r
-            r.followedIn = on ? Array(Set(r.followedIn + [channel])).sorted() : r.followedIn.filter { $0 != channel }
+            r.followedIn = on ? Array(Set(r.followedIn + [oldChannel])).sorted() : r.followedIn.filter { $0 != oldChannel }
             return r
         }
     }
 }
 
 /// The channels a repo posts in: tap one to follow or stop.
-struct GitHubRepoChannels: View {
+struct oldGitHubRepoChannels: View {
     @Environment(AppModel.self) private var model
     let repo: String
     @State var followedIn: [String]
     var canChange = true
-    let change: (_ channel: String, _ on: Bool) async throws -> Void
+    let change: (_ oldChannel: String, _ on: Bool) async throws -> Void
     @State private var working: String?
     @State private var failure: String?
 
     var body: some View {
         Form {
             Section {
-                ForEach(model.channels.filter { $0.kind == "channel" }) { c in
+                ForEach(model.oldChannels.filter { $0.kind == "channel" }) { c in
                     let id = "ch_\(c.id)"
                     let on = followedIn.contains(id)
                     Button {
@@ -672,7 +672,7 @@ struct GitHubRepoChannels: View {
                     .buttonStyle(.plain)
                     .disabled(!canChange || working != nil)
                     .accessibilityAddTraits(on ? .isSelected : [])
-                    .contextMenu { RefMenuItems([.channel(c.id, name: "#" + (c.name ?? c.title))]) }   // a tap follows; this opens it (MB-660)
+                    .contextMenu { RefMenuItems([.oldChannel(c.id, name: "#" + (c.name ?? c.title))]) }   // a tap follows; this opens it (MB-660)
                 }
                 if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
@@ -691,12 +691,12 @@ struct GitHubRepoChannels: View {
         #endif
     }
 
-    private func toggle(_ channel: String, _ on: Bool) async {
-        working = channel
+    private func toggle(_ oldChannel: String, _ on: Bool) async {
+        working = oldChannel
         defer { working = nil }
         do {
-            try await change(channel, on)
-            followedIn = on ? followedIn + [channel] : followedIn.filter { $0 != channel }
+            try await change(oldChannel, on)
+            followedIn = on ? followedIn + [oldChannel] : followedIn.filter { $0 != oldChannel }
             failure = nil
         } catch {
             failure = LoadFailure.line("Didn't go through", error)

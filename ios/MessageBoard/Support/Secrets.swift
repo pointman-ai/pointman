@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import SwiftUI
 
-// Secrets from a reply box, without the value ever being posted (James, thread 2318 [2332]):
+// Secrets from a reply box, without the value ever being posted (James, channel 2318 [2332]):
 // `/secrets add GRAFANA_API_KEY` opens a sheet with a hidden field, the app seals the value to each
 // machine that may open it, and core keeps only the sealed copies (shape in [2333]). An agent's
 // request for a secret is a card on its post (SecretRequestCard) whose "Add it" opens the same sheet
@@ -89,8 +89,8 @@ struct SecretDraft: Identifiable {
     var request: Int? = nil
     /// the agent that asked (request), who gets access once it's in
     var asker: String? = nil
-    /// the thread whose reply box it came from: core says there that it's in (never the value)
-    var thread: Int? = nil
+    /// the channel whose reply box it came from: core says there that it's in (never the value)
+    var channel: Int? = nil
     var access: [String] = []
     /// an extension's form (`/rota add`, Support/ExtensionForms.swift): the name comes from its item
     /// and a label, and the value must fit its pattern
@@ -121,10 +121,10 @@ struct SecretDraft: Identifiable {
     }
 }
 
-/// A reply box's form while it's open, kept outside the views that draw it (the Mac's Navigator keeps one per thread): what's
-/// typed in it, and its sign-in with the link it opened and the code typed for it. A sign-in's page opening beside the thread
-/// re-places the thread's panel, which rebuilt the reply box, and the form went, the code GitHub's page asks for with it
-/// (James, thread 17421 [18748]; EXT-64). In memory only, never saved: the value is a secret.
+/// A reply box's form while it's open, kept outside the views that draw it (the Mac's Navigator keeps one per channel): what's
+/// typed in it, and its sign-in with the link it opened and the code typed for it. A sign-in's page opening beside the channel
+/// re-places the channel's panel, which rebuilt the reply box, and the form went, the code GitHub's page asks for with it
+/// (James, channel 17421 [18748]; EXT-64). In memory only, never saved: the value is a secret.
 @MainActor @Observable
 final class KeptSecretForm {
     /// the form as it opened (the reply box's draft)
@@ -158,7 +158,7 @@ enum VaultWrite {
         let v1 = wire === Wire.shared ? BoardV1(api) : BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: wire))
         let ask = Components.Schemas.CreateSecretVersionRequest(access: draft.access.isEmpty ? nil : draft.access.map { .init($0) },
                                                                request: draft.request.map { .init($0) }, secret: .init(draft.name),
-                                                               thread: draft.thread.map { .init($0) })
+                                                               channel: draft.channel.map { .init($0) })
         let made: Made = try await said(missing: "This board can't take secrets from the app yet.") {
             switch try await v1.client.createSecretVersion(path: .init(workspace_id: ws, secret_id: draft.name), body: .json(ask)) {
             case .created(let made):
@@ -290,7 +290,7 @@ struct SecretSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var draft: SecretDraft
-    /// once it's in the vault (a request's card then says so before the thread reloads)
+    /// once it's in the vault (a request's card then says so before the channel reloads)
     var onStored: () -> Void = {}
     /// closes it where it was opened in place (the Mac); a sheet dismisses itself
     var close: (() -> Void)? = nil
@@ -473,14 +473,14 @@ struct SecretSheet: View {
         finish()
     }
 
-    /// Sign in yourself's pane (EXT-156), or none: on the Mac it opens in a panel beside the thread through the panes'
+    /// Sign in yourself's pane (EXT-156), or none: on the Mac it opens in a panel beside the channel through the panes'
     /// own open (SignInPanes), on the phone over the form (SignInPaneView).
     private func showPane(_ request: PaneRequest?) {
         let was = pane ?? kept?.pane
         guard request != was else { return }
         #if os(macOS)
         if let was { SignInPanes.close(was) }
-        if let request { SignInPanes.open(request, beside: draft.thread) }
+        if let request { SignInPanes.open(request, beside: draft.channel) }
         #endif
         pane = request
         kept?.pane = request
@@ -1101,7 +1101,7 @@ struct SignInSection: View {
     }
 
     /// The link opens once, when it first arrives; once the value is stored, the page it opened goes too
-    /// (`signInDone`; James, Rota thread 8028). Kept first: on the Mac the page's panel re-places the thread's, and this form
+    /// (`signInDone`; James, Rota channel 8028). Kept first: on the Mac the page's panel re-places the channel's, and this form
     /// is made again from `kept`.
     private func show(_ s: ExtensionSignIn.State) {
         now = s
@@ -1163,7 +1163,7 @@ struct SignInSection: View {
     }
 }
 
-/// A sign-in's code to enter on its page (EXT-69; James, thread 17421 [19057]: "the code to enter is very easy to miss - and
+/// A sign-in's code to enter on its page (EXT-69; James, channel 17421 [19057]: "the code to enter is very easy to miss - and
 /// also cannot be copied"): large, monospaced and selectable, with Copy.
 struct SignInCode: View {
     let code: String
@@ -1192,7 +1192,7 @@ struct SignInCode: View {
 }
 
 /// The pages sign-ins opened, by link, and the extension each is for: the Mac's page panel showing one is
-/// named for it ("Rota"), not for the sign-in site's host (James, Rota thread 8028 [8035]).
+/// named for it ("Rota"), not for the sign-in site's host (James, Rota channel 8028 [8035]).
 @MainActor
 enum SignInPages {
     private static var names: [String: String] = [:]
@@ -1207,23 +1207,23 @@ extension Notification.Name {
     /// A sign-in's value is stored: the page its link opened (a panel, a tile, Safari over the app) closes.
     /// The object is the link, as the page was opened with it.
     static let signInDone = Notification.Name("mb.signInDone")
-    /// Sign in yourself's pane (EXT-156), on the Mac: opens beside the thread (object: SignInPanes.Open), and closes once
+    /// Sign in yourself's pane (EXT-156), on the Mac: opens beside the channel (object: SignInPanes.Open), and closes once
     /// it's saved or cancelled (object: its PaneRequest), which ends its session on the machine.
     static let signInPane = Notification.Name("mb.signInPane")
     static let signInPaneDone = Notification.Name("mb.signInPaneDone")
 }
 
 /// Sign in yourself's pane on the Mac (EXT-156): the form asks, the panels open it as they open any extension's pane
-/// beside a thread (Panels.openPane), on the form's machine.
+/// beside a channel (Panels.openPane), on the form's machine.
 enum SignInPanes {
     struct Open {
         let request: PaneRequest
-        /// the thread whose form it's for; nil: where there's room
-        let thread: Int?
+        /// the channel whose form it's for; nil: where there's room
+        let channel: Int?
     }
 
-    static func open(_ request: PaneRequest, beside thread: Int?) {
-        NotificationCenter.default.post(name: .signInPane, object: Open(request: request, thread: thread))
+    static func open(_ request: PaneRequest, beside channel: Int?) {
+        NotificationCenter.default.post(name: .signInPane, object: Open(request: request, channel: channel))
     }
 
     static func close(_ request: PaneRequest) {
@@ -1270,7 +1270,7 @@ struct SecretRequestCard: View {
     let message: Message
     let request: SecretRequest
     @State private var draft: SecretDraft?
-    /// stored from this card, before the thread reloads
+    /// stored from this card, before the channel reloads
     @State private var stored = false
 
     var body: some View {
@@ -1298,7 +1298,7 @@ struct SecretRequestCard: View {
                                         [("@\(request.by)", request.by)] + (storerHandle.map { [(storer ?? "", $0)] } ?? [])))
                     .font(.caption).foregroundStyle(.secondary)
             } else if model.me?.isAgent == false {           // people store secrets; agents ask
-                Button { draft = Self.draft(for: request, post: message.id, thread: message.threadId ?? message.id) } label: {
+                Button { draft = Self.draft(for: request, post: message.id, channel: message.channelId ?? message.id) } label: {
                     Label("Add it", systemImage: "lock.fill").font(.callout.weight(.semibold))
                 }
                 .inkButton()
@@ -1329,10 +1329,10 @@ struct SecretRequestCard: View {
     }
 
     /// Add it: the name asked for, and an ask with `fields` opens the open form with those rows first (MB-926).
-    static func draft(for request: SecretRequest, post: Int, thread: Int) -> SecretDraft {
+    static func draft(for request: SecretRequest, post: Int, channel: Int) -> SecretDraft {
         var d = SecretDraft(name: request.name, request: post)
         d.asker = request.by
-        d.thread = thread
+        d.channel = channel
         if let fields = request.fields, !fields.isEmpty { d.rows = OpenRows(starting: fields) }
         return d
     }
@@ -1343,9 +1343,9 @@ extension View {
     /// empties and the form opens; a value typed with it (pasted whole) is sealed and stored at once, never
     /// posted. Once a secret's in, `post` sends `/secrets add NAME pointman://secret/NAME` from the box. `kept`: the open
     /// form kept outside the box (the Mac), which it's made again from.
-    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, thread: Int?, kept: KeptSecretForm? = nil,
+    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, channel: Int?, kept: KeptSecretForm? = nil,
                         post: @escaping (String) -> Void) -> some View {
-        modifier(SecretCommands(text: text, draft: draft, thread: thread, kept: kept, post: post))
+        modifier(SecretCommands(text: text, draft: draft, channel: channel, kept: kept, post: post))
     }
 }
 
@@ -1353,7 +1353,7 @@ private struct SecretCommands: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var text: String
     @Binding var draft: SecretDraft?
-    let thread: Int?
+    let channel: Int?
     let kept: KeptSecretForm?
     let post: (String) -> Void
 
@@ -1367,7 +1367,7 @@ private struct SecretCommands: ViewModifier {
                     text = ""
                     draft = SecretDraft(form: form)
                     if let label = ExtensionForms.label(now, commands: model.boardCommands) { draft?.label = label }
-                    draft?.thread = thread
+                    draft?.channel = channel
                 }
             }
             .onChange(of: draft?.id) { _, _ in
@@ -1381,7 +1381,7 @@ private struct SecretCommands: ViewModifier {
     }
 
     /// Once a secret's in, by either way: `/secrets add NAME pointman://secret/NAME` from the box, never the bare
-    /// name (James, thread 10399 [15374]: the form's way posted "ELEVENLABS_API_KEY" and no chip).
+    /// name (James, channel 10399 [15374]: the form's way posted "ELEVENLABS_API_KEY" and no chip).
     private func pointer(_ name: String) { post(SecretPointers.command(name)) }
 
     /// Sealed and stored at once; if that fails, the form opens with it and why.
@@ -1403,12 +1403,12 @@ private struct SecretCommands: ViewModifier {
 }
 
 /// A reply box's `/secrets add NAME value`: the value sealed on this device to each machine core names and
-/// stored, as the form stores it, with no thread (the box posts the pointer there itself, so core announces
+/// stored, as the form stores it, with no channel (the box posts the pointer there itself, so core announces
 /// nothing). Only sealed copies leave the device.
 enum SecretCompose {
     static func store(_ draft: SecretDraft, api: API, ws: String, wire: Wire = .shared) async throws -> VaultWrite.Made {
         var d = draft
-        d.thread = nil
+        d.channel = nil
         return try await VaultWrite.store(d, api: api, ws: ws, wire: wire)
     }
 }
@@ -1459,14 +1459,14 @@ private struct SecretFormPlace: ViewModifier {
 
 extension SecretDraft {
     /// What a reply box holds when it's sent, if it's /secrets or an extension's add: the sheet's draft.
-    /// A secret's has no thread: the box posts its pointer there (SecretCompose); an extension's form's
+    /// A secret's has no channel: the box posts its pointer there (SecretCompose); an extension's form's
     /// is announced by core.
-    @MainActor static func taken(from text: String, model: AppModel, thread: Int?) -> SecretDraft? {
+    @MainActor static func taken(from text: String, model: AppModel, channel: Int?) -> SecretDraft? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let found = SecretCommand.parse(t) { return SecretDraft(name: found.name, value: found.value ?? "") }
         var d = ExtensionForms.parse(t, forms: model.extensionForms, commands: model.boardCommands).map(SecretDraft.init(form:))
         if let label = ExtensionForms.label(t, commands: model.boardCommands) { d?.label = label }
-        d?.thread = thread
+        d?.channel = channel
         return d
     }
 }

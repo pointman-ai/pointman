@@ -32,7 +32,7 @@ struct MessageText: View {
     let text: String
     var attachments: [Attachment] = []
     /// the channel of the post it's in: links to threads elsewhere name their channel (BoardLinks)
-    var channel: Int? = nil
+    var oldChannel: Int? = nil
     /// false while it's folded (PostBody): selecting text that's cut off misbehaved on the Mac
     var selectable = true
 
@@ -46,10 +46,10 @@ struct MessageText: View {
     var body: some View {
         let made = TextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                                       uniquingKeysWith: { a, _ in a }),
-                                                   me: model?.me?.handle, here: channel,
+                                                   me: model?.me?.handle, here: oldChannel,
                                                    links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys,
                                                    posted: postedAt, zone: TimeZone.current.identifier),
-                                       thread: { model?.knownThread($0) })
+                                       channel: { model?.knownChannel($0) })
         let attributed = made.text
         Group {
             if made.pills {                     // GitHub links drawn as pills (copy from the post's menu)
@@ -68,16 +68,16 @@ struct MessageText: View {
     /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks),
     /// and `channel` a channel's name.
     static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil,
-                           thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
+                           channel: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                            tasks: Set<String> = TaskRefs.keys,
-                           channel: (Int) -> String? = BoardLinks.channelName,
+                           oldChannel: (Int) -> String? = BoardLinks.oldChannelName,
                            person: (String) -> Bool = MentionLinks.known, posted: Date? = nil) -> AttributedString {
         // core's references first (MB-660): the apps' own passes link what core didn't mark
         let core = PostRefs.linkify(text, PostRefs.refs(for: text))
-        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here, channel: channel),
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), channel: channel, here: here, oldChannel: oldChannel),
                                          run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
-        let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
+        let linked = TaskRefs.linkify(ChannelRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
         let bolded = MentionLinks.linkify(linked, known: person)     // @names bold, opening their profiles (MB-610)
         let timed = LocalTimes.linkify(bolded, posted: posted)       // its UTC times in yours, last: a link of its own (MB-690)
@@ -108,7 +108,7 @@ struct MessageText: View {
     }
 }
 
-/// MessageText's text, made once per text and what it's made with (iothread, thread 7376): a thread's
+/// MessageText's text, made once per text and what it's made with (iothread, channel 7376): a channel's
 /// rows draw again and again as it scrolls and updates, and every draw ran each linkify pass and the
 /// Markdown parser again. A link to a thread or a channel is named from what the app has loaded, so an
 /// entry holds only while those lookups still give what they gave.
@@ -131,8 +131,8 @@ enum TextMemo {
 
     private struct Made {
         let context: Context
-        let threads: [Int: BoardLinks.Place?]
-        let channels: [Int: String?]
+        let channels: [Int: BoardLinks.Place?]
+        let oldChannels: [Int: String?]
         /// the @names it asked whether the app knows (a link to their profile, or bold words)
         let people: [String: Bool]
         let text: AttributedString
@@ -147,33 +147,33 @@ enum TextMemo {
     static let limit = 3000
 
     static func attributed(_ text: String, _ context: Context,
-                           thread: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool) {
+                           channel: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool) {
         let refs = PostRefs.refs(for: text)
-        if let m = made[text], m.context == context, m.refs == refs, m.threads.allSatisfy({ thread($0.key) == $0.value }),
-           m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }),
+        if let m = made[text], m.context == context, m.refs == refs, m.channels.allSatisfy({ channel($0.key) == $0.value }),
+           m.oldChannels.allSatisfy({ BoardLinks.oldChannelName($0.key) == $0.value }),
            m.people.allSatisfy({ MentionLinks.known($0.key) == $0.value }) {
             return (m.text, m.pills)
         }
-        var threads: [Int: BoardLinks.Place?] = [:]
-        var channels: [Int: String?] = [:]
+        var channels: [Int: BoardLinks.Place?] = [:]
+        var oldChannels: [Int: String?] = [:]
         var people: [String: Bool] = [:]
         let out = MessageText.attributed(text, titles: context.titles, me: context.me,
-                                         thread: { id in let place = thread(id); threads.updateValue(place, forKey: id); return place },
+                                         channel: { id in let place = channel(id); channels.updateValue(place, forKey: id); return place },
                                          here: context.here, links: context.links, tasks: context.tasks,
-                                         channel: { id in let name = BoardLinks.channelName(id); channels.updateValue(name, forKey: id); return name },
+                                         oldChannel: { id in let name = BoardLinks.oldChannelName(id); oldChannels.updateValue(name, forKey: id); return name },
                                          person: { h in let known = MentionLinks.known(h); people[h] = known; return known },
                                          posted: context.posted)
         let pills = PillText.has(out, links: context.links)
         if made.count >= limit { made.removeAll(keepingCapacity: true) }
-        made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills, refs: refs)
+        made[text] = Made(context: context, channels: channels, oldChannels: oldChannels, people: people, text: out, pills: pills, refs: refs)
         return (out, pills)
     }
 
     /// Made as MessageText.attributed makes it by default: a list's preview of a post.
-    /// `me`: your handle, so a mention of you is red, as in the thread (MentionsOfYou)
+    /// `me`: your handle, so a mention of you is red, as in the channel (MentionsOfYou)
     static func attributed(_ text: String, me: String? = nil) -> AttributedString {
         attributed(text, .init(titles: [:], me: me, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
-                   thread: { _ in nil }).text
+                   channel: { _ in nil }).text
     }
 }
 
@@ -185,7 +185,7 @@ struct MessageRow: View {
     @Environment(\.openURL) private var openURL
     let message: Message
     var showHeader = true
-    var inThread = false
+    var inChannel = false
     var highlighted = false
     /// shown whole from the start, with no "Show more" (the post you came to read); a post that
     /// only glows as it arrives still folds, or a long one opens and then jumps shut
@@ -193,20 +193,20 @@ struct MessageRow: View {
     /// the post it answers, as a one-line quote above it (Support/Replies.swift); a tap goes there (`onQuote`)
     var quote: ReplyQuote? = nil
     var onQuote: (Int) -> Void = { _ in }
-    /// opens its side thread from the line under it; nil: no line (in the side thread itself)
-    var onSide: (() -> Void)? = nil
-    /// Reply (in its side thread: menu, swipe) and Quote in thread (menu; nil: not offered)
+    /// opens its thread from the line under it; nil: no line (in the thread itself)
+    var onThread: (() -> Void)? = nil
+    /// Reply (in its thread: menu, swipe) and Quote in channel (menu; nil: not offered)
     var onReply: () -> Void = {}
-    var onQuoteInThread: (() -> Void)? = nil
+    var onQuoteInChannel: (() -> Void)? = nil
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
     var onDelete: () -> Void = {}
-    /// the task its thread is about (ForumThread.task's id): a reply about it leaves its chip off (PostTask.chip)
-    var threadTask: String? = nil
-    /// the root on top of its own side thread: its menu offers Pin with side thread (MB-624)
-    var sideRoot = false
-    /// its thread is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
-    @Environment(\.threadArchived) private var archived
+    /// the task its channel is about (ForumThread.task's id): a reply about it leaves its chip off (PostTask.chip)
+    var channelTask: String? = nil
+    /// the root on top of its own thread: its menu offers Pin with thread (MB-624)
+    var threadRoot = false
+    /// its channel is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
+    @Environment(\.channelArchived) private var archived
     /// set in a card's sheet (CardSheet): what it asks (Link to task…) shows over it
     @Environment(\.closeCardSheet) private var closeCardSheet
 
@@ -231,11 +231,11 @@ struct MessageRow: View {
     @State private var codeFrames: [CGRect] = []
 
     /// the chips it shows (MB-526, MB-618, EXT-83): its tasks and its links; none on a deleted post
-    private var chips: [PostChip] { PostChip.on(message, threadTask: threadTask) }
+    private var chips: [PostChip] { PostChip.on(message, channelTask: channelTask) }
 
     /// Name and time; the ✦ on the face says agent, BOT beside the name robot, the machine is in the long-press menu. At
     /// the largest text sizes the time goes under the name: side by side in a narrow column (an iPad's tiles), each broke
-    /// mid-word (iobugs, thread 7376)
+    /// mid-word (iobugs, channel 7376)
     @ViewBuilder private var header: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
@@ -257,7 +257,7 @@ struct MessageRow: View {
     }
 
     var body: some View {
-        let pin = inThread && !message.deleted ? model.pins.kind(of: message) : nil     // yours, pinned (MB-624)
+        let pin = inChannel && !message.deleted ? model.pins.kind(of: message) : nil     // yours, pinned (MB-624)
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
                 profileLink { Avatar(member: message.author) }
@@ -289,7 +289,7 @@ struct MessageRow: View {
                     ExtensionPostBody(message: message)
                 } else if let spec = message.chart {
                     if let caption = message.chartCaption {
-                        MessageText(text: caption, attachments: message.attachments, channel: message.channelId)
+                        MessageText(text: caption, attachments: message.attachments, oldChannel: message.oldChannelId)
                     }
                     ChartCard(spec: spec)
                         .overlay(alignment: .topTrailing) {
@@ -330,11 +330,11 @@ struct MessageRow: View {
                 if !message.reactions.isEmpty {
                     ReactionsRow(reactions: message.reactions, onReact: onReact).disabled(archived)
                 }
-                if let side = message.side, let onSide {
-                    SideThreadLine(side: side, onOpen: onSide)
+                if let thread = message.thread, let onThread {
+                    ThreadLine(thread: thread, onOpen: onThread)
                 }
-                if message.replyCount > 0 && !inThread {
-                    NavigationLink(value: Route.thread(message.id)) {
+                if message.replyCount > 0 && !inChannel {
+                    NavigationLink(value: Route.channel(message.id)) {
                         HStack(spacing: 5) {
                             Image(systemName: "arrowshape.turn.up.left.fill").font(.caption2)
                             Text("\(message.replyCount) repl\(message.replyCount == 1 ? "y" : "ies")")
@@ -380,7 +380,7 @@ struct MessageRow: View {
         .accessibilityAction(named: "Reply") { if !archived { onReply() } }
         .accessibilityAction(named: "Copy link") { copy(PostActions.link(message), "Copied the post's link") }
         .accessibilityAction(named: pin == nil ? "Pin" : "Unpin") {
-            if inThread && !message.deleted { model.pin(message, pin == nil ? .post : nil) }
+            if inChannel && !message.deleted { model.pin(message, pin == nil ? .post : nil) }
         }
         // the lifted post is this row, clipped to it: a folded post's text never spills over the next
         // one (James, 1018 [2911])
@@ -392,7 +392,7 @@ struct MessageRow: View {
     /// (last, in red). Edit opens the full editor; delete asks first.
     @ViewBuilder private var menu: some View {
         if !message.deleted { ShowInCallItem { CallShow.post(message) } }   // first while you're in a call (VOICE-16)
-        if !message.deleted && !archived {             // an archived thread takes no reactions or replies (MB-638)
+        if !message.deleted && !archived {             // an archived channel takes no reactions or replies (MB-638)
             ControlGroup {                              // iOS menus fit three in a row
                 ForEach(Self.quickReactions.prefix(3), id: \.self) { e in Button(e) { onReact(e) } }
             }
@@ -402,14 +402,14 @@ struct MessageRow: View {
         }
         if !archived {
             Button { onReply() } label: {
-                Label(inThread ? (message.sideOf == nil ? "Reply in side thread" : "Reply") : "Reply in thread",
+                Label(inChannel ? (message.inThread == nil ? "Reply in side thread" : "Reply") : "Reply in thread",
                       systemImage: "arrowshape.turn.up.left")
             }
         }
-        if let onQuoteInThread, !message.deleted, !archived {
-            Button { onQuoteInThread() } label: { Label("Quote in thread", systemImage: "quote.opening") }
+        if let onQuoteInChannel, !message.deleted, !archived {
+            Button { onQuoteInChannel() } label: { Label("Quote in thread", systemImage: "quote.opening") }
         }
-        if inThread, message.side != nil, let on = model.following(Replies.root(of: message)) {
+        if inChannel, message.thread != nil, let on = model.following(Replies.root(of: message)) {
             Button {
                 Task {
                     do { try await model.setFollowing(Replies.root(of: message), !on) }
@@ -430,16 +430,16 @@ struct MessageRow: View {
                 Button { Task { await model.unlink(message, from: task) } } label: { Label("Unlink \(task.ref ?? "task")", systemImage: "link.badge.minus") }
             }
         }
-        if inThread {                                   // Pin, Unpin, Pin with side thread (MB-624)
-            PinMenuItems(message: message, sideRoot: sideRoot)
+        if inChannel {                                   // Pin, Unpin, Pin with thread (MB-624)
+            PinMenuItems(message: message, threadRoot: threadRoot)
         }
-        if inThread, let needs = model.needsItem(post: message.id) {     // it's in your Needs you (MB-616)
+        if inChannel, let needs = model.needsItem(post: message.id) {     // it's in your Needs you (MB-616)
             Section("Needs you") { NeedsMenuItems(target: needs) }
         }
         saveMenuItems
         Button { copy(message.body, "Copied the post") } label: { Label("Copy text", systemImage: "doc.on.doc") }
         let tables = PostSegments.tables(message.body)
-        if !tables.isEmpty {                            // a table's cells and rows, tab-separated (thread 649 [10049])
+        if !tables.isEmpty {                            // a table's cells and rows, tab-separated (channel 649 [10049])
             Button { copy(PostSegments.tsv(tables), tables.count == 1 ? "Copied the table" : "Copied the tables") } label: {
                 Label(tables.count == 1 ? "Copy table" : "Copy tables", systemImage: "tablecells")
             }
@@ -481,7 +481,7 @@ struct MessageRow: View {
     private var swipeToReply: some Gesture {
         DragGesture(minimumDistance: 24, coordinateSpace: .named(CodeFrame.space))
             .onChanged { v in
-                guard inThread, !message.deleted, !archived, v.translation.width > 0,
+                guard inChannel, !message.deleted, !archived, v.translation.width > 0,
                       !codeFrames.contains(where: { $0.contains(v.startLocation) }),
                       abs(v.translation.width) > abs(v.translation.height) * 2 else { return }
                 swipe = min(v.translation.width * 0.8, Self.replyAt + 24)
@@ -593,9 +593,9 @@ struct AttachmentsView: View {
         } else {
             let shown = Array(atts.prefix(6))
             let extra = message.attachmentCount - shown.count
-            // A Grid, not a LazyVGrid: six tiles at most, and a lazy grid inside the thread's lazy stack left
+            // A Grid, not a LazyVGrid: six tiles at most, and a lazy grid inside the channel's lazy stack left
             // the stack placing its rows again and again, at 100% CPU for good, once earlier posts had come in
-            // above and you scrolled back down (iothread, thread 7376). Each row has three columns, filled
+            // above and you scrolled back down (iothread, channel 7376). Each row has three columns, filled
             // out with empty cells, so two pictures take two thirds as before.
             Grid(horizontalSpacing: 3, verticalSpacing: 3) {
                 ForEach(Array(stride(from: 0, to: shown.count, by: 3)), id: \.self) { start in
@@ -787,9 +787,9 @@ struct Composer: View {
     var sending: Bool
     /// bump it to put the cursor here (Reply on a post)
     var focusTrigger = 0
-    /// you've put the cursor in the box (the thread closes the agents' rows above it)
+    /// you've put the cursor in the box (the channel closes the agents' rows above it)
     var onFocus: () -> Void = {}
-    /// whether the cursor's in the box, for a caller that shows more while you write (a side thread's Also post in the thread)
+    /// whether the cursor's in the box, for a caller that shows more while you write (a thread's Also post in the channel)
     var typing: Binding<Bool>? = nil
     /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
     var sendsWhileUploading = false
@@ -804,7 +804,7 @@ struct Composer: View {
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
-    /// A thread's reply goes while its files upload (the outbox sends it once they're in: MB-242).
+    /// A channel's reply goes while its files upload (the outbox sends it once they're in: MB-242).
     private var canSend: Bool {
         !sending && (sendsWhileUploading || !uploading) && failed == 0
             && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -847,14 +847,14 @@ struct Composer: View {
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
                 Button {
-                    if let taken = SecretDraft.taken(from: text, model: model, thread: mentions.thread) {
+                    if let taken = SecretDraft.taken(from: text, model: model, channel: mentions.channel) {
                         text = ""                         // never posted
                         secret = taken
                         return
                     }
                     if let name = PrivateCommands.name(text, commands: model.boardCommands) {
                         privateRun = PrivateRun(text: text.trimmingCharacters(in: .whitespacesAndNewlines), name: name,
-                                                thread: mentions.thread)
+                                                channel: mentions.channel)
                         text = ""                         // never posted
                         return
                     }
@@ -878,7 +878,7 @@ struct Composer: View {
         }
         .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
-        .secretCommands($text, draft: $secret, thread: mentions.thread) { line in
+        .secretCommands($text, draft: $secret, channel: mentions.channel) { line in
             let typing = text                             // what you've started since: back once the pointer's sent
             text = line
             onSend()
@@ -919,7 +919,7 @@ struct Composer: View {
 
 /// After a send, the reply box's text field must show what the box holds: nothing. The keyboard can
 /// put text back into the field without SwiftUI hearing of it (a word it was still predicting,
-/// dictation), and on James's iPad a sent reply stayed in the box with Send greyed out (thread
+/// dictation), and on James's iPad a sent reply stayed in the box with Send greyed out (channel
 /// 1018 [2073]). So the focused field is checked, as UIKit has it, as the keyboard settles, and
 /// emptied if it still shows text. The field and the keyboard stay as they are.
 enum KeyboardLeftovers {
@@ -964,12 +964,12 @@ private extension UITextInput where Self: UIView {
 
 /// Where a composer is, so "@" can suggest who's been active there.
 struct MentionContext: Hashable {
-    var thread: Int? = nil
     var channel: Int? = nil
+    var oldChannel: Int? = nil
     var asset: Int? = nil
 }
 
-/// While the word being typed starts with @: who's in this thread, then this board, then the
+/// While the word being typed starts with @: who's in this channel, then this board, then the
 /// agents that would answer now. Sessions working elsewhere, and people who aren't here, only show
 /// up once what you type matches them (dimmed if they wouldn't answer now). Robots come last, under
 /// their own heading: a mention wakes none of them (EXT-83).
@@ -1022,7 +1022,7 @@ struct MentionSuggestions: View {
         }
         .task(id: context) {                 // when the composer appears (or moves to another board)
             candidates = nil
-            if context.thread == nil { await load() }      // a thread's come with it (kept)
+            if context.channel == nil { await load() }      // a channel's come with it (kept)
         }
         .task(id: query != nil) {            // and again on "@" if it's gone stale
             if query == nil || kept != nil || Date().timeIntervalSince(loadedAt) < 30 { return }
@@ -1077,9 +1077,9 @@ struct MentionSuggestions: View {
     }
 
     private func detail(_ c: MentionCandidate) -> String {
-        if let t = c.lastInThread { return "Posted in this thread \(Fmt.ago(t))" }
-        if let t = c.lastInChannel {
-            let board = model.channels.first { $0.id == context.channel }?.title ?? "this board"
+        if let t = c.lastInChannel { return "Posted in this thread \(Fmt.ago(t))" }
+        if let t = c.oldLastInChannel {
+            let board = model.oldChannels.first { $0.id == context.oldChannel }?.title ?? "this board"
             return "Posted in \(board) \(Fmt.ago(t))"
         }
         if let s = c.session {
@@ -1090,12 +1090,12 @@ struct MentionSuggestions: View {
         return c.description ?? c.name
     }
 
-    /// A thread's, as its own answer brought them (include=available), while they're fresh.
-    private var kept: [MentionCandidate]? { context.thread.flatMap { model.api?.keptMentions(thread: $0) } }
+    /// A channel's, as its own answer brought them (include=available), while they're fresh.
+    private var kept: [MentionCandidate]? { context.channel.flatMap { model.api?.keptMentions(channel: $0) } }
 
     private func load() async {
         guard let api = model.api,
-              let got = try? await api.mentionCandidates(thread: context.thread, channel: context.channel,
+              let got = try? await api.mentionCandidates(channel: context.channel, oldChannel: context.oldChannel,
                                                          asset: context.asset) else { return }
         candidates = got
         loadedAt = Date()
@@ -1179,7 +1179,7 @@ struct WorkingRow: View {
     let run: AgentRun
     /// when it said it would be done (Estimate.end), for "14 of ~40 min" and a bar
     var end: Double? = nil
-    /// its line in the thread's status: quiet (maybe stuck) or offline turns the row warm and says so
+    /// its line in the channel's status: quiet (maybe stuck) or offline turns the row warm and says so
     var status: StatusLine? = nil
     var onStop: () -> Void
     /// what it's been doing, opened by a tap on the row

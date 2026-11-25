@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Settings' keys on the Mac (James, 5179 [5994]: never the mouse; thread 649 [9176]: the keyboard map in the
+// Settings' keys on the Mac (James, 5179 [5994]: never the mouse; channel 649 [9176]: the keyboard map in the
 // proposal). Every row of a page is a stop: ↑ and ↓ move between a page's stops in the order they're drawn,
 // Return or Space does the row's action, ← and → change its value (← with nothing to change goes back to the
 // sidebar), ⌫ does its remove. The row the keys are on is drawn in the keys' highlight, as Settings › Keys draws
@@ -148,9 +148,9 @@ struct SettingStopKeys: ViewModifier {
 // MARK: references on a page (MB-660)
 
 // Every name on a Settings page that stands for something (a machine, an agent, an extension, a secret) opens it
-// (James, thread 22216 [22626]: "every place in the ui that references an object … should be clickable to go to that
+// (James, channel 22216 [22626]: "every place in the ui that references an object … should be clickable to go to that
 // thing"). By keys on the Mac each is a stop of its own after its row's (`<row>.ref.<kind>.<name>`): ↓ reaches it,
-// Return opens it, as a click does. No Tab stop per link (loupe, thread 22629 [22787]).
+// Return opens it, as a click does. No Tab stop per link (loupe, channel 22629 [22787]).
 
 extension View {
     /// A link on a Settings page as its own stop: Return or Space opens `url`, as a click or a tap does.

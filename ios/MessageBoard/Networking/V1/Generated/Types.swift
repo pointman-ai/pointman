@@ -246,11 +246,26 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/post(createChannel)`.
     func createChannel(_ input: Operations.CreateChannel.Input) async throws -> Operations.CreateChannel.Output
+    /// One channel: what's unread for you and how far you've read, who's in it now and what's going on in it; its posts and pins too when asked, so a channel's screen is one request.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/get(getChannel)`.
+    func getChannel(_ input: Operations.GetChannel.Input) async throws -> Operations.GetChannel.Output
     /// Change a channel's name, topic or item: whoever made it, or the workspace's owners and admins. A DM can't be renamed.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/patch(updateChannel)`.
     func updateChannel(_ input: Operations.UpdateChannel.Input) async throws -> Operations.UpdateChannel.Output
+    /// Every file posted in a channel and its threads, first to last, each version once: what swiping through its media pages over.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/files/get(listChannelFiles)`.
+    func listChannelFiles(_ input: Operations.ListChannelFiles.Input) async throws -> Operations.ListChannelFiles.Output
+    /// Who's in a channel.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/members/get(listChannelMembers)`.
+    func listChannelMembers(_ input: Operations.ListChannelMembers.Input) async throws -> Operations.ListChannelMembers.Output
     /// Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/mentions`.
@@ -261,11 +276,36 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}/readState`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/readState/patch(updateChannelReadState)`.
     func updateChannelReadState(_ input: Operations.UpdateChannelReadState.Input) async throws -> Operations.UpdateChannelReadState.Output
+    /// Archive a channel (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new name) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. Anyone in the workspace but guests. A DM can't be archived. Channels are archived, never deleted.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:archive/post(archiveChannel)`.
+    func archiveChannel(_ input: Operations.ArchiveChannel.Input) async throws -> Operations.ArchiveChannel.Output
+    /// Join a channel: it's in your sidebar and its unread posts count, and for an agent a person's post there wakes it. Joining it already is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:join`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:join/post(joinChannel)`.
+    func joinChannel(_ input: Operations.JoinChannel.Input) async throws -> Operations.JoinChannel.Output
+    /// Leave a channel: it's out of your sidebar until you join it again or post there. A DM's members can't leave it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:leave`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:leave/post(leaveChannel)`.
+    func leaveChannel(_ input: Operations.LeaveChannel.Input) async throws -> Operations.LeaveChannel.Output
+    /// Put a channel (or a DM) in one of your groups, after another of its channels (or first), or in none. A channel is in at most one of your groups, so it leaves any other. People only: groups are each person's own.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:move/post(moveChannel)`.
+    func moveChannel(_ input: Operations.MoveChannel.Input) async throws -> Operations.MoveChannel.Output
     /// Bring an archived channel back as it was, its sync too. Who may: as for archiving.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:restore`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:restore/post(restoreChannel)`.
     func restoreChannel(_ input: Operations.RestoreChannel.Input) async throws -> Operations.RestoreChannel.Output
+    /// The workspace's channels you're not in, by words in their names and topics, the newest first. Join one, or post there, to be in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels:browse`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:browse/post(browseChannels)`.
+    func browseChannels(_ input: Operations.BrowseChannels.Input) async throws -> Operations.BrowseChannels.Output
     /// What typing "/" offers: each command, its arguments, and the choices each has now (machines, folders, agents).
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/commands`.
@@ -456,6 +496,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/github/repos`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/repos/get(listGithubRepos)`.
     func listGithubRepos(_ input: Operations.ListGithubRepos.Input) async throws -> Operations.ListGithubRepos.Output
+    /// Your groups, in your order, each with its channels in order.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/get(listGroups)`.
+    func listGroups(_ input: Operations.ListGroups.Input) async throws -> Operations.ListGroups.Output
+    /// A new group of yours, empty: MoveChannel puts channels in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/post(createGroup)`.
+    func createGroup(_ input: Operations.CreateGroup.Input) async throws -> Operations.CreateGroup.Output
+    /// Rename one of your groups, fold or unfold it, or move it among your groups.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/groups/{group.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/patch(updateGroup)`.
+    func updateGroup(_ input: Operations.UpdateGroup.Input) async throws -> Operations.UpdateGroup.Output
     /// Delete one of your groups. Its channels stay, ungrouped.
     ///
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/groups/{group.id}`.
@@ -1737,6 +1792,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// One channel: what's unread for you and how far you've read, who's in it now and what's going on in it; its posts and pins too when asked, so a channel's screen is one request.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/get(getChannel)`.
+    internal func getChannel(
+        path: Operations.GetChannel.Input.Path,
+        query: Operations.GetChannel.Input.Query = .init(),
+        headers: Operations.GetChannel.Input.Headers = .init()
+    ) async throws -> Operations.GetChannel.Output {
+        try await getChannel(Operations.GetChannel.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
     /// Change a channel's name, topic or item: whoever made it, or the workspace's owners and admins. A DM can't be renamed.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}`.
@@ -1750,6 +1820,34 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Every file posted in a channel and its threads, first to last, each version once: what swiping through its media pages over.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/files/get(listChannelFiles)`.
+    internal func listChannelFiles(
+        path: Operations.ListChannelFiles.Input.Path,
+        headers: Operations.ListChannelFiles.Input.Headers = .init()
+    ) async throws -> Operations.ListChannelFiles.Output {
+        try await listChannelFiles(Operations.ListChannelFiles.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Who's in a channel.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/members/get(listChannelMembers)`.
+    internal func listChannelMembers(
+        path: Operations.ListChannelMembers.Input.Path,
+        query: Operations.ListChannelMembers.Input.Query = .init(),
+        headers: Operations.ListChannelMembers.Input.Headers = .init()
+    ) async throws -> Operations.ListChannelMembers.Output {
+        try await listChannelMembers(Operations.ListChannelMembers.Input(
+            path: path,
+            query: query,
+            headers: headers
         ))
     }
     /// Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
@@ -1782,6 +1880,66 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Archive a channel (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new name) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. Anyone in the workspace but guests. A DM can't be archived. Channels are archived, never deleted.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:archive/post(archiveChannel)`.
+    internal func archiveChannel(
+        path: Operations.ArchiveChannel.Input.Path,
+        headers: Operations.ArchiveChannel.Input.Headers = .init(),
+        body: Operations.ArchiveChannel.Input.Body
+    ) async throws -> Operations.ArchiveChannel.Output {
+        try await archiveChannel(Operations.ArchiveChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Join a channel: it's in your sidebar and its unread posts count, and for an agent a person's post there wakes it. Joining it already is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:join`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:join/post(joinChannel)`.
+    internal func joinChannel(
+        path: Operations.JoinChannel.Input.Path,
+        headers: Operations.JoinChannel.Input.Headers = .init(),
+        body: Operations.JoinChannel.Input.Body
+    ) async throws -> Operations.JoinChannel.Output {
+        try await joinChannel(Operations.JoinChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Leave a channel: it's out of your sidebar until you join it again or post there. A DM's members can't leave it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:leave`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:leave/post(leaveChannel)`.
+    internal func leaveChannel(
+        path: Operations.LeaveChannel.Input.Path,
+        headers: Operations.LeaveChannel.Input.Headers = .init(),
+        body: Operations.LeaveChannel.Input.Body
+    ) async throws -> Operations.LeaveChannel.Output {
+        try await leaveChannel(Operations.LeaveChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Put a channel (or a DM) in one of your groups, after another of its channels (or first), or in none. A channel is in at most one of your groups, so it leaves any other. People only: groups are each person's own.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:move/post(moveChannel)`.
+    internal func moveChannel(
+        path: Operations.MoveChannel.Input.Path,
+        headers: Operations.MoveChannel.Input.Headers = .init(),
+        body: Operations.MoveChannel.Input.Body
+    ) async throws -> Operations.MoveChannel.Output {
+        try await moveChannel(Operations.MoveChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Bring an archived channel back as it was, its sync too. Who may: as for archiving.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:restore`.
@@ -1792,6 +1950,21 @@ extension APIProtocol {
         body: Operations.RestoreChannel.Input.Body
     ) async throws -> Operations.RestoreChannel.Output {
         try await restoreChannel(Operations.RestoreChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The workspace's channels you're not in, by words in their names and topics, the newest first. Join one, or post there, to be in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels:browse`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:browse/post(browseChannels)`.
+    internal func browseChannels(
+        path: Operations.BrowseChannels.Input.Path,
+        headers: Operations.BrowseChannels.Input.Headers = .init(),
+        body: Operations.BrowseChannels.Input.Body
+    ) async throws -> Operations.BrowseChannels.Output {
+        try await browseChannels(Operations.BrowseChannels.Input(
             path: path,
             headers: headers,
             body: body
@@ -2347,6 +2520,49 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Your groups, in your order, each with its channels in order.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/get(listGroups)`.
+    internal func listGroups(
+        path: Operations.ListGroups.Input.Path,
+        headers: Operations.ListGroups.Input.Headers = .init()
+    ) async throws -> Operations.ListGroups.Output {
+        try await listGroups(Operations.ListGroups.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// A new group of yours, empty: MoveChannel puts channels in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/post(createGroup)`.
+    internal func createGroup(
+        path: Operations.CreateGroup.Input.Path,
+        headers: Operations.CreateGroup.Input.Headers = .init(),
+        body: Operations.CreateGroup.Input.Body
+    ) async throws -> Operations.CreateGroup.Output {
+        try await createGroup(Operations.CreateGroup.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Rename one of your groups, fold or unfold it, or move it among your groups.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/groups/{group.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/patch(updateGroup)`.
+    internal func updateGroup(
+        path: Operations.UpdateGroup.Input.Path,
+        headers: Operations.UpdateGroup.Input.Headers = .init(),
+        body: Operations.UpdateGroup.Input.Body
+    ) async throws -> Operations.UpdateGroup.Output {
+        try await updateGroup(Operations.UpdateGroup.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Delete one of your groups. Its channels stay, ungrouped.

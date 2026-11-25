@@ -37,7 +37,7 @@ struct CommandSuggestions: View {
                     Group {
                         #if os(iOS)
                         // above the keyboard every command was taller than the room: the list ran up under the
-                        // bars and pushed the reply box below the keyboard (iobugs, thread 7376). As tall as its
+                        // bars and pushed the reply box below the keyboard (iobugs, channel 7376). As tall as its
                         // rows up to a few, then it scrolls, as @'s list does
                         UpTo(most: min(listCap, 300)) { ScrollView { rows }.scrollBounceBehavior(.basedOnSize) }
                         #else
@@ -64,7 +64,7 @@ struct CommandSuggestions: View {
         }
         .task(id: text.hasPrefix("/")) {     // on "/" if never loaded or gone stale (machines come and go)
             // what the app has from the last "/", at once; asked again only when "/" is typed, not for
-            // each thread opened (it was three requests a click, MB-311)
+            // each channel opened (it was three requests a click, MB-311)
             if commands == nil, let kept = model.commandMenu { commands = kept }
             if text.hasPrefix("/") || commands == nil, Date().timeIntervalSince(max(loadedAt, model.commandMenuAt)) > 30 { await load() }
         }
@@ -72,7 +72,7 @@ struct CommandSuggestions: View {
 
     /// /secrets, in core's menu's place, as TYPES-8's commands have it (docs/dev/commands.json). `add NAME` is the vault's
     /// form (Support/Secrets.swift), so a value is never posted, only its pointer; `share NAME` posts the pointer of one
-    /// stored already, the chip a tap reveals and copies (thread 649 [15747]); `list`, `get`, `update`, `revoke` and
+    /// stored already, the chip a tap reveals and copies (channel 649 [15747]); `list`, `get`, `update`, `revoke` and
     /// `reveal` are the typed calls, run for you only. The names come from the vault; for update's `--access-add`, the
     /// people and agents who don't have it yet (most recently seen first), and for `--access-remove`, those who do.
     static func secrets(vault: [VaultItem] = [], members: [Member] = []) -> BoardCommand {
@@ -289,7 +289,7 @@ struct CommandSuggestions: View {
     }
 }
 
-/// The admin commands as slash commands (MB-224; James, thread 2318 [3152]; core's half d2acab2):
+/// The admin commands as slash commands (MB-224; James, channel 2318 [3152]; core's half d2acab2):
 /// /member, /token, /machine and /pair, for a workspace's owners and admins. They're run as you
 /// through core (POST …/commands/run) and never posted: the answer, which can hold a new token or a
 /// pairing link, shows in a sheet for you only (PrivateCommandSheet).
@@ -312,12 +312,12 @@ enum PrivateCommands {
     }
 }
 
-/// A private command to run: the whole line, as typed, and the thread it was typed in.
+/// A private command to run: the whole line, as typed, and the channel it was typed in.
 struct PrivateRun: Identifiable {
     let id = UUID()
     let text: String
     let name: String
-    var thread: Int? = nil
+    var channel: Int? = nil
 }
 
 /// A private command's answer, for you only. It runs once as the sheet opens; Copy takes the token
@@ -377,7 +377,7 @@ struct PrivateCommandSheet: View {
     private func go() async {
         guard !asked, reply == nil, problem == nil, let api = model.api else { return }
         asked = true
-        do { reply = try await api.runCommand(run.text, thread: run.thread) } catch { problem = LoadFailure(error).message }
+        do { reply = try await api.runCommand(run.text, channel: run.channel) } catch { problem = LoadFailure(error).message }
     }
 
     private func copy(_ value: String) {

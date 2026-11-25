@@ -5,27 +5,27 @@ import SwiftUI
 // A channel's @N opens the posts it counts (MB-610; James, thread 2141 [18716]: "we have notification alerts, these
 // refer to a specific message but I can't click to go straight to the notified messages"). A click opens the first
 // mention of you there you haven't seen, at the post; each click after opens the next. Core counts a channel's
-// mentions as its posts that @mention you past where you've read their thread to, and lists those posts (GET
+// mentions as its posts that @mention you past where you've read their channel to, and lists those posts (GET
 // …/channels/{ch}/mentions, MB-611). A core from before that works them out from what it does give: the channel's
-// threads, each with where you've read it to (`read_through`) and how many mention you past that, and your inbox's
+// channels, each with where you've read it to (`read_through`) and how many mention you past that, and your inbox's
 // posts that mention you. Shared with the Mac.
 
-/// A mention of you that you haven't seen: its post, in its thread. Where the inbox hasn't the post (an old one, past
-/// its page), its thread, which opens at the first post you haven't read.
+/// A mention of you that you haven't seen: its post, in its channel. Where the inbox hasn't the post (an old one, past
+/// its page), its channel, which opens at the first post you haven't read.
 struct MentionStop: Hashable {
-    let thread: Int
+    let channel: Int
     var post: Int? = nil
     /// where it falls among the channel's, oldest first: its post, or for a thread alone, the post after where you've
     /// read it to
     let order: Int
 
-    /// what it opens, as every link to a post or a thread opens (a side thread's post beside its thread)
-    var url: URL { post.map { Ref.post($0, thread: thread) } ?? Ref.thread(thread) }
+    /// what it opens, as every link to a post or a channel opens (a thread's post beside its channel)
+    var url: URL { post.map { Ref.post($0, channel: channel) } ?? Ref.channel(channel) }
 }
 
 /// The mentions a channel's badge steps through: those you hadn't seen when the walk began, oldest first, and the ones
-/// opened since. Opening one marks its thread read, so core's count drops and they'd go from the list; the walk keeps
-/// them, so the next click opens the next even in the same thread. A walk left for `lasts` starts over.
+/// opened since. Opening one marks its channel read, so core's count drops and they'd go from the list; the walk keeps
+/// them, so the next click opens the next even in the same channel. A walk left for `lasts` starts over.
 struct MentionWalk: Equatable {
     var stops: [MentionStop] = []
     var opened: Set<MentionStop> = []
@@ -35,20 +35,20 @@ struct MentionWalk: Equatable {
 
     /// A channel's mentions of you that you haven't seen, oldest first: for each thread core says has some past where
     /// you've read it to, its posts in your inbox that mention you past that, the newest as many as core counts; for one
-    /// with none there, the thread itself.
-    static func unseen(in channel: Int, threads: [ForumThread], inbox: [InboxItem], me: String) -> [MentionStop] {
+    /// with none there, the channel itself.
+    static func unseen(in oldChannel: Int, channels: [Channel], inbox: [InboxItem], me: String) -> [MentionStop] {
         let me = me.lowercased()
         let mine = inbox.map(\.message).filter { m in
-            m.channelId == channel && !m.deleted && m.mentions.contains { $0.lowercased() == me }
+            m.oldChannelId == oldChannel && !m.deleted && m.mentions.contains { $0.lowercased() == me }
         }
         var stops: [MentionStop] = []
-        for t in threads where t.channelId == channel && t.mentions > 0 {
+        for t in channels where t.oldChannelId == oldChannel && t.mentions > 0 {
             let read = t.readThrough ?? 0
-            let posts = Set(mine.filter { ($0.threadId ?? $0.id) == t.id && $0.id > read }.map(\.id)).sorted().suffix(t.mentions)
+            let posts = Set(mine.filter { ($0.channelId ?? $0.id) == t.id && $0.id > read }.map(\.id)).sorted().suffix(t.mentions)
             if posts.isEmpty {
-                stops.append(MentionStop(thread: t.id, order: read + 1))
+                stops.append(MentionStop(channel: t.id, order: read + 1))
             } else {
-                stops += posts.map { MentionStop(thread: t.id, post: $0, order: $0) }
+                stops += posts.map { MentionStop(channel: t.id, post: $0, order: $0) }
             }
         }
         return stops.sorted { $0.order < $1.order }
@@ -60,7 +60,7 @@ struct MentionWalk: Equatable {
     mutating func next(fresh: [MentionStop], now: Date = Date()) -> MentionStop? {
         if now.timeIntervalSince(at) > Self.lasts { self = MentionWalk() }
         var all = stops
-        for s in fresh where !all.contains(where: { $0.thread == s.thread && $0.post == s.post }) { all.append(s) }
+        for s in fresh where !all.contains(where: { $0.channel == s.channel && $0.post == s.post }) { all.append(s) }
         all.sort { $0.order < $1.order }
         var pick = all.first { !opened.contains($0) }
         if pick == nil {                            // all opened: from the start, with what's unseen now
@@ -97,48 +97,48 @@ extension AppModel {
     /// The link to the next mention of you in a channel, for its @N and the Mac's key on its row (or in one of its threads,
     /// for the thread's @N): core's list of them now (or, from a core without it, the channel's threads and your inbox),
     /// with the walk so far. Nil, saying so, when there's none.
-    func nextMention(in channel: Int, thread: Int? = nil) async -> URL? {
+    func nextMention(in oldChannel: Int, channel: Int? = nil) async -> URL? {
         guard let api, let me = me?.handle else { return nil }
         do {
             let fresh: [MentionStop]
-            if let listed = try await api.mentions(in: channel, thread: thread) {
+            if let listed = try await api.mentions(in: oldChannel, channel: channel) {
                 fresh = listed
             } else {
-                async let threads = api.threads(in: channel, limit: 100)
+                async let channels = api.channels(in: oldChannel, limit: 100)
                 async let inbox = api.inbox(limit: 200)
-                fresh = MentionWalk.unseen(in: channel, threads: try await threads.threads, inbox: try await inbox.items, me: me)
-                    .filter { thread == nil || $0.thread == thread }
+                fresh = MentionWalk.unseen(in: oldChannel, channels: try await channels.channels, inbox: try await inbox.items, me: me)
+                    .filter { channel == nil || $0.channel == channel }
             }
-            if let stop = MentionWalks.shared.next(in: thread.map { "t\($0)" } ?? "c\(channel)", fresh: fresh) { return stop.url }
-            notice = "No mentions of you left in \(thread == nil ? channelName(channel) : "this thread")"
+            if let stop = MentionWalks.shared.next(in: channel.map { "t\($0)" } ?? "c\(oldChannel)", fresh: fresh) { return stop.url }
+            notice = "No mentions of you left in \(channel == nil ? oldChannelName(oldChannel) : "this thread")"
         } catch {
             notice = LoadFailure.line("Couldn't find your mentions", error)
         }
         return nil
     }
 
-    private func channelName(_ id: Int) -> String {
-        guard let c = channels.first(where: { $0.id == id }) else { return "this channel" }
+    private func oldChannelName(_ id: Int) -> String {
+        guard let c = oldChannels.first(where: { $0.id == id }) else { return "this channel" }
         return c.isDM ? c.title : "#" + (c.name ?? c.title)
     }
 }
 
 /// A channel's badge: its @N opens the next mention of you there you haven't seen (MentionWalk); a count of what's new
 /// is only a count.
-struct ChannelBadge: View {
-    let channel: Channel
+struct oldChannelBadge: View {
+    let oldChannel: oldChannel
 
     var body: some View {
-        MentionBadge(unread: channel.unread, mentions: channel.mentions, channel: channel.id)
+        MentionBadge(unread: oldChannel.unread, mentions: oldChannel.mentions, oldChannel: oldChannel.id)
     }
 }
 
 /// A thread row's badge, as a channel's: its @N opens the next mention of you in the thread.
-struct ThreadBadge: View {
-    let thread: ForumThread
+struct ChannelBadge: View {
+    let channel: Channel
 
     var body: some View {
-        MentionBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new", channel: thread.channelId, thread: thread.id)
+        MentionBadge(unread: channel.unread, mentions: channel.mentions, suffix: " new", oldChannel: channel.oldChannelId, channel: channel.id)
     }
 }
 
@@ -149,14 +149,14 @@ struct MentionBadge: View {
     let unread: Int
     let mentions: Int
     var suffix = ""
-    let channel: Int
-    var thread: Int? = nil
+    let oldChannel: Int
+    var channel: Int? = nil
 
     var body: some View {
         if let badge = CountBadge(unread: unread, mentions: mentions, suffix: suffix) {
             if mentions > 0 {
                 Button {
-                    Task { if let url = await model.nextMention(in: channel, thread: thread) { openURL(url) } }
+                    Task { if let url = await model.nextMention(in: oldChannel, channel: channel) { openURL(url) } }
                 } label: { badge }
                     .buttonStyle(.borderless)
                     .accessibilityAddTraits(.isLink)

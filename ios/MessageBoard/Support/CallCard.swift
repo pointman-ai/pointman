@@ -1,6 +1,6 @@
 import SwiftUI
 
-// A call in the thread and while you browse (VOICE-16; docs/dev/calls.md, "The apps"; huddle's brief, 21420 [21490]):
+// A call in the channel and while you browse (VOICE-16; docs/dev/calls.md, "The apps"; huddle's brief, 21420 [21490]):
 // - the call's card, the post with `call` set that is the call's own (Call.post): live, its faces with a speaking ring,
 //   how long, and Join or Open; ended, how long it was, who was in and why it ended. Core puts the transcript on the same
 //   post, a folded list block that PostComponentsView draws under the card. A post shown in the call (ShowInCall, also
@@ -144,11 +144,11 @@ enum CallWords {
         return "Busy: finishing a run" + (b.place.map { " in \($0)" } ?? "")
     }
 
-    /// The same, the run's thread a link (MB-656): its place, else "a run".
+    /// The same, the run's channel a link (MB-656): its place, else "a run".
     static func busyLinked(_ b: CallLook.Busy) -> AttributedString {
         let words = busy(b)
-        guard let thread = b.thread, !b.ending else { return AttributedString(words) }
-        return RefLinks.linked(words, [(b.place ?? "a run", Ref.thread(thread))])
+        guard let channel = b.channel, !b.ending else { return AttributedString(words) }
+        return RefLinks.linked(words, [(b.place ?? "a run", Ref.channel(channel))])
     }
 
     /// the call bar's (VOICE-40): "Loupe finishing a run", "Loupe and Cairn finishing runs"; nil with nobody busy
@@ -332,9 +332,9 @@ struct CallBar: View {
 
     /// "v1 · #pm-voice"
     private func title(_ call: CallLook) -> String {
-        guard let place = model.knownThread(call.thread) else { return "Call" }
-        let channel = model.channels.first { $0.id == place.channel }.flatMap(\.name)
-        return channel.map { "\(place.title) · #\($0)" } ?? place.title
+        guard let place = model.knownChannel(call.channel) else { return "Call" }
+        let oldChannel = model.oldChannels.first { $0.id == place.oldChannel }.flatMap(\.name)
+        return oldChannel.map { "\(place.title) · #\($0)" } ?? place.title
     }
 
     private func sidebar(_ call: CallLook, _ calls: any CallPlace) -> some View {

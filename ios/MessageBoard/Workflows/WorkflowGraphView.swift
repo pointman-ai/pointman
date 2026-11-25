@@ -979,7 +979,7 @@ struct WorkflowGraphPanel: View {
     static var seen: Seen?
 }
 
-/// What a node's details name opens it (MB-660): a run, a post, a thread, a call, a job, a terminal, a pane or an
+/// What a node's details name opens it (MB-660): a run, a post, a channel, a call, a job, a terminal, a pane or an
 /// approval by its id, someone by their @handle, and a handle field's value as written ("= james").
 enum WorkflowValueLinks {
     static func linked(_ line: String, handle: Bool = false) -> AttributedString {
@@ -999,13 +999,13 @@ enum WorkflowValueLinks {
         return RefLinks.linked(line, names.sorted { at($0.name) < at($1.name) })
     }
 
-    /// an id's address, as the board's links have them (thread 22629 [22754])
+    /// an id's address, as the board's links have them (channel 22629 [22754])
     static func url(_ id: String) -> URL? {
         guard let cut = id.firstIndex(of: "_"), let n = Int(id[id.index(after: cut)...]) else { return nil }
         switch id[..<cut] {
         case "run": return Ref.run(id)
         case "post": return URL(string: "pointman://message/\(n)")
-        case "thr": return Ref.thread(n)
+        case "thr": return Ref.channel(n)
         case "call": return Ref.call(id)
         case "term": return Ref.terminal(id)
         case "pane": return Ref.pane(id)

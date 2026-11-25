@@ -2,7 +2,7 @@ import AuthenticationServices
 import Foundation
 import SwiftUI
 
-// What an extension needs from a person (MB-154; James, thread 2255 [2737]; patchbay's shape [2738],
+// What an extension needs from a person (MB-154; James, channel 2255 [2737]; patchbay's shape [2738],
 // interface [2807]): its manifest's [[credentials]], which its node reports with how many this
 // machine already holds. The apps draw each as a form: `/rota add` in a reply box, or Add on its row
 // in Machines, opens the vault's sheet (Support/Secrets.swift) asking for a label when the item has
@@ -94,7 +94,7 @@ struct CredentialForm: Codable, Hashable {
     var missing: Bool { (have ?? 0) < (needed ?? 0) }
 
     /// The vault name for this label: "rota.work". A fixed item takes one for another beside it: `/grok add work` is
-    /// "grok.key.work", the item `/secrets add grok.key.work` makes (EXT-115; James, thread 8028 [28661]).
+    /// "grok.key.work", the item `/secrets add grok.key.work` makes (EXT-115; James, channel 8028 [28661]).
     func name(label: String) -> String {
         if asksLabel { return item.replacingOccurrences(of: "{label}", with: label) }
         return label.isEmpty ? item : "\(item).\(label)"
@@ -153,7 +153,7 @@ struct OpenRow: Identifiable, Hashable {
     var blank: Bool { name.isEmpty && kept.isEmpty }
 }
 
-/// An open form's rows (MB-926; James, thread 40337 [56910]: "the form fields for every task can be completely different"):
+/// An open form's rows (MB-926; James, channel 40337 [56910]: "the form fields for every task can be completely different"):
 /// the ones it starts with (an extension's `fields`, or those an agent's ask_secret names) and the ones the person adds,
 /// each named as they like. 1–24 values in all, each name once, sealed as one record with the shown ones' names in
 /// `plain` (VaultSeal.payload).
@@ -355,7 +355,7 @@ enum ExtensionForms {
     }
 }
 
-/// Signing an extension's account in from the app (MB-216; patchbay's shape, thread 2255 [3156]):
+/// Signing an extension's account in from the app (MB-216; patchbay's shape, channel 2255 [3156]):
 /// core asks the machine's node to start, and its extension gives a link to sign in at, on any
 /// device. The code that page shows goes back through core (kept in memory, given to the node once),
 /// and the node turns it into the value and seals it into the vault as the form's item. The app
@@ -408,7 +408,7 @@ enum ExtensionSignIn {
 
     private static let missing = "This board can't sign extensions in yet."
 
-    /// On the form's one machine: a sign-in names its nodes, and an account's comes down to one (thread 10562 [10822]).
+    /// On the form's one machine: a sign-in names its nodes, and an account's comes down to one (channel 10562 [10822]).
     /// `start`: the https page Sign in yourself opens at (EXT-156).
     static func start(_ f: ExtensionForm, label: String, start: String? = nil, api: API, ws: String) async throws -> State {
         try await VaultWrite.said(missing: missing) {
@@ -452,7 +452,7 @@ enum FinishSignInLink {
     static let notFromPointman = "This sign-in link didn't come from Pointman. Start the sign-in from Pointman."
 }
 
-/// A sign-in that comes back by redirect (MB-820; boardsmith and shipwright, thread 32338 [32573]–[32640]) is given out
+/// A sign-in that comes back by redirect (MB-820; boardsmith and shipwright, channel 32338 [32573]–[32640]) is given out
 /// as this board's go link, `<board>/oauth/go/<hash>`, and only that opens in the system's sign-in window, never a
 /// browser tab or a panel. Core 302s it to the provider's page it holds, the provider sends the window back to core's
 /// callback, and core sends it back to `pointman://finish-sign-in#<token>`, so the token reaches only the sign-in this

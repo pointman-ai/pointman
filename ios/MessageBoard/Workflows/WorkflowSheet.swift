@@ -549,7 +549,7 @@ struct WorkflowTriggerSection: View {
                     .labelsHidden()
                     .accessibilityIdentifier("workflow-event")
                 }
-                Label(Workflows.ownThreads, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                Label(Workflows.ownChannels, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                     .accessibilityIdentifier("workflow-own-threads")
             default:
                 Text("A \(Workflows.triggerName(kind)) trigger: edit it in the file.").foregroundStyle(.secondary)
@@ -753,8 +753,8 @@ struct WorkflowFilterSection: View {
             if parts.count == 2, Int(parts[1]) != nil {
                 let n = String(parts[1])
                 switch parts[0] {
-                case "thr": url = Ref.thread(Int(n)!)
-                case "ch": url = Ref.channel(Int(n)!)
+                case "thr": url = Ref.channel(Int(n)!)
+                case "ch": url = Ref.oldChannel(Int(n)!)
                 case "flow": url = Ref.workflow(v)
                 case "run": url = Ref.run(v)
                 case "job": url = Ref.job(v)
@@ -768,8 +768,8 @@ struct WorkflowFilterSection: View {
                 url = Ref.machine(v)
             }
         case .number(let n) where n == n.rounded() && n > 0:
-            if key == "thread" || key == "thread_id" { url = Ref.thread(Int(n)) }
-            if key == "channel" || key == "channel_id" { url = Ref.channel(Int(n)) }
+            if key == "thread" || key == "thread_id" { url = Ref.channel(Int(n)) }
+            if key == "channel" || key == "channel_id" { url = Ref.oldChannel(Int(n)) }
         default:
             break
         }

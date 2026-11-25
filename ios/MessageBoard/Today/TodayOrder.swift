@@ -4,7 +4,7 @@ import Foundation
 // you could add. Your order is `app.today.sections`, kept in core and copied to ~/.config/pointman/app.toml by
 // your machines' nodes; an edit of that file (or another device's save) while Edit Today is open comes in
 // through `follow` (James, 7945 [8039]: Edit Today stays in step with the config files). Pure, so tests can
-// check it; EditTodayView draws it, from Settings › General › Today's sections (thread 649 [9176]). Shared
+// check it; EditTodayView draws it, from Settings › General › Today's sections (channel 649 [9176]). Shared
 // with the Mac.
 
 struct TodayOrder: Equatable {

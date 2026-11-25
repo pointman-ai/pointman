@@ -284,9 +284,9 @@ struct PaneCallView: View {
         if let callID, model?.calls.mine?.id == callID { Task { await model?.calls.leave() } }
     }
 
-    /// The call's card in its thread (its transcript once it has ended), when core has said which post it is.
+    /// The call's card in its channel (its transcript once it has ended), when core has said which post it is.
     private var openCard: (() -> Void)? {
-        guard let call, let post = call.post, let url = URL(string: PostActions.thread(call.thread, post: post)) else { return nil }
+        guard let call, let post = call.post, let url = URL(string: PostActions.channel(call.channel, post: post)) else { return nil }
         return { openURL(url) }
     }
 
@@ -301,11 +301,11 @@ struct PaneCallView: View {
 }
 
 /// "● Live · 6:12 · direct", ticking each second; "connecting…" until a path attaches. A built-in call is transcribed
-/// into its thread, and says so (huddle, 21420 [21490]: no recording without a sign of it).
+/// into its channel, and says so (huddle, 21420 [21490]: no recording without a sign of it).
 struct CallStatus: View {
     let feed: CallFeed
     var transcribed = false
-    /// opens the call's card in its thread, where its transcript goes once it has ended
+    /// opens the call's card in its channel, where its transcript goes once it has ended
     var card: (() -> Void)? = nil
     /// what this device shares in the call: the red Sharing pill, its tap stopping them
     var sharing: [CallShare] = []
@@ -488,7 +488,7 @@ struct CallFace: View {
     private var name: String { TodayText.member(member.handle, in: model)?.name ?? member.handle }
 }
 
-/// What a busy agent is doing (VOICE-40): "Busy: finishing a run in #pm-voice", the thread a link (MB-656), and Force
+/// What a busy agent is doing (VOICE-40): "Busy: finishing a run in #pm-voice", the channel a link (MB-656), and Force
 /// Invite while there's a run to stop.
 struct CallBusyLine: View {
     let busy: CallLook.Busy
@@ -931,7 +931,7 @@ struct CallInvite: View {
         .accessibilityIdentifier("call-invite-list")
     }
 
-    /// a busy agent: its face dimmed with a clock, what it's busy with (the run's thread a link), and Force Invite beside it
+    /// a busy agent: its face dimmed with a clock, what it's busy with (the run's channel a link), and Force Invite beside it
     private func busyRow(_ b: CallLook.Busy) -> some View {
         HStack(alignment: .center, spacing: Space.s) {
             HandleAvatar(handle: b.handle, size: 22)
@@ -962,7 +962,7 @@ struct CallInvite: View {
             }
         }
         .padding(.vertical, 2)
-        .contextMenu { RefMenuItems([RefTarget.member(b.handle)] + (b.thread.map { [RefTarget.thread($0, title: nil)] } ?? [])) }
+        .contextMenu { RefMenuItems([RefTarget.member(b.handle)] + (b.channel.map { [RefTarget.channel($0, title: nil)] } ?? [])) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-invite-busy-\(b.handle)")
     }
@@ -981,7 +981,7 @@ struct CallInvite: View {
     }
 }
 
-/// An ended call's card in its thread, as core has it now: its words, then its transcript (a folded list of who said
+/// An ended call's card in its channel, as core has it now: its words, then its transcript (a folded list of who said
 /// what, which core adds as the call ends: asked again as the board's events come until it's there).
 struct CallTranscript: View {
     let post: Int
@@ -994,7 +994,7 @@ struct CallTranscript: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.m) {
                 if let card {
-                    if !card.body.isEmpty { MessageText(text: card.body, channel: card.channelId) }     // its refs open, as a post's (MB-660)
+                    if !card.body.isEmpty { MessageText(text: card.body, oldChannel: card.oldChannelId) }     // its refs open, as a post's (MB-660)
                     if let components = card.components { PostComponentsView(components: components) }
                 }
                 if card?.components == nil {

@@ -6423,6 +6423,189 @@ internal enum Operations {
             }
         }
     }
+    /// One channel: what's unread for you and how far you've read, who's in it now and what's going on in it; its posts and pins too when asked, so a channel's screen is one request.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/get(getChannel)`.
+    internal enum GetChannel {
+        internal static let id: Swift.String = "getChannel"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/path/channel.id`.
+                internal var channel_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - channel_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    channel_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.channel_id = channel_id
+                }
+            }
+            internal var path: Operations.GetChannel.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// Its newest posts too (`limit` of them), oldest first: the channel's own, and replies shown in it.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/query/include_posts`.
+                internal var includePosts: Swift.Bool?
+                /// Its pinned links too.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/query/include_pins`.
+                internal var includePins: Swift.Bool?
+                /// With include_posts: how many, 1 to 200 (50 when unset).
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/query/limit`.
+                internal var limit: Swift.Int32?
+                /// Agents' runs going on in it too, newest first.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/query/include_runs`.
+                internal var includeRuns: Swift.Bool?
+                /// Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this channel.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/query/include_available`.
+                internal var includeAvailable: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - includePosts: Its newest posts too (`limit` of them), oldest first: the channel's own, and replies shown in it.
+                ///   - includePins: Its pinned links too.
+                ///   - limit: With include_posts: how many, 1 to 200 (50 when unset).
+                ///   - includeRuns: Agents' runs going on in it too, newest first.
+                ///   - includeAvailable: Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this channel.
+                internal init(
+                    includePosts: Swift.Bool? = nil,
+                    includePins: Swift.Bool? = nil,
+                    limit: Swift.Int32? = nil,
+                    includeRuns: Swift.Bool? = nil,
+                    includeAvailable: Swift.Bool? = nil
+                ) {
+                    self.includePosts = includePosts
+                    self.includePins = includePins
+                    self.limit = limit
+                    self.includeRuns = includeRuns
+                    self.includeAvailable = includeAvailable
+                }
+            }
+            internal var query: Operations.GetChannel.Input.Query
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetChannel.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetChannel.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.GetChannel.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.GetChannel.Input.Path,
+                query: Operations.GetChannel.Input.Query = .init(),
+                headers: Operations.GetChannel.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.GetChannelResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.GetChannelResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GetChannel.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GetChannel.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// GetChannelResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/get(getChannel)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GetChannel.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.GetChannel.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Change a channel's name, topic or item: whoever made it, or the workspace's owners and admins. A DM can't be renamed.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}`.
@@ -6524,6 +6707,303 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.UpdateChannel.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Every file posted in a channel and its threads, first to last, each version once: what swiping through its media pages over.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/files/get(listChannelFiles)`.
+    internal enum ListChannelFiles {
+        internal static let id: Swift.String = "listChannelFiles"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/files/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/files/GET/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/files/GET/path/channel.id`.
+                internal var channel_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - channel_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    channel_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.channel_id = channel_id
+                }
+            }
+            internal var path: Operations.ListChannelFiles.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/files/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListChannelFiles.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListChannelFiles.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListChannelFiles.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.ListChannelFiles.Input.Path,
+                headers: Operations.ListChannelFiles.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/files/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/files/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ListChannelFilesResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ListChannelFilesResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListChannelFiles.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListChannelFiles.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ListChannelFilesResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/files/get(listChannelFiles)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListChannelFiles.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListChannelFiles.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Who's in a channel.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/members/get(listChannelMembers)`.
+    internal enum ListChannelMembers {
+        internal static let id: Swift.String = "listChannelMembers"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/path/channel.id`.
+                internal var channel_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - channel_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    channel_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.channel_id = channel_id
+                }
+            }
+            internal var path: Operations.ListChannelMembers.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// The page after this one: the `next` of the last.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/query/after`.
+                internal var after: Swift.String?
+                /// How many at most.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/query/limit`.
+                internal var limit: Swift.Int32?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - after: The page after this one: the `next` of the last.
+                ///   - limit: How many at most.
+                internal init(
+                    after: Swift.String? = nil,
+                    limit: Swift.Int32? = nil
+                ) {
+                    self.after = after
+                    self.limit = limit
+                }
+            }
+            internal var query: Operations.ListChannelMembers.Input.Query
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListChannelMembers.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListChannelMembers.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListChannelMembers.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.ListChannelMembers.Input.Path,
+                query: Operations.ListChannelMembers.Input.Query = .init(),
+                headers: Operations.ListChannelMembers.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}/members/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ListChannelMembersResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ListChannelMembersResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListChannelMembers.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListChannelMembers.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ListChannelMembersResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/members/get(listChannelMembers)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListChannelMembers.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListChannelMembers.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -6873,6 +7353,582 @@ internal enum Operations {
             }
         }
     }
+    /// Archive a channel (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new name) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. Anyone in the workspace but guests. A DM can't be archived. Channels are archived, never deleted.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:archive/post(archiveChannel)`.
+    internal enum ArchiveChannel {
+        internal static let id: Swift.String = "archiveChannel"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:archive/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:archive/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:archive/POST/path/channel.id`.
+                internal var channel_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - channel_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    channel_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.channel_id = channel_id
+                }
+            }
+            internal var path: Operations.ArchiveChannel.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:archive/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ArchiveChannel.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ArchiveChannel.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ArchiveChannel.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:archive/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:archive/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ArchiveChannelRequest)
+            }
+            internal var body: Operations.ArchiveChannel.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ArchiveChannel.Input.Path,
+                headers: Operations.ArchiveChannel.Input.Headers = .init(),
+                body: Operations.ArchiveChannel.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:archive/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:archive/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ArchiveChannelResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ArchiveChannelResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ArchiveChannel.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ArchiveChannel.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ArchiveChannelResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:archive/post(archiveChannel)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ArchiveChannel.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ArchiveChannel.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Join a channel: it's in your sidebar and its unread posts count, and for an agent a person's post there wakes it. Joining it already is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:join`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:join/post(joinChannel)`.
+    internal enum JoinChannel {
+        internal static let id: Swift.String = "joinChannel"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:join/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:join/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:join/POST/path/channel.id`.
+                internal var channel_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - channel_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    channel_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.channel_id = channel_id
+                }
+            }
+            internal var path: Operations.JoinChannel.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:join/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.JoinChannel.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.JoinChannel.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.JoinChannel.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:join/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:join/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.JoinChannelRequest)
+            }
+            internal var body: Operations.JoinChannel.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.JoinChannel.Input.Path,
+                headers: Operations.JoinChannel.Input.Headers = .init(),
+                body: Operations.JoinChannel.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:join/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:join/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.JoinChannelResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.JoinChannelResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.JoinChannel.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.JoinChannel.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// JoinChannelResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:join/post(joinChannel)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.JoinChannel.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.JoinChannel.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Leave a channel: it's out of your sidebar until you join it again or post there. A DM's members can't leave it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:leave`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:leave/post(leaveChannel)`.
+    internal enum LeaveChannel {
+        internal static let id: Swift.String = "leaveChannel"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:leave/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:leave/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:leave/POST/path/channel.id`.
+                internal var channel_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - channel_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    channel_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.channel_id = channel_id
+                }
+            }
+            internal var path: Operations.LeaveChannel.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:leave/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.LeaveChannel.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.LeaveChannel.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.LeaveChannel.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:leave/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:leave/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.LeaveChannelRequest)
+            }
+            internal var body: Operations.LeaveChannel.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.LeaveChannel.Input.Path,
+                headers: Operations.LeaveChannel.Input.Headers = .init(),
+                body: Operations.LeaveChannel.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:leave/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:leave/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.LeaveChannelResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.LeaveChannelResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.LeaveChannel.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.LeaveChannel.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// LeaveChannelResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:leave/post(leaveChannel)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.LeaveChannel.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.LeaveChannel.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Put a channel (or a DM) in one of your groups, after another of its channels (or first), or in none. A channel is in at most one of your groups, so it leaves any other. People only: groups are each person's own.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:move/post(moveChannel)`.
+    internal enum MoveChannel {
+        internal static let id: Swift.String = "moveChannel"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:move/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:move/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:move/POST/path/channel.id`.
+                internal var channel_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - channel_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    channel_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.channel_id = channel_id
+                }
+            }
+            internal var path: Operations.MoveChannel.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:move/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.MoveChannel.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.MoveChannel.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.MoveChannel.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:move/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:move/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.MoveChannelRequest)
+            }
+            internal var body: Operations.MoveChannel.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.MoveChannel.Input.Path,
+                headers: Operations.MoveChannel.Input.Headers = .init(),
+                body: Operations.MoveChannel.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:move/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels/{channel.id}:move/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.MoveChannelResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.MoveChannelResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.MoveChannel.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.MoveChannel.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// MoveChannelResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:move/post(moveChannel)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.MoveChannel.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.MoveChannel.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Bring an archived channel back as it was, its sync too. Who may: as for archiving.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:restore`.
@@ -6974,6 +8030,143 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.RestoreChannel.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// The workspace's channels you're not in, by words in their names and topics, the newest first. Join one, or post there, to be in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels:browse`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:browse/post(browseChannels)`.
+    internal enum BrowseChannels {
+        internal static let id: Swift.String = "browseChannels"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels:browse/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels:browse/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.BrowseChannels.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels:browse/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.BrowseChannels.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.BrowseChannels.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.BrowseChannels.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels:browse/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels:browse/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.BrowseChannelsRequest)
+            }
+            internal var body: Operations.BrowseChannels.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.BrowseChannels.Input.Path,
+                headers: Operations.BrowseChannels.Input.Headers = .init(),
+                body: Operations.BrowseChannels.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels:browse/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/channels:browse/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.BrowseChannelsResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.BrowseChannelsResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.BrowseChannels.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.BrowseChannels.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// BrowseChannelsResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:browse/post(browseChannels)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.BrowseChannels.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.BrowseChannels.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -12494,6 +13687,415 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.ListGithubRepos.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Your groups, in your order, each with its channels in order.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/get(listGroups)`.
+    internal enum ListGroups {
+        internal static let id: Swift.String = "listGroups"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/GET/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.ListGroups.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListGroups.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListGroups.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListGroups.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.ListGroups.Input.Path,
+                headers: Operations.ListGroups.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ListGroupsResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ListGroupsResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListGroups.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListGroups.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ListGroupsResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/get(listGroups)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListGroups.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListGroups.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// A new group of yours, empty: MoveChannel puts channels in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/post(createGroup)`.
+    internal enum CreateGroup {
+        internal static let id: Swift.String = "createGroup"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.CreateGroup.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CreateGroup.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CreateGroup.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.CreateGroup.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.CreateGroupRequest)
+            }
+            internal var body: Operations.CreateGroup.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.CreateGroup.Input.Path,
+                headers: Operations.CreateGroup.Input.Headers = .init(),
+                body: Operations.CreateGroup.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/POST/responses/201/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/POST/responses/201/content/application\/json`.
+                    case json(Components.Schemas.CreateGroupResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.CreateGroupResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.CreateGroup.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.CreateGroup.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// CreateGroupResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/post(createGroup)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.CreateGroup.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            internal var created: Operations.CreateGroup.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Rename one of your groups, fold or unfold it, or move it among your groups.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/groups/{group.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/patch(updateGroup)`.
+    internal enum UpdateGroup {
+        internal static let id: Swift.String = "updateGroup"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/PATCH/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/PATCH/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/PATCH/path/group.id`.
+                internal var group_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - group_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    group_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.group_id = group_id
+                }
+            }
+            internal var path: Operations.UpdateGroup.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/PATCH/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateGroup.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateGroup.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.UpdateGroup.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/PATCH/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/PATCH/requestBody/content/application\/json`.
+                case json(Components.Schemas.UpdateGroupRequest)
+            }
+            internal var body: Operations.UpdateGroup.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.UpdateGroup.Input.Path,
+                headers: Operations.UpdateGroup.Input.Headers = .init(),
+                body: Operations.UpdateGroup.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/PATCH/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/groups/{group.id}/PATCH/responses/200/content/application\/json`.
+                    case json(Components.Schemas.UpdateGroupResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.UpdateGroupResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.UpdateGroup.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.UpdateGroup.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// UpdateGroupResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/patch(updateGroup)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.UpdateGroup.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.UpdateGroup.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):

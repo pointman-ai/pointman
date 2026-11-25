@@ -53,7 +53,7 @@ struct MachinesView: View {
                     MachineUsageRows(machine: m)                 // what its agents use (resources.md §1)
                 }
             }
-            NewAgentsSection { model.open(.thread($0)) }
+            NewAgentsSection { model.open(.channel($0)) }
             Section {
                 NavigationLink { TelemetryView() } label: {
                     Label("Telemetry", systemImage: "chart.bar.xaxis")
@@ -441,7 +441,7 @@ struct FileBrowserView: View {
                                  : "The Mac is offline; it will do this when it's back.")
         }
         .sheet(item: $sharing) { entry in
-            ShareToThreadSheet(item: .macFile(path: entry.path, name: entry.name))
+            ShareToChannelSheet(item: .macFile(path: entry.path, name: entry.name))
         }
         .sheet(item: $syncing, onDismiss: { Task { await load() } }) { entry in
             SyncSheet(path: entry.path, isFolder: entry.dir)
@@ -468,9 +468,9 @@ struct FileBrowserView: View {
                 Label("Auto-sync to a thread…", systemImage: "arrow.triangle.2.circlepath")
             }
         }
-        if let sync = entry.sync, let thread = sync.threadId {     // the thread it syncs to (MB-660)
+        if let sync = entry.sync, let channel = sync.channelId {     // the channel it syncs to (MB-660)
             Divider()
-            RefMenuItems([.thread(thread, title: sync.threadTitle)])
+            RefMenuItems([.channel(channel, title: sync.channelTitle)])
         }
     }
 
@@ -485,7 +485,7 @@ struct FileBrowserView: View {
                 Text(e.name).lineLimit(1)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
                 if let sync = e.sync {
-                    Label(sync.path == e.path ? "Auto-syncs to “\(sync.threadTitle ?? "a thread")”"
+                    Label(sync.path == e.path ? "Auto-syncs to “\(sync.channelTitle ?? "a thread")”"
                                               : "Auto-synced (\(sync.path))",
                           systemImage: "arrow.triangle.2.circlepath")
                         .font(.caption2.weight(.medium)).foregroundStyle(.tint).lineLimit(1)
@@ -526,7 +526,7 @@ struct RunRow: View {
         let content = HStack(spacing: 10) {
             icon
             VStack(alignment: .leading, spacing: 2) {
-                // the agent's profile; the row opens the run's thread (MB-660)
+                // the agent's profile; the row opens the run's channel (MB-660)
                 RefLink(Ref.member(run.handle)) { Text("@\(run.handle)").font(.subheadline.weight(.semibold)) }
                 Text(detail).font(.caption).foregroundStyle(run.status == "failed" ? Tone.needsYou : .secondary).lineLimit(2)
             }
@@ -534,8 +534,8 @@ struct RunRow: View {
             Text(Fmt.ago(run.startedAt)).font(.mono(.caption2)).foregroundStyle(.secondary)
         }
         Group {
-            if let thread = run.threadId {         // at the post that started it, where a run's link opens (MB-610, MB-660)
-                NavigationLink(value: Route.thread(thread, focus: run.triggerMessageId)) { content }
+            if let channel = run.channelId {         // at the post that started it, where a run's link opens (MB-610, MB-660)
+                NavigationLink(value: Route.channel(channel, focus: run.triggerMessageId)) { content }
             } else {
                 content
             }

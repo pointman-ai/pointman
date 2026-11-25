@@ -1,9 +1,9 @@
 import SwiftUI
 
-// Never lose a post quietly: a reply shows in the thread the moment you send it, greyed until the
+// Never lose a post quietly: a reply shows in the channel the moment you send it, greyed until the
 // board has it. If it can't be sent it stays there as "Not sent", with Retry, until you retry,
-// edit or delete it, even if you leave the thread. Its files can still be uploading: it goes once
-// they're in (MB-242; James, thread 649 [3319]). Shared with the Mac (SwiftUI only).
+// edit or delete it, even if you leave the channel. Its files can still be uploading: it goes once
+// they're in (MB-242; James, channel 649 [3319]). Shared with the Mac (SwiftUI only).
 
 /// A file already uploaded for a post that hasn't been sent yet.
 struct OutgoingFile: Equatable {
@@ -22,9 +22,9 @@ struct OutgoingPost: Identifiable, Equatable {
     var uploads: [PendingUpload] = []
     /// why it wasn't sent; nil while it's sending
     var failed: String?
-    /// what it answers and the side thread it goes in (Support/Replies.swift); nil, a plain post
+    /// what it answers and the thread it goes in (Support/Replies.swift); nil, a plain post
     var answer: PostAnswer? = nil
-    /// core refused it because the thread is archived (MB-638): the thread's view puts it back in the reply box
+    /// core refused it because the channel is archived (MB-638): the channel's view puts it back in the reply box
     var archived = false
 
     /// still uploading some of its files
@@ -37,22 +37,22 @@ struct OutgoingPost: Identifiable, Equatable {
 }
 
 extension AppModel {
-    /// Puts a reply in the thread's outbox and returns its id; `deliver` sends it. `uploads`: its
+    /// Puts a reply in the channel's outbox and returns its id; `deliver` sends it. `uploads`: its
     /// files still on their way up.
     func queue(_ body: String, files: [OutgoingFile], uploads: [PendingUpload] = [], answer: PostAnswer? = nil,
-               in thread: Int) -> UUID {
+               in channel: Int) -> UUID {
         let post = OutgoingPost(body: body, files: files, uploads: uploads, answer: answer)
-        outbox[thread, default: []].append(post)
+        outbox[channel, default: []].append(post)
         Perf.start("send-\(post.id)")                // until core's copy is back (MB-199)
-        Perf.start("shown-\(post.id)")               // until it's drawn in the thread (MB-310)
+        Perf.start("shown-\(post.id)")               // until it's drawn in the channel (MB-310)
         return post.id
     }
 
-    /// Your posts that reached the thread another way first (the events stream, a reload) leave the
+    /// Your posts that reached the channel another way first (the events stream, a reload) leave the
     /// outbox, so a post never shows twice while core's answer to the send is still on its way
     /// (MB-310). Matched one for one by text, oldest first; one that failed stays for you.
-    func settleOutbox(_ thread: Int, with posts: some Sequence<Message>) {
-        guard var queued = outbox[thread], !queued.isEmpty, let me = me?.id else { return }
+    func settleOutbox(_ channel: Int, with posts: some Sequence<Message>) {
+        guard var queued = outbox[channel], !queued.isEmpty, let me = me?.id else { return }
         var changed = false
         for m in posts where m.author?.id == me {
             let body = m.body.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,41 +61,41 @@ extension AppModel {
                 changed = true
             }
         }
-        if changed { outbox[thread] = queued }
+        if changed { outbox[channel] = queued }
     }
 
     /// Sends a queued reply (again, for Retry), once its files are uploaded. The board's copy comes
     /// back; the caller takes the post out of the outbox as it shows that copy (one animated swap).
     /// On failure it stays, marked "Not sent".
-    func deliver(_ id: UUID, in thread: Int) async -> Message? {
-        guard let api, let post = outbox[thread]?.first(where: { $0.id == id }) else { return nil }
-        setFailed(nil, id, in: thread)
+    func deliver(_ id: UUID, in channel: Int) async -> Message? {
+        guard let api, let post = outbox[channel]?.first(where: { $0.id == id }) else { return nil }
+        setFailed(nil, id, in: channel)
         for upload in post.uploads where upload.error != nil { upload.retry() }
         while post.uploading {
             do { try await Task.sleep(for: .milliseconds(250)) } catch {
-                setFailed("Stopped before its files were uploaded", id, in: thread)
+                setFailed("Stopped before its files were uploaded", id, in: channel)
                 return nil
             }
-            guard outbox[thread]?.contains(where: { $0.id == id }) == true else { return nil }    // deleted meanwhile
+            guard outbox[channel]?.contains(where: { $0.id == id }) == true else { return nil }    // deleted meanwhile
         }
         if let bad = post.uploads.first(where: { $0.error != nil }) {
-            setFailed("\(bad.name) didn't upload: \(bad.error ?? "")", id, in: thread)
+            setFailed("\(bad.name) didn't upload: \(bad.error ?? "")", id, in: channel)
             return nil
         }
         let files = post.files + post.uploads.compactMap { u in
             u.result.map { OutgoingFile(name: u.name, kind: u.kind, assetId: $0.id, versionId: $0.versionId) }
         }
         do {
-            let m = try await api.reply(in: thread, body: post.body,
+            let m = try await api.reply(in: channel, body: post.body,
                                         attachments: files.map { ($0.assetId, Optional($0.versionId)) }, answer: post.answer)
             Perf.end("send-\(id)", files.isEmpty ? "" : "\(files.count) file\(files.count == 1 ? "" : "s")", as: "send")
             return m
         } catch {
-            setFailed(LoadFailure(error).message, id, in: thread)
-            if (LoadFailure.cause(of: error) as? BoardV1.Failure)?.archivedThread == true {
-                // archived since it was opened (MB-638): core's words, and the thread shows it at once
-                if let i = outbox[thread]?.firstIndex(where: { $0.id == id }) { outbox[thread]?[i].archived = true }
-                refusedArchived(thread, channel: nil)
+            setFailed(LoadFailure(error).message, id, in: channel)
+            if (LoadFailure.cause(of: error) as? BoardV1.Failure)?.archivedChannel == true {
+                // archived since it was opened (MB-638): core's words, and the channel shows it at once
+                if let i = outbox[channel]?.firstIndex(where: { $0.id == id }) { outbox[channel]?[i].archived = true }
+                refusedArchived(channel, oldChannel: nil)
                 notice = LoadFailure(error).message
             }
             return nil
@@ -103,19 +103,19 @@ extension AppModel {
     }
 
     /// Takes a post out of the outbox (Edit puts it back in the reply box; Delete drops it).
-    func unqueue(_ id: UUID, in thread: Int) -> OutgoingPost? {
-        guard let i = outbox[thread]?.firstIndex(where: { $0.id == id }) else { return nil }
-        return outbox[thread]?.remove(at: i)
+    func unqueue(_ id: UUID, in channel: Int) -> OutgoingPost? {
+        guard let i = outbox[channel]?.firstIndex(where: { $0.id == id }) else { return nil }
+        return outbox[channel]?.remove(at: i)
     }
 
     /// Delete on a post that wasn't sent: it goes, and so do the uploads of its files still on their way (MB-889).
-    func discard(_ id: UUID, in thread: Int) {
-        unqueue(id, in: thread)?.uploads.forEach { $0.cancel() }
+    func discard(_ id: UUID, in channel: Int) {
+        unqueue(id, in: channel)?.uploads.forEach { $0.cancel() }
     }
 
-    private func setFailed(_ reason: String?, _ id: UUID, in thread: Int) {
-        guard let i = outbox[thread]?.firstIndex(where: { $0.id == id }) else { return }
-        outbox[thread]?[i].failed = reason
+    private func setFailed(_ reason: String?, _ id: UUID, in channel: Int) {
+        guard let i = outbox[channel]?.firstIndex(where: { $0.id == id }) else { return }
+        outbox[channel]?[i].failed = reason
     }
 }
 
