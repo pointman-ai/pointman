@@ -41,6 +41,8 @@ final class RenderTests: XCTestCase {
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
         model.channels = []
+        model.nodes = nodes
+        model.extensions = extensions
         return model
     }
 
@@ -232,6 +234,26 @@ final class RenderTests: XCTestCase {
 
     /// Today in both looks (James, 649 [1987]): Automatic's own, Day by day and Night by night (brand v1,
     /// thread 7991), and Night at the largest size.
+    /// Today's four rings as core sends them since MB-849: Needs you in red (decisions and stuck runs), Asked in orange
+    /// (core's warn), then agents at work and nodes. By day and by night, at the default size and AX3.
+    func testRenderTodaysFourRings() throws {
+        func ring(_ id: String, _ value: Int, of: Int? = nil, _ tone: String, _ title: String, _ detail: String, _ link: String) -> JSONValue {
+            var o: [String: JSONValue] = ["id": .string(id), "type": .string("ring"), "value": .number(Double(value)),
+                                          "fill": .number(of.map { Double(value) / Double($0) } ?? min(1, Double(value) / 3)),
+                                          "tone": .string(tone), "title": .string(title), "detail": .string(detail), "link": .string(link)]
+            if let of { o["of"] = .number(Double(of)) }
+            return .object(o)
+        }
+        let rings = JSONValue.array([.object(["id": .string("rings"), "type": .string("stack"), "axis": .string("h"), "children": .array([
+            ring("ring.needs_you", 9, "bad", "Needs you", "9 decisions", "messageboard://inbox"),
+            ring("ring.asked", 20, "warn", "Asked", "17 requests, 3 questions", "messageboard://asked"),
+            ring("ring.working", 2, of: 23, "info", "Agents", "2 busy", "messageboard://working"),
+            ring("ring.nodes", 3, of: 3, "good", "Nodes", "3 of 3 online", "messageboard://machines")])])])
+        let page = TodayPage(day: TodayDay.name(.now), version: 1, sections: [TodaySection(id: "rings", title: nil, blocks: rings)])
+        try render("today-four-rings", TodayContent(page: page, order: ["rings"], loaded: true).background { SkyBackground() },
+                   looks: [(.light, .large), (.dark, .large), (.light, .accessibility3), (.dark, .accessibility3)])
+    }
+
     func testRenderToday() throws {
         func run(_ id: Int, _ handle: String, _ name: String, _ status: String, ago: Double) throws -> AgentRun {
             try decode(AgentRun.self, ["id": id, "handle": handle, "name": name, "status": status, "started_at": now - ago])
@@ -513,6 +535,31 @@ final class RenderTests: XCTestCase {
                                looks: [(.dark, .accessibility3)])
         try await windowRender("decision-trying-again", height: 60, TryingAgainLine().padding(16), looks: [(.light, .large)])
     }
+
+    /// An Add card for an extension a person signs in to (EXT-173), answered "Add Notion": before, nothing under it; after,
+    /// "Installing on mac-m4…" until its node reports the form, then "Sign in to notion".
+    func testRenderDecisionSignIn() async throws {
+        func card(_ signIn: Bool) throws -> some View {
+            let decision: [String: Any] = ["options": ["Add Notion", "Not now"], "pick": 1, "for": [9], "asker": "boardsmith",
+                                           "status": "answered", "answer": ["memberId": 9, "choice": 1, "at": now - 60],
+                                           "signIn": signIn ? ["ext": "notion", "machine": "mac-m4"] : NSNull()]
+            let post = try decode(Message.self, message(5, by: boardsmith, "@james Add **Notion** to read your pages?", ago: 120,
+                                                        decision: decision))
+            return DecisionCard(message: post, decision: post.decision!).padding(16)
+        }
+        let looks: [(ColorScheme, DynamicTypeSize)] = [(.light, .large), (.dark, .large)]
+        try await windowRender("decision-sign-in-before", height: 280, card(false), looks: looks)
+        try await windowRender("decision-sign-in-installing", height: 280, card(true), looks: looks)
+        nodes = [NodeInfo(node: "n1", machine: "mac-m4", via: "stream", online: true, extensions: [NodeExtension(
+            id: "notion", credentials: [CredentialForm(id: "key", title: "Notion token", item: "notion.{label}")])])]
+        extensions = [BoardV1.Extension(id: "notion", name: "Notion", version: "0.1.0")]
+        try await windowRender("decision-sign-in-ready", height: 280, card(true), looks: looks)
+        nodes = nil
+        extensions = nil
+    }
+
+    private var nodes: [NodeInfo]?
+    private var extensions: [BoardV1.Extension]?
 
     /// A view at the top of a phone-wide window, drawn with drawHierarchy (UIKit's menus and materials too).
     private func windowRender<V: View>(_ name: String, height: CGFloat, _ view: V,

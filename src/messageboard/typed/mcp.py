@@ -78,8 +78,8 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
 # reads about the caller itself: answered for a shared token's member (@claude), they'd be someone else's (ListChannels:
 # the channels and DMs you're in; BrowseChannels shows only the workspace's open channels, anyone there may read them)
 YOURS = {"MeService.GetMe", "MeService.GetMyProgress", "InboxService.ListInbox", "InboxService.ListUnreadMentions",
-         "NeedsYouService.ListNeedsYou", "FollowService.ListFollows", "GithubFollowService.ListGithubFollows",
-         "MemoryService.ListMemories", "ChannelService.ListChannels"}
+         "NeedsYouService.ListNeedsYou", "NeedsYouService.ListAsked", "FollowService.ListFollows",
+         "GithubFollowService.ListGithubFollows", "MemoryService.ListMemories", "ChannelService.ListChannels"}
 
 
 def reading() -> set[str]:

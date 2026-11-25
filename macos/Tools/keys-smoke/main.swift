@@ -361,13 +361,29 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     window.setContentSize(size)
     await settle(1.5)
     ends.append(await step("wider"))
-    model.arrived[300] = [decode(Message.self, ["id": 460, "channel_id": 3, "thread_id": 300, "author": member(5, "configurate", "Configurate"),
-                                                "body": mixed(160) + "\n\n" + mixed(161), "kind": "message", "meta": [:], "created_at": now - 30,
-                                                "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
-                                                "mentions": []])]
+    // a new post from someone else lands below and the view stays where it was (MB-854, James, thread 649 [34401]: "my
+    // current scroll position should never change"): before, it followed it down. Your own goes to it.
+    func arrives(_ id: Int, from author: [String: Any], _ body: String) {
+        model.arrived[300] = [decode(Message.self, ["id": id, "channel_id": 3, "thread_id": 300, "author": author, "body": body,
+                                                    "kind": "message", "meta": [:], "created_at": now - 30, "deleted": false,
+                                                    "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                                    "mentions": []])]
+    }
+    let top = threadScroll()?.contentView.bounds.minY ?? 0
+    arrives(460, from: member(5, "configurate", "Configurate"), mixed(160) + "\n\n" + mixed(161))
     await settle(1.5)
-    ends.append(await step("a new post"))
-    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
+    let other = await step("someone else's post")
+    let moved = (threadScroll()?.contentView.bounds.minY ?? 0) - top
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+       let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-new-post-below.png"))    // the ↓ 1 new post button
+    }
+    check("a new post from someone else lands below, the view where it was (MB-854)", abs(moved) <= 2 && other.end > 40,
+          "moved \(Int(moved)) pt; \(other.name): its end \(Int(other.end)) pt below the view")
+    arrives(461, from: james, "**Mine** " + sentence(12))
+    await settle(1.5)
+    ends.append(await step("your own post"))
+    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and your own new post comes into view",
           ends.allSatisfy { abs($0.end) <= 4 && !$0.fits }, "points above the end: " + ends.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
 
     // VEL-17: the thread opens at its end (its scroll view's anchor for the first frame). In October that anchor left a thread
@@ -2992,8 +3008,8 @@ struct ReplySmokeStub: ClientTransport {
 }
 
 /// Replies and side threads by keys (docs/dev/replies.md; keyboard-only, 5179 [5994]): Return on a post opens its side
-/// thread beside the thread, typing into its reply box, and a reply there goes in that side thread; Q quotes a post in
-/// the thread itself; F follows a post's side thread.
+/// thread beside the thread (to read, as it has a reply: MB-682), I types into its reply box, and a reply there goes in
+/// that side thread; Q quotes a post in the thread itself; F follows a post's side thread.
 /// /spawn's suggestions take Tab in the reply box (MB-403, AP5; the Mac is keyboard-first): the first suggestion for the
 /// word being typed goes in, the `--profile` flag once there's a name (James, thread 7431 [13557]), then an agent profile.
 @MainActor func spawnTabChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
@@ -3430,17 +3446,21 @@ struct TaskSmokeStub: ClientTransport {
         for c in text { await press(c == " " ? "space" : String(c), window: window, gap: 0.05) }
     }
 
-    // Return on the root: its side thread opens beside the thread inside its panel, asks core for it, and takes the typing
+    // Return on the root: its side thread opens beside the thread inside its panel, asks core for it, and has the keys to
+    // read (MB-682: it has a reply); i then types in its reply box
     nav.postsFocus = true
     await settle(0.5)
     await press("k", window: window)                                         // from the newest post up to the root
     await press("enter", window: window)
     for _ in 0..<20 where !sideOpen() { await settle(0.25) }
-    for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
+    await settle(0.8)
     let asked = sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("side_of=post_1070") }
-    check("Return on a post opens its side thread beside the thread, its reply box typing",
-          sideOpen() && asked && replyBox() != nil,
-          "focused \(String(describing: nav.panels.focusedPanel?.content)), panels \(nav.panels.count), asked \(asked), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    let toRead = replyBox() == nil
+    await press("i", window: window)
+    for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
+    check("Return on a post with a side thread opens it beside the thread to read; i then types in its reply box",
+          sideOpen() && asked && toRead && replyBox() != nil,
+          "focused \(String(describing: nav.panels.focusedPanel?.content)), panels \(nav.panels.count), asked \(asked), read first \(toRead), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
 
     // a reply typed there goes in that side thread, answering its root
     await typeText("on it")
@@ -3883,6 +3903,10 @@ Task { @MainActor in
         await refPostsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "navkeys" {       // just these: KEYS_SMOKE_ONLY=navkeys (MB-682)
+        await navKeysChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "refs" {          // just these: KEYS_SMOKE_ONLY=refs (MB-660)
         await refsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3915,6 +3939,10 @@ Task { @MainActor in
         await needsMenuChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "chrome" {        // just these: KEYS_SMOKE_ONLY=chrome
+        await chromeChecks(model: model, main: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "threadmenu" {    // just these: KEYS_SMOKE_ONLY=threadmenu
         await threadMenuChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3929,6 +3957,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "taskclose" {     // just these: KEYS_SMOKE_ONLY=taskclose
         await taskCloseChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "termcopy" {      // just these: KEYS_SMOKE_ONLY=termcopy
+        await termCopyChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "linktask" {      // just these: KEYS_SMOKE_ONLY=linktask
@@ -4114,8 +4146,8 @@ Task { @MainActor in
               "typed \(typedAB.debugDescription), after ⇧↩ \(afterShift.debugDescription), after ⌥↩ \(broken.debugDescription), editor \(String(describing: textView(window).map { type(of: $0) }))")
         textView(window)?.string = before
 
-        // 1b. vim keys in the reply box (James, thread 649 [6925]): off, Esc leaves the box as it always did; on, Esc
-        // goes to normal mode and its keys edit; Return sends; Esc in normal mode leaves
+        // 1b. vim keys in the reply box (James, thread 649 [6925]): off, Esc leaves the box as it always did (for the posts
+        // above since MB-682); on, Esc goes to normal mode and its keys edit; Return sends; Esc in normal mode leaves
         @MainActor func replyBox() -> NSTextView? { textView(window).flatMap { $0.isFieldEditor ? $0 : nil } }
         @MainActor func refill(_ text: String) {               // as typing would, so the box's binding has it
             guard let tv = replyBox() else { return }
@@ -4126,9 +4158,9 @@ Task { @MainActor in
             for c in text { await press(c == " " ? "space" : c == "@" ? "shift+2" : String(c), window: window, gap: 0.05) }
         }
         await press("escape", window: window)
-        await settle(1)                                       // the list takes the keys a moment later
-        check("vim off: Esc leaves the reply box", replyBox() == nil,
-              "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        await settle(1)                                       // the posts take the keys a moment later
+        check("vim off: Esc leaves the reply box for the posts", replyBox() == nil && nav.keysIn == nil,
+              "first responder \(String(describing: window.firstResponder.map { type(of: $0) })), keys in \(String(describing: nav.keysIn))")
         model.adoptConfig(AppConfig(version: 50, values: [AppConfig.vimKey: .bool(true)]))
         nav.replyFocus = true
         await settle(0.6)
@@ -4171,8 +4203,8 @@ Task { @MainActor in
         let editor = replyBox(), hadBlock = blocked(editor)            // the window's one field editor, the box's for now
         await press("escape", window: window)
         await settle(1)
-        check("then Esc in normal mode leaves it", replyBox() == nil,
-              "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        check("then Esc in normal mode leaves it for the posts", replyBox() == nil && nav.keysIn == nil,
+              "first responder \(String(describing: window.firstResponder.map { type(of: $0) })), keys in \(String(describing: nav.keysIn))")
         let caret = editor?.insertionPointColor.usingColorSpace(.sRGB)?.alphaComponent ?? 0
         check("…and the window's field editor is as it was, for the next field it edits: no block, its caret's colour back",
               hadBlock && !blocked(editor) && caret > 0, "block before \(hadBlock), after \(blocked(editor)), caret alpha \(caret)")
@@ -4184,8 +4216,8 @@ Task { @MainActor in
         await settle(0.2)
         await press("escape", window: window)
         await settle(1)
-        check("vim off again: Esc leaves the box at once", replyBox() == nil,
-              "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        check("vim off again: Esc leaves the box for the posts at once", replyBox() == nil && nav.keysIn == nil,
+              "first responder \(String(describing: window.firstResponder.map { type(of: $0) })), keys in \(String(describing: nav.keysIn))")
         nav.replyFocus = true
         await settle(0.6)
 
@@ -4270,6 +4302,33 @@ Task { @MainActor in
         let shortThread = await clickOther(after: [])
         check("a click on a decision card's Other… opens its field, not the picture under it, in a thread too short to fill the panel",
               shortThread == "its field", shortThread)
+        // 1f. your own words on a decision card take new lines, as the reply box does (MB-853: ↩ sent the answer before
+        // its second line): ⇧↩ and ⌥↩ break the line at the caret in the open field, and the words are still there to send
+        if shortThread == "its field" {
+            @MainActor func field() -> String { textView(window).flatMap { $0.isFieldEditor ? $0.string : nil } ?? "-" }
+            @MainActor func caret(_ at: Int) {
+                if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: at, length: 0)) }
+            }
+            await settle(0.3)
+            await press("a", "b", window: window)
+            caret(1)
+            await press("shift+enter", window: window)
+            let afterShift = field()
+            caret(0)
+            await press("opt+enter", window: window)
+            let broken = field()
+            check("⇧↩ and ⌥↩ in a decision card's own words start a new line at the caret and don't send", broken == "\na\nb",
+                  "after ⇧↩ \(afterShift.debugDescription), after ⌥↩ \(broken.debugDescription), "
+                  + "editor \(String(describing: textView(window).map { type(of: $0) }))")
+            if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-decision-words.png"))
+            }
+            // emptied by keys, as you'd do it, so the field's binding and its kept draft are empty too (a string set on the
+            // editor doesn't reach the binding, and the draft would open this card's field on the next run)
+            if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: 0, length: (box.string as NSString).length)) }
+            await press("delete", window: window)
+        }
         // a 2-post thread: a click on each post's face opens its poster's profile, the top one's and then the lower one's
         var faces: [String] = []
         for (i, who) in [(0, "james"), (1, "configurate")] {
@@ -5593,12 +5652,15 @@ Task { @MainActor in
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)
+        await chromeChecks(model: model, main: nil)                         // Night and Day's chrome, Dusk's accent (Chrome.swift, MB-803)
         await refPostsChecks(model: model, nav: nav, window: window)        // a mention's @N, a post's author and quote by keys (RefPosts.swift, MB-610)
         await refsChecks(model: model, nav: nav, window: window)            // ⌥⌘L on what has the keys (Refs.swift, MB-660)
+        await navKeysChecks(model: model, nav: nav, window: window)         // James's way through the posts by keys (NavKeys.swift, MB-682)
         await threadMenuChecks(model: model)                                // a thread row's menu and keys (ThreadRowMenu.swift, MB-623)
         await pinnedChecks(model: model, nav: nav, window: window)          // pinned posts and Pinned (PinnedKeys.swift, MB-624)
         await statusPillChecks(model: model, nav: nav, window: window)      // a thread's status lines as one pill, ⌥⌘S (StatusPill.swift, MB-629)
         await threadArchiveChecks(model: model, nav: nav, window: window)   // archived threads: the fold, the bar, ⌃⌘E (ArchivedThreads.swift, MB-638)
+        await termCopyChecks(model: model, nav: nav, window: window)        // copy on select in a terminal panel (TermCopy.swift, MB-861)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 

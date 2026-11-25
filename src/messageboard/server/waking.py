@@ -212,8 +212,8 @@ def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str
 
 def outgrown(conn, session_id: str | None) -> bool:
     """Whether a session has grown past ROTATE_AT: the last of its runs that said its context (its node, at the run's
-    end) ended above it (MB-684). Only runs a node runs as `claude -p` say it, so a resident session, and one whose
-    client doesn't, carries on as before."""
+    end) ended above it (MB-684). A `claude -p` run says it, and a resident session's run since MB-897 (its node reads
+    its transcript); a session whose client doesn't carries on as before."""
     if not session_id:
         return False
     row = conn.execute("""SELECT context_tokens FROM agent_runs WHERE session_id = ? AND context_tokens IS NOT NULL
@@ -250,6 +250,25 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, channel: i
         # its profile's optional dependencies not in place on its machine, {id, why, how}: the node
         # adds a line saying how to ask for them (dependencies.py)
         "missing": dependencies.missing(conn, workspace, a.get("profile"), a.get("machine"), handle)}
+
+
+# how far back a call's primer looks for the agent's newest posts: the last this many posts on the board (about four
+# days of them), so finding them stays quick however long the agent has been here
+PRIMER_WINDOW = 5000
+
+
+def call_primer(conn, member_id: int, handle: str, workspace_id: int) -> str:
+    """What a call's fresh session starts from (VOICE-49; James, thread 22556 [42608]: "a session for the call should
+    load in the latest 10 messages for that agent"): its newest posts, as its inbox has them (mentions, DMs, replies to
+    it, threads it follows, what needs it), each with what came before it, and where the rest of what it knows is.
+    Thanks alone are left out."""
+    from .wake_prompts import CALL_ITEMS, call_primer as primer
+
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+    rows = board.inbox(conn, member_id, since=max(0, top - PRIMER_WINDOW), limit=CALL_ITEMS * 2, newest_first=True,
+                       workspace_id=workspace_id)
+    items = [i for r, why in rows if (i := board.wake_item(conn, r, why)) and not i.get("thanks")][:CALL_ITEMS]
+    return primer(handle, items[::-1])
 
 
 def person_of(post: dict) -> str | None:
@@ -309,18 +328,24 @@ def took(conn, request) -> int | None:
     return post if made else None
 
 
+def _took(conn, run) -> list[tuple[dict, int]]:
+    """The run's wakes and prompts that put a 👀 on a post (took), each with that post."""
+    out = []
+    for r in conn.execute("""SELECT * FROM requests WHERE member_id = ? AND status = 'done'
+                             AND kind IN ('agent.wake', 'agent.prompt') AND created_at >= ?""",
+                          (run["member_id"], (run["started_at"] or 0) - 1)):
+        p = json.loads(r["params"] or "{}") or {}
+        if p.get("run_id") == run["id"] and p.get("eyes"):
+            out.append((r, p["eyes"]))
+    return out
+
+
 def eyes_back(conn, run) -> list[int]:
     """A run of the agent's ended (done, failed, cancelled: a limit is a failed one): each 👀 core put on a post
     for it (took) comes off when the agent didn't answer it, with nothing posted in that post's thread after it
     (its side threads too) and no ✅ on it, so a 👀 still there means it answered. A run that ended done chose not
     to (a thanks, an FYI): its 👀 becomes a 👍, "seen, nothing to say" (James, 649 [14448]). The posts it came off."""
-    eyed = set()
-    for r in conn.execute("""SELECT params FROM requests WHERE member_id = ? AND status = 'done'
-                             AND kind IN ('agent.wake', 'agent.prompt') AND created_at >= ?""",
-                          (run["member_id"], (run["started_at"] or 0) - 1)):
-        p = json.loads(r["params"] or "{}") or {}
-        if p.get("run_id") == run["id"] and p.get("eyes"):
-            eyed.add(p["eyes"])
+    eyed = {post for _, post in _took(conn, run)}
     gone = []
     for post in sorted(eyed):
         m = conn.execute("SELECT id, channel_id FROM messages WHERE id = ?", (post,)).fetchone()
@@ -339,6 +364,28 @@ def eyes_back(conn, run) -> list[int]:
                 conn.execute("""INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, '👍', ?)
                                 ON CONFLICT DO NOTHING""", (post, run["member_id"], db.now()))
     return gone
+
+
+def give_back_run(conn, run, posts: list[int]) -> list[int]:
+    """A run its node ended as hung (MB-941): its session went quiet mid-turn, so never read what it was given, and its
+    node put it away first. So it isn't taken as open from now on, nor its channel as there: what wakes the agent next
+    starts it again, resumed, rather than going into a session that's gone before its node's next report says so.
+    Each wake and prompt that carried one of `posts` (what it didn't answer: eyes_back's) is given back, as a refused
+    one is, and they wake the agent in a new run now, as wake_again's do. Once: a post a hung run gave back before
+    isn't again (core_wakes.hung_through), so an agent that hangs every time isn't woken for it every half hour.
+    Inside the caller's transaction. The posts given back."""
+    conn.execute("DELETE FROM resident_sessions WHERE member_id = ? AND machine_id = ?",
+                 (run["member_id"], run["machine_id"]))
+    end_leases(conn, "id = ?", (run["member_id"],))
+    row = conn.execute("SELECT hung_through FROM core_wakes WHERE member_id = ?", (run["member_id"],)).fetchone()
+    back = [(r, post) for r, post in _took(conn, run) if post in posts and post > ((row and row["hung_through"]) or 0)]
+    for r, _ in back:
+        give_back(conn, r)
+    if back:
+        wake_again(conn, back[-1][0])
+        conn.execute("UPDATE core_wakes SET hung_through = ? WHERE member_id = ?",
+                     (max(post for _, post in back), run["member_id"]))
+    return [post for _, post in back]
 
 
 def run_ended(conn, run) -> None:
@@ -434,8 +481,12 @@ def held(waiting: list[dict], offered: dict[int, tuple[float, float | None, floa
     session, or not yet past OFFER_SECONDS) or, while the channel's lease is live, one too new for the channel
     to have offered yet (CHANNEL_GRACE). Posts after it wait too, so the inbox never moves past one the channel
     may still lose. Returns where (an index into `waiting`, or None) and when to look again. Before, a live
-    lease skipped the agent outright, and every post Claude Code dropped was lost (#board-eng [7940])."""
+    lease skipped the agent outright, and every post Claude Code dropped was lost (#board-eng [7940]). It stops at a
+    post whose router may still answer (board.wake_item's `held`, routing.wakes) too, whatever the agent's session,
+    until its answer comes (a commit, which looks again) or its time is up."""
     for n, i in enumerate(waiting):
+        if i.get("held"):
+            return n, i["held"]
         if i.get("skip") or i.get("thanks"):
             continue        # not delivered anyway
         if i["id"] in offered:
@@ -515,7 +566,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200, wakes=True)
                     if r["id"] <= row["last_id"] and r["id"] not in offered   # a channel's has had it
                     and (i := board.wake_item(conn, r, why, handle))
-                    and not i.get("thanks") and not i.get("skip")] if room > 0 else []
+                    and not i.get("thanks") and not i.get("skip") and not i.get("held")] if room > 0 else []
             named = [i for i in back if i.get("why") in NAMED]
             named = named[max(0, len(named) - room):]
             rest = [i for i in back if i.get("why") not in NAMED]
@@ -538,7 +589,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     continue        # its channel took one meanwhile: next look
                 board.advance_inbox(conn, m["id"], through)
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
-                                                    "text": resident_prompt(items), "person": person_of(woke)},
+                                                    "channel": woke["channel_id"], "text": resident_prompt(items),
+                                                    "person": person_of(woke)},
                              a.get("machine"), m["id"],
                              items[0]["id"])
                 conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE member_id = ?",
@@ -594,7 +646,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 keep_session(conn, handle, session_id)
                 run = create_run(conn, m["id"], trigger, session_id, through, a.get("machine"))
                 kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items),
-                                                "person": person_of(trigger)}
+                                                "channel": channel, "person": person_of(trigger)}
             else:
                 # its session grew too long to resume (MB-684): a fresh one, told where what it knew is
                 fresh = outgrown(conn, known)
@@ -785,7 +837,10 @@ def end_unreachable(conn, now: float | None = None) -> list[int]:
 
 def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
     """Resident sessions idle past their agent's limit, with no run going, are stopped; the next post
-    resumes them."""
+    resumes them. One grown past ROTATE_AT is stopped as soon as it's idle, and the next post starts it fresh
+    (MB-897: its node says its size at its run's end, as a `-p` run's, MB-684; shipwright's had reached 949k and
+    loupe's 735k, every call re-reading all of it). Its posts meanwhile wait for its channel, which is open no
+    longer, or go in the new session."""
     out = []
     moving = agent_moves.moving(conn)
     for s in conn.execute("""SELECT r.*, mc.name AS machine, m.handle FROM resident_sessions r
@@ -795,15 +850,22 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
         if a is None or a.get("machine") != s["machine"] or s["handle"] in moving:
             continue      # (one being moved is its nodes' to end and start)
         idle = float(a.get("idle_minutes") if a.get("idle_minutes") is not None else 30) * 60
-        if db.now() - (s["state_since"] or s["updated_at"]) < idle:
+        long = outgrown(conn, s["session_id"])
+        if not long and db.now() - (s["state_since"] or s["updated_at"]) < idle:
             continue
         busy = conn.execute("""SELECT 1 FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE m.handle = ?
                                AND r.status IN ('running', 'cancelling')""", (s["handle"],)).fetchone()
         if busy:
             continue
         with db.transaction(conn):
+            # (it was read outside this transaction: another look may have put it away since, MB-905)
+            if not conn.execute("""UPDATE resident_sessions SET state = 'stopping' WHERE machine_id = ?
+                                   AND member_id = ? AND state = 'idle'""",
+                                (s["machine_id"], s["member_id"])).rowcount:
+                continue
             rid = _queue(conn, "agent.stop", {"handle": s["handle"]}, s["machine"], None)
-            conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine_id = ? AND member_id = ?",
-                         (s["machine_id"], s["member_id"]))
+        if long:
+            log.info("waking: @%s's session is past %s tokens: stopped, its next post starts it fresh", s["handle"],
+                     ROTATE_AT)
         out.append((s["handle"], rid))
     return out

@@ -1,0 +1,3 @@
+{"#": "stderr", "text": "Error: Session not found: d6b3268a-9bcc-754f-d11e-5cac6d663ca2"}
+{"#": "write", "after": "--output-dir", "name": "export.json", "content": {"outcome": "usage_error", "stop_reason": null, "error": {"message": "Session not found: d6b3268a-9bcc-754f-d11e-5cac6d663ca2", "code": null}, "session_id": null, "usage": null, "cost_usd": null, "steps": null, "schema_version": 1, "vibe_version": "3.1.0", "journal_dir": null, "started_at": "2026-11-05T07:43:23.994129Z", "ended_at": "2026-11-05T07:43:26.743166Z", "limits": {"max_turns": null, "max_price": null, "max_tokens": null, "time_limit_s": null}, "exit_code": 1}}
+{"#": "exit", "code": 1}

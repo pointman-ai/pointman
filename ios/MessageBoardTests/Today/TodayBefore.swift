@@ -30,8 +30,9 @@ struct TodayStateBefore: Equatable, Codable {
 
     /// "decision, question", "2 decisions, 1 request", or "nothing"
     var needsDetail: String {
-        let decisions = needs.filter(\.isDecision).count, requests = needs.filter(\.isRequest).count
-        let counts = [(decisions, "decision"), (requests, "request"), (needs.count - decisions - requests, "question")].filter { $0.0 > 0 }
+        // as core words it since MB-849: requests and questions are Asked's ring, so the rest are runs that are stuck
+        let decisions = needs.filter(\.isDecision).count
+        let counts = [(decisions, "decision"), (needs.count - decisions, "stuck run")].filter { $0.0 > 0 }
         if counts.isEmpty { return "nothing" }
         if counts.count > 1 && counts.allSatisfy({ $0.0 == 1 }) { return counts.map(\.1).joined(separator: ", ") }
         return counts.map { Self.count($0.0, $0.1) }.joined(separator: ", ")
@@ -168,9 +169,9 @@ enum DoneEntryBefore: Identifiable, Equatable {
     }
 }
 
-/// Today's three rings, each a button to what it counts.
+/// Today's three rings, each a button to what it counts (four while waiting since MB-849: Asked).
 enum TodayRingKindBefore {
-    case needsYou, working, machines
+    case needsYou, asked, working, machines
 }
 
 /// Today's page, without its scrolling (so renders can draw it).
@@ -208,10 +209,19 @@ struct TodayContentBefore: View {
                           tone: Tone.needsYou, title: "Needs you", detail: state.needsDetail)
             }
             .accessibilityHint("Opens Inbox")
+            // A deliberate change to this frozen copy (MB-849): while nothing's known, Today waits with core's four
+            // rings, Asked second and "Agents" ("Agents at work" no longer fits four across an iPhone), so the row
+            // doesn't jump when the page lands. Loaded days keep their three here.
+            if !loaded {
+                Button { ring(.asked) } label: {
+                    TodayRingBefore(value: 0, fill: 0, tone: Tone.warm, title: "Asked", detail: "nothing")
+                }
+                .accessibilityHint("Opens what's asked of you, in Inbox")
+            }
             Button { ring(.working) } label: {
                 TodayRingBefore(value: state.busy, of: state.agentsToday > 0 ? state.agentsToday : nil,
                           fill: state.agentsToday > 0 ? Double(state.busy) / Double(state.agentsToday) : 0,
-                          tone: Tone.working, title: "Agents at work",
+                          tone: Tone.working, title: loaded ? "Agents at work" : "Agents",   // waiting: core's four-ring word (MB-849)
                           detail: state.busy == 0 ? "none right now" : "\(state.busy) busy")
             }
             .accessibilityHint("Shows who's working")

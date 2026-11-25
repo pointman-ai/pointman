@@ -10,7 +10,7 @@ struct PickedMovie: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(contentType: .movie) { SentTransferredFile($0.url) } importing: { received in
             let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
-            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(ext)")
+            let dest = UploadScratch.file(ext)
             try FileManager.default.copyItem(at: received.file, to: dest)
             return PickedMovie(url: dest)
         }
@@ -31,10 +31,16 @@ enum Uploader {
         let upload = PendingUpload(name: isMovie ? "video.mp4" : "photo.jpg", kind: isMovie ? "video" : "image")
         pending.wrappedValue.append(upload)
         upload.restart = {
-            Task {
+            upload.task = Task {
                 do {
                     if isMovie {
+                        let going = KeepGoing("Uploading a video")     // from the copy out of the library to the post
+                        defer { going.end() }
                         guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw UploadError.unreadable }
+                        if Task.isCancelled {                          // removed while it was copied (MB-889)
+                            try? FileManager.default.removeItem(at: movie.url)
+                            throw CancellationError()
+                        }
                         upload.result = try await video(movie.url, api: api, upload: upload)
                     } else {
                         guard let data = try await item.loadTransferable(type: Data.self) else { throw UploadError.unreadable }
@@ -53,7 +59,7 @@ enum Uploader {
         let upload = PendingUpload(name: "photo.jpg", kind: "image")
         pending.wrappedValue.append(upload)
         upload.restart = {
-            Task {
+            upload.task = Task {
                 do {
                     upload.result = try await image(data, api: api, upload: upload)
                 } catch {
@@ -83,7 +89,14 @@ enum Uploader {
         ])
     }
 
+    /// A clip from the library (`url`: the app's own copy, PickedMovie's), as 1080p HEVC with a poster, read from disk
+    /// as it goes up (MB-886: James's camera clips, several GB each, were mapped whole and "couldn't be opened").
     static func video(_ url: URL, api: API, upload: PendingUpload) async throws -> CreatedAttachment {
+        let out = UploadScratch.file("mp4")
+        defer {             // the copy and its 1080p one, whatever happens: Retry copies the clip again
+            try? FileManager.default.removeItem(at: out)
+            try? FileManager.default.removeItem(at: url)
+        }
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -93,31 +106,30 @@ enum Uploader {
         let poster = UIImage(cgImage: cg)
         upload.preview = poster.resized(maxPixel: 240)
 
-        // 1080p HEVC keeps uploads reasonable on home Wi-Fi
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+        // 1080p HEVC keeps uploads reasonable on home Wi-Fi. One clip at a time through the encoder: the first is
+        // made and on its way up while the next waits, not every clip part-made when the app leaves the screen.
         var videoURL = url
         if let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVC1920x1080) {
             do {
-                try await export.export(to: out, as: .mp4)
-                videoURL = out
+                try await encoder.run { try await export.export(to: out, as: .mp4) }
+                videoURL = UploadScratch.smaller(export: out, original: url)
             } catch {
-                videoURL = url   // upload the original if the export isn't possible
+                try Task.checkCancellation()     // removed (MB-889): not the original instead
+                videoURL = url   // the original, then: it goes from disk too
             }
         }
         upload.progress = 0.15
-        let data = try Data(contentsOf: videoURL, options: .alwaysMapped)   // big clips stay on disk, not in RAM
+        let bytes = try FileBytes(videoURL).count
         let size = try await AVURLAsset(url: videoURL).loadTracks(withMediaType: .video).first?.load(.naturalSize)
         let name = "video-\(Self.stamp()).\(videoURL.pathExtension.isEmpty ? "mp4" : videoURL.pathExtension)"
         let mime = videoURL.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4"
-        let sha = try await api.upload(data, mime: mime) { p in Task { @MainActor in upload.progress = 0.15 + p * 0.8 } }
+        let sha = try await api.upload(file: videoURL, mime: mime) { p in Task { @MainActor in upload.progress = 0.15 + p * 0.8 } }
         guard let posterData = poster.jpegData(compressionQuality: 0.85),
               let thumbData = poster.resized(maxPixel: 640).jpegData(compressionQuality: 0.8) else { throw UploadError.unreadable }
         let psha = try await api.upload(posterData, mime: "image/jpeg")
         let tsha = try await api.upload(thumbData, mime: "image/jpeg")
-        try? FileManager.default.removeItem(at: out)
-        try? FileManager.default.removeItem(at: url)
         return try await api.createAttachment(name: name, kind: "video", files: [
-            FileBody(role: "video", sha256: sha, name: name, mime: mime, size: data.count,
+            FileBody(role: "video", sha256: sha, name: name, mime: mime, size: bytes,
                      width: size.map { Int(abs($0.width)) }, height: size.map { Int(abs($0.height)) }, duration: duration),
             FileBody(role: "poster", sha256: psha, name: "poster.jpg", mime: "image/jpeg", size: posterData.count,
                      width: Int(poster.pixelSize.width), height: Int(poster.pixelSize.height), duration: nil),
@@ -126,10 +138,59 @@ enum Uploader {
         ])
     }
 
+    /// The clips' exports, in turn (`video`).
+    static let encoder = OneAtATime()
+
     private static func stamp() -> String {
         let f = DateFormatter()
         f.dateFormat = "HHmmss"
         return f.string(from: Date())
+    }
+}
+
+/// Work that runs one at a time, in the order it asked: the next starts when the one before ends, however it ended.
+@MainActor
+final class OneAtATime {
+    private var busy = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func run<T>(_ work: () async throws -> T) async throws -> T {
+        if busy { await withCheckedContinuation { waiting.append($0) } } else { busy = true }
+        defer { if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() } }
+        try Task.checkCancellation()        // removed while it waited (MB-889): it passes its turn on, unexported
+        return try await work()
+    }
+}
+
+/// While a video is on its way the phone doesn't lock by itself, and when the app leaves the screen iOS is asked for
+/// time to finish (as long as iOS gives, which isn't long): a suspended app's export and upload stop (MB-886).
+/// `end` when it's in or failed; the background time also ends by itself when iOS's is up.
+@MainActor
+final class KeepGoing {
+    private static var going = 0
+    private var task = UIBackgroundTaskIdentifier.invalid
+    private var ended = false
+
+    init(_ name: String) {
+        Self.going += 1
+        UIApplication.shared.isIdleTimerDisabled = true
+        task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.endTask() }
+        }
+    }
+
+    func end() {
+        guard !ended else { return }
+        ended = true
+        Self.going -= 1
+        if Self.going == 0 { UIApplication.shared.isIdleTimerDisabled = false }
+        endTask()
+    }
+
+    private func endTask() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
     }
 }
 

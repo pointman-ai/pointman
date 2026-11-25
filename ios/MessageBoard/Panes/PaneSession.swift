@@ -169,8 +169,8 @@ final class PaneSession: Identifiable {
     /// the same pane on the group's other machines (EXT-65): each an ordinary pane, its frames by its own id, drawn
     /// with this one as one view (PaneGroupView)
     let members: [PaneSession]
-    /// a screen pane's control of its Mac (Panes/PaneControl.swift, EXT-60)
-    let control: PaneControl?
+    /// its machine's control (Panes/PaneControl.swift, EXT-60): a video pane whose `opened` says `control` (EXT-156 §4)
+    private(set) var control: PaneControl?
     /// its pointer moves and scrolls, at most 30 a second
     @ObservationIgnored private(set) var remotePacer: RemotePacer?
 
@@ -214,8 +214,6 @@ final class PaneSession: Identifiable {
         call = opened.id == nil ? nil : opened.call.map { CallFeed(paneID: opened.id ?? "", machine: $0.machine, key: $0.key) }
         // every machine but this one's (core lists it first too); an away one has no id, only its snapshot
         members = (opened.group ?? []).filter { $0.machine != opened.machine }.map { PaneSession($0, link: link) }
-        control = Self.controllable(ext: opened.extension, video: video != nil) ? PaneControl() : nil
-        if control != nil { remotePacer = RemotePacer { [weak self] in self?.put($0) } }
     }
 
     /// core had no node to open it on: only its snapshot shows, until it's opened again
@@ -267,6 +265,10 @@ final class PaneSession: Identifiable {
             if let t = opened.title { title = t }
             if let p = opened.path { pagePath = p }
             phase = .live
+            if control == nil, Self.controllable(opened, video: video != nil) {
+                control = PaneControl()
+                remotePacer = RemotePacer { [weak self] in self?.put($0) }
+            }
             video?.opened(opened)
             call?.opened(opened)
         } else if let direct = frame.direct {

@@ -259,6 +259,12 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertEqual(model.tab, .inbox)
         model.go(to: .machines)
         XCTAssertEqual(model.tab, .mac)
+        model.go(to: .asked)                         // Today's Asked ring (MB-849): the Inbox, at Asked of you
+        XCTAssertEqual(model.tab, .inbox)
+        XCTAssertTrue(model.showAsked, "the Inbox goes to Asked of you, then sets it back")
+        model.config = config(["today", "board"])
+        model.go(to: .asked)
+        XCTAssertEqual(model.listSheet, .inbox, "the Inbox isn't a tab: its sheet")
     }
 
     /// On the iPad, Needs you, Inbox, Machines and Extensions open as tiles from the sidebar, a ring or a key, or bring

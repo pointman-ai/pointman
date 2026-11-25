@@ -229,6 +229,11 @@ enum V1Models {
                             channel: ChannelBrief(id: ch, name: c?.name, kind: c?.kind ?? "channel"))
     }
 
+    /// An Asked of you item (MB-849), NeedsYouItem's shape, as the Inbox's orange group draws it: a question or request.
+    static func asked(_ a: Components.Schemas.AskedItem, linked: Linked, activity: [String: Activity] = [:]) -> NeedsYouItem? {
+        needsYou(Components.Schemas.NeedsYouItem(kind: a.kind, post: a.post), linked: linked, activity: activity)
+    }
+
     /// A typed record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
     static func needRecord(_ r: Components.Schemas.NeedRecord, linked: Linked) -> NeedRecord? {
         guard let id = r.id, let state = BoardV1.word(r.state, "STATE_"), NeedRecord.shown.contains(state),
@@ -282,7 +287,8 @@ enum V1Models {
         }
         return Member(id: BoardV1.number(m.id) ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered, client: m.clientExtension?.id)
+                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered, client: m.clientExtension?.id,
+                      mention: m.mention)
     }
 
     /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
@@ -377,7 +383,8 @@ enum V1Models {
                            how: BoardV1.word(a.how, "HOW_") ?? (ask.state == "STATE_SETTLED" ? "marked" : "answer"))
         }
         return Decision(options: c.options ?? [], pick: c.pick.map(Int.init), for: (ask.decides ?? []).compactMap(\.number),
-                        asker: linked.member(ask.asker)?.handle, status: BoardV1.word(ask.state, "STATE_") ?? "open", answer: answer)
+                        asker: linked.member(ask.asker)?.handle, status: BoardV1.word(ask.state, "STATE_") ?? "open", answer: answer,
+                        signIn: c.signIn.flatMap { s in s._extension?.id.map { .init(ext: $0, machine: MachineNames.shared.key(s.machine)) } })
     }
 
     /// A session's question (an Ask with a question): what a signed answer names (its id, machine and pane, MB-274).
@@ -396,11 +403,16 @@ enum V1Models {
                           device: r.device, result: r.result)
     }
 
-    /// An agent's request for a secret (an Ask with a secret): open until someone stores it.
+    /// An agent's request for a secret (an Ask with a secret): open until someone stores it. Its `fields` (MB-926), a false
+    /// bool left out by core: no `plain` is hidden, no `optional` is required; one with no name is skipped.
     static func secretRequest(_ r: Components.Schemas.AskSecret, _ ask: Components.Schemas.Ask, linked: Linked) -> SecretRequest {
         let open = ask.state == nil || ask.state == "STATE_OPEN"
+        let fields = r.fields?.compactMap { f in
+            f.name.map { CredentialField(name: $0, title: f.title ?? $0, plain: f.plain ?? false, optional: f.optional ?? false) }
+        }
         return SecretRequest(name: r.name ?? "", why: r.why ?? "", by: linked.member(ask.asker)?.handle ?? "",
-                             status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle)
+                             status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle,
+                             fields: fields?.isEmpty == false ? fields : nil)
     }
 
     /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block: who spawned it is the post's
@@ -452,6 +464,7 @@ enum V1Models {
                                  lastInThread: BoardV1.seconds(a.inThreadAt), lastInChannel: BoardV1.seconds(a.inChannelAt),
                                  lastActive: BoardV1.seconds(a.lastActiveAt))
         c.session = known?.session
+        c.mention = a.mention
         return c
     }
 
@@ -691,6 +704,10 @@ final class Directory: @unchecked Sendable {
     func member(_ handle: String) -> Member? { lock.withLock { members[handle] } }
     func member(id: Int) -> Member? { lock.withLock { members.values.first { $0.id == id } } }
     func channel(_ id: Int) -> Channel? { lock.withLock { channels[id] } }
+    /// the handles as shown members chose (Atlas [Grokbot], MB-948), with their handles
+    var shown: [(name: String, handle: String)] {
+        lock.withLock { members.values.compactMap { m in m.mention.map { ($0, m.handle) } } }
+    }
     /// your handle, once core has said who this app is signed in as
     var me: String? { lock.withLock { you } }
 

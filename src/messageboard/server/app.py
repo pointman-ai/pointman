@@ -23,9 +23,8 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
-import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
@@ -40,7 +39,7 @@ from ..typed import jobparams
 from . import projects as pj
 from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
-from .v1.files import has_bytes, seen_files, sees_file
+from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -237,6 +236,7 @@ class OAuthStateIn(BaseModel):
     person: str
     machine: str
     started_by: str | None = None
+    url: str | None = None      # the provider's link, which core's go link 302s to (MB-820): memory only
 
 
 class OAuthCodeIn(BaseModel):
@@ -266,7 +266,9 @@ class _NoOAuthCodes(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) > 2:
             path = str(args[2]).split("?", 1)[0]
-            if path in self.PATHS:
+            if path.startswith("/oauth/go/"):          # a sign-in's go link opens its provider page: not written down
+                path = "/oauth/go/…"
+            if path in self.PATHS or path == "/oauth/go/…":
                 record.args = (*args[:2], path, *args[3:])
         return True
 
@@ -357,6 +359,7 @@ class RunPatch(BaseModel):
     steps: int | None = None
     taken: list[int] | None = None   # posts handed to the running session (wake.py deliver): 👀, and out of the inbox
     limit: RunLimit | None = None    # with failed: it stopped at its account's usage or spend limit (unheard.py)
+    give_back: bool | None = None    # with failed: its session never read what it took (hung, MB-941): it wakes again
 
 
 class PushRegisterIn(BaseModel):
@@ -771,22 +774,30 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("extensions: polling public repos failed")
                 await asyncio.sleep(extension_releases.POLL_SECONDS)
 
-        async def shadow_routing():
-            """Routing in shadow (routing.py), when the router service is set (MB_ROUTER_URL): logs what
-            each person's post with no @mention would wake. Changes nothing."""
-            url = env("ROUTER_URL")
-            if not url:
+        async def routing_on_the_nodes():
+            """The router on the nodes decides wakes (routing.py), when MB_ROUTER_NODES is on: each person's post with
+            no @mention goes to a node's router as a job as soon as it's posted (posting never waits), and its wakes
+            wait up to routing.LIMIT for the answer (routing.settle, as the node reports it; routing.wakes). Not started
+            (a bad MB_ROUTER_INPUT), no post waits for it either (routing.deciding)."""
+            if not settings.on("ROUTER_NODES"):
                 return
-            log.info("routing in shadow, model at %s", url)
+            try:
+                version = routing.input_version()
+            except settings.SettingError:
+                log.exception("routing on the nodes: not started, so today's rule alone wakes")
+                return
+            log.info("routing on the nodes decides wakes: %s, input %s, posts from the apps on %s, wakes wait %d s",
+                     routing.KIND, version, ", ".join(routing.app_nodes()) or "none", routing.LIMIT)
             cursor = None
-            with httpx.Client(timeout=60) as http:
-                while not changes.closing:
-                    seen = changes.version
-                    try:
-                        cursor = await asyncio.to_thread(routing.shadow_once, db_path, url, cursor, http)
-                    except Exception:
-                        log.exception("routing (shadow) failed")
-                    await changes.wait(seen, 30)
+            while not changes.closing:
+                seen = changes.version
+                try:
+                    cursor, asked = await asyncio.to_thread(routing.ask_once, db_path, cursor)
+                    if asked:
+                        await streams.kick_jobs()     # their nodes claim them now, not at the feed's next look
+                except Exception:
+                    log.exception("routing on the nodes failed")
+                await changes.wait(seen, 30)
 
         async def search_indexing():
             """Keep the search service's index current (search.py): send what search_outbox, search_outbox_items
@@ -968,7 +979,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
         terminal_sweep = asyncio.create_task(streams.terminals.run(changes))   # idle terminals close (terminals.py)
         pane_sweep = asyncio.create_task(streams.panes.run(changes))           # and idle panes (panes.py)
-        router = asyncio.create_task(shadow_routing())
+        router = asyncio.create_task(routing_on_the_nodes())
         indexer = asyncio.create_task(search_indexing())
         note_writer = asyncio.create_task(notes_writing())
         releases = asyncio.create_task(public_releases())
@@ -1225,6 +1236,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             params = {k: v for k, v in params.items() if k in SHOWN_AGENT_PARAMS}
         elif r["kind"] == "oauth_code":
             params = {k: v for k, v in params.items() if k != "state"}     # a sign-in's state: the node's alone
+        elif r["kind"] == routing.KIND and r["created_by"] == routing.BY:
+            params = {k: v for k, v in params.items() if k == "post"}      # its state quotes the post: the node's alone
         result = db.loads(r["result"])
         if r["kind"] in deliveries.KINDS and not (
                 conn is not None and node_binding.is_node(p) and r["machine"] is not None
@@ -1394,6 +1407,28 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         a = conn.execute(ASSET_SELECT + f" WHERE a.id = ? AND {seen}", (asset_id, *args)).fetchone()
         if a is None:
             raise HTTPException(404, "no such asset")
+        return asset_whole(conn, a)
+
+    @app.get("/api/requests/{rid}/assets/{asset_id}")
+    def job_file(rid: int, asset_id: int, p: Principal = Depends(node_only), conn=Depends(get_db)):
+        """A board file a job's params name, as GET /api/assets/{id} gives it, for the node running the job: only if
+        the member who asked for the job may see it (MB-817), never with the node's own access alone, and in the node's
+        own workspace. A job with no member (a panel's, an MCP server's) fetches none. As
+        /v1/node/requests/{id}/assets/{id}."""
+        r = conn.execute("SELECT member_id, claimed_by, status FROM requests WHERE id = ?", (rid,)).fetchone()
+        if r is None or r["claimed_by"] != p.name or r["status"] != "running":
+            raise HTTPException(404, "no such request running here")
+        if r["member_id"] is None:
+            raise HTTPException(403, "this job has no member who asked for it, so it can't use board files")
+        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
+        if a is None or not sees_file(conn, p, asset_id) or not member_sees_file(conn, r["member_id"], asset_id):
+            # the same answer for one they can't see as for an unknown id (MB-818)
+            raise HTTPException(404, "no such asset that the job's member can see")
+        return asset_whole(conn, a)
+
+    def asset_whole(conn, a) -> dict:
+        """A file's row as the routes give it: with its versions, newest first, and its notes."""
+        asset_id = a["id"]
         vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC",
                              (asset_id,)).fetchall()
         versions = versions_out(conn, vrows)
@@ -1724,12 +1759,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/uploads")
     def start_upload(body: UploadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Start sending bytes (or resume): `exists` when one of the caller's workspaces has them already (MB-819).
-        Bytes core stores for others are sent again, through core and checked against their sha256 before they're
-        theirs too: never straight to the bucket, where a wrong upload's check deletes the stored bytes."""
-        stored = storage.has(body.sha256)
-        if stored and has_bytes_here(conn, p, body.sha256):
+        Bytes core stores for others are sent again and checked against their sha256 before they're the caller's
+        too; straight to the bucket as well, since a bucket upload has a key of its own (MB-830)."""
+        if storage.has(body.sha256) and has_bytes_here(conn, p, body.sha256):
             return {"exists": True}
-        if body.direct and storage.kind == "s3" and body.size > 0 and not stored:
+        if body.direct and storage.kind == "s3" and body.size > 0:
             return start_direct_upload(conn, body, p)
         up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NULL "
                           "AND workspace_id IS NULL AND member_id = ?",
@@ -1746,11 +1780,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"exists": False, "id": uid, "received": 0}
 
     def own_upload(conn, uid: str, p: Principal):
-        """An old /api upload the caller may send to (MB-819): through core, only one they started; one straight to
-        the bucket, anyone's who asked for its bytes, as one upload per sha256 keeps two from finishing over each
-        other's stored bytes (but its bytes are its starter's: store_blob). /v1's uploads are a 404 here."""
+        """An old /api upload, through core or straight to the bucket: only whoever started it sends to it or
+        finishes it (MB-819, MB-830). /v1's uploads are a 404 here."""
         up = conn.execute("SELECT * FROM uploads WHERE id = ? AND workspace_id IS NULL", (uid,)).fetchone()
-        if up is None or (up["s3_upload_id"] is None and up["member_id"] != p.member_id):
+        if up is None or up["member_id"] != p.member_id:
             raise HTTPException(404, "no such upload")
         return up
 
@@ -1776,18 +1809,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"received": size}
 
     def start_direct_upload(conn, body: UploadIn, p: Principal) -> dict:
-        """Parts go straight from the client to the bucket, in parallel; asking
-        again resumes (only the missing parts get URLs, and fresh ones). One per sha256, whoever asks: its starter's
-        workspaces get the bytes (own_upload)."""
+        """Parts go straight from the client to the bucket, in parallel; asking again resumes (only the missing parts
+        get URLs, and fresh ones). One per sha256 and starter, at a key of its own (storage.staging_key, as /v1's are):
+        no one else's parts land in it, and its bytes become the blob only once they match (MB-830)."""
         from botocore.exceptions import ClientError
 
         up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NOT NULL "
-                          "AND workspace_id IS NULL",
-                          (body.sha256, body.size)).fetchone()
+                          "AND workspace_id IS NULL AND member_id = ?",
+                          (body.sha256, body.size, p.member_id)).fetchone()
         done: list[dict] = []
         if up is not None:
             try:
-                done = storage.uploaded_parts(up["sha256"], up["s3_upload_id"])
+                done = storage.uploaded_parts(up["sha256"], up["s3_upload_id"], storage.staging_key(up["id"]))
             except ClientError:   # aborted or expired in the bucket: start over
                 conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
                 up = None
@@ -1797,30 +1830,35 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, s3_upload_id, part_size, member_id)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                          (uid, body.sha256, body.size, body.mime, db.now(),
-                          storage.start_multipart(body.sha256, body.mime), part_size, p.member_id))
+                          storage.start_multipart(body.sha256, body.mime, storage.staging_key(uid)), part_size,
+                          p.member_id))
             up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
         count = -(-up["size"] // up["part_size"])
         have = {d["PartNumber"] for d in done if d["Size"] == min(up["part_size"],
                                                                  up["size"] - (d["PartNumber"] - 1) * up["part_size"])}
         missing = [n for n in range(1, count + 1) if n not in have]
-        urls = storage.part_urls(up["sha256"], up["s3_upload_id"], missing, PART_URL_TTL)
+        urls = storage.part_urls(up["sha256"], up["s3_upload_id"], missing, PART_URL_TTL, storage.staging_key(up["id"]))
         received = sum(min(up["part_size"], up["size"] - (n - 1) * up["part_size"]) for n in have)
         conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (received, up["id"]))
         return {"exists": False, "id": up["id"], "mode": "s3", "part_size": up["part_size"], "part_count": count,
                 "received": received, "parts": [{"number": n, "url": urls[n]} for n in missing]}
 
     def complete_direct_upload(conn, up) -> dict:
-        parts = storage.uploaded_parts(up["sha256"], up["s3_upload_id"])
+        """Its parts joined at its own key, checked, and only then the blob (storage.adopt): wrong bytes take their own
+        key with them, never a blob that's stored (MB-830)."""
+        key = storage.staging_key(up["id"])
+        parts = storage.uploaded_parts(up["sha256"], up["s3_upload_id"], key)
         count = -(-up["size"] // up["part_size"])
         numbers = {p["PartNumber"] for p in parts}
         missing = [n for n in range(1, count + 1) if n not in numbers]
         if missing or sum(p["Size"] for p in parts) != up["size"]:
             return JSONResponse({"error": "parts missing", "missing": missing}, status_code=409)
-        storage.finish_multipart(up["sha256"], up["s3_upload_id"], parts)
-        if storage.sha256_of(up["sha256"]) != up["sha256"]:
-            storage.delete(up["sha256"])
+        storage.finish_multipart(up["sha256"], up["s3_upload_id"], parts, key)
+        if storage.key_sha256(key) != up["sha256"]:
+            storage.delete_key(key)
             conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
+        storage.adopt(key, up["sha256"])
         store_blob(conn, up["sha256"], up["size"], up["mime"], up["member_id"])
         conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
         return {"sha256": up["sha256"]}
@@ -1831,9 +1869,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             rows = conn.execute("SELECT * FROM uploads WHERE created_at < ?", (db.now() - STALE_UPLOAD,)).fetchall()
             for up in rows:
-                if up["s3_upload_id"] and storage.kind == "s3":     # (/v1's are staged: their own key)
-                    storage.abort_multipart(up["sha256"], up["s3_upload_id"],
-                                            storage.staging_key(up["id"]) if up["workspace_id"] else None)
+                if up["s3_upload_id"] and storage.kind == "s3":     # (each staged at its own key)
+                    storage.abort_multipart(up["sha256"], up["s3_upload_id"], storage.staging_key(up["id"]))
                 (upload_dir / f"{up['id']}.part").unlink(missing_ok=True)
                 conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             return len(rows)
@@ -2336,6 +2373,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("request %s: opening its answer's pane failed", rid)
         elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
             ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
+        if r["kind"] == routing.KIND and r["created_by"] == routing.BY and body.status in ENDED_JOB \
+                and r["status"] != body.status:
+            with db.transaction(conn):
+                routing.settle(conn, row)         # the router's answer on a post: P1 decides, and its wakes go
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message, body.result)
         if r["kind"] == "extension.install" and body.status == "failed" and r["status"] != "failed":
@@ -2598,7 +2639,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             with db.transaction(conn):
                 oauth.register(conn, state=body.state, extension=body.extension, machine=body.machine,
-                               person_id=person_row["id"], started_by=started["id"] if started else None)
+                               person_id=person_row["id"], started_by=started["id"] if started else None,
+                               url=body.url)
                 audit.by(conn, p, "oauth.sign_in", f"{body.extension}@{body.machine}",
                          {"person": person_row["handle"], "started_by": started["handle"] if started else None})
         except oauth.OAuthError as e:
@@ -2699,12 +2741,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 return req
             await asyncio.sleep(0.4)
 
-    @app.get("/oauth/callback", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/oauth/callback", include_in_schema=False)
     async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
                              error_description: str | None = None):
         """Where a provider sends the person back after they sign in: to an extension's account's sign-in that comes
-        back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py). The
-        code goes to the machine that started it, from memory; this page then says how it went."""
+        back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py).
+        Whose browser this is isn't known, so it finishes nothing (MB-820, login CSRF): the code is held in memory under
+        a one-time token, and this answers a redirect to `pointman://finish-sign-in#<token>`, which the app's own
+        sign-in window (ASWebAuthenticationSession) catches and finishes as its signed-in person (FinishSignIn), only
+        if they're the sign-in's. Anything else goes back as `pointman://finish-sign-in?error=<words>`."""
         said = error_description or error
 
         def hand_over():
@@ -2714,37 +2759,38 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     back = sign_ins.came_back(c, state, code, said)
                     if back is not None or said:
                         return back
-                    return oauth.callback(c, state, code, iss)
+                    return oauth.came_back(c, state, code, iss)
             finally:
                 c.close()
 
         try:
             out = await asyncio.to_thread(hand_over)
         except (oauth.OAuthError, sign_ins.SignInError) as e:
-            return _sign_in_page("Sign-in didn't finish", str(e), ok=False)
+            return _back_to_app(error=str(e))
         if out is None or out.get("error"):         # the provider's words (or no code came back)
-            return _sign_in_page("Sign-in didn't finish", out["error"] if out else said, ok=False)
-        req = await _request_when_done(out["request_id"], oauth.CALLBACK_WAIT)
-        name = out["extension"].capitalize()
-        if req["status"] == "done":
-            usable = f"{out['item']} is in the vault now" if out.get("item") else \
-                f"@{out['person']}'s agents on {out['machine']} can use it now"
-            return _sign_in_page(f"Signed in to {name}", f"{usable}. You can close this.")
-        if req["status"] == "failed":
-            return _sign_in_page("Sign-in didn't finish", req["message"] or "the machine couldn't finish it", ok=False)
-        return _sign_in_page(f"Finishing on {out['machine']}…",
-                             f"{out['machine']} hasn't finished signing in yet (is it on?). You can close this.")
+            return _back_to_app(error=out["error"] if out else said)
+        return _back_to_app(token=out["token"])
 
-    def _sign_in_page(title: str, text: str, ok: bool = True) -> HTMLResponse:
-        from html import escape
+    @app.get("/oauth/go/{h}", include_in_schema=False)
+    def oauth_go(h: str, conn=Depends(get_db)):
+        """A sign-in's go link (MB-820): `<board>/oauth/go/<sha256 of its state>`, the only link the apps open in their
+        sign-in window. It 302s to the provider's page, which core holds in memory only, while the sign-in waits; else
+        back to the app with why not."""
+        page = sign_ins.page(conn, h) or oauth.page(conn, h)
+        if page is None:
+            return _back_to_app(error="This sign-in link has been used or has expired. Start the sign-in again "
+                                      "from Pointman.")
+        return RedirectResponse(page, status_code=302, headers={"Cache-Control": "no-store",
+                                                                "Referrer-Policy": "no-referrer"})
 
-        mark = "✓" if ok else "!"
-        return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport"
-content="width=device-width,initial-scale=1"><title>{escape(title)}</title><style>body{{font:16px/1.5 -apple-system,
-system-ui,sans-serif;max-width:28rem;margin:18vh auto;padding:0 1.5rem;color:#1d1d1f}}@media(prefers-color-scheme:
-dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div class="m">{mark}</div>
-<h1>{escape(title)}</h1><p>{escape(text)}</p>""", status_code=200 if ok else 400,
-                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    def _back_to_app(token: str | None = None, error: str | None = None) -> RedirectResponse:
+        """The callback's answer: back to the app's sign-in window, with the finish token in the fragment (never a log
+        line or a referrer), or the words saying why not."""
+        where = f"pointman://finish-sign-in#{token}" if token else \
+            "pointman://finish-sign-in?" + urlencode({"error": (error or "the sign-in didn't finish")[:300]},
+                                                     quote_via=quote)      # (spaces as %20: the apps read no +)
+        return RedirectResponse(where, status_code=302, headers={"Cache-Control": "no-store",
+                                                                 "Referrer-Policy": "no-referrer"})
 
     # the vault, for people (the apps): names, access, versions and every use, never a value
 
@@ -3064,9 +3110,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/admin/routing")
     def admin_routing(limit: int = Query(100, ge=1, le=1000), p: Principal = Depends(admin_only), conn=Depends(get_db)):
-        """Routing in shadow: the latest decisions (today's rule, the rules, the model and its scores)
-        and who actually answered each post (routing.report)."""
-        return {"decisions": routing.report(conn, limit)}
+        """Routing on the nodes: the latest decisions (whom each post's router picked, what decided its wakes, and
+        whom today's rule would wake) and who actually answered each post (routing.report), counted (routing.counts)."""
+        rows = routing.report(conn, limit)
+        return {"decisions": rows, "counts": routing.counts(rows)}
 
     @app.get("/api/admin/machines")
     def admin_machines(p: Principal = Depends(admin_only), conn=Depends(get_db)):
@@ -3506,6 +3553,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                                  "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, r["member_id"], db.now()))
         limit = fields.pop("limit", None)
         limit = limit if fields.get("status") == "failed" else None
+        give = bool(fields.pop("give_back", None)) and fields.get("status") == "failed"
         if fields.get("status") in ("done", "failed", "cancelled"):
             fields["finished_at"] = db.now()
         if "activity" in fields or "steps" in fields:
@@ -3513,9 +3561,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if fields:
             sets = ", ".join(f"{k} = ?" for k in fields)
             conn.execute(f"UPDATE agent_runs SET {sets} WHERE id = ?", [*fields.values(), rid])
-        if fields.get("status") == "failed" and r["status"] != "failed" and not limit and not r["call_pane"]:
+        if fields.get("status") == "failed" and r["status"] != "failed" and not (limit or give or r["call_pane"]):
             # a spawned agent that never got going is dropped, and its spawner told (one out of usage isn't: it
-            # works once the limit resets; nor one in a voice call, VOICE-6, which speaks rather than posts)
+            # works once the limit resets; nor one that hung, which wakes again; nor one in a voice call, VOICE-6,
+            # which speaks rather than posts)
             with db.transaction(conn):
                 spawning.never_started(conn, r["member_id"], fields.get("error"))
         if fields.get("status") in ("done", "failed", "cancelled"):
@@ -3525,10 +3574,12 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 waking.run_ended(conn, run)
                 # a 👀 on what it didn't answer comes off, and the channel is told why (James, 649 [14207])
                 unanswered = waking.eyes_back(conn, run) if r["status"] not in ("done", "failed", "cancelled") else []
+                # hung: its session never read them, so they wake it again (once)
+                again = waking.give_back_run(conn, run, unanswered) if give else []
                 if limit:
                     unheard.limited(conn, run, limit)     # out of usage: kept until it resets, and said in the channel
                 elif unanswered:
-                    unheard.unanswered(conn, run, unanswered)
+                    unheard.unanswered(conn, run, unanswered, again)
                 if fields["status"] == "done" and not limit:
                     unheard.worked(conn, r["member_id"])
         return one_run(conn, rid)

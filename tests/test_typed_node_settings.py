@@ -186,7 +186,9 @@ def test_the_slash_twin_sends_no_mask_so_the_settings_given_are_it(core):
     args = "update --machine studio --version v7 --keep-awake '{\"mode\": \"MODE_OFF\", \"display\": true}'"
     r = core["c"].post(f"{W}/commands/node-settings:run", headers=core["james"], json={"args": args})
     assert r.status_code == 200, r.text
-    assert "STATE_QUEUED" in r.json()["reply"], r.text
+    # waiting on its node, and only what it asked for (MB-959)
+    said = r.json()["reply"]   # its node isn't connected here, so it says when (MB-959)
+    assert said.startswith("**studio: queued.** studio applies it when it's back online (job_") and "STATE_" not in said, said
     assert jobs(core)[-1] == {"settings": {"keep_awake": {"mode": "off", "display": True}},
                               "update_mask": ["keep_awake.mode", "keep_awake.display"], "version": "v7"}
 
@@ -397,3 +399,21 @@ def test_agents_have_the_tool_and_it_reads_well(core):
     text, err = call(c, scene, "keep_awake_session", hours=1.5, why="a long render")        # studio offline: queued
     assert not err and "job" in text, text
     assert jobs(core)[-1]["settings"]["keep_awake"]["session"]["why"] == "a long render"
+
+
+def test_a_queued_update_says_when_its_node_applies_it():
+    """Online, its node applies it next, or is applying it; offline, when it's back (MB-959: loupe and shipwright,
+    thread 1018 [74192])."""
+    from messageboard.typed import slash
+    from pointman.v1 import jobs_pb2, nodes_pb2, nodes_service_pb2
+
+    def said(state, online):
+        out = nodes_service_pb2.UpdateNodeSettingsResponse(job=jobs_pb2.Job(id="job_12", state=state),
+                                                           node=nodes_pb2.Node(name="studio", online=online))
+        return slash.changed(out, None, {}).split("\n")[0]
+
+    assert said(jobs_pb2.Job.STATE_QUEUED, True) == "**studio: queued.** studio applies it next (job_12)."
+    assert said(jobs_pb2.Job.STATE_RUNNING, True) == "**studio: queued.** studio is applying it (job_12)."
+    assert said(jobs_pb2.Job.STATE_QUEUED, False) == \
+        "**studio: queued.** studio applies it when it's back online (job_12)."
+    assert said(jobs_pb2.Job.STATE_DONE, True) == "**studio: updated.**"

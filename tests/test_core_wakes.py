@@ -117,7 +117,8 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         # a post in another channel: pointed out to the open session, as a new run on the same session
         other = thread(c, james, "Barn", "@scene and the barn")
         cmd = command(ws)
-        assert cmd["kind"] == "agent.prompt" and set(cmd["params"]) == {"run_id", "handle", "text", "person"}, queue(core, cmd)
+        assert cmd["kind"] == "agent.prompt" and set(cmd["params"]) == {"run_id", "handle", "text", "channel", "person"}, queue(core, cmd)
+        assert cmd["params"]["channel"] == other["channel_id"], "the open session's latest channel (EXT-131)"
         assert "get_post" in cmd["params"]["text"] and "\n" not in cmd["params"]["text"]
         assert f"[{other['id']}] mention from @james in “Barn” (channel {other['channel_id']})" in cmd["params"]["text"]
         runs = c.get("/api/runs", headers=james).json()
@@ -754,6 +755,44 @@ def test_a_session_grown_too_long_is_not_resumed(core):
                    json={"context_tokens": -1}).status_code == 422
 
 
+def test_a_resident_session_grown_too_long_starts_fresh(core):
+    """MB-897 (cairn, thread 42219 [42375]; James, thread 22556): MB-684 rotated only runs that said their size, and
+    a resident session's never did, so shipwright's reached 949k and loupe's 735k. Now its runs' ends say it too:
+    past ROTATE_AT its idle session is put away at once, not after its idle minutes, and its next post starts it
+    fresh, told where what it knew is. At ROTATE_AT it stays open."""
+    from messageboard.server import db, wake_prompts
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        with node(c, mac) as ws:
+            thread(c, james, ch, "One", "@scene one")
+            wake = command(ws)
+            sid = wake["params"]["session"]["id"]
+            c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+                {"handle": "scene", "state": "idle", "session_id": sid, "state_since": time.time()}]})
+            c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac,
+                    json={"status": "done", "context_tokens": waking.ROTATE_AT})
+            assert waking.put_away(conn, {"scene": dict(AGENT)}) == []      # at it, idle a moment: still open
+            thread(c, james, ch, "Two", "@scene two")
+            cmd = command(ws)
+            assert cmd["kind"] == "agent.prompt", queue(core, cmd)
+            c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac,
+                    json={"status": "done", "context_tokens": waking.ROTATE_AT + 1})
+            waking.put_away(conn, {"scene": dict(AGENT)})       # (or core's own look first: one stop either way)
+            cmd = command(ws)
+            assert (cmd["kind"], cmd["params"]["handle"]) == ("agent.stop", "scene"), queue(core, cmd)
+            c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})     # it's gone
+            thread(c, james, ch, "Three", "@scene three")
+            cmd = command(ws)
+            fresh = cmd["params"]["session"]
+            assert cmd["kind"] == "agent.wake" and fresh["how"] == "new" and fresh["id"] != sid, queue(core, cmd)
+            assert wake_prompts.FRESH in cmd["params"]["prompt"]
+    finally:
+        conn.close()
+
+
 def test_the_agents_own_session_takes_its_posts_through_its_channel(core):
     """Its session's channel (pointman-channel, on the agent's own token) attaches as the agent itself, not a
     session member of its own, and reads the agent's inbox; while it's attached, core's waker sends the agent
@@ -1140,6 +1179,37 @@ def test_an_idle_report_doesnt_undo_a_stop(tmp_path, monkeypatch):
         waking.report(conn, "studio", [{**session, "state": "working"}])      # it's working again: that counts
         assert conn.execute("SELECT state FROM resident_sessions").fetchone()[0] == "working"
         assert [r[0] for r in conn.execute("SELECT kind FROM requests")] == ["agent.stop"]
+    finally:
+        conn.close()
+
+
+def test_two_looks_at_once_put_a_session_away_once(tmp_path, monkeypatch):
+    """MB-905 (jevcore, thread 25460 [44937]): put_away read the idle sessions outside its transaction, so core's own
+    look and another call running at once both read a session as idle and both queued `agent.stop`; the node's next
+    command was then the second stop, not the wake. A look now stops it only when its own update took it from idle."""
+    from messageboard.server import db
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    conn = db.connect(tmp_path / "board.db")
+    try:
+        conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('scene', 'Scene', 'agent', 0)")
+        waking.report(conn, "studio", [{"handle": "scene", "state": "idle", "session_id": "S1", "state_since": 0}])
+        agents = {"scene": {**AGENT, "idle_minutes": 0}}
+        outgrown, other = waking.outgrown, None
+
+        def meanwhile(c, session_id):           # the other look runs between this one's read and its update
+            nonlocal other
+            if other is None:
+                other = []
+                other = waking.put_away(conn, agents)
+            return outgrown(c, session_id)
+
+        monkeypatch.setattr(waking, "outgrown", meanwhile)
+        assert waking.put_away(conn, agents) == []
+        assert [h for h, _ in other] == ["scene"]
+        assert [r[0] for r in conn.execute("SELECT kind FROM requests")] == ["agent.stop"]
+        assert conn.execute("SELECT state FROM resident_sessions").fetchone()[0] == "stopping"
     finally:
         conn.close()
 

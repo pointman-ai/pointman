@@ -79,6 +79,7 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 | `session.stop` | `handle`, `thread` | `{ok}`: the session is closed (its conversation stays resumable); `stopped: true` when there was one |
 | `session.list` | | `{ok, sessions: [{agent: {id, name}, pane, state, since, state_since}]}`; `since` is when the session began, `state_since` when the node first saw it in its state (what it tells core, so Chat and Agents agree); `agent` is left out for a session whose agent the node doesn't know |
 | `session.report` | `report` (a hook's, below) | `{ok, applied}`: `applied` false for a report older than the session's last |
+| `session.thread` | `agent`, `thread` | `{ok, moved}`: the board's channel put a post from `thread` into the agent's session, so that's its latest thread (extensions' `agents.sessions`, EXT-131), as a prompt's is; `moved` false when it was there already or the node didn't start the agent |
 | `session.screen` | `pane` | `{ok, screen, state, cols, rows, paste}`: its terminal now, row by row with its colours (ANSI), rows joined by `\n`; `paste` when its program has bracketed paste on |
 | `session.keys` | `pane`, `keys` | `{ok, state}`: `keys` typed in as a keyboard sends them; refused once the session has exited |
 | (any) | | on failure `{error: "…"}`, never a token or a prompt's text |
@@ -181,6 +182,7 @@ a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman
 |---|---|
 | SessionStart | idle (a compaction mid-turn changes nothing) |
 | UserPromptSubmit | working |
+| PreToolUse | a tool started: while one's going the session isn't hung, however long it's quiet (async: never slows a tool) |
 | PermissionRequest | blocked, the moment Claude Code asks: `permission` (`question` for AskUserQuestion) |
 | Notification | `permission_prompt`: blocked (permission); `elicitation_dialog`, `agent_needs_input`: blocked (question); `elicitation_url_dialog`: blocked (auth); `idle_prompt`: idle (a denial at the machine ends a turn without a Stop); `auth_success`, `quota_auto_resume_*` |
 | PostToolUse, PostToolUseFailure | a tool ran, so what it asked was answered: working (async: never slows a tool) |
@@ -224,6 +226,10 @@ a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman
   If what it said to the run is Claude Code's model error (`There's an issue with the selected model
   (sonnet-5.5)…`: a `--model` it can't use), the run fails with that error instead, the session left
   open for core. A despawn closes the agent's session as `agent.stop` does.
+- A session `working` that says nothing for 30 minutes with no tool going (its tools counted from PreToolUse to
+  PostToolUse) is hung (MB-941): the node puts it away and fails its run with `give_back`, and core gives back what
+  the run took and didn't answer, as a refused wake's, so it wakes the agent in a new run, which resumes the
+  conversation. A session whose hooks never sent PreToolUse (an older build's) has no such clock.
 - After its agent's `idle_minutes` in core's registry (default 30, PRD open question 3) idle, core
   stops it (`agent.stop`); the next post resumes it (`--resume`), conversation intact.
 - If the node isn't running, the agent is woken the old way (`claude -p`), so nothing is lost.
@@ -424,6 +430,9 @@ yet; then the rest, and the Python waker retires agent by agent.
   by saying so and where what it knew is (recall_memories, MEMORY.md, list_tasks, get_thread). Every model
   call re-reads the whole session, so a long one costs that much each call. Resident sessions, and
   clients that don't say it, carry on as before.
+- **A call starts fresh, every time** (VOICE-49; James, thread 22556 [42608]): an agent's live session in a voice
+  call is a new session, kept as its one session from then on, primed with its 10 newest posts (docs/dev/call.md,
+  "Live sessions"), so its first words don't wait on its whole session loading.
 - **One run at a time:** while an agent's run goes, posts from any thread go into it (`agent.prompt`
   with that run). After it, an open session gets `agent.prompt` with a new run; otherwise `agent.wake`
   resumes the session.

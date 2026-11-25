@@ -91,7 +91,9 @@ class NodeOut(BaseModel):
     extensions: list[dict] = Field([], description="the integrations it runs, as it last reported them (on the "
                                                   "stream, or the Python node's heartbeat): id, version, state, and "
                                                   "`credentials` (forms a person fills in: id, title, help, item, "
-                                                  "value, placeholder, needed, have, sign_in) when it has any")
+                                                  "value, placeholder, needed, have, sign_in, open (the person "
+                                                  "names the values), and `fields` for a form that asks for several "
+                                                  "values) when it has any")
     publishing: "NodePublishingOut | None" = Field(None, description="what its folder-watching is doing (the "
                                                                     "Python node's heartbeat)")
     sessions: list["ResidentSessionOut"] = Field([], description="its resident agents' sessions")
@@ -228,6 +230,12 @@ class AnswerOut(BaseModel):
                                            "replaced it) | marked (someone it's for marked it decided)")
 
 
+class SignInOut(BaseModel):
+    """An extension a decision adds that a person signs in to, once its first option is picked (EXT-173)."""
+    extension: str
+    machine: str | None = None
+
+
 class DecisionOut(BaseModel):
     """A post that asks a person to choose (an agent's options and its pick)."""
     options: list[str]
@@ -236,6 +244,7 @@ class DecisionOut(BaseModel):
     for_: list[str] = Field(alias="for", description="who decides (member ids)")
     status: str = Field(description="open | answered | settled (decided in the conversation, not by a tap)")
     answer: AnswerOut | None = None
+    sign_in: SignInOut | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -327,8 +336,10 @@ class PostOut(BaseModel):
                                                    "empty for an older post until the backfill reaches it")
     decision: DecisionOut | None = None
     secret_request: dict | None = Field(None, description="an agent asking for a secret (ask_secret): {name, "
-                                                          "why, by, status: open | stored, stored_by}; the apps "
-                                                          "draw it as a card with Add it")
+                                                          "why, by, status: open | stored, stored_by, fields: the "
+                                                          "values it named, [{name, title?, plain, optional}], "
+                                                          "the form's first rows (MB-926)}; the apps draw it as a "
+                                                          "card with Add it")
     machine: str | None = Field(None, description="the computer an agent posted from")
     links: list[str] = Field(default_factory=list, description="pages outside Pointman it links (EXT-83): https "
                                                                  "links, drawn as chips under it")
@@ -523,9 +534,10 @@ class InboxPage(BaseModel):
 
 
 class NeedsYouItem(BaseModel):
-    kind: str = Field(description="decision | question | request (an agent asking you to do something) | stuck (a "
-                                  "run your post woke has done nothing for 30 min) | offline (its machine's node "
-                                  "is gone): `post` is the post that woke it")
+    kind: str = Field(description="Needs you's: decision (or a card that asks you) | stuck (a run your post woke "
+                                  "has done nothing for 30 min) | offline (its machine's node is gone): `post` is "
+                                  "the post that woke it. Asked of you's (MB-849): question | request (an agent "
+                                  "asking you to do something, or a post that names you)")
     post: PostOut
     channel: ChannelOut
 
@@ -942,6 +954,8 @@ class EventOut(BaseModel):
     needs_records: "list[NeedRecordOut] | None" = Field(None, description="needs_you.changed (yours): the records "
                                                                          "waiting on you now, as GET …/needs-you/records "
                                                                          "lists them")
+    asked: "list[NeedsYouItem] | None" = Field(None, description="needs_you.changed (yours): what's asked of you "
+                                                                "now, as ListAsked lists it (MB-849)")
     today: "TodayUpdated | None" = Field(None, description="today.updated: which of Today's sections changed, and "
                                                          "its version now")
     thread: ThreadOut | None = Field(None, description="thread.updated: the post's thread now (unread: yours)")
@@ -1033,7 +1047,7 @@ class RunOut(BaseModel):
     id: str = Field(examples=["run_412"])
     agent: AuthorOut
     status: str = Field(description="running | cancelling | done | failed | cancelled")
-    channel: str
+    channel: str | None = Field(None, description="left out when it's one you can't see")
     trigger: str | None = Field(None, description="the post that woke it")
     started_at: str
     finished_at: str | None = None
@@ -1093,6 +1107,8 @@ class AvailableOut(BaseModel):
                                           "posted in the channel, mentioned and answered, recent, available")
     limited: dict | None = Field(None, description="out of usage now (unheard.limits): its account's limit, with "
                                                    "resets_at when the node said it")
+    mention: str | None = Field(None, description="what to type after @ for them, when it isn't their handle: "
+                                                  "the handle as shown they chose (Atlas [Grokbot])")
 
 
 class AgentLimits(BaseModel):
@@ -1387,6 +1403,8 @@ class PostPinOut(BaseModel):
     pinned_at: str
     author: "Ref"
     excerpt: str = Field(description="the post's text on one line, at most 200 characters; empty once it's deleted")
+    active_at: str = Field(description="its thread's newest reply, else the post's own time (MB-849)")
+    unread: int = Field(0, description="replies by others in its thread past where you've read it to")
 
 
 class NoteOut(BaseModel):
@@ -1484,6 +1502,9 @@ class ExtensionSignInStart(BaseModel):
     form: str | None = Field(None, min_length=1, max_length=64,
                              description="the credential form's id (the node's `credentials`)")
     label: str = Field("", max_length=32, description="for a form whose item has {label}: which account")
+    start: str | None = Field(None, max_length=2048, pattern=r"^https://",
+                              description="where its sign-in starts (EXT-156): the https page the person typed in "
+                                          "the form's Sign-in page row, which the extension opens")
 
 
 class ExtensionSignInOut(BaseModel):
@@ -1502,6 +1523,11 @@ class ExtensionSignInOut(BaseModel):
     item: str | None = Field(None, description="the vault item it stores, like rota.work")
     version: int | None = Field(None, description="the version stored, once done")
     error: str | None = None
+    pane: dict | None = Field(None, description="sign in in this pane of the extension, in place of `url` (EXT-156): "
+                                                "{open, target}, opened on the sign-in's machine beside the form "
+                                                "with Control on; Save sends the code \"save\"")
+    note: str | None = Field(None, description="done: the extension's line about what it kept, to show with it "
+                                               "(EXT-156)")
 
 
 class ExtensionSignInCode(BaseModel):
@@ -1511,6 +1537,14 @@ class ExtensionSignInCode(BaseModel):
 class NodeSecret(BaseModel):
     sign_in: str = Field(examples=["sgn_12"])
     name: str = Field(min_length=1, max_length=128, description="the item the sign-in's start named")
+
+
+class NodeClientSignIn(BaseModel):
+    """A client's sign-in file, as its node found it changed in the machine's home (AGC-93): stored as a new
+    version of `<client>.signin` (its `n`th file: `<client>.signin.<n>`) for every machine the client is on."""
+    machine: str = Field(min_length=1, max_length=128)
+    client: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}$", examples=["antigravity"])
+    file: int = Field(default=0, ge=0, le=15, description="which of its manifest's sign_in files")
 
 
 class NodeVaultHeld(BaseModel):

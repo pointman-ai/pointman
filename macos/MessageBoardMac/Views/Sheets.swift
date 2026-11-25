@@ -68,7 +68,7 @@ struct NewThreadSheet: View {
             if !pending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(pending) { p in PendingChip(upload: p) { pending.removeAll { $0.id == p.id } } }
+                        ForEach(pending) { p in PendingChip(upload: p) { p.cancel(); pending.removeAll { $0.id == p.id } } }
                     }
                 }
             }

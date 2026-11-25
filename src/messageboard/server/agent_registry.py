@@ -205,11 +205,6 @@ def mcp_servers_of(conn, member_id: int) -> list[str]:
     return behaviors(row["mcp_servers"]) if row else []
 
 
-def permissions_of(conn, member_id: int) -> list[str]:
-    row = conn.execute("SELECT permissions FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
-    return behaviors(row["permissions"]) if row else []
-
-
 def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, model: str | None,
                profile: str | None = None, resident: bool | None = None) -> None:
     """A spawned agent its machine has set up (spawning.ready): its machine, folder, client and model as the
@@ -251,19 +246,6 @@ def member_client_columns(alias: str = "m") -> str:
 def member_client_joins(alias: str = "m") -> str:
     return (f"LEFT JOIN agent_settings cs ON cs.member_id = {alias}.id "
             f"LEFT JOIN agent_settings cps ON cps.member_id = {alias}.parent_id")
-
-
-def member_clients(conn, ids: list[int]) -> dict[int, str]:
-    """These agents' clients, inheriting the registered parent's for a session's own member."""
-    if not ids:
-        return {}
-    marks = ",".join("?" * len(ids))
-    return {r["id"]: r["client"] for r in conn.execute(
-        f"SELECT m.id, COALESCE(s.client, ps.client, CASE WHEN s.member_id IS NOT NULL "
-        f"OR ps.member_id IS NOT NULL THEN 'claude' END) AS client FROM members m "
-        f"LEFT JOIN agent_settings s ON s.member_id = m.id "
-        f"LEFT JOIN agent_settings ps ON ps.member_id = m.parent_id "
-        f"WHERE m.kind = 'agent' AND m.id IN ({marks})", ids) if r["client"]}
 
 
 def require_client(conn, workspace_id: int, client: str) -> None:

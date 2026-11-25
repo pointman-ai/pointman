@@ -198,12 +198,13 @@ def limited(conn, run, limit: dict) -> int | None:
     return _say(conn, me, run["channel_id"], None, m["handle"], "usage_limit", text, now)
 
 
-def unanswered(conn, run, posts: list[int]) -> list[int]:
+def unanswered(conn, run, posts: list[int], again: list[int] | None = None) -> list[int]:
     """A run that failed or was stopped without answering these posts, their 👀 taken off (waking.eyes_back): said
     where each one is, why in its words, so a 👀 gone isn't a silence (James, 649 [14207]). A run that ended done
     without a word chose not to answer (a thanks, an FYI): its 👀 became a 👍, which says it (waking.eyes_back;
     James, 649 [14448]). A run at a limit is said by limited(), and a spawned agent that never got going by its
-    spawn's own word (spawning.never_started, which drops it first). The posts made."""
+    spawn's own word (spawning.never_started, which drops it first). `again`: those of them a hung run gave back
+    (waking.give_back_run, MB-941), which wake it again, so their channels aren't asked to mention it. The posts made."""
     if run["status"] not in ("failed", "cancelled"):
         return []
     m = conn.execute("SELECT handle, despawned_at FROM members WHERE id = ?", (run["member_id"],)).fetchone()
@@ -211,18 +212,19 @@ def unanswered(conn, run, posts: list[int]) -> list[int]:
     if m is None or me is None or m["despawned_at"]:
         return []
     h = m["handle"]
-    if run["status"] == "failed":
-        # its words in code, so nothing in them @mentions anyone
-        error = " ".join((run["error"] or "").split())[:300].replace("`", "'")
-        why, text = "run_failed", (f"`@{h}`'s run failed" + (f": `{error}`" if error else "")
-                                   + ", so nothing answered this. Mention it again to try once more.")
-    else:
-        why, text = "run_stopped", f"`@{h}`'s run was stopped before it answered this."
+    # its words in code, so nothing in them @mentions anyone
+    error = " ".join((run["error"] or "").split())[:300].replace("`", "'")
+    failed = f"`@{h}`'s run failed" + (f": `{error}`" if error else "") + ", so nothing answered this"
+    said = {"run_failed": failed + ". Mention it again to try once more.",
+            "run_hung": failed + " yet. It's woken again for it.",
+            "run_stopped": f"`@{h}`'s run was stopped before it answered this."}
     made, now = [], db.now()
-    where = {r["channel_id"]: r["in_thread"] for r in conn.execute(
-        "SELECT in_thread, channel_id FROM messages WHERE id = ANY(?) ORDER BY id", (posts,))}
-    for channel_id, in_thread in where.items():
-        if (post := _say(conn, me, channel_id, in_thread, h, why, text, now)) is not None:
+    rows = conn.execute("SELECT id, in_thread, channel_id FROM messages WHERE id = ANY(?) ORDER BY id",
+                        (posts,)).fetchall()
+    woken = {r["channel_id"] for r in rows if r["id"] in (again or ())}
+    for channel_id, in_thread in {r["channel_id"]: r["in_thread"] for r in rows}.items():
+        why = "run_stopped" if run["status"] == "cancelled" else "run_hung" if channel_id in woken else "run_failed"
+        if (post := _say(conn, me, channel_id, in_thread, h, why, said[why], now)) is not None:
             made.append(post)
     return made
 

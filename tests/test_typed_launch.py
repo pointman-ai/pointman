@@ -24,7 +24,7 @@ def test_the_first_screen_in_one_answer(core):  # noqa: F811
     assert got["channels"]["channels"] == ok(c.get(f"{WS}/channels", headers=james))["channels"]
     assert got["inbox"].get("items", []) == ok(c.get(f"{WS}/inbox", headers=james)).get("items", [])
     assert got.get("themesVersion", 0) == ok(c.get("/v1/me/themes", headers=james)).get("version", 0)
-    for part in ("agents", "needsYou", "runs", "nodes", "machines", "config", "layout", "docs", "extensions", "projects"):
+    for part in ("agents", "needsYou", "asked", "runs", "nodes", "machines", "config", "layout", "docs", "extensions", "projects"):
         assert part in got, part
     # what needs `since` or `tz` isn't there without them
     assert "closed" not in got and "today" not in got

@@ -713,7 +713,7 @@ mod tests {
         // a device that isn't pinned here
         let (other, odev) = device(9);
         let out = f.perms.perform(&job(40, sign(&other, &odev.fingerprint, &payload(&n(40))), |_| {})).await;
-        assert!(out.message.contains("hasn't joined"), "{}", out.message);
+        assert!(out.message.contains("isn't in"), "{}", out.message);
         // a signature that isn't the device's, and a nonce used before
         let mut forged = sign(&f.sk, &f.fp, &payload(&n(50)));
         forged["signature"] = json!("AAAA");
@@ -782,7 +782,7 @@ mod tests {
             created_by: None,
         };
         let out = f.perms.perform(&cmd).await;
-        assert!(out.status == "failed" && out.message.contains("hasn't joined"), "{}", out.message);
+        assert!(out.status == "failed" && out.message.contains("isn't in"), "{}", out.message);
         let done = PermissionAddResult {
             added: Some(true),
             device: Some("1A2B-3C4D-5E6F-7A8B".into()),

@@ -59,9 +59,9 @@ def answer_line(i: dict) -> str:
                         "for news all of it needs)")
 
 
-def item_lines(i: dict, thread: list[dict]) -> list[str]:
+def item_lines(i: dict, thread: list[dict], answer: bool = True) -> list[str]:
     """One new post as a wake prompt (or a session's channel) shows it: where it is, what it says, the thread (or
-    the channel) so far, and how to reply."""
+    the channel) so far, and how to reply (unless not `answer`: a call's primer, where the agent speaks)."""
     lines = [heading(i) + ":"]
     body = " ".join(i["body"].split())
     cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
@@ -72,7 +72,8 @@ def item_lines(i: dict, thread: list[dict]) -> list[str]:
     if earlier:
         lines.append("    thread so far:" if i.get("in_thread") else "    channel so far:")
         lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
-    lines.append(answer_line(i))
+    if answer:
+        lines.append(answer_line(i))
     return lines
 
 
@@ -143,6 +144,9 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "One-off work stays as it is.",
         "- File links (pointman://asset/<id>?v=<version>&t=<seconds>) point at files: get_file(<id>) has "
         "their versions, sizes, durations and notes.",
+        "- A decision you ask of someone about a file (a render, a still, a cut, a page): the same post carries the "
+        "file, its card from share_file or its link (pointman://asset/…, a page's https://), so they can open it from "
+        "the decision. A path on your machine isn't a link: nobody else can open it.",
         "- Unclear, risky, irreversible, or someone else's area: ask where you were asked, or hand it to the right "
         "agent with an @mention (there, or in a channel of its project's, list_channels(item=<the project>), with "
         "enough context to act). create_channel only for a new topic.",
@@ -161,14 +165,24 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
     return "\n".join(lines)
 
 
-def live_prompt(items: list[dict]) -> str:
-    """Posts that arrived while a woken session works, as it's given them."""
-    lines = ["New on the board while you work (already taken from your inbox):", ""]
-    for i in items[:PROMPT_ITEMS]:
-        lines += item_lines(i, [])
+CALL_ITEMS = 10      # a call's primer: the agent's newest posts (VOICE-49; James, thread 22556 [42608])
+
+
+def call_primer(handle: str, items: list[dict]) -> str:
+    """What a call's fresh session starts from, ahead of the call's own instructions (VOICE-49): who it is, that this
+    session is new and where what it knows is, then its newest posts, oldest first, each with what came before it."""
+    lines = [f"You are @{handle} on Pointman (channels hold posts; a post's replies are its thread), joining a voice "
+             "call. This call starts a fresh session, so your earlier one isn't here. What you know carries on in your "
+             "memory (recall_memories, and your MEMORY.md where your client keeps one), your work (list_tasks), and "
+             "the board (search_posts, get_channel): look there when the call needs something these posts don't have.",
+             ""]
+    if not items:
+        return "\n".join(lines[:1])
+    lines += [f"Your {len(items)} newest posts, oldest first, each with what came before it:", ""]
+    for i in items:
+        lines += item_lines(i, i.get("context") or [], answer=False)
         lines.append("")
-    lines.append("Take them into account as you go; reply as each one says.")
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip()
 
 
 def resident_prompt(items: list[dict]) -> str:

@@ -313,8 +313,11 @@ message PostPin {
   MemberRef author = 6;                    // the post's
   string excerpt = 7;                      // its words on one line, at most 200 characters; empty once it's gone
   bool missing = 8;                        // its post was deleted since
-  optional PostRef in_thread = 9;          // a reply's: the thread it's in, by its first post
-  bool with_thread = 10;                   // pinned with its thread: it opens there
+  // Its thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
+  google.protobuf.Timestamp active_at = 9;
+  int32 unread = 10;                       // replies by others in its thread past where you've read it to
+  optional PostRef in_thread = 11;         // a reply's: the thread it's in, by its first post
+  bool with_thread = 12;                   // pinned with its thread: it opens there
 }
 
 // A post's decision: the choice it puts to people, its Ask block. One per post today, so its address is its post's.

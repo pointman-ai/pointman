@@ -67,6 +67,7 @@ def without(d: dict, *keys) -> dict:
 def test_each_part_is_its_own_routes_answer(env):
     c, james = env["client"], env["james"]
     s = seeded(env)
+    question = new_post(c, env["scene"], s["channel"]["id"], "@james warm or cool?")    # asked of him (MB-849)
     before = ok(c.get(f"{BASE}/events", headers=james))["next"]["id"]
     out = ok(c.get(f"{BASE}/launch", headers=james))["launch"]
     assert "errors" not in out, out.get("errors")
@@ -74,7 +75,7 @@ def test_each_part_is_its_own_routes_answer(env):
     after = ok(c.get(f"{BASE}/events", headers=james))["next"]["id"]
     assert int(before[4:]) <= int(out["cursor"]["id"][4:]) <= int(after[4:])
     same = {"me": ("/v1/me", {}), "agents": (f"{BASE}/agents", {"limit": 200}), "channels": (f"{BASE}/channels", {}),
-            "needsYou": (f"{BASE}/needsYou", {}), "nodes": (f"{BASE}/nodes", {"limit": 200}),
+            "needsYou": (f"{BASE}/needsYou", {}), "asked": (f"{BASE}/asked", {}), "nodes": (f"{BASE}/nodes", {"limit": 200}),
             "machines": (f"{BASE}/machines", {"limit": 200}), "config": ("/v1/me/config", {}),
             "layout": (f"{BASE}/layout", {}), "docs": (f"{BASE}/docs", {}),
             "extensions": (f"{BASE}/extensions", {"limit": 200}), "projects": (f"{BASE}/projects", {}),
@@ -92,8 +93,9 @@ def test_each_part_is_its_own_routes_answer(env):
     # what each part holds, so a part answering empty can't pass
     assert out["me"]["me"]["handle"] == "james"
     assert {m["handle"] for m in out["members"]["members"]} >= {"james", "scene"}
-    assert out["needsYou"]["items"][0]["post"]["id"] == s["asked"]["id"]
-    assert out["inbox"]["items"][0]["post"]["id"] == s["asked"]["id"]
+    assert [i["post"]["id"] for i in out["needsYou"]["items"]] == [s["asked"]["id"]]
+    assert [i["post"]["id"] for i in out["asked"]["items"]] == [question["id"]]
+    assert out["inbox"]["items"][1]["post"]["id"] == s["asked"]["id"]
     assert [x["id"] for x in out["runs"]["runs"]] == [f"run_{s['run']}"]
     assert s["channel"]["id"] in {ch["id"] for ch in out["channels"]["channels"]}     # (the channels james is in)
     assert out["projects"]["projects"][0]["key"] == "MB"

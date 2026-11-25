@@ -322,12 +322,14 @@ class Event(_message.Message):
         projects: _containers.RepeatedCompositeFieldContainer[_projects_pb2.Project]
         def __init__(self, project: _Optional[_Union[_projects_pb2.Project, _Mapping]] = ..., projects: _Optional[_Iterable[_Union[_projects_pb2.Project, _Mapping]]] = ...) -> None: ...
     class NeedsYouChanged(_message.Message):
-        __slots__ = ("items", "records")
+        __slots__ = ("items", "records", "asked")
         ITEMS_FIELD_NUMBER: _ClassVar[int]
         RECORDS_FIELD_NUMBER: _ClassVar[int]
+        ASKED_FIELD_NUMBER: _ClassVar[int]
         items: _containers.RepeatedCompositeFieldContainer[_attention_pb2.NeedsYouItem]
         records: _containers.RepeatedCompositeFieldContainer[_attention_pb2.NeedRecord]
-        def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.NeedsYouItem, _Mapping]]] = ..., records: _Optional[_Iterable[_Union[_attention_pb2.NeedRecord, _Mapping]]] = ...) -> None: ...
+        asked: _containers.RepeatedCompositeFieldContainer[_attention_pb2.AskedItem]
+        def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.NeedsYouItem, _Mapping]]] = ..., records: _Optional[_Iterable[_Union[_attention_pb2.NeedRecord, _Mapping]]] = ..., asked: _Optional[_Iterable[_Union[_attention_pb2.AskedItem, _Mapping]]] = ...) -> None: ...
     class TodayUpdated(_message.Message):
         __slots__ = ("sections",)
         SECTIONS_FIELD_NUMBER: _ClassVar[int]

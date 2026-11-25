@@ -8,7 +8,7 @@ post, and only one you can see. `with_thread` pins it with its thread. Not a cha
 
 from __future__ import annotations
 
-from . import db, refs as refs_
+from . import db, refs as refs_, replies
 
 EXCERPT = 200        # characters, on one line
 TODAY = 10           # Pinned in Today: the newest this many
@@ -35,7 +35,7 @@ def unpin(conn, member_id: int, post_id: int, workspace_id: int) -> bool:
 
 
 SEEN = """SELECT p.id, p.post_id, p.with_thread, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id,
-                 m.in_thread
+                 m.in_thread, m.created_at, m.reply_count, m.last_reply_at, m.last_reply_id
           FROM post_pins p JOIN messages m ON m.id = p.post_id JOIN channels ch ON ch.id = m.channel_id
           WHERE p.member_id = ? AND p.workspace_id = ? AND ch.workspace_id = p.workspace_id
             AND (ch.kind = 'channel'
@@ -75,7 +75,9 @@ def gone(row) -> bool:
 
 
 def out(conn, workspace_id: int, reader: int, rows: list) -> list[dict]:
-    """Each pin as PostPinOut has it, its Refs resolved for the reader in one batch."""
+    """Each pin as PostPinOut has it, its Refs resolved for the reader in one batch. `active_at` and `unread` are its
+    thread's (replies.threads): what the Inbox's Pinned sorts by, and its "N new" (MB-849)."""
+    threads = replies.threads(conn, reader, [{**row, "id": row["post_id"]} for row in rows if not gone(row)])
     r = refs_.Refs(conn, workspace_id, reader)
     for row in rows:
         r.want_post(row["post_id"])
@@ -90,6 +92,7 @@ def out(conn, workspace_id: int, reader: int, rows: list) -> list[dict]:
         found.append({"post": post, "channel": r.channel(row["channel_id"]),
                       "in_thread": f"post_{row['in_thread']}" if row["in_thread"] else None,
                       "with_thread": bool(row["with_thread"]), "pinned_at": row["pinned_at"],
-                      "author": r.member(row["author_id"]),
-                      "excerpt": "" if gone(row) else excerpt(row["body"])})
+                      "author": r.member(row["author_id"]), "excerpt": "" if gone(row) else excerpt(row["body"]),
+                      "active_at": (threads.get(row["post_id"]) or {}).get("last_at") or row["created_at"],
+                      "unread": (threads.get(row["post_id"]) or {}).get("unread", 0)})
     return found

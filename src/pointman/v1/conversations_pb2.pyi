@@ -337,13 +337,15 @@ class GithubWatch(_message.Message):
     def __init__(self, id: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., repo: _Optional[str] = ..., number: _Optional[int] = ..., sha: _Optional[str] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., checked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class PostPin(_message.Message):
-    __slots__ = ("post", "channel", "pinned_at", "author", "excerpt", "missing", "in_thread", "with_thread")
+    __slots__ = ("post", "channel", "pinned_at", "author", "excerpt", "missing", "active_at", "unread", "in_thread", "with_thread")
     POST_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     PINNED_AT_FIELD_NUMBER: _ClassVar[int]
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
     EXCERPT_FIELD_NUMBER: _ClassVar[int]
     MISSING_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_AT_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
     IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     WITH_THREAD_FIELD_NUMBER: _ClassVar[int]
     post: _refs_pb2.PostRef
@@ -352,9 +354,11 @@ class PostPin(_message.Message):
     author: _refs_pb2.MemberRef
     excerpt: str
     missing: bool
+    active_at: _timestamp_pb2.Timestamp
+    unread: int
     in_thread: _refs_pb2.PostRef
     with_thread: bool
-    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., pinned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., excerpt: _Optional[str] = ..., missing: _Optional[bool] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., with_thread: _Optional[bool] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., pinned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., excerpt: _Optional[str] = ..., missing: _Optional[bool] = ..., active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., unread: _Optional[int] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., with_thread: _Optional[bool] = ...) -> None: ...
 
 class Decision(_message.Message):
     __slots__ = ("post", "ask")

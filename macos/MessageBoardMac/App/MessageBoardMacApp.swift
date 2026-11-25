@@ -14,6 +14,7 @@ struct MessageBoardMacApp: App {
         Perf.start("launch")                          // until the first screen has content (MB-199)
         Requests.shared.clicked("launch", for: 15)    // each launch request, with core's time (thread 2800 [5063])
         if NSClassFromString("XCTestCase") == nil { MainStalls.start() }   // the main thread held up, in the log (STALL)
+        UploadScratch.sweep()                         // exports an app that quit mid-upload left (MB-888)
     }
 
     var body: some Scene {

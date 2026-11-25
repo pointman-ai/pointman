@@ -120,6 +120,7 @@ struct KeyPicker: View {
     @FocusState private var focused: Bool
     /// this picker, in KeyPickerNumbers
     @State private var token = UUID()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     #if os(macOS)
     private static let rowHeight: CGFloat = 30
@@ -164,7 +165,8 @@ struct KeyPicker: View {
                     }
                 }
             } }
-            .frame(maxWidth: 320)
+            // wider at accessibility sizes, where 320 pt left a title ~170 pt beside the number and icon and broke "Terminal" (GTM-27)
+            .frame(maxWidth: typeSize.isAccessibilitySize ? 640 : 320)
         }
         .onAppear {
             if focusWhen { focused = true }
@@ -237,18 +239,32 @@ struct KeyPicker: View {
     private func row(_ r: KeyPick, number: Int?) -> some View {
         let on = r.id == current?.id
         return Button { if r.unavailable == nil { pick(r, query) } } label: {
+            let big = typeSize.isAccessibilitySize
             HStack(spacing: Space.s) {
-                if let number {
-                    Text("\(number)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
+                // the number and the mark: side by side, and at accessibility sizes one above the other, since a
+                // scaled number is wider than the 18 pt it had and sat on top of the icon (GTM-27)
+                let badge = number.map { n in
+                    Text("\(n)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, big ? 4 : 0)
+                        .frame(width: big ? nil : 18, height: big ? nil : 18)       // as it was, and at accessibility sizes as wide as its digits
+                        .frame(minWidth: big ? 18 : nil, minHeight: big ? 18 : nil)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
                 }
-                switch r.mark {
-                case .symbol(let s)?: Image(systemName: s).frame(width: 18)
-                case .key(let k)?: ProjectKey(key: k, size: 22)
-                case nil: EmptyView()
+                let mark = Group {
+                    switch r.mark {
+                    case .symbol(let s)?:
+                        if big { Image(systemName: s).frame(minWidth: 18) } else { Image(systemName: s).frame(width: 18) }
+                    case .key(let k)?: ProjectKey(key: k, size: 22)
+                    case nil: EmptyView()
+                    }
                 }
-                if r.titleFirst, let why = r.unavailable ?? r.detail {
+                if big && number != nil && r.mark != nil {
+                    VStack(spacing: Space.xs) { badge; mark }
+                } else {
+                    badge
+                    mark
+                }
+                if r.titleFirst, !big, let why = r.unavailable ?? r.detail {
                     // the detail whole beside the title, else whole under it: never cut mid-word
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: Space.s) {
@@ -264,10 +280,21 @@ struct KeyPicker: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
-                    Text(r.title).lineLimit(1)
-                    Spacer(minLength: Space.s)
-                    if let why = r.unavailable ?? r.detail {
-                        Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                    if big {
+                        // the largest sizes: the title, then its detail under it, each whole words on as many lines as it needs
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.title).fixedSize(horizontal: false, vertical: true)
+                            if let why = r.unavailable ?? r.detail {
+                                Text(why).font(.caption).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(r.title).lineLimit(1)
+                        Spacer(minLength: Space.s)
+                        if let why = r.unavailable ?? r.detail {
+                            Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        }
                     }
                 }
             }

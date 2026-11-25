@@ -670,7 +670,8 @@ pointman posts get 19443                                                        
   words).
 - **The answer** is printed as core sends it, protobuf's standard JSON, read as the call's response first.
 - **Who it calls as** (TYPES-24): the token you give (`--token`, else `$POINTMAN_TOKEN`). With none, in your
-  terminal, a read that machines may make (`extensions list`, `posts list`) goes with this machine's own token, and
+  terminal, a read that machines may make (`extensions list`, `posts list`) goes with this machine's own token (but not
+  the vault's, `secrets list` and `secrets get`: core shows a machine only its own secrets, so those are asked as you), and
   anything else as you, approved on your device first ("Acting as you", below), so a write from your terminal is
   yours; a call only people may make (`posts delete`) always is. In an agent's run (`MB_RUN_ID`, which carries no
   token) a command never acts as you: a call machines may make goes with this machine's token, and any other is

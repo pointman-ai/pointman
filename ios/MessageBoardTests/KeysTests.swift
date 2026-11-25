@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 241)
+        XCTAssertEqual(keys.actions.count, 250)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -41,8 +41,8 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
                         "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
-                        "In Workflows", "In a Workflow's Graph", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "Panels",
-                        "App"])
+                        "In Workflows", "In a Workflow's Graph", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "In a Credential Form",
+                        "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -58,6 +58,8 @@ final class KeysTests: XCTestCase {
             "go.jump": ["cmd+k"], "go.inbox": ["cmd+0"], "go.next_unread": ["opt+down"], "go.previous_unread": ["opt+up"],
             "go.search": ["cmd+f"],
             "list.next": ["j"], "list.previous": ["k"], "list.reply": ["enter"], "list.select_post": ["right"], "list.done": ["e"],
+            // Asked of you all at once, in the inbox (MB-849)
+            "list.done_all": ["opt+e"],
             "list.shortcuts": ["shift+/"],
             "post.next": ["down", "j"], "post.previous": ["up", "k"], "post.react": ["r"], "post.edit": ["e"], "post.delete": ["delete"],
             "post.reply": ["enter"], "post.copy_link": ["l"], "post.copy_text": ["c"], "post.to_reply": ["escape"], "post.to_list": ["left"],
@@ -95,8 +97,8 @@ final class KeysTests: XCTestCase {
             "list.first": ["g>g", "home"], "list.last": ["shift+g", "end"], "list.reply": ["enter", "i"],
             "list.select_post": ["l", "right"], "list.to_sidebar": ["h", "left"], "list.search": ["/"],
             "post.next": ["j", "down"], "post.previous": ["k", "up"], "post.first": ["g>g", "home"], "post.last": ["shift+g", "end"],
-            "post.delete": ["d>d", "delete"], "post.reply": ["o", "enter"], "post.copy_text": ["y"], "post.copy_link": ["shift+y"],
-            "post.to_reply": ["i", "escape"], "post.to_list": ["h", "left"], "post.search": ["/"], "post.shortcuts": ["shift+/"],
+            "post.delete": ["d>d", "delete"], "post.reply": ["o"], "post.copy_text": ["y"], "post.copy_link": ["shift+y"],
+            "post.to_reply": ["i", "escape"], "post.to_list": [], "post.search": ["/"], "post.shortcuts": ["shift+/"],
             "files.next": ["l", "right"], "files.previous": ["h", "left"],
             // Neovim's ⌃W window keys beside Ghostty's; ⌘D a new panel where there's room (James, thread 5179 [10150])
             "panels.new": ["cmd+d"], "panels.split_right": ["ctrl+w>v"], "panels.split_down": ["shift+cmd+d", "ctrl+w>s"],
@@ -119,8 +121,9 @@ final class KeysTests: XCTestCase {
             "go.extensions": ["shift+cmd+x"],
             // an approval in Needs you: ↩ approves it (list.reply), ⌫ denies it (thread 10562)
             "list.deny": ["delete"],
-            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, Q quotes in the thread, F follows
-            "post.quote": ["q"], "post.follow": ["f"], "list.followed": ["f"],
+            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, ⇧↩ or Q quotes in the thread, F follows;
+            // P in the inbox: your pins in place of what's for you (MB-849)
+            "post.quote": ["shift+enter", "q"], "post.follow": ["f"], "list.pinned": ["p"],
             // from a side thread's panel to the post it's on, in the thread (James, thread 649 [14224]): u for up
             "thread.side_root": ["opt+cmd+u"],
             // a side thread inside its thread's panel to a panel of its own (James, thread 649 [18017]): ⇧⌘O, and ⌃W T as
@@ -200,6 +203,12 @@ final class KeysTests: XCTestCase {
             // calls with no command (VOICE-16, #pm-voice 21420 [21512]): ⇧⌘H starts, joins or leaves, as Slack's huddle key;
             // ⌥⌘3 opens the call you're in, beside ⌥⌘1 and ⌥⌘2's focus keys
             "thread.start_call": ["shift+cmd+h"], "go.call": ["opt+cmd+3"],
+            // James's way through the posts (MB-682, thread 5179 [23634]): ↩ opens a post's side thread to read (or starts one,
+            // its box ready), o still replies there; ⇧↩ quotes, as q; h/l ring the post's items (its face, chips, files, then
+            // what its words name), ↩ opening the ringed one; ⌥⌘← takes over going back to the list
+            "post.open_side": ["enter"], "post.item_next": ["l", "right"], "post.item_previous": ["h", "left"],
+            // a thread's @N from the list (MB-859, James, 649 [34618]): ⇧↩ opens its next mention of you, as a click on @N does
+            "list.open_mention": ["shift+enter"],
             // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
             "list.mark_read": ["shift+cmd+u"],
             // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
@@ -215,6 +224,10 @@ final class KeysTests: XCTestCase {
             // archiving the open thread, or unarchiving it (MB-638, thread 649 [21292]): ⌃⌘E, E for Gmail's archive, as Mail's
             // ⌃⌘A is the terminal's
             "thread.archive": ["ctrl+cmd+e"],
+            // a credential form's values and Sign in yourself's Save (MB-926, EXT-156): ⌥⌘A adds, as the workflow editor's
+            // Add a Step does (another place), ⇧⌘. shows or hides as Finder's hidden files, ⇧⌘⌫ removes, ⌘S saves
+            "form.add_value": ["opt+cmd+a"], "form.show_value": ["shift+cmd+."], "form.remove_value": ["shift+cmd+delete"],
+            "form.save_sign_in": ["cmd+s"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }
@@ -388,6 +401,28 @@ final class KeysTests: XCTestCase {
         let right = try XCTUnwrap(KeyTrigger("right"))
         XCTAssertEqual(Keys.shared.action(for: right, in: "files", on: "mac")?.id, "files.next")
         XCTAssertEqual(Keys.shared.action(for: right, in: "list", on: "mac")?.id, "list.select_post")
+    }
+
+    /// A credential form's keys are its own place's (MB-926): ⌥⌘A adds a value there and a step in a workflow's editor,
+    /// and nothing the window does, so neither takes the other's, nor a menu's.
+    func testACredentialFormsKeysAreItsOwn() throws {
+        XCTAssertTrue(Keys.places.contains("form"))
+        XCTAssertEqual(Keys.groupName("form"), "In a Credential Form")
+        let add = try XCTUnwrap(KeyTrigger("opt+cmd+a"))
+        XCTAssertEqual(Keys.shared.action(for: add, in: "form", on: "mac")?.id, "form.add_value")
+        XCTAssertEqual(Keys.shared.action(for: add, in: "workflows", on: "mac")?.id, "workflows.add_step")
+        XCTAssertNil(Keys.shared.action(for: add, several: false, on: "mac"))
+        for id in ["form.add_value", "form.show_value", "form.remove_value", "form.save_sign_in"] {
+            XCTAssertEqual(Keys.shared.action(id)?.place, "form", id)
+            XCTAssertNil(Keys.shared.shortcut(id), "\(id): no menu's")
+            XCTAssertTrue(Keys.shared.actions(on: "ipad").allSatisfy { $0.id != id }, "\(id): the Mac's")
+        }
+        XCTAssertEqual(Keys.shared.label("form.save_sign_in"), "⌘S")
+        XCTAssertNil(Keys.shared.clash([:]))
+        // yours over them, as every place's
+        Keys.shared.adopt(config(["app.keys.form.show_value": .array([.string("ctrl+cmd+h")])]))
+        XCTAssertEqual(Keys.shared.action(for: try XCTUnwrap(KeyTrigger("ctrl+cmd+h")), in: "form", on: "mac")?.id, "form.show_value")
+        XCTAssertNil(Keys.shared.action(for: try XCTUnwrap(KeyTrigger("shift+cmd+.")), in: "form", on: "mac"))
     }
 
     // MARK: presses one after the other

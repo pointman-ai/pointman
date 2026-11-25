@@ -46,6 +46,11 @@ pub enum Source {
     Npm { package: &'static str },
     /// a download, `{platform}` in its url for this machine's, checked against the sha-256 given for that platform
     Binary { url: &'static str, sha256: &'static [(&'static str, &'static str)] },
+    /// PyPI's package, installed by the node's own uv as a tool in the node's folder for it (Mistral Vibe's)
+    Pypi { package: &'static str },
+    /// its maker's update manifest (Antigravity CLI's): `url`, `{goplatform}` in it for this machine's, answers
+    /// `{version, url, sha512}`, a .tar.gz checked against that sha-512, with its program `asset` in it
+    Updater { url: &'static str, asset: &'static str },
 }
 
 /// A coding client: its name (the agent type), npm's package for it (its version's source for health and the
@@ -93,6 +98,13 @@ const NATIVE: &str = "native";
 
 pub fn named(name: &str) -> Option<&'static Client> {
     crate::clientspec::named(name).map(|s| s.client())
+}
+
+/// Whether `name` is a client built into the node (claude, codex, gemini): one that's only its program, from its maker.
+/// A client an extension adds (zcode, grok…) is also that extension's package, and adding or upgrading it again
+/// fetches core's newest package too, or its manifest stays the one first installed (AGC-86).
+pub fn built_in(name: &str) -> bool {
+    crate::clientspec::BUILT_IN.iter().any(|s| s.client().name == name)
 }
 
 /// What a client is called: Codex CLI. Anything else as it is.
@@ -349,6 +361,8 @@ pub fn source_said(c: &Client) -> String {
         Source::Release { maker, .. } => format!("{maker}'s release build, installed by the node"),
         Source::Npm { .. } => "npm on the node's own Node.js, installed by the node".into(),
         Source::Binary { .. } => "its maker's download, installed by the node".into(),
+        Source::Pypi { .. } => "PyPI with the node's own uv, installed by the node".into(),
+        Source::Updater { .. } => "its maker's update manifest, installed by the node".into(),
     }
 }
 
@@ -473,6 +487,8 @@ fn install_locked(search: &Search, c: &Client, machine: &str) -> Result<String, 
         Source::Release { repo, asset, maker } => release(search, c, (repo, asset, maker), machine),
         Source::Npm { package } => npm(search, c, package, machine),
         Source::Binary { url, sha256 } => download(search, c, url, sha256, machine),
+        Source::Pypi { package } => pypi(search, c, package, machine),
+        Source::Updater { url, asset } => updater(search, c, url, asset, machine),
     }?;
     changed();
     Ok(said)
@@ -595,6 +611,45 @@ fn download(
     Ok(said(c, machine, before, after, &format!("its maker's download, in {at}")))
 }
 
+/// This machine as Go names its builds (`darwin_arm64`), the names an update manifest's url takes.
+fn go_platform() -> Option<&'static str> {
+    Some(match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin_arm64",
+        ("macos", "x86_64") => "darwin_amd64",
+        ("linux", "aarch64") => "linux_arm64",
+        ("linux", "x86_64") => "linux_amd64",
+        _ => return None,
+    })
+}
+
+/// Its maker's update manifest (a manifest's `updater`, Antigravity CLI's, as its install.sh reads it): this machine's
+/// newest version, its .tar.gz checked against the sha-512 the manifest gives, the program `asset` in it as the node's
+/// copy and its version beside it. The same version again is left as it is.
+fn updater(search: &Search, c: &Client, url: &str, asset: &str, machine: &str) -> Result<String, String> {
+    let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
+    let platform = go_platform().ok_or_else(|| cant("its maker has no build of it for this kind of machine".into()))?;
+    let answer = fetch::get(&url.replace("{goplatform}", platform), ASK).map_err(cant)?;
+    let answer: Value = serde_json::from_slice(&answer).map_err(|e| cant(format!("its update manifest: {e}")))?;
+    let field = |k: &str| answer[k].as_str().filter(|s| !s.is_empty());
+    let version = field("version")
+        .filter(|v| is_version(v))
+        .ok_or_else(|| cant("its update manifest doesn't name a version".into()))?;
+    let (Some(link), Some(sha512)) = (field("url"), field("sha512")) else {
+        return Err(cant("its update manifest gives no link and sha-512 for it".into()));
+    };
+    let before = our_version(search, c);
+    let ours = search.ours(c.name);
+    if before.as_deref() == Some(version) && ours.is_file() {
+        return Ok(said(c, machine, before.clone(), before, ""));
+    }
+    let tgz = fetch::get_checked_sha512(link, sha512, fetch::WAIT).map_err(cant)?;
+    fetch::unpack_file(&tgz, asset, &ours).map_err(cant)?;
+    std::fs::write(search.dir.join(c.name).join(VERSION), version).map_err(|e| format!("its version: {e}"))?;
+    let after = our_version(search, c);
+    let at = tilde(&search.dir.join(c.name), &search.home);
+    Ok(said(c, machine, before, after, &format!("from its maker's update manifest, in {at}")))
+}
+
 /// The node's own Node.js ([`NODE_JS`]), for clients only on npm: downloaded and checked the first time one needs
 /// it, into `runtimes/`. Its folder.
 pub fn own_node(search: &Search) -> Result<PathBuf, String> {
@@ -649,6 +704,57 @@ fn npm(search: &Search, c: &Client, package: &str, machine: &str) -> Result<Stri
     let after = our_version(search, c);
     let at = tilde(&prefix, &search.home);
     Ok(said(c, machine, before, after, &format!("from npm with the node's own Node.js, in {at}")))
+}
+
+/// The Python a PyPI client's tool runs on: uv's own, never the machine's (Mistral Vibe pins 3.12).
+const PYPI_PYTHON: &str = "3.12";
+
+/// A PyPI package (Mistral Vibe's), with the node's own uv: `uv tool install` into the client's folder, its
+/// environment in `tools/`, its programs linked in `bin/`, and uv's own Python and cache for it in `python/` and
+/// `cache/`, so removing it takes everything with it. A person's uv tools, Python and cache are never touched.
+/// Installed again, it's the newest. Its version is what `uv tool list` says.
+fn pypi(search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
+    let uv = config::find_uv()
+        .ok_or_else(|| format!("{} needs uv, which the node brings, and there's none on {machine}", c.label))?;
+    pypi_with(&uv, search, c, package, machine)
+}
+
+/// [`pypi`] with this uv.
+fn pypi_with(uv: &Path, search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
+    let uv = uv.to_string_lossy().into_owned();
+    let before = our_version(search, c);
+    let folder = search.dir.join(c.name);
+    // uv runs in the clients' folder (as npm does), there before the lock that makes it when called on its own
+    std::fs::create_dir_all(&folder).map_err(|e| format!("making {}: {e}", folder.display()))?;
+    let env = [
+        ("UV_TOOL_DIR", folder.join("tools")),
+        ("UV_TOOL_BIN_DIR", folder.join("bin")),
+        ("UV_PYTHON_INSTALL_DIR", folder.join("python")),
+        ("UV_CACHE_DIR", folder.join("cache")),
+    ];
+    let mut argv = vec![uv.clone()];
+    argv.extend(["tool", "install", "--force", "--managed-python", "--python", PYPI_PYTHON].map(String::from));
+    argv.push(format!("{package}@latest"));
+    run_env(&argv, &run_path(None), &env, search, NPM_WAIT)
+        .map_err(|e| format!("`uv tool install {package}` failed on {machine}: {e}"))?;
+    let ours = search.ours(c.name);
+    if !ours.is_file() {
+        return Err(format!(
+            "uv installed {package} on {machine}, but there's no {} to run",
+            tilde(&ours, &search.home)
+        ));
+    }
+    let listed = run_env(&[uv, "tool".into(), "list".into()], &run_path(None), &env, search, ASK).unwrap_or_default();
+    let version = listed.lines().find_map(|l| l.strip_prefix(&format!("{package} v"))).map(str::trim);
+    match version.filter(|v| is_version(v)) {
+        Some(v) => std::fs::write(folder.join(VERSION), v).map_err(|e| format!("its version: {e}"))?,
+        None => {
+            let _ = std::fs::remove_file(folder.join(VERSION));
+        }
+    }
+    let after = our_version(search, c);
+    let at = tilde(&folder, &search.home);
+    Ok(said(c, machine, before, after, &format!("from PyPI with the node's own uv, in {at}")))
 }
 
 /// `pm upgrade` of the node's own copy: its vendor's newest. One the person installed is theirs to update. What to
@@ -768,10 +874,22 @@ fn run_path(first: Option<&Path>) -> String {
 /// the node's working folder, whose `.npmrc` npm would read, and which may be gone), its output kept, for at most
 /// `timeout`. Its last lines when it fails.
 fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Result<(), String> {
+    run_env(argv, path, &[], search, timeout).map(|_| ())
+}
+
+/// [`run`] with these in its environment too: what it printed, when it worked.
+fn run_env(
+    argv: &[String],
+    path: &str,
+    env: &[(&str, PathBuf)],
+    search: &Search,
+    timeout: Duration,
+) -> Result<String, String> {
     let (program, args) = argv.split_first().ok_or("nothing to run")?;
     let mut child = start(
         Command::new(program)
             .args(args)
+            .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
             .env("PATH", path)
             .env("HOME", &search.home)
             .current_dir(&search.dir)
@@ -805,7 +923,7 @@ fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Resul
     };
     let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
     if status.success() {
-        return Ok(());
+        return Ok(out);
     }
     let said = if err.trim().is_empty() { out } else { err };
     let said: Vec<&str> = said.trim().lines().collect();
@@ -1082,6 +1200,104 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         std::fs::write(s.home.join("npm/version"), "0.63.0").unwrap();
         assert_eq!(upgrade(&s, "gemini", "nixos").unwrap(), "Gemini CLI 0.62.0 → 0.63.0 on nixos");
         assert_eq!(std::fs::read_dir(s.runtimes()).unwrap().count(), 1, "nothing half-unpacked beside it");
+    }
+
+    #[test]
+    fn an_update_manifest_client_is_its_newest_build_checked_against_its_sha512() {
+        use sha2::{Digest, Sha512};
+        let s = scratch("updater");
+        let sources = s.home.join("sources");
+        let c = Client {
+            name: "antigravity",
+            npm: "",
+            label: "Antigravity CLI",
+            source: Source::Updater { url: "", asset: "antigravity" },
+            binaries: &["agy"],
+        };
+        // its maker's manifest for this machine, and the .tar.gz it names
+        let publish = |version: &str, body: &[u8], sha: Option<&str>| {
+            let tgz = tar_gz(&[("antigravity", body, 0o755), ("README", b"no", 0o644)], &[]);
+            let file = sources.join(format!("agy-{version}.tar.gz"));
+            std::fs::write(&file, &tgz).unwrap();
+            let sha = sha.map_or_else(|| format!("{:x}", Sha512::digest(&tgz)), String::from);
+            let answer = json!({"version": version, "url": format!("file://{}", file.display()), "sha512": sha});
+            std::fs::write(sources.join(format!("{}.json", go_platform().unwrap())), answer.to_string()).unwrap();
+        };
+        let url = format!("file://{}/{{goplatform}}.json", sources.display());
+        publish("1.5.14", b"#!/bin/sh\necho one\n", None);
+        let at = "~/.local/share/message-board/clients/antigravity";
+        assert_eq!(
+            updater(&s, &c, &url, "antigravity", "nixos").unwrap(),
+            format!("Antigravity CLI 1.5.14 installed on nixos, from its maker's update manifest, in {at}")
+        );
+        assert_eq!(std::fs::read_to_string(s.ours("antigravity")).unwrap(), "#!/bin/sh\necho one\n");
+        assert_eq!(
+            updater(&s, &c, &url, "antigravity", "nixos").unwrap(),
+            "Antigravity CLI 1.5.14 on nixos: up to date"
+        );
+        // a build whose sha-512 isn't the manifest's is never used
+        publish("1.5.15", b"#!/bin/sh\necho two\n", Some(&"0".repeat(128)));
+        assert!(updater(&s, &c, &url, "antigravity", "nixos").unwrap_err().contains("sha-512"));
+        assert_eq!(std::fs::read_to_string(s.ours("antigravity")).unwrap(), "#!/bin/sh\necho one\n");
+        publish("1.5.15", b"#!/bin/sh\necho two\n", None);
+        assert_eq!(updater(&s, &c, &url, "antigravity", "nixos").unwrap(), "Antigravity CLI 1.5.14 → 1.5.15 on nixos");
+        std::fs::write(sources.join(format!("{}.json", go_platform().unwrap())), r#"{"version":"1.5.16"}"#).unwrap();
+        assert!(updater(&s, &c, &url, "antigravity", "nixos").unwrap_err().contains("no link and sha-512"));
+    }
+
+    #[test]
+    fn a_pypi_client_installs_with_the_node_s_uv_all_of_it_in_its_own_folder() {
+        let s = scratch("pypi");
+        let uv = s.home.join("node-uv/uv");
+        // a stand-in uv: notes how it ran; `tool install` links the program, `tool list` says the version
+        executable(
+            &uv,
+            "#!/bin/sh\nprintf '%s|%s|%s|%s|%s\\n' \"$*\" \"$UV_TOOL_DIR\" \"$UV_TOOL_BIN_DIR\" \"$UV_PYTHON_INSTALL_DIR\" \
+             \"$UV_CACHE_DIR\" >> \"$HOME/uv-calls\"\n\
+             case \"$2\" in\n  install) mkdir -p \"$UV_TOOL_BIN_DIR\" && printf '#!/bin/sh\\n' > \"$UV_TOOL_BIN_DIR/vibe\" \
+             && chmod 755 \"$UV_TOOL_BIN_DIR/vibe\" ;;\n  list) printf 'mistral-vibe v%s\\n- vibe\\n' \"$(cat \"$HOME/uv-version\")\" ;;\nesac\n",
+        );
+        std::fs::write(s.home.join("uv-version"), "3.1.0").unwrap();
+        let c = Client {
+            name: "vibe",
+            npm: "",
+            label: "Mistral Vibe",
+            source: Source::Pypi { package: "mistral-vibe" },
+            binaries: &["vibe"],
+        };
+        let said = pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap();
+        assert_eq!(
+            said,
+            "Mistral Vibe 3.1.0 installed on studio, from PyPI with the node's own uv, in ~/.local/share/message-board/clients/vibe"
+        );
+        let folder = s.dir.join("vibe");
+        let at = |d: &str| folder.join(d).display().to_string();
+        let calls = read(&s, "uv-calls");
+        let calls: Vec<&str> = calls.lines().collect();
+        assert_eq!(
+            calls[0],
+            format!(
+                "tool install --force --managed-python --python 3.12 mistral-vibe@latest|{}|{}|{}|{}",
+                at("tools"),
+                at("bin"),
+                at("python"),
+                at("cache")
+            )
+        );
+        assert!(calls[1].starts_with("tool list|"));
+        assert!(s.ours("vibe").is_file());
+        assert_eq!(std::fs::read_to_string(folder.join(VERSION)).unwrap(), "3.1.0");
+        assert!(
+            !s.home.join(".local/share/uv").exists() && !s.home.join(".cache/uv").exists(),
+            "the person's uv stays as it was"
+        );
+        // installed again, it's the newest
+        std::fs::write(s.home.join("uv-version"), "3.2.0").unwrap();
+        assert_eq!(pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap(), "Mistral Vibe 3.1.0 → 3.2.0 on studio");
+        // a failed install says uv's last words
+        executable(&uv, "#!/bin/sh\necho 'No solution found for mistral-vibe' >&2\nexit 1\n");
+        assert!(pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap_err().contains("No solution found"));
+        let _ = std::fs::remove_dir_all(&s.home);
     }
 
     #[test]

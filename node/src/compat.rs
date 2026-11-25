@@ -16,6 +16,30 @@ pub fn not_yet(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, format!("{what}: not on Windows yet"))
 }
 
+/// More open files for this process than launchd gives a Mac's program (256): every agent session, run log,
+/// extension and call to core holds some, and a node at its limit can't look up core's name, start a program or
+/// take a connection on its socket, and stops its extensions with their jobs (MB-961: mac-m4 with about 25 sessions,
+/// 23 Nov). Its soft limit goes up to 10,240 (macOS's most for one process), or the hard limit if that's lower; what
+/// it was and what it is now. Programs it starts get the same. Windows has no such limit.
+pub fn more_open_files() -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: both calls only read and write the struct they're given
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+            return None;
+        }
+        let was = limit.rlim_cur;
+        limit.rlim_cur = was.max(limit.rlim_max.min(10_240));
+        // SAFETY: as above
+        (unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } == 0).then_some((was as u64, limit.rlim_cur as u64))
+    }
+    #[cfg(windows)]
+    {
+        None
+    }
+}
+
 /// `chmod`. Windows: an open mode (one the group or others have a bit of) needs nothing; a private one is refused.
 pub fn set_mode(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
@@ -209,4 +233,15 @@ pub fn free_bytes(dir: &Path) -> io::Result<u64> {
         return Err(io::Error::last_os_error());
     }
     Ok(free)
+}
+
+#[cfg(all(test, unix))]
+mod open_files {
+    #[test]
+    fn the_node_gives_itself_more_open_files_and_never_fewer() {
+        let (was, now) = super::more_open_files().expect("the limit");
+        assert!(now >= was && now >= 256, "{was} -> {now}");
+        // again: nothing left to raise, and nothing lowered
+        assert_eq!(super::more_open_files(), Some((now, now)));
+    }
 }

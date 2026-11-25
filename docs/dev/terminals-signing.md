@@ -24,11 +24,10 @@ same device keys, pinned the same way, later sign machine approvals and seals to
 - Its **fingerprint** (the first 16 hex of SHA-256 over the raw key, grouped XXXX-XXXX-XXXX-XXXX, as machine
   keys are shown today) appears in the app under Settings › This device.
 
-### 2. Each node trusts the network through one device it pins
-- A node trusts the network through the one device `pointman init` pins: the network's first device, after
-  the person checks its fingerprint at the machine. Core can't change that: it could list a key of its own,
-  but the person checks the fingerprint there. Every other device is trusted through its signed joins back to
-  that one ("One check per device", below); there's no pinning a device on one machine.
+### 2. Each node pins one device, and takes core's word for the rest
+- `pointman init` pins the network's first device, after the person checks its fingerprint at the machine. It
+  works there with core away. Every other device is trusted because core says it's a signed-in device of a
+  person in the workspace ("One check per device", below); there's no pinning a device on one machine.
 - The pinned device lives in node-allow.toml, the node's own file (owner-only):
   `devices = [{name = "James's MacBook Pro", key = "…", fingerprint = "…", added = …}]`.
 
@@ -49,7 +48,7 @@ frames with their own seq. Core-sent plaintext controls are then refused, except
 
 ### 4. What the node checks
 For a terminal open and for an answer, the node refuses unless every one of these holds:
-1. The signature verifies against a pinned device key, or one that joined with a chain back to a pinned one
+1. The signature verifies against a pinned device key, or the key core gives for the signer's fingerprint
    ("How a node decides", below).
 2. `machine` is this node's own name, and `ws` is its workspace.
 3. `ts` is within 60 s of the node's clock, and the `nonce` hasn't been seen in the last 10 minutes.
@@ -62,7 +61,8 @@ For a terminal open and for an answer, the node refuses unless every one of thes
 5. The node takes the kind (both kinds open on every node since James, thread 649 [12181]).
 
 Refusals are logged with the reason and the device fingerprint (never content) and answered to core as an
-error, so the app says why ("this device hasn't joined: let it in from James's Mac").
+error, so the app says why ("this device (D8B2-…) isn't in: sign in on it, or let it in from a device that's
+in").
 
 ### 5. Turning it on
 - node-allow.toml gets `require_signed = ["shell", "keys", "answer", "session"]`. Once the node has a pinned
@@ -120,13 +120,40 @@ so the pane should show the command before the person relies on it.
 
 About a day and a half across the three, the apps being the longest.
 
-## One check per device: joining the network (N1–N5)
+## One check per device: joining the network (N1–N5, then VEL-100)
 
 James, thread 1018 [7320], [7321]: a device is checked once, when it joins. After that every machine in the
-network trusts it, with no Face ID or other prompt for each terminal, answer or permission. He picked
-signed approvals over trusting core's list ([7707], [7802]), so a core that's broken into still can't add a
-device. This replaces approving a device on each machine (D1–D3: the `device.allow` and `device.remove`
-jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
+network trusts it, with no Face ID or other prompt for each terminal, answer or permission. This replaces
+approving a device on each machine (D1–D3: the `device.allow` and `device.remove` jobs and
+`POST`/`DELETE …/machines/{machine}/devices`), which are removed.
+
+**Since VEL-100, signing in is that check** (James, 1018 [52385]: "ZERO difference between 'I'm authed to
+connect to the network' and 'I'm authed to do anything else'"; his pick [52585]: any signed-in app is in at
+once, core's word is enough). Before, he had picked signed joins over trusting core's list ([7707],
+[7802]), so a new device waited until one that was in let it in. Pointman Next was never let in, so it
+couldn't approve a card. That second step is gone; what a broken-into core can do now is below.
+
+### In at once
+- **A device a signed-in person registers is in** (`POST /v1/me/devices`, CreateDevice), in every workspace
+  they're in; nodes trust only the workspace owners' devices, as chains did. `state` is `root` (pinned on a
+  machine) or `joined` (in); it's `waiting` only for one that was taken out. A machine's own key, registered
+  by its node, is in at once too.
+- **A new device is a push** to your others, "James's iPad is in", so one you don't know shows. Tapping it
+  opens the device (`{"device": "dev_7"}`), where Remove takes it out.
+- **Remove takes one device out at once** (`device.leave`, signed by any of yours that's in, or DeleteDevice).
+  Nothing else leaves with it: a device is in by its own sign-in, not by who let it in. Its app, still signed
+  in, registering the same key again stays out, after a leave or a DeleteDevice alike (core remembers a removed
+  key's sign-in, `device_removals`, until it registers again). It's back in once a device that's in lets it in (Let in,
+  `device.join`) or it's signed in again (a new sign-in). The apps' Remove also signs its app out
+  (`DELETE /v1/me/apps/{app}`): that's what stops a stolen, unlocked phone, whose sign-in could otherwise
+  register a new key.
+- **Devices taken out before VEL-100 stay out:** once, when `left_at` comes, those a leave, a removed device or
+  a removed machine took out (their audit's `left`), and removed devices registered again since, never let in
+  since. Every other device that was waiting is in.
+
+The rest of this section is how joins work. They're still signed and kept: Let in brings a removed device
+back, an app replacing its key is let in by the old one (below), and nodes from before VEL-100 still check
+chains of them until every node is upgraded.
 
 ### Roots and joins
 - **One network, never per machine** (James, 1018 [8579], [8580]): a device that's in works on every
@@ -135,9 +162,6 @@ jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
   device in node-allow.toml's `devices`, after the person checks its fingerprint; it's the only device a
   machine pins. `pointman devices add` doesn't pin anything: it lets a device into the network from this
   machine (James, [8605], [8628]). The apps never show machines beside a device: it's **In** or **Waiting**.
-- **Nothing comes in by itself:** a device is in only once a person lets it in. On 12 Oct the first device's
-  app let James's iPhone in once, automatically, as it was pinned by hand before this; that migration is
-  gone from the apps (ttyapp, 8284 [8878]), so a device that's removed stays out until someone lets it in.
 - **A join** is one device letting another in. It's signed by a device that's in already (a root on some
   machine, or joined itself) and kept by core:
 
@@ -150,38 +174,45 @@ jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
   on every machine. Unlike a request, it doesn't expire: `ts` and `nonce` are checked once, by core, when
   it's made.
 - **A leave** takes a device out everywhere: `{"op": "device.leave", "ws", "device", "ts", "nonce"}`,
-  signed by any of the same person's devices that's in, the leaving one included. Whatever it let in leaves
-  with it, so a stolen phone can't keep in a device its thief added. The person lets their own back in.
+  signed by any of the same person's devices that's in, the leaving one included. Since VEL-100 only that
+  device leaves (before, whatever it let in left with it).
 
-### How a node decides
+### How a node decides (since VEL-100)
 A signed request from device X (§4, check 1):
-1. **X is a root here:** checked as before.
-2. **Otherwise** the node asks core for X's chain: `GET /v1/node/devices/{fingerprint}/chain`. That's X's
-   join, then its approver's join, and so on, until a join signed by one of this machine's roots (core
-   knows them from its heartbeats). Core answers 404 when X isn't in, or no chain ends at this machine.
-3. **The node checks every link:** the payload's `op` is `device.join`, its `ws` is this workspace, its
-   `device` is the link's fingerprint, and its `key` hashes to that fingerprint. Its signature verifies
-   under the approver's key: the next link's key, or for the last link, the root's pinned key. At most 8
-   links, and no device twice.
-4. **X is trusted** with its join's key for 60 s, then checked again. So a leave reaches every machine
-   within a minute.
+1. **X is a root here:** checked against its pinned key, as before, with core away too.
+2. **Otherwise** the node asks core for X's key: `GET /v1/node/devices/{fingerprint}` (node token) answers
+   `{"device": {"fingerprint", "key", "name"}}` when X is a device of one of the node's workspace owners (the
+   same people the chain route has) and isn't taken out, else 404. A guest's or another member's device is
+   trusted by no node.
+3. **The node checks** that the key hashes to X's fingerprint, then that the request's signature verifies
+   under it. So core can't swap in a key of its own under a device's name.
+4. **X is trusted** with that key for 60 s, then asked about again, so a removal reaches every machine
+   within a minute. While core can't be asked, one already proven stays trusted for up to an hour
+   (`local.trust_offline_minutes`).
 
-Core's word alone can't add a device: every link needs a signature from a device that's in, back to one
-the machine pinned itself. What a broken-into core can do is hide a leave, so a lost device that's a root
-somewhere should also be unpinned there (`pointman devices remove`).
+The node asks for no chains. Core still answers `GET /v1/node/devices/{fingerprint}/chain` for nodes from
+before VEL-100 (nixos is upgraded by hand), marked for removal; on those, a device that registered since has
+no join, so it's refused there until the node is upgraded.
+
+**What a broken-into core can do now:** add a device. It can register a key of its own as one of a person's
+devices, and every machine that didn't pin that key trusts it, so it can open terminals, answer questions,
+approve permission rules and reveal secrets there. It can't sign as a device it doesn't hold the key of, and
+it can't touch a machine's pinned roots. It can also hide a removal, so a lost device that's a root
+somewhere should be unpinned there too (`pointman devices remove`). Before VEL-100 it could only hide a
+leave; this is the cost of one sign-in being the one check.
 
 ### How it travels
-1. A new device registers its key, as §1. Your other devices show it as **Waiting**: `GET /v1/me/devices`
-   gives each one `state` (`root`, `joined` or `waiting`; the apps show the first two as **In**) and
-   `approved_by`, and a change is a `device.updated` event. A new device that waits is also a push to your
-   devices that take them (James, 1018 [8594]): "Let James's iPad in?", with `{"device": "dev_7"}` in its
-   data so tapping it opens Let in. A key an app replaces on the same sign-in sends none.
-2. On any device that's in, **Let in** signs `device.join` for a waiting one, after the device-owner check
-   (Face ID, Touch ID or the passcode, below): `POST /v1/me/devices/{device}/join {signed}`. Core checks that
-   the signer is one of the same person's devices that's in, that the signature verifies, and the `ts` and
-   nonce, then keeps it and audits it.
+1. A new device registers its key, as §1, and is in: `GET /v1/me/devices` gives each one `state` (`root`,
+   `joined` or `waiting`; the apps show the first two as **In**) and `approved_by`, and a change is a
+   `device.updated` event. A new device is a push to your devices that take them (James, 1018 [8594]):
+   "James's iPad is in", with `{"device": "dev_7"}` in its data. A key an app replaces on the same sign-in
+   sends none.
+2. On any device that's in, **Let in** signs `device.join` for one that was taken out, after the device-owner
+   check (Face ID, Touch ID or the passcode, below): `POST /v1/me/devices/{device}/join {signed}`. Core checks
+   that the signer is one of the same person's devices that's in, that the signature verifies, and the `ts`
+   and nonce, then keeps it, lets the device in, and audits it.
 3. **Remove** signs `device.leave`: `POST /v1/me/devices/{device}/leave {signed}`. Core takes out that
-   device and every join that hangs from it, and audits it.
+   device and audits it.
 
 ### Letting in asks who you are; nothing else does (James, 1018 [8603])
 - **On a phone or Mac:** **Let in** and **Remove** ask Face ID, Touch ID or the device's passcode first
@@ -197,12 +228,12 @@ Any device **or machine** that's in can let a new device in (James, 1018 [8588])
   on a Mac, `/etc/pointman/machine-sign.key` on Linux, 0600, owned by root. Agents run as the user, so they
   can neither read it nor sign with it; only `sudo` can.
 - **It joins once, like a device:** the node registers its public half as one of its owner's devices, kind
-  `machine`, named after the machine (`POST /v1/node/devices {name, key}`, node token). It waits, the owner's
-  devices get the push ("Let studio in?"), and one Let in takes it in.
+  `machine`, named after the machine (`POST /v1/node/devices {name, key}`, node token). It's in at once, and
+  the owner's devices get the push ("studio is in").
 - **Letting in from it:** `sudo pointman devices add <device>` signs `device.join` with the machine's key
-  and sends `POST /v1/node/devices/{device}/join {signed}` (node token). Core checks that the signer is this
-  node's own machine key and that it's in, then keeps the join as from any device. Chains run through
-  machines as through devices: a node checks keys, not kinds.
+  and sends `POST /v1/node/devices/{device}/join {signed}` (node token), for a device that was taken out.
+  Core checks that the signer is this node's own machine key and that it's in, then keeps the join as from
+  any device.
 - **The apps** list machines among your devices, as **In** or **Waiting**, with Let in and Remove as for any
   device.
 
@@ -217,8 +248,8 @@ device's key were replaced and left waiting, none would be in to let the others 
 removed (a leave would take its joins with it); it's never used again.
 
 ### What a device that isn't in is told
-"James's iPhone (D8B2-…) hasn't joined: let it in from James's Mac (Settings › Devices)". On a machine with
-no root yet: "run `pointman init` on studio".
+"this device (D8B2-…) isn't in: sign in on it, or let it in from a device that's in (Settings › Devices)". On
+a machine with no workspace pinned yet: "run `pointman init` on studio".
 
 ### Tasks
 
@@ -229,6 +260,7 @@ no root yet: "run `pointman init` on studio".
 | N3 | Apps: Settings › Devices with **Let in** and **Remove**, a card when one of yours is waiting, keys that sign with no prompt; **Trust on …** removed | ttyapp | ½ day |
 | N4 | CLI: `pointman devices` shows who's in and the roots here; `pointman init` pins one device | pm-cli | 1 h |
 | N5 | Tests: chains of 1–3 links pass; a wrong `ws`, a key that isn't the fingerprint's, a bad signature, a chain that doesn't end at a root, a loop, or 9 links fail; a leave takes its joins with it; core refuses a join signed by another person's device or by one that's waiting | each | with each |
+| VEL-100 | Core: devices in at once, `left_at`, `GET /v1/node/devices/{fingerprint}`, the chain route kept for old nodes. Node: asks for the key, not a chain. Apps (later): Let in only for a removed device, Next's card words | signin; apps later | ½ day |
 
 ## Not in this plan
 - **The admin token agents can read.** `agent.toml`'s `admin_token` is James's; agents run as the same user and

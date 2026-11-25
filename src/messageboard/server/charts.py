@@ -97,10 +97,6 @@ class ChartError(Exception):
         self.message = message
         self.path = path
 
-    def to_dict(self) -> dict[str, dict[str, str]]:
-        """The wire shape the MCP tools and the API return."""
-        return {"error": {"code": self.code.value, "message": self.message, "path": self.path}}
-
     def __repr__(self) -> str:
         return f"ChartError(code={self.code.value!r}, path={self.path!r})"
 
@@ -882,25 +878,3 @@ def _translate(exc: ValidationError) -> ChartError:
     return ChartError(ChartErrorCode.INVALID_SPEC, error["msg"], path)
 
 
-# ---------------------------------------------------------------------------
-# the text form
-# ---------------------------------------------------------------------------
-
-
-def describe(chart: dict[str, Any], sample: int = 8) -> str:
-    """What an agent reading the thread sees in place of the drawing: the type, title and
-    bindings, then the first rows."""
-    bound = ", ".join(f"{name}={channel['field']} ({channel['type']})"
-                      for name, channel in (chart.get("encoding") or {}).items() if channel)
-    rows = chart["data"]["rows"]
-    lines = [f"📊 {chart['type']} chart “{chart['title']}” · {len(rows)} rows" + (f" · {bound}" if bound else "")]
-    if chart.get("description"):
-        lines.append(chart["description"])
-    if chart.get("focus"):
-        focus = chart["focus"] if isinstance(chart["focus"], str) else ", ".join(chart["focus"])
-        lines.append(f"focus: {focus}")
-    lines.append(" | ".join(chart["data"]["columns"]))
-    lines += [" | ".join("" if v is None else str(v) for v in row) for row in rows[:sample]]
-    if len(rows) > sample:
-        lines.append(f"… {len(rows) - sample} more rows")
-    return "\n".join(lines)

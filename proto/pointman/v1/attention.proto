@@ -43,8 +43,9 @@ message InboxItem {
   }
 }
 
-// What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's
-// stuck or lost its machine. What Needs you lists, newest first, beside its records.
+// What an agent can't go on without (MB-849): a decision put to you (an Ask block, or a card asking you: a
+// permission request, a secret to add), or a run your post woke that's stuck or lost its machine. What Needs you
+// lists, newest first, beside its records. Questions and requests are Asked of you's (AskedItem).
 message NeedsYouItem {
   option (google.api.resource) = {
     type: "pointman.ai/NeedsYouItem"
@@ -57,12 +58,27 @@ message NeedsYouItem {
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
-    KIND_DECISION = 1;  // a decision put to you
-    KIND_QUESTION = 2;  // an agent's question for you
-    KIND_REQUEST = 3;   // an agent asking you to do something
+    KIND_DECISION = 1;  // a decision put to you, or a card that asks you
+    KIND_QUESTION = 2;  // an agent's question for you: Asked of you's
+    KIND_REQUEST = 3;   // an agent asking you to do something, or a post that names you (needs): Asked of you's
     KIND_STUCK = 4;     // a run your post woke has done nothing for 30 minutes
     KIND_OFFLINE = 5;   // a run your post woke lost its machine's node
   }
+}
+
+// What's been asked of you, lower than Needs you (MB-849): an agent's question or request that @mentions you, or a
+// post that names you (needs), that you haven't answered in its channel or cleared. What the Inbox's "Asked of you"
+// lists, oldest first, in orange. NeedsYouItem's shape, so the apps read either the same way.
+message AskedItem {
+  option (google.api.resource) = {
+    type: "pointman.ai/AskedItem"
+    pattern: "workspaces/{workspace}/asked/{post}"
+    plural: "asked"
+  };
+  // KIND_QUESTION or KIND_REQUEST.
+  NeedsYouItem.Kind kind = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The post that asks.
+  Post post = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // An unread post that @mentions you in a channel, and where it is: what the channel's mention badge counts, so it

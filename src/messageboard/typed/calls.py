@@ -9,7 +9,8 @@ tells the node through jobs: call.start, call.invite, call.show, call.member and
 
 Every call ends with a reason: EndCall (ENDED), the node's CloseCall (EMPTY, ERROR, SHUTDOWN), or core itself (tick):
 ERROR when no node takes call.start in 30 s, SHUTDOWN when its node is off the stream 60 s, and SHUTDOWN for the live
-calls a node's hello leaves out (hello)."""
+calls a node's hello leaves out (hello). A call whose machine's node has been off the stream 30 s already doesn't start
+at all: StartCall says which machine and since when (VOICE-48)."""
 
 from __future__ import annotations
 
@@ -191,7 +192,8 @@ def name_of(c, member_id: int) -> str:
 
 def end(c, row, reason: str, *, by: int | None = None, detail: str | None = None, ctx=None) -> None:
     """End it, inside the caller's transaction: its reason, who's in it emptied, its shares ended, its call.start
-    cancelled if no node took it, and its transcript on its card. EndCall's own call.end is the caller's to send."""
+    cancelled if no node has finished it, and its transcript on its card. EndCall's own call.end is the caller's to
+    send."""
     t = core_db.now()
     c.execute("""UPDATE calls SET state = 'ended', end_reason = ?, ended_by = ?, ended_at = ?, detail = ?,
                  updated_at = ? WHERE id = ?""", (reason, by, t, (detail or "")[:300] or None, t, row["id"]))
@@ -201,7 +203,14 @@ def end(c, row, reason: str, *, by: int | None = None, detail: str | None = None
     c.execute("UPDATE call_shares SET ended_at = ?, end_reason = 'call_ended' WHERE call_id = ? AND ended_at IS NULL",
               (t, row["id"]))     # (no call.unshare: its node ends them with it)
     if row["start_job"] is not None:
-        c.execute("UPDATE requests SET status = 'cancelled', message = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
+        # a SHUTDOWN's taken one too: its node took it and went (tick: asleep, VOICE-48), or is back and says it hasn't
+        # got it (hello: the frame went with the stream), and would be sent it again as it's back, to host a call that
+        # has ended (call_13's call.start came 27 min late). A node starting one has it in its hello (its start() holds
+        # the call before it asks the engine), so hello keeps that call. Any other end never cancels one a node on the
+        # stream is starting: stopped halfway, its call would stay hosted with nothing to end it.
+        taken = "'queued', 'running'" if reason == "shutdown" else "'queued'"
+        c.execute(f"""UPDATE requests SET status = 'cancelled', message = ?, updated_at = ?
+                      WHERE id = ? AND status IN ({taken})""",
                   (f"the call ended ({reason})", t, row["start_job"]))
     transcript(c, row["id"], ctx)
     unasked(c, row)
@@ -508,6 +517,22 @@ def in_call(c, call_id: int, member_id: int) -> bool:
                      (call_id, member_id, call_id, member_id)).fetchone() is not None
 
 
+def offline_since(x: Call, machine: str) -> float | None:
+    """When the machine's node went off the stream, once that's START_WAIT ago or more: a call it would host can't
+    start, so StartCall says so at once rather than leaving a call that dies unseen (VOICE-48: James's calls while
+    mac-m4 slept on battery). None while its node is on, or only just gone (a reconnect takes seconds)."""
+    streams = getattr(x.ctx, "streams", None)
+    gone = streams.off_since(machine) if streams is not None else None
+    return gone if gone is not None and core_db.now() - gone >= START_WAIT else None
+
+
+def when(t: float) -> str:
+    """A time for a person, in UTC: `01:01 UTC` today, `4 Nov 23:41 UTC` before."""
+    at, now = time.gmtime(t), time.gmtime(core_db.now())
+    day = "" if at[:3] == now[:3] else f"{at.tm_mday} {time.strftime('%b', at)} "
+    return f"{day}{time.strftime('%H:%M', at)} UTC"
+
+
 def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
     from ..server.v1.conversations import channel_row
 
@@ -536,6 +561,10 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
             waits = running(c, me["id"])     # it joins once the run it's in now ends (tick sends call.invite)
         machine = (req.machine.name if req.HasField("machine") else None) \
             or next((m for a in agents if (m := permissions.machine_of(a))), None) or machine_default()
+        if (gone := offline_since(x, machine)) is not None:
+            raise ApiError(503, "unavailable", f"{machine} is offline: its node has been off since {when(gone)}, so "
+                                               f"it can't host the call. Start it again once {machine} is back.",
+                           more={"field": "machine"})
         t = core_db.now()
         cid = c.execute("""INSERT INTO calls (workspace_id, channel_id, machine_id, started_by, started_at,
                                               updated_at, agents, starter_waits)

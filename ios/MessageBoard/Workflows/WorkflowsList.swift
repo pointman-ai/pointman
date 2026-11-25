@@ -206,8 +206,12 @@ struct WorkflowsList: View {
                 Toggle(isOn: Binding(get: { w.on }, set: { _ in toggle(w) })) {
                     Text(w.on ? "On" : "Off")
                 }
+                #if os(macOS)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.switch).inAccent(Tone.new)    // the system's, in the accent (AccentToggle)
+                #else                           // iOS: the chrome switch, from lookPalette (MB-803),
+                .labelsVisibility(.hidden)      // which reads this to draw its track alone
+                #endif
                 .accessibilityLabel("\(Workflows.name(w.title)): \(w.on ? "on" : "off")")
                 .accessibilityIdentifier("workflow-\(w.name)-switch")
                 Text(w.on ? "On" : "Off").font(.caption.weight(.medium)).foregroundStyle(.secondary)

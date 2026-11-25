@@ -70,6 +70,8 @@ message Launch {
   GetTodayResponse today = 19;
   // Each part that failed, and why.
   repeated Failure errors = 20;
+  // ListAsked.
+  ListAskedResponse asked = 21;
 
   // One of its parts.
   enum Part {
@@ -92,6 +94,7 @@ message Launch {
     PART_EXTENSIONS = 16;
     PART_PROJECTS = 17;
     PART_TODAY = 18;
+    PART_ASKED = 19;
   }
 
   // A part that couldn't be read.

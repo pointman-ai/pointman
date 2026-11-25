@@ -74,8 +74,12 @@ pub struct Opts {
     pub blobs: Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
     /// Core's side of MCP servers' sign-ins (MB-352): whose tokens are whose, states, codes, tokens.
     pub oauth: Arc<Mutex<MockOAuth>>,
-    /// Board files `GET /v1/node/assets/{id}` answers with, by id (MB-356); 404 for any other.
+    /// Board files `GET /v1/node/assets/{id}` answers with, by id (MB-356); 404 for any other. A job's fetch,
+    /// `GET /v1/node/requests/{job}/assets/{id}` (MB-817), answers with the same unless `job_refusals` says otherwise.
     pub assets: Arc<Mutex<serde_json::Map<String, Value>>>,
+    /// What a job's fetch of a board file answers instead (MB-817), by `<job>/<asset id>` or `<job>/*` (every file):
+    /// `(status, message)`, as core refuses a file the job's member can't see (404) or a job with no member (403).
+    pub job_refusals: Arc<Mutex<std::collections::BTreeMap<String, (u16, String)>>>,
     /// How long `GET /media/…` waits before it answers (a slow line).
     pub media_delay: Duration,
     /// The machine's person's app settings (MB-366): `{version, values, set}` for `GET`/`PUT /v1/node/config`;
@@ -102,6 +106,10 @@ pub struct Opts {
     pub here: Arc<Mutex<Vec<String>>>,
     /// Core's traces (MB-669, TraceService): each run's events, the appends as asked, and the logs attached.
     pub traces: Arc<Mutex<MockTraces>>,
+    /// Core's shared Google client (MB-841) for `GET /v1/node/oauth/google/client` and `POST …/token`: null answers
+    /// 404 `no_shared_client`, as a self-hosted core; `{client_id, redirect_uri}` the client, and `{"down": true}`
+    /// 502 `upstream`, as when the cloud doesn't answer. See [`shared_oauth_answer`] for the token calls.
+    pub shared_oauth: Arc<Mutex<Value>>,
 }
 
 /// Core's side of runs' traces (MB-669): AppendRunEvents keeps the first of each seq and refuses a batch that starts
@@ -239,9 +247,9 @@ pub struct MockVault {
     pub seals: std::collections::BTreeMap<(i64, String), String>,
     /// The workspace owners' devices core lists for `GET /v1/node/devices`: `{name, key, handle}`.
     pub devices: Vec<Value>,
-    /// Each device's chain of joins for `GET /v1/node/devices/{fingerprint}/chain`, by fingerprint; 404 for
-    /// any other.
-    pub chains: std::collections::BTreeMap<String, Value>,
+    /// What core answers `GET /v1/node/devices/{fingerprint}` with (`{"device": {fingerprint, key, name}}`), by
+    /// fingerprint; 404 for any other.
+    pub vouched: std::collections::BTreeMap<String, Value>,
     /// What each store_secret call (an agent's, or the node's for an agent's `/secrets add`, thread 7431) had read:
     /// `{name, payload, access, headers}`. Real core asks the machine to read and seal it (`secret_read`); the mock
     /// reads the file itself, as that job would.
@@ -267,6 +275,7 @@ impl Default for Opts {
             blobs: Arc::default(),
             oauth: Arc::default(),
             assets: Arc::default(),
+            job_refusals: Arc::default(),
             media_delay: Duration::ZERO,
             config: Arc::new(Mutex::new(Value::Null)),
             themes: Arc::new(Mutex::new(Value::Null)),
@@ -276,6 +285,7 @@ impl Default for Opts {
             live: Arc::default(),
             here: Arc::default(),
             traces: Arc::default(),
+            shared_oauth: Arc::new(Mutex::new(Value::Null)),
         }
     }
 }
@@ -534,6 +544,7 @@ async fn connection(
                         let notes = opts.notes.clone();
                         let oauth = opts.oauth.clone();
                         let assets = opts.assets.clone();
+                        let job_refusals = opts.job_refusals.clone();
                         let config = opts.config.clone();
                         let themes = opts.themes.clone();
                         let themes_delay = opts.themes_delay;
@@ -542,6 +553,7 @@ async fn connection(
                         let live = opts.live.clone();
                         let here = opts.here.clone();
                         let (traces, blobs) = (opts.traces.clone(), opts.blobs.clone());
+                        let shared_oauth = opts.shared_oauth.clone();
                         let frames = frames.clone();
                         tokio::spawn(async move {
                             if hang {
@@ -560,6 +572,8 @@ async fn connection(
                                 .or_else(|| live_answer(&f, &live))
                                 .or_else(|| here_answer(&f, &here))
                                 .or_else(|| traces_answer(&f, &traces, &blobs))
+                                .or_else(|| job_file_answer(&f, &assets, &job_refusals))
+                                .or_else(|| shared_oauth_answer(&f, &shared_oauth))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
@@ -692,6 +706,7 @@ async fn http_call(tcp: tokio::net::TcpStream, want: &str, opts: &Opts, history:
         (403, json!({"error": {"code": "forbidden", "message": "not this core's token"}}))
     } else {
         traces_answer(&call, &opts.traces, &opts.blobs)
+            .or_else(|| job_file_answer(&call, &opts.assets, &opts.job_refusals))
             .or_else(|| answer(&call, &opts.vault, &opts.questions, &opts.notes, &opts.oauth, &opts.assets))
             .map(|(_, s, b)| (s, b))
             .unwrap_or((404, json!({"detail": "Not Found"})))
@@ -758,6 +773,32 @@ fn echoed(params: &Value) -> Value {
     if params["name"] == "create_post" { a["blocks"][0].clone() } else { a["text"].clone() }
 }
 
+/// A job's board file (MB-817): `GET /v1/node/requests/{job}/assets/{id}`, the test's file unless the test refuses it
+/// for that job, in /v1's error shape as core's /v1/node routes answer.
+fn job_file_answer(
+    call: &Value,
+    assets: &Mutex<serde_json::Map<String, Value>>,
+    refusals: &Mutex<std::collections::BTreeMap<String, (u16, String)>>,
+) -> Option<(Duration, u16, Value)> {
+    let path = call["path"].as_str()?.strip_prefix("/v1/node/requests/")?;
+    let (job, id) = path.split_once("/assets/")?;
+    if call["method"] != "GET" {
+        return None;
+    }
+    let refused = refusals.lock().unwrap();
+    let error = |status: u16, message: &str| {
+        let code = if status == 403 { "permission_denied" } else { "not_found" };
+        Some((Duration::ZERO, status, json!({"error": {"code": code, "message": message}})))
+    };
+    if let Some((status, message)) = refused.get(&format!("{job}/{id}")).or_else(|| refused.get(&format!("{job}/*"))) {
+        return error(*status, message);
+    }
+    match assets.lock().unwrap().get(id) {
+        Some(asset) => Some((Duration::ZERO, 200, asset.clone())),
+        None => error(404, "no such asset that the job's member can see"),
+    }
+}
+
 /// What core would answer a call with: (delay, status, body), or None to never answer.
 fn answer(
     call: &Value,
@@ -810,14 +851,10 @@ fn answer(
         let devices = vault.lock().unwrap().devices.clone();
         return Some((Duration::ZERO, 200, json!({"ws": "ws_1", "devices": devices})));
     }
-    if let Some(fp) =
-        path.strip_prefix("/api/devices/").and_then(|r| r.strip_suffix("/chain")).filter(|_| method == "GET")
-    {
-        return Some(match vault.lock().unwrap().chains.get(fp) {
-            Some(chain) => (Duration::ZERO, 200, chain.clone()),
-            None => {
-                (Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "that device hasn't joined"}}))
-            }
+    if let Some(fp) = path.strip_prefix("/api/devices/").filter(|r| !r.contains('/') && method == "GET") {
+        return Some(match vault.lock().unwrap().vouched.get(fp) {
+            Some(device) => (Duration::ZERO, 200, device.clone()),
+            None => (Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "no such device"}})),
         });
     }
     // a spawn's token and its ready (spawning.py). Request ids from 900 stand for one cancelled while the
@@ -1082,6 +1119,47 @@ pub fn mcp_servers_answer(call: &Value, servers: &Mutex<Value>) -> Option<(Durat
         (false, Some("studio")) => (Duration::ZERO, 200, json!({"servers": servers})),
         (false, m) => (Duration::ZERO, 403, json!({"detail": format!("this token isn't {m:?}'s")})),
     })
+}
+
+/// Core's shared OAuth client's node routes (MB-841): the client, and the token broker. A code `c-ok` or a refresh
+/// token `rt-ok` gets Google's answer (with a new refresh token and an id token only for the code); `rt-theirs` is
+/// one issued to another workspace (403 `not_yours`); any other is Google's `invalid_grant` (400).
+pub fn shared_oauth_answer(call: &Value, shared: &Mutex<Value>) -> Option<(Duration, u16, Value)> {
+    let path = call["path"].as_str()?.split('?').next()?;
+    let (provider, what) = path.strip_prefix("/v1/node/oauth/")?.split_once('/')?;
+    let refused = |status: u16, code: &str, message: &str| {
+        Some((Duration::ZERO, status, json!({"error": {"code": code, "message": message}})))
+    };
+    let client = shared.lock().unwrap().clone();
+    if provider != "google" || client.is_null() {
+        return refused(404, "no_shared_client", &format!("this core has no shared {provider} client"));
+    }
+    if client["down"] == true {
+        return refused(502, "upstream", "api.pointman.ai didn't answer");
+    }
+    let body = &call["body"];
+    let ok = |body: Value| Some((Duration::ZERO, 200, body));
+    match (call["method"].as_str()?, what) {
+        ("GET", "client") => ok(json!({"provider": provider, "client_id": client["client_id"],
+                                       "redirect_uri": client["redirect_uri"]})),
+        ("POST", "token") => {
+            let given = (body["grant"].as_str(), body["code"].as_str(), body["refresh_token"].as_str());
+            let scope = "https://www.googleapis.com/auth/calendar";
+            let pkce = body["verifier"].is_string() && body["redirect_uri"].is_string();
+            match given {
+                (Some("code"), Some("c-ok"), _) if pkce => ok(json!({"access_token": "at-1", "expires_in": 3599,
+                    "token_type": "Bearer", "scope": scope, "refresh_token": "rt-1", "id_token": "idt-1"})),
+                (Some("refresh"), _, Some("rt-ok")) => {
+                    ok(json!({"access_token": "at-2", "expires_in": 3599, "token_type": "Bearer", "scope": scope}))
+                }
+                (Some("refresh"), _, Some("rt-theirs")) => {
+                    refused(403, "not_yours", "that refresh token was issued to another workspace")
+                }
+                _ => refused(400, "invalid_grant", "Bad Request"),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// An agent's live session in a call (VOICE-6): the next of the answers the test set.

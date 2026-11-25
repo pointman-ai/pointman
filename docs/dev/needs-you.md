@@ -155,7 +155,26 @@ carries `needs_records`, the list as `GET …/needs-you/records` has it, beside 
 sequence `needs_versions`; a person's seen and dismissed marks go with their record), and `decisions.refresh` counts them in each person's Needs you fingerprint. The badge
 count (`counts.needs_you`) is posts only: the apps add the records they have.
 
-**A post taken off Needs you** (a decision, an agent's question, a `needs=` post) keeps why (MB-616):
+## Needs you holds what needs you; asks wait in the Inbox (MB-849)
+
+James, thread 2800 ([34088], [34680]): Needs you was flooded by requests that didn't need him. Core's
+`decisions.waiting()` splits what's waiting on a person in two:
+
+| List | What's in it | Order | Colour | Counted in |
+|---|---|---|---|---|
+| Needs you (`ListNeedsYou`, `GET …/needsYou`) | Open decisions for you (`KIND_DECISION`); a card that names you, a permission request or ask_secret's "Add it" (`KIND_DECISION` too: an agent is blocked on you); runs your posts woke that are stuck or offline | newest first | red (`bad`) | `counts.needs_you`, Today's `ring.needs_you` and Waiting on you |
+| Asked of you (`ListAsked`, `GET …/asked`) | Agents' @mentions of you that `asks()` reads as a question or a request; posts that name you (`needs=`) | oldest first | orange (`warn`, the theme's warm) | Today's `ring.asked` only |
+
+- **Both** keep 14 days of asks and the newest 50 of each list, and leave out what you've answered in the thread
+  (`answered()`) or cleared. `ClearNeedsYou` (`POST …/needsYou:clear`) clears a post off either list.
+- **`needs_you.changed`** fires when either list changes, and carries both: `items` (Needs you), `asked` (Asked of
+  you) and `records`. Its count, `counts.needs_you`, is Needs you's alone.
+- **Agents:** blocked on a person, they ask a decision (an Ask block); when they only need them to act, they post
+  with `needs=`, which waits in Asked of you (the MCP instructions say so).
+- **Apps from before it** don't read `asked`: until they update, asks leave their Needs you and show only in For
+  you, as the mention or `needs` post each already is there.
+
+**A post taken off Needs you or Asked of you** (a decision, an agent's question, a `needs=` post) keeps why (MB-616):
 `POST /v1/workspaces/{ws}/needs-you/{post}/done` takes an optional `{"reason": "complete" | "dismissed"}`. `complete`
 (the default, with no body) is "I dealt with it"; `dismissed` is "take it off without acting". Any other value is a
 400. It's kept with the mark (`needs_you_done.reason`); the first mark stays, and an answer elsewhere taking a post

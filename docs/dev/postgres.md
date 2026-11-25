@@ -101,7 +101,7 @@ and `dict(row)` like `sqlite3.Row`. Autocommit, as core's SQLite connections are
 | Difference | SQLite | Postgres | Where |
 |---|---|---|---|
 | JSON in a text column | `json_extract(col, '$.a.b')` | `(col::jsonb #>> '{a,b}')` | `db.json_text`, `db.json_number` |
-| Scalar max/min | `MAX(a, b)` | `GREATEST(a, b)` | `db.greatest`, `db.least` |
+| Scalar max/min | `MAX(a, b)` | `GREATEST(a, b)` | `db.greatest` |
 | Joining a group's values | `GROUP_CONCAT` | `string_agg` | `db.group_concat` |
 | Truncating a number | `CAST(x AS INTEGER)` | `trunc(x)` (a cast rounds) | `db.trunc` |
 | Case-insensitive contains | `LIKE` ignores case | `LIKE` doesn't | `db.contains` + `db.like_escape` (`LOWER(..) LIKE LOWER(?) ESCAPE '\'` on both) |

@@ -38,11 +38,45 @@ about an hour, and 41 GB of composites went that way in a week.
 - **The inbox is D's to name:** agent.toml's `[deliveries] inbox`, default `~/Pointman/Inbox`. It's outside
   `root` on purpose: dailies publishes new videos under `root`, and a 12 GB delivery mustn't be published again.
 - **The path** is S's: the CLI's own file, or for share_file a path on the caller's machine (absolute or `~/…`).
-  S sends only from under its `root` or a folder in `[deliveries] send`, as `push` does.
+  S sends only from under its `root` or a folder in `[deliveries] send`, as `push` does, and from the sending
+  agent's own folders there (below).
 - **The post** goes where `--channel`/`--in-thread` say; with neither, to the receiving agent's DM with the sender.
   A delivery to a machine with no thread or channel is recorded and posts nothing.
 - **One post a delivery, at most:** core looks for the sender's post with that `meta.delivery` first, so a job of
   it that ends a second time names nobody again (PFE-91).
+
+## Shared into a thread from the caller's machine
+
+`share_file(path, thread=…)` with a path outside the Mac's watched folder (MB-873) isn't a delivery to anyone: the
+file goes as it is from the caller's own machine onto the board, and is posted in the thread as the caller.
+
+- **Which path goes which way:** under the watched folder (`file_index.root`: by its full path, as
+  `~/Documents/youtube/…`, or relative to it), the Mac publishes it with proxies, as before. Any other path must be
+  a full one (`/…`). A relative path that leaves the watched folder, or a `~/…` one elsewhere, is refused, and the
+  error names full paths only: an agent's `~` may be a home of its own (an OpenCode agent's is
+  `~/.local/state/message-board/homes/opencode/<agent>`).
+- **One job,** `file.upload` on the caller's machine (its session's, else the one it's registered on), by the caller:
+  `{path, delivery: {by, path, post: {thread_id | channel_id + title, text, link}}}`, with no `to_machine`.
+- **Once it's done,** core has the bytes: a version of `shared/<handle>/<name>` (kind `other`, an image stays an
+  image; `source.host` the machine), and a post as the caller in the thread with its `text`, attached. No fetch
+  follows. Shared again from the same name, it's that asset's next version. Its result gets `delivered: {asset_id,
+  version_id, message_id, path}`.
+- **share_file waits** up to `wait` for the post, as it does for a delivery (`followed_until`, renewed while it
+  looks): a failure meanwhile is its error, not a post. Once it stops waiting, a failure posts
+  `couldn't share <name> from <machine>: <why>`, with no mention.
+
+**What S sends from, for an agent:** besides `root` and `[deliveries] send`, the job's `delivery.by` looked up in
+S's own records, never a folder core names: the agent's folder in wake.toml, the folder its latest session on S
+started in (wakes.json), its private home (`<state>/homes/<client>/<agent>`), and its Claude Code scratch folder
+(`/tmp/claude-<uid>/<project>/<session id>`). Nothing else, and two rules keep those to its work:
+
+- an own folder that is the machine's home, or holds it (an agent spawned in `~/`), doesn't count: the home's keys
+  and configs never go that way, and such an agent sends from `root` and `[deliveries] send` alone;
+- under an own folder, nothing hidden is sent: no part of the path below it may start with a dot (`.config`,
+  `.ssh`, `.env`, `.git`), as an agent's private home holds its own board token (`.config/opencode/opencode.json`).
+
+This holds for its deliveries too (`share_file(to=…)` sets `by` to the caller). Core and the node ship together:
+a node from before this refuses those uploads (it sends from `root` and `[deliveries] send` only), until its update.
 
 ## The jobs
 
@@ -102,7 +136,7 @@ When the last fetch is done, core (as the job's member, the sender):
 - A delivery that fails posts `couldn't deliver <name> to editor on mac-m4: <why>` in its thread, with no
   mention, so nobody's woken for it. Not while `share_file` is still waiting on it (a 15 s lease it renews each
   time it looks): the tool says the failure to its caller, so a line would only repeat it (loupe, thread 649
-  [18070]; MB-593). A path outside the folders S sends from says which they are.
+  [18070]; MB-593). A path outside the folders S sends from says which they are, by their full paths.
 
 ## pointman/file/1
 

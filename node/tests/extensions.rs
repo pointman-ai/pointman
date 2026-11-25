@@ -116,6 +116,11 @@ for line in sys.stdin:
         # one that comes back by redirect (MB-816): its link goes back to the redirect_uri it's given, with a state
         state = "St-8_x.y~" * 4 if p["label"] == "redirect" else "short"
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://accounts.example/auth?redirect_uri=" + p["redirectUri"], "state": state}})
+    elif meth == "credentials.sign_in" and p["label"] in ("pane", "elsewhere"):
+        # one that signs in in a pane of its own (EXT-156), at the page the person typed, if they typed one
+        pane = {"open": "signin" if p["label"] == "pane" else "nope", "target": {"session": p["session"]["id"]}}
+        said = "Sign in at " + p.get("start", "no start") + ", then tap Save"
+        send({"jsonrpc": "2.0", "id": i, "result": {"pane": pane, "prompt": said}})
     elif meth == "credentials.sign_in":
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://sign.in/x?l=" + p["label"], "prompt": "Paste it"}})
     elif meth in ("notes.changed", "syncs.changed"):
@@ -265,12 +270,14 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
     let done =
         core.call(10.0, |f| f["path"] == "/v1/node/requests/507" && f["body"]["status"].is_string()).await.unwrap();
     assert_eq!(done["body"]["status"], "done", "{done}");
-    let redirect = format!("{}/oauth/callback", core.url().trim_end_matches('/'));
+    let server = core.url().trim_end_matches('/').to_string();
     assert_eq!(
         done["body"]["result"],
-        json!({"url": format!("https://accounts.example/auth?redirect_uri={redirect}"),
+        json!({"url": format!("{server}/oauth/go/551e78b337979caae1c11cb826e98ad6fb3cdf5f0c9ced8050bdb1f93632cefa"),
+               "provider_url": format!("https://accounts.example/auth?redirect_uri={server}/oauth/callback"),
                "prompt": "Sign in on the page that opens: it finishes by itself.", "item": "demo.redirect",
-               "state": "St-8_x.y~".repeat(4)})
+               "state": "St-8_x.y~".repeat(4)}),
+        "people get core's go link; the provider's link and its state go up for core to keep (MB-820)"
     );
     ctl.send(Ctl::Send(json!({"t": "command", "id": 508, "kind": "credential.sign_in",
                               "params": {"ext": "demo", "form": "account", "label": "badstate", "sign_in": "si_4"}})))
@@ -357,6 +364,193 @@ async fn posts_job_as(
         .unwrap_or_else(|| panic!("no report:\n{}", node.log_text()));
     assert_eq!(done["body"]["status"], "done", "{done}");
     done["body"]["result"]["answers"].clone()
+}
+
+/// A `credential.sign_in` for the stand-in's `account` form with this label, as core's report has it once it's done
+/// or failed.
+async fn sign_in_job(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    rid: i64,
+    label: &str,
+) -> Value {
+    sign_in_job_at(core, ctl, node, rid, label, None).await
+}
+
+/// The same, starting at the page the person typed (`start`, EXT-156).
+async fn sign_in_job_at(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    rid: i64,
+    label: &str,
+    start: Option<&str>,
+) -> Value {
+    let mut params = json!({"ext": "demo", "form": "account", "label": label, "sign_in": format!("si_{rid}")});
+    if let Some(start) = start {
+        params["start"] = json!(start);
+    }
+    ctl.send(Ctl::Send(json!({"t": "command", "id": rid, "kind": "credential.sign_in", "params": params}))).unwrap();
+    let path = format!("/v1/node/requests/{rid}");
+    let done = core.call(20.0, |f| f["path"] == path.as_str() && f["body"]["status"].is_string()).await;
+    done.unwrap_or_else(|| panic!("no report:\n{}", node.log_text()))["body"].clone()
+}
+
+/// EXT-156: a sign-in starts at the page the person typed (`start`, https only), and the extension may answer with one
+/// of its own panes to sign in in, in place of a link: the result has the pane and the prompt, and no url. A pane that
+/// isn't one of its own, or a start that isn't https, is refused.
+#[tokio::test]
+async fn a_sign_in_starts_where_the_person_said_and_may_answer_with_a_pane() {
+    let dir = Scratch::new("signpane");
+    setup(&dir);
+    let with = format!("{MANIFEST}\n[[panes]]\nid = \"signin\"\ntitle = \"Sign in\"\nformat = \"video\"\n");
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), with).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+
+    let done = sign_in_job_at(&mut core, &ctl, &node, 701, "pane", Some("https://app.example/login?next=/")).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(
+        done["result"],
+        json!({"pane": {"open": "signin", "target": {"session": "si_701"}}, "item": "demo.pane",
+               "prompt": "Sign in at https://app.example/login?next=/, then tap Save"}),
+        "the extension heard the page, and its pane comes back in place of a link"
+    );
+    let done = sign_in_job_at(&mut core, &ctl, &node, 702, "pane", None).await;
+    assert_eq!(done["result"]["prompt"], "Sign in at no start, then tap Save", "no start: none sent");
+    // a pane that isn't one of its own
+    let done = sign_in_job_at(&mut core, &ctl, &node, 703, "elsewhere", Some("https://app.example/")).await;
+    assert_eq!(done["status"], "failed", "{done}");
+    assert!(done["message"].as_str().unwrap().contains("isn't one of its panes"), "{done}");
+    // only an https page, never sent on
+    for (rid, bad) in [(704, "http://app.example/login"), (705, "https:///login"), (706, "https://app.example/a b")] {
+        let done = sign_in_job_at(&mut core, &ctl, &node, rid, "pane", Some(bad)).await;
+        assert_eq!(done["status"], "failed", "{bad}: {done}");
+        assert!(done["message"].as_str().unwrap().starts_with("start:"), "{bad}: {done}");
+    }
+}
+
+/// MB-841: a sign-in form with `shared_client = "google"` uses core's shared client. Its sign-in comes back to the
+/// shared client's redirect_uri (the cloud's callback) when core has one, to core's own /oauth/callback on a 404 (a
+/// self-hosted core), and is refused on any other answer, never sent to core's own after a failure.
+/// `oauth.shared_client` and `oauth.token` reach core and bring its answer back, with core's error code kept as the
+/// error's `data.code`; a provider none of its forms names is refused before core is asked. No code, verifier or token
+/// reaches the log.
+#[tokio::test]
+async fn a_shared_client_and_its_tokens_go_through_core() {
+    let dir = Scratch::new("shared");
+    setup(&dir);
+    let with = MANIFEST.replace("sign_in = true\n", "sign_in = true\nshared_client = \"google\"\n");
+    assert_ne!(with, MANIFEST);
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), with).unwrap();
+    let opts = Opts::default();
+    let shared = opts.shared_oauth.clone();
+    let mut core = Mock::start(opts).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let server = core.url().trim_end_matches('/').to_string();
+    let cloud = "https://api.pointman.ai/v1/oauth/google/callback";
+    // the redirect label's state, as an_extension_runs_and_its_jobs_are_done_and_reported has it: core's go link
+    let go = format!("{server}/oauth/go/551e78b337979caae1c11cb826e98ad6fb3cdf5f0c9ced8050bdb1f93632cefa");
+    let shared_client = json!(["oauth.shared_client", {"provider": "google"}]);
+
+    // a self-hosted core has no shared client (404): the sign-in comes back to core's own callback, as before
+    let done = sign_in_job(&mut core, &ctl, &node, 601, "redirect").await;
+    assert_eq!(done["status"], "done", "{done}");
+    let own = format!("https://accounts.example/auth?redirect_uri={server}/oauth/callback");
+    assert_eq!(done["result"]["provider_url"], own);
+    assert_eq!(done["result"]["url"], go.as_str());
+    let only_shared_client = json!({"post": false, "asks": [shared_client], "calls": []});
+    let answers = posts_job(&mut core, &ctl, &node, 610, only_shared_client.clone()).await;
+    assert_eq!(answers[0]["result"], json!({}), "shared false, no client: {answers}");
+
+    // with core's shared client, it comes back to the cloud's callback, and people still get core's go link
+    *shared.lock().unwrap() = json!({"client_id": "1234-abc.apps.googleusercontent.com", "redirect_uri": cloud});
+    let done = sign_in_job(&mut core, &ctl, &node, 602, "redirect").await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["result"]["provider_url"], format!("https://accounts.example/auth?redirect_uri={cloud}"));
+    assert_eq!(done["result"]["url"], go.as_str());
+
+    let token = |grant: Value| json!(["oauth.token", grant]);
+    let code =
+        |c: &str| json!({"provider": "google", "code": {"code": c, "verifier": "v-secret", "redirectUri": cloud}});
+    let refresh = |t: &str| json!({"provider": "google", "refreshToken": t});
+    let asks = json!([
+        shared_client,
+        token(code("c-ok")),
+        token(refresh("rt-ok")),
+        token(refresh("rt-theirs")),
+        token(code("c-used")),
+        ["oauth.shared_client", {"provider": "github"}],
+        token(json!({"provider": "github", "refreshToken": "rt-ok"})),
+        token(json!({"provider": "google"})),
+    ]);
+    let answers = posts_job(&mut core, &ctl, &node, 611, json!({"post": false, "asks": asks, "calls": []})).await;
+    assert_eq!(
+        answers[0]["result"],
+        json!({"shared": true, "clientId": "1234-abc.apps.googleusercontent.com", "redirectUri": cloud}),
+        "{answers}"
+    );
+    let scope = "https://www.googleapis.com/auth/calendar";
+    assert_eq!(
+        answers[1]["result"],
+        json!({"accessToken": "at-1", "expiresIn": "3599", "tokenType": "Bearer", "scope": scope,
+               "refreshToken": "rt-1", "idToken": "idt-1"}),
+        "Google's answer, as Google names it: {answers}"
+    );
+    assert_eq!(
+        answers[2]["result"],
+        json!({"accessToken": "at-2", "expiresIn": "3599", "tokenType": "Bearer", "scope": scope}),
+        "{answers}"
+    );
+    assert_eq!(
+        answers[3]["error"],
+        json!({"code": -32000, "message": "that refresh token was issued to another workspace",
+               "data": {"code": "not_yours"}}),
+        "core's code kept: {answers}"
+    );
+    assert_eq!(answers[4]["error"]["data"], json!({"code": "invalid_grant"}), "{answers}");
+    for n in [5, 6] {
+        let refused = &answers[n]["error"];
+        let said = "demo may not use a shared \"github\" client: none of its sign-in forms names it";
+        assert_eq!(refused["message"], said, "{answers}");
+        assert!(refused.get("data").is_none(), "{answers}");
+    }
+    assert_eq!(answers[7]["error"]["message"], "oauth.token needs a code or a refresh_token", "{answers}");
+    let history = core.history.lock().unwrap().clone();
+    let oauth: Vec<&Value> =
+        history.iter().filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/oauth/"))).collect();
+    assert!(oauth.iter().all(|f| f["path"].as_str().unwrap().starts_with("/v1/node/oauth/google/")), "{oauth:?}");
+    let sent: Vec<&Value> = oauth.iter().filter(|f| f["method"] == "POST").map(|f| &f["body"]).collect();
+    assert_eq!(
+        sent,
+        [
+            &json!({"grant": "code", "code": "c-ok", "verifier": "v-secret", "redirect_uri": cloud}),
+            &json!({"grant": "refresh", "refresh_token": "rt-ok"}),
+            &json!({"grant": "refresh", "refresh_token": "rt-theirs"}),
+            &json!({"grant": "code", "code": "c-used", "verifier": "v-secret", "redirect_uri": cloud}),
+        ],
+        "only the calls for its own provider, with a grant, reach core"
+    );
+
+    // the cloud not answering (502): the sign-in is refused, not sent to core's own callback, and `upstream` is kept
+    *shared.lock().unwrap() = json!({"down": true});
+    let done = sign_in_job(&mut core, &ctl, &node, 603, "redirect").await;
+    assert_eq!(done["status"], "failed", "{done}");
+    assert_eq!(done["message"], "the shared google client: api.pointman.ai didn't answer", "{done}");
+    let answers = posts_job(&mut core, &ctl, &node, 612, only_shared_client).await;
+    assert_eq!(answers[0]["error"]["data"], json!({"code": "upstream"}), "{answers}");
+
+    let log = node.log_text();
+    for secret in ["c-ok", "c-used", "v-secret", "rt-ok", "rt-theirs", "at-1", "at-2", "rt-1", "idt-1"] {
+        assert!(!log.contains(secret), "{secret} in the node's log");
+    }
 }
 
 /// EXT-36: an extension lists the vault's names under its own prefix or any its permissions cover (tuis lists the
@@ -575,6 +769,75 @@ async fn only_the_github_extension_asks_core_for_the_github_app_and_its_tokens()
             assert!(refused.starts_with(&format!("{id} may not call")), "{n}: {answers}");
         }
     }
+}
+
+/// EXT-151 (James, thread 49759 [54148]): an extension whose permissions say `read = true` reads core's posts through
+/// `core.call`, GET only, at `/v1/node/ext/` (`posts`, `posts/search`, `channels/{id}/posts`). The node names the
+/// extension to core itself (`extension=`), over whatever the extension sent, and a list in `query` (the links the
+/// Spacesheep extension looks for, patchbay [54302]) or a key the path repeats reaches core as every value. Without
+/// the permission, each is refused before core is asked; any other method or path there is refused either way.
+#[tokio::test]
+async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
+    let dir = Scratch::new("read");
+    setup(&dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let links = json!(["https://spacesheep.dev/space/971ae1ce", "https://spacesheep.dev/@james/loft"]);
+    let read = |path: &str, query: Value| json!(["core.call", {"method": "GET", "path": path, "query": query}]);
+    let asks = json!([
+        read("/v1/node/ext/posts", json!({"link": links, "limit": 10, "extension": "sheep"})),
+        read("/v1/node/ext/posts/search?q=diagram&extension=sheep", json!({})),
+        read("/v1/node/ext/channels/5/posts?link=a&link=b&link=c", json!({"order": "newest"})),
+        ["core.call", {"method": "POST", "path": "/v1/node/ext/posts"}],
+        read("/v1/node/ext/channels/5/6/posts", json!({})),
+        read("/v1/node/ext/members", json!({})),
+    ]);
+    let asked = |core: &Mock| -> Vec<Value> {
+        let history = core.history.lock().unwrap();
+        history.iter().filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/ext/"))).cloned().collect()
+    };
+    let refused = |answers: &Value, n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
+
+    // demo's permissions don't say read
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let answers = posts_job(&mut core, &ctl, &node, 570, json!({"post": false, "asks": asks, "calls": []})).await;
+    for n in 0..3 {
+        assert_eq!(refused(&answers, n), "demo may not read posts: its permissions have no read = true", "{answers}");
+    }
+    for n in 3..6 {
+        assert!(refused(&answers, n).starts_with("demo may not call"), "{n}: {answers}");
+    }
+    assert!(asked(&core).is_empty(), "core isn't asked");
+
+    // and now they do
+    drop(node);
+    let manifest = dir.path("ext/demo/0.2.0/extension.toml");
+    let with = MANIFEST.replace("secrets = [\"demo.*\"]", "secrets = [\"demo.*\"]\nread = true");
+    assert_ne!(with, MANIFEST);
+    std::fs::write(&manifest, with).unwrap();
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(10.0).await.expect("hello again");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran again:\n{}", node.log_text()));
+    let answers = posts_job(&mut core, &ctl, &node, 571, json!({"post": false, "asks": asks, "calls": []})).await;
+    for n in 0..3 {
+        assert!(answers[n]["result"]["status"].is_number(), "core's answer, passed back: {answers}");
+    }
+    for n in 3..6 {
+        assert!(refused(&answers, n).starts_with("demo may not call"), "{n}: {answers}");
+    }
+    let asked = asked(&core);
+    let paths: Vec<&str> = asked.iter().filter_map(|f| f["path"].as_str()).collect();
+    assert_eq!(paths, ["/v1/node/ext/posts", "/v1/node/ext/posts/search", "/v1/node/ext/channels/5/posts"]);
+    // the extension is the node's to say, never the extension's
+    assert!(asked.iter().all(|f| f["method"] == "GET" && f["query"]["extension"] == "demo"), "{asked:?}");
+    assert_eq!(asked[0]["query"]["link"], links, "every link, in order");
+    assert_eq!(asked[0]["query"]["limit"].as_f64(), Some(10.0));
+    assert_eq!(asked[1]["query"]["q"], "diagram");
+    assert_eq!(asked[2]["query"]["link"], json!(["a", "b", "c"]), "a key the path repeats, every value");
+    assert_eq!(asked[2]["query"]["order"], "newest");
 }
 
 /// Thread 6914 [15581]: an extension whose permissions say `agents` lists the agents this node runs

@@ -114,6 +114,8 @@ targets:
         NSCameraUsageDescription: Scan the pairing QR code that `pointman pair` shows on your Mac, and share your camera in a call when you choose Share Camera.
         # a voice call with your agents (docs/dev/call.md, VOICE-10): the mic goes to your own machine, never to core
         NSMicrophoneUsageDescription: Pointman uses the microphone in voice calls with your agents. What you say goes straight to your own machine.
+        # Save to Photos on a video's or picture's Save menu (MB-915, Support/FileSaver.swift): add-only, asked once
+        NSPhotoLibraryAddUsageDescription: Pointman adds the videos and pictures you save from a board to your photo library.
         NSFaceIDUsageDescription: Pointman asks for Face ID when you approve a command that acts as you, when you let a device in or remove one, and once when it replaces this device's old key.
         CFBundleURLTypes:
           - CFBundleURLName: ai.pointman.ios

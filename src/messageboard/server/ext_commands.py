@@ -102,6 +102,24 @@ def machines_running(conn, ext_id: str) -> list[str]:
     return [m for m, state in states(conn, ext_id).items() if state == "running"]
 
 
+def version_on(conn, machine: str, ext_id: str) -> str | None:
+    """The version of an extension a machine's node says it has: its heartbeat's in the last two minutes (as `states`
+    reads it), else its last health report's; None when neither says."""
+    for r in conn.execute("SELECT info FROM agents WHERE last_seen > ? ORDER BY last_seen DESC", (db.now() - 120,)):
+        info = db.loads(r["info"], {}) or {}
+        if (info.get("hostname") or "?") != machine:
+            continue
+        said = next((str(e.get("version") or "") for e in info.get("extensions") or []
+                     if isinstance(e, dict) and e.get("id") == ext_id), "")
+        if said:
+            return said
+    row = conn.execute("""SELECT h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                          WHERE mc.name = ?""", (machine,)).fetchone()
+    part = next((x for x in (db.loads(row["parts"], []) or [] if row else [])
+                 if isinstance(x, dict) and x.get("id") == f"extension/{ext_id}"), None)
+    return str(part.get("version") or "") or None if part else None
+
+
 def first_online(conn, machines: list[str]) -> str:
     """The first of these machines (by name) whose node is there now, as needs.online_machines says; the first of
     them when none is. The first by name is often a laptop asleep (shipwright, thread 17979 [18836])."""

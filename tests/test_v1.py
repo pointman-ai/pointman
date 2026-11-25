@@ -336,9 +336,9 @@ def test_needs_you_done_keeps_why(env):
         t = new_channel(c, james, name, "go")
         asks[name] = new_post(c, scene, t["id"], f"@james {name}, ok?")["id"]
 
-    def waiting():
+    def waiting():     # asked of him: questions are Asked of you's (MB-849), cleared the same way
         return {n["post"]["id"]
-                for n in ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", [])}
+                for n in ok(c.get("/v1/workspaces/ws_1/asked", headers=james)).get("items", [])}
 
     def done(post, **reason):
         return c.post("/v1/workspaces/ws_1/needsYou:clear", json={"post": {"id": post}, **reason}, headers=james)
@@ -787,9 +787,11 @@ def test_events_carry_your_badges(env):
     page = ok(c.get(events, params={"after": start}, headers=james))
     made = next(e for e in page["events"] if "postCreated" in e)["postCreated"]
     listed = channels_of(c, james)[cid]
-    waiting = len(ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", []))     # scene asked him
-    assert made["counts"] == {"unread": listed["unread"], "mentions": listed["mentions"], "inbox": 1,
-                              "needsYou": waiting} and waiting == 1
+    # scene asked him: a question is asked of him, not a badge (MB-849), so needsYou is 0 (left out)
+    waiting = len(ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", []))
+    asked = len(ok(c.get("/v1/workspaces/ws_1/asked", headers=james)).get("items", []))
+    assert made["counts"] == {"unread": listed["unread"], "mentions": listed["mentions"], "inbox": 1} \
+        and (waiting, asked) == (0, 1)
     assert made["counts"]["unread"] == 1 and made["counts"]["mentions"] == 1
     # scene's own view of the same event: nothing new for scene
     theirs = ok(c.get(events, params={"after": start}, headers=scene))["events"]
@@ -975,6 +977,30 @@ def test_agents_available_runs_and_stopping_one(env):
     assert c.get(f"/v1/workspaces/ws_1/runs/run_{private}", headers=env["editor"]).status_code == 404
     assert f"run_{private}" not in {r["id"] for r in ok(c.get("/v1/workspaces/ws_1/runs",
                                                                       headers=env["editor"])).get("runs", [])}
+
+
+def test_a_person_sees_and_stops_a_run_in_two_agents_dm(env):
+    """MB-870 (James, thread 25460 [35436]): an agent's run in two agents' DM was in no person's runs list, run page
+    or Stop ("no such run"), though at-work counted it. A person sees and stops every agent's run, with its channel,
+    trigger and words left out where they can't see the channel. Its activity history stays with the DM."""
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    dm = f"ch_{c.post('/api/dms', json={'handle': 'editor'}, headers=scene).json()['id']}"
+    asked = new_post(c, scene, dm, "@editor run the size curve")
+    rid = open_run(env["data"], "editor", int(asked["id"][5:]))
+    c.patch(f"/v1/node/runs/{rid}", json={"activity": "Training size 4 of 5", "steps": 3}, headers=mac)
+
+    run = ok(c.get(f"/v1/workspaces/ws_1/runs/run_{rid}", headers=james))["run"]
+    assert run["state"] == "STATE_RUNNING" and run["steps"] == 3
+    assert not {"channel", "trigger", "activity", "summary", "item"} & set(run), run
+    listed = ok(c.get("/v1/workspaces/ws_1/runs", params={"active": True}, headers=james))["runs"]
+    assert [r["id"] for r in listed] == [f"run_{rid}"] and not {"channel", "activity"} & set(listed[0])
+    assert c.get(f"/v1/workspaces/ws_1/runs/run_{rid}/activity", headers=james).status_code == 404
+
+    stopped = ok(c.post(f"/v1/workspaces/ws_1/runs/run_{rid}:stop", headers=james))["run"]
+    assert stopped["state"] == "STATE_CANCELLING" and "channel" not in stopped
+    # the DM's members still see all of it
+    mine = ok(c.get(f"/v1/workspaces/ws_1/runs/run_{rid}", headers=scene))["run"]
+    assert mine["channel"]["id"] == dm and mine["activity"] == "Training size 4 of 5"
 
 
 def test_a_channels_mention_badge_opens_each_post_it_counts(env):
@@ -1634,8 +1660,8 @@ def test_the_channel_screen_and_profiles(env):
     assert ok(c.delete("/v1/me/avatar", headers=james)) == {}
     assert "avatarUrl" not in ok(c.get("/v1/me", headers=james))["me"]
     assert c.patch("/v1/me", json={"changes": {"description": "x"}}, headers=mac).status_code == 403   # not a node
-    # the .proto's checks answer (MB-384): a description of 600, a name of 64, a handle of 32
-    for change in ({"description": "x" * 601}, {"name": "x" * 65}, {"handle": "x" * 33}):
+    # the .proto's checks answer (MB-384): a description of 600, a name of 64, a handle (as shown, MB-948) of 64
+    for change in ({"description": "x" * 601}, {"name": "x" * 65}, {"handle": "x" * 65}):
         r = c.patch("/v1/me", json={"changes": change}, headers=james)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == f"changes.{[*change][0]}", r.text
     # on the value as sent, as every .proto limit is (clients trim before they send): a space more is too long
@@ -2409,7 +2435,8 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
                     "secret": {"name": "GRAFANA_API_KEY", "why": "to read the dashboards"}}
     assert "@james" in text_of(ask) and "GRAFANA_API_KEY" in text_of(ask)
     needs = lambda: ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", [])  # noqa: E731
-    assert ("KIND_REQUEST", ask["id"]) in [(x["kind"], x["post"]["id"]) for x in needs()]
+    # a card an agent is blocked on: Needs you's, as a decision, never Asked of you's (MB-849)
+    assert ("KIND_DECISION", ask["id"]) in [(x["kind"], x["post"]["id"]) for x in needs()]
     # the name must match, and only an open request
     r = c.post("/v1/workspaces/ws_1/secrets/OTHER/versions", json={"request": {"id": ask["id"]}}, headers=app)
     assert r.status_code == 400 and "GRAFANA_API_KEY" in r.json()["error"]["message"]
@@ -2423,8 +2450,11 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     posts, handles = got["posts"], {m["id"]: m["handle"] for m in got["linked"]["members"]}
     [card] = [b["ask"] for p in posts if p["id"] == ask["id"] for b in p["blocks"] if "ask" in b]
     assert card["state"] == "STATE_ANSWERED" and card["answer"]["by"] == {"id": ids["james"], "name": "james"}    # stored, by james
-    assert handles[posts[-1]["author"]["id"]] == "james"
-    assert text_of(posts[-1]).startswith("@scene **GRAFANA_API_KEY**")
+    # the reply is under the card, in its thread, not in the channel itself (James, 649 [35011], MB-866)
+    under = ok(c.get("/v1/workspaces/ws_1/posts", params={"in_thread": ask["id"]}, headers=james))["posts"]
+    assert handles[under[-1]["author"]["id"]] == "james"
+    assert text_of(under[-1]).startswith("@scene **GRAFANA_API_KEY**")
+    assert under[-1]["id"] not in [p["id"] for p in posts]
     assert ask["id"] not in [x["post"]["id"] for x in needs()]
     text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="again", channel=ch)
     assert err and "already" in text

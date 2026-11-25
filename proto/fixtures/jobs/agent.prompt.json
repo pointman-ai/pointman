@@ -3,7 +3,8 @@
   "params": {
     "run_id": 3302,
     "handle": "scene",
-    "text": "[19850] @james: and the outro"
+    "text": "[19850] @james: and the outro",
+    "channel": 18120
   },
   "typed": {
     "agentPrompt": {
@@ -13,7 +14,10 @@
       "agent": {
         "name": "scene"
       },
-      "text": "[19850] @james: and the outro"
+      "text": "[19850] @james: and the outro",
+      "channel": {
+        "id": "ch_18120"
+      }
     }
   },
   "result": {

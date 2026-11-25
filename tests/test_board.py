@@ -161,6 +161,64 @@ def test_handles_in_code_are_not_mentions(env):
     assert inbox(c, env["scene"]) == [] and inbox(c, env["editor"]) == []
 
 
+def test_a_handle_as_shown_is_mentioned_as_it_is_written(env):
+    """MB-948 (James, thread 71055 [72135], [72136]): a handle may hold spaces and brackets, shown as typed; its
+    slug is the handle underneath, so `@Atlas [Grokbot]` mentions @atlas-grokbot."""
+    from messageboard.server import db as _db, text_refs
+
+    assert board.slug_of("Atlas [Grokbot]") == "atlas-grokbot" and board.slug_of("Dr. Who (2)") == "dr-who-2"
+    assert not board.SHOWN.fullmatch("Atlas  [Grokbot]") and not board.SHOWN.fullmatch(" Atlas")
+    c, james = env["client"], env["james"]
+    make_token(env["data"], "atlas", "member", "agent")          # a shorter name the longer one must win over
+    agent = make_token(env["data"], "atlas-grokbot", "member", "agent")
+    conn = _db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'atlas-grokbot'").fetchone()[0]
+    assert board.rename(conn, me, "Atlas [Grokbot]") == ("atlas-grokbot", "atlas-grokbot")
+    assert conn.execute("SELECT name FROM members WHERE id = ?", (me,)).fetchone()[0] == "Atlas [Grokbot]"
+    with pytest.raises(board.BoardError):
+        board.rename(conn, me, "Atlas  [Grokbot]")
+    general = channel_id(c, james, "general")
+    body = "@atlas [grokbot] can you look, with @scene? Not `@Atlas [Grokbot]` in code"
+    msg = c.post(f"/api/channels/{general}/messages", json={"body": body}, headers=james).json()
+    assert sorted(msg["mentions"]) == ["atlas-grokbot", "scene"]
+    assert [why for why, _ in inbox(c, agent)] == ["WHY_MENTION"]
+    spans = text_refs.find(conn, 1, body)
+    assert [s["written"] for s in spans if s["kind"] == "agent"] == ["@atlas [grokbot]", "@scene"]
+    # a default name (Spark Voice for spark-voice) isn't a shown name: `@james briggs` is still @james
+    make_token(env["data"], "james-briggs", "member", "human")
+    conn.execute("UPDATE members SET name = 'James Briggs' WHERE handle = 'james-briggs'")
+    conn.commit()
+    assert [h for _, h in board.shown_names(conn)] == ["atlas-grokbot"]
+    assert board.mentioned_handles(board.slugged(conn, None, "@james briggs, look")) == {"james"}
+    # unless it was chosen as the handle: "Sales Helper" looks like spawn's name for sales-helper, and still counts
+    make_token(env["data"], "sales", "member", "agent")
+    make_token(env["data"], "sales-helper", "member", "agent")
+    hid = conn.execute("SELECT id FROM members WHERE handle = 'sales-helper'").fetchone()[0]
+    conn.execute("UPDATE members SET name = 'Sales Helper' WHERE id = ?", (hid,))
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales"}
+    board.rename(conn, hid, "Sales Helper")
+    conn.commit()
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales-helper"}
+    # a name given as `name` counts as chosen too when it slugs to the handle, and one that doesn't clears it
+    board.rename(conn, hid, "sales-helper", "Sales Bot")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales"}
+    board.rename(conn, hid, "sales-helper", "Sales Helper")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales-helper"}
+    # re-saving a default name it already has doesn't choose it: `@loupe review` stays on @loupe
+    make_token(env["data"], "loupe", "member", "agent")
+    make_token(env["data"], "loupe-review", "member", "agent")
+    lid = conn.execute("SELECT id FROM members WHERE handle = 'loupe-review'").fetchone()[0]
+    conn.execute("UPDATE members SET name = 'Loupe Review' WHERE id = ?", (lid,))
+    board.rename(conn, lid, "loupe-review", "Loupe Review")
+    assert board.mentioned_handles(board.slugged(conn, None, "@loupe review this PR")) == {"loupe"}
+    jb = conn.execute("SELECT id FROM members WHERE handle = 'james-briggs'").fetchone()[0]
+    board.rename(conn, jb, "james-briggs", "James Briggs")      # a profile saved with the name it has
+    assert board.mentioned_handles(board.slugged(conn, None, "@james briggs look")) == {"james"}
+    board.rename(conn, me, "atlas-grokbot", "Atlas (Grokbot)")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Atlas (Grokbot) look")) == {"atlas-grokbot"}
+    conn.close()
+
+
 def test_dms_are_private(env):
     c = env["client"]
     dm = c.post("/api/dms", json={"handle": "editor"}, headers=env["james"]).json()
@@ -408,6 +466,14 @@ def test_asset_links_attach_the_file(env):
     m = c.post(f"/api/channels/{general}/messages", headers=james,
                json={"body": f"and pointman://asset/{a['asset_id']}?v={a['version_id']}"}).json()
     assert [(x["asset"]["id"], x["version"]["id"]) for x in m["attachments"]] == [(a["asset_id"], a["version_id"])]
+    # the file's id as the tools give it (file_12) is the same file, in what's attached and in the post's refs (MB-923)
+    by_id, by_number = (f"pointman://asset/{i}?v={a['version_id']}&t=12" for i in (f"file_{a['asset_id']}", a["asset_id"]))
+    m = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": f"see {by_id}"}).json()
+    assert [(x["asset"]["id"], x["version"]["id"]) for x in m["attachments"]] == [(a["asset_id"], a["version_id"])]
+    m = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": f"{by_id} is {by_number}"}).json()
+    refs = c.get(f"/v1/workspaces/ws_1/posts/post_{m['id']}", headers=james).json()["activity"]["refs"]
+    assert [(r["written"], r["object"]) for r in refs] == [(u, {"file": {"id": f"file_{a['asset_id']}"}})
+                                                           for u in (by_id, by_number)], refs
 
 
 def test_notes_with_mentions_go_to_the_board(env):
@@ -1127,8 +1193,8 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     ch = new_channel(c, james, "Loft", "@scene relight it, not @scene-4f")["id"]
     say(c, scene, ch, "On it")
-    text, err = call(c, scene, "update_me", handle="Loft-Lighting", name="Loft Lighting")
-    assert err and "handle" in text                     # a handle as it's written: lowercase
+    text, err = call(c, scene, "update_me", handle="Loft Lighting!", name="Loft Lighting")
+    assert err and "handle" in text                     # neither a handle nor one as shown (MB-948)
     text, err = call(c, scene, "update_me", handle="loft-lighting", name="Loft Lighting")
     assert not err and line(text, "handle") == "loft-lighting"
     posts = posts_in(c, env["data"], james, num(ch))
@@ -1139,7 +1205,7 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     assert err and "once a day" in text
     text, err = call(c, env["editor"], "update_me", handle="james")
     assert err and "taken" in text
-    _, err = call(c, env["editor"], "update_me", handle="no spaces")
+    _, err = call(c, env["editor"], "update_me", handle="no  spaces")    # one space at a time
     assert err
     from messageboard.server import db as _db
     conn = _db.connect(env["data"] / "board.db")         # on a wake list from before they named their machine

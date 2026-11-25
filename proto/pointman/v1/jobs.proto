@@ -18,6 +18,7 @@ import "pointman/v1/node_settings.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
+import "pointman/v1/secrets.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
@@ -372,7 +373,7 @@ message AgentPromptParams {
   // The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the
   // session's environment can't change after it starts. Unset when no person's did.
   optional MemberRef person = 6;
-  // The channel the posts are in (as agent.wake's).
+  // The channel of the post that woke it (as agent.wake's): the agent's latest channel on its node from now on.
   optional ChannelRef channel = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 }
 message AgentPromptResult {
@@ -818,6 +819,8 @@ message CredentialSignInParams {
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
   MemberRef person = 4;
   SignInRef sign_in = 5 [(buf.validate.field).required = true];
+  // The https page it starts at, as the person typed it (EXT-156).
+  optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
 }
 message CredentialSignInResult {
   string url = 1;
@@ -831,6 +834,10 @@ message CredentialSignInResult {
   optional bool redirects = 6;
   // The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.
   optional string state = 7;
+  // The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
+  optional string provider_url = 8;
+  // Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form.
+  optional SignIn.Pane pane = 9;
 }
 
 // credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.
@@ -843,6 +850,8 @@ message CredentialCodeParams {
 message CredentialCodeResult {
   SecretRef secret = 1 [(pointman.v1.v1_key) = "item"];
   optional int64 version = 2;
+  // The extension's line for the person about what it kept (EXT-156).
+  optional string note = 3 [(buf.validate.field).string.max_len = 300];
 }
 
 // credential.wait: wait for the extension's page to say yes, then finish the sign-in.
@@ -1004,8 +1013,12 @@ message Delivery {
     reserved 1, 3;
     reserved "thread", "title";
     optional ChannelRef channel = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
+    // A file shared into a channel from the sender's own machine (share_file, no `to`): what it says with it, and
+    // what the card's button opens.
+    optional string text = 4;
+    optional PublishParams.Link link = 5;
     // A thread in that channel, by its first post.
-    optional PostRef in_thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional PostRef in_thread = 6 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   }
 }
 // A file a node offered: what it is and where it was.
@@ -1097,17 +1110,22 @@ message FileFetchResult {
   }
 }
 
-// file.upload: the sending machine uploads it to core, for a receiver that can't reach it.
+// file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into
+// a channel from that machine (then it's the first job, and no fetch follows).
 message FileUploadParams {
   string path = 1 [(buf.validate.field).string.min_len = 1];
   optional string sha256 = 2;
   Delivery delivery = 3;
+  // A share's: its sender follows it until then (share_file waits); 0: not followed.
+  optional google.protobuf.Timestamp followed_until = 4 [(pointman.v1.v1_form) = V1_FORM_UNIX_SECONDS];
 }
 message FileUploadResult {
   optional string sha256 = 1;
   optional uint64 size = 2;
   optional google.protobuf.Duration seconds = 3;
   optional bool relay = 4;
+  // Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine.
+  optional FileFetchResult.Delivered delivered = 5;
 }
 
 // ---------------------------------------------------------------- calls (VOICE-16, docs/dev/calls.md)

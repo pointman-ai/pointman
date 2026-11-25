@@ -33,6 +33,11 @@ enum Tone {
     static var ink: Color { ActiveLook.shared.hues.ink }
     /// and on a fill of red
     static var alertInk: Color { ActiveLook.shared.hues.alertInk }
+    /// and on a fill of the tint (MB-803): the sky's own colour where the theme has a chrome (black on Night's white, white
+    /// on Day's black), else the ink, as on its accent
+    static var onChrome: AnyShapeStyle {
+        ActiveLook.shared.hues.chrome == nil ? AnyShapeStyle(ink) : AnyShapeStyle(SkyEdge.topEdge)
+    }
 }
 
 enum Radius {
@@ -73,6 +78,10 @@ enum Fill {
     static let needsEdge = Lit(day: 0.30, night: 0.42)
     /// lit: @you in a post, a chip in Tone.needsYou (its edge at Fill.edge)
     static let mention = Lit(day: 0.12, night: 0.20)
+    /// Asked of you's rows in the Inbox (MB-849), in Tone.warm: lower than Needs you, so a tint, never red
+    static let askedCard = 0.12
+    /// and their edge
+    static let askedEdge = 0.45
     /// the post a jump landed on, as it lands: a flash of the highlight over it (LandedMark)
     static let pulse = 0.28
     /// a chart's grid lines (the Timeline's days, weeks or months)
@@ -217,6 +226,18 @@ struct NeedsYouLit: View {
     }
 }
 
+/// An Asked of you row's tint (MB-849, the design page's): Tone.warm at Fill.askedCard with its edge at Fill.askedEdge,
+/// as Needs you's red is NeedsYouLit; orange, so red keeps one meaning.
+struct AskedLit: View {
+    var radius: CGFloat = Radius.control
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        shape.fill(Tone.warm.opacity(Fill.askedCard))
+            .overlay(shape.strokeBorder(Tone.warm.opacity(Fill.askedEdge)))
+    }
+}
+
 extension View {
     /// A sideways row that scrolls, fading out at its trailing edge: one longer than its place reads as a row that
     /// scrolls on, not as its last chip cut mid-word ("Settings proposal with a lo", "Fil")
@@ -255,6 +276,72 @@ private struct InkButton: ViewModifier {
         #endif
         return AnyShapeStyle(SkyEdge.topEdge)       // the sky's own colour: black by night, white by day
     }
+}
+
+/// A switch in the chrome's colour (MB-803; loupe, thread 31543 [31752]): on, its track is the chrome (Night and Day's
+/// highlight, white by night and black by day) and its knob the sky's colour, as Geist's own switch, since the system's
+/// white knob vanishes on a white track; off, as the system draws it. Never blue or green for on: both mean something.
+/// A theme without its own chrome keeps the system's switch, in its accent. It comes with `lookPalette`, so a switch on
+/// iOS sets no toggle style of its own (`.switch` there would be the system's, white on white by night); one with its
+/// labels hidden is the track alone, for a list row.
+struct ChromeSwitch: ToggleStyle {
+    /// the theme's own chrome, or nil when it has none
+    let chrome: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        if let chrome {
+            ChromeSwitchRow(configuration: configuration, chrome: chrome)
+        } else {
+            Toggle(configuration).toggleStyle(.switch)
+        }
+    }
+}
+
+private struct ChromeSwitchRow: View {
+    let configuration: ToggleStyleConfiguration
+    let chrome: Color
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.labelsVisibility) private var labels
+
+    var body: some View {
+        let on = configuration.isOn
+        HStack {
+            if labels != .hidden {
+                configuration.label
+                Spacer(minLength: Space.s)
+            }
+            ZStack(alignment: on ? .trailing : .leading) {
+                Capsule().fill(on ? AnyShapeStyle(chrome) : AnyShapeStyle(Color.primary.opacity(0.16)))
+                Circle().fill(on ? AnyShapeStyle(SkyEdge.topEdge) : AnyShapeStyle(Color.white))
+                    .shadow(color: .black.opacity(on ? 0 : 0.2), radius: 2, y: 1)
+                    .padding(2)
+            }
+            .frame(width: 51, height: 31)
+            .opacity(enabled ? 1 : 0.4)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { configuration.isOn.toggle() } }
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }   // a switch to VoiceOver and UI tests
+    }
+}
+
+/// The Mac's switches and checkboxes stay the system's, in the theme's accent as before MB-803: their knob and tick are
+/// always white, so the chrome (white by night) would hide them, and a switch drawn here would lose the keys the system's
+/// has, Tab, Space and a settings row's own (boardsmith and loupe, thread 31543 [32517], [32518]). Each keeps its kind (a
+/// switch in a form, a checkbox elsewhere): this only tints it. One that sets its own style tints itself, with `inAccent`.
+struct AccentToggle: ToggleStyle {
+    let accent: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration).inAccent(accent)
+    }
+}
+
+extension View {
+    /// A Mac toggle in the theme's accent, as tint and as `Color.accentColor` both, as every toggle had before MB-803:
+    /// lookPalette now sets both to the chrome, and a system control may draw from either (cairn, thread 31543 [32537]).
+    func inAccent(_ accent: Color) -> some View { tint(accent).accentColor(accent) }
 }
 
 extension View {

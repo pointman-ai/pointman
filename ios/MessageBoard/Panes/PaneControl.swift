@@ -355,8 +355,8 @@ extension TerminalSigning {
 }
 
 extension PaneSession {
-    /// a screen pane's Mac can be controlled from it (EXT-60, v1: the screen extension's live video pane)
-    static func controllable(ext: String, video: Bool) -> Bool { video && ext == "screen" }
+    /// its machine can be controlled from it: a video pane whose extension's open said `control: true` (EXT-156 §4)
+    static func controllable(_ opened: Components.Schemas.PaneCtlFrameOpened, video: Bool) -> Bool { video && opened.control == true }
 }
 
 extension AppModel {

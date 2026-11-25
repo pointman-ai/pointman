@@ -193,7 +193,7 @@ class PaneViewer(_message.Message):
     def __init__(self, person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class PaneOpenResponse(_message.Message):
-    __slots__ = ("format", "title", "content", "page", "video", "call")
+    __slots__ = ("format", "title", "content", "page", "video", "call", "control")
     class Page(_message.Message):
         __slots__ = ("path", "folder")
         PATH_FIELD_NUMBER: _ClassVar[int]
@@ -263,13 +263,15 @@ class PaneOpenResponse(_message.Message):
     PAGE_FIELD_NUMBER: _ClassVar[int]
     VIDEO_FIELD_NUMBER: _ClassVar[int]
     CALL_FIELD_NUMBER: _ClassVar[int]
+    CONTROL_FIELD_NUMBER: _ClassVar[int]
     format: _panes_pb2.PaneFormat
     title: str
     content: _panes_pb2.PaneContent
     page: PaneOpenResponse.Page
     video: PaneOpenResponse.Video
     call: PaneOpenResponse.Call
-    def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., content: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., page: _Optional[_Union[PaneOpenResponse.Page, _Mapping]] = ..., video: _Optional[_Union[PaneOpenResponse.Video, _Mapping]] = ..., call: _Optional[_Union[PaneOpenResponse.Call, _Mapping]] = ...) -> None: ...
+    control: bool
+    def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., content: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., page: _Optional[_Union[PaneOpenResponse.Page, _Mapping]] = ..., video: _Optional[_Union[PaneOpenResponse.Video, _Mapping]] = ..., call: _Optional[_Union[PaneOpenResponse.Call, _Mapping]] = ..., control: _Optional[bool] = ...) -> None: ...
 
 class PaneInputRequest(_message.Message):
     __slots__ = ("pane", "seq", "event")
@@ -511,32 +513,43 @@ class HealthFixResponse(_message.Message):
     def __init__(self, message: _Optional[str] = ..., url: _Optional[str] = ...) -> None: ...
 
 class CredentialsSignInRequest(_message.Message):
-    __slots__ = ("form", "label", "person", "session", "redirect_uri")
+    __slots__ = ("form", "label", "person", "session", "redirect_uri", "start")
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
     REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
     form: str
     label: str
     person: _refs_pb2.MemberRef
     session: _refs_pb2.SignInRef
     redirect_uri: str
-    def __init__(self, form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., redirect_uri: _Optional[str] = ...) -> None: ...
+    start: str
+    def __init__(self, form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., redirect_uri: _Optional[str] = ..., start: _Optional[str] = ...) -> None: ...
 
 class CredentialsSignInResponse(_message.Message):
-    __slots__ = ("url", "prompt", "waits", "code", "state")
+    __slots__ = ("url", "prompt", "waits", "code", "state", "pane")
+    class Pane(_message.Message):
+        __slots__ = ("open", "target")
+        OPEN_FIELD_NUMBER: _ClassVar[int]
+        TARGET_FIELD_NUMBER: _ClassVar[int]
+        open: str
+        target: _struct_pb2.Struct
+        def __init__(self, open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
     URL_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     WAITS_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     url: str
     prompt: str
     waits: bool
     code: str
     state: str
-    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., waits: _Optional[bool] = ..., code: _Optional[str] = ..., state: _Optional[str] = ...) -> None: ...
+    pane: CredentialsSignInResponse.Pane
+    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., waits: _Optional[bool] = ..., code: _Optional[str] = ..., state: _Optional[str] = ..., pane: _Optional[_Union[CredentialsSignInResponse.Pane, _Mapping]] = ...) -> None: ...
 
 class CredentialsCodeRequest(_message.Message):
     __slots__ = ("form", "session", "code")
@@ -549,10 +562,12 @@ class CredentialsCodeRequest(_message.Message):
     def __init__(self, form: _Optional[str] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., code: _Optional[str] = ...) -> None: ...
 
 class CredentialsCodeResponse(_message.Message):
-    __slots__ = ("value",)
+    __slots__ = ("value", "note")
     VALUE_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
     value: str
-    def __init__(self, value: _Optional[str] = ...) -> None: ...
+    note: str
+    def __init__(self, value: _Optional[str] = ..., note: _Optional[str] = ...) -> None: ...
 
 class CredentialsWaitRequest(_message.Message):
     __slots__ = ("form", "session")
@@ -567,6 +582,58 @@ class CredentialsWaitResponse(_message.Message):
     VALUE_FIELD_NUMBER: _ClassVar[int]
     value: str
     def __init__(self, value: _Optional[str] = ...) -> None: ...
+
+class OauthSharedClientRequest(_message.Message):
+    __slots__ = ("provider",)
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    provider: str
+    def __init__(self, provider: _Optional[str] = ...) -> None: ...
+
+class OauthSharedClientResponse(_message.Message):
+    __slots__ = ("shared", "client_id", "redirect_uri")
+    SHARED_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    shared: bool
+    client_id: str
+    redirect_uri: str
+    def __init__(self, shared: _Optional[bool] = ..., client_id: _Optional[str] = ..., redirect_uri: _Optional[str] = ...) -> None: ...
+
+class OauthTokenRequest(_message.Message):
+    __slots__ = ("provider", "code", "refresh_token")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    REFRESH_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    provider: str
+    code: OauthCodeGrant
+    refresh_token: str
+    def __init__(self, provider: _Optional[str] = ..., code: _Optional[_Union[OauthCodeGrant, _Mapping]] = ..., refresh_token: _Optional[str] = ...) -> None: ...
+
+class OauthCodeGrant(_message.Message):
+    __slots__ = ("code", "verifier", "redirect_uri")
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    VERIFIER_FIELD_NUMBER: _ClassVar[int]
+    REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    code: str
+    verifier: str
+    redirect_uri: str
+    def __init__(self, code: _Optional[str] = ..., verifier: _Optional[str] = ..., redirect_uri: _Optional[str] = ...) -> None: ...
+
+class OauthTokenResponse(_message.Message):
+    __slots__ = ("access_token", "expires_in", "token_type", "scope", "refresh_token", "id_token")
+    ACCESS_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_TYPE_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    REFRESH_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    ID_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    access_token: str
+    expires_in: int
+    token_type: str
+    scope: str
+    refresh_token: str
+    id_token: str
+    def __init__(self, access_token: _Optional[str] = ..., expires_in: _Optional[int] = ..., token_type: _Optional[str] = ..., scope: _Optional[str] = ..., refresh_token: _Optional[str] = ..., id_token: _Optional[str] = ...) -> None: ...
 
 class McpInfoRequest(_message.Message):
     __slots__ = ()

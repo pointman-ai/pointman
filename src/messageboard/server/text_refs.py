@@ -59,8 +59,8 @@ def _address(conn, ws: int, url: str) -> tuple[str, str] | None:
             return ("post", str(post)) if _message(conn, ws, post) else None
         row = conn.execute("SELECT id FROM channels WHERE id = ? AND workspace_id = ?", (link.channel, ws)).fetchone()
         return ("channel", str(link.channel)) if row else None
-    if host == "asset" and path.isdigit():
-        return ("file", path)
+    if host == "asset" and (n := path.removeprefix("file_")).isdigit():     # asset/12, or its id (file_12; MB-923)
+        return ("file", n)
     if host == "workflow" and path:
         return _workflow(conn, ws, path, (query.get("run") or [""])[0])
     if host == "project" and path:
@@ -145,6 +145,11 @@ def find(conn, workspace_id: int, text: str) -> list[dict]:
             got = ("link", url) if url.startswith("https://") else _address(conn, ws, url)
             if got:
                 add(m.start(), m.start() + len(url), *got)
+    names = board.shown_names(conn, ws)
+    handles = {n.lower(): h for n, h in names}
+    for m in (p.finditer(text) if (p := board.shown_mentions(names)) else ()):    # @Atlas [Grokbot] (MB-948)
+        if free(*m.span()) and (row := _member(conn, ws, handles[m[1].lower()])):
+            add(m.start(), m.end(), row[1], str(row[0]))
     for m in MENTION.finditer(text):
         if free(*m.span()) and (row := _member(conn, ws, m[1])):
             add(m.start(), m.end(), row[1], str(row[0]))

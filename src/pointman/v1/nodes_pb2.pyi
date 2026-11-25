@@ -37,7 +37,22 @@ class Node(_message.Message):
         credentials: _containers.RepeatedCompositeFieldContainer[Node.Credential]
         def __init__(self, id: _Optional[str] = ..., version: _Optional[str] = ..., state: _Optional[str] = ..., credentials: _Optional[_Iterable[_Union[Node.Credential, _Mapping]]] = ...) -> None: ...
     class Credential(_message.Message):
-        __slots__ = ("id", "title", "help", "secret", "value", "placeholder", "needed", "have", "sign_in")
+        __slots__ = ("id", "title", "help", "secret", "value", "placeholder", "needed", "have", "sign_in", "fields", "open")
+        class Field(_message.Message):
+            __slots__ = ("name", "title", "value", "placeholder", "plain", "optional")
+            NAME_FIELD_NUMBER: _ClassVar[int]
+            TITLE_FIELD_NUMBER: _ClassVar[int]
+            VALUE_FIELD_NUMBER: _ClassVar[int]
+            PLACEHOLDER_FIELD_NUMBER: _ClassVar[int]
+            PLAIN_FIELD_NUMBER: _ClassVar[int]
+            OPTIONAL_FIELD_NUMBER: _ClassVar[int]
+            name: str
+            title: str
+            value: str
+            placeholder: str
+            plain: bool
+            optional: bool
+            def __init__(self, name: _Optional[str] = ..., title: _Optional[str] = ..., value: _Optional[str] = ..., placeholder: _Optional[str] = ..., plain: _Optional[bool] = ..., optional: _Optional[bool] = ...) -> None: ...
         ID_FIELD_NUMBER: _ClassVar[int]
         TITLE_FIELD_NUMBER: _ClassVar[int]
         HELP_FIELD_NUMBER: _ClassVar[int]
@@ -47,6 +62,8 @@ class Node(_message.Message):
         NEEDED_FIELD_NUMBER: _ClassVar[int]
         HAVE_FIELD_NUMBER: _ClassVar[int]
         SIGN_IN_FIELD_NUMBER: _ClassVar[int]
+        FIELDS_FIELD_NUMBER: _ClassVar[int]
+        OPEN_FIELD_NUMBER: _ClassVar[int]
         id: str
         title: str
         help: str
@@ -56,7 +73,9 @@ class Node(_message.Message):
         needed: int
         have: int
         sign_in: bool
-        def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., help: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., value: _Optional[str] = ..., placeholder: _Optional[str] = ..., needed: _Optional[int] = ..., have: _Optional[int] = ..., sign_in: _Optional[bool] = ...) -> None: ...
+        fields: _containers.RepeatedCompositeFieldContainer[Node.Credential.Field]
+        open: bool
+        def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., help: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., value: _Optional[str] = ..., placeholder: _Optional[str] = ..., needed: _Optional[int] = ..., have: _Optional[int] = ..., sign_in: _Optional[bool] = ..., fields: _Optional[_Iterable[_Union[Node.Credential.Field, _Mapping]]] = ..., open: _Optional[bool] = ...) -> None: ...
     class Publishing(_message.Message):
         __slots__ = ("root", "waiting", "queued", "published", "failed", "active", "failures")
         class Active(_message.Message):

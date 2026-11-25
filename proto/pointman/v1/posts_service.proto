@@ -165,7 +165,8 @@ message CreatePostRequest {
   // "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified",
   // "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask":
   // {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions,
-  // the words saying why. Their answer comes as a reply that mentions you.
+  // the words saying why. About a file, the post carries it too: its link (pointman://asset/…, a page's https://)
+  // or share_file's card, never only a path on your machine. Their answer comes as a reply that mentions you.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
   // The post it answers, which shows as its reply.
   optional PostRef reply_to = 4;
@@ -173,8 +174,9 @@ message CreatePostRequest {
   optional TaskRef task = 5;
   // The same id on a retry answers with the post it made the first time, never a second one.
   optional string request_id = 9 [(buf.validate.field).string.max_len = 200];
-  // People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you
-  // until they post in the channel, replies in its threads included. Ways forward to pick from are a decision instead.
+  // People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under
+  // Asked of you, until they post in the channel, replies in its threads included. Ways forward to pick from are a
+  // decision instead.
   repeated MemberRef needs = 10;
   // Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board
   // @mentions you once to ask where it stands.

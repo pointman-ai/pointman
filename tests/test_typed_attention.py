@@ -110,25 +110,30 @@ def test_unread_mentions_and_marking_threads_and_channels_read(env):  # noqa: F8
     assert ok(c.get(f"{NEXT}/channels/{ch}/mentions", headers=env["mac"])) == {}
 
 
-def test_needs_you_and_clearing_it(env):  # noqa: F811
+def test_asked_and_clearing_it(env):  # noqa: F811
+    """An agent's question and request are asked of you (ListAsked, oldest first), not in Needs you (MB-849); either
+    list is cleared with ClearNeedsYou."""
     c, james, scene = env["client"], env["james"], env["scene"]
     ch, _ = channel(c, james, "Ship it?", name="Tonight")
     q = post(c, scene, ch, "@james ship it tonight?")
     ask = post(c, scene, ch, "@james could you approve the render")
-    got = ok(c.get(f"{NEXT}/needsYou", headers=james))
-    assert [(i["kind"], i["post"]["id"]) for i in got["items"]] == [("KIND_REQUEST", ask), ("KIND_QUESTION", q)]
+    assert ok(c.get(f"{NEXT}/needsYou", headers=james)) == {"linked": {}}
+    got = ok(c.get(f"{NEXT}/asked", headers=james))
+    assert [(i["kind"], i["post"]["id"]) for i in got["items"]] == [("KIND_QUESTION", q), ("KIND_REQUEST", ask)]
     assert got["linked"]["channels"][0]["name"] == "Tonight"
     assert [m["handle"] for m in got["linked"]["members"]] == ["james", "scene"]   # whom they @mention, who asked
+    assert len(got["activity"]) == 2
     # cleared: complete unless it says, or dismissed
     assert ok(c.post(f"{NEXT}/needsYou:clear", json={"post": {"id": q}}, headers=james)) == {}
     assert ok(c.post(f"{NEXT}/needsYou:clear", json={"post": {"id": ask}, "reason": "REASON_DISMISSED"},
                      headers=james)) == {}
-    assert ok(c.get(f"{NEXT}/needsYou", headers=james)) == {"linked": {}}
+    assert ok(c.get(f"{NEXT}/asked", headers=james)) == {"linked": {}}
     # what it refuses
     assert c.post(f"{NEXT}/needsYou:clear", json={}, headers=james).status_code == 422
     assert c.post(f"{NEXT}/needsYou:clear", json={"post": {"id": q}, "reason": 7}, headers=james).status_code == 422
     assert c.post(f"{NEXT}/needsYou:clear", json={"post": {"id": "post_999999"}}, headers=james).status_code == 404
     assert ok(c.get(f"{NEXT}/needsYou", headers=env["mac"])) == {"linked": {}}   # a node's own, as /v1: none
+    assert ok(c.get(f"{NEXT}/asked", headers=env["mac"])) == {"linked": {}}
 
 
 def test_needs_you_records_are_a_persons(env):  # noqa: F811
@@ -286,6 +291,7 @@ def test_the_attention_doors(env):  # noqa: F811
                                    "pointman channel-read-states update"),
         "ListNeedsYou": ("GET", f"{w}/needsYou", "list_needs_you", "pointman needs-you list"),
         "ClearNeedsYou": ("POST", f"{w}/needsYou:clear", "clear_needs_you", "pointman needs-you clear"),
+        "ListAsked": ("GET", f"{w}/asked", "list_asked", "pointman asked list"),
         "ListNeedRecords": ("GET", f"{w}/needRecords", None, "pointman need-records list"),
         "AcknowledgeNeedRecord": ("POST", f"{w}/needRecords:acknowledge", None, "pointman need-records acknowledge"),
         "DismissNeedRecord": ("POST", f"{w}/needRecords:dismiss", None, "pointman need-records dismiss"),

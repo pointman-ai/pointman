@@ -156,14 +156,14 @@ def test_what_needs_you_comes_as_an_event_and_in_the_counts(env):  # noqa: F811
     asked = c.post(f"/api/channels/{general}/messages", headers=scene,
                    json={"body": "@james which grade do you want, warm or cool?"}).json()
 
-    def lists(after):
-        return [[i["post"]["id"] for i in e["needsYouChanged"].get("items", [])]
+    def lists(after):       # a question is asked of him: each needs_you.changed's `asked` (MB-849)
+        return [[i["post"]["id"] for i in e["needsYouChanged"].get("asked", [])]
                 for e in since(env, after, kinds={"needsYouChanged"})]
 
     eventually(lambda: lists(start) and lists(start)[-1] == [f"post_{asked['id']}"])
     created = [e["postCreated"] for e in since(env, start, kinds={"postCreated"})
                if e["postCreated"]["post"]["id"] == f"post_{asked['id']}"]
-    assert created[0]["counts"]["needsYou"] == 1
+    assert "needsYou" not in created[0]["counts"]       # (0: not a badge)
     assert since(env, start, "editor", kinds={"needsYouChanged"}) == []          # James's alone
     # done on one of his apps: the others hear at once
     after = cursor(env)

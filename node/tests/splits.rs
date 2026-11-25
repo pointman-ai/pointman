@@ -82,6 +82,22 @@ outputs = ["sequence"]
 kind = "blender.preview"
 title = "Preview"
 params = { type = "object" }
+
+# a command that takes several board files (MB-817): a list, and a field of an object
+[[commands]]
+kind = "blender.mail"
+title = "Mail"
+
+[commands.params]
+type = "object"
+
+[commands.params.properties.attachments]
+type = "array"
+items = { type = "string", format = "pointman-file" }
+
+[commands.params.properties.cover]
+type = "object"
+properties = { image = { type = "string", format = "pointman-file" }, alt = { type = "string" } }
 "#;
 
 fn which(tool: &str) -> Option<PathBuf> {
@@ -232,15 +248,37 @@ fn publishes(core: &Mock, id: i64) -> Vec<Value> {
 fn board_file(opts: &Opts, id: i64, name: &str, bytes: &[u8], said: Option<&str>) -> String {
     let sum = said.map(str::to_string).unwrap_or_else(|| sha(bytes));
     opts.blobs.lock().unwrap().insert(sum.clone(), bytes.to_vec());
+    put_asset(opts, id, name, &sum, "file", bytes.len());
+    sum
+}
+
+/// A board file whose original has `role`, as an upload's type makes it (a PDF's is `document`): its sha256.
+fn uploaded(opts: &Opts, id: i64, name: &str, bytes: &[u8], role: &str) -> String {
+    let sum = sha(bytes);
+    opts.blobs.lock().unwrap().insert(sum.clone(), bytes.to_vec());
+    put_asset(opts, id, name, &sum, role, bytes.len());
+    sum
+}
+
+fn put_asset(opts: &Opts, id: i64, name: &str, sum: &str, role: &str, size: usize) {
     let url = format!("/media/{sum}/{name}?e=1&s=sig");
     let asset = json!({"id": id, "versions": [
         {"id": id * 10, "number": 1, "files": [
             {"role": "thumb", "sha256": "0".repeat(64), "name": "thumb.jpg", "url": "/media/x/thumb.jpg"},
-            {"role": "file", "sha256": sum, "name": name, "url": url},
+            {"role": role, "sha256": sum, "name": name, "url": url, "size": size},
         ]},
     ]});
     opts.assets.lock().unwrap().insert(id.to_string(), asset);
-    sum
+}
+
+/// The board files the node asked core for through a job, in order (MB-817).
+fn asked(core: &Mock, id: i64) -> Vec<String> {
+    let at = format!("/v1/node/requests/{id}/assets/");
+    let history = core.history.lock().unwrap();
+    history
+        .iter()
+        .filter_map(|f| f["path"].as_str().filter(|p| p.starts_with(&at)).map(|p| p[at.len()..].to_string()))
+        .collect()
 }
 
 /// A .zip of a .blend and its texture, as macOS's Finder makes one (with its `__MACOSX` copies).
@@ -316,12 +354,113 @@ async fn a_board_file_is_fetched_checked_and_given_as_a_path() {
     // and a file core doesn't have says so
     let end = job(&mut core, &ctl, &node, 905, "blender.preview", json!({"file": "pointman://asset/99"})).await;
     assert_eq!(end["body"]["status"], "failed", "{end}");
-    assert!(end["body"]["message"].as_str().unwrap().contains("couldn't get board file 99 (404)"), "{end}");
+    let said = end["body"]["message"].as_str().unwrap();
+    assert!(said.contains("couldn't get board file pointman://asset/99 (404)"), "which one: {end}");
     // a .zip holding a link isn't unpacked at all
     let end = job(&mut core, &ctl, &node, 906, "blender.preview", json!({"file": "pointman://asset/34"})).await;
     assert_eq!(end["body"]["status"], "failed", "{end}");
     assert!(end["body"]["message"].as_str().unwrap().contains("linked.zip holds a link, shot/out"), "{end}");
     assert!(!files.join(&linked).join("unpacked").exists());
+}
+
+/// MB-817: every board link in a command's marked params (a list, a field of an object) is fetched and given as its
+/// path, each asked for through the job (core's job-scoped route: the access of whoever asked for it), a file the node
+/// has already too; a PDF arrives as itself and a .zip as it is. A file the job's member can't see, or a job with no
+/// member, fails the job before the extension runs, saying which; so do more than the disk has room for, and a `?v=`
+/// that pins none of the file's versions.
+#[tokio::test]
+async fn a_commands_marked_params_get_every_board_file_with_the_requesters_access() {
+    let dir = Scratch::new("markedfiles");
+    setup(&dir);
+    let opts = Opts::default();
+    let (refusals, assets) = (opts.job_refusals.clone(), opts.assets.clone());
+    let invoice = b"%PDF-1.7 the invoice".to_vec();
+    let pdf = uploaded(&opts, 41, "invoice.pdf", &invoice, "document");
+    let receipts = zip_of_a_blend();
+    let zipped = uploaded(&opts, 42, "receipts.zip", &receipts, "file");
+    let cover = b"a picture".to_vec();
+    let picture = uploaded(&opts, 43, "cover.png", &cover, "image");
+    let mut core = Mock::start(opts).await;
+    let node = start(&dir, &core);
+    let (ctl, _) = running(&mut core, &node).await;
+    let files = dir.path("state/extensions/blender/files");
+
+    let params = json!({"attachments": ["pointman://asset/41", "pointman://asset/42?v=1"],
+                        "cover": {"image": "pointman://asset/43", "alt": "pointman://asset/41"}});
+    let end = job(&mut core, &ctl, &node, 921, "blender.mail", params).await;
+    assert_eq!(end["body"]["status"], "done", "{end}\n{}", node.log_text());
+    let got = &end["body"]["result"]["got"];
+    let (pdf_at, zip_at) = (files.join(&pdf).join("invoice.pdf"), files.join(&zipped).join("receipts.zip"));
+    assert_eq!(got["attachments"], json!([pdf_at, zip_at]), "{end}");
+    assert_eq!(got["cover"], json!({"image": files.join(&picture).join("cover.png"), "alt": "pointman://asset/41"}));
+    assert_eq!(std::fs::read(&pdf_at).unwrap(), invoice, "a PDF, as itself");
+    assert_eq!(std::fs::read(&zip_at).unwrap(), receipts, "a .zip as it is: not Blender's");
+    assert!(!files.join(&zipped).join("unpacked").exists());
+    assert_eq!(asked(&core, 921), ["41", "42", "43"], "each through the job");
+    assert!(messages(&core, 921).contains(&"fetching 3 files from the board".to_string()));
+
+    // a marked param takes board links only: any path is refused before anything is fetched or the extension runs,
+    // the cached file's own path, one through `..` or a link, one elsewhere, and one to no file yet (which another job
+    // could fetch before the extension opened it)
+    let around = dir.path("around");
+    std::fs::create_dir_all(&around).unwrap();
+    std::os::unix::fs::symlink(&pdf_at, around.join("link.pdf")).unwrap();
+    std::fs::write(around.join("mine.pdf"), b"%PDF").unwrap();
+    let dotted = files.join(&pdf).join("..").join(&pdf).join("invoice.pdf");
+    let absent = files.join("f".repeat(64)).join("later.pdf");
+    let paths = [pdf_at.clone(), dotted, around.join("link.pdf"), around.join("mine.pdf"), absent];
+    for (id, path) in (930..).zip(paths) {
+        let params = json!({"attachments": ["pointman://asset/43", path]});
+        let end = job(&mut core, &ctl, &node, id, "blender.mail", params).await;
+        assert_eq!(end["body"]["status"], "failed", "{end}");
+        let said = end["body"]["message"].as_str().unwrap();
+        let refused = "isn't a board link: attachments/1 takes board files only (pointman://asset/<id>)";
+        assert!(said.ends_with(refused), "{end}");
+        assert!(end["body"]["result"].is_null(), "the extension never ran: {end}");
+        assert!(asked(&core, id).is_empty(), "refused before anything is fetched");
+    }
+    // an unmarked `file` may be a path (a .blend on the machine), but not to a file fetched for another job
+    let end = job(&mut core, &ctl, &node, 936, "blender.preview", json!({"file": around.join("mine.pdf")})).await;
+    assert_eq!(end["body"]["result"]["got"]["file"], json!(around.join("mine.pdf")), "{end}");
+    let end = job(&mut core, &ctl, &node, 937, "blender.preview", json!({"file": around.join("link.pdf")})).await;
+    assert_eq!(end["body"]["status"], "failed", "{end}");
+    assert!(end["body"]["message"].as_str().unwrap().contains("fetched for another job"), "{end}");
+
+    // one its member can't see fails the job, saying which, though the node has it already
+    refusals.lock().unwrap().insert("922/41".into(), (404, "no such asset that the job's member can see".into()));
+    let params = json!({"attachments": ["pointman://asset/43", "pointman://asset/41"]});
+    let end = job(&mut core, &ctl, &node, 922, "blender.mail", params).await;
+    assert_eq!(end["body"]["status"], "failed", "{end}");
+    let said = end["body"]["message"].as_str().unwrap();
+    assert!(said.contains("pointman://asset/41 (404)") && said.contains("can see"), "{end}");
+    assert!(end["body"]["result"].is_null(), "the extension never ran: {end}");
+    assert_eq!(asked(&core, 922), ["43", "41"], "cached files are asked for too");
+
+    // a job with no member (a panel's) gets none
+    let none = "this job has no member who asked for it, so it can't use board files";
+    refusals.lock().unwrap().insert("923/*".into(), (403, none.into()));
+    let end = job(&mut core, &ctl, &node, 923, "blender.mail", json!({"attachments": ["pointman://asset/41"]})).await;
+    assert_eq!(end["body"]["status"], "failed", "{end}");
+    assert!(end["body"]["message"].as_str().unwrap().contains(&format!("(403): {none}")), "{end}");
+
+    // more than the disk has room for: refused before anything is downloaded
+    let big = "f".repeat(64);
+    assets.lock().unwrap().insert("44".into(), json!({"id": 44, "versions": [{"id": 440, "number": 1, "files": [
+        {"role": "video", "sha256": big, "name": "huge.mov", "url": format!("/media/{big}/huge.mov"), "size": 1u64 << 60},
+    ]}]}));
+    let end = job(&mut core, &ctl, &node, 924, "blender.mail", json!({"attachments": ["pointman://asset/44"]})).await;
+    assert_eq!(end["body"]["status"], "failed", "{end}");
+    assert!(end["body"]["message"].as_str().unwrap().contains("MB on this node's disk"), "{end}");
+    assert!(!files.join(&big).exists(), "nothing fetched");
+
+    // a ?v= that names none of its versions fails the job, saying which link, rather than taking the newest
+    let params = json!({"attachments": ["pointman://asset/41?v=410", "pointman://asset/43?v=7"]});
+    let end = job(&mut core, &ctl, &node, 925, "blender.mail", params).await;
+    assert_eq!(end["body"]["status"], "failed", "{end}");
+    let said = "couldn't get board file pointman://asset/43?v=7: it has no version 7 (v= is one of its versions' ids \
+                or numbers)";
+    assert_eq!(end["body"]["message"], said, "{end}");
+    assert!(end["body"]["result"].is_null(), "the extension never ran: {end}");
 }
 
 #[tokio::test]

@@ -159,6 +159,22 @@ class ClearNeedsYouResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class ListAskedRequest(_message.Message):
+    __slots__ = ("workspace",)
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ...) -> None: ...
+
+class ListAskedResponse(_message.Message):
+    __slots__ = ("items", "linked", "activity")
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    ACTIVITY_FIELD_NUMBER: _ClassVar[int]
+    items: _containers.RepeatedCompositeFieldContainer[_attention_pb2.AskedItem]
+    linked: _common_pb2.Linked
+    activity: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.PostActivity]
+    def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.AskedItem, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ...) -> None: ...
+
 class ListNeedRecordsRequest(_message.Message):
     __slots__ = ("workspace",)
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]

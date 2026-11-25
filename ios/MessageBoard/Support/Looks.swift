@@ -281,11 +281,16 @@ private struct LookScheme: ViewModifier {
 }
 
 extension View {
-    /// One theme's palette and sky, for what's inside: its accent as the tint (and as `Color.accentColor`,
-    /// so nothing shows the app's own), its sky, and its type (Hackerman's monospaced). `.lookScheme()` uses
+    /// One theme's palette and sky, for what's inside: its chrome as the tint (and as `Color.accentColor`, so nothing
+    /// shows the app's own), which is its accent unless it says (MB-803: Night and Day's is their highlight), its sky, and its type (Hackerman's monospaced). `.lookScheme()` uses
     /// it with the theme picked in Settings (Automatic's showing one); renders use it with each theme.
     func lookPalette(_ theme: Theme) -> some View {
-        tint(theme.hues.accent).accentColor(theme.hues.accent)
+        tint(theme.hues.chrome ?? theme.hues.accent).accentColor(theme.hues.chrome ?? theme.hues.accent)   // MB-803
+            #if os(iOS)
+            .toggleStyle(ChromeSwitch(chrome: theme.hues.chrome))     // a white switch keeps a knob you can see
+            #else
+            .toggleStyle(AccentToggle(accent: theme.hues.accent))     // the system's, which keys reach, in the accent
+            #endif
             .font(.body).fontDesign(theme.font)     // Geist (Type.swift) for text that names no style
             .onChange(of: theme.font, initial: true) { _, font in TypeLook.shared.use(font) }   // every style in its type
             .environment(\.look, Look(theme.id))
@@ -315,6 +320,9 @@ struct Hues {
     /// and on the alert (an "@2" badge): white in every theme, as a red badge's number is everywhere
     /// (MB-194; James, 649 [2951]: the dark themes had it near black)
     var alertInk: Color = .white
+    /// the app-wide tint: toolbar icons, the selected tab, switches that are on, plain buttons (MB-803). Night and Day's
+    /// is their highlight (brand v2: chrome carries no colour); a theme that doesn't say keeps its accent there
+    var chrome: Color? = nil
     /// a chart's series, in order (valence aside: done for positive, alert for negative)
     var series: [Color]
 
@@ -324,6 +332,9 @@ struct Hues {
         return Hues(accent: a(light.accent, dark.accent), highlight: a(light.highlight, dark.highlight),
                     alert: a(light.alert, dark.alert), warm: a(light.warm, dark.warm), done: a(light.done, dark.done),
                     pinned: a(light.pinned, dark.pinned), ink: a(light.ink, dark.ink), alertInk: a(light.alertInk, dark.alertInk),
+                    // nil when neither says, so a nil chrome still means the theme has none of its own
+                    chrome: light.chrome == nil && dark.chrome == nil ? nil
+                        : a(light.chrome ?? light.accent, dark.chrome ?? dark.accent),
                     series: (0..<max(light.series.count, dark.series.count)).map {
                         a(light.series[$0 % light.series.count], dark.series[$0 % dark.series.count])
                     })
@@ -1230,12 +1241,13 @@ struct ThemePick: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         if held && !centred {             // the strip's are small: the ring says it
-                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.ink)
-                                .frame(width: 16, height: 16).background(Tone.new, in: Circle()).padding(Space.xs)
+                            // a selection's mark is the chrome, not a link's blue (MB-803; loupe, thread 31543 [32515])
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.onChrome)
+                                .frame(width: 16, height: 16).background(.tint, in: Circle()).padding(Space.xs)
                         }
                     }
                     .overlay {
-                        if held { RoundedRectangle(cornerRadius: Radius.control + 2).strokeBorder(Tone.new, lineWidth: 2).padding(-2) }
+                        if held { RoundedRectangle(cornerRadius: Radius.control + 2).strokeBorder(.tint, lineWidth: 2).padding(-2) }
                     }
                 HStack(spacing: 0) {
                     Text(entry.title).fontWeight(held ? .semibold : .regular)
@@ -1281,7 +1293,7 @@ struct ThemeRow: View {
             }
             Spacer(minLength: Space.s)
             if picked {
-                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Tone.new)
+                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)   // the chrome (MB-803)
             } else if case .trouble = entry {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm).accessibilityHidden(true)
             } else if !open, let share = entry.unlockShare(progress) {

@@ -39,6 +39,17 @@ def test_every_built_in_theme_is_one(path):
     assert doc["theme"]["id"] == path.stem
 
 
+def test_chrome_is_a_hue_a_theme_may_leave_out():
+    """MB-803: `chrome` colours the toolbar, the selected tab and switches. Night and Day set it to their highlight; a
+    theme that leaves it out still passes, and keeps its accent there."""
+    doc, problems = themes.check(MINE)                 # mine.toml's hues name no chrome
+    assert not problems, [str(p) for p in problems]
+    assert "chrome" not in doc["hues"]
+    for name in ("night", "day"):
+        doc, problems = themes.check((REPO / f"themes/{name}.toml").read_text())
+        assert not problems and doc["hues"]["chrome"] == doc["hues"]["highlight"], name
+
+
 @pytest.fixture
 def builtins(tmp_path, monkeypatch):
     """themes/ with one built-in, dusk, whatever the repo's has."""

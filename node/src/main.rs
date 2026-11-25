@@ -27,6 +27,7 @@ mod clients;
 mod clientmanifest;
 mod clientstream;
 mod clientspec;
+mod signin_share; // AGC-93: a client's sign-in, shared by every machine it's on, through the vault
 mod compat; // MB-359: what differs between Unix and Windows
 mod config;
 mod codex;
@@ -725,6 +726,10 @@ struct McpArgs {
     /// person; --socket is then the node's mcp.sock [default: in its state folder]
     #[arg(long)]
     server: Option<String>,
+    /// Every workspace MCP server the session's agent is given, through list_tools and call_tool (EXT-174);
+    /// --socket is the node's mcp.sock, as for --server
+    #[arg(long, conflicts_with = "server")]
+    gateway: bool,
     /// Seconds between a session's looks at whether its person has signed in (--server)
     #[arg(long, default_value_t = 20.0, hide = true)]
     watch_every: f64,
@@ -1003,7 +1008,8 @@ fn main() -> Result<()> {
         }
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
-            if let Some(server) = a.server {
+            let server = if a.gateway { Some(crate::extensions::mcp::GATEWAY.to_string()) } else { a.server };
+            if let Some(server) = server {
                 let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(mcp_bridge::default_socket);
                 let every = Duration::from_secs_f64(a.watch_every.max(1.0));
                 return runtime()?.block_on(mcp_bridge::run(server, socket, every));
@@ -1093,6 +1099,11 @@ fn allow(a: AllowArgs) -> Result<()> {
 }
 
 async fn run(a: RunArgs) -> Result<()> {
+    match compat::more_open_files() {
+        Some((was, now)) if now > was => info!("open files: this node may hold {now} at once (it had {was})"),
+        Some((was, _)) => info!("open files: this node may hold {was} at once"),
+        None => {}
+    }
     // MB-117: ~/.config/message-board into ~/.config/pointman, once; only for the node that runs from its
     // own agent.toml, so a test's node (its own config, server or token) never moves the real folder
     let own_config =
@@ -1200,12 +1211,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let stream = stream::Stream::new(offer);
     members::serve(std::sync::Arc::new(calls::StreamCore(stream.clone())));
     // node.toml's [keep_awake]: a power assertion (a Mac) or a logind lock (Linux) while its mode says so (awake/,
-    // MB-577, MB-781); the old `keep_awake = true` moves to `mode = "always"` first, once
-    match nodetoml::move_old(&nodetoml::path()) {
-        Ok(Some(said)) => tracing::info!("keep awake: {said}"),
-        Ok(None) => {}
-        Err(e) => tracing::warn!("keep awake: moving the old keep_awake failed: {e}"),
-    }
+    // MB-577, MB-781)
     let awake = awake::Keeper::new(awake::path(), awake::power());
     // node.toml, its version and what keeping the machine awake comes to, to core after each look when they change:
     // core's Node.settings, settings_version and awake (nodesettings.rs, MB-782). The first look before the stream
@@ -1652,6 +1658,13 @@ async fn run(a: RunArgs) -> Result<()> {
         files: files::Files::new(stream.clone(), Some(token.clone()), server.clone()),
         server: server.clone(),
         config: deliveries_config,
+        // a job by an agent may send from its own folders here too, as the waker has them (MB-873)
+        own: Some({
+            let (w, wake_toml, claude_tmp) = (waker.clone(), cli::setup::wake_path(), footprint::claude_tmp());
+            let own: deliveries::OwnFolders =
+                std::sync::Arc::new(move |h: &str| w.own_folders(h, &wake_toml, &claude_tmp));
+            own
+        }),
     });
     // a secret shown on a person's device, signed there (reveal.rs)
     let reveals = reveal::Reveals::new(reveal::Options {
@@ -1720,6 +1733,10 @@ async fn run(a: RunArgs) -> Result<()> {
         status,
         reports: gc_reports,
         sight: Some(sight),
+        note_channel: Some({
+            let waker = waker.clone();
+            std::sync::Arc::new(move |handle: &str, channel: u64| waker.note_channel(handle, Some(channel)))
+        }),
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 

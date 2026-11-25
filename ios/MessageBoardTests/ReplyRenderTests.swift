@@ -4,7 +4,7 @@ import XCTest
 
 /// Renders of replies and side threads (docs/dev/replies.md), as the screens draw them from a stand-in core: a thread
 /// whose posts have quotes and a side thread's line, the side thread open (beside the thread in the iPad's tiles,
-/// pushed in on the iPhone), and the inbox's For you and Followed, light and dark. PNGs go to REPLY_RENDER_DIR
+/// pushed in on the iPhone), and the inbox's For you, light and dark (its Pinned tab: PostPinsTests). PNGs go to REPLY_RENDER_DIR
 /// (TEST_RUNNER_REPLY_RENDER_DIR); without it, skipped.
 @MainActor
 final class ReplyRenderTests: XCTestCase {
@@ -239,10 +239,6 @@ final class ReplyRenderTests: XCTestCase {
         try await shoot("inbox", in: dir) {
             let model = try self.model()
             return AnyView(NavigationStack { InboxView() }.environment(model).environment(try self.tiles()).lookScheme())
-        }
-        try await shoot("inbox-followed", in: dir) {
-            let model = try self.model()
-            return AnyView(NavigationStack { InboxView(followed: true) }.environment(model).environment(try self.tiles()).lookScheme())
         }
     }
 

@@ -17,7 +17,8 @@ def pin_pb(o) -> conversations_pb2.PostPin:
     out = conversations_pb2.PostPin(post=refs_pb2.PostRef(id=o.post.id), channel=refs_pb2.ChannelRef(id=o.channel.id),
                                     with_thread=o.with_thread, pinned_at=convert.stamp(o.pinned_at),
                                     author=refs_pb2.MemberRef(id=o.author.id), excerpt=o.excerpt,
-                                    missing=o.post.state == "missing")
+                                    missing=o.post.state == "missing", active_at=convert.stamp(o.active_at),
+                                    unread=o.unread)
     if o.in_thread:
         out.in_thread.id = o.in_thread
     return out

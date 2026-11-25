@@ -215,7 +215,7 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         else:
             state = "available" if not running else \
                 "needs_sign_in" if sign_in and not running & set(sign_in.machines) else "ready"
-        detail = {"server": m.mcp.url} if m.mcp else {"npm": m.client.npm} if m.client and m.client.npm else {}
+        detail = {"server": m.mcp.url or m.mcp.command} if m.mcp else {"npm": m.client.npm} if m.client and m.client.npm else {}
         if m.links:                         # its links in posts, drawn as pills where it runs (649 [3299])
             detail["links"] = [x.model_dump() for x in m.links]
         if m.agent is not None:             # a profile: what an agent spawned from it is (apapps, 7431 [13379])
@@ -666,7 +666,8 @@ def _account_sign_in(c, w: Workspace, p, ext: str, body: ExtensionSignInStart) -
                                         "has somewhere to be sealed")
     try:
         with core_db.transaction(c):
-            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(machines[0]))
+            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(machines[0]),
+                                 body.start)
     except sign_ins.SignInError as e:
         raise sign_in_error(e) from None
     return sign_in_out(c, sign_ins.row(c, sid))

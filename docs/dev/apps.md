@@ -813,11 +813,15 @@ they took /v1's place (`next` before it). Everything else that builds a typed pa
 | Events | `Networking/V1/BoardV1+Events.swift`: `BoardEvent`, each payload read through the calls' converters |
 | The one way screens use it | `ios/MessageBoard/Networking/V1/BoardV1.swift` |
 | Regenerate | `ios/Tools/generate-v1-client.sh [path/to/swift-openapi-generator]` |
-| Generator settings | `ios/Tools/v1/openapi-generator-config.yaml` (types and client, internal, idiomatic names) |
+| Generator settings | `ios/Tools/v1/openapi-generator-config.yaml` (types and client, internal, idiomatic names; its `filter:` is written by `ios/Tools/v1/used_operations.py`) |
 | Runtime | Swift packages `OpenAPIRuntime` and `OpenAPIURLSession` (both apps' `project.yml`) |
 
 - **Regenerate whenever core's .proto changes:** the script writes the spec, the client and TypedIds.swift; no server
   is needed, and building the apps needs neither core nor the generator.
+- **Only what the apps call is generated:** `used_operations.py` (run by the script) lists the operations the hand-written
+  Swift in ios/ and macos/ names (`client.getMe(`, `Operations.getMe`, any `.getMe`) and the `Components.Schemas.X` it
+  names, and writes them as the config's `filter:`. A new call to an operation that isn't generated yet fails to compile:
+  run the script. Never edit the filter by hand.
 - **The generator** is Apple's `swift-openapi-generator`, release 1.13.1. Build it once:
   `git clone --branch 1.13.1 https://github.com/apple/swift-openapi-generator`, then
   `swift build -c release --product swift-openapi-generator`.

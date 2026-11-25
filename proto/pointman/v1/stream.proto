@@ -462,6 +462,8 @@ message PaneCtlFrame {
     optional Call call = 5;
     // A video or call pane's: where the app reaches the node for them.
     optional DirectPath direct = 6;
+    // A video pane its extension lets people control (EXT-156): the apps offer Control from this.
+    optional bool control = 7;
 
     message Video {
       // mjpeg, h264…

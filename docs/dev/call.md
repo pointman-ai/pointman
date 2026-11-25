@@ -114,7 +114,9 @@ The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq 
   again: a new pane, with a fresh key. The app opens a call only when that device asked for one (its Call menu,
   `/voice …` sent from it, a voice post's button, Join), never one a saved layout brings back, so no mic goes on
   unasked (VOICE-10; loupe, [20398]).
-- **The app plays** with a jitter buffer of about 60 ms, and records with the device's echo cancelling on.
+- **The app plays** with a jitter buffer of about 60 ms, and records with the device's echo cancelling on. When the
+  sound can't start with it on (Bluetooth earbuds as both the microphone and the speaker: error -10875), it starts
+  once more without it, and the call goes on (VOICE-38).
 - **Pings:** every 5 s, as video's (WebSocket pings, or the empty frame on iroh, which the node answers with
   one), and a path with nothing heard for 15 s is dropped. No path for 60 s: the node closes the pane
   (`no_viewer`).
@@ -200,18 +202,22 @@ so the apps show it working and Stop ends it. Core's part is one route.
 
 **The run:** `agent_runs`, status `running`, in the thread's channel and root, with no trigger post, and:
 
-- `session_id`: the agent's one session (`agent_sessions`), resumed, else a new one kept as it, as a wake's is;
+- `session_id`: a fresh session for every call, kept as the agent's one session (`agent_sessions`), as MB-684's fresh
+  ones are (VOICE-49; James, 22556 [42608]): resuming its own made the first words wait while all of it loaded
+  (call_15: 735k tokens, 36 of its first 39 s);
 - activity `In a call in #<channel>` (`In a call in a DM` in one);
 - `call_pane`, the pane's id (`pane_40`), and `asked_by`, the pane's person.
 
-**201 answers** what an `agent.wake` carries but its `prompt` and `resident`, plus the agent's voice from the
-registry. One function makes both (`waking.wake_params`), so they can't drift:
+**201 answers** what an `agent.wake` carries but `resident`, plus the agent's voice from the registry. One function
+makes both (`waking.wake_params`), so they can't drift. Its `prompt` is the call's primer (`waking.call_primer`): who
+the agent is, that the session is fresh and where its memory is, then its 10 newest posts as its inbox has them,
+oldest first, each with its thread so far (thanks alone left out; the last 5,000 posts searched):
 
 ```json
 {"run_id": 412, "handle": "scene", "thread": 17032, "folder": "~/scene", "client": "claude", "model": null,
- "mcp": "board", "session": {"id": "…", "how": "resume"}, "behaviors": [], "mcp_servers": [],
+ "mcp": "board", "session": {"id": "…", "how": "new"}, "behaviors": [], "mcp_servers": [],
  "mcp_records": [], "permissions": [], "profile": null, "notes": null, "missing": [],
- "voice": "af_heart", "voice_speed": 1.0}
+ "voice": "af_heart", "voice_speed": 1.0, "prompt": "You are @scene on Pointman … joining a voice call. …"}
 ```
 
 **The waker** (James's pick 6, [17048]): nothing goes into a call. While an agent's running run has a
@@ -234,10 +240,11 @@ The voice extension asks its node, with `agents = true` in its permissions, as `
 
 - **`agents.join`** takes one of the extension's own open call panes (its key checked), and the thread its open named
   (`context.thread`). The node asks core's route above, then starts the session as a wake's run (its folder, client,
-  servers, hooks and account), with three differences: it **resumes the agent's own session** (never a fork: one
-  agent, one session), it's given **no first message**, and what the node adds to a run's first message (its persona,
-  the workspace's notes, its behaviours) goes **after its system prompt** instead, then the extension's
-  `instructions`. `effort` is one of `low`, `medium`, `high`, `xhigh` or `max`. Refused: no such pane of the
+  servers, hooks and account), with three differences: it **starts the session core names** (a fresh one each call,
+  VOICE-49; never a fork: one agent, one session), it's given **no first message**, and core's primer (the answer's
+  `prompt`), then what the node adds to a run's first message (its persona, the workspace's notes, its behaviours),
+  go **after its system prompt** instead, then the extension's `instructions`. An older core gives no primer. `effort`
+  is one of `low`, `medium`, `high`, `xhigh` or `max`. Refused: no such pane of the
   extension's, an agent with a run going here, or core's refusal, in core's words.
 - **Its system prompt is taken afresh.** A resumed Claude Code session sends the system prompt its first request
   recorded, whatever a later launch passes, so the call's addition goes in only with `--system-prompt-snapshot off`

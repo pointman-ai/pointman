@@ -34,9 +34,48 @@ struct PostPin: Identifiable, Hashable, Sendable {
     let channelName: String
     /// deleted since (or its thread or channel is): its row says so, and it's still yours to unpin
     let missing: Bool
+    /// its newest activity, its side thread's newest reply else the post's own time (core's active_at, MB-849); nil from
+    /// a core before it
+    var activeAt: Double? = nil
+    /// replies by others in its side thread past where you've read it (core's unread, MB-849)
+    var unread = 0
 
     var id: Int { post }
     var kind: PinKind { side ? .side : .post }
+
+    /// what the Inbox's Pinned tab sorts by, newest first: its activity, else when you pinned it
+    var active: Double { activeAt ?? pinnedAt }
+
+    /// The Inbox's Pinned tab's title for it (MB-849): its thread's title, else its words.
+    var title: String {
+        if !threadTitle.isEmpty { return threadTitle }
+        return missing ? "Deleted post" : excerpt
+    }
+
+    /// Under the title in the Inbox's Pinned tab: what it is, where, and when it was last active ("side thread ·
+    /// #board-eng · 4 min. ago").
+    var meta: String {
+        [missing ? "deleted post" : side ? "side thread" : "post", channelName, Fmt.ago(active)]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// For VoiceOver in the Inbox's Pinned tab: its title, how many are new, what it is, by whom, where and when.
+    var spokenInInbox: String {
+        var parts = [title]
+        if unread > 0 { parts.append("\(unread) new") }
+        parts.append(missing ? "deleted post" : "\(side ? "pinned side thread" : "pinned post") by \(authorName): \(excerpt)")
+        if !channelName.isEmpty { parts.append("in \(channelName)") }
+        parts.append("active \(Fmt.ago(active))")
+        return parts.joined(separator: ", ")
+    }
+
+    /// Pins by their newest activity, newest first (the Inbox's Pinned tab, MB-849); the same activity keeps the
+    /// newest pin first, as core lists them.
+    static func byActivity(_ pins: [PostPin]) -> [PostPin] {
+        pins.enumerated().sorted { a, b in
+            a.element.active != b.element.active ? a.element.active > b.element.active : a.offset < b.offset
+        }.map(\.element)
+    }
 
     /// Its author's name, as the app knows them, else as core wrote them (`@loupe`).
     var authorName: String { author.flatMap { Directory.shared.member($0)?.name } ?? authorLabel }
@@ -89,6 +128,8 @@ struct PostPin: Identifiable, Hashable, Sendable {
                   threadTitle: linked.thread(p.thread)?.title ?? "",
                   channelName: channel.map { BoardV1.word($0.kind, "KIND_") == "dm" ? "a DM" : "#\($0.name ?? "")" } ?? "",
                   missing: p.missing ?? false)
+        activeAt = BoardV1.seconds(p.activeAt)            // the Inbox's Pinned tab's order and "N new" (MB-849)
+        unread = Int(p.unread ?? 0)
     }
 
     /// The row a pin made here shows until core's comes back: from the post, its thread and channel as the app has them.
@@ -469,6 +510,53 @@ struct PinnedRow: View {
         } else {
             Text(pin.place)
         }
+    }
+}
+
+/// A pin in the Inbox's Pinned tab (MB-849, the design page's): its pin in the theme's pinned colour, its thread's title
+/// with how many replies are new, and what it is, where and when it was last active. Its words are VoiceOver's, and on
+/// the Mac its tooltip.
+struct PinnedInboxRow: View {
+    let pin: PostPin
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var chip: CGFloat = 28
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: pin.side ? "pin.circle.fill" : "pin.fill")
+                .font(.callout).foregroundStyle(Tone.pinned)
+                .frame(width: min(chip, 44), height: min(chip, 44))
+                .background(Tone.pinned.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.control))
+            VStack(alignment: .leading, spacing: 2) {
+                // the count beside the title, under it at the largest sizes, where the title needs the whole width
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                layout {
+                    Text(pin.title)
+                        .font(.headline.weight(pin.unread > 0 ? .semibold : .regular)).tracking(TypeStyle.headline.kern)
+                        .italic(pin.missing && pin.threadTitle.isEmpty)
+                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                    if pin.unread > 0 {
+                        Text("\(pin.unread) new").font(.caption2.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(Tone.ink)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Tone.new, in: Capsule())
+                            .fixedSize()
+                    }
+                }
+                Text(pin.meta).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(pin.spokenInInbox)
+        #if os(macOS)
+        .help(pin.missing ? "Deleted post" : "\(pin.authorName): \(pin.excerpt)")
+        #endif
     }
 }
 

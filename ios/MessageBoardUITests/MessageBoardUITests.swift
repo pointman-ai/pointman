@@ -1023,6 +1023,52 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "live-reply")
     }
 
+    /// A new post from someone else never moves where you're reading (MB-854, James, thread 649 [34401]): at the end of a
+    /// long thread, the posts on screen stay put, the post lands below, and the jump button counts it and takes you to it.
+    /// Your own reply still goes to the end. Needs DAILIES_OTHER_TOKEN.
+    func testANewPostFromSomeoneElseLeavesTheViewPut() throws {
+        guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
+        let n = stamp()
+        let words = "The posts on screen stay where they are while someone else's lands below, out of sight until you go down."
+        let thread = try newThread("Stays put \(n)", "A long thread to read at its end.")
+        for i in 1...12 { try reply(thread, "Reply \(i) of \(n). " + Array(repeating: words, count: 3).joined(separator: " ")) }
+        let app = try launch(["-DailiesThread", String(thread.dropFirst(4))])
+        func post(_ prefix: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+        }
+        let last = post("Reply 12 of \(n).")
+        XCTAssertTrue(last.waitForExistence(timeout: 15), "opens on the newest post")
+        sleep(2)
+        XCTAssertTrue(last.isHittable, "at the end")
+        let before = last.frame.minY
+
+        let theirs = "Someone else's post \(n). " + Array(repeating: words, count: 2).joined(separator: " ")
+        try reply(thread, theirs, token: other)
+        let jump = app.buttons["jump-to-latest"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "the jump button shows for the post below")
+        sleep(1)
+        shot(app, "new-post-below")
+        XCTAssertEqual(last.frame.minY, before, accuracy: 2, "the posts on screen didn't move")
+        XCTAssertTrue(jump.label.contains("1 new"), jump.label)
+
+        jump.tap()
+        let arrived = post("Someone else's post \(n).")
+        XCTAssertTrue(arrived.waitForExistence(timeout: 5))
+        sleep(1)
+        XCTAssertTrue(arrived.isHittable, "the button takes you down to it")
+        XCTAssertFalse(app.buttons["jump-to-latest"].exists, "at the end, seen: the button's gone")
+
+        let composer = app.textFields["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        typeAfresh(composer, "Mine \(n)")
+        app.buttons["send"].tap()
+        let mine = app.staticTexts["Mine \(n)"]
+        XCTAssertTrue(mine.waitForExistence(timeout: 10))
+        sleep(1)
+        XCTAssertTrue(mine.isHittable, "your own reply still goes to the end")
+        shot(app, "own-post-at-end")
+    }
+
     /// The engagement log (thread 9495): a thread's row in its channel's list still opens it now its tap also says
     /// where the visit came from, and the thread is there again after the background (core logs a visit from the
     /// list closed on going away, and one after; its engagement table says so, outside this test).
@@ -1534,7 +1580,7 @@ final class MessageBoardUITests: XCTestCase {
             any["sidebar-extensions"].tap()
             XCTAssertTrue(any["extensions-manager"].waitForExistence(timeout: 10), "the extensions manager's tile")
             XCTAssertTrue(app.staticTexts["Nothing needs you"].exists, "beside Needs you's")
-            XCTAssertTrue(app.staticTexts["Agents at work"].exists, "Today (its rings) stays in the middle")
+            XCTAssertTrue(app.staticTexts["Agents"].exists, "Today (its rings) stays in the middle")
             shot(app, "default-sidebar-tiles")
         }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }

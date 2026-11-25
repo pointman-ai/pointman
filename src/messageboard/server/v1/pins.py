@@ -18,7 +18,7 @@ router = APIRouter()
 
 def post_pins_out(c: sqlite3.Connection, workspace_id: int, member_id: int, rows: list) -> list[PostPinOut]:
     """Pins as their pinner sees them (GET …/pins, and pin.added)."""
-    return [PostPinOut(**{**o, "pinned_at": iso(o["pinned_at"])})
+    return [PostPinOut(**{**o, "pinned_at": iso(o["pinned_at"]), "active_at": iso(o["active_at"])})
             for o in post_pins.out(c, workspace_id, member_id, rows)]
 
 

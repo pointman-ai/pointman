@@ -236,8 +236,9 @@ shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file
   whole). A list of tables is TOML's inline form there: `set node.keep_awake.windows '[{ days = ["mon"], from =
   "08:00", to = "23:00" }]'`. They're written there without core; `--on` is for app settings only.
 - **The old `keep_awake = true`** (MB-577) moved once, at the node's first start with MB-781, to `[keep_awake]
-  mode = "always"` (`false` was dropped); a bare bool after that is refused with the words of its new form. An
-  older node reading the new file refuses it too, and keeps the machine as off until it's upgraded again.
+  mode = "always"` (`false` was dropped). Every machine has run that move, so it's gone (MB-790): a bare bool is
+  refused with the words of its new form, with no alias. An older node reading the new file refuses it too, and keeps
+  the machine as off until it's upgraded again.
 - **The node looks every 2 s** (the file's size and time first) for keep_awake, and reads the disk's lines at
   each reading of the disk (every minute), so a change takes effect without a restart.
 - **Setting one keeps the others:** set and unset write the whole file again, each key with its notes, those at
