@@ -10,7 +10,7 @@ import psycopg
 import pytest
 
 from messageboard.projects.evidence import Ref
-from messageboard.server import board, db, flatten, pg, project_evidence
+from messageboard.server import board, db, flatten, pg, project_evidence, workflow_engine
 
 OLD_SCHEMA = (Path(__file__).parent / "fixtures" / "schema_before_flatter_board.sql").read_text()
 NOW = time.time()
@@ -141,6 +141,9 @@ def test_the_rehearsal_counts_and_checks_the_move(moved):
     assert out["before"]["orphans"] == {"in_a_reply": 0, "off_their_thread": 0, "side_elsewhere": 0}
     assert out["after"]["channels"] == 4 and out["after"]["dms"] == 2 and out["after"]["posts"] == 12
     assert out["after"]["members_per_person"] == {"james": 1, "ana": 1}
+    # (the fixture's workflow has no wires, and a step in an old channel with no thread)
+    [unread] = out["checks"].pop("unread_workflows")
+    assert unread.startswith("canary (off): ") and "'#board-eng' isn't a channel" in unread, unread
     assert out["checks"] == {"old_thread_links": {}, "rows_without_a_channel": {}, "posts_kept": True,
                              "threads_are_channels": True, "over_the_sidebar": {}}
 
@@ -281,6 +284,57 @@ def test_stored_names_links_and_settings_move_to_the_new_shape(moved):
     assert 'event = "channel.created"' in text and 'channel = "ch_110"' in text and 'thread = "Planning"' not in text
     assert out["after"]["channels"] == 4
     assert rows(c, "SELECT count(*) FROM workflows")[0][0] == 1
+
+
+def test_a_workflow_that_runs_is_read_after_the_move(tmp_path):
+    """What's switched on, and a run going on (the release's own), run a kept revision: it's in the new shape too."""
+    release = """name = "release"
+on = true
+
+[[node]]
+id = "t"
+kind = "trigger.manual"
+
+[[node]]
+id = "said"
+kind = "post"
+[node.with]
+channel = "#pm-wake"
+thread = "Planning"
+text = "Released"
+
+[[edge]]
+from = "t.fire"
+to = "said.in"
+"""
+    lost = release.replace('"release"', '"lost"').replace('"Planning"', '"No such thread"')
+    url = _database(tmp_path, "runs")
+    try:
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute(OLD_SCHEMA.replace("EVENTS_LOCK", str(pg.EVENTS_LOCK)))
+            c.execute(OLD_BOARD)
+            c.execute("DELETE FROM workflows")
+            for wid, name, text in ((2, "release", release), (3, "lost", lost)):
+                # an agent's draft is the newest; the revision switched on is the one before
+                c.execute("""INSERT INTO workflows (id, workspace_id, name, text, revision, enabled, live_revision, created_at,
+                             updated_at) VALUES (%s, 1, %s, %s, 2, 1, 1, 1, 1)""", (wid, name, text))
+                for revision in (1, 2):
+                    c.execute("""INSERT INTO workflow_revisions (workflow_id, revision, text, saved_at)
+                                 VALUES (%s, %s, %s, 1)""", (wid, revision, text))
+            c.execute("""INSERT INTO workflow_runs (id, workflow_id, revision, event, state, started_at, updated_at)
+                         VALUES (9, 2, 1, '{}', 'waiting', 1, 1)""")
+            c.execute("SELECT setval(pg_get_serial_sequence('messages', 'id'), 1000)")
+        out = flatten.rehearse(url, log=lambda _: None)
+        conn = pg.connect(url)
+        _, flow, _ = workflow_engine._load(conn, conn.execute("SELECT * FROM workflow_runs WHERE id = 9").fetchone())
+        assert flow.steps[0].args["channel"] == "ch_110" and "thread" not in flow.steps[0].args
+        texts = {r[0] for r in conn.execute("SELECT text FROM workflow_revisions WHERE workflow_id = 2").fetchall()}
+        assert texts == {release.replace('channel = "#pm-wake"\nthread = "Planning"\n', 'channel = "ch_110"\n')}
+        # a step that names no thread there was is left, and named for the switchover to settle
+        [left] = out["checks"]["unread_workflows"]
+        assert left.startswith("lost (on): said.channel: '#pm-wake' isn't a channel"), left
+    finally:
+        _drop(url)
 
 
 def test_the_move_runs_once_and_leaves_the_schema_a_new_board_has(moved, tmp_path):
