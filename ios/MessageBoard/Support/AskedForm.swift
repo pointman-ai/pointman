@@ -153,11 +153,11 @@ struct AskedForm: View {
             ForEach(typed.fields, id: \.name, content: field)
             Text(request.sealedLine).font(.caption).foregroundStyle(.secondary)
             labelled("When to use (optional, 300 characters)", "", spoken: "When to use, optional, 300 characters",
-                     hint: "Agents read this. It isn't sealed.") {
+                     hint: "Agents read this, and it's posted in the thread. It isn't sealed.") {
                 TextField("", text: Binding(get: { typed.note }, set: { typed.note = $0 }), axis: .vertical).lineLimit(1...4)
                     .onSubmit(done)
             }
-            Text("Agents read this. It isn't sealed.").font(.caption).foregroundStyle(.secondary)
+            Text("Agents read this, and it's posted in the thread. It isn't sealed.").font(.caption).foregroundStyle(.secondary)
                 .padding(.top, Space.xs - Space.l)
                 .accessibilityHidden(true)
             #if os(macOS)
