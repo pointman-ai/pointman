@@ -1,21 +1,22 @@
-//! Arranging the sidebar (VEL-104; James, thread 649 [11146]), as the Mac app does it (SidebarArrange.swift and
-//! MainWindow.swift's channel row menu): your groups of channels are yours alone (your setting `app.sidebar.groups`,
-//! the same on every device of yours), a channel's rename and delete are core's, for everyone.
-//!   - a channel's row right-clicked: Mark Channel Read while it has something new, Rename Channel…, Delete Channel…,
-//!     then Move to each other group, No Group while it's in one, New Group, then Move Up and Move Down
-//!   - a group's heading right-clicked: Rename Group…, Delete Group, Move Up, Move Down
+//! Arranging the sidebar (MB-821): your groups of channels are yours alone, the same on every device (core's groups); a
+//! channel's rename and archive are core's, for everyone; leaving one is yours.
+//!   - a channel's row right-clicked: Mark Channel Read while it has something new, Rename Channel…, Leave Channel,
+//!     Archive Channel…, then Move to each other group, No Group while it's in one, New Group…, then Move Up and Down
+//!   - a group's heading right-clicked: Rename Group…, Delete Group…, Move Up, Move Down
 //!   - the sidebar's keys on the row it's on (keys.toml's sidebar.*): N New Group (with that channel in it), R Rename,
-//!     dd or ⌫ Delete (a channel after asking; a group at once, its channels back to the list), ⇧K ⇧J Move Up and
-//!     Down (past a group's edge into the next), M Move to Group (its menu), U Undo (the channel or group just deleted),
-//!     @ the channel's next mention of you you haven't read
-//!   - a group's fold (F, Space, a click on its heading) is kept in your settings, so it's the same on every device
+//!     dd or ⌫ leaves the channel, or deletes the group after asking (its channels go back to Channels), ⇧K ⇧J Move Up
+//!     and Down (past a group's edge into the next), M Move to Group (its menu), U Undo (the channel just left or
+//!     archived), @ the channel's next mention of you you haven't read
+//!   - a group's fold (F, Space, a click on its heading) is core's, so it's the same on every device
 //!
-//! Rename is the Rename sheet (sheets.rs), its target a channel (`ch_…`) or a group (`group:<name>`).
+//! Rename and New Group are the Rename sheet (sheets.rs), its target a channel (`ch_…`), a group (`group:<id>`) or a
+//! group to make (`new-group:<a channel's id, or nothing>`).
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
 use gpui::{Context, Pixels, Point, PromptLevel, Window, px};
-use next_board::sidebar_groups::{self as sg, Kept};
+use next_board::sidebar_groups as sg;
+use next_board::Group;
 
 use super::sheets::Kind;
 use super::thread_writes::{RowMenu, Scope};
@@ -29,38 +30,56 @@ pub const RUNS: [&str; 8] =
 /// What U brings back.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Undo {
-    /// a channel deleted for everyone (RestoreChannel)
-    Channel(String),
-    /// a group taken away, and where it was
-    Group(usize, Kept),
+    /// a channel archived for everyone (RestoreChannel)
+    Archived(String),
+    /// a channel you left (JoinChannel), and the group it was in
+    Left(String, Option<String>),
 }
 
-/// What a sidebar row is to arrange: a channel (not a DM), or a group's heading.
+/// What a sidebar row is to arrange: a channel (not a DM), or a group's heading, by id.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Channel(String),
     Group(String),
 }
 
-/// A channel's menu (MainWindow.swift's): its words, what they do, and whether a line goes over it. `unread`: it has
-/// something new; `groups`: your groups; `its`: the one it's in.
-pub fn channel_items(unread: bool, groups: &[Kept], its: Option<&str>) -> Vec<(String, &'static str, bool)> {
+/// The groups a channel can move to, as its menu says them: "Move to Work", a name two groups share told apart by a
+/// number ("Move to Work (2)"); with each one's id.
+pub fn move_labels(groups: &[Group], its: Option<&str>) -> Vec<(String, String)> {
+    let mut seen: Vec<&str> = vec![];
+    let mut out = vec![];
+    for g in groups {
+        let n = seen.iter().filter(|s| **s == g.name).count();
+        seen.push(&g.name);
+        if its == Some(g.id.as_str()) {
+            continue;
+        }
+        let words = if n == 0 { format!("Move to {}", g.name) } else { format!("Move to {} ({})", g.name, n + 1) };
+        out.push((words, g.id.clone()));
+    }
+    out
+}
+
+/// A channel's menu: its words, what they do, and whether a line goes over it. `unread`: it has something new; `groups`:
+/// your groups; `its`: the id of the one it's in.
+pub fn channel_items(unread: bool, groups: &[Group], its: Option<&str>) -> Vec<(String, &'static str, bool)> {
     let mut items = vec![];
     if unread {
         items.push(("Mark Channel Read".to_string(), "side.read", false));
     }
     items.push(("Rename Channel\u{2026}".to_string(), "side.rename", unread));
-    items.push(("Delete Channel\u{2026}".to_string(), "side.delete", false));
+    items.push(("Leave Channel".to_string(), "side.leave", false));
+    items.push(("Archive Channel\u{2026}".to_string(), "side.archive", false));
     let mut first = true;
-    for g in groups.iter().filter(|g| Some(g.name.as_str()) != its) {
-        items.push((format!("Move to {}", g.name), "side.to_group", first));
+    for (words, _) in move_labels(groups, its) {
+        items.push((words, "side.to_group", first));
         first = false;
     }
     if its.is_some() {
         items.push(("No Group".to_string(), "side.no_group", first));
         first = false;
     }
-    items.push(("New Group".to_string(), "side.new_group", first));
+    items.push(("New Group\u{2026}".to_string(), "side.new_group", first));
     items.push(("Move Up".to_string(), "side.up", true));
     items.push(("Move Down".to_string(), "side.down", false));
     items
@@ -70,11 +89,18 @@ pub fn channel_items(unread: bool, groups: &[Kept], its: Option<&str>) -> Vec<(S
 pub fn group_items() -> Vec<(String, &'static str, bool)> {
     vec![
         ("Rename Group\u{2026}".to_string(), "side.rename", false),
-        ("Delete Group".to_string(), "side.delete", false),
+        ("Delete Group\u{2026}".to_string(), "side.delete", false),
         ("Move Up".to_string(), "side.up", true),
         ("Move Down".to_string(), "side.down", false),
     ]
 }
+
+/// "Delete the group Work?" and what becomes of its channels.
+pub fn delete_group_ask(name: &str) -> String {
+    format!("Delete the group {name}?")
+}
+
+pub const DELETE_GROUP_DETAIL: &str = "Only you have it. Its channels go back to Channels.";
 
 impl Root {
     /// What sidebar row `i` is to arrange, if anything.
@@ -86,18 +112,27 @@ impl Root {
         }
     }
 
-    /// The channels (not DMs) there are, in the board's order: Move Up and Down skip the others.
+    /// The channels there are: Move Up and Down skip a group's others.
     fn present_channels(&self) -> Vec<String> {
-        self.board.borrow().channels().into_iter().filter(|c| !next_board::is_dm(c)).map(|c| c.id).collect()
+        self.board.borrow().channels().into_iter().map(|c| c.id).collect()
     }
 
-    /// Your groups changed: the whole setting again, shown at once; why not on the status line.
-    fn save_groups(&mut self, groups: Vec<Kept>) {
-        let done = self.board.borrow_mut().set_groups(groups);
+    /// A write answered: why not, on the status line; the sidebar as the board has it now either way.
+    fn side_done(&mut self, done: Result<(), String>) -> bool {
+        let ok = done.is_ok();
         if let Err(why) = done {
             self.status = why;
         }
         self.refresh_rows();
+        ok
+    }
+
+    fn channel_name(&self, channel: &str) -> String {
+        self.board.borrow().channel(channel).map(|c| next_board::title(&c)).unwrap_or_default()
+    }
+
+    fn group_name(&self, group: &str) -> String {
+        self.board.borrow().groups().into_iter().find(|g| g.id == group).map(|g| g.name).unwrap_or_default()
     }
 
     /// The sidebar's keys on the row it's on (Root::run's `RUNS`).
@@ -118,7 +153,7 @@ impl Root {
             ("sidebar.move_up", Some(t)) => self.side_step(&t, -1),
             ("sidebar.move_down", Some(t)) => self.side_step(&t, 1),
             ("sidebar.mention", Some(Target::Channel(c))) => {
-                self.board.borrow_mut().find_mention(&c, "");
+                self.board.borrow_mut().find_mention(&c);
                 self.lists.mention = Some(c);
                 true
             }
@@ -174,8 +209,8 @@ impl Root {
             Scope::Channel(c) => {
                 let b = self.board.borrow();
                 let unread = b.channels().iter().find(|x| &x.id == c).is_some_and(|x| x.unread > 0 || x.mentions > 0);
-                let groups = b.kept_groups();
-                let its = sg::group_of(&groups, c).map(str::to_string);
+                let groups = b.groups();
+                let its = sg::group_of(&groups, c).map(|g| g.id.clone());
                 channel_items(unread, &groups, its.as_deref())
             }
             Scope::Group(_) => group_items(),
@@ -205,9 +240,16 @@ impl Root {
             ("side.delete", t) => {
                 self.side_delete(t, window, cx);
             }
+            ("side.leave", Target::Channel(c)) => {
+                self.side_leave(c);
+            }
+            ("side.archive", Target::Channel(c)) => self.side_archive(c, window, cx),
             ("side.to_group", Target::Channel(c)) => {
-                let name = words.strip_prefix("Move to ").unwrap_or(words).to_string();
-                self.side_move_to(c, Some(&name));
+                let groups = self.board.borrow().groups();
+                let its = sg::group_of(&groups, c).map(|g| g.id.clone());
+                if let Some((_, id)) = move_labels(&groups, its.as_deref()).into_iter().find(|(w, _)| w == words) {
+                    self.side_move_to(c, Some(&id));
+                }
             }
             ("side.no_group", Target::Channel(c)) => self.side_move_to(c, None),
             ("side.new_group", Target::Channel(c)) => {
@@ -224,55 +266,44 @@ impl Root {
         cx.notify();
     }
 
-    /// A group's heading folded or unfolded, in your settings. False: the board keeps none (it folds here alone).
-    pub(super) fn fold_group(&mut self, name: &str) -> bool {
-        let mut groups = self.board.borrow().kept_groups();
-        if !groups.iter().any(|g| g.name == name) {
-            return false;
-        }
-        sg::toggle(&mut groups, name);
-        let done = self.board.borrow_mut().set_groups(groups);
-        done.is_ok()
+    /// A group's heading folded or unfolded, on every device of yours. False: there's no such group here.
+    pub(super) fn fold_group(&mut self, group: &str) -> bool {
+        let folded = self.board.borrow().groups().iter().find(|g| g.id == group).map(|g| g.folded);
+        let Some(folded) = folded else { return false };
+        let done = self.board.borrow_mut().fold_group(group, !folded);
+        self.side_done(done)
     }
 
-    /// A channel into a group (None: out of every group, back to the list).
+    /// A channel to a group's end (None: out of every group).
     fn side_move_to(&mut self, channel: &str, group: Option<&str>) {
-        let mut groups = self.board.borrow().kept_groups();
-        match sg::move_to(&mut groups, channel, group, None) {
-            Ok(()) => self.save_groups(groups),
-            Err(why) => self.status = why,
-        }
+        let groups = self.board.borrow().groups();
+        let after = group.and_then(|g| sg::end_of(&groups, g, channel).after);
+        let done = self.board.borrow_mut().move_channel(channel, group, after.as_deref());
+        self.side_done(done);
     }
 
-    /// N: a new group at the end, with the channel in it, and its name to type (the Rename sheet on it).
+    /// N: a new group, its name typed first (the Rename sheet), with the channel to go in it.
     fn side_new_group(&mut self, channel: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let mut groups = self.board.borrow().kept_groups();
-        match sg::add(&mut groups, None, channel) {
-            Ok(name) => {
-                self.save_groups(groups);
-                self.open_rename_sheet(&format!("group:{name}"), &name, window, cx);
-                true
-            }
-            Err(why) => {
-                self.status = why;
-                false
-            }
-        }
+        self.open_rename_sheet(&format!("new-group:{}", channel.unwrap_or_default()), "", window, cx);
+        true
     }
 
     /// R: the Rename sheet on a channel (its name, for everyone) or a group (yours).
     fn side_rename(&mut self, t: &Target, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match t {
             Target::Channel(c) => {
-                let name = self.board.borrow().channels().into_iter().find(|x| &x.id == c).map(|x| next_board::title(&x)).unwrap_or_default();
+                let name = self.channel_name(c);
                 self.open_rename_sheet(c, &name, window, cx);
             }
-            Target::Group(g) => self.open_rename_sheet(&format!("group:{g}"), g, window, cx),
+            Target::Group(g) => {
+                let name = self.group_name(g);
+                self.open_rename_sheet(&format!("group:{g}"), &name, window, cx);
+            }
         }
         true
     }
 
-    /// The Rename sheet on `target` (a thread, `ch_…`, `group:<name>`), `now` in its field.
+    /// The Rename sheet on `target` (`ch_…`, `group:<id>`, `new-group:<ch_…>`), `now` in its field.
     pub(super) fn open_rename_sheet(&mut self, target: &str, now: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_sheet(Kind::Rename, window, cx);
         if let Some(s) = self.sheet.as_mut() {
@@ -282,109 +313,135 @@ impl Root {
         }
     }
 
-    /// Save in the Rename sheet on a channel or a group: Ok(true) done, Ok(false) not one of these; Err, core's words.
+    /// Save in the Rename sheet on a group, or Create on a new one: Ok(true) done, Ok(false) not one of these (a
+    /// channel's: thread_writes.rs); Err, core's words.
     pub(super) fn rename_side(&mut self, target: &str, typed: &str) -> Result<bool, String> {
         if let Some(group) = target.strip_prefix("group:") {
-            let mut groups = self.board.borrow().kept_groups();
-            sg::rename(&mut groups, group, typed)?;
-            self.save_groups(groups);
+            self.board.borrow_mut().rename_group(group, typed)?;
+            self.refresh_rows();
             return Ok(true);
         }
-        if target.starts_with("ch_") {
-            self.board.borrow_mut().rename_channel(target, typed)?;
+        if let Some(channel) = target.strip_prefix("new-group:") {
+            let made = self.board.borrow_mut().create_group(typed)?;
+            if !channel.is_empty() {
+                // it's made either way: a move core turns down is said on the status line
+                let done = self.board.borrow_mut().move_channel(channel, Some(&made.id), None);
+                self.side_done(done);
+            }
             self.refresh_rows();
             return Ok(true);
         }
         Ok(false)
     }
 
-    /// dd or ⌫: a group at once (its channels back to the list), a channel after asking, for everyone. U brings either
-    /// back.
+    /// dd or ⌫: a channel left at once (U joins it again), a group deleted after asking.
     fn side_delete(&mut self, t: &Target, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match t {
             Target::Group(g) => {
-                let mut groups = self.board.borrow().kept_groups();
-                let Some((at, gone)) = sg::delete(&mut groups, g) else { return false };
-                self.save_groups(groups);
-                self.lists.undo = Some(Undo::Group(at, gone));
-                self.status = format!("Deleted the group {g} \u{b7} U brings it back");
-            }
-            Target::Channel(c) => {
-                let name = self.board.borrow().channels().into_iter().find(|x| &x.id == c).map(|x| next_board::title(&x)).unwrap_or_default();
-                let answer = window.prompt(PromptLevel::Warning, &sg::delete_ask(&name), Some(sg::DELETE_DETAIL), &["Delete", "Cancel"], cx);
-                let channel = c.clone();
+                let name = self.group_name(g);
+                let answer = window.prompt(PromptLevel::Warning, &delete_group_ask(&name), Some(DELETE_GROUP_DETAIL), &["Delete", "Cancel"], cx);
+                let group = g.clone();
                 cx.spawn_in(window, async move |this, cx| {
                     if answer.await == Ok(0) {
-                        let _ = this.update(cx, |r, cx| r.side_delete_now(&channel, &name, cx));
+                        let _ = this.update(cx, |r, cx| {
+                            let done = r.board.borrow_mut().delete_group(&group);
+                            if r.side_done(done) {
+                                r.status = format!("Deleted the group {name}");
+                            }
+                            cx.notify();
+                        });
                     }
                 })
                 .detach();
+                true
             }
+            Target::Channel(c) => self.side_leave(c),
         }
+    }
+
+    /// Out of a channel: it leaves your sidebar, and its group. U joins it again.
+    fn side_leave(&mut self, channel: &str) -> bool {
+        let name = self.channel_name(channel);
+        let group = sg::group_of(&self.board.borrow().groups(), channel).map(|g| g.id.clone());
+        let done = self.board.borrow_mut().leave_channel(channel);
+        if !self.side_done(done) {
+            return false;
+        }
+        self.lists.undo = Some(Undo::Left(channel.to_string(), group));
+        self.status = format!("Left {name} \u{b7} U joins it again");
         true
     }
 
-    /// Delete answered yes: the channel gone for everyone, U to bring it back.
-    pub(crate) fn side_delete_now(&mut self, channel: &str, name: &str, cx: &mut Context<Self>) {
-        let done = self.board.borrow_mut().delete_channel(channel);
-        match done {
-            Ok(()) => {
-                self.lists.undo = Some(Undo::Channel(channel.to_string()));
-                self.status = format!("Deleted #{name} \u{b7} U brings it back");
-                self.refresh_rows();
+    /// Archive Channel…: after asking, for everyone; U restores it.
+    fn side_archive(&mut self, channel: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.channel_name(channel);
+        let answer = window.prompt(PromptLevel::Warning, &sg::archive_ask(&name), Some(sg::ARCHIVE_DETAIL), &["Archive", "Cancel"], cx);
+        let channel = channel.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |r, cx| {
+                    let done = r.board.borrow_mut().archive_channel(&channel);
+                    if r.side_done(done) {
+                        r.status = format!("Archived {name} \u{b7} U restores it");
+                        r.lists.undo = Some(Undo::Archived(channel));
+                    }
+                    cx.notify();
+                });
             }
-            Err(why) => self.status = why,
-        }
-        cx.notify();
+        })
+        .detach();
     }
 
-    /// U: the channel or group just deleted, back. False: nothing to bring back.
+    /// U: the channel just left or archived, back. False: nothing to bring back.
     fn side_undo(&mut self) -> bool {
         let Some(undo) = self.lists.undo.take() else { return false };
         match undo {
-            Undo::Channel(c) => {
+            Undo::Archived(c) => {
                 let done = self.board.borrow_mut().restore_channel(&c);
-                if let Err(why) = done {
-                    self.status = why;
+                self.side_done(done);
+            }
+            Undo::Left(c, group) => {
+                let done = self.board.borrow_mut().join_channel(&c);
+                if self.side_done(done) && group.is_some() {
+                    self.side_move_to(&c, group.as_deref());
                 }
             }
-            Undo::Group(at, g) => {
-                let mut groups = self.board.borrow().kept_groups();
-                groups.insert(at.min(groups.len()), g);
-                self.save_groups(groups);
-            }
         }
-        self.refresh_rows();
         true
     }
 
     /// ⇧K ⇧J: a channel up or down past its group's edge, or a group among the groups.
     fn side_step(&mut self, t: &Target, by: i32) -> bool {
-        let mut groups = self.board.borrow().kept_groups();
-        let moved = match t {
-            Target::Channel(c) => {
-                let present = self.present_channels();
-                match sg::step(&mut groups, c, by, &present) {
-                    Ok(m) => m,
-                    Err(why) => {
-                        self.status = why;
-                        false
-                    }
-                }
-            }
-            Target::Group(g) => sg::step_group(&mut groups, g, by),
+        let groups = self.board.borrow().groups();
+        let done = match t {
+            Target::Channel(c) => match sg::step(&groups, c, by, &self.present_channels()) {
+                Some(s) => self.board.borrow_mut().move_channel(c, s.group.as_deref(), s.after.as_deref()),
+                None => return false,
+            },
+            Target::Group(g) => match sg::step_group(&groups, g, by) {
+                Some(after) => self.board.borrow_mut().move_group(g, after.as_deref()),
+                None => return false,
+            },
         };
-        if moved {
-            let keep = self.rows.get(self.cursor).cloned();
-            self.save_groups(groups);
-            // the keys stay on what moved
-            if let Some(k) = keep
-                && let Some(i) = self.rows.iter().position(|r| *r == k)
-            {
-                self.cursor = i;
-            }
+        // the keys stay on what moved
+        let keep = self.rows.get(self.cursor).map(row_key);
+        let moved = self.side_done(done);
+        if let Some(k) = keep
+            && let Some(i) = self.rows.iter().position(|r| row_key(r) == k)
+        {
+            self.cursor = i;
         }
         moved
+    }
+}
+
+/// What a row is, whatever its indent or badge: a channel moved to another group is the same row.
+fn row_key(r: &Row) -> String {
+    match r {
+        Row::Item { place, .. } => format!("{place:?}"),
+        Row::Panel { panel, .. } => format!("{panel:?}"),
+        Row::Heading { id, .. } => id.clone(),
+        Row::Label(t) => t.clone(),
     }
 }
 
