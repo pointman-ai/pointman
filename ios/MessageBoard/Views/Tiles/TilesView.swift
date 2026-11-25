@@ -2,9 +2,9 @@ import SwiftUI
 
 // The iPad's right-hand column as tiles (MB-290; the Mac's PanelsView.swift is the model): every panel
 // drawn in its room from the tree, keyed by its id, so splitting or closing one leaves the others'
-// threads, scroll and drafts as they were. With several, each has a strip: its number (hold and drag it
+// channels, scroll and drafts as they were. With several, each has a strip: its number (hold and drag it
 // to move the panel), what it is, split, a menu and close; a file or profile opened from one opens over
-// them all, as it did over the thread. Dividers take a 44 pt touch. Opening, closing and moving glide on
+// them all, as it did over the channel. Dividers take a 44 pt touch. Opening, closing and moving glide on
 // a spring. With one panel it's the column as it always was, plus a split button in its bar. (A stack
 // in each panel would want a bar each, but in the split view's column every stack's buttons go up into
 // the column's one bar.)
@@ -68,11 +68,11 @@ struct TilesView: View {
             .onChange(of: room.size, initial: true) { _, size in tiles.room = size }   // where a new tile goes
         }
         .background { TileKeys() }
-        // a post's side thread (Reply, its line): a tile beside its thread, opened by you, so at its newest reply marked
-        .onReceive(NotificationCenter.default.publisher(for: .openSideThread)) { note in
-            guard let ref = note.object as? SideRef else { return }
-            SideThreads.opening(ref)
-            withAnimation(Self.spring) { tiles.openSide(ref) }
+        // a post's thread (Reply, its line): a tile beside its channel, opened by you, so at its newest reply marked
+        .onReceive(NotificationCenter.default.publisher(for: .openThread)) { note in
+            guard let ref = note.object as? ThreadRef else { return }
+            Threads.opening(ref)
+            withAnimation(Self.spring) { tiles.openThread(ref) }
         }
         .background {
             if multi {
@@ -93,7 +93,7 @@ struct TilesView: View {
     /// Where the tiles go in a column `size`: inside a gap round them when there are several. Never
     /// CGRect.null: insetBy gives that for a column smaller than the gaps (as on a first layout pass), its
     /// origin is infinite, and the tiles' offsets and clips took it, so CALayer threw "position contains
-    /// NaN" and the iPad app crashed at launch (iobugs, thread 7376).
+    /// NaN" and the iPad app crashed at launch (iobugs, channel 7376).
     static func room(_ size: CGSize, multi: Bool) -> CGRect {
         let inset = multi ? gap : 0
         return CGRect(x: inset, y: inset, width: max(0, size.width - 2 * inset), height: max(0, size.height - 2 * inset))
@@ -301,7 +301,7 @@ private struct TilePanel: View {
     }
 }
 
-/// A panel's menu: split it, show something else in it, even out, full screen; a thread's link.
+/// A panel's menu: split it, show something else in it, even out, full screen; a channel's link.
 private struct TileMenu: View {
     let panel: Panel
     let number: Int
@@ -340,10 +340,10 @@ private struct TileMenuItems: View {
             RefMenuItems(named)
             Divider()
         }
-        if case .thread? = panel.content?.kind, let t = panel.content?.thread {
+        if case .channel? = panel.content?.kind, let t = panel.content?.channel {
             Button {
-                UIPasteboard.general.string = PostActions.thread(t)
-                model.notice = "Copied the thread's link"
+                UIPasteboard.general.string = PostActions.channel(t)
+                model.notice = "Copied the channel's link"
             } label: { Label("Copy Link", systemImage: "link") }
             Divider()
         }
@@ -528,10 +528,10 @@ struct PanelCommands: Commands {
             item("New Panel", "panels.new")
             item("Split Right", "panels.split_right")
             item("Split Down", "panels.split_down")
-            item("Close Panel", "panels.close").disabled(!model.columns || tiles.isSingle && !tiles.sides.onSide(tiles.focused))
+            item("Close Panel", "panels.close").disabled(!model.columns || tiles.isSingle && !tiles.threads.onThread(tiles.focused))
             item("Reopen Closed Panel", "panels.reopen")
-            item("Move Side Thread to a Panel", "panels.side_out")
-                .disabled(!model.columns || tiles.sides.side(in: tiles.focused) == nil)
+            item("Move Thread to a Panel", "panels.side_out")
+                .disabled(!model.columns || tiles.threads.thread(in: tiles.focused) == nil)
             item("Even Out", "panels.even")
             Divider()
             arrows("Focus", "panels.focus_")
@@ -589,7 +589,7 @@ struct TileKeys: View {
             case "panels.split_down": tiles.split(.v)
             case "panels.close": tiles.close()
             case "panels.reopen": tiles.reopen()
-            case "panels.side_out": tiles.moveSideOut()
+            case "panels.side_out": tiles.moveThreadOut()
             case "panels.even": tiles.even()
             default:
                 guard let d = PanelDirection(action: id) else { return }

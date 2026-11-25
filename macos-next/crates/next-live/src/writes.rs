@@ -118,17 +118,8 @@ fn provisional(st: &State, post: &str, side: bool) -> Option<Pin> {
         st.sides.values().find_map(|s| s.posts.iter().find(|p| p.id == post).map(|p| (s.thread.clone(), p.clone())))
     });
     let (thread, p) = found?;
-    let (channel, title) = st
-        .threads
-        .iter()
-        .find_map(|(c, ts)| ts.iter().find(|t| t.id == thread).map(|t| (c.clone(), t.title.clone())))
-        .or_else(|| st.extra.get(&thread).map(|t| (t.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(), t.title.clone())))
-        .unwrap_or_default();
-    let ch_name = st.channels.iter().find(|c| c.id == channel).map(|c| {
-        if next_board::is_dm(c) { "a DM".to_string() } else { format!("#{}", c.name.as_deref().unwrap_or_default()) }
-    });
-    let ch = ch_name.as_deref().map(|n| (channel.as_str(), n));
-    Some(next_board::writes::provisional(&p, &thread, &title, ch, None, side, next_board::unix_now()))
+    let title = crate::find(st, &thread).map(|c| if next_board::is_dm(c) { "a DM".to_string() } else { next_board::title(c) }).unwrap_or_default();
+    Some(next_board::writes::provisional(&p, &thread, &title, None, None, side, next_board::unix_now()))
 }
 
 fn set_pin(st: &mut State, post: &str, pin: Option<Pin>) {
@@ -226,7 +217,7 @@ pub(crate) fn pin(shared: &Arc<Shared>, client: &Client, post: &str, side: bool)
     let (p1, p2) = (post.to_string(), post.to_string());
     send(shared, client, Job {
         method: "PinPost",
-        req: json!({"post": post_ref(post), "side": side}),
+        req: json!({"post": post_ref(post), "withThread": side}),
         late: None,
         back: Box::new(move |st, e| {
             (pinned(st, &p1) == Some(side)).then(|| {
@@ -277,6 +268,8 @@ fn set_follow(st: &mut State, root: &str, on: bool) {
     list.retain(|r| r != root);
     if on {
         list.push(root.to_string());
+    } else if let Some(shown) = &mut st.followed {
+        shown.retain(|f| f.root != root);
     }
 }
 
@@ -333,7 +326,12 @@ pub(crate) fn stop(shared: &Arc<Shared>, client: &Client, pane: &str) -> Result<
 pub(crate) fn follows_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: pb::ListFollowsResponse = call(client, "ListFollows", json!({}))?;
     let roots: Vec<String> = got.follows.iter().filter_map(|f| f.post.as_option().map(|p| p.id.clone())).filter(|id| !id.is_empty()).collect();
-    shared.state.lock().unwrap().follows = Some(roots);
+    let list = next_board::followed::of(&got);
+    let mut st = shared.state.lock().unwrap();
+    st.follows = Some(roots);
+    st.followed = Some(list);
+    drop(st);
+    shared.changed();
     Ok(())
 }
 
@@ -346,6 +344,8 @@ pub(crate) fn follow_updated(shared: &Shared, f: &pb::event::FollowUpdated) {
         set_follow(&mut st, &root, f.follow.is_set());
         drop(st);
         shared.changed();
+        // and its row in Threads, as core has it now
+        shared.want(crate::Want::Follows);
     }
 }
 
@@ -373,25 +373,23 @@ mod tests {
         next_device::stand_in::core(move |method, path, body| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             let linked = json!({"members": [{"id": "mem_5", "handle": "velocity", "name": "Velocity"}],
-                "channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}],
-                "threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]});
-            let pin = |post: &str, side: bool| json!({"post": {"id": post}, "thread": {"id": "thr_9"}, "channel": {"id": "ch_2"},
-                "side": side, "pinnedAt": "2026-11-07T00:00:00Z", "author": {"id": "mem_5"}, "excerpt": "core's words"});
+                "channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]});
+            let pin = |post: &str, side: bool| json!({"post": {"id": post}, "channel": {"id": "ch_9"},
+                "withThread": side, "pinnedAt": "2026-11-07T00:00:00Z", "author": {"id": "mem_5"}, "excerpt": "core's words"});
             let refused = || (422, json!({"error": {"code": "invalid_request", "message": "not today"}}));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/v1/workspaces/ws_1/threads") => {
-                    (200, json!({"threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]}))
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    (200, json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [
-                    {"id": "post_1", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "first\nwords"}}]},
-                    {"id": "post_2", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "second"}}]}]})),
+                    {"id": "post_1", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "first\nwords"}}]},
+                    {"id": "post_2", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "second"}}]}]})),
                 ("GET", "/v1/workspaces/ws_1/pins") => (200, json!({"postPins": [pin("post_2", false)], "linked": linked})),
-                ("GET", "/v1/workspaces/ws_1/follows") => (200, json!({"follows": [{"post": {"id": "post_2"}, "thread": {"id": "thr_9"}}]})),
+                ("GET", "/v1/workspaces/ws_1/follows") => (200, json!({"follows": [{"post": {"id": "post_2"}, "channel": {"id": "ch_9"}}]})),
                 ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") && !r.contains("/reactions") => {
                     let post = r.rsplit('/').next().unwrap_or_default();
-                    (200, json!({"post": {"id": post, "thread": {"id": "thr_9"}}}))
+                    (200, json!({"post": {"id": post, "channel": {"id": "ch_9"}}}))
                 }
                 (_, r) if r.contains("/reactions") => {
                     // turned down or not as it comes in (a write still on its way isn't caught by a later refuse)
@@ -425,7 +423,7 @@ mod tests {
 
     /// a post's reactions as the board shows them: each emoji and who's on it
     fn reactions_of(b: &LiveBoard, post: &str) -> Vec<(String, Vec<String>)> {
-        b.activity("thr_9")
+        b.activity("ch_9")
             .into_iter()
             .filter(|a| a.post.as_option().is_some_and(|p| p.id == post))
             .flat_map(|a| a.reactions)
@@ -444,10 +442,9 @@ mod tests {
         let (url, seen) = core(refuse.clone());
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
-        b.threads("ch_2");
-        until("the channel's threads", || b.threads("ch_2").len() == 1);
-        b.posts("thr_9");
-        until("the thread's posts", || b.posts("thr_9").len() == 2);
+        until("your channels", || b.channels().len() == 1);
+        b.posts("ch_9");
+        until("the thread's posts", || b.posts("ch_9").len() == 2);
         (b, seen, refuse)
     }
 
@@ -458,11 +455,11 @@ mod tests {
         b.pin_post("post_1", false).unwrap();
         assert_eq!(b.pinned("post_1"), Some(false), "at once");
         let row = b.pins().unwrap()[0].clone();
-        assert_eq!((row.post.as_str(), row.excerpt.as_str(), row.place()), ("post_1", "first words", "Planning · #pm-velocity".into()));
+        assert_eq!((row.post.as_str(), row.excerpt.as_str(), row.place()), ("post_1", "first words", "Planning".into()));
         until("PinPost", || !writes(&seen).is_empty());
         let (m, path, body) = writes(&seen)[0].clone();
         assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/posts/post_1:pin"));
-        assert_eq!(body["side"], json!(false));
+        assert_eq!(body["withThread"], json!(false));
         until("core's row", || b.pins().unwrap()[0].excerpt == "core's words");
         assert_eq!(b.pins().unwrap()[0].author_name, "Velocity", "named from core's linked");
         // the side thread's pin, then unpinned: in that order on core
@@ -471,7 +468,7 @@ mod tests {
         assert_eq!(b.pinned("post_1"), None);
         until("both", || writes(&seen).len() == 3);
         let w = writes(&seen);
-        assert_eq!((w[1].1.as_str(), w[1].2["side"].clone()), ("/v1/workspaces/ws_1/posts/post_1:pin", json!(true)));
+        assert_eq!((w[1].1.as_str(), w[1].2["withThread"].clone()), ("/v1/workspaces/ws_1/posts/post_1:pin", json!(true)));
         assert_eq!(w[2].1, "/v1/workspaces/ws_1/posts/post_1:unpin");
         assert!(b.take_refused().is_empty());
     }
@@ -531,7 +528,7 @@ mod tests {
     #[test]
     fn in_a_scratch_thread_board_a_reaction_there_goes_out_and_one_elsewhere_is_refused_saying_so() {
         let (b, seen, _) = board();
-        let mut b = b.with_writes(pointman_client::Writes::Thread("thr_9".into()));
+        let mut b = b.with_writes(pointman_client::Writes::Thread("ch_9".into()));
         assert_eq!(b.react("post_1", "👀"), Ok(true));
         until("CreateReaction", || !writes(&seen).is_empty());
         let asked: Vec<String> = seen.lock().unwrap().iter().map(|(m, p, _)| format!("{m} {p}")).collect();
@@ -539,7 +536,7 @@ mod tests {
         assert_eq!(writes(&seen)[0].1, "/v1/workspaces/ws_1/posts/post_1/reactions");
         until("core's answer", || reactions_of(&b, "post_1").first().is_some_and(|(_, by)| by.len() == 2));
         assert!(b.take_refused().is_empty(), "nothing said");
-        let mut elsewhere = b.with_writes(pointman_client::Writes::Thread("thr_43983".into()));
+        let mut elsewhere = b.with_writes(pointman_client::Writes::Thread("ch_43983".into()));
         let before = reactions_of(&elsewhere, "post_2");
         let said = elsewhere.react("post_2", "👀").unwrap_err();
         assert!(said.starts_with("Not sent: "), "{said}");

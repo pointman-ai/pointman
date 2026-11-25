@@ -59,7 +59,7 @@ while (( $# )); do
   shift
 done
 [[ $sign == (|devid|adhoc) ]] || { print -u2 "install-next: --sign is devid or adhoc"; exit 2 }
-[[ $writes == (keep|all|thr_<->) ]] || { print -u2 "install-next: --writes is all, keep or a thread id (thr_…)"; exit 2 }
+[[ $writes == (keep|all|ch_<->) ]] || { print -u2 "install-next: --writes is all, keep or a channel id (ch_…)"; exit 2 }
 [[ $app == *.app ]] || { print -u2 "install-next: --app must end in .app"; exit 2 }
 
 dir=${app:h}

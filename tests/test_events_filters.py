@@ -11,20 +11,18 @@ from tests.test_board import env  # noqa: F401  (env is a fixture)
 E = "/v1/workspaces/ws_1/events"
 
 
-def thread(env) -> tuple[str, str]:
-    """A thread in #general: (its id, the cursor from just after it)."""
+def channel(env) -> tuple[str, str]:
+    """A channel with a first post: (its id, the cursor from just after it)."""
     c, james = env["client"], env["james"]
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
-                   if ch.get("name") == "general")
-    t = c.post("/v1/workspaces/ws_1/threads", json={"channel": {"id": general}, "title": "Loft",
-                                                    "blocks": [{"text": {"markdown": "Too blue?"}}]},
-               headers=james).json()["thread"]
-    return t["id"], c.get(E, headers=james).json()["next"]["id"]
+    made = c.post("/v1/workspaces/ws_1/channels", json={"name": "Loft", "blocks": [{"text": {"markdown": "Too blue?"}}]},
+                  headers=james)
+    assert made.status_code == 201, made.text
+    return made.json()["channel"]["id"], c.get(E, headers=james).json()["next"]["id"]
 
 
 def kinds(page: dict) -> list[str]:
-    """Each event's kind: its payload's JSON name (threadPresent)."""
-    return [next(k for k in e if k not in {"id", "time", "workspace", "channel", "thread"})
+    """Each event's kind: its payload's JSON name (channelPresent)."""
+    return [next(k for k in e if k not in {"id", "time", "workspace", "channel", "inThread"})
             for e in page.get("events", [])]
 
 
@@ -48,13 +46,13 @@ def scene_id(env) -> int:
 
 def test_kinds_an_app_never_wants_are_left_out_and_the_cursor_moves_past_them(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    tid, after = thread(env)
+    cid, after = channel(env)
     happened(env, "work.updated", scene_id(env))
-    happened(env, "thread.present", int(tid[4:]))
+    happened(env, "channel.present", int(cid[3:]))
     every = c.get(E, params={"after": after}, headers=james).json()
-    assert kinds(every) == ["workUpdated", "threadPresent"]
+    assert kinds(every) == ["workUpdated", "channelPresent"]
     some = c.get(E, params={"after": after, "skip": ["work_updated", "run_updated"]}, headers=james).json()
-    assert kinds(some) == ["threadPresent"] and some["next"] == every["next"]
+    assert kinds(some) == ["channelPresent"] and some["next"] == every["next"]
     # only skipped ones since: nothing, with the cursor past them, even from a long poll
     happened(env, "work.updated", scene_id(env))
     began = time.monotonic()
@@ -69,22 +67,22 @@ def test_kinds_an_app_never_wants_are_left_out_and_the_cursor_moves_past_them(en
 
 def test_kinds_that_can_wait_gather_and_a_post_answers_at_once(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    tid, after = thread(env)
-    batch = {"batch": ["thread_status", "thread_present", "run_updated"]}
+    cid, after = channel(env)
+    batch = {"batch": ["channel_status", "channel_present", "run_updated"]}
     # only those: they come together once they've gathered for batch_wait
-    happened(env, "thread.present", int(tid[4:]))
-    timer = threading.Timer(0.3, happened, (env, "thread.status", int(tid[4:])))
+    happened(env, "channel.present", int(cid[3:]))
+    timer = threading.Timer(0.3, happened, (env, "channel.status", int(cid[3:])))
     timer.start()
     began = time.monotonic()
     page = c.get(E, params={"after": after, "wait": "20s", "batch_wait": "1.5s", **batch}, headers=james).json()
     took = time.monotonic() - began
     timer.join()
-    assert kinds(page) == ["threadPresent", "threadStatus"], page
+    assert kinds(page) == ["channelPresent", "channelStatus"], page
     assert 1.4 <= took < 12, took
     # one of them, then a post: the post answers at once, with what had gathered
-    happened(env, "thread.present", int(tid[4:]))
+    happened(env, "channel.present", int(cid[3:]))
     timer = threading.Timer(0.5, lambda: c.post("/v1/workspaces/ws_1/posts", headers=scene, json={
-        "thread": {"id": tid}, "blocks": [{"text": {"markdown": "warmer"}}]}))
+        "channel": {"id": cid}, "blocks": [{"text": {"markdown": "warmer"}}]}))
     timer.start()
     began = time.monotonic()
     page = c.get(E, params={"after": page["next"]["id"], "wait": "25s", "batch_wait": "20s", **batch},
@@ -92,9 +90,9 @@ def test_kinds_that_can_wait_gather_and_a_post_answers_at_once(env):  # noqa: F8
     took = time.monotonic() - began
     timer.join()
     got = kinds(page)
-    assert got[0] == "threadPresent" and "postCreated" in got and took < 15, (got, took)
+    assert got[0] == "channelPresent" and "postCreated" in got and took < 15, (got, took)
     # without `wait`, nothing waits; without `batch`, nothing gathers
-    happened(env, "thread.present", int(tid[4:]))
+    happened(env, "channel.present", int(cid[3:]))
     began = time.monotonic()
     assert len(kinds(c.get(E, params={"after": page["next"]["id"], **batch}, headers=james).json())) == 1
     assert len(kinds(c.get(E, params={"after": page["next"]["id"], "wait": "20s"}, headers=james).json())) == 1

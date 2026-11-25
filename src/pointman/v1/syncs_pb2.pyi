@@ -14,11 +14,10 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Sync(_message.Message):
-    __slots__ = ("id", "path", "channel", "thread", "created_by", "created_at", "include_existing", "paused", "last_synced_at")
+    __slots__ = ("id", "path", "channel", "created_by", "created_at", "include_existing", "paused", "last_synced_at")
     ID_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     INCLUDE_EXISTING_FIELD_NUMBER: _ClassVar[int]
@@ -27,13 +26,12 @@ class Sync(_message.Message):
     id: str
     path: str
     channel: _refs_pb2.ChannelRef
-    thread: _refs_pb2.ThreadRef
     created_by: _refs_pb2.MemberRef
     created_at: _timestamp_pb2.Timestamp
     include_existing: bool
     paused: bool
     last_synced_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., path: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., created_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., include_existing: _Optional[bool] = ..., paused: _Optional[bool] = ..., last_synced_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., path: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., created_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., include_existing: _Optional[bool] = ..., paused: _Optional[bool] = ..., last_synced_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class Folder(_message.Message):
     __slots__ = ("root", "path", "updated_at", "entries")

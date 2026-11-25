@@ -5,7 +5,7 @@
 
 use serde_json::json;
 
-use crate::{Board, Channel, FixtureBoard, Post, Thread, from, iso, unix_now};
+use crate::{Board, Channel, FixtureBoard, Post, from, iso, unix_now};
 
 /// Core's rule for a channel's name (board.py's `CHANNEL_NAME`): lower case letters, numbers, - and _, up to 64, the
 /// first a letter or a number.
@@ -43,57 +43,37 @@ impl FixtureBoard {
         self.next_made
     }
 
-    /// CreateThread: the thread first in its channel's list, its first post (the words, if any) in its posts.
-    pub(crate) fn make_thread(&mut self, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
+    /// CreateChannel: the channel (you in it), its first post when there are words (names are kept as typed, trimmed,
+    /// and may repeat).
+    pub(crate) fn make_channel(&mut self, name: &str, topic: Option<&str>, text: &str) -> Result<Channel, String> {
         if let Some(why) = &self.create_refuse {
             return Err(why.clone());
         }
-        if !self.channels.iter().any(|c| c.id == channel) {
-            return Err("no such channel".into());
-        }
-        let title = title.trim();
-        if title.is_empty() {
-            return Err("title: value length must be at least 1 characters".into());
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("name: value length must be at least 1 characters".into());
         }
         let n = self.made_id();
-        let id = format!("thr_{}", 40_000 + n);
+        let id = format!("ch_{}", 40_000 + n);
         let now = iso(unix_now());
         let me = self.me();
         let text = text.trim();
-        self.next_post += 1;
-        let blocks = if text.is_empty() { json!([]) } else { json!([{"id": format!("block_{}", self.next_post), "text": {"markdown": text}}]) };
-        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": id},
-            "author": {"id": "mem_2", "name": me}, "createdAt": now, "blocks": blocks}));
-        let preview: String = text.chars().take(90).collect();
-        let thread: Thread = from(json!({"id": id, "channel": {"id": channel}, "title": title,
-            "startedBy": {"id": "mem_2", "name": me}, "createdAt": now, "replies": 0,
-            "preview": if preview.is_empty() { None } else { Some(preview) }, "lastPostAt": now}));
-        self.threads.insert(0, (channel.to_string(), thread.clone()));
-        self.posts.push((id, std::sync::Arc::new(vec![post])));
-        if let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) {
-            c.thread_count += 1;
-        }
-        self.changes += 1;
-        Ok(thread)
-    }
-
-    /// CreateChannel: a channel of that name (as core keeps it) and topic, with no threads yet; a name that's taken
-    /// (by a channel, not a DM) is refused.
-    pub(crate) fn make_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
-        if let Some(why) = &self.create_refuse {
-            return Err(why.clone());
-        }
-        let name = channel_name(name)?;
-        if self.channels.iter().any(|c| !crate::is_dm(c) && c.name.as_deref() == Some(name.as_str())) {
-            return Err(format!("#{name} already exists"));
-        }
-        let n = self.made_id();
-        let mut v = json!({"id": format!("ch_{}", 100 + n), "kind": "KIND_CHANNEL", "name": name, "threadCount": 0});
-        if let Some(t) = topic.filter(|t| !t.is_empty()) {
+        let mut v = json!({"id": id, "kind": "KIND_CHANNEL", "name": name, "joined": true, "lastPostAt": now,
+            "createdBy": {"id": "mem_2", "name": me}, "createdAt": now, "postCount": if text.is_empty() { 0 } else { 1 }});
+        if let Some(t) = topic.map(str::trim).filter(|t| !t.is_empty()) {
             v["topic"] = json!(t);
         }
+        let mut posts = vec![];
+        if !text.is_empty() {
+            self.next_post += 1;
+            let post: Post = from(json!({"id": format!("post_{}", self.next_post), "channel": {"id": id},
+                "author": {"id": "mem_2", "name": me}, "createdAt": now,
+                "blocks": [{"id": format!("block_{}", self.next_post), "text": {"markdown": text}}]}));
+            posts.push(post);
+        }
         let channel: Channel = from(v);
-        self.channels.push(channel.clone());
+        self.channels.insert(0, channel.clone());
+        self.posts.push((id, std::sync::Arc::new(posts)));
         self.changes += 1;
         Ok(channel)
     }
@@ -114,9 +94,10 @@ impl FixtureBoard {
             return Ok(c.clone());
         }
         let n = self.made_id();
-        let channel: Channel = from(json!({"id": format!("ch_{}", 100 + n), "kind": "KIND_DM",
-            "members": [{"id": m.id, "name": m.handle}], "threadCount": 0}));
-        self.channels.push(channel.clone());
+        let channel: Channel = from(json!({"id": format!("ch_{}", 40_000 + n), "kind": "KIND_DM", "joined": true,
+            "members": [{"id": m.id, "name": m.handle}], "createdAt": iso(unix_now())}));
+        self.channels.insert(0, channel.clone());
+        self.posts.push((channel.id.clone(), std::sync::Arc::new(vec![])));
         self.changes += 1;
         Ok(channel)
     }
@@ -128,69 +109,57 @@ mod tests {
     use crate::{Board, post_text};
 
     #[test]
-    fn a_new_thread_is_first_in_its_channel_with_its_first_post() {
+    fn a_new_channel_is_yours_with_its_first_post() {
         let mut b = FixtureBoard::new();
-        let before = b.threads("ch_3").len();
-        let count = b.channels().iter().find(|c| c.id == "ch_3").unwrap().thread_count;
+        let before = b.channels().len();
         let v = b.version();
-        let t = b.start_thread("ch_3", "  Launch plan ", " Who's on it?\n").unwrap();
-        assert_eq!(t.title, "Launch plan", "trimmed, as Swift sends it");
-        assert_eq!(t.channel.as_option().map(|c| c.id.as_str()), Some("ch_3"));
-        let list = b.threads("ch_3");
-        assert_eq!((list.len(), list[0].id.as_str()), (before + 1, t.id.as_str()), "first in its channel");
-        let posts = b.posts(&t.id);
+        let out = crate::Outgoing { text: " Who's on it?\n".into(), ..Default::default() };
+        let c = b.create_channel_with("  Launch plan ", Some("Getting it out"), &out, &[]).unwrap();
+        assert_eq!((c.name.as_deref(), c.topic.as_deref(), c.joined, c.post_count), (Some("Launch plan"), Some("Getting it out"), true, 1), "named as typed, trimmed");
+        assert!(!crate::is_dm(&c));
+        let list = b.channels();
+        assert_eq!((list.len(), list[0].id.as_str()), (before + 1, c.id.as_str()), "one of yours, the newest first");
+        let posts = b.posts(&c.id);
         assert_eq!(posts.len(), 1);
         assert_eq!(post_text(&posts[0]), "Who's on it?");
-        assert_eq!(b.channels().iter().find(|c| c.id == "ch_3").unwrap().thread_count, count + 1);
+        assert_eq!(posts[0].channel.as_option().map(|r| r.id.as_str()), Some(c.id.as_str()));
         assert!(b.version() > v, "views see it");
-        // a title alone starts one too, with an empty first post
-        let t2 = b.start_thread("ch_3", "Just a title", "").unwrap();
-        assert_ne!(t2.id, t.id);
-        assert!(b.posts(&t2.id)[0].blocks.is_empty());
+        assert!(crate::sidebar_groups::group_of(&b.groups(), &c.id).is_none(), "in none of your groups");
+        // a name alone makes one too, with no posts
+        let c2 = b.create_channel("Just a name", None).unwrap();
+        assert_ne!(c2.id, c.id);
+        assert!(b.posts(&c2.id).is_empty() && c2.post_count == 0);
     }
 
+    /// Names are kept as typed and may repeat (docs/dev/flatter-board.md), so no name is taken.
     #[test]
-    fn a_thread_is_refused_where_core_refuses_it() {
-        let mut b = FixtureBoard::new();
-        let n = b.threads("ch_3").len();
-        assert_eq!(b.start_thread("ch_nope", "A", "b").unwrap_err(), "no such channel");
-        assert_eq!(b.start_thread("ch_3", "   ", "b").unwrap_err(), "title: value length must be at least 1 characters");
-        b.create_refuse = Some("This device is offline.".into());
-        assert_eq!(b.start_thread("ch_3", "A", "b").unwrap_err(), "This device is offline.");
-        assert_eq!(b.threads("ch_3").len(), n, "nothing made");
-    }
-
-    #[test]
-    fn a_new_channel_is_named_as_core_names_it_and_a_taken_name_is_refused() {
+    fn a_channels_name_is_kept_as_typed_and_may_repeat() {
         let mut b = FixtureBoard::new();
         let n = b.channels().len();
-        let c = b.create_channel("#Look Dev", Some("Looks for the app")).unwrap();
-        assert_eq!((c.name.as_deref(), c.topic.as_deref()), (Some("look-dev"), Some("Looks for the app")));
-        assert!(!crate::is_dm(&c));
-        assert_eq!(b.channels().len(), n + 1);
-        assert!(b.channels().iter().any(|x| x.id == c.id));
-        assert!(b.threads(&c.id).is_empty());
-        // no topic: none
-        assert_eq!(b.create_channel("thumbnails", None).unwrap().topic, None);
-        assert_eq!(b.create_channel("ideas", Some("")).unwrap().topic, None);
-        // taken: refused in core's words, nothing made
-        assert_eq!(b.create_channel("General", None).unwrap_err(), "#general already exists");
-        assert_eq!(b.create_channel("look dev", None).unwrap_err(), "#look-dev already exists");
-        assert_eq!(b.create_channel("what?", None).unwrap_err(), "channel names are lowercase letters, numbers, - and _ (up to 64)");
-        assert_eq!(b.create_channel("   ", None).unwrap_err(), "channel names are lowercase letters, numbers, - and _ (up to 64)");
-        assert!(b.create_channel("ch_12", None).unwrap_err().starts_with("#ch_12 looks like an id"));
-        assert_eq!(b.channels().len(), n + 3);
-        // a DM's members' names aren't a channel's name
-        assert!(b.create_channel("airlane", None).is_ok());
+        let a = b.create_channel("Look Dev", None).unwrap();
+        let again = b.create_channel("Look Dev", Some("  ")).unwrap();
+        assert_eq!((a.name.as_deref(), again.name.as_deref(), again.topic), (Some("Look Dev"), Some("Look Dev"), None));
+        assert_ne!(a.id, again.id);
+        assert_eq!(b.channels().len(), n + 2);
+    }
+
+    #[test]
+    fn a_channel_is_refused_where_core_refuses_it() {
+        let mut b = FixtureBoard::new();
+        let n = b.channels().len();
+        assert_eq!(b.create_channel("   ", None).unwrap_err(), "name: value length must be at least 1 characters");
+        b.create_refuse = Some("This device is offline.".into());
+        assert_eq!(b.create_channel("A", None).unwrap_err(), "This device is offline.");
+        assert_eq!(b.channels().len(), n, "nothing made");
     }
 
     #[test]
     fn a_dm_is_the_one_you_have_else_a_new_one() {
         let mut b = FixtureBoard::new();
         let n = b.channels().len();
-        // the fixture's DM with airlane (ch_11)
-        assert_eq!(b.open_dm("airlane").unwrap().id, "ch_11");
-        assert_eq!(b.open_dm("@airlane").unwrap().id, "ch_11", "an @ or not");
+        // the fixture's DM with airlane (ch_36001)
+        assert_eq!(b.open_dm("airlane").unwrap().id, "ch_36001");
+        assert_eq!(b.open_dm("@airlane").unwrap().id, "ch_36001", "an @ or not");
         assert_eq!(b.channels().len(), n, "nothing new");
         // someone you've no DM with: a new one, then that one again
         let dm = b.open_dm("velocity").unwrap();
@@ -215,9 +184,8 @@ mod tests {
             fn projects(&self) -> Vec<crate::Project> { vec![] }
             fn channels(&self) -> Vec<Channel> { vec![] }
             fn groups(&self) -> Vec<crate::Group> { vec![] }
-            fn threads(&self, _: &str) -> Vec<Thread> { vec![] }
-            fn inbox(&self) -> Vec<Thread> { vec![] }
-            fn needs_you(&self) -> Vec<Thread> { vec![] }
+            fn inbox(&self) -> Vec<Channel> { vec![] }
+            fn needs_you(&self) -> Vec<Channel> { vec![] }
             fn tasks(&self, _: &str) -> Vec<crate::Task> { vec![] }
             fn panes(&self) -> Vec<crate::Pane> { vec![] }
             fn posts(&self, _: &str) -> Vec<Post> { vec![] }
@@ -225,7 +193,6 @@ mod tests {
             fn read(&mut self, _: &str) {}
         }
         let mut b = Bare;
-        assert!(b.start_thread("ch_1", "A", "").is_err());
         assert!(b.create_channel("a", None).is_err());
         assert!(b.open_dm("a").is_err());
     }

@@ -3,7 +3,7 @@
 //! (`pane.open` with `call`), which the node answers itself; the calls' engine (extensions/engine.rs, voicelab's) does
 //! the sound; and the node reports who's in, the final captions and the end to core, on the typed API.
 //!
-//! - **Jobs:** `call.start {call, thread, agents, started_by, workspace}` takes the call (the engine readies it; the
+//! - **Jobs:** `call.start {call, channel, agents, started_by, workspace}` takes the call (the engine readies it; the
 //!   first report makes it live), `call.invite {call, agents}` brings more agents in, `call.show {call, post, blocks,
 //!   by}` shows blocks on every device (the `block` event, under `by`), `call.member {call, member, muted, hand, left}`
 //!   is a person's mute, hand or leaving, and `call.end {call, by}` ends it for everyone.
@@ -213,7 +213,7 @@ struct Agent {
 }
 
 struct Hosting {
-    thread: u64,
+    channel: u64,
     workspace: String,
     seats: HashMap<String, Seat>,
     people: BTreeMap<String, Person>,
@@ -451,8 +451,8 @@ impl Hosted {
 
     async fn start(self: &Arc<Self>, p: pb::CallStartParams) -> Outcome {
         let id = p.call.id.clone();
-        let Some(thread) = wire::thread_number(&p.thread).map(|t| t as u64) else {
-            return failed(format!("call.start {id}: no thread"));
+        let Some(channel) = wire::channel_number(&p.channel).map(|c| c as u64) else {
+            return failed(format!("call.start {id}: no channel"));
         };
         let workspace = p.workspace.id.clone();
         if workspace.is_empty() {
@@ -470,7 +470,7 @@ impl Hosted {
             calls.insert(
                 id.clone(),
                 Hosting {
-                    thread,
+                    channel,
                     workspace: workspace.clone(),
                     seats: HashMap::new(),
                     people: BTreeMap::new(),
@@ -489,7 +489,7 @@ impl Hosted {
         tokio::spawn(self.clone().reporter(id.clone(), workspace, rx));
         tokio::spawn(asker(self.engine.clone(), id.clone(), asked));
         let (answer, answered) = oneshot::channel();
-        let params = json!({"call": id, "thread": format!("thr_{thread}"), "agents": agents});
+        let params = json!({"call": id, "channel": format!("ch_{channel}"), "agents": agents});
         let _ = asks.send(Ask { method: "engine.start", params, answer: Some(answer) });
         drop(asks);
         let started = answered.await.unwrap_or_else(|_| Err("the call ended first".into()));
@@ -517,7 +517,7 @@ impl Hosted {
             }
         });
         info!(
-            "call {id} hosted here, in thread {thread}, started by {}, with {}",
+            "call {id} hosted here, in channel {channel}, started by {}, with {}",
             p.started_by.name,
             if agents.is_empty() { "no agents".to_string() } else { agents.join(", ") }
         );
@@ -740,14 +740,14 @@ impl Hosted {
 
     // ------------------------------------------------------------------ panes
 
-    /// A call pane may open here for this person: the call is hosted here. Its thread (the agents join in it).
+    /// A call pane may open here for this person: the call is hosted here. Its channel (the agents join in it).
     pub fn check_open(&self, call: &str, person: &str) -> Result<u64, String> {
         if person.is_empty() {
             return Err("a call's pane opens for a person (viewer.person)".into());
         }
         let calls = self.calls.lock().unwrap();
         let c = calls.get(call).ok_or_else(|| format!("{call} isn't hosted on this machine"))?;
-        Ok(c.thread)
+        Ok(c.channel)
     }
 
     /// A call pane opened, its key checked: from now on its events go to `sound`. A person's earlier pane in the
@@ -1357,7 +1357,7 @@ mod tests {
     fn start_job() -> Command {
         job(
             "call.start",
-            json!({"call": {"id": "call_7"}, "thread": {"id": "thr_4159"}, "agents": [{"name": "scout"}],
+            json!({"call": {"id": "call_7"}, "channel": {"id": "ch_4159"}, "agents": [{"name": "scout"}],
                    "startedBy": {"name": "james"}, "workspace": {"id": "ws_1"}}),
         )
     }
@@ -1391,7 +1391,7 @@ mod tests {
         // the engine readies it with its agents, and the first report (nobody in) makes it live
         assert_eq!(
             r.engine.asked.lock().unwrap()[0],
-            ("engine.start".into(), json!({"call": "call_7", "thread": "thr_4159", "agents": ["scout"]}))
+            ("engine.start".into(), json!({"call": "call_7", "channel": "ch_4159", "agents": ["scout"]}))
         );
         until("live", || r.core.of("CallService.ReportCall").len() == 1).await;
         let live = &r.core.of("CallService.ReportCall")[0];
@@ -1403,7 +1403,7 @@ mod tests {
 
         // a pane opens for someone it doesn't host: refused
         assert!(r.hosted.check_open("call_8", "james").is_err());
-        assert_eq!(r.hosted.check_open("call_7", "james").unwrap(), 4159, "its agents join in its thread");
+        assert_eq!(r.hosted.check_open("call_7", "james").unwrap(), 4159, "its agents join in its channel");
         let p1 = pane("pane_1");
         r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();
         assert!(r.engine.methods().iter().all(|m| m != "engine.seat"), "seated once a path attaches");
@@ -1634,7 +1634,7 @@ mod tests {
         r.hosted.perform(&start_job()).await;
         let mut second = start_job();
         second.params["call"] = json!({"id": "call_8"});
-        second.params["thread"] = json!({"id": "thr_12"});
+        second.params["channel"] = json!({"id": "ch_12"});
         r.hosted.perform(&second).await;
         let p1 = pane("pane_1");
         r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();

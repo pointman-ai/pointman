@@ -194,21 +194,19 @@ def change(conn, registry, p, workspace_id: int, handle: str, action: str, ext: 
         f"**{handle}** no longer has {ext}: its session restarts without it once it's idle."
 
 
-def run(conn, registry, p, text: str, *, thread_id: int | None, workspace_id: int) -> int | None:
-    """A post that's /agent does that, and is posted as a note of it: returns the note's id, or None if
-    the text is an ordinary post. Inside the caller's transaction."""
+def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None = None,
+        workspace_id: int) -> int | None:
+    """A post that's /agent does that, and is posted as a note of it in the channel (in_thread: a reply in that
+    post's thread): returns the note's id, or None if the text is an ordinary post. Inside the caller's
+    transaction."""
     parsed = parse(text)
     if parsed is None:
         return None
-    if thread_id is None:
-        raise board.BoardError("/agent goes in a thread: reply with it there")
     said = change(conn, registry, p, workspace_id, *parsed)
-    root = board.message(conn, thread_id)
     meta = {"agent_notes": {"agent": parsed[0]}} if parsed[1] == "notes" else \
         {"agent_profile": {"agent": parsed[0], "profile": None if parsed[2] == "none" else parsed[2]}} \
         if parsed[1] == "profile" else {"agent_extension": dict(zip(("agent", "action", "extension"), parsed))}
-    return board.post(conn, root["channel_id"], p.member_id, f"🧩 {said}", thread_id=root["thread_id"] or root["id"],
-                      meta=meta)
+    return board.post(conn, channel_id, p.member_id, f"🧩 {said}", in_thread=in_thread, meta=meta)
 
 
 def listing(conn, registry, workspace_id: int) -> dict:

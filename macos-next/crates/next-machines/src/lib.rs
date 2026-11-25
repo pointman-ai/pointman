@@ -361,7 +361,7 @@ impl MachinesView {
                 self.set_open(m, *f, !open);
             }
             Stop::Agent(i) => {
-                if let Some(t) = self.shown.arrivals.get(*i).and_then(|e| e.thread.as_option()) {
+                if let Some(t) = self.shown.arrivals.get(*i).and_then(|e| e.channel.as_option()) {
                     cx.emit(MachinesEvent::OpenThread { thread: t.id.clone() });
                 }
             }

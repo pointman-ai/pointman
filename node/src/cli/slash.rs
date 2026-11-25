@@ -2,7 +2,7 @@
 //! always mirror each other"). `pointman pin`, `unpin`, `github`, `agent`, `machine rename` and an extension's own
 //! (`pointman rota usage`) each make the slash command's text, in the same words, and run it through core's
 //! CommandService.RunCommand (`POST …/commands/{command}:run`) as you, approved on your device, as `pointman spawn`
-//! does. Core runs it through the handler a post uses. `--thread` is the thread a thread-bound one runs in. /token, /member add|remove and /pair make a token
+//! does. Core runs it through the handler a post uses. `--channel` is the channel a channel-bound one runs in. /token, /member add|remove and /pair make a token
 //! or a pairing, which only the apps do (commands.json's `app`), so they have no `pointman` form (James, [13870]).
 
 use anyhow::{anyhow, bail, Result};
@@ -15,23 +15,28 @@ pub fn run_route(command: &str) -> String {
     format!("/v1/workspaces/{{ws}}/commands/{command}:run")
 }
 
-/// A slash command to run: its text and, for a thread-bound one, its thread (`thr_N`).
+/// A slash command to run: its text and, for a channel-bound one, its channel (`ch_N`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slash {
     pub text: String,
-    pub thread: Option<String>,
+    pub channel: Option<String>,
 }
 
 impl Slash {
-    fn new(text: String, thread: Option<&str>) -> Result<Slash> {
-        Ok(Slash { text, thread: thread.map(thread_ref).transpose()? })
+    fn new(text: String, channel: Option<&str>) -> Result<Slash> {
+        Ok(Slash { text, channel: channel.map(channel_ref).transpose()? })
     }
 }
 
-/// A thread as /v1 names it (thr_N), from its number as typed (4841, thr_4841, [4841]).
-pub fn thread_ref(t: &str) -> Result<String> {
-    let n = t.trim().trim_start_matches("thr_").trim_matches(|c| c == '[' || c == ']');
-    n.parse::<u64>().map(|n| format!("thr_{n}")).map_err(|_| anyhow!("--thread: a thread's number, like 4841"))
+/// A channel as /v1 names it (ch_N), from its id as typed (ch_4841, or its number, 4841).
+pub fn channel_ref(c: &str) -> Result<String> {
+    let c = c.trim();
+    let n = c.strip_prefix("ch_").unwrap_or(c);
+    n.parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .map(|n| format!("ch_{n}"))
+        .ok_or_else(|| anyhow!("--channel: a channel's id, like ch_4841 or 4841"))
 }
 
 /// Words for a command core reads with shlex (/member, /token, /machine, /pair, an extension's): each as a shell
@@ -52,13 +57,13 @@ fn line(name: &str, words: &str) -> String {
 // ------------------------------------------------------------------------------- each command's text
 
 /// `/pin <link> [title]`.
-pub fn pin(link: &str, title: &[String], thread: &str) -> Result<Slash> {
-    Slash::new(line(&format!("/pin {}", link.trim()), &title.join(" ")), Some(thread))
+pub fn pin(link: &str, title: &[String], channel: &str) -> Result<Slash> {
+    Slash::new(line(&format!("/pin {}", link.trim()), &title.join(" ")), Some(channel))
 }
 
 /// `/unpin <link or title>`.
-pub fn unpin(pin: &[String], thread: &str) -> Result<Slash> {
-    Slash::new(format!("/unpin {}", pin.join(" ")), Some(thread))
+pub fn unpin(pin: &[String], channel: &str) -> Result<Slash> {
+    Slash::new(format!("/unpin {}", pin.join(" ")), Some(channel))
 }
 
 /// `/agent <name> [add|remove <extension> | notes <text> | profile <id|none>]`: alone, what it has; notes with no
@@ -84,14 +89,14 @@ pub fn machine_rename(old: &str, new: &str) -> Result<Slash> {
 }
 
 /// `/secrets add NAME pointman://secret/NAME`: what's said once a value is sealed here, the value never in it.
-pub fn secrets_add(name: &str, thread: Option<&str>) -> Result<Slash> {
-    Slash::new(format!("/secrets add {name} {}", pointer(name)), thread)
+pub fn secrets_add(name: &str, channel: Option<&str>) -> Result<Slash> {
+    Slash::new(format!("/secrets add {name} {}", pointer(name)), channel)
 }
 
-/// `/secrets share NAME`: one that's stored already, its pointer posted in the thread for the apps' chip (James, thread
-/// 649 [15747]); core checks you may use it, and the value never comes here.
-pub fn secrets_share(name: &str, thread: &str) -> Result<Slash> {
-    Slash::new(format!("/secrets share {name}"), Some(thread))
+/// `/secrets share NAME`: one that's stored already, its pointer posted in the channel for the apps' chip (James,
+/// thread 649 [15747]); core checks you may use it, and the value never comes here.
+pub fn secrets_share(name: &str, channel: &str) -> Result<Slash> {
+    Slash::new(format!("/secrets share {name}"), Some(channel))
 }
 
 /// A secret in the vault, as a post points at it.
@@ -103,11 +108,11 @@ pub fn pointer(name: &str) -> String {
 
 /// Core's answer to one, as you on `core` (RunCommandResponse: `reply`, and `setup` or `post`). What core turns
 /// down reads as `server: <why>`.
-pub fn send(core: &Core, text: &str, thread: Option<&str>) -> Result<Value> {
+pub fn send(core: &Core, text: &str, channel: Option<&str>) -> Result<Value> {
     let (command, args) = split(text)?;
     let mut req = json!({"command": command, "args": args});
-    if let Some(t) = thread {
-        req["thread"] = json!({"id": t});
+    if let Some(c) = channel {
+        req["channel"] = json!({"id": c});
     }
     super::typed::call(core, "CommandService.RunCommand", req)
 }
@@ -139,13 +144,13 @@ pub fn said(answer: &Value) -> String {
 pub fn run_here(slash: Result<Slash>) -> Result<()> {
     let slash = slash?;
     let core = super::board()?.as_person(card(&slash))?;
-    println!("{}", said(&send(&core, &slash.text, slash.thread.as_deref())?));
+    println!("{}", said(&send(&core, &slash.text, slash.channel.as_deref())?));
     Ok(())
 }
 
 // ------------------------------------------------------------------------------- an extension's own
 
-/// `pointman <extension> <verb> [words…] [--machine M] --thread N`, as typed.
+/// `pointman <extension> <verb> [words…] [--machine M] --channel N`, as typed.
 #[derive(Debug, PartialEq)]
 pub struct ExtensionArgs {
     pub ext: String,
@@ -153,15 +158,15 @@ pub struct ExtensionArgs {
     pub verb: Option<String>,
     pub words: Vec<String>,
     pub machine: Option<String>,
-    pub thread: Option<String>,
+    pub channel: Option<String>,
 }
 
-/// Its words and flags (`--machine M`, `--thread N`, either with `=`; `--` ends them); `-h` or `--help` asks for
+/// Its words and flags (`--machine M`, `--channel N`, either with `=`; `--` ends them); `-h` or `--help` asks for
 /// its verbs.
 pub fn extension_args(args: &[String]) -> Result<ExtensionArgs> {
     let mut it = args.iter();
     let ext = it.next().cloned().unwrap_or_default();
-    let (mut words, mut machine, mut thread, mut help, mut flags) = (vec![], None, None, false, true);
+    let (mut words, mut machine, mut channel, mut help, mut flags) = (vec![], None, None, false, true);
     while let Some(w) = it.next() {
         let mut flag = |name: &str| -> Result<Option<String>> {
             if !flags {
@@ -177,8 +182,8 @@ pub fn extension_args(args: &[String]) -> Result<ExtensionArgs> {
         };
         if let Some(m) = flag("machine")? {
             machine = Some(m);
-        } else if let Some(t) = flag("thread")? {
-            thread = Some(t);
+        } else if let Some(c) = flag("channel")? {
+            channel = Some(c);
         } else if flags && (w == "-h" || w == "--help") {
             help = true;
         } else if flags && w == "--" {
@@ -188,7 +193,7 @@ pub fn extension_args(args: &[String]) -> Result<ExtensionArgs> {
         }
     }
     let verb = if help || words.is_empty() { None } else { Some(words.remove(0)) };
-    Ok(ExtensionArgs { ext, verb, words, machine, thread })
+    Ok(ExtensionArgs { ext, verb, words, machine, channel })
 }
 
 /// An extension's verbs in core's table (ListCommands): its entry's `verbs`, or None when it has no entry there
@@ -215,9 +220,10 @@ pub fn extension(a: &ExtensionArgs, verbs: &[(String, String)]) -> Result<Slash>
     let Some(verb) = a.verb.as_deref().filter(|v| names.contains(v)) else {
         bail!("pointman {ext} takes one of: {}", names.join(", "))
     };
-    let thread = a.thread.as_deref().ok_or_else(|| anyhow!("pointman {ext} {verb} runs in a thread: --thread N"))?;
+    let channel =
+        a.channel.as_deref().ok_or_else(|| anyhow!("pointman {ext} {verb} runs in a channel: --channel N"))?;
     let words: Vec<String> = a.words.iter().chain(&a.machine).cloned().collect();
-    Slash::new(line(&format!("/{ext} {verb}"), &shell_words(&words)), Some(thread))
+    Slash::new(line(&format!("/{ext} {verb}"), &shell_words(&words)), Some(channel))
 }
 
 /// A name a slash command can have (core's ext_commands.COMMAND: `[a-z][a-z0-9_]{1,31}`), so anything else is no
@@ -256,9 +262,9 @@ pub fn extension_here(args: &[String]) -> Result<()> {
     if !has_commands(&listed, ext) {
         return Err(not_one(", and the workspace has no extension by that name with commands".into()));
     }
-    if let (Some(verb), None) = (&a.verb, &a.thread) {
-        // your device isn't asked: a thread is needed whatever the verb
-        bail!("pointman {ext} {verb} runs in a thread: --thread N");
+    if let (Some(verb), None) = (&a.verb, &a.channel) {
+        // your device isn't asked: a channel is needed whatever the verb
+        bail!("pointman {ext} {verb} runs in a channel: --channel N");
     }
     // its verbs, from core's table with this machine's own token (ListCommands takes nodes): listing them, or `--help`,
     // asks no one (TYPES-24, shipwright thread 4555 [22089])
@@ -272,7 +278,7 @@ pub fn extension_here(args: &[String]) -> Result<()> {
     };
     let slash = extension(&a, &verbs)?;
     let person = board.as_person(extension_card(ext, verb))?;
-    println!("{}", said(&send(&person, &slash.text, slash.thread.as_deref())?));
+    println!("{}", said(&send(&person, &slash.text, slash.channel.as_deref())?));
     Ok(())
 }
 
@@ -282,7 +288,7 @@ fn extension_card(ext: &str, verb: &str) -> Card {
 }
 
 fn verbs_lines(ext: &str, verbs: &[(String, String)]) -> String {
-    let mut out = vec![format!("pointman {ext} <verb> [words…] [--machine M] --thread N, as /{ext} <verb> …:")];
+    let mut out = vec![format!("pointman {ext} <verb> [words…] [--machine M] --channel N, as /{ext} <verb> …:")];
     out.extend(verbs.iter().map(|(v, summary)| format!("  {v:<12} {summary}").trim_end().to_string()));
     out.join("\n")
 }
@@ -298,10 +304,12 @@ mod tests {
     #[test]
     fn pins_as_the_slash_commands_say_them() {
         let p = pin("https://x.dev/docs", &s(&["Dev", "docs"]), "812").unwrap();
-        assert_eq!(p, Slash { text: "/pin https://x.dev/docs Dev docs".into(), thread: Some("thr_812".into()) });
-        assert_eq!(pin("pointman://thread/3", &[], "[812]").unwrap().text, "/pin pointman://thread/3");
-        assert_eq!(unpin(&s(&["Dev", "docs"]), "thr_812").unwrap().text, "/unpin Dev docs");
-        assert!(pin("https://x.dev", &[], "eight").unwrap_err().to_string().contains("a thread's number"));
+        assert_eq!(p, Slash { text: "/pin https://x.dev/docs Dev docs".into(), channel: Some("ch_812".into()) });
+        assert_eq!(pin("pointman://channel/3", &[], "ch_812").unwrap().text, "/pin pointman://channel/3");
+        assert_eq!(unpin(&s(&["Dev", "docs"]), "ch_812").unwrap().text, "/unpin Dev docs");
+        for bad in ["eight", "[812]", "thr_812", "ch_0"] {
+            assert!(pin("https://x.dev", &[], bad).unwrap_err().to_string().contains("a channel's id"), "{bad}");
+        }
     }
 
     #[test]
@@ -321,7 +329,7 @@ mod tests {
         assert!(agent("cairn", Some("add"), &[]).unwrap_err().to_string().contains("add <extension>"));
         assert!(agent("cairn", Some("profile"), &s(&["a", "b"])).is_err());
         assert!(agent("cairn", None, &s(&["x"])).is_err());
-        assert!(agent("cairn", None, &[]).unwrap().thread.is_none());
+        assert!(agent("cairn", None, &[]).unwrap().channel.is_none());
     }
 
     #[test]
@@ -333,10 +341,10 @@ mod tests {
     fn a_secret_by_its_pointer_never_its_value() {
         let s = secrets_add("GRAFANA_API_KEY", Some("812")).unwrap();
         assert_eq!(s.text, "/secrets add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY");
-        assert_eq!(s.thread.as_deref(), Some("thr_812"));
-        assert!(secrets_add("X", None).unwrap().thread.is_none());
-        let s = secrets_share("GRAFANA_API_KEY", "[812]").unwrap();
-        assert_eq!((s.text.as_str(), s.thread.as_deref()), ("/secrets share GRAFANA_API_KEY", Some("thr_812")));
+        assert_eq!(s.channel.as_deref(), Some("ch_812"));
+        assert!(secrets_add("X", None).unwrap().channel.is_none());
+        let s = secrets_share("GRAFANA_API_KEY", "ch_812").unwrap();
+        assert_eq!((s.text.as_str(), s.channel.as_deref()), ("/secrets share GRAFANA_API_KEY", Some("ch_812")));
         assert!(secrets_share("X", "general").is_err());
     }
 
@@ -361,7 +369,7 @@ mod tests {
 
     #[test]
     fn an_extensions_words_and_flags() {
-        let a = extension_args(&s(&["rota", "usage", "--thread", "812", "week", "--machine=mac-m4"])).unwrap();
+        let a = extension_args(&s(&["rota", "usage", "--channel", "812", "week", "--machine=mac-m4"])).unwrap();
         assert_eq!(
             a,
             ExtensionArgs {
@@ -369,25 +377,25 @@ mod tests {
                 verb: Some("usage".into()),
                 words: s(&["week"]),
                 machine: Some("mac-m4".into()),
-                thread: Some("812".into()),
+                channel: Some("812".into()),
             }
         );
         let verbs = vec![("usage".to_string(), "Usage by account".to_string()), ("add".into(), String::new())];
         let slash = extension(&a, &verbs).unwrap();
-        assert_eq!(slash, Slash { text: "/rota usage week mac-m4".into(), thread: Some("thr_812".into()) });
+        assert_eq!(slash, Slash { text: "/rota usage week mac-m4".into(), channel: Some("ch_812".into()) });
         // a word with a space stays one, as core's shlex reads it; `--` ends the flags
-        let a = extension_args(&s(&["linear", "add", "--thread=5", "--", "Fix it", "--machine"])).unwrap();
+        let a = extension_args(&s(&["linear", "add", "--channel=5", "--", "Fix it", "--machine"])).unwrap();
         assert_eq!((a.words.clone(), a.machine.clone()), (s(&["Fix it", "--machine"]), None));
         assert_eq!(extension(&a, &[("add".into(), String::new())]).unwrap().text, "/linear add 'Fix it' --machine");
         // no verb, or --help: its verbs, listed
         assert_eq!(extension_args(&s(&["rota"])).unwrap().verb, None);
         assert_eq!(extension_args(&s(&["rota", "usage", "--help"])).unwrap().verb, None);
-        // a verb it hasn't, and none without a thread
-        let a = extension_args(&s(&["rota", "swap", "--thread", "5"])).unwrap();
+        // a verb it hasn't, and none without a channel
+        let a = extension_args(&s(&["rota", "swap", "--channel", "5"])).unwrap();
         assert_eq!(extension(&a, &verbs).unwrap_err().to_string(), "pointman rota takes one of: usage, add");
         let a = extension_args(&s(&["rota", "usage"])).unwrap();
-        assert!(extension(&a, &verbs).unwrap_err().to_string().contains("--thread N"));
-        assert!(extension_args(&s(&["rota", "usage", "--thread"])).is_err());
+        assert!(extension(&a, &verbs).unwrap_err().to_string().contains("--channel N"));
+        assert!(extension_args(&s(&["rota", "usage", "--channel"])).is_err());
     }
 
     #[test]
@@ -418,7 +426,7 @@ mod tests {
         assert!(!c.allows("GET", "/v1/workspaces/ws_1/commands"));
         assert_eq!(
             verbs_lines("rota", &verbs_of(&table, "rota").unwrap()),
-            "pointman rota <verb> [words…] [--machine M] --thread N, as /rota <verb> …:\n  usage        Usage by \
+            "pointman rota <verb> [words…] [--machine M] --channel N, as /rota <verb> …:\n  usage        Usage by \
              account\n  add"
         );
     }

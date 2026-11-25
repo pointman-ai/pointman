@@ -1034,7 +1034,7 @@ impl Render for TerminalPanelView {
                             .typed(TypeStyle::Caption, &p)
                             .text_color(p.faint)
                             .text_center()
-                            .child("A shell is sealed between this Mac and its machine. An agent's session, opened from its thread, shows here too."),
+                            .child("A shell is sealed between this Mac and its machine. An agent's session, opened from its channel, shows here too."),
                     ),
             )
             .into_any_element()
@@ -1420,7 +1420,6 @@ mod tests {
         fn projects(&self) -> Vec<Project> { self.fx.projects() }
         fn channels(&self) -> Vec<Channel> { self.fx.channels() }
         fn groups(&self) -> Vec<Group> { self.fx.groups() }
-        fn threads(&self, c: &str) -> Vec<Thread> { self.fx.threads(c) }
         fn inbox(&self) -> Vec<Thread> { self.fx.inbox() }
         fn needs_you(&self) -> Vec<Thread> { self.fx.needs_you() }
         fn tasks(&self, p: &str) -> Vec<Task> { self.fx.tasks(p) }

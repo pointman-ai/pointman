@@ -315,7 +315,7 @@ start_app() {
     # @board (panels.json beside its settings, in the Mac app's shape)
     if [[ "${current:-}" == g_instructions_pane_card ]]; then
         cat > "$work/state/panels.json" <<'JSON'
-{"tree":{"leaf":{"_0":{"id":"A1111111-1111-4111-8111-111111111111","content":{"kind":"thread","thread":28818,"pane":{"kind":"thread","thread":"thr_28818","opened_by":"board","instructions":"Check what's waiting to ship. Ship what's green; ask me in the thread about anything red."}}}}},"focused":"A1111111-1111-4111-8111-111111111111","layouts":[{"id":"C3333333-3333-4333-8333-333333333333","name":"Chat","tree":{"leaf":{"_0":{"id":"D4444444-4444-4444-8444-444444444444"}}}}],"current":0}
+{"tree":{"leaf":{"_0":{"id":"A1111111-1111-4111-8111-111111111111","content":{"kind":"thread","thread":28818,"pane":{"kind":"channel","channel":"ch_28818","opened_by":"board","instructions":"Check what's waiting to ship. Ship what's green; ask me in the thread about anything red."}}}}},"focused":"A1111111-1111-4111-8111-111111111111","layouts":[{"id":"C3333333-3333-4333-8333-333333333333","name":"Chat","tree":{"leaf":{"_0":{"id":"D4444444-4444-4444-8444-444444444444"}}}}],"current":0}
 JSON
     fi
     # the updates' list is the built-in fixture's; only g_updates_prompt runs as a numbered build (POINTMAN_NEXT_BUILD),
@@ -677,7 +677,7 @@ s08_two_thread_panels_both_in_the_tree() {
     ok "each list named for its own thread" eq "$(printf '%s\n' "$lists" | sort -u | grep -c .)" 2
 }
 
-g_refs_row_names_its_thread_first() {
+g_refs_row_names_its_channel_once() {
     to_a_long_channel
     key "opt+cmd+right" "g>g" "opt+cmd+l"
     ok "⌥⌘L on a thread-list row: Open a Reference" has "Open a Reference: "
@@ -1227,7 +1227,7 @@ all=(
     g_clicks_on_a_thread_rows_words g_settings_window g_settings_keys
     s03_ctrl_w_v_and_h_panels s04_cmd_d_new_panel s08c_empty_panel_moves s08d_picker_numbers
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
-    g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
+    g_refs_row_names_its_channel_once g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
     g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_stills_on_sigusr1 g_sidebar_panel_rows g_controlled_banner g_pinned_posts g_projects_writes g_tracekeep_an_owners_changes g_sheets_new_thread_channel_dm
     g_instructions_pane_card

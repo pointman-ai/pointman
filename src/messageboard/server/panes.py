@@ -97,7 +97,7 @@ CODEC = re.compile(r"[a-z0-9]{1,16}")   # a direct-only pane's frames or sound, 
 NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
 PAGE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}")   # a page's file, under its pane (never ..)
-IDS = ("thread", "item", "agent", "post", "file")         # what context names by id; and a place in a file:
+IDS = ("channel", "item", "agent", "post", "file")        # what context names by id; and a place in a file:
 MAX_PATH, MAX_LINE = 1024, 10_000_000                       # its `path`, `line` and `end` (EXT-16)
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # a board's gestures pass through as they are: move, rank, open, edit, and create and comment (loupe, 5179 [6070])
@@ -110,7 +110,7 @@ INPUTS = INPUTS + CONTROL_INPUTS
 CONTROL_SECONDS = 3600                  # a grant to control a pane lasts at most this long
 # a layout's own kinds: core's data, drawn by the apps themselves (loupe, 5179 [5264]); a page by its
 # address stays until the spacesheep extension serves pages as panes
-NATIVE = ("thread", "project", "terminal", "inbox", "asset", "page", "extensions")   # project: the Project pane (MB-376);
+NATIVE = ("channel", "project", "terminal", "inbox", "asset", "page", "extensions")  # project: the Project pane (MB-376);
 # extensions: the apps' extensions manager, on an extension's marketplace page if `listing` names one (thread 9921)
 # an inbox pane's `list`: what it shows, the inbox or Needs you, Machines or Telemetry (James, 5179 [12954]), or your
 # pinned posts (MB-624), or the workspace's workflows, their list and editor (FLOW-6)
@@ -155,18 +155,18 @@ def key_of(extension: str, pane: str, target: dict, machine: str | None = None) 
 
 
 def clean_context(context) -> dict:
-    """What the person is looking at: ids (thr_…, item_…, @handles), and a place in a file (`path`, `line`, `end`:
+    """What the person is looking at: ids (ch_…, item_…, @handles), and a place in a file (`path`, `line`, `end`:
     a file link's, or a review's line; EXT-16). Nothing else is passed on."""
     if context is None:
         return {}
     if not isinstance(context, dict):
-        raise Refused(400, "invalid_request", "context: {thread, item, agent, post, file, path, line, end}")
+        raise Refused(400, "invalid_request", "context: {channel, item, agent, post, file, path, line, end}")
     out = {}
     for k, v in context.items():
         if k not in IDS:
             continue
         if not isinstance(v, str) or not 0 < len(v) <= 64 or not re.fullmatch(r"@?[A-Za-z0-9_.:-]+", v):
-            raise Refused(400, "invalid_request", f"context.{k}: an id, like thr_4815 or MB-321")
+            raise Refused(400, "invalid_request", f"context.{k}: an id, like ch_4815 or MB-321")
         out[k] = v
     if (path := context.get("path")) is not None:
         if not isinstance(path, str) or not 0 < len(path) <= MAX_PATH or CONTROL.search(path):
@@ -506,6 +506,8 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             if (video := _video(msg.get("video"))) is None:
                 return None
             out["video"] = video
+            if msg.get("control") is True:    # its extension lets people control it (EXT-156): the apps offer Control
+                out["control"] = True
         if msg["format"] == CALL:             # its sound, each way
             if (call := _call(msg.get("call"))) is None:
                 return None
@@ -1236,7 +1238,7 @@ STATE_FIELDS = {
     "project": {"view": lambda v: v in ("board", "timeline"),
                 "item": lambda v: isinstance(v, str) and bool(ITEM_KEY.fullmatch(v)),
                 "filter": _filter},
-    "thread": {"post": lambda v: type(v) is int and v > 0},
+    "channel": {"post": lambda v: type(v) is int and v > 0},
     "page": {"anchor": _short},
 }
 

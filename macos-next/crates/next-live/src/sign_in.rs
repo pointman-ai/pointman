@@ -448,13 +448,13 @@ mod tests {
         assert_eq!(m.asked(), vec![format!("keychain {TOKEN_SERVICE} 127.0.0.1")], "its own item alone; no var, no test board");
         drop(l);
         // and with a writes thread
-        let l = crate::open_with(Some(&url), Some("thr_42"), None, &m);
-        assert_eq!(l.status.as_deref(), Some("Writes only in thr_42: 127.0.0.1"));
+        let l = crate::open_with(Some(&url), Some("ch_42"), None, &m);
+        assert_eq!(l.status.as_deref(), Some("Writes only in ch_42: 127.0.0.1"));
         drop(l);
 
         // no token: the fixture, and the sign-in for the board
         let m = others(Mac::default());
-        let l = crate::open_with(Some(BOARD), Some("thr_42"), Some(&decoy), &m);
+        let l = crate::open_with(Some(BOARD), Some("ch_42"), Some(&decoy), &m);
         assert_eq!(address_of(&l), address_of(&Launch { board: next_board::fixture(), status: None, test_board: None, sign_in: None }));
         assert_eq!(l.sign_in.as_deref(), Some(BOARD));
         assert_eq!(l.status.as_deref(), Some("Not signed in to board.test"));
@@ -495,7 +495,7 @@ mod tests {
         let mut m = Mac { key: Some(key.clone()), ..Default::default() };
         m.passwords.insert((TOKEN_SERVICE.into(), "127.0.0.1".into()), "tok_next".into());
 
-        for writes in [None, Some("thr_42")] {
+        for writes in [None, Some("ch_42")] {
             drop(crate::open_with(Some(&url), writes, None, &m));
         }
         std::thread::sleep(std::time::Duration::from_millis(300));

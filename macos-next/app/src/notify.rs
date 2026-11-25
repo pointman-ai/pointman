@@ -58,7 +58,7 @@ pub struct RowItem {
     pub id: String,
     /// what a click opens
     pub open: Open,
-    /// its first line: "Mentioned you in #pm-velocity", "Question", "Blocked · waiting for permission"
+    /// its first line: "Mentioned you", "Question", "Blocked · waiting for permission"
     pub label: String,
     pub symbol: &'static str,
     /// red (needs you), orange (asked of you) or the accent
@@ -96,13 +96,7 @@ impl PanelRow {
             thread: i.thread.clone(),
             title: i.thread_title.clone(),
             why: why_word(i.why),
-            place: if i.dm {
-                "DM".into()
-            } else if i.channel_name.is_empty() {
-                String::new()
-            } else {
-                format!("#{}", i.channel_name)
-            },
+            place: if i.dm { "DM".into() } else { String::new() },
             at: i.at,
             unread: i.unread,
             handle: i.author.clone(),
@@ -111,7 +105,7 @@ impl PanelRow {
             words: super::list::flatten(&i.words),
             item: Some(RowItem {
                 id: i.post.clone(),
-                open: Open::Post { thread: i.thread.clone(), post: i.post.clone(), side_of: i.side_of.clone() },
+                open: Open::Post { thread: i.thread.clone(), post: i.post.clone(), in_thread: i.in_thread.clone() },
                 label: i.kind(),
                 symbol: i.why.symbol(),
                 tone: i.why.tone(),
@@ -140,7 +134,7 @@ impl PanelRow {
                 id: format!("record:{}", r.id),
                 open: match (&r.button, &r.thread) {
                     (Some((_, link)), _) => Open::Link(link.clone()),
-                    (None, Some(thread)) => Open::Post { thread: thread.clone(), post: r.post.clone().unwrap_or_default(), side_of: None },
+                    (None, Some(thread)) => Open::Post { thread: thread.clone(), post: r.post.clone().unwrap_or_default(), in_thread: None },
                     (None, None) => Open::NeedsYou,
                 },
                 label: r.header(),
@@ -507,9 +501,9 @@ impl Root {
             Open::Post { thread, post, .. } if post.is_empty() => {
                 self.show_thread(&thread, cx);
             }
-            // a post in a side thread opens inside its thread's panel at it (open_link's `not_in_thread`)
-            Open::Post { thread, post, .. } => {
-                self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+            // a reply opens in its thread, inside its channel's panel
+            Open::Post { thread, post, in_thread } => {
+                self.open_link(&crate::links::post(&thread, &post, in_thread.as_deref()), cx);
             }
             Open::Link(link) => {
                 self.open_link(&link, cx);
@@ -526,8 +520,8 @@ impl Root {
             Open::Post { thread, post, .. } if post.is_empty() => {
                 self.show_thread(&thread, cx);
             }
-            Open::Post { thread, post, .. } => {
-                self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+            Open::Post { thread, post, in_thread } => {
+                self.open_link(&crate::links::post(&thread, &post, in_thread.as_deref()), cx);
             }
             Open::Link(link) => {
                 self.open_link(&link, cx);
@@ -546,7 +540,7 @@ pub fn clicked(id: &str, group: &str, action: &str) -> Option<Clicked> {
             return Some(Clicked::Clear { post, dismissed: action == DISMISS });
         }
         return Some(Clicked::Open(match group.strip_prefix("thread-").filter(|t| t.parse::<u64>().is_ok_and(|t| t > 0)) {
-            Some(t) => Open::Post { thread: format!("thr_{t}"), post, side_of: None },
+            Some(t) => Open::Post { thread: format!("ch_{t}"), post, in_thread: None },
             // (no thread: the post's own link finds it)
             None => Open::Link(format!("pm:post:{post}")),
         }));
@@ -777,9 +771,6 @@ mod tests {
         fn groups(&self) -> Vec<Group> {
             self.inner.groups()
         }
-        fn threads(&self, channel: &str) -> Vec<Thread> {
-            self.inner.threads(channel)
-        }
         fn inbox(&self) -> Vec<Thread> {
             self.inner.inbox()
         }
@@ -859,15 +850,15 @@ mod tests {
     /// own, nor for the thread on screen while the window's in front, nor while Settings' switch is off.
     #[gpui::test]
     fn a_new_mention_banners_once_and_a_launch_replays_nothing(cx: &mut TestAppContext) {
-        let s = stub(Some(vec![mention(10, "thr_1", "velocity")]), Some(vec![]));
+        let s = stub(Some(vec![mention(10, "ch_1", "velocity")]), Some(vec![]));
         let (root, cx) = window(cx, s.clone(), Settings::default());
         look(&root, cx);
         assert!(posted(cx).is_empty(), "the first look only remembers");
         {
             let mut b = s.borrow_mut();
             let inbox = b.inbox.as_mut().unwrap();
-            inbox.insert(0, mention(11, "thr_1", "velocity"));
-            inbox.insert(0, mention(12, "thr_1", "james"));
+            inbox.insert(0, mention(11, "ch_1", "velocity"));
+            inbox.insert(0, mention(12, "ch_1", "james"));
             b.changed();
         }
         look(&root, cx);
@@ -875,7 +866,7 @@ mod tests {
         assert_eq!(posted(cx), ["message-11"], "the new one, once; not James's own");
         // switched off: nothing, and nothing later for what came meanwhile
         root.update(cx, |r, _| r.settings.notifications = false);
-        s.borrow_mut().inbox.as_mut().unwrap().insert(0, mention(13, "thr_1", "velocity"));
+        s.borrow_mut().inbox.as_mut().unwrap().insert(0, mention(13, "ch_1", "velocity"));
         s.borrow_mut().changed();
         look(&root, cx);
         root.update(cx, |r, _| r.settings.notifications = true);
@@ -891,15 +882,15 @@ mod tests {
         let (root, cx) = window(cx, s.clone(), Settings::default());
         cx.update(|window, _| window.activate_window());
         root.update(cx, |r, cx| {
-            r.show_thread("thr_17421", cx);
+            r.show_thread("ch_17421", cx);
         });
         look(&root, cx);
         let open = root.read_with(cx, |r, _| r.current_thread()).expect("a thread on screen");
-        s.borrow_mut().inbox = Some(vec![mention(20, &open, "velocity"), mention(21, "thr_99", "velocity")]);
+        s.borrow_mut().inbox = Some(vec![mention(20, &open, "velocity"), mention(21, "ch_99", "velocity")]);
         s.borrow_mut().changed();
         // the first look saw an empty inbox, so it remembered nothing yet: this one only remembers
         look(&root, cx);
-        s.borrow_mut().inbox.as_mut().unwrap().splice(0..0, [mention(23, "thr_99", "velocity"), mention(22, &open, "velocity")]);
+        s.borrow_mut().inbox.as_mut().unwrap().splice(0..0, [mention(23, "ch_99", "velocity"), mention(22, &open, "velocity")]);
         s.borrow_mut().changed();
         look(&root, cx);
         let active = cx.update(|window, _| window.is_window_active());
@@ -910,7 +901,7 @@ mod tests {
     #[gpui::test]
     fn the_first_look_waits_for_the_records(cx: &mut TestAppContext) {
         let failed = Record { id: "mac-m4/builds/next".into(), state: RecordState::Error, alert: true, version: 1, ..Default::default() };
-        let s = stub(Some(vec![mention(5, "thr_1", "velocity")]), None);
+        let s = stub(Some(vec![mention(5, "ch_1", "velocity")]), None);
         let (root, cx) = window(cx, s.clone(), Settings::default());
         look(&root, cx);
         s.borrow_mut().records = Some(vec![failed.clone()]);
@@ -947,7 +938,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("notify.json");
         let _ = std::fs::remove_file(&file);
-        let s = stub(Some(vec![mention(30, "thr_1", "velocity")]), Some(vec![]));
+        let s = stub(Some(vec![mention(30, "ch_1", "velocity")]), Some(vec![]));
         s.borrow_mut().board = "https://pointman.ai".into();
         let (root, cx) = window(cx, s.clone(), Settings::default());
         cx.update(|_, cx| cx.default_global::<NotifyState>().store = Some(Store::File(file.clone())));
@@ -959,7 +950,7 @@ mod tests {
             let n = cx.default_global::<NotifyState>();
             (n.notified, n.seen) = (None, None);
         });
-        s.borrow_mut().inbox.as_mut().unwrap().insert(0, mention(31, "thr_1", "velocity"));
+        s.borrow_mut().inbox.as_mut().unwrap().insert(0, mention(31, "ch_1", "velocity"));
         s.borrow_mut().changed();
         look(&root, cx);
         assert_eq!(posted(cx), ["message-31"]);
@@ -970,7 +961,7 @@ mod tests {
     fn a_click_opens_what_its_banner_named() {
         let open = |o: Open| Some(Clicked::Open(o));
         let tap = "com.apple.UNNotificationDefaultActionIdentifier";
-        assert_eq!(clicked("message-12", "thread-5", tap), open(Open::Post { thread: "thr_5".into(), post: "post_12".into(), side_of: None }));
+        assert_eq!(clicked("message-12", "thread-5", tap), open(Open::Post { thread: "ch_5".into(), post: "post_12".into(), in_thread: None }));
         assert_eq!(clicked("message-12", "", tap), open(Open::Link("pm:post:post_12".into())), "no thread: the post's link finds it");
         assert_eq!(clicked("need-mac-m4/builds/next-1", "needs", tap), open(Open::NeedsYou), "a record with no link kept: Needs you");
         assert_eq!(clicked("message-x", "thread-5", tap), None);
@@ -986,7 +977,7 @@ mod tests {
         let s = stub(Some(vec![]), Some(vec![]));
         let (root, cx) = window(cx, s.clone(), Settings::default());
         root.update(cx, |r, cx| {
-            r.show_thread("thr_17421", cx);
+            r.show_thread("ch_17421", cx);
         });
         cx.update(|window, cx| {
             root.update(cx, |r, cx| {
@@ -995,7 +986,7 @@ mod tests {
             })
         });
         assert_eq!(s.borrow().cleared, [("post_7".to_string(), false), ("post_8".to_string(), true)]);
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"), "nothing opened");
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"), "nothing opened");
     }
 
     /// A banner for a post in Needs you carries the category with Mark Complete and Dismiss; another doesn't.
@@ -1004,12 +995,12 @@ mod tests {
         let s = stub(Some(vec![]), Some(vec![]));
         let (root, cx) = window(cx, s.clone(), Settings::default());
         look(&root, cx);
-        s.borrow_mut().inbox = Some(vec![mention(1, "thr_1", "velocity")]);
+        s.borrow_mut().inbox = Some(vec![mention(1, "ch_1", "velocity")]);
         s.borrow_mut().changed();
         look(&root, cx);
-        let mut needs = mention(3, "thr_1", "velocity");
+        let mut needs = mention(3, "ch_1", "velocity");
         needs.why = Why::Needs;
-        s.borrow_mut().inbox.as_mut().unwrap().splice(0..0, [needs, mention(2, "thr_1", "velocity")]);
+        s.borrow_mut().inbox.as_mut().unwrap().splice(0..0, [needs, mention(2, "ch_1", "velocity")]);
         s.borrow_mut().changed();
         look(&root, cx);
         let got: Vec<(String, bool)> = cx.update(|_, cx| cx.default_global::<NotifyState>().posted.iter().map(|b| (b.id.clone(), b.needs)).collect());
@@ -1021,10 +1012,10 @@ mod tests {
     fn clicking_a_banner_opens_its_post(cx: &mut TestAppContext) {
         let board = next_board::fixture();
         let (root, cx) = window(cx, board.clone(), Settings::default());
-        let post = board.borrow().posts("thr_17421").last().map(|p| p.id.clone()).expect("the fixture's Updates has posts");
-        let open = Open::Post { thread: "thr_17421".into(), post, side_of: None };
+        let post = board.borrow().posts("ch_17421").last().map(|p| p.id.clone()).expect("the fixture's Updates has posts");
+        let open = Open::Post { thread: "ch_17421".into(), post, in_thread: None };
         cx.update(|window, cx| root.update(cx, |r, cx| r.open_banner(open, window, cx)));
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"));
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"));
     }
 
     /// The Inbox and Needs you, a row per item: Asked of you first, then the inbox's, each saying why it's there; Needs
@@ -1039,9 +1030,9 @@ mod tests {
             [
                 ("question", "Question".to_string(), "questionmark.bubble.fill"),
                 ("dm", "Direct message".to_string(), "bubble.left.fill"),
-                ("mention", "Mentioned you in #pm-velocity".to_string(), "at"),
-                ("reply", "Replied to you in #pm-velocity".to_string(), "arrowshape.turn.up.left.fill"),
-                ("side", "Side thread you follow in #random".to_string(), "bubble.left.and.bubble.right.fill"),
+                ("mention", "Mentioned you".to_string(), "at"),
+                ("reply", "Replied to you".to_string(), "arrowshape.turn.up.left.fill"),
+                ("side", "Thread you follow".to_string(), "bubble.left.and.bubble.right.fill"),
             ]
         );
         let keys: Vec<&str> = inbox.iter().map(|r| r.key()).collect();
@@ -1075,7 +1066,7 @@ mod tests {
         assert_eq!(needs[1].tint(&p), p.alert);
         let reply = rows.iter().find(|r| r.why == "reply").unwrap().item.clone().unwrap();
         root.update(cx, |r, cx| r.open_row_item(&reply, cx));
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"));
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"));
     }
 
     /// A board with no items (from before them) keeps the panels' thread rows.
@@ -1084,6 +1075,6 @@ mod tests {
         let s = stub(None, None);
         let (root, cx) = window(cx, s.clone(), Settings::default());
         let rows = root.read_with(cx, |r, _| r.panel_rows(Which::Inbox));
-        assert!(!rows.is_empty() && rows.iter().all(|r| r.item.is_none() && r.key().starts_with("thr_")));
+        assert!(!rows.is_empty() && rows.iter().all(|r| r.item.is_none() && r.key().starts_with("ch_")));
     }
 }

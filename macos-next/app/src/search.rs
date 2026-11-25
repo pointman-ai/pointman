@@ -246,7 +246,7 @@ impl Search {
         let threads = hits.iter().filter(|h| matches!(h, Hit::Thread { .. })).count();
         let mut lines = vec![];
         let mut at = 0;
-        for (n, one, many, files) in [(tasks, "task", "tasks", false), (threads, "thread", "threads", false), (hits.len() - tasks - threads, "", "", true)] {
+        for (n, one, many, files) in [(tasks, "task", "tasks", false), (threads, "channel", "channels", false), (hits.len() - tasks - threads, "", "", true)] {
             if n == 0 {
                 continue;
             }
@@ -646,12 +646,13 @@ impl Root {
                 self.open_link(&format!("messageboard://item/{task_ref}"), cx);
             }
             Hit::Thread { thread, post, .. } => {
+                let channel = thread.trim_start_matches("ch_");
                 let link = match post {
                     Some(post) => format!("messageboard://post/{post}"),
-                    None => format!("messageboard://thread/{thread}"),
+                    None => format!("messageboard://channel/{thread}"),
                 };
                 if !self.open_link(&link, cx) && !self.open_thread_found(&thread) {
-                    self.status = format!("Couldn't find thread {} on this board", thread.trim_start_matches("thr_"));
+                    self.status = format!("Couldn't find channel {channel} on this board");
                 }
             }
             Hit::File { id, .. } => self.reveal_file(&id, cx),
@@ -1324,14 +1325,9 @@ impl Root {
             .into_any_element()
     }
 
-    /// A channel's name as SearchResultsView's `channel(_:)` gives it: "#pm-velocity", a direct message's title.
+    /// A channel's name, a direct message's people (never a # before it).
     fn search_channel(&self, id: &str) -> String {
-        let b = self.board.borrow();
-        match b.channels().iter().find(|c| c.id == id) {
-            Some(c) if next_board::is_dm(c) => next_board::title(c),
-            Some(c) => format!("#{}", next_board::title(c)),
-            None => String::new(),
-        }
+        self.board.borrow().channel(id).map(|c| next_board::title(&c)).unwrap_or_default()
     }
 
     /// The middle column's signature while searching (columns.rs draws it only when this changes).
@@ -1573,12 +1569,12 @@ impl Filter {
         Filter::new("is", "decision")
     }
 
-    /// as it's written in the words: from:@james, in:#ops, has:file; a value with a space in quotes
+    /// as it's written in the words: from:@james, in:ops, has:file; a value with a space in quotes
     pub fn token(&self) -> String {
         let v = if self.value.contains(' ') { format!("\"{}\"", self.value) } else { self.value.clone() };
         match self.key.as_str() {
             "from" => format!("from:@{v}"),
-            "in" => format!("in:#{v}"),
+            "in" => format!("in:{v}"),
             key => format!("{key}:{v}"),
         }
     }
@@ -1792,7 +1788,7 @@ pub fn menu_rows(menu: ChipMenu, members: &[Member], me: &str, channels: &[Chann
     let from = |m: &Member| (m.name.clone(), Filter::new("from", &m.handle));
     let place = |c: &Channel| {
         let name = c.name.clone().unwrap_or_default();
-        (format!("#{name}"), Filter::new("in", &name))
+        (name.clone(), Filter::new("in", &name))
     };
     let set = |(title, f): (String, Filter)| MenuRow::Set(title, f);
     match menu {
@@ -2032,7 +2028,7 @@ mod tests {
         });
         cx.simulate_input("plan");
         cx.run_until_parked();
-        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Thread("thr_28818".into()))));
+        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Channel("ch_28818".into()))));
         root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
         cx.run_until_parked();
         root.read_with(cx, |r, _| assert!(!r.searching() && r.search.browsing, "the words gone, the keys still in the bar: Go to alone again"));
@@ -2040,14 +2036,14 @@ mod tests {
         root.read_with(cx, |r, _| assert!(!r.search_shown(), "Esc on the empty bar closes it"));
     }
 
-    /// Go to's rows are the top of what Jump To finds for the words without their filters: a thread's title is its
-    /// thread first, a task's ref typed whole its task, at most `GO_TO` of them; filters alone find nothing to go to.
+    /// Go to's rows are the top of what Jump To finds for the words without their filters: a channel's name is its
+    /// channel first, a task's ref typed whole its task, at most `GO_TO` of them; filters alone find nothing to go to.
     #[test]
     fn go_to_is_the_top_of_what_jump_to_finds_for_the_words() {
         use super::super::jump::Target;
         let b = next_board::fixture();
         let b = b.borrow();
-        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Thread("thr_28818".into())));
+        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Channel("ch_28818".into())));
         assert_eq!(go_rows(&*b, "vel-44 from:@james").first().map(|i| i.target.clone()), Some(Target::Task("VEL-44".into())));
         assert!(go_rows(&*b, "release").len() <= GO_TO && !go_rows(&*b, "release").is_empty());
         assert!(go_rows(&*b, "from:@james has:file").is_empty(), "filters alone: nowhere to go");
@@ -2084,7 +2080,7 @@ mod tests {
         assert_eq!(clearing("from", "deploy from:@james later"), "deploy later ");
         assert_eq!(clearing("is", "is:decision"), "");
         assert_eq!(removing("has", "x has:file y has:link"), "x y", "every value for the key");
-        assert_eq!(Filter::new("in", "board-eng").token(), "in:#board-eng");
+        assert_eq!(Filter::new("in", "board-eng").token(), "in:board-eng");
         assert_eq!(Filter::new("from", "James Briggs").token(), r#"from:@"James Briggs""#);
         let week = Filter::since(7, jiff::civil::date(2026, 10, 2));
         assert_eq!(week.token(), "after:2026-09-25");
@@ -2132,7 +2128,7 @@ mod tests {
         let rows = menu_rows(ChipMenu::In, &b.members(), &b.me(), &b.channels(), today);
         assert!(rows.iter().filter(|r| matches!(r, MenuRow::Set(..))).count() <= 5);
         assert!(rows.iter().all(|r| match r {
-            MenuRow::Set(t, f) => t.starts_with('#') && f.key == "in",
+            MenuRow::Set(t, f) => !t.starts_with('#') && f.key == "in",
             MenuRow::Sub(t, ..) => t == "More",
         }));
         let rows = menu_rows(ChipMenu::Date, &[], "", &[], today);
@@ -2237,7 +2233,7 @@ mod tests {
         assert_eq!(grouped("28818"), "28,818");
         assert_eq!(grouped("1234567"), "1,234,567");
         assert_eq!(grouped("999"), "999");
-        assert_eq!(grouped("thr_x"), "thr_x", "not a number: as it is");
+        assert_eq!(grouped("ch_x"), "ch_x", "not a number: as it is");
     }
 
     #[test]

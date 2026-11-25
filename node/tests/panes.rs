@@ -78,8 +78,8 @@ for line in sys.stdin:
                 err("no such counter")
                 continue
             counts[pid] = 0
-            thread = ((p.get("context") or {}).get("thread") or {}).get("id")
-            blocks = [stat(0), text("seen", "Looking at " + str(thread)),
+            channel = ((p.get("context") or {}).get("channel") or {}).get("id")
+            blocks = [stat(0), text("seen", "Looking at " + str(channel)),
                       {"name": "plus", "input": {"actions": {"buttons": [{"id": "plus", "title": "+"}]}}}]
             if t.get("bad"):
                 blocks.append(too_many_buttons("broken"))
@@ -149,8 +149,8 @@ for line in sys.stdin:
         else:
             err("only + works here")
     elif meth == "pane.context":
-        thread = (p["context"].get("thread") or {}).get("id")
-        note("pane.edit", pane=p["pane"], edits=[{"replace": {"block": text("seen", "Looking at " + str(thread))}}])
+        channel = (p["context"].get("channel") or {}).get("id")
+        note("pane.edit", pane=p["pane"], edits=[{"replace": {"block": text("seen", "Looking at " + str(channel))}}])
     elif meth == "pane.close":
         with open(os.path.join(state_dir, "closes.txt"), "a") as f:
             f.write("%s %s\n" % (p["pane"]["id"], p["reason"]))
@@ -248,7 +248,7 @@ async fn quiet(core: &mut Mock, pane: &str) {
 
 fn open(ctl: &UnboundedSender<Ctl>, job: i64, pane: &str, which: &str, target: Value) {
     let params = json!({"pane": pane, "extension": "demo", "open": which, "target": target,
-                        "context": {"thread": "thr_1"}, "viewer": {"person": "james"}});
+                        "context": {"channel": "ch_1"}, "viewer": {"person": "james"}});
     ctl.send(Ctl::Send(json!({"t": "command", "id": job, "kind": "pane.open", "params": params}))).unwrap();
 }
 
@@ -289,7 +289,7 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
     assert_eq!(opened, json!({"t": "pane_ctl", "id": p, "op": "opened", "format": "blocks", "title": "Counter"}));
     let set = next(&mut core, &node, p).await;
     assert_eq!((set["op"].as_str(), set["seq"].as_u64()), (Some("set"), Some(0)), "{set}");
-    assert_eq!(set["blocks"][1]["text"]["markdown"], "Looking at thr_1");
+    assert_eq!(set["blocks"][1]["text"]["markdown"], "Looking at ch_1");
     let title = next(&mut core, &node, p).await;
     assert_eq!(title, json!({"t": "pane_ctl", "id": p, "op": "title", "title": "Counter from 0"}));
 
@@ -309,10 +309,10 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
     );
 
     // context goes to the extension, whose edit comes back
-    pane_ctl(&ctl, p, "context", json!({"context": {"thread": "thr_9"}}));
+    pane_ctl(&ctl, p, "context", json!({"context": {"channel": "ch_9"}}));
     let edit = next(&mut core, &node, p).await;
     assert_eq!(edit["seq"].as_u64(), Some(3));
-    assert_eq!(edit["edits"][0]["replace"]["block"]["text"]["markdown"], "Looking at thr_9");
+    assert_eq!(edit["edits"][0]["replace"]["block"]["text"]["markdown"], "Looking at ch_9");
 
     // edits that don't apply, or name a block the pane has, are dropped whole
     input(&ctl, p, 2, tap("badedit"));
@@ -325,7 +325,7 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
     let again = next(&mut core, &node, p).await;
     assert_eq!((again["op"].as_str(), again["seq"].as_u64()), (Some("set"), Some(4)), "{again}");
     assert_eq!(again["blocks"][0]["chart"]["data"]["rows"][0][0].as_f64(), Some(1.0));
-    assert_eq!(again["blocks"][1]["text"]["markdown"], "Looking at thr_9");
+    assert_eq!(again["blocks"][1]["text"]["markdown"], "Looking at ch_9");
     assert_eq!(again["blocks"].as_array().unwrap().len(), 3);
     // the first is logged; the next few seconds' are only counted (shipwright, 5179 [5294])
     let log = node.log_text();
@@ -639,7 +639,7 @@ async fn the_sdk_example_runs_here() {
         .unwrap_or_else(|| panic!("the example isn't running:\n{}", node.log_text()));
     let open = |job: i64, pane: &str, which: &str, target: Value| {
         let params = json!({"pane": pane, "extension": "panes", "open": which, "target": target,
-                            "context": {"thread": "thr_1"}, "viewer": {"person": "james"}});
+                            "context": {"channel": "ch_1"}, "viewer": {"person": "james"}});
         ctl.send(Ctl::Send(json!({"t": "command", "id": job, "kind": "pane.open", "params": params}))).unwrap();
     };
 
@@ -657,9 +657,9 @@ async fn the_sdk_example_runs_here() {
     input(&ctl, p, 1, tap("minus"));
     let refused = next(&mut core, &node, p).await;
     assert_eq!((refused["input"].as_u64(), refused["reason"].as_str()), (Some(1), Some("only + works here")));
-    pane_ctl(&ctl, p, "context", json!({"context": {"thread": "thr_4159"}}));
+    pane_ctl(&ctl, p, "context", json!({"context": {"channel": "ch_4159"}}));
     let patch = next(&mut core, &node, p).await;
-    assert_eq!(patch["patch"][0]["id"], "Looking at thr_4159", "{patch}");
+    assert_eq!(patch["patch"][0]["id"], "Looking at ch_4159", "{patch}");
     input(&ctl, p, 2, tap("broken"));
     quiet(&mut core, p).await;
     assert!(node.log_text().contains("panes's patch dropped: replace /b/missing/value: no block"));

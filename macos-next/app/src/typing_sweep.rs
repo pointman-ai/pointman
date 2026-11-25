@@ -185,38 +185,28 @@ fn act(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
 /// The window on `thread`, the keys in its panel.
 fn open_thread(root: &Entity<Root>, cx: &mut VisualTestContext, thread: &str) {
     root.update(cx, |r, _| {
-        let channel = {
-            let b = r.board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("its channel")
-        };
-        r.open_place(Place::Channel(channel));
-        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(thread)).expect("the thread");
-        r.open_item(ix);
+        r.open_place(Place::Channel(thread.into()));
         r.area = Area::Thread;
     });
     draw(cx);
 }
 
-/// Two thread panels side by side: the planning thread, and another of its list clicked into the new panel.
+/// Two channel panels side by side: the planning channel, and another opened in the new panel (Channel in its picker).
 fn beside_a_thread(root: &Entity<Root>, cx: &mut VisualTestContext) {
-    open_thread(root, cx, "thr_28818");
+    open_thread(root, cx, "ch_28818");
     act(root, cx, "panels.split_right");
-    let row = root.read_with(cx, |r, _| {
-        let ix = r
-            .items
-            .iter()
-            .position(|i| i.thread.is_some() && i.thread.as_deref() != Some("thr_28818"))
-            .expect("another thread in the list");
-        r.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied().expect("its row")
-    });
-    cx.simulate_click(row.center(), Modifiers::none());
+    let ks = Keystroke::parse("1").expect("a key");
+    cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)));
     draw(cx);
+    root.update(cx, |r, _| r.open_place(Place::Channel("ch_17421".into())));
+    draw(cx);
+    root.read_with(cx, |r, _| assert_eq!((r.panels.count(), r.current_thread().as_deref()), (2, Some("ch_17421"))));
 }
 
 /// The thread, and beside it an Extensions panel (⌘D's empty panel, "ext" and ↩ in its picker) on the fixture's `pane`,
 /// opened by a click on its button through the window's tree.
 fn extension_pane(root: &Entity<Root>, cx: &mut VisualTestContext, pane: &str) {
-    open_thread(root, cx, "thr_28818");
+    open_thread(root, cx, "ch_28818");
     act(root, cx, "panels.split_right");
     for k in ["e", "x", "t", "enter"] {
         let ks = Keystroke::parse(k).expect("a key");
@@ -299,13 +289,13 @@ struct Case {
 
 fn cases() -> Vec<Case> {
     let mut out = vec![
-        Case { name: "a thread alone", set: |root, cx| open_thread(root, cx, "thr_28818") },
+        Case { name: "a thread alone", set: |root, cx| open_thread(root, cx, "ch_28818") },
         Case {
             name: "a thread with a side thread open in it",
             set: |root, cx| {
-                open_thread(root, cx, "thr_30003");
+                open_thread(root, cx, "ch_30003");
                 cx.update(|window, cx| {
-                    root.update(cx, |r, cx| r.open_side("thr_30003", "post_70008", None, SidePlace::Inside, false, window, cx))
+                    root.update(cx, |r, cx| r.open_side("ch_30003", "post_70008", None, SidePlace::Inside, false, window, cx))
                 });
                 draw(cx);
             },
@@ -314,14 +304,14 @@ fn cases() -> Vec<Case> {
         Case {
             name: "editing your last post",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "thread.edit_last");
             },
         },
         Case {
             name: "an agent's form",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 let field = |name: &str, plain| next_posts::secret_ask::FormField { name: name.into(), label: name.into(), plain, optional: false };
                 let form = next_posts::secret_ask::FormAsk {
                     post: "post_sweep".into(),
@@ -339,7 +329,7 @@ fn cases() -> Vec<Case> {
         Case {
             name: "an extension's credential form",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 let form = next_board::ext_forms::fixture().remove(0);
                 root.update(cx, |r, cx| r.want_credential_form(form, None, None, cx));
                 draw(cx);
@@ -349,14 +339,14 @@ fn cases() -> Vec<Case> {
         Case {
             name: "New Channel",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "new.channel");
             },
         },
         Case {
             name: "New Direct Message",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "new.dm");
             },
         },
@@ -375,9 +365,9 @@ fn cases() -> Vec<Case> {
         Case {
             name: "a file's Share sheet",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 cx.update(|window, cx| {
-                    root.update(cx, |r, cx| r.open_file_panel("file_2610", None, None, Some("thr_28818"), window, cx))
+                    root.update(cx, |r, cx| r.open_file_panel("file_2610", None, None, Some("ch_28818"), window, cx))
                 });
                 draw(cx);
                 let files = root.read_with(cx, |r, _| {
@@ -395,21 +385,21 @@ fn cases() -> Vec<Case> {
         Case {
             name: "the ⌘K bar",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "go.jump");
             },
         },
         Case {
-            name: "New Thread",
+            name: "New Channel",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "new.thread");
             },
         },
         Case {
             name: "Rename",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "thread.rename");
             },
         },
@@ -431,9 +421,9 @@ fn cases() -> Vec<Case> {
         Case {
             name: "a file beside the thread (a video)",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 cx.update(|window, cx| {
-                    root.update(cx, |r, cx| r.open_file_panel("file_2610", None, Some(4.0), Some("thr_28818"), window, cx))
+                    root.update(cx, |r, cx| r.open_file_panel("file_2610", None, Some(4.0), Some("ch_28818"), window, cx))
                 });
                 draw(cx);
             },
@@ -520,7 +510,7 @@ fn cases() -> Vec<Case> {
                 root.update(cx, |r, _| r.open_place(Place::Traces));
                 draw(cx);
                 if let Some(v) = root.read_with(cx, |r, _| r.traces.clone()) {
-                    v.update(cx, |n, cx| n.open("thr_28818", true, cx));
+                    v.update(cx, |n, cx| n.open("ch_28818", true, cx));
                 }
                 draw(cx);
             },
@@ -535,7 +525,7 @@ fn cases() -> Vec<Case> {
         Case {
             name: "Extensions",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "go.extensions");
             },
         },
@@ -545,7 +535,7 @@ fn cases() -> Vec<Case> {
         out.push(Case {
             name: "a thread beside a terminal",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "view.terminal");
             },
         });
@@ -990,7 +980,7 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
         let case = Case {
             name: "a terminal",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                open_thread(root, cx, "ch_28818");
                 act(root, cx, "view.terminal");
             },
         };

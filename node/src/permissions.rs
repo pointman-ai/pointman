@@ -441,7 +441,7 @@ impl Permissions {
         log(
             &log_file(&self.opts.state_dir),
             json!({"op": KIND, "request": request, "rule": rule, "list": list, "added": added,
-                   "device": by.fingerprint, "handle": field("handle"), "thread": field("thread")}),
+                   "device": by.fingerprint, "handle": field("handle"), "channel": field("channel")}),
         );
         info!(
             "{rule} {} {list} in {FILE}, approved by {} ({})",
@@ -597,7 +597,7 @@ mod tests {
 
     fn job(id: i64, signed: Value, change: impl FnOnce(&mut Value)) -> Command {
         let mut params = json!({"request": "perm_12", "rule": "Edit(//**/DeviceKey.swift)", "list": "permissions.allow",
-                                "file": FILE, "thread": 4841, "handle": "loupe", "signed": signed});
+                                "file": FILE, "channel": 4841, "handle": "loupe", "signed": signed});
         change(&mut params);
         Command {
             id,
@@ -713,7 +713,7 @@ mod tests {
         // a device that isn't pinned here
         let (other, odev) = device(9);
         let out = f.perms.perform(&job(40, sign(&other, &odev.fingerprint, &payload(&n(40))), |_| {})).await;
-        assert!(out.message.contains("hasn't joined"), "{}", out.message);
+        assert!(out.message.contains("isn't in"), "{}", out.message);
         // a signature that isn't the device's, and a nonce used before
         let mut forged = sign(&f.sk, &f.fp, &payload(&n(50)));
         forged["signature"] = json!("AAAA");
@@ -769,7 +769,7 @@ mod tests {
         let add = job_fixture(KIND);
         let p: PermissionAddParams = jobparams::params(&crate::jobs::fixture_params(KIND)).unwrap();
         let today = jobparams::value(&p);
-        for k in ["request", "rule", "list", "file", "thread", "handle", "signed"] {
+        for k in ["request", "rule", "list", "file", "channel", "handle", "signed"] {
             assert_eq!(today[k], add["params"][k], "{k}");
         }
         let f = fixture("fixtures");
@@ -782,7 +782,7 @@ mod tests {
             created_by: None,
         };
         let out = f.perms.perform(&cmd).await;
-        assert!(out.status == "failed" && out.message.contains("hasn't joined"), "{}", out.message);
+        assert!(out.status == "failed" && out.message.contains("isn't in"), "{}", out.message);
         let done = PermissionAddResult {
             added: Some(true),
             device: Some("1A2B-3C4D-5E6F-7A8B".into()),

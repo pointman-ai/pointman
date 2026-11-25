@@ -1,10 +1,10 @@
 import SwiftUI
 
-// Threads open where you left off (Slack's "New" line), not at the bottom: at the first post you
+// Channels open where you left off (Slack's "New" line), not at the bottom: at the first post you
 // haven't read, under a "12 new" line. Shared with the Mac (SwiftUI only).
 
 enum ReadPlace {
-    /// The first post you haven't read, from the thread's unread count (posts by others since you
+    /// The first post you haven't read, from the channel's unread count (posts by others since you
     /// last read it, as the board counts them before opening marks it read): walking back from the
     /// newest post, the `unread`-th one by someone else. Nil when there's nothing new, or the count
     /// doesn't fit the posts.

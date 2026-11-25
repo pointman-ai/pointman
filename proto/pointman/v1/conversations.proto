@@ -1,4 +1,6 @@
-// Workspaces, channels, threads, posts and reactions. DRAFT for review.
+// Workspaces, channels, threads, groups, posts and reactions (MB-822, docs/dev/flatter-board.md: as in Slack). A
+// channel is a list of posts; a post's replies are its thread; a group is one person's own list of channels. DRAFT
+// for review.
 syntax = "proto3";
 
 package pointman.v1;
@@ -34,32 +36,59 @@ message Workspace {
   optional int32 trace_days = 5 [(buf.validate.field).int32 = {gte: 0, lte: 36500}];
 }
 
+// A list of posts, each with its thread (MB-822): what was a thread before, with the same id. Open to its workspace,
+// or a DM, seen only by its members.
 message Channel {
   option (google.api.resource) = { type: "pointman.ai/Channel" pattern: "workspaces/{workspace}/channels/{channel}" };
+  // An old channel's fields whose meaning changed (MB-822).
+  reserved 11, 12;
+  reserved "thread_count", "latest_thread";
   string id = 1 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"
   ];
   WorkspaceRef workspace = 2;
   Kind kind = 3;
-  optional string name = 4;           // channels have one; a DM is named by its members
+  // Up to 200 characters, as written: names repeat, so its id tells it apart. A DM has none and is named by its
+  // members.
+  optional string name = 4 [(pointman.v1.text) = TEXT_KIND_TITLE];
+  // What it's for, in a line.
   optional string topic = 5 [(pointman.v1.text) = TEXT_KIND_TITLE];
-  repeated MemberRef members = 6;     // who a DM is with, besides you; a channel is open to the workspace
-  optional google.protobuf.Timestamp last_post_at = 7;
-  optional google.protobuf.Timestamp archived_at = 8;
-  int32 unread = 9;                    // threads with posts from others you haven't read
-  int32 mentions = 10;                 // unread posts that @mention you
-  int32 thread_count = 11;
-  optional ThreadRef latest_thread = 12;  // the thread with the newest post
-  optional PostRef last_post = 13;     // its newest post: who, the start of it, when (Linked)
+  repeated MemberRef members = 6;     // a DM: who it's with, besides you; a channel's: ListChannelMembers
+  optional google.protobuf.Timestamp last_post_at = 7;  // its newest post or reply
+  // Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new
+  // name, until a person restores it. Unset: open.
+  optional google.protobuf.Timestamp archived_at = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  int32 unread = 9;                    // yours: posts from others you haven't read
+  int32 mentions = 10;                 // yours: unread posts that @mention you
+  optional PostRef last_post = 13;     // its newest post or reply: who, the start of it, when (Linked)
+  optional ObjectRef item = 14;        // the task, epic or project it's for
+  MemberRef created_by = 15;
+  google.protobuf.Timestamp created_at = 16;
+  int32 post_count = 17;               // posts in the channel itself: replies in threads aren't counted
+  optional PostRef read_through = 18;  // yours: the last post you've read: open at the one after
+  bool joined = 19;                    // you're in it: it's in your sidebar, and a person's post here wakes an agent
+  optional GroupRef group = 20;        // yours: your group it's in
+  // A folder or file on a machine that posts into it whenever it changes: its row's folder line.
+  optional Sync sync = 21;
+  // Who archived it.
+  optional MemberRef archived_by = 22 [(google.api.field_behavior) = OUTPUT_ONLY];
+
   enum Kind {
     KIND_UNSPECIFIED = 0;
     KIND_CHANNEL = 1;
-    KIND_DM = 2;
+    KIND_DM = 2;  // one per set of people (dm_key): it can't be renamed, archived or left
+  }
+  message Sync {
+    // Stopping it: DeleteSync.
+    optional string id = 1 [(buf.validate.field).string.pattern = "^sync_[1-9][0-9]*$"];
+    // The folder or file, inside the machine's watched folder.
+    string path = 2;
+    bool paused = 3;
   }
 }
 
-// The DM with some people or agents, and you: a channel of kind DM, opened by who's in it.
+// The DM with some people or agents, and you: a channel of kind DM, one per set of people, opened by who's in it.
 message Dm {
   option (google.api.resource) = { type: "pointman.ai/Dm" pattern: "workspaces/{workspace}/dms/{dm}" };
   // Its channel.
@@ -79,50 +108,48 @@ message ChannelSummary {
   optional string name = 3;
 }
 
+// A post's replies, one level deep (MB-822): what was its side thread. It has no id of its own: it's named by its
+// first post, the one replied to.
 message Thread {
-  option (google.api.resource) = { type: "pointman.ai/Thread" pattern: "workspaces/{workspace}/threads/{thread}" };
-  string id = 1 [
-    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"
-  ];
-  ChannelRef channel = 2;
-  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE];
-  MemberRef started_by = 4;
-  google.protobuf.Timestamp created_at = 5;
-  optional google.protobuf.Timestamp last_post_at = 6;
-  int32 replies = 7;
-  optional ObjectRef item = 8;         // the task, epic or project whose own thread it is
-  optional string preview = 9;         // the start of its first post's words
-  optional PostRef last_post = 10;     // its newest reply, none until there's one (Linked)
-  int32 file_count = 11;               // files on its first post
-  optional FileRef first_file = 12;
-  int32 unread = 13;                   // posts from others you haven't read
-  int32 mentions = 14;                 // unread posts that @mention you
-  optional PostRef read_through = 15;  // the last post you've read: open at the one after
-  // A folder or file on a machine that posts into it whenever it changes: its row's folder line.
-  optional Sync sync = 16;
-  // Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new
-  // title, until a person restores it. Unset: open.
-  optional google.protobuf.Timestamp archived_at = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Who archived it.
-  optional MemberRef archived_by = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
-
-  message Sync {
-    // Stopping it: DeleteSync.
-    optional string id = 1 [(buf.validate.field).string.pattern = "^sync_[1-9][0-9]*$"];
-    // The folder or file, inside the machine's watched folder.
-    string path = 2;
-    bool paused = 3;
-  }
+  option (google.api.resource) = { type: "pointman.ai/Thread" pattern: "workspaces/{workspace}/threads/{post}" };
+  // An old thread's fields (now Channel's): this is a new message with the old name.
+  reserved 1 to 18;
+  PostRef post = 19;                                    // its first post
+  ChannelRef channel = 20;                              // where that post is
+  int32 replies = 21;
+  optional PostRef last_reply = 22;
+  optional google.protobuf.Timestamp last_reply_at = 23;
+  repeated MemberRef people = 24;                       // who replied, the latest first, at most 5
+  int32 unread = 25;                                    // yours: replies from others you haven't read
+  // Yours: you follow it (you posted or were @mentioned in it, or followed it by hand), so its replies come to your
+  // inbox.
+  bool following = 26;
+  // Yours: you marked it done, and nothing new has come since.
+  optional google.protobuf.Timestamp done_at = 27;
 }
 
-message ThreadSummary {
+// One of your groups (MB-822): a name and an order of channels, seen by nobody else. A channel is in at most one of
+// your groups; a DM may be in one too.
+message Group {
+  option (google.api.resource) = { type: "pointman.ai/Group" pattern: "workspaces/{workspace}/groups/{group}" };
   string id = 1 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"
+    (buf.validate.field).string.pattern = "^grp_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
   ];
-  string title = 2;
-  ChannelRef channel = 3;
+  string name = 2 [(pointman.v1.text) = TEXT_KIND_TITLE];
+  repeated ChannelRef channels = 3;  // in your order
+  bool folded = 4;                   // shown folded in your sidebar
+}
+
+// Someone in a channel (ListChannelMembers): who, and since when. A DM's members are always in it.
+message ChannelMember {
+  option (google.api.resource) = {
+    type: "pointman.ai/ChannelMember"
+    pattern: "workspaces/{workspace}/channels/{channel}/members/{member}"
+  };
+  MemberRef member = 1;
+  google.protobuf.Timestamp joined_at = 2;
 }
 
 // Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).
@@ -132,18 +159,18 @@ message Post {
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"
   ];
-  ThreadRef thread = 2;
+  // Before MB-822: the thread it was in (a ThreadRef), and its side thread's fields.
+  reserved 2, 7, 8;
+  reserved "thread", "side_of", "also_in_thread";
   MemberRef author = 3;
   google.protobuf.Timestamp created_at = 4;
   optional google.protobuf.Timestamp edited_at = 5;
-  optional PostRef reply_to = 6;
-  optional PostRef side_of = 7;   // in that post's side thread
-  bool also_in_thread = 8;
+  optional PostRef reply_to = 6;  // the post it answers, shown as its reply
   repeated Block blocks = 9;
   reserved 10;
   reserved "about";
   optional MachineRef machine = 11;  // the computer an agent posted from
-  // Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
+  // Its own task, epic or project: the one it carries, or the one its channel is for. A task's in `tasks` too, first.
   optional ObjectRef item = 12;
   // The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an
   // epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among
@@ -153,6 +180,11 @@ message Post {
   repeated string links = 14;
   // The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall).
   optional CallRef call = 15;
+  ChannelRef channel = 16;
+  // A reply: the thread it's in, named by its first post. Unset: in the channel itself.
+  optional PostRef in_thread = 17;
+  // A reply shown in the channel too.
+  bool also_in_channel = 18;
 }
 
 message PostSummary {
@@ -160,23 +192,27 @@ message PostSummary {
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"
   ];
-  ThreadRef thread = 2;
+  reserved 2;
+  reserved "thread";
   MemberRef author = 3;
   string preview = 4;  // the start of its words
   google.protobuf.Timestamp created_at = 5;
+  ChannelRef channel = 6;
 }
 
-// What's around a post, read beside it: others' reactions, its side thread, your pin, what its words name.
+// What's around a post, read beside it: others' reactions, its thread, your pin, what its words name.
 message PostActivity {
+  reserved 3;
+  reserved "side";
   PostRef post = 1;
   repeated Reaction reactions = 2;
-  optional SideThread side = 3;
   Pinned pinned = 4;
   repeated TextRef refs = 5;  // what its text names, in order; empty for an older post until the backfill reaches it
+  optional Thread thread = 6;  // its replies, once it has some
   enum Pinned {
     PINNED_UNSPECIFIED = 0;   // you haven't pinned it
     PINNED_POST = 1;
-    PINNED_SIDE = 2;          // with its side thread: it opens there
+    PINNED_THREAD = 2;        // with its thread: it opens there
   }
 }
 
@@ -187,20 +223,12 @@ message Reaction {
   repeated MemberRef by = 2;  // first first
 }
 
-message SideThread {
-  int32 count = 1;
-  optional PostRef last = 2;
-  optional google.protobuf.Timestamp last_at = 3;
-  repeated MemberRef people = 4;  // who replied there, the latest first, at most 5
-  int32 unread = 5;              // replies from others you haven't read
-}
-
-// Someone in a thread now (thread.present keeps it current).
+// Someone in a channel now (channel.present keeps it current).
 message Presence {
   MemberRef member = 1;
   State state = 2;
   optional string doing = 3;
-  bool working = 4;                               // a run of theirs is working on this thread
+  bool working = 4;                               // a run of theirs is working in this channel
   optional google.protobuf.Timestamp until = 5;  // when an active face goes, unless something new happens
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -209,7 +237,7 @@ message Presence {
   }
 }
 
-// What's going on in a thread: one line per member at work in it (thread.status says when to read it again).
+// What's going on in a channel: one line per member at work in it (channel.status says when to read it again).
 message StatusLine {
   MemberRef member = 1;
   State state = 2;
@@ -219,7 +247,9 @@ message StatusLine {
   repeated MemberRef waiting_on = 6;
   optional google.protobuf.Timestamp expect_by = 7;  // when it said it would report
   optional RunRef run = 8;
-  optional ThreadRef thread = 9;                  // where it's at work, when that's another thread
+  reserved 9;
+  reserved "thread";
+  optional ChannelRef channel = 10;               // where it's at work, when that's another channel
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_WORKING = 1;
@@ -230,18 +260,19 @@ message StatusLine {
   }
 }
 
-// A link pinned to a thread for everyone in it: `/pin <link> [title]` in the thread pins one, `/unpin` takes it off.
-message ThreadPin {
-  option (google.api.resource) = { type: "pointman.ai/ThreadPin" pattern: "workspaces/{workspace}/threads/{thread}/pins/{thread_pin}" };
+// A link pinned to a channel for everyone in it: `/pin <link> [title]` in the channel pins one, `/unpin` takes it off.
+message ChannelPin {
+  option (google.api.resource) = { type: "pointman.ai/ChannelPin" pattern: "workspaces/{workspace}/channels/{channel}/pins/{channel_pin}" };
   string url = 1;
   optional string title = 2;
   MemberRef pinned_by = 3;
   google.protobuf.Timestamp pinned_at = 4;
 }
 
-// A file posted in a thread, at the version its post attached: what swiping through the thread's media pages over.
-message ThreadFile {
-  option (google.api.resource) = { type: "pointman.ai/ThreadFile" pattern: "workspaces/{workspace}/threads/{thread}/files/{file}" };
+// A file posted in a channel or its threads, at the version its post attached: what swiping through the channel's
+// media pages over.
+message ChannelFile {
+  option (google.api.resource) = { type: "pointman.ai/ChannelFile" pattern: "workspaces/{workspace}/channels/{channel}/files/{file}" };
   PostRef post = 1;
   FileRef file = 2;
   optional FileVersionRef version = 3;
@@ -249,16 +280,20 @@ message ThreadFile {
   optional google.protobuf.Duration timecode = 5;  // a note's moment, when the post is a note on a video
 }
 
-// A thread watching a PR's CI (/github-watches create): core checks the PR's head commit until every check on it has
-// finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the
-// new head; it stops after 6 hours with CI unfinished.
+// A channel watching a PR's CI (/github-watches create): core checks the PR's head commit until every check on it has
+// finished, then posts the result as @github, @mentioning whoever asked: a reply in the thread it was asked in, or a
+// post in the channel when it was asked there. A new commit moves it to the new head; it stops after 6 hours with CI
+// unfinished.
 message GithubWatch {
-  option (google.api.resource) = { type: "pointman.ai/GithubWatch" pattern: "workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}" plural: "githubWatches" };
+  option (google.api.resource) = { type: "pointman.ai/GithubWatch" pattern: "workspaces/{workspace}/channels/{channel}/github-watches/{github_watch}" plural: "githubWatches" };
   string id = 1 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"
   ];
-  ThreadRef thread = 2;
+  reserved 2;
+  reserved "thread";
+  ChannelRef channel = 9;
+  optional PostRef in_thread = 10;        // the thread it was asked in, by its first post; unset: the channel itself
   string repo = 3;                        // owner/repo
   int32 number = 4;                       // the PR's
   string sha = 5;                         // the head commit it's watching now
@@ -271,16 +306,18 @@ message GithubWatch {
 message PostPin {
   option (google.api.resource) = { type: "pointman.ai/PostPin" pattern: "workspaces/{workspace}/pins/{post}" };
   PostRef post = 1;
-  ThreadRef thread = 2;
+  reserved 2, 4;
+  reserved "thread", "side";
   ChannelRef channel = 3;
-  bool side = 4;                           // pinned with its side thread: it opens there
   google.protobuf.Timestamp pinned_at = 5;
   MemberRef author = 6;                    // the post's
   string excerpt = 7;                      // its words on one line, at most 200 characters; empty once it's gone
-  bool missing = 8;                        // its post (or its channel) was deleted since
-  // Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
+  bool missing = 8;                        // its post was deleted since
+  // Its thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
   google.protobuf.Timestamp active_at = 9;
-  int32 unread = 10;                       // replies by others in its side thread past where you've read it to
+  int32 unread = 10;                       // replies by others in its thread past where you've read it to
+  optional PostRef in_thread = 11;         // a reply's: the thread it's in, by its first post
+  bool with_thread = 12;                   // pinned with its thread: it opens there
 }
 
 // A post's decision: the choice it puts to people, its Ask block. One per post today, so its address is its post's.
@@ -306,7 +343,7 @@ message Command {
   string summary = 3;
   repeated Arg args = 4;
   bool private = 5;                // run, never posted: its reply is shown to whoever ran it only
-  // An extension's own command (MB-276): its machine answers in the thread.
+  // An extension's own command (MB-276): its machine answers in the channel.
   optional ExtensionRef extension = 6;
   repeated Verb verbs = 7;         // an extension's: each verb, what it does, and the form it opens
 

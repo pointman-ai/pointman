@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(b.acts().last().map(String::as_str), Some("StoreSecret linear.work for post_70007 access patchbay"));
         assert!(!b.acts().iter().any(|a| a.contains("lin_123")));
         assert_eq!(b.take_secret_stored().map(|s| s.result), Some(Ok(Stored { item: "linear.work".into(), version: Some(1) })));
-        let post = b.posts("thr_30003").into_iter().find(|p| p.id == "post_70007").unwrap();
+        let post = b.posts("ch_30003").into_iter().find(|p| p.id == "post_70007").unwrap();
         let v = serde_json::to_value(&post).unwrap();
         assert_eq!(v["blocks"][0]["ask"]["state"], "STATE_ANSWERED", "its card: in the vault");
         b.refuse_writes(Some("No machine may open it"));

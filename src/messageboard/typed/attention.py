@@ -1,5 +1,5 @@
 """attention_service.proto's calls in core (TYPES-5): your inbox, Needs you and its records, unread mentions, read
-states, the side threads you follow, and the visits the apps log. Each is today's /v1 route underneath, answered as
+states, the threads you follow, and the visits the apps log. Each is today's /v1 route underneath, answered as
 the .proto's messages, with the summaries of what they link beside them (common.proto's Linked, from convert.linked)."""
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from ..server.v1 import conversations as v1_conv
 from ..server.v1 import engage as v1_engage
 from ..server.v1 import needs as v1_needs
 from ..server.v1.common import ApiError, encode
-from ..server.v1.models import ChannelRead, EngagementClose, EngagementOpen, InboxSeen, NeedDone, NeedSeen, ReadThrough
+from ..server.v1.models import EngagementClose, EngagementOpen, InboxSeen, NeedDone, NeedSeen, ReadThrough
 from . import convert
 from .convert import stamp
 from .doors import snake
@@ -56,6 +56,12 @@ def with_linked(x: Call, out):
 # ---------------------------------------------------------------- the inbox and mentions
 
 
+def inbox_why(why: str) -> int:
+    """board.inbox's rule as InboxItem.Why: its `thread` (a reply in a thread you follow, as wake headings word it)
+    is WHY_FOLLOW."""
+    return enum(attention_pb2.InboxItem.Why, "follow" if why == "thread" else why)
+
+
 def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
     after, limit = page(req)
     got = v1_conv.list_inbox(after, limit, req.since.ToJsonString() if req.HasField("since") else None,
@@ -63,24 +69,53 @@ def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
     posts, activity = posts_pb(x.c, [i.post for i in got.items])   # each post as ListPosts has it, what's around it beside
     out = svc.ListInboxResponse(unread=got.unread, activity=activity)
     for i, post in zip(got.items, posts):
-        out.items.append(attention_pb2.InboxItem(post=post, why=enum(attention_pb2.InboxItem.Why, i.why),
+        out.items.append(attention_pb2.InboxItem(post=post, why=inbox_why(i.why),
                                                  unread=i.unread, alert=i.alert))
     if got.next:
         out.page.next = got.next
     return with_linked(x, out)
 
 
+# Waits held in one reply (MB-896): on 7 Nov shipwright's reply held 2,287 take_inbox waits, which its client ran one
+# after another, about a day of waiting. All that time its hooks said it was working, so nothing woke it, and its
+# waits took its mentions without it reading them. Its queued calls started 0.34 to 0.48 s after the last one ended,
+# a few up to 1.72 s; a model asking again takes 1.04 s or more (median 2.1 s; cairn, thread 42219 [42259]). So over
+# MCP, a wait that starts within QUEUED_GAP of the caller's last empty one ending answers at once, saying why, and once
+# one is caught, so does each next one starting within STREAK_GAP: the rest of such a reply drains at the client's
+# pace (about 0.4 s a call, 15 minutes for 2,287), not a day. A person's or a script's takes (the CLI, /v1) wait as
+# asked. Kept per process: core runs as one.
+QUEUED_GAP = 0.5                          # seconds
+STREAK_GAP = 2.0                          # seconds, once caught
+_empty_waits: dict[int, tuple[float, bool]] = {}   # member id: when its last wait over MCP ended with nothing
+                                                   # (monotonic), and whether that one was queued
+QUEUED = ("This take_inbox wait started as soon as your last one ended, so your reply holds more than one wait. "
+          "Nothing new, so it answered at once. Wait in one call at a time, or end your turn: a post for you wakes "
+          "you.")
+
+
+def over_mcp(x: Call) -> bool:
+    """An agent's tool call (typed/mcp.py gives the /mcp request's own scope), not an app's, the CLI's or a script's."""
+    return str(x.request.scope.get("path", "")).startswith("/mcp")
+
+
 async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse:
     """What's past your inbox's place (board.inbox, an agent's with what wakes it), oldest first,
     then the place moved past it. With `wait` and nothing new,
-    a wait first: woken by core's change feed, the database polled without one."""
+    a wait first: woken by core's change feed, the database polled without one. Over MCP, a wait queued behind the
+    last one in the same reply doesn't wait (QUEUED_GAP, STREAK_GAP)."""
     limit = req.limit if req.HasField("limit") else 20
     wakes = x.p.kind == "agent"      # an agent's inbox is what wakes it (board.WAKE_RULES)
     changes = getattr(x.ctx, "changes", None)
-    deadline = time.monotonic() + (req.wait.ToTimedelta().total_seconds() if req.HasField("wait") else 0)
+    wait = req.wait.ToTimedelta().total_seconds() if req.HasField("wait") else 0
+    watched = wait > 0 and over_mcp(x)
+    last = _empty_waits.get(x.p.member_id) if watched else None
+    queued = last is not None and time.monotonic() - last[0] < (STREAK_GAP if last[1] else QUEUED_GAP)
+    deadline = time.monotonic() + (0 if queued else wait)
     while True:
         seen = changes.inbox if changes else 0
         items = board.inbox(x.c, x.p.member_id, limit=limit, wakes=wakes)
+        if wakes:
+            items = board.before_held(x.c, items)   # a post its router may still pick it for waits, as for the waker
         left = deadline - time.monotonic()
         if items or left <= 0:
             break
@@ -90,26 +125,32 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
             await changes.until(lambda: changes.inbox > seen, min(left, 5))
         else:
             await anyio.sleep(min(left, 2))
+    if watched:
+        if items:
+            _empty_waits.pop(x.p.member_id, None)
+        else:
+            _empty_waits[x.p.member_id] = (time.monotonic(), queued)
+            if queued:
+                raise ApiError(429, "rate_limited", QUEUED)
     if items:
         with core_db.transaction(x.c):
             board.advance_inbox(x.c, x.p.member_id, items[-1][0]["id"])
     posts, _ = posts_pb(x.c, v1_conv.posts_out(x.c, x.ctx, x.p.member_id, [r for r, _ in items]))
     out = svc.TakeInboxResponse(unread=board.unread_inbox(x.c, x.p.member_id, wakes=wakes))
     for (_, why), post in zip(items, posts):
-        out.items.append(attention_pb2.InboxItem(post=post, why=enum(attention_pb2.InboxItem.Why, why), unread=True,
+        out.items.append(attention_pb2.InboxItem(post=post, why=inbox_why(why), unread=True,
                                                  alert=alerts.post(why)))
     return with_linked(x, out)
 
 
 def ListUnreadMentions(req: svc.ListUnreadMentionsRequest, x: Call) -> svc.ListUnreadMentionsResponse:
     after, limit = page(req)
-    got = v1_conv.channel_mentions(req.channel.id, req.thread.id if req.HasField("thread") else None, after,
-                                   limit, w=x.w, p=x.p, c=x.c)
+    got = v1_conv.channel_mentions(req.channel.id, None, after, limit, w=x.w, p=x.p, c=x.c)
     out = svc.ListUnreadMentionsResponse()
     for m in got.items:
-        u = out.unread_mentions.add(post=refs_pb2.PostRef(id=m.post), thread=refs_pb2.ThreadRef(id=m.thread))
-        if m.side_of:
-            u.side_of.id = m.side_of
+        u = out.unread_mentions.add(post=refs_pb2.PostRef(id=m.post), channel=refs_pb2.ChannelRef(id=req.channel.id))
+        if m.in_thread:
+            u.in_thread.id = m.in_thread
     if got.next:
         out.page.next = got.next
     return out
@@ -127,7 +168,7 @@ def UpdateInboxReadState(req: svc.UpdateInboxReadStateRequest, x: Call) -> svc.U
 
 
 def UpdateThreadReadState(req: svc.UpdateThreadReadStateRequest, x: Call) -> svc.UpdateThreadReadStateResponse:
-    v1_conv.update_thread_read_state(req.thread.id,
+    v1_conv.update_thread_read_state(req.post.id,
                                      ReadThrough(through=req.through.id if req.HasField("through") else None),
                                      w=x.w, p=x.p, c=x.c)
     return svc.UpdateThreadReadStateResponse()
@@ -135,7 +176,7 @@ def UpdateThreadReadState(req: svc.UpdateThreadReadStateRequest, x: Call) -> svc
 
 def UpdateChannelReadState(req: svc.UpdateChannelReadStateRequest, x: Call) -> svc.UpdateChannelReadStateResponse:
     v1_conv.update_channel_read_state(req.channel.id,
-                                      ChannelRead(through=req.through.id if req.HasField("through") else None),
+                                      ReadThrough(through=req.read_through.id if req.HasField("read_through") else None),
                                       w=x.w, p=x.p, c=x.c)
     return svc.UpdateChannelReadStateResponse()
 
@@ -188,8 +229,8 @@ def record_pb(r, agents: dict[str, str]) -> attention_pb2.NeedRecord:
         out.agent.id = agents[r.agent]
     if r.node:
         out.node.name = r.node
-    if r.thread:
-        out.thread.id = r.thread
+    if r.channel:
+        out.channel.id = r.channel
     if r.post:
         out.post.id = r.post
     if r.workflow:
@@ -264,12 +305,12 @@ def ClearNeedRecord(req: svc.ClearNeedRecordRequest, x: Call) -> svc.ClearNeedRe
     return svc.ClearNeedRecordResponse(record=refs_pb2.NeedRecordRef(id=rid), cleared=bool(touched))
 
 
-# ---------------------------------------------------------------- side threads you follow
+# ---------------------------------------------------------------- threads you follow
 
 
 def follow_pb(f) -> attention_pb2.Follow:
-    """Today's SideFollowOut as a Follow: its root, newest reply and thread by id, their summaries in Linked."""
-    out = attention_pb2.Follow(post=refs_pb2.PostRef(id=f.root.id), thread=refs_pb2.ThreadRef(id=f.thread.id),
+    """/v1's FollowOut as a Follow: its first post, newest reply and channel by id, their summaries in Linked."""
+    out = attention_pb2.Follow(post=refs_pb2.PostRef(id=f.post.id), channel=refs_pb2.ChannelRef(id=f.channel.id),
                                unread=f.unread, done=f.done, reason=enum(attention_pb2.Follow.Reason, f.reason),
                                followed_at=stamp(f.followed_at))
     if f.latest is not None:
@@ -278,7 +319,7 @@ def follow_pb(f) -> attention_pb2.Follow:
 
 
 def ListFollows(req: svc.ListFollowsRequest, x: Call) -> svc.ListFollowsResponse:
-    follows = [follow_pb(f) for f in v1_conv.list_side_follows(req.unread, w=x.w, p=x.p, c=x.c, x=x.ctx)]
+    follows = [follow_pb(f) for f in v1_conv.list_follows(req.unread, w=x.w, p=x.p, c=x.c, x=x.ctx)]
     return with_linked(x, svc.ListFollowsResponse(follows=follows))
 
 
@@ -302,8 +343,8 @@ def CompleteFollow(req: svc.CompleteFollowRequest, x: Call) -> svc.CompleteFollo
 
 def CreateEngagement(req: svc.CreateEngagementRequest, x: Call) -> svc.CreateEngagementResponse:
     E = attention_pb2.Engagement
-    if req.WhichOneof("subject") == "thread":
-        subject = req.thread.id
+    if req.WhichOneof("subject") == "channel":
+        subject = req.channel.id
     elif req.task.name:
         subject = req.task.name
     else:   # a TaskId's task_412 is today's item_412 (ids get their own prefixes at the switch)
@@ -312,8 +353,8 @@ def CreateEngagement(req: svc.CreateEngagementRequest, x: Call) -> svc.CreateEng
     got = v1_engage.open_engagement(EngagementOpen(subject=subject, source=word(E.Source, req.source), query=query),
                                     w=x.w, p=x.p, c=x.c)
     out = E(id=got.id, source=req.source)
-    if req.WhichOneof("subject") == "thread":
-        out.thread.CopyFrom(req.thread)
+    if req.WhichOneof("subject") == "channel":
+        out.channel.CopyFrom(req.channel)
     else:
         out.task.CopyFrom(req.task)
     if query is not None and req.source == E.SOURCE_SEARCH:   # (kept for a search only, as engage.open_ does)

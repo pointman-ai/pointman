@@ -1,67 +1,115 @@
 import Foundation
 import OpenAPIRuntime
 
-// The board on API v1: channels, threads, posts, what's waiting on you, runs, jobs, secrets,
+// The board on API v1: channels, groups, threads, posts, what's waiting on you, runs, jobs, secrets,
 // machines, files and notes, auto-sync, people and you. Each call gives core's own shapes; API.swift turns them into the
-// apps' models through V1Models. Ids are /v1's (`ch_3`, `thr_868`, `post_1803`). Shared with the Mac.
+// apps' models through V1Models. Ids are /v1's (`ch_868`, `grp_3`, `post_1803`). Shared with the Mac.
 // The conversation's calls are typed (TYPES-11): protobuf's JSON through `client`, given back as the apps' own models.
 
 extension BoardV1 {
 
-    // MARK: channels and threads (typed: TYPES-11)
+    // MARK: channels (MB-822, docs/dev/flatter-board.md)
 
-    typealias TypedChannel = Components.Schemas.Channel
-    typealias TypedThread = Components.Schemas.Thread
-
-    /// Every channel and DM you're in, with what their lines name (`Linked`).
-    func channels(in ws: String) async throws -> (channels: [TypedChannel], linked: Linked) {
-        var out: [TypedChannel] = [], linked: [Components.Schemas.Linked] = [], after: String?
-        repeat {   // core gives them a page at a time; the sidebar wants them all
-            switch try await client.listChannels(path: .init(workspace_id: ws), query: .init(after: after, limit: 200)) {
+    /// Your channels and DMs (those you're in), every page: the sidebar wants them all. `group`: one of your groups' only
+    /// (`grp_3`), in your order. `archived`: only the archived ones (true), only the open ones (false), or both (nil).
+    func channels(in ws: String, group: String? = nil, archived: Bool? = nil) async throws -> [Channel] {
+        try await Self.everyPage { after in
+            switch try await client.listChannels(path: .init(workspace_id: ws),
+                                                 query: .init(after: after, limit: Self.most, group: group, archived: archived)) {
             case .ok(let ok):
-                let page = try ok.body.json
-                out += page.channels ?? []
-                if let l = page.linked { linked.append(l) }
-                after = page.page?.next
+                let page = try ok.body.json, linked = Linked(page.linked)
+                return ((page.channels ?? []).compactMap { V1Models.channel($0, linked: linked) }, page.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
-        } while after != nil && out.count < 5000
-        return (out, Linked(merging: linked))
+        }
     }
 
-    func newChannel(_ name: String, topic: String?, in ws: String) async throws -> (TypedChannel, Linked) {
-        switch try await client.createChannel(path: .init(workspace_id: ws), body: .json(.init(name: name, topic: topic))) {
+    /// The workspace's channels you're not in, newest first, with `query`'s words in their name or topic when given: a
+    /// page at a time (`after`: the last page's `next`).
+    func browse(_ query: String?, in ws: String, after: String? = nil, limit: Int = 50) async throws -> (items: [Channel], next: String?) {
+        let body = Components.Schemas.BrowseChannelsRequest(page: .init(after: after, limit: Int32(limit)), query: query)
+        switch try await client.browseChannels(path: .init(workspace_id: ws), body: .json(body)) {
+        case .ok(let ok):
+            let page = try ok.body.json, linked = Linked(page.linked)
+            return ((page.channels ?? []).compactMap { V1Models.channel($0, linked: linked) }, page.page?.next)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// One channel, with your unread and where you've read it to.
+    func channel(_ ch: String, in ws: String) async throws -> Channel {
+        let got = try await typedChannel(ch, in: ws, posts: nil, pins: false)
+        return try Self.channel(got.channel, got.linked)
+    }
+
+    /// Makes a channel, with its first post when there's something to say: you're in it. `key` makes a retry safe: core
+    /// answers it once.
+    func newChannel(_ name: String, topic: String? = nil, item: String? = nil, text: String = "", files: [String] = [], in ws: String,
+                    key: String = UUID().uuidString) async throws -> Channel {
+        let blocks = Self.blocks(text: text, files: files)
+        let body = Components.Schemas.CreateChannelRequest(blocks: blocks.isEmpty ? nil : blocks, item: item.map { .init($0) }, name: name,
+                                                           requestId: key, topic: topic)
+        switch try await client.createChannel(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created): return try Self.channel(created.body.json.channel, created.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Renames a channel for everyone (owners and admins, or whoever made it; James, thread 649 [11146]).
-    func renameChannel(_ ch: String, in ws: String, to name: String) async throws -> (TypedChannel, Linked) {
-        let body = Components.Schemas.UpdateChannelRequest(channel: .init(ch), name: name)
+    /// Renames a channel for everyone (its maker, or the workspace's owners and admins).
+    func renameChannel(_ ch: String, in ws: String, to name: String) async throws -> Channel {
+        let body = Components.Schemas.UpdateChannelRequest(channel: .init(ch), name: name, updateMask: "name")
         switch try await client.updateChannel(path: .init(workspace_id: ws, channel_id: ch), body: .json(body)) {
         case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Hides a channel and its threads from everyone; core keeps them, so `restoreChannel` undoes it.
-    func deleteChannel(_ ch: String, in ws: String) async throws {
-        switch try await client.deleteChannel(path: .init(workspace_id: ws, channel_id: ch)) {
-        case .ok: return
+    /// Archives a channel (MB-638): readable, but core takes nothing more in it until it's restored. A person's.
+    func archiveChannel(_ ch: String, in ws: String) async throws -> Channel {
+        switch try await client.archiveChannel(path: .init(workspace_id: ws, channel_id: ch), body: .json(.init(channel: .init(ch)))) {
+        case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func restoreChannel(_ ch: String, in ws: String) async throws -> (TypedChannel, Linked) {
+    /// Brings an archived channel back, open for posts again.
+    func restoreChannel(_ ch: String, in ws: String) async throws -> Channel {
         switch try await client.restoreChannel(path: .init(workspace_id: ws, channel_id: ch), body: .json(.init(channel: .init(ch)))) {
         case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// The DM with these people, made the first time.
-    func openDM(with handles: [String], in ws: String) async throws -> (TypedChannel, Linked) {
+    /// You're in it from now: it's in your sidebar.
+    func joinChannel(_ ch: String, in ws: String) async throws -> Channel {
+        switch try await client.joinChannel(path: .init(workspace_id: ws, channel_id: ch), body: .json(.init(channel: .init(ch)))) {
+        case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// You're out of it until you post in it or join it again. A DM can't be left.
+    func leaveChannel(_ ch: String, in ws: String) async throws {
+        switch try await client.leaveChannel(path: .init(workspace_id: ws, channel_id: ch), body: .json(.init(channel: .init(ch)))) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Who's in a channel, every page.
+    func channelMembers(_ ch: String, in ws: String) async throws -> [Member] {
+        try await Self.everyPage { after in
+            switch try await client.listChannelMembers(path: .init(workspace_id: ws, channel_id: ch), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let page = try ok.body.json, linked = Linked(page.linked)
+                return ((page.members ?? []).compactMap { linked.member($0.member).map(V1Models.member) }, page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
+        }
+    }
+
+    /// The DM with these people, made the first time: one per set of people.
+    func openDM(with handles: [String], in ws: String) async throws -> Channel {
         let body = Components.Schemas.OpenDmRequest(members: handles.map { .init($0) })
         switch try await client.openDm(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
@@ -69,34 +117,86 @@ extension BoardV1 {
         }
     }
 
-    private static func channel(_ c: TypedChannel?, _ linked: Components.Schemas.Linked?) throws -> (TypedChannel, Linked) {
-        guard let c else { throw Failure(status: 502, code: "bad_answer", message: "Core's answer had no channel.") }
-        return (c, Linked(linked))
+    private static func channel(_ c: Components.Schemas.Channel?, _ linked: Components.Schemas.Linked?) throws -> Channel {
+        guard let c, let channel = V1Models.channel(c, linked: Linked(linked)) else { throw unread("channel") }
+        return channel
     }
 
-    /// A channel's threads, latest activity first, a page at a time (`after`: the last page's `next`). `archived`: only
-    /// the archived ones (true), only the open ones (false), or both (nil; MB-638).
-    func threads(_ ch: String, in ws: String, after: String? = nil, limit: Int = 30,
-                 archived: Bool? = nil) async throws -> (items: [ForumThread], next: String?) {
-        switch try await client.listThreads(path: .init(workspace_id: ws),
-                                            query: .init(channel: ch, after: after, limit: Int32(limit), archived: archived)) {
-        case .ok(let ok):
-            let page = try ok.body.json
-            let linked = Linked(page.linked)
-            return ((page.threads ?? []).compactMap { V1Models.thread($0, linked: linked) }, page.page?.next)
+    // MARK: your groups (people only)
+
+    /// Your groups, in your order.
+    func groups(in ws: String) async throws -> [ChannelGroup] {
+        switch try await client.listGroups(path: .init(workspace_id: ws)) {
+        case .ok(let ok): return (try ok.body.json.groups ?? []).compactMap(V1Models.group)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Your unread posts that @mention you in a channel (or one of its threads), oldest first: the ones its `mentions`
+    func newGroup(_ name: String, in ws: String) async throws -> ChannelGroup {
+        switch try await client.createGroup(path: .init(workspace_id: ws), body: .json(.init(name: name))) {
+        case .created(let made): return try made.body.json.group.flatMap(V1Models.group).orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A group's name, whether it's folded, or its place: only what's given. `after`: the group it goes after, or nil
+    /// inside (`.some(nil)`) to be first.
+    func editGroup(_ group: String, in ws: String, name: String? = nil, folded: Bool? = nil, after: String?? = nil) async throws -> ChannelGroup {
+        let mask = [name.map { _ in "name" }, folded.map { _ in "folded" }, after.map { _ in "after" }].compactMap { $0 }
+        let body = Components.Schemas.UpdateGroupRequest(after: (after ?? nil).map { .init($0) }, folded: folded, group: .init(group), name: name,
+                                                         updateMask: mask.joined(separator: ","))
+        switch try await client.updateGroup(path: .init(workspace_id: ws, group_id: group), body: .json(body)) {
+        case .ok(let ok): return try ok.body.json.group.flatMap(V1Models.group).orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Takes a group away: its channels are left in none.
+    func deleteGroup(_ group: String, in ws: String) async throws {
+        switch try await client.deleteGroup(path: .init(workspace_id: ws, group_id: group)) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Puts a channel in one of your groups (nil: in none), after another channel there (nil: first). The group it's in now.
+    func moveChannel(_ ch: String, to group: String?, after: String? = nil, in ws: String) async throws -> ChannelGroup? {
+        let body = Components.Schemas.MoveChannelRequest(after: after.map { .init($0) }, channel: .init(ch), group: group.map { .init($0) })
+        switch try await client.moveChannel(path: .init(workspace_id: ws, channel_id: ch), body: .json(body)) {
+        case .ok(let ok): return try ok.body.json.group.flatMap(V1Models.group)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    // MARK: reading
+
+    /// Your unread posts that @mention you in a channel and its threads, oldest first: the ones its `mentions`
     /// counts (MB-611), a page at a time.
-    func mentions(in ch: String, thread: String? = nil, ws: String, after: String? = nil,
+    func mentions(in ch: String, ws: String, after: String? = nil,
                   limit: Int = 200) async throws -> (items: [Components.Schemas.UnreadMention], next: String?) {
         switch try await client.listUnreadMentions(path: .init(workspace_id: ws, channel_id: ch),
-                                                   query: .init(thread: thread, after: after, limit: Int32(limit))) {
+                                                   query: .init(after: after, limit: Int32(limit))) {
         case .ok(let ok):
             let page = try ok.body.json
             return (page.unreadMentions ?? [], page.page?.next)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Marks a channel read up to a post, or all of it.
+    func readChannel(_ ch: String, in ws: String, through post: String? = nil) async throws {
+        let body = Components.Schemas.UpdateChannelReadStateRequest(channel: .init(ch), readThrough: post.map { .init($0) })
+        switch try await client.updateChannelReadState(path: .init(workspace_id: ws, channel_id: ch), body: .json(body)) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Marks a thread (its first post) read up to a reply, or all of it.
+    func readThread(_ root: String, in ws: String, through reply: String? = nil) async throws {
+        let body = Components.Schemas.UpdateThreadReadStateRequest(post: .init(root), through: reply.map { .init($0) })
+        switch try await client.updateThreadReadState(path: .init(workspace_id: ws, post_id: root), body: .json(body)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -109,61 +209,6 @@ extension BoardV1 {
         return blocks
     }
 
-    /// Starts a thread with its first post. `key` makes a retry safe: core answers it once.
-    func newThread(in ch: String, ws: String, title: String, text: String, files: [String], key: String = UUID().uuidString) async throws -> ForumThread {
-        let body = Components.Schemas.CreateThreadRequest(blocks: Self.blocks(text: text, files: files), channel: .init(ch),
-                                                          requestId: key, title: title)
-        switch try await client.createThread(path: .init(workspace_id: ws), body: .json(body)) {
-        case .created(let created):
-            let made = try created.body.json
-            guard let t = made.thread, let thread = V1Models.thread(t, linked: Linked(made.linked)) else { throw Self.unread("thread") }
-            return thread
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    func renameThread(_ thr: String, in ws: String, to title: String) async throws -> ForumThread {
-        let body = Components.Schemas.UpdateThreadRequest(thread: .init(thr), title: title)
-        switch try await client.updateThread(path: .init(workspace_id: ws, thread_id: thr), body: .json(body)) {
-        case .ok(let ok):
-            let got = try ok.body.json
-            guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
-            return thread
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Archives a thread (MB-638): readable, but core takes nothing more in it until it's restored. A person's.
-    func archiveThread(_ thr: String, in ws: String) async throws -> ForumThread {
-        switch try await client.archiveThread(path: .init(workspace_id: ws, thread_id: thr), body: .json(.init(thread: .init(thr)))) {
-        case .ok(let ok):
-            let got = try ok.body.json
-            guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
-            return thread
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Brings an archived thread back, open for posts again.
-    func restoreThread(_ thr: String, in ws: String) async throws -> ForumThread {
-        switch try await client.restoreThread(path: .init(workspace_id: ws, thread_id: thr), body: .json(.init(thread: .init(thr)))) {
-        case .ok(let ok):
-            let got = try ok.body.json
-            guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
-            return thread
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Marks a thread read up to a post, or all of it.
-    func read(_ thr: String, in ws: String, through post: String? = nil) async throws {
-        let body = Components.Schemas.UpdateThreadReadStateRequest(thread: .init(thr), through: post.map { .init($0) })
-        switch try await client.updateThreadReadState(path: .init(workspace_id: ws, thread_id: thr), body: .json(body)) {
-        case .ok: return
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
     /// An answer core gave that the apps couldn't read as one of theirs (its ids aren't ones they follow).
     static func unread(_ what: String) -> Failure {
         Failure(status: 502, code: "bad_answer", message: "Core's answer had no \(what) this app can show.")
@@ -171,35 +216,26 @@ extension BoardV1 {
 
     // MARK: posts
 
-    /// A reply in a thread, with files by id. `key` makes a retry safe: core answers it once. `answer`: the
-    /// post it answers and the side thread it goes in (docs/dev/replies.md); none, a plain post.
-    func reply(in thr: String, ws: String, text: String, files: [String], answer: PostAnswer? = nil,
-               key: String = UUID().uuidString) async throws -> Message {
-        let body = Components.Schemas.CreatePostRequest(alsoInThread: answer?.alsoInThread == true ? true : nil,
+    /// A post in a channel, with files by id. `key` makes a retry safe: core answers it once. `answer`: the post it
+    /// answers and the thread it goes in (docs/dev/replies.md); none, a plain post in the channel.
+    func post(in ch: String, ws: String, text: String, files: [String], answer: PostAnswer? = nil,
+              key: String = UUID().uuidString) async throws -> Message {
+        let thread = answer?.inThread
+        let body = Components.Schemas.CreatePostRequest(alsoInChannel: answer?.alsoInChannel == true ? true : nil,
                                                         blocks: Self.blocks(text: text, files: files),
-                                                        replyTo: answer?.replyTo.map { .init($0) }, requestId: key,
-                                                        sideOf: answer?.sideOf.map { .init($0) }, thread: .init(thr))
+                                                        channel: thread == nil ? .init(ch) : nil, inThread: thread.map { .init($0) },
+                                                        replyTo: answer?.replyTo.map { .init($0) }, requestId: key)
         switch try await client.createPost(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created): return try Self.message(created.body.json.post, nil, created.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// A page of a thread's posts: oldest first after `after`; or (`newest`) newest first, before `after`.
-    func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200,
-               of thread: ForumThread? = nil) async throws -> (items: [Message], next: String?) {
-        let query = Operations.ListPosts.Input.Query(thread: thr, after: after, limit: Int32(limit), order: newest ? "ORDER_NEWEST" : nil)
+    /// A page of a channel's posts (its own, and replies shown in it): oldest first after `after`; or (`newest`) newest
+    /// first, before `after`.
+    func posts(_ ch: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200) async throws -> (items: [Message], next: String?) {
+        let query = Operations.ListPosts.Input.Query(channel: ch, after: after, limit: Int32(limit), order: newest ? "ORDER_NEWEST" : nil)
         switch try await client.listPosts(path: .init(workspace_id: ws), query: query) {
-        case .ok(let ok):
-            let page = try ok.body.json
-            return (V1Models.messages(page.posts ?? [], activity: page.activity, linked: Linked(page.linked), in: thread), page.page?.next)
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// A side thread's posts (`side_of`): its root first, then its replies in time order, a page at a time.
-    func sidePosts(_ thr: String, root: String, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Message], next: String?) {
-        switch try await client.listPosts(path: .init(workspace_id: ws), query: .init(thread: thr, after: after, limit: Int32(limit), sideOf: root)) {
         case .ok(let ok):
             let page = try ok.body.json
             return (V1Models.messages(page.posts ?? [], activity: page.activity, linked: Linked(page.linked)), page.page?.next)
@@ -207,7 +243,27 @@ extension BoardV1 {
         }
     }
 
-    /// Follow a post's side thread, or stop (`on: false`).
+    /// A thread's posts: its first, then its replies in time order, a page at a time.
+    func threadPosts(_ root: String, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Message], next: String?) {
+        switch try await client.listPosts(path: .init(workspace_id: ws), query: .init(inThread: root, after: after, limit: Int32(limit))) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            return (V1Models.messages(page.posts ?? [], activity: page.activity, linked: Linked(page.linked)), page.page?.next)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A post's thread: its replies' count, who replied, your unread and your follow; nil before its first reply.
+    func thread(_ root: String, in ws: String) async throws -> ThreadInfo? {
+        switch try await client.getThread(path: .init(workspace_id: ws, post_id: root)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return got.thread.flatMap { V1Models.thread($0, linked: Linked(got.linked)) }
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Follow a post's thread, or stop (`on: false`).
     func follow(_ post: String, in ws: String, on: Bool) async throws {
         if on {
             switch try await client.createFollow(path: .init(workspace_id: ws), body: .json(.init(post: .init(post)))) {
@@ -221,8 +277,8 @@ extension BoardV1 {
         }
     }
 
-    /// The side threads you follow: unread first, then the rest (`unread`: only those with unread replies).
-    func follows(in ws: String, unread: Bool = false) async throws -> [SideFollow] {
+    /// The threads you follow: unread first, then the rest (`unread`: only those with unread replies).
+    func follows(in ws: String, unread: Bool = false) async throws -> [ThreadFollow] {
         switch try await client.listFollows(path: .init(workspace_id: ws), query: .init(unread: unread ? true : nil)) {
         case .ok(let ok):
             let got = try ok.body.json
@@ -374,7 +430,7 @@ extension BoardV1 {
     }
 
     /// What's been asked of you (MB-849), oldest first: agents' questions and requests that @mention you, and posts that
-    /// name you, that you haven't answered in their thread or cleared.
+    /// name you, that you haven't answered in their channel or cleared.
     func asked(in ws: String) async throws -> [NeedsYouItem] {
         switch try await client.listAsked(path: .init(workspace_id: ws)) {
         case .ok(let ok):
@@ -427,20 +483,20 @@ extension BoardV1 {
         }
     }
 
-    /// Posts, threads, files and tasks that match, best first.
-    func search(_ q: String, in ws: String, limit: Int? = nil) async throws -> SearchResults {
-        let body = Components.Schemas.SearchPostsRequest(limit: limit.map(Int32.init), query: q)
+    /// Posts, channels, files and tasks that match, best first: the workspace's, or one channel's (`ch_12`).
+    func search(_ q: String, channel: String? = nil, in ws: String, limit: Int? = nil) async throws -> SearchResults {
+        let body = Components.Schemas.SearchPostsRequest(channel: channel.map { .init($0) }, limit: limit.map(Int32.init), query: q)
         switch try await client.searchPosts(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok(let ok): return V1Models.search(try ok.body.json)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    /// Who'd answer a mention now, those most recently in this thread or channel first.
-    func available(in ws: String, thread: String? = nil, channel: String? = nil) async throws -> [MentionCandidate] {
+    /// Who'd answer a mention now, those most recently in this channel first.
+    func available(in ws: String, channel: String? = nil) async throws -> [MentionCandidate] {
         try await Self.everyPage { after in
             switch try await client.listAvailable(path: .init(workspace_id: ws),
-                                                  query: .init(thread: thread, channel: channel, after: after, limit: Self.most)) {
+                                                  query: .init(channel: channel, after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json, linked = Linked(got.linked)
                 return ((got.available ?? []).compactMap { V1Models.candidate($0, linked: linked) }, got.page?.next)
@@ -502,13 +558,13 @@ extension BoardV1 {
 
     /// A job's params as CreateJob takes them (jobs.proto's JobParams, core's typed/jobparams.py): a built-in kind's in
     /// its own member, and any other kind's (an extension's command, Resolve's renders) whole in `extension`. Of the
-    /// built-in kinds the apps ask for publish, whose channel and thread are ids, and rescan.
+    /// built-in kinds the apps ask for publish, whose channel and thread (its first post) are ids, and rescan.
     static func jobParams(_ kind: String, _ params: [String: JSONValue]) throws -> Components.Schemas.JobParams {
         var fields = params, member = "extension"
         switch kind {
         case "publish":
             member = kind
-            for (key, typed, prefix) in [("channel_id", "channel", "ch"), ("thread_id", "thread", "thr")] {
+            for (key, typed, prefix) in [("channel_id", "channel", "ch"), ("in_thread", "inThread", "post")] {
                 if let n = fields.removeValue(forKey: key)?.int { fields[typed] = .object(["id": .string("\(prefix)_\(n)")]) }
             }
         case "rescan":
@@ -680,20 +736,17 @@ extension BoardV1 {
         }
     }
 
-    /// The posts a file is on that you can see, newest first, each a thread's first titled by it and with its channel's
-    /// name.
+    /// The posts a file is on that you can see, newest first, each with its channel's title.
     func filePosts(_ file: String, in ws: String) async throws -> [Message] {
         try await Self.everyPage { after in
             switch try await client.listFilePosts(path: .init(workspace_id: ws, file_id: file), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
                 let page = try ok.body.json, found = page.filePosts ?? []
-                // each post's thread as the page gives it, beside what it links
-                let linked = Linked(merging: [page.linked ?? .init(), .init(threads: found.compactMap(\.thread))])
+                // each post's channel as the page gives it, beside what it links
+                let linked = Linked(merging: [page.linked ?? .init(), .init(channels: found.compactMap(\.channel))])
                 let posts = found.compactMap { f -> Message? in
-                    guard var m = f.post.flatMap({ V1Models.message($0, activity: nil, linked: linked, title: f.thread?.title) }) else {
-                        return nil
-                    }
-                    m.channelTitle = Directory.shared.channel(m.channelId)?.title
+                    guard var m = f.post.flatMap({ V1Models.message($0, activity: nil, linked: linked) }) else { return nil }
+                    m.channelTitle = V1Models.brief(f.post?.channel, linked: linked)?.title
                     return m
                 }
                 return (posts, page.page?.next)
@@ -720,7 +773,7 @@ extension BoardV1 {
         }
     }
 
-    /// What's synced, into threads you can see (every page), their threads and who made them in `linked`.
+    /// What's synced, into channels you can see (every page), their channels and who made them in `linked`.
     func syncs(in ws: String) async throws -> (syncs: [Components.Schemas.Sync], linked: Linked) {
         var linked: [Components.Schemas.Linked] = []
         let syncs = try await every { (after: String?) -> ([Components.Schemas.Sync], String?) in
@@ -735,12 +788,11 @@ extension BoardV1 {
         return (syncs, Linked(merging: linked))
     }
 
-    /// Publishes a folder or file into a thread whenever it changes: a thread (`thr_7`), or a new one in a channel
-    /// (`ch_3`, titled `title`).
-    func newSync(path: String, channel: String?, thread: String?, title: String?, includeExisting: Bool,
+    /// Publishes a folder or file into a channel (`ch_7`) whenever it changes, or into a thread there (`post_9`, its first).
+    func newSync(path: String, channel: String, inThread: String? = nil, includeExisting: Bool,
                  in ws: String) async throws -> (sync: Components.Schemas.Sync, linked: Linked) {
-        let body = Components.Schemas.CreateSyncRequest(channel: channel.map { .init($0) }, includeExisting: includeExisting, path: path,
-                                                        thread: thread.map { .init($0) }, title: title)
+        let body = Components.Schemas.CreateSyncRequest(channel: .init(channel), inThread: inThread.map { .init($0) },
+                                                        includeExisting: includeExisting, path: path)
         switch try await client.createSync(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created):
             let got = try created.body.json
@@ -783,23 +835,14 @@ extension BoardV1 {
         }
     }
 
-    /// One post, with its thread's title and channel.
+    /// One post, with its channel's title.
     func post(_ post: String, in ws: String) async throws -> Message {
         switch try await client.getPost(path: .init(workspace_id: ws, post_id: post)) {
         case .ok(let ok):
             let got = try ok.body.json
             var m = try Self.message(got.post, got.activity, got.linked)
-            m.channelTitle = Directory.shared.channel(m.channelId)?.title
+            m.channelTitle = V1Models.brief(got.post?.channel, linked: Linked(got.linked))?.title
             return m
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Marks a channel's threads read: those started up to `thread`, or all of them.
-    func readChannel(_ ch: String, in ws: String, through thread: String? = nil) async throws {
-        let body = Components.Schemas.UpdateChannelReadStateRequest(channel: .init(ch), through: thread.map { .init($0) })
-        switch try await client.updateChannelReadState(path: .init(workspace_id: ws, channel_id: ch), body: .json(body)) {
-        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -833,12 +876,12 @@ extension BoardV1 {
     }
 
     /// A private command (`private` in the "/" menu: /member, /token, /secrets…), run as you and never posted:
-    /// its answer, in markdown, for you only (it can hold a new token or a pairing link). `thread`: the one it's
-    /// typed in, where one that acts in a thread (/secrets allow) posts its note.
-    func runCommand(_ text: String, thread: Int? = nil, in ws: String) async throws -> String {
+    /// its answer, in markdown, for you only (it can hold a new token or a pairing link). `channel`: the one it's
+    /// typed in (and `inThread`, its thread there by its first post), where one that acts there (/secrets allow) posts its note.
+    func runCommand(_ text: String, channel: Int? = nil, inThread: Int? = nil, in ws: String) async throws -> String {
         let (command, args) = Self.command(text)
-        let body = Components.Schemas.RunCommandRequest(args: args.isEmpty ? nil : args, command: command,
-                                                        thread: thread.map { .init($0) })
+        let body = Components.Schemas.RunCommandRequest(args: args.isEmpty ? nil : args, channel: channel.map { .init($0) }, command: command,
+                                                        inThread: inThread.map { .init($0) })
         switch try await client.runCommand(path: .init(workspace_id: ws, command: command), body: .json(body)) {
         case .ok(let ok): return try ok.body.json.reply ?? ""
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -884,10 +927,11 @@ extension BoardV1 {
     /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's, yours, once for every node it's
     /// on (thread 10562 [10785]) unless `nodes` names some, and a form's (`form`, its item `label`): core seals the
     /// token to each, and to a node that joins later. Core waits up to 20 s for the link, so call it on
-    /// `BoardV1.following(_:)`.
-    func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil,
+    /// `BoardV1.following(_:)`. `start`: the https page a form's Sign in yourself opens at (EXT-156).
+    func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil, start: String? = nil,
                 in ws: String) async throws -> ExtensionSignIn.State {
-        let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) })
+        let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) },
+                                                          start: start)
         switch try await client.createSignIn(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let made): return try ExtensionSignIn.State(made.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -986,9 +1030,9 @@ extension BoardV1 {
         }
     }
 
-    /// Pins a post, with its side thread when `side` (pinned already: only `side` changes); the pin as core has it.
-    func pin(_ post: String, side: Bool, in ws: String) async throws -> PostPin? {
-        switch try await client.pinPost(path: .init(workspace_id: ws, post_id: post), body: .json(.init(post: .init(post), side: side))) {
+    /// Pins a post, with its thread when `withThread` (pinned already: only `withThread` changes); the pin as core has it.
+    func pin(_ post: String, withThread: Bool, in ws: String) async throws -> PostPin? {
+        switch try await client.pinPost(path: .init(workspace_id: ws, post_id: post), body: .json(.init(post: .init(post), withThread: withThread))) {
         case .ok(let ok):
             let got = try ok.body.json
             return got.pin.flatMap { PostPin($0, linked: Linked(got.linked)) }

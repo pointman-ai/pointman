@@ -103,8 +103,8 @@ fn reads_the_board(c: &mut Ctx) -> Outcome {
     };
     let Some(ch) = picked else { return Outcome::Fail(format!("no channel {:?}", c.channel)) };
     c.channel = Some(ch.clone());
-    until(10, || !c.b.threads(&ch).is_empty());
-    Outcome::Pass(format!("signed in as {}, {} channels, {} threads in {ch}", c.b.me(), channels.len(), c.b.threads(&ch).len()))
+    until(10, || !c.b.posts(&ch).is_empty());
+    Outcome::Pass(format!("signed in as {}, {} channels, {} posts read in {ch}", c.b.me(), channels.len(), c.b.posts(&ch).len()))
 }
 
 fn settings_read_only_rows(c: &mut Ctx) -> Outcome {
@@ -136,14 +136,14 @@ fn pins(c: &mut Ctx) -> Outcome {
 
 fn link_to_a_post(c: &mut Ctx) -> Outcome {
     let ch = try_skip!(need(&c.channel, "a channel"));
-    let Some(t) = c.b.threads(&ch).first().map(|t| t.id.clone()) else { return Outcome::Skip("a thread in the channel".into()) };
+    let t = ch.clone();
     until(10, || !c.b.posts(&t).is_empty());
-    let Some(p) = c.b.posts(&t).first().map(|p| p.id.clone()) else { return Outcome::Skip("a post in its first thread".into()) };
-    let _ = c.b.post_thread(&p);
-    if !until(10, || c.b.post_thread(&p).is_some()) {
+    let Some(p) = c.b.posts(&t).first().map(|p| p.id.clone()) else { return Outcome::Skip("a post in the channel".into()) };
+    let _ = c.b.post_channel(&p);
+    if !until(10, || c.b.post_channel(&p).is_some()) {
         return Outcome::Fail(format!("GetPost {p} didn't come in 10 s"));
     }
-    match c.b.post_thread(&p) {
+    match c.b.post_channel(&p) {
         Some(found) if found == t => Outcome::Pass(format!("{p} is in {t}")),
         other => Outcome::Fail(format!("GetPost {p} says {other:?}, not {t}")),
     }
@@ -198,20 +198,35 @@ fn workflows(c: &mut Ctx) -> Outcome {
 
 // ---- writes
 
+/// A post in the channel, then a reply in its thread (CreatePost with `channel`, then with `in_thread`): the check's
+/// post is what the later rows pin, follow and share into. (The name is the old one: VEL-186.)
 fn starts_a_thread(c: &mut Ctx) -> Outcome {
     let ch = try_skip!(need(&c.channel, "a channel"));
-    let title = format!("Pointman Next core check {}", c.stamp);
-    match c.b.start_thread(&ch, &title, "A check of Pointman Next's live board (VEL-44). It can be archived.") {
-        Ok(t) => {
-            c.thread = Some(t.id.clone());
-            if !until(10, || !c.b.posts(&t.id).is_empty()) {
-                return Outcome::Fail(format!("{} has no post after 10 s", t.id));
-            }
-            c.post = c.b.posts(&t.id).first().map(|p| p.id.clone());
-            Outcome::Pass(format!("{} in {ch}, its first post {}", t.id, c.post.clone().unwrap_or_default()))
-        }
-        Err(e) => Outcome::Fail(e),
+    let words = format!("Pointman Next core check {}: a check of Next's live board (VEL-44).", c.stamp);
+    let post = match c.b.send(&ch, next_board::Outgoing { text: words, ..Default::default() }) {
+        Ok(p) => p,
+        Err(e) => return Outcome::Fail(format!("the post: {}", e.0)),
+    };
+    if let Some(why) = refused_within(&mut c.b, 5) {
+        return Outcome::Fail(why);
     }
+    // core's own post, in place of the one shown before its answer
+    let stamp = c.stamp.to_string();
+    let core_post = |b: &LiveBoard| b.posts(&ch).iter().rev().find(|p| p.id.starts_with("post_") && !p.id.contains("pending") && next_board::post_text(p).contains(&stamp)).map(|p| p.id.clone());
+    if !until(10, || core_post(&c.b).is_some()) {
+        return Outcome::Fail(format!("{ch} doesn't show core's post after 10 s (shown before its answer: {})", post.id));
+    }
+    let root = core_post(&c.b).unwrap_or_default();
+    c.thread = Some(ch.clone());
+    c.post = Some(root.clone());
+    let reply = next_board::Outgoing { text: "A reply in its thread.".into(), in_thread: Some(root.clone()), ..Default::default() };
+    if let Err(e) = c.b.send(&ch, reply) {
+        return Outcome::Fail(format!("the reply in {root}'s thread: {}", e.0));
+    }
+    if let Some(why) = refused_within(&mut c.b, 5) {
+        return Outcome::Fail(why);
+    }
+    Outcome::Pass(format!("{root} in {ch}, and a reply in its thread"))
 }
 
 fn pins_and_unpins(c: &mut Ctx) -> Outcome {
@@ -291,7 +306,8 @@ fn mcp_server(c: &mut Ctx) -> Outcome {
 
 fn edits_a_workflow(c: &mut Ctx) -> Outcome {
     let name = format!("next-core-check-{}", c.stamp.replace(':', ""));
-    let text = format!("name = \"{name}\"\non = false\n\n[trigger]\nkind = \"webhook\"\n");
+    // the smallest core takes: a trigger and one step (workflow_graph.py), here the one that only ends the run
+    let text = format!("name = \"{name}\"\non = false\n\n[trigger]\nkind = \"webhook\"\n\n[[step]]\nid = \"end\"\nstop = {{}}\n");
     let wait = |b: &LiveBoard, t: u64| -> Option<Result<next_board::Workflow, next_board::workflow_writes::Refused>> {
         let mut got = None;
         until(15, || {
@@ -358,7 +374,11 @@ fn edits_a_workflow(c: &mut Ctx) -> Outcome {
                 return Outcome::Fail(format!("archived, but Next's Delete: {e}"));
             }
             match refused_within(&mut c.b, 5) {
-                Some(why) => return Outcome::Fail(format!("archived, but Next's Delete was refused: {why}")),
+                // core's rule (v1/workflows.py): only a workspace's owner deletes one, never an agent's login
+                Some(why) => match futures::executor::block_on(raw.call::<Value, Value>("DeleteWorkflow", &json!({"workflow": {"name": name}}))) {
+                    Err(pointman_client::Error::Status { status: 403, .. }) => format!("archived, and left so: this login may not delete it ({why})"),
+                    _ => return Outcome::Fail(format!("archived, but Next's Delete was refused: {why}")),
+                },
                 None => "archived, then deleted".to_string(),
             }
         }
@@ -396,7 +416,7 @@ fn moves_a_task(c: &mut Ctx) -> Outcome {
 fn shares_a_file(c: &mut Ctx) -> Outcome {
     let file = try_skip!(need(&c.file, "--file ID: a file on the test board to share into the check's thread"));
     let t = try_skip!(need(&c.thread, "the check's thread"));
-    if let Err(e) = c.b.share_file(&file, None, next_board::ShareTo::Thread(t.clone()), "Shared by the core check") {
+    if let Err(e) = c.b.share_file(&file, None, &t, "Shared by the core check") {
         return Outcome::Fail(e);
     }
     if let Some(why) = refused_within(&mut c.b, 5) {
@@ -415,7 +435,7 @@ fn james(_: &mut Ctx) -> Outcome {
 }
 
 const CHECKS: &[Check] = &[
-    Check { row: "Reads the board (GetMe, ListChannels, ListThreads)", write: false, run: reads_the_board },
+    Check { row: "Reads the board (GetMe, ListChannels, ListPosts)", write: false, run: reads_the_board },
     Check { row: "Settings' read-only rows", write: false, run: settings_read_only_rows },
     Check { row: "Opens web links as you set, shows Today's sections, your terminal panes' settings, checks for updates by itself", write: false, run: config },
     Check { row: "Lists your pins", write: false, run: pins },
@@ -423,7 +443,7 @@ const CHECKS: &[Check] = &[
     Check { row: "Lists terminals and machines", write: false, run: terminals_and_machines },
     Check { row: "Says whether this Mac shares its panes", write: false, run: shares_panes },
     Check { row: "Edits a workflow (reads: ListWorkflows, GetWorkflow, GetWorkflowSchema, ListWorkflowEvents)", write: false, run: workflows },
-    Check { row: "Starts a thread (the check's own, where its writes go)", write: true, run: starts_a_thread },
+    Check { row: "Posts in the channel and replies in its thread (the check's own, where its writes go)", write: true, run: starts_a_thread },
     Check { row: "Pins and unpins (⇧P, ⌥⇧P, ⌫ in Pinned, Undo)", write: true, run: pins_and_unpins },
     Check { row: "Follows a side thread (F, the header's Follow)", write: true, run: follows },
     Check { row: "Changes your settings kept in core (Open web links in, Today's sections, terminal panes, Updates' checks)", write: true, run: changes_settings },
@@ -514,16 +534,32 @@ mod stand_in {
     struct St {
         pins: Vec<String>,
         follows: Vec<String>,
-        threads: Vec<Value>,
         posts: Vec<Value>,
         workflows: Vec<(String, i32, String, bool)>,
         archived: Vec<String>,
         n: u64,
     }
 
-    fn post(id: &str, thread: &str, text: &str) -> Value {
-        json!({"id": id, "thread": {"id": thread}, "author": {"id": "mem_1", "name": "james"}, "createdAt": "2026-11-08T01:00:00Z",
+    fn post(id: &str, channel: &str, text: &str) -> Value {
+        json!({"id": id, "channel": {"id": channel}, "author": {"id": "mem_1", "name": "james"}, "createdAt": "2026-11-08T01:00:00Z",
                "blocks": [{"id": format!("block_{id}"), "text": {"markdown": text}}]})
+    }
+
+    fn channel() -> Value {
+        json!({"id": "ch_1", "kind": "KIND_CHANNEL", "name": "general", "joined": true, "postCount": 1, "lastPostAt": "2026-11-07T10:00:00Z"})
+    }
+
+    fn pin(post: &str) -> Value {
+        json!({"post": {"id": post}, "channel": {"id": "ch_1"}, "author": {"id": "mem_1", "name": "james"}, "pinnedAt": "2026-11-08T01:00:00Z"})
+    }
+
+    /// Core's 422 for a step list with no step (workflow_graph.py's E_MISSING_INPUT), as its error says it.
+    fn no_step(text: &str) -> Option<(u16, Value)> {
+        if text.contains("[[step]]") || text.contains("[[node]]") {
+            return None;
+        }
+        let problem = json!({"code": "E_MISSING_INPUT", "at": "step", "message": "A step list has at least one [[step]].", "fix": "Add a [[step]]."});
+        Some((422, json!({"error": {"code": "invalid_request", "message": "step: A step list has at least one [[step]].", "problems": [problem]}})))
     }
 
     fn workflow(name: &str, revision: i32, on: bool) -> Value {
@@ -533,9 +569,8 @@ mod stand_in {
 
     pub fn answer() -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + 'static {
         let st = Arc::new(Mutex::new(St {
-            threads: vec![json!({"id": "thr_1", "channel": {"id": "ch_1"}, "title": "Welcome", "replies": 1, "lastPostAt": "2026-11-07T10:00:00Z"})],
-            posts: vec![post("post_1", "thr_1", "Welcome to the test board.")],
-            workflows: vec![("canary".into(), 2, "name = \"canary\"\non = true\n\n[trigger]\nkind = \"canary\"\n".into(), true)],
+            posts: vec![post("post_1", "ch_1", "Welcome to the test board.")],
+            workflows: vec![("canary".into(), 2, "name = \"canary\"\non = true\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nid = \"end\"\nstop = {}\n".into(), true)],
             ..St::default()
         }));
         move |method: &str, path: &str, body: &Value| {
@@ -547,22 +582,39 @@ mod stand_in {
             match (method, r) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "name": "James", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "") => (200, json!({"workspace": {"id": "ws_1", "name": "Test", "traceDays": 90, "role": "ROLE_OWNER"}})),
-                ("GET", "/channels") => (200, json!({"channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "general", "lastPostAt": "2026-11-07T10:00:00Z"}]})),
-                ("GET", "/threads") => (200, json!({"threads": s.threads.clone()})),
-                ("POST", "/threads") => {
-                    s.n += 1;
-                    let id = format!("thr_{}", 100 + s.n);
-                    let text = body["blocks"][0]["text"]["markdown"].as_str().unwrap_or_default().to_string();
-                    let t = json!({"id": id, "channel": {"id": body["channel"]["id"]}, "title": body["title"], "replies": 1, "lastPostAt": "2026-11-08T01:00:00Z"});
-                    let p = post(&format!("post_{}", 100 + s.n), &id, &text);
-                    s.threads.insert(0, t.clone());
-                    s.posts.push(p.clone());
-                    (200, json!({"thread": t, "post": p}))
-                }
+                ("GET", "/channels") => (200, json!({"channels": [channel()]})),
+                ("GET", "/channels/ch_1") => (200, json!({"channel": channel()})),
+                ("GET", "/groups") => (200, json!({"groups": []})),
+                // a channel's own posts, or a post's thread (the post first): one or the other, as core takes it
                 ("GET", "/posts") => {
-                    let thread = query.split('&').find_map(|kv| kv.strip_prefix("thread.id=").or_else(|| kv.strip_prefix("thread=")).map(str::to_string)).unwrap_or_default();
-                    let posts: Vec<Value> = s.posts.iter().filter(|p| thread.is_empty() || p["thread"]["id"] == thread.as_str()).cloned().collect();
-                    (200, json!({"posts": posts}))
+                    let asked = |key: &str| query.split('&').find_map(|kv| kv.strip_prefix(key)).map(str::to_string);
+                    let mut posts: Vec<Value> = match (asked("channel="), asked("in_thread=")) {
+                        (Some(ch), None) => s.posts.iter().filter(|p| p["channel"]["id"] == ch.as_str() && p["inThread"].is_null()).cloned().collect(),
+                        (None, Some(root)) => s.posts.iter().filter(|p| p["id"] == root.as_str() || p["inThread"]["id"] == root.as_str()).cloned().collect(),
+                        _ => return (400, json!({"error": {"code": "invalid_request", "message": "a channel or a thread"}})),
+                    };
+                    if query.contains("ORDER_NEWEST") {
+                        posts.reverse();
+                    }
+                    (200, json!({"posts": posts, "page": {}}))
+                }
+                ("POST", "/posts") => {
+                    let root = body["inThread"]["id"].as_str();
+                    let channel = match (body["channel"]["id"].as_str(), root) {
+                        (Some(ch), None) => Some(ch.to_string()),
+                        (None, Some(root)) => s.posts.iter().find(|p| p["id"] == root).and_then(|p| p["channel"]["id"].as_str()).map(str::to_string),
+                        _ => return (400, json!({"error": {"code": "invalid_request", "message": "a channel or a thread"}})),
+                    };
+                    let Some(channel) = channel else {
+                        return (404, json!({"error": {"code": "not_found", "message": "no such post"}}));
+                    };
+                    s.n += 1;
+                    let mut p = post(&format!("post_{}", 100 + s.n), &channel, body["blocks"][0]["text"]["markdown"].as_str().unwrap_or_default());
+                    if let Some(root) = root {
+                        p["inThread"] = json!({"id": root});
+                    }
+                    s.posts.push(p.clone());
+                    (200, json!({"post": p}))
                 }
                 ("GET", "/projects") => (200, json!({"projects": [{"id": "project_1", "key": "TST", "work": {"title": "Test"}}]})),
                 ("GET", "/tasks") => (200, json!({"tasks": [{"id": "task_1", "ref": "TST-1", "work": {"title": "A task to move", "state": {"name": "Todo", "category": "CATEGORY_TODO"}}}]})),
@@ -578,12 +630,12 @@ mod stand_in {
                 ("GET", "/secrets") => (200, json!({"secrets": [{"name": "GITHUB_TOKEN"}]})),
                 ("GET", "/v1/me/config") => (200, json!({"version": 3, "values": {"app.links.open": "pane"}, "sources": {"app.links.open": "user"}})),
                 ("PATCH", "/v1/me/config") | ("POST", "/v1/me/config") | ("PUT", "/v1/me/config") => (200, json!({"version": 4, "values": {"app.links.open": "pane"}})),
-                ("GET", "/pins") => (200, json!({"pins": s.pins.iter().map(|p| json!({"post": {"id": p}})).collect::<Vec<_>>()})),
-                ("GET", "/follows") => (200, json!({"follows": s.follows.iter().map(|p| json!({"post": {"id": p}})).collect::<Vec<_>>()})),
+                ("GET", "/pins") => (200, json!({"postPins": s.pins.iter().map(|p| pin(p)).collect::<Vec<_>>(), "linked": {"channels": [channel()]}})),
+                ("GET", "/follows") => (200, json!({"follows": s.follows.iter().map(|p| json!({"post": {"id": p}, "channel": {"id": "ch_1"}})).collect::<Vec<_>>()})),
                 ("POST", "/follows") => {
                     let p = body["post"]["id"].as_str().unwrap_or_default().to_string();
                     s.follows.push(p.clone());
-                    (200, json!({"follow": {"post": {"id": p}}}))
+                    (200, json!({"follow": {"post": {"id": p}, "channel": {"id": "ch_1"}}}))
                 }
                 ("GET", "/terminals") => (200, json!({"terminals": []})),
                 ("GET", "/nodes") => (200, json!({"nodes": [{"id": "node_1", "name": "mac-test", "online": true}]})),
@@ -606,10 +658,16 @@ mod stand_in {
                         None => (404, json!({"error": {"code": "not_found", "message": format!("no workflow {name}")}})),
                     }
                 }
-                ("POST", "/workflows:test") => (200, json!({"event": {"sample": true}, "steps": []})),
+                ("POST", "/workflows:test") => match no_step(body["text"].as_str().unwrap_or_default()) {
+                    Some(refused) => refused,
+                    None => (200, json!({"event": {"sample": true}, "steps": [{"step": "end", "kind": "WORKFLOW_STEP_KIND_STOP", "would": "end the run"}]})),
+                },
                 ("POST", "/workflows:save") => {
                     let name = body["workflow"]["name"].as_str().or(body["workflow"]["id"].as_str()).unwrap_or_default().to_string();
                     let text = body["text"].as_str().unwrap_or_default().to_string();
+                    if let Some(refused) = no_step(&text) {
+                        return refused;
+                    }
                     let rev = body["revision"].as_i64().unwrap_or(0) as i32;
                     let on = text.contains("on = true");
                     match s.workflows.iter_mut().find(|w| w.0 == name) {
@@ -645,7 +703,7 @@ mod stand_in {
                 (_, r) if r.ends_with(":pin") => {
                     let p = r.trim_start_matches("/posts/").trim_end_matches(":pin").to_string();
                     s.pins.push(p.clone());
-                    (200, json!({"pin": {"post": {"id": p}}, "linked": {}}))
+                    (200, json!({"pin": pin(&p), "linked": {"channels": [channel()]}}))
                 }
                 (_, r) if r.ends_with(":unpin") => {
                     let p = r.trim_start_matches("/posts/").trim_end_matches(":unpin").to_string();

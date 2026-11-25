@@ -268,7 +268,7 @@ impl Render for ProfileView {
                 .collect::<Vec<_>>()
                 .join(" ");
             self.spoken.2.push((words.chars().take(200).collect(), post.id.clone()));
-            let thread = post.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+            let thread = post.channel.as_option().map(|t| t.id.clone()).unwrap_or_default();
             let ctx = self.ctx(&thread, cx);
             let item = PostItem {
                 post: post.clone(),
@@ -276,6 +276,7 @@ impl Render for ProfileView {
                 index: ix,
                 show_header: true,
                 quote: None,
+                thread_of: None,
                 selected: false,
                 landed: false,
                 marked: false,
@@ -653,7 +654,7 @@ mod tests {
         let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let me = board.borrow().me();
         for i in 0..31 {
-            assert!(board.borrow_mut().reply("thr_30003", &format!("Note {i}")).is_some(), "a post of mine");
+            assert!(board.borrow_mut().reply("ch_30003", &format!("Note {i}")).is_some(), "a post of mine");
         }
         let b2 = board.clone();
         let m2 = me.clone();

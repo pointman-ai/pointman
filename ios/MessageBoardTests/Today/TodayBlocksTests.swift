@@ -21,12 +21,12 @@ final class TodayBlocksTests: XCTestCase {
            {"id": "ring.working", "type": "ring", "value": 1, "of": 3, "fill": 1.4, "tone": "info", "title": "Agents at work"}]},
          {"id": "todos", "type": "checklist", "reorder": true, "add": {"placeholder": "Add a todo"},
           "items": [{"id": "todo_1", "text": "Book the dentist", "done": false},
-                    {"id": "todo_2", "text": "Read today.md", "done": true, "link": "messageboard://thread/7945"}]},
+                    {"id": "todo_2", "text": "Read today.md", "done": true, "link": "messageboard://channel/7945"}]},
          {"id": "plain", "type": "checklist", "add": null, "items": []},
          {"id": "needs", "type": "list", "style": "cards", "limit": 3, "items": [
            {"id": "post_812", "title": "UI/UX", "subtitle": "which one?", "avatar": "boardsmith", "at": "2026-10-12T02:14:00Z",
-            "icon": "hand.point.up.left.fill", "tone": "warn", "badge": "Decision", "context": "#board-eng", "note": "1. A   2. B",
-            "link": "messageboard://thread/649?post=812", "swipe": [{"id": "done", "title": "Done", "tone": "good"}]}]},
+            "icon": "hand.point.up.left.fill", "tone": "warn", "badge": "Decision", "context": "DM", "note": "1. A   2. B",
+            "link": "messageboard://channel/649?post=812", "swipe": [{"id": "done", "title": "Done", "tone": "good"}]}]},
          {"id": "future", "type": "list", "style": "tiles", "items": []}]
         """))
         XCTAssertEqual(problems, [])
@@ -41,12 +41,12 @@ final class TodayBlocksTests: XCTestCase {
                        "a fill past 1 is a full ring; no detail is none")
         XCTAssertEqual(byID["todos"]?.kind, .checklist(.init(items: [
             .init(id: "todo_1", text: "Book the dentist", done: false),
-            .init(id: "todo_2", text: "Read today.md", done: true, link: "messageboard://thread/7945")], add: "Add a todo", reorder: true)))
+            .init(id: "todo_2", text: "Read today.md", done: true, link: "messageboard://channel/7945")], add: "Add a todo", reorder: true)))
         XCTAssertEqual(byID["plain"]?.kind, .checklist(.init(items: [], add: nil, reorder: false)), "add: null is no field")
         guard case .list(let items, false, false, 3, .cards)? = byID["needs"]?.kind else { return XCTFail("cards") }
         XCTAssertEqual(items, [.init(id: "post_812", title: "UI/UX", subtitle: "which one?", badge: "Decision", icon: "hand.point.up.left.fill",
-                                     tone: .warm, link: "messageboard://thread/649?post=812", avatar: "boardsmith",
-                                     at: "2026-10-12T02:14:00Z", context: "#board-eng", note: "1. A   2. B",
+                                     tone: .warm, link: "messageboard://channel/649?post=812", avatar: "boardsmith",
+                                     at: "2026-10-12T02:14:00Z", context: "DM", note: "1. A   2. B",
                                      swipe: [.init(id: "done", title: "Done", tone: .done)])])
         guard case .list(_, _, _, nil, .rows)? = byID["future"]?.kind else { return XCTFail("a style it doesn't know is rows") }
     }

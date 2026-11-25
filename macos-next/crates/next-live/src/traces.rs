@@ -58,7 +58,7 @@ pub(crate) struct Traces {
 
 /// The frame that names the threads core streams run events for (stream.proto's TracesHeldFrame).
 pub(crate) fn held_frame(threads: &[String]) -> Value {
-    json!({"tracesHeld": {"threads": threads.iter().map(|t| json!({"id": t})).collect::<Vec<_>>()}})
+    json!({"tracesHeld": {"channels": threads.iter().map(|t| json!({"id": t})).collect::<Vec<_>>()}})
 }
 
 /// A thread's newest page: as loaded (None: no agent work in it), or asked for, and none yet.
@@ -209,7 +209,7 @@ fn page_before(client: &Client, thread: &str, until: i64) -> Result<Option<pb::W
 
 /// `GetTrace {thread, since, until}`: the thread's work then; None when there's none.
 fn get(client: &Client, thread: &str, since: Option<i64>, until: Option<i64>) -> Result<Option<pb::WaterfallView>, String> {
-    let mut req = json!({"thread": {"id": thread}});
+    let mut req = json!({"channel": {"id": thread}});
     if let Some(s) = since {
         req["since"] = json!(stamp(s));
     }
@@ -239,7 +239,7 @@ mod tests {
     use crate::LiveBoard;
     use next_board::Board;
 
-    const THREAD: &str = "thr_47";
+    const THREAD: &str = "ch_47";
     /// the newest day's first work: 2026-11-06T10:00:00Z
     const D0: i64 = 1_793_959_200_000;
     const HOUR: i64 = 3_600_000;
@@ -312,27 +312,27 @@ mod tests {
         assert_eq!(started_ms(&v), Some(D0));
         let asked = traces_asked(&seen);
         assert_eq!(asked.len(), 1, "asked once, however often it was read: {asked:?}");
-        assert_eq!(arg(&asked[0], "thread").as_deref(), Some(THREAD), "{asked:?}");
+        assert_eq!(arg(&asked[0], "channel").as_deref(), Some(THREAD), "{asked:?}");
         assert_eq!(arg(&asked[0], "since"), None, "the newest: core's last day of work");
         // core streams this thread's run events here: the frame is stream.proto's, as its fixture has it
         assert_eq!(b.shared.traces.lock().unwrap().held, vec![THREAD.to_string()]);
         let fixture: Value = serde_json::from_str(include_str!("../../../../proto/fixtures/stream/traces_held.json")).unwrap();
         let mut typed = fixture["frames"][0]["typed"].clone();
         typed["tracesHeld"].as_object_mut().unwrap().remove("runs");
-        assert_eq!(held_frame(&["thr_23172".into(), "thr_649".into()]), typed);
+        assert_eq!(held_frame(&["ch_23172".into(), "ch_649".into()]), typed);
     }
 
     #[test]
     fn only_the_last_threads_shown_are_held() {
         let b = LiveBoard::open("http://127.0.0.1:9", "tok");
         for i in 0..(HELD + 3) {
-            b.trace(&format!("thr_{i}"));
+            b.trace(&format!("ch_{i}"));
         }
-        b.trace("thr_5"); // shown again: already held
+        b.trace("ch_5"); // shown again: already held
         let held = b.shared.traces.lock().unwrap().held.clone();
         assert_eq!(held.len(), HELD);
-        assert_eq!(held.first().map(String::as_str), Some("thr_3"));
-        assert_eq!(held.last().map(String::as_str), Some(&*format!("thr_{}", HELD + 2)));
+        assert_eq!(held.first().map(String::as_str), Some("ch_3"));
+        assert_eq!(held.last().map(String::as_str), Some(&*format!("ch_{}", HELD + 2)));
     }
 
     #[test]
@@ -402,11 +402,11 @@ mod tests {
         assert_eq!(b.trace(THREAD).unwrap().spans.len(), 2);
         let event = |v: Value| serde_json::from_value::<pb::Event>(v).unwrap();
         // another thread's run: not held, nothing asked
-        crate::apply(&b.shared, event(json!({"thread": {"id": "thr_9"}, "runEvents": {"run": {"id": "run_9"}}})));
+        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_9"}, "runEvents": {"run": {"id": "run_9"}}})));
         // its run's events, many at once
         let v = b.version();
         for _ in 0..10 {
-            crate::apply(&b.shared, event(json!({"thread": {"id": THREAD}, "runEvents": {"run": {"id": "run_1"}}})));
+            crate::apply(&b.shared, event(json!({"channel": {"id": THREAD}, "runEvents": {"run": {"id": "run_1"}}})));
         }
         wait_for("the page again", || b.trace(THREAD).unwrap().spans.len() == 3);
         assert!(first.elapsed() >= Duration::from_millis(700), "not before a second's gone: {:?}", first.elapsed());
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(asked.len(), 2, "ten events, one ask: {asked:?}");
         assert_eq!(arg(&asked[1], "since").as_deref(), Some(&*stamp(D0)), "from where it first started: {asked:?}");
         // a run of the thread ending says so too, by its run's thread
-        crate::apply(&b.shared, event(json!({"runUpdated": {"run": {"id": "run_1", "thread": {"id": THREAD}}}})));
+        crate::apply(&b.shared, event(json!({"runUpdated": {"run": {"id": "run_1", "channel": {"id": THREAD}}}})));
         wait_for("the page once more", || b.trace(THREAD).unwrap().spans.len() == 4);
         // the stream back after a drop: core forgot what it held, and events were missed
         rehold(&b.shared);

@@ -1,7 +1,7 @@
-//! Files as writes (VEL-46): Files' Share to a Thread… and Delete from Board…, as the Swift app has them.
+//! Files as writes (VEL-46): Files' Share to a Channel… and Delete from Board…, as the Swift app has them.
 //!
-//! Share (iOS's ShareToThreadSheet, BoardViews.swift) posts the file, at the version shown, with a few words if there
-//! are any: a post in one of a channel's threads (CreatePost), or a new thread whose first post has it (CreateThread).
+//! Share (iOS's ShareToChannelSheet) posts the file, at the version shown, with a few words if there are any: a post
+//! in one of your channels (CreatePost). It makes no channel.
 //! Its blocks are Swift's `BoardV1.blocks(text:files:)`: the words, then the file; here the file names its version
 //! too, so the post shows the one that was open.
 //!
@@ -22,13 +22,6 @@ use serde_json::{Value, json};
 use crate::pb::__buffa::oneof::block::Family as F;
 use crate::writes::Back;
 use crate::{Board, FixtureBoard, Post, Thread, files, from, iso, unix_now};
-
-/// Where a file is shared: one of a channel's threads, or a new thread in a channel with this title.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ShareTo {
-    Thread(String),
-    NewThread { channel: String, title: String },
-}
 
 /// The start of a share's line when core turns it down: "Couldn't share it: …"
 pub const SHARE_REFUSED: &str = "Couldn't share it";
@@ -105,12 +98,11 @@ pub(crate) struct Deleted {
     posts: Vec<(Post, Post)>,
 }
 
-/// What a share made, to take back: its post in its thread, and the thread when the share made it (in this channel).
+/// What a share made, to take back: its post in its channel.
 #[derive(Debug)]
 pub(crate) struct Shared {
     thread: String,
     post: String,
-    made_in: Option<String>,
 }
 
 impl FixtureBoard {
@@ -167,7 +159,7 @@ impl FixtureBoard {
         &mut self,
         file: &str,
         version: Option<&str>,
-        to: ShareTo,
+        channel: &str,
         text: &str,
     ) -> Result<(), String> {
         let Some(f) = self.files.file(file) else { return Err(NOT_ON_BOARD.into()) };
@@ -186,44 +178,19 @@ impl FixtureBoard {
         let now = iso(unix_now());
         let me = self.me();
         let post_of = |thread: &str| -> Post {
-            from(json!({"id": format!("post_{n}"), "thread": {"id": thread}, "author": {"id": "mem_2", "name": me},
+            from(json!({"id": format!("post_{n}"), "channel": {"id": thread}, "author": {"id": "mem_2", "name": me},
                         "createdAt": now, "blocks": blocks}))
         };
-        let (act, shared) = match to {
-            ShareTo::Thread(thread) => {
-                let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) else {
-                    return Err("That thread isn't on this board".into());
-                };
-                t.replies += 1;
-                let post = post_of(&thread);
-                match self.posts.iter_mut().find(|(t, _)| *t == thread) {
-                    Some((_, list)) => std::sync::Arc::make_mut(list).push(post),
-                    None => self.posts.push((thread.clone(), std::sync::Arc::new(vec![post]))),
-                }
-                (format!("CreatePost {thread} {file}"), Shared { thread, post: format!("post_{n}"), made_in: None })
-            }
-            ShareTo::NewThread { channel, title } => {
-                let title = title.trim();
-                if title.is_empty() {
-                    return Err("Give the new thread a title".into());
-                }
-                let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) else {
-                    return Err("That channel isn't on this board".into());
-                };
-                c.thread_count += 1;
-                let id = format!("thr_{}", 40_000 + self.made_id());
-                let preview: String = text.chars().take(90).collect();
-                let thread: Thread = from(json!({"id": id, "channel": {"id": channel}, "title": title,
-                    "startedBy": {"id": "mem_2", "name": me}, "createdAt": now, "replies": 0,
-                    "preview": if preview.is_empty() { None } else { Some(preview) }, "lastPostAt": now}));
-                self.threads.insert(0, (channel.clone(), thread));
-                self.posts.push((id.clone(), std::sync::Arc::new(vec![post_of(&id)])));
-                (
-                    format!("CreateThread {channel} {file}"),
-                    Shared { thread: id, post: format!("post_{n}"), made_in: Some(channel) },
-                )
-            }
+        let Some(t) = self.channels.iter_mut().find(|t| t.id == channel) else {
+            return Err("That channel isn't on this board".into());
         };
+        t.post_count += 1;
+        let post = post_of(channel);
+        match self.posts.iter_mut().find(|(t, _)| t == channel) {
+            Some((_, list)) => std::sync::Arc::make_mut(list).push(post),
+            None => self.posts.push((channel.to_string(), std::sync::Arc::new(vec![post]))),
+        }
+        let (act, shared) = (format!("CreatePost {channel} {file}"), Shared { thread: channel.to_string(), post: format!("post_{n}") });
         self.changes += 1;
         self.answer(act, Some(Back::Share(shared)), SHARE_REFUSED);
         Ok(())
@@ -248,19 +215,8 @@ impl FixtureBoard {
         if list.len() == before {
             return false;
         }
-        match s.made_in {
-            Some(channel) if list.is_empty() => {
-                self.posts.remove(at);
-                self.threads.retain(|(_, t)| t.id != s.thread);
-                if let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) {
-                    c.thread_count = (c.thread_count - 1).max(0);
-                }
-            }
-            _ => {
-                if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == s.thread) {
-                    t.replies = (t.replies - 1).max(0);
-                }
-            }
+        if let Some(t) = self.channels.iter_mut().find(|t| t.id == s.thread) {
+            t.post_count = (t.post_count - 1).max(0);
         }
         self.changes += 1;
         true
@@ -272,7 +228,7 @@ mod tests {
     use super::*;
 
     fn ids(b: &FixtureBoard, thread: &str) -> Vec<String> {
-        b.thread_files(thread).thread_files.iter().filter_map(|f| f.file.as_option().map(|r| r.id.clone())).collect()
+        b.thread_files(thread).channel_files.iter().filter_map(|f| f.file.as_option().map(|r| r.id.clone())).collect()
     }
 
     fn shows(p: &Post, file: &str) -> bool {
@@ -299,14 +255,14 @@ mod tests {
     #[test]
     fn a_deletion_shows_at_once_everywhere_the_file_was_and_core_hears_it() {
         let mut b = FixtureBoard::new();
-        assert!(ids(&b, "thr_30002").contains(&"file_9001".to_string()));
+        assert!(ids(&b, "ch_30002").contains(&"file_9001".to_string()));
         assert_eq!(posts_showing(&b, "file_9001"), 3, "two in Spike results, one in Every block");
         assert!(b.folder("renders/").unwrap().entries[0].file.is_set(), "the Mac's folder says it's on the board");
         let before = b.version();
         b.delete_file("file_9001").unwrap();
         assert!(b.version() > before, "the screens draw it again");
-        assert!(!ids(&b, "thr_30002").contains(&"file_9001".to_string()), "gone from the thread's files");
-        assert_eq!(ids(&b, "thr_30002"), ["file_9002", "file_9003", "file_9004"]);
+        assert!(!ids(&b, "ch_30002").contains(&"file_9001".to_string()), "gone from the thread's files");
+        assert_eq!(ids(&b, "ch_30002"), ["file_9002", "file_9003", "file_9004"]);
         assert!(
             b.file("file_9001").is_none() && b.notes("file_9001").is_empty() && b.file_posts("file_9001").is_empty()
         );
@@ -325,12 +281,12 @@ mod tests {
     fn a_deletion_core_turns_down_is_put_back_as_it_was() {
         let mut b = FixtureBoard::new();
         let threads: Vec<(String, Vec<Post>)> = b.posts.iter().map(|(t, l)| (t.clone(), l.to_vec())).collect();
-        let (files, notes, folder) = (ids(&b, "thr_30002"), b.notes("file_9001"), b.folder("renders/"));
+        let (files, notes, folder) = (ids(&b, "ch_30002"), b.notes("file_9001"), b.folder("renders/"));
         b.refuse_writes(Some("only its uploader or an admin can delete it"));
         b.delete_file("file_9001").unwrap();
         assert!(b.file("file_9001").is_none(), "gone at once, before core's answer");
         assert_eq!(b.take_refused(), ["Couldn't delete it: only its uploader or an admin can delete it"]);
-        assert_eq!(ids(&b, "thr_30002"), files, "back in the list, in its places");
+        assert_eq!(ids(&b, "ch_30002"), files, "back in the list, in its places");
         assert_eq!(b.notes("file_9001"), notes, "its notes too");
         assert_eq!(b.folder("renders/"), folder);
         let now: Vec<(String, Vec<Post>)> = b.posts.iter().map(|(t, l)| (t.clone(), l.to_vec())).collect();
@@ -341,87 +297,49 @@ mod tests {
     #[test]
     fn a_real_threads_file_goes_from_its_post_and_comes_back() {
         let mut b = FixtureBoard::new();
-        let real = ids(&b, "thr_17421")[0].clone();
+        let real = ids(&b, "ch_17421")[0].clone();
         assert_eq!(posts_showing(&b, &real), 1);
         b.refuse_writes(Some("offline"));
         b.delete_file(&real).unwrap();
-        assert!(ids(&b, "thr_17421").iter().all(|f| *f != real) && posts_showing(&b, &real) == 0);
+        assert!(ids(&b, "ch_17421").iter().all(|f| *f != real) && posts_showing(&b, &real) == 0);
         assert_eq!(b.take_refused().len(), 1);
         assert_eq!(posts_showing(&b, &real), 1, "back on its post");
         assert!(b.file(&real).is_some());
     }
 
     #[test]
-    fn a_share_to_a_thread_shows_there_at_once_with_the_words_and_the_file() {
+    fn a_share_to_a_channel_shows_there_at_once_with_the_words_and_the_file() {
         let mut b = FixtureBoard::new();
-        let before = b.posts("thr_28818").len();
-        let replies = b.threads.iter().find(|(_, t)| t.id == "thr_28818").unwrap().1.replies;
-        b.share_file("file_9001", Some("ver_9101"), ShareTo::Thread("thr_28818".into()), "  The first cut  ").unwrap();
-        let posts = b.posts("thr_28818");
+        let before = b.posts("ch_28818").len();
+        let replies = b.channels.iter().find(|t| t.id == "ch_28818").unwrap().post_count;
+        b.share_file("file_9001", Some("ver_9101"), "ch_28818", "  The first cut  ").unwrap();
+        let posts = b.posts("ch_28818");
         assert_eq!(posts.len(), before + 1, "at the thread's end at once");
         let p = posts.last().unwrap();
         assert_eq!(crate::post_text(p), "The first cut\n[image]", "the words, trimmed, then the file");
         assert!(shows(p, "file_9001"));
         let Some(F::Files(f)) = &p.blocks[1].family else { panic!("the file after the words") };
         assert_eq!(f.files[0].version.as_option().map(|v| v.id.as_str()), Some("ver_9101"), "at the version open");
-        assert_eq!(b.threads.iter().find(|(_, t)| t.id == "thr_28818").unwrap().1.replies, replies + 1);
-        assert!(ids(&b, "thr_28818").contains(&"file_9001".to_string()), "in the thread's files");
-        assert_eq!(b.acts(), ["CreatePost thr_28818 file_9001"]);
+        assert_eq!(b.channels.iter().find(|t| t.id == "ch_28818").unwrap().post_count, replies + 1);
+        assert!(ids(&b, "ch_28818").contains(&"file_9001".to_string()), "in the thread's files");
+        assert_eq!(b.acts(), ["CreatePost ch_28818 file_9001"]);
         assert!(b.take_refused().is_empty());
         // something wrong: refused at once, nothing asked
-        assert_eq!(b.share_file("file_1", None, ShareTo::Thread("thr_28818".into()), ""), Err(NOT_ON_BOARD.into()));
-        assert!(b.share_file("file_9001", None, ShareTo::Thread("thr_nope".into()), "").is_err());
-        assert!(b.share_file("file_9001", Some("ver_1"), ShareTo::Thread("thr_28818".into()), "").is_err());
+        assert_eq!(b.share_file("file_1", None, "ch_28818", ""), Err(NOT_ON_BOARD.into()));
+        assert!(b.share_file("file_9001", None, "ch_nope", "").is_err());
+        assert!(b.share_file("file_9001", Some("ver_1"), "ch_28818", "").is_err());
         assert_eq!(b.acts().len(), 1);
-    }
-
-    #[test]
-    fn a_share_to_a_new_thread_makes_it_first_in_its_channel_with_the_file_in_its_first_post() {
-        let mut b = FixtureBoard::new();
-        let channel = b.threads("ch_2")[0].channel.as_option().unwrap().id.clone();
-        let count = b.channels().into_iter().find(|c| c.id == channel).unwrap().thread_count;
-        b.share_file(
-            "file_9002",
-            None,
-            ShareTo::NewThread { channel: channel.clone(), title: " Demo cut ".into() },
-            "",
-        )
-        .unwrap();
-        let t = b.threads(&channel)[0].clone();
-        assert_eq!(t.title, "Demo cut");
-        let posts = b.posts(&t.id);
-        assert_eq!(posts.len(), 1);
-        assert_eq!(posts[0].blocks.len(), 1, "no words: the file alone");
-        assert!(shows(&posts[0], "file_9002"));
-        assert_eq!(b.channels().into_iter().find(|c| c.id == channel).unwrap().thread_count, count + 1);
-        assert_eq!(b.acts(), [format!("CreateThread {channel} file_9002")]);
-        assert_eq!(
-            b.share_file("file_9002", None, ShareTo::NewThread { channel: channel.clone(), title: "  ".into() }, ""),
-            Err("Give the new thread a title".into())
-        );
-        assert!(
-            b.share_file("file_9002", None, ShareTo::NewThread { channel: "ch_nope".into(), title: "A".into() }, "")
-                .is_err()
-        );
     }
 
     #[test]
     fn a_share_core_turns_down_is_taken_back_saying_why() {
         let mut b = FixtureBoard::new();
-        let before = b.posts("thr_28818");
+        let before = b.posts("ch_28818");
         b.refuse_writes(Some("you can't post in that thread"));
-        b.share_file("file_9001", None, ShareTo::Thread("thr_28818".into()), "Look").unwrap();
-        assert_eq!(b.posts("thr_28818").len(), before.len() + 1, "shown at once");
+        b.share_file("file_9001", None, "ch_28818", "Look").unwrap();
+        assert_eq!(b.posts("ch_28818").len(), before.len() + 1, "shown at once");
         assert_eq!(b.take_refused(), ["Couldn't share it: you can't post in that thread"]);
-        assert_eq!(b.posts("thr_28818"), before, "taken back");
-        // a new thread: it goes too
-        let channel = b.threads("ch_2")[0].channel.as_option().unwrap().id.clone();
-        let threads = b.threads(&channel);
-        b.share_file("file_9001", None, ShareTo::NewThread { channel: channel.clone(), title: "Hero".into() }, "")
-            .unwrap();
-        assert_eq!(b.threads(&channel).len(), threads.len() + 1);
-        assert_eq!(b.take_refused(), ["Couldn't share it: you can't post in that thread"]);
-        assert_eq!(b.threads(&channel), threads, "the thread it made, gone");
+        assert_eq!(b.posts("ch_28818"), before, "taken back");
     }
 
     #[test]
@@ -498,9 +416,6 @@ mod tests {
             fn groups(&self) -> Vec<crate::Group> {
                 vec![]
             }
-            fn threads(&self, _: &str) -> Vec<Thread> {
-                vec![]
-            }
             fn inbox(&self) -> Vec<Thread> {
                 vec![]
             }
@@ -523,7 +438,7 @@ mod tests {
         }
         let mut b = Bare;
         assert_eq!(b.delete_file("file_1"), Err(CANT.into()));
-        assert_eq!(b.share_file("file_1", None, ShareTo::Thread("thr_1".into()), ""), Err(CANT.into()));
+        assert_eq!(b.share_file("file_1", None, "ch_1", ""), Err(CANT.into()));
         assert_eq!(b.create_request("publish", json!({"path": "a.png"})), Err(CANT.into()));
         assert_eq!(b.web_url("/media/1"), None, "no address");
         assert_eq!(b.web_url("https://x.example/a").as_deref(), Some("https://x.example/a"));

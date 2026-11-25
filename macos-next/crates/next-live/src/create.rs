@@ -1,15 +1,14 @@
-//! Making things on a live board, as the Mac app's sheets do (Sheets.swift): CreateThread (New Thread), CreateChannel
-//! (New Channel), OpenDm (New Direct Message), with the fields Swift sends (API.swift's `startThread`, `createChannel`,
-//! `openDM`). Each waits for core's answer: what it made goes in the cache at once, so the app can open it, and
-//! ListChannels is asked for again (a new thread asks for its channel's threads too). A refusal comes back in core's
+//! Making things on a live board: CreateChannel (New Channel, with its first post when there's one) and OpenDm (New
+//! Direct Message). Each waits for core's answer: what it made goes in the cache at once, so the app can open it, and
+//! ListChannels is asked for again. A refusal comes back in core's
 //! words, as Swift's `LoadFailure` shows it.
 
-use next_board::{Channel, Thread, pb};
+use next_board::{Channel, pb};
 use pointman_client::{Client, Error};
 use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
 
-use crate::{Shared, Want, ws};
+use crate::{Shared, Want};
 
 /// Core's words for an error: its refusal's message alone (Swift's BoardV1.Failure), else what went wrong.
 fn words(e: Error) -> String {
@@ -30,45 +29,17 @@ pub(crate) fn request_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// CreateThreadRequest as Swift's `newThread` sends it: the channel, the title, the first post's words as a text block
-/// (none when there are none: a title alone starts a thread), a request id.
-pub(crate) fn thread_request(channel: &str, title: &str, text: &str) -> Value {
-    let blocks = if text.is_empty() { json!([]) } else { json!([{"text": {"markdown": text}}]) };
-    blocks_request(channel, title, blocks)
-}
-
-/// CreateThreadRequest with its first post's blocks as given (its words and its files: uploads.rs's `blocks`).
-pub(crate) fn blocks_request(channel: &str, title: &str, blocks: Value) -> Value {
-    json!({"channel": ws(channel), "title": title, "blocks": blocks, "requestId": request_id()})
-}
-
-/// CreateChannelRequest: the name as typed (core makes it lower case with dashes), the topic only when there is one.
-pub(crate) fn channel_request(name: &str, topic: Option<&str>) -> Value {
-    let mut req = json!({"name": name});
-    if let Some(t) = topic {
+/// CreateChannelRequest: the name as typed (names are kept as written and may repeat), the topic only when there is
+/// one, its first post's blocks (none: an empty list), a request id.
+pub(crate) fn channel_request(name: &str, topic: Option<&str>, blocks: Value) -> Value {
+    let mut req = json!({"name": name.trim(), "requestId": request_id()});
+    if let Some(t) = topic.map(str::trim).filter(|t| !t.is_empty()) {
         req["topic"] = json!(t);
     }
-    req
-}
-
-pub(crate) fn start_thread(shared: &Shared, client: &Client, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
-    made_thread(shared, client, channel, thread_request(channel, title, text))
-}
-
-/// CreateThread as `req` asks, the thread kept and the lists asked for again.
-pub(crate) fn made_thread(shared: &Shared, client: &Client, channel: &str, req: Value) -> Result<Thread, String> {
-    let got: pb::CreateThreadResponse = call(client, "CreateThread", req)?;
-    let thread = got.thread.into_option().ok_or("Core's answer had no thread.")?;
-    {
-        let mut st = shared.state.lock().unwrap();
-        let list = st.threads.entry(channel.to_string()).or_default();
-        list.retain(|t| t.id != thread.id);
-        list.insert(0, thread.clone());
+    if blocks.as_array().is_some_and(|b| !b.is_empty()) {
+        req["blocks"] = blocks;
     }
-    shared.changed();
-    shared.want(Want::Lists);
-    shared.want(Want::Threads(channel.to_string()));
-    Ok(thread)
+    req
 }
 
 /// The channel core answered, kept with the others (once) until ListChannels brings them all again.
@@ -78,7 +49,7 @@ fn keep(shared: &Shared, got: Option<Channel>) -> Result<Channel, String> {
         let mut st = shared.state.lock().unwrap();
         match st.channels.iter_mut().find(|c| c.id == channel.id) {
             Some(c) => *c = channel.clone(),
-            None => st.channels.push(channel.clone()),
+            None => st.channels.insert(0, channel.clone()),
         }
     }
     shared.changed();
@@ -86,8 +57,8 @@ fn keep(shared: &Shared, got: Option<Channel>) -> Result<Channel, String> {
     Ok(channel)
 }
 
-pub(crate) fn create_channel(shared: &Shared, client: &Client, name: &str, topic: Option<&str>) -> Result<Channel, String> {
-    let got: pb::CreateChannelResponse = call(client, "CreateChannel", channel_request(name, topic))?;
+pub(crate) fn create_channel(shared: &Shared, client: &Client, name: &str, topic: Option<&str>, blocks: Value) -> Result<Channel, String> {
+    let got: pb::CreateChannelResponse = call(client, "CreateChannel", channel_request(name, topic, blocks))?;
     keep(shared, got.channel.into_option())
 }
 
@@ -137,15 +108,14 @@ mod tests {
         }
     }
 
-    /// A stand-in core with #general (ch_1) and its one thread, and the DM with airlane (ch_11). It makes what it's
-    /// asked for, and refuses as core does: a taken channel name, someone who isn't a member, a thread in a channel
-    /// that isn't there. What it's made shows in its lists after.
+    /// A stand-in core with General (ch_1) and the DM with airlane (ch_11). It makes what it's asked for, and refuses as
+    /// core does: a channel with no name, someone who isn't a member. What it's made shows in its lists after.
     fn core() -> (String, next_device::stand_in::Seen) {
         let made = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
         next_device::stand_in::core(move |method, path, req| {
             let route = path.split('?').next().unwrap_or(path);
-            let general = json!({"id": "ch_1", "kind": "KIND_CHANNEL", "name": "general", "threadCount": 1, "lastPostAt": "2026-11-07T08:00:00Z"});
-            let airlane = json!({"id": "ch_11", "kind": "KIND_DM", "members": [{"id": "mem_22", "name": "airlane"}], "threadCount": 0});
+            let general = json!({"id": "ch_1", "kind": "KIND_CHANNEL", "name": "General", "joined": true, "lastPostAt": "2026-11-07T08:00:00Z"});
+            let airlane = json!({"id": "ch_11", "kind": "KIND_DM", "members": [{"id": "mem_22", "name": "airlane"}], "joined": true});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/channels") => {
@@ -153,21 +123,12 @@ mod tests {
                     all.extend(made.lock().unwrap().iter().cloned());
                     (200, json!({"channels": all}))
                 }
-                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [
-                    {"id": "thr_1", "channel": {"id": "ch_1"}, "title": "Welcome", "lastPostAt": "2026-11-07T08:00:00Z"}]})),
-                ("POST", "/v1/workspaces/ws_1/threads") => {
-                    if req["channel"]["id"] != "ch_1" {
-                        return (404, json!({"error": {"code": "not_found", "message": "no such channel"}}));
-                    }
-                    (201, json!({"thread": {"id": "thr_77", "channel": {"id": "ch_1"}, "title": req["title"],
-                        "lastPostAt": "2026-11-07T09:00:00Z"}}))
-                }
                 ("POST", "/v1/workspaces/ws_1/channels") => {
-                    let name = req["name"].as_str().unwrap_or("").to_lowercase().replace(' ', "-");
-                    if name == "general" {
-                        return (409, json!({"error": {"code": "conflict", "message": "#general already exists"}}));
+                    let name = req["name"].as_str().unwrap_or("");
+                    if name.is_empty() {
+                        return (422, json!({"error": {"code": "invalid_request", "message": "name: value length must be at least 1 characters"}}));
                     }
-                    let c = json!({"id": "ch_40", "kind": "KIND_CHANNEL", "name": name, "topic": req["topic"], "threadCount": 0});
+                    let c = json!({"id": "ch_40", "kind": "KIND_CHANNEL", "name": name, "topic": req["topic"], "joined": true});
                     made.lock().unwrap().push(c.clone());
                     (201, json!({"channel": c}))
                 }
@@ -206,50 +167,30 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_goes_to_core_as_swift_sends_it_and_is_there_to_open_at_once() {
+    fn a_channel_goes_with_its_name_topic_and_first_post_and_is_there_to_open_at_once() {
         let (mut b, seen) = loaded();
-        until("#general's threads", || b.threads("ch_1").len() == 1);
         let before = lists(&seen);
-        let t = b.start_thread("ch_1", "Launch plan", "Who's on it?").expect("core made it");
-        assert_eq!((t.id.as_str(), t.title.as_str()), ("thr_77", "Launch plan"));
-        let req = &asked(&seen, "/v1/workspaces/ws_1/threads")[0];
-        assert_eq!(req["channel"]["id"], "ch_1");
-        assert_eq!(req["title"], "Launch plan");
+        let out = next_board::Outgoing { text: "Who's on it?".into(), ..Default::default() };
+        let c = b.create_channel_with("  Look Dev ", Some("Looks"), &out, &[]).expect("core made it");
+        assert_eq!((c.id.as_str(), c.name.as_deref(), c.topic.as_deref()), ("ch_40", Some("Look Dev"), Some("Looks")));
+        let req = &asked(&seen, "/v1/workspaces/ws_1/channels")[0];
+        assert_eq!((&req["name"], &req["topic"]), (&json!("Look Dev"), &json!("Looks")), "as typed, trimmed");
         assert_eq!(req["blocks"], json!([{"text": {"markdown": "Who's on it?"}}]));
         assert_eq!(req["requestId"].as_str().map(str::len), Some(32), "a retry's key: {req}");
-        // in the cache at once, first in its channel
-        assert_eq!(b.threads("ch_1")[0].id, "thr_77");
-        until("ListChannels again", || lists(&seen) > before);
-        // a title alone: no blocks
-        b.start_thread("ch_1", "Just a title", "").unwrap();
-        let req = &asked(&seen, "/v1/workspaces/ws_1/threads")[1];
-        assert_eq!(req["blocks"], json!([]));
-        assert_ne!(req["requestId"], asked(&seen, "/v1/workspaces/ws_1/threads")[0]["requestId"], "each its own");
-    }
-
-    #[test]
-    fn a_refused_thread_says_why_in_cores_words() {
-        let (mut b, _seen) = loaded();
-        assert_eq!(b.start_thread("ch_9", "A", "b").unwrap_err(), "no such channel");
-    }
-
-    #[test]
-    fn a_channel_goes_with_its_name_and_topic_and_a_taken_name_is_refused() {
-        let (mut b, seen) = loaded();
-        let before = lists(&seen);
-        let c = b.create_channel("Look Dev", Some("Looks")).expect("core made it");
-        assert_eq!((c.id.as_str(), c.name.as_deref(), c.topic.as_deref()), ("ch_40", Some("look-dev"), Some("Looks")));
-        let req = &asked(&seen, "/v1/workspaces/ws_1/channels")[0];
-        assert_eq!((&req["name"], &req["topic"]), (&json!("Look Dev"), &json!("Looks")), "as typed: core names it");
         assert!(b.channels().iter().any(|x| x.id == "ch_40"), "in the cache at once");
         until("ListChannels again", || lists(&seen) > before);
         until("the list with it", || b.channels().len() == 3);
-        // no topic: none sent
-        let _ = b.create_channel("ideas", None);
+        // a name alone: no topic, no post
+        b.create_channel("Just a name", None).unwrap();
         let req = &asked(&seen, "/v1/workspaces/ws_1/channels")[1];
-        assert_eq!((&req["name"], req.get("topic")), (&json!("ideas"), None));
-        // taken
-        assert_eq!(b.create_channel("general", None).unwrap_err(), "#general already exists");
+        assert_eq!((&req["name"], req.get("topic"), req.get("blocks")), (&json!("Just a name"), None, None));
+        assert_ne!(req["requestId"], asked(&seen, "/v1/workspaces/ws_1/channels")[0]["requestId"], "each its own");
+    }
+
+    #[test]
+    fn a_refused_channel_says_why_in_cores_words() {
+        let (mut b, _seen) = loaded();
+        assert_eq!(b.create_channel("  ", None).unwrap_err(), "name: value length must be at least 1 characters");
     }
 
     #[test]

@@ -2,7 +2,8 @@
 about: tasks and pages outside Pointman (James, thread 6914 [21132]; shipwright [21137], [21151])."""
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_needs import bind
-from tests.test_typed_conversations import NEXT, new_thread
+from tests.fake_waker import channel
+from tests.test_typed_conversations import NEXT
 
 
 def running(env, ext: str = "spacesheep", machine: str = "studio") -> None:  # noqa: F811
@@ -15,11 +16,11 @@ def running(env, ext: str = "spacesheep", machine: str = "studio") -> None:  # n
 
 def test_only_the_node_running_an_extension_posts_for_it(env):  # noqa: F811
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
-    tid = new_thread(c, james, "Pages", "hi")["id"]
+    ch = f"ch_{channel(env['data'], 'Pages', 'james', 'hi')}"
 
     def post(who, **more):
         return c.post(f"{NEXT}/posts", headers=who,
-                      json={"thread": {"id": tid}, "blocks": [{"text": {"markdown": "A comment"}}], **more})
+                      json={"channel": {"id": ch}, "blocks": [{"text": {"markdown": "A comment"}}], **more})
 
     r = post(mac)                                                 # a node, for no extension
     assert r.status_code == 403 and "as_extension names it" in r.text, r.text
@@ -39,10 +40,10 @@ def test_an_extensions_post_comes_from_its_robot_with_its_tasks_and_links(env): 
 
     c, james, mac = env["client"], env["james"], env["mac"]
     task = project_task(c, james)
-    tid = new_thread(c, james, "Pages", "hi")["id"]
+    ch = f"ch_{channel(env['data'], 'Pages', 'james', 'hi')}"
     running(env)
     page = "https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"
-    body = {"thread": {"id": tid}, "blocks": [{"text": {"markdown": "@scene from spacesheep.dev: a comment"}}],
+    body = {"channel": {"id": ch}, "blocks": [{"text": {"markdown": "@scene from spacesheep.dev: a comment"}}],
             "asExtension": {"id": "spacesheep"}, "tasks": [{"name": task["ref"]}], "links": [page]}
     post = ok(c.post(f"{NEXT}/posts", headers=mac, json=body), 201)["post"]
     assert post["links"] == [page] and post["tasks"] == [{"id": task["id"], "name": task["ref"]}]
@@ -63,13 +64,13 @@ def test_anyone_may_give_a_post_tasks_and_links(env):  # noqa: F811
 
     c, james, scene = env["client"], env["james"], env["scene"]
     task = project_task(c, james)
-    tid = new_thread(c, james, "Pages", "hi")["id"]
+    ch = f"ch_{channel(env['data'], 'Pages', 'james', 'hi')}"
     post = ok(c.post(f"{NEXT}/posts", headers=scene, json={
-        "thread": {"id": tid}, "blocks": [{"text": {"markdown": "Done"}}], "tasks": [{"name": task["ref"]}],
+        "channel": {"id": ch}, "blocks": [{"text": {"markdown": "Done"}}], "tasks": [{"name": task["ref"]}],
         "links": ["https://example.com/a", "https://example.com/a"]}), 201)["post"]
     assert post["tasks"] == [{"id": task["id"], "name": task["ref"]}] and post["links"] == ["https://example.com/a"]   # once each
     r = c.post(f"{NEXT}/posts", headers=scene, json={
-        "thread": {"id": tid}, "blocks": [{"text": {"markdown": "x"}}], "links": ["http://example.com"]})
+        "channel": {"id": ch}, "blocks": [{"text": {"markdown": "x"}}], "links": ["http://example.com"]})
     assert r.status_code == 422 and "links" in r.text, r.text                               # https only
 
 
@@ -81,10 +82,10 @@ def test_a_posts_links_are_rows_that_go_with_it(env):  # noqa: F811
     from tests.test_typed_conversations import ok
 
     c, james = env["client"], env["james"]
-    tid = new_thread(c, james, "Pages", "hi")["id"]
+    ch = f"ch_{channel(env['data'], 'Pages', 'james', 'hi')}"
     page = "https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"
     post = ok(c.post(f"{NEXT}/posts", headers=james, json={
-        "thread": {"id": tid}, "blocks": [{"text": {"markdown": "See the page"}}], "links": [page]}), 201)["post"]
+        "channel": {"id": ch}, "blocks": [{"text": {"markdown": "See the page"}}], "links": [page]}), 201)["post"]
     pid = int(post["id"].split("_")[1])
     conn = db.connect(env["data"] / "board.db")
     try:

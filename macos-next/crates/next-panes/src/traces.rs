@@ -139,10 +139,10 @@ fn unix_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.).unwrap_or(0.)
 }
 
-/// A compact trace's thread as a number (`thr_17979` or `17979`): ↩ or a click on it runs `/trace thread <n>` there.
+/// A compact trace's thread as a number (`ch_17979` or `17979`): ↩ or a click on it runs `/trace channel <n>` there.
 pub fn thread_number(w: &pb::WaterfallView) -> Option<i64> {
-    let t = w.thread.as_option()?.id.as_str();
-    t.strip_prefix("thr_").unwrap_or(t).parse().ok()
+    let t = w.channel.as_option()?.id.as_str();
+    t.strip_prefix("ch_").unwrap_or(t).parse().ok()
 }
 
 /// a held view's nodes go in the panes' tree at this + its place × `EMBED_SPAN` (its own ids, 160000–164999, under it)
@@ -216,13 +216,13 @@ pub(crate) struct Held {
     opened: Option<Opened>,
 }
 
-/// The spec of an extension's `trace` pane for a thread (`thr_28818` or `28818`): Swift's TraceNavigator.request.
+/// The spec of an extension's `trace` pane for a thread (`ch_28818` or `28818`): Swift's TraceNavigator.request.
 pub fn trace_spec(ext: &str, thread: &str) -> Option<Map<String, Value>> {
-    let n: i64 = thread.strip_prefix("thr_").unwrap_or(thread).parse().ok()?;
+    let n: i64 = thread.strip_prefix("ch_").unwrap_or(thread).parse().ok()?;
     let mut s = Map::new();
     s.insert("extension".into(), json!(ext));
     s.insert("open".into(), json!("trace"));
-    s.insert("target".into(), json!({"thread": n}));
+    s.insert("target".into(), json!({"channel": n}));
     Some(s)
 }
 
@@ -466,11 +466,11 @@ impl PanesView {
         self.held_handle(&tiles::pane_key(p), &name, cx)
     }
 
-    /// A compact trace's ↩ or click (the Live pane): `/trace thread <n>`, run in that thread, whose answer opens the
+    /// A compact trace's ↩ or click (the Live pane): `/trace channel <n>`, run in that channel, whose answer opens the
     /// whole trace (PaneTraceView.openWhole).
     pub(crate) fn open_whole(&mut self, w: &pb::WaterfallView) {
         let Some(n) = thread_number(w) else { return };
-        let _ = self.board.borrow_mut().run_command("trace", &format!("thread {n}"), Some(&format!("thr_{n}")));
+        let _ = self.board.borrow_mut().run_command("trace", &format!("channel {n}"), Some(&format!("ch_{n}")));
     }
 }
 
@@ -529,10 +529,10 @@ mod tests {
     }
 
     #[test]
-    fn a_compact_traces_thread_is_a_number() {
+    fn a_compact_traces_channel_is_a_number() {
         let mut w = pb::WaterfallView::default();
         assert_eq!(thread_number(&w), None);
-        w.thread = next_board::pb::ThreadRef { id: "thr_17979".into(), ..Default::default() }.into();
+        w.channel = next_board::pb::ChannelRef { id: "ch_17979".into(), ..Default::default() }.into();
         assert_eq!(thread_number(&w), Some(17979));
     }
 }

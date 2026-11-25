@@ -215,6 +215,8 @@ impl Root {
         }
         self.panels.keyed.insert(key.clone());
         self.area = Area::Thread;
+        // opened: its replies are read (a channel's are as it opens)
+        self.board.borrow_mut().read_thread(thread, root);
         self.side_keys(&key, typing, window, cx);
         cx.notify();
     }
@@ -305,8 +307,10 @@ impl Root {
         let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
         let (root, replies) = {
             let b = self.board.borrow();
-            let Some(root) = b.posts(&thread).get(ix).map(|p| p.id.clone()) else { return false };
-            let n = b.activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.side.as_option().map(|s| s.count)).unwrap_or(0);
+            // a reply shown in the channel too: the thread it's in
+            let Some(p) = b.posts(&thread).get(ix).cloned() else { return false };
+            let root = p.in_thread.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty()).unwrap_or(p.id);
+            let n = b.activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.thread.as_option().map(|s| s.replies)).unwrap_or(0);
             (root, n)
         };
         self.open_side(&thread, &root, None, SidePlace::Inside, replies == 0, window, cx);
@@ -317,7 +321,7 @@ impl Root {
     /// (the thread's half of its panel, or the panel showing its thread).
     pub(in super::super) fn go_side_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((key, side)) = self.keyed_side() else {
-            self.status = "Go to the Side Thread's Post: no side thread has the keys".into();
+            self.status = "Go to the Thread's First Post: no thread has the keys".into();
             return false;
         };
         let (thread, root) = (side.thread.clone(), side.root.clone());
@@ -490,7 +494,7 @@ impl Root {
             else {
                 continue;
             };
-            let (thread, root) = (format!("thr_{thread}"), format!("post_{root}"));
+            let (thread, root) = (format!("ch_{thread}"), format!("post_{root}"));
             let Some(key) = self.panels.ids.iter().find(|(_, v)| v.as_str() == id).and_then(|(t, _)| self.panels.key_of(*t)) else { continue };
             if self.panel_thread(&key).as_deref() != Some(thread.as_str()) {
                 continue;
@@ -521,10 +525,7 @@ impl Root {
             let v = side.posts.read(cx);
             let first = v.posts().first();
             let handle = first.and_then(|f| f.author.as_option()).map(|a| v.ctx().member_handle(&a.id, &a.name));
-            let title = match &handle {
-                Some(h) if !h.is_empty() => format!("Side thread · @{h}'s post"),
-                _ => "Side thread".to_string(),
-            };
+            let title = "Thread".to_string();
             let root = first.map(|f| {
                 let a = f.author.as_option();
                 let h = handle.clone().unwrap_or_default();
@@ -533,7 +534,7 @@ impl Root {
                 let words: String = next_board::post_text(f).replace('\n', " ").chars().take(160).collect();
                 (h, name, agent, words)
             });
-            (title, v.thread_title().map(str::to_string), root)
+            (title, v.thread_title(), root)
         };
         let following = self.board.borrow().following(&side.root);
         let icon_button = |symbol: &'static str, part: u64| {
@@ -738,10 +739,10 @@ impl Root {
             let Some(b) = rects.get(&(base + S_SIDE)) else { continue };
             let mut parts = vec![];
             for (part, role, label) in [
-                (S_HEADER, Role::Heading, format!("Side thread: {}", self.side_title(s, cx))),
+                (S_HEADER, Role::Heading, format!("Thread: {}", self.side_title(s, cx))),
                 (S_FOLLOW, Role::Button, follow_label(self.board.borrow().following(&s.root)).to_string()),
-                (S_OUT, Role::Button, "Open the side thread in a panel of its own".to_string()),
-                (S_CLOSE, Role::Button, "Close the side thread".to_string()),
+                (S_OUT, Role::Button, "Open the thread in a panel of its own".to_string()),
+                (S_CLOSE, Role::Button, "Close the thread".to_string()),
             ] {
                 if part == S_OUT && !inside {
                     continue;
@@ -757,7 +758,7 @@ impl Root {
                 parts.push(NodeId(base + part));
             }
             let mut g = Node::new(Role::Group);
-            g.set_label(format!("Side thread: {}", self.side_title(s, cx)));
+            g.set_label(format!("Thread: {}", self.side_title(s, cx)));
             g.set_bounds(next_ui::arect(*b));
             g.set_children(parts);
             nodes.push((NodeId(base + S_SIDE), g));

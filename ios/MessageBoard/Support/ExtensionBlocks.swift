@@ -1,6 +1,6 @@
 import SwiftUI
 
-// An extension's answer in a thread (MB-276; patchbay's core 86ce5b4, docs/dev/extensions.md "Slash
+// An extension's answer in a channel (MB-276; patchbay's core 86ce5b4, docs/dev/extensions.md "Slash
 // commands and blocks"): `/rota usage` posts from the machine the extension runs on, and its blocks
 // draw here natively: text, a chart (chart/v1, as a posted chart is drawn) and buttons that run the
 // extension's own commands as the person who taps them. The apps know nothing about any one
@@ -75,7 +75,7 @@ enum PostBlock: Hashable {
     }
 }
 
-// Messages are kept on disk (the thread cache), so a block is Codable, as its JSON.
+// Messages are kept on disk (the channel cache), so a block is Codable, as its JSON.
 extension PostBlock: Codable {
     init(from decoder: Decoder) throws {
         guard let block = PostBlock(try JSONValue(from: decoder)) else {
@@ -216,19 +216,19 @@ struct ExtensionPostBody: View {
 }
 
 extension AppModel {
-    /// A post that changed, shown in its thread as an edit is (an extension's button just ran).
+    /// A post that changed, shown in its channel as an edit is (an extension's button just ran).
     func showEdited(_ m: Message) {
-        let thread = m.threadId ?? m.id
-        var list = edited[thread] ?? []
+        let channel = m.channelId
+        var list = edited[channel] ?? []
         list.removeAll { $0.id == m.id }
         list.append(m)
-        edited[thread] = Array(list.suffix(LivePosts.keep))
+        edited[channel] = Array(list.suffix(LivePosts.keep))
     }
 }
 
 // MARK: - components: blocks version 2 in any post
 
-/// A post's components (James, thread 649 [16405]): blocks version 2's display blocks (docs/dev/panes.md), drawn under
+/// A post's components (James, channel 649 [16405]): blocks version 2's display blocks (docs/dev/panes.md), drawn under
 /// its text with the panes' renderer, in the post's width. The text stays the summary that previews, notifications,
 /// search and agents read. Nobody answers a tap on a post, so only links open: rows and tables send no `tap`, a list
 /// asks for no more, and the blocks only panes use (tabs, checklists, buttons, forms, credentials, waterfalls) are drawn as
@@ -238,7 +238,7 @@ struct PostComponents: Hashable {
     /// a list with no `limit` shows this many, then "Show all N"
     static let listLimit = 10
 
-    /// as core sent them: what the thread cache keeps
+    /// as core sent them: what the channel cache keeps
     let raw: JSONValue
     let blocks: [PaneBlock]
     /// blocks left out, and why
@@ -274,7 +274,7 @@ struct PostComponents: Hashable {
     }
 }
 
-// Kept with the post in the thread cache, as core sent it.
+// Kept with the post in the channel cache, as core sent it.
 extension PostComponents: Codable {
     init(from decoder: Decoder) throws { self.init(try JSONValue(from: decoder)) }
     func encode(to encoder: Encoder) throws { try raw.encode(to: encoder) }

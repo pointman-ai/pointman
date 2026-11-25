@@ -13,7 +13,6 @@ from messageboard.server import stream
 from messageboard.server.app import create_app
 from tests.stream_wire import Typed
 from tests.test_server import make_token
-from tests.test_terminals import new_thread
 
 HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
          "kinds": ["node_ping"]}
@@ -286,20 +285,24 @@ def test_a_machine_whose_node_is_on_the_stream_is_there_to_reseal(core):
 APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 
 
-def events(ws, n):
-    """The next n frames that aren't replies."""
-    out = []
-    while len(out) < n:
-        m = ws.receive_json()
-        if m["t"] != "reply":
-            out.append(m)
-    return out
-
-
 def said(e) -> str:
-    """A post event's words: its post's first text block, in the typed payload (thread_created, post_created)."""
-    payload = next(v for k, v in e["event"].items() if k in ("threadCreated", "postCreated"))
-    return payload["post"]["blocks"][0]["text"]["markdown"]
+    """A post event's words: its post's first text block, in the typed payload (post_created)."""
+    return e["event"]["postCreated"]["post"]["blocks"][0]["text"]["markdown"]
+
+
+def general(c, who) -> str:
+    """#general, the channel a new board starts with (in Browse until you're in it, then in your list): its id."""
+    browsed = c.post("/v1/workspaces/ws_1/channels:browse", headers=who, json={"query": "general"}).json()
+    mine = c.get("/v1/workspaces/ws_1/channels", headers=who).json()
+    return next(ch["id"] for ch in browsed.get("channels", []) + mine.get("channels", []) if ch.get("name") == "general")
+
+
+def new_post(c, who, text, channel: str | None = None) -> str:
+    """A post in a channel (#general unless given), these words its text: its id (post_12)."""
+    r = c.post("/v1/workspaces/ws_1/posts", headers=who,
+               json={"channel": {"id": channel or general(c, who)}, "blocks": [{"text": {"markdown": text}}]})
+    assert r.status_code == 201, r.text
+    return r.json()["post"]["id"]
 
 
 def first(ws, kind, limit=20):
@@ -316,10 +319,10 @@ def test_an_app_gets_events_live_and_makes_calls(core):
     with connect(c, james, {**APP, "kinds": ["node_ping"]}) as (ws, welcome):
         assert welcome["t"] == "welcome" and welcome["app"] == "iPhone" and welcome["cursor"].startswith("evt_")
         # live: someone posts, the app hears it with the post
-        t = new_thread(c, scene, "Loft", "Too blue?")
-        e = first(ws, "thread.created")       # core's node check can send a node.updated first
+        t = new_post(c, scene, "Too blue?")
+        e = first(ws, "post.created")                         # (after scene's joining #general by posting there)
         assert said(e) == "Too blue?"
-        assert e["event"]["thread"] == {"id": t} and e["cursor"].startswith("evt_")
+        assert e["event"]["postCreated"]["post"]["id"] == t and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
         assert replies(ws, 1)[1]["body"]["me"]["handle"] == "james"
@@ -335,7 +338,7 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         cursor = e["cursor"]
     # back after a while: from its cursor, what it missed
     r = c.post("/v1/workspaces/ws_1/posts", headers=scene,
-               json={"thread": {"id": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
+               json={"in_thread": {"id": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
     assert r.status_code == 201, r.text
     with connect(c, james, {**APP, "after": cursor}) as (ws, _):
         missed = first(ws, "post.created")
@@ -352,16 +355,11 @@ def test_an_app_gets_events_live_and_makes_calls(core):
 def test_an_app_hears_only_what_its_person_may_see(core):
     c, james = core["c"], core["james"]
     editor = make_token(core["data"], "editor", "member", "human")
-    c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
-              if ch["kind"] == "KIND_DM")
+    dm = c.post("/v1/workspaces/ws_1/dms:open", json={"members": [{"name": "scene"}]}, headers=james).json()["channel"]
     with connect(c, editor, APP) as (ws, _):
-        r = c.post("/v1/workspaces/ws_1/threads", headers=james,
-                   json={"channel": {"id": dm["id"]}, "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
-        assert r.status_code == 201, r.text
-        new_thread(c, james, "all", "everyone")
-        e = events(ws, 1)[0]
-        assert said(e) == "everyone"                          # the DM's never came
+        new_post(c, james, "just us", dm["id"])
+        new_post(c, james, "everyone")
+        assert said(first(ws, "post.created")) == "everyone"  # the DM's never came
 
 
 def test_files_come_over_https_and_one_token_opens_at_most_eight_streams(core):
@@ -408,14 +406,14 @@ def test_an_app_wakes_only_for_its_own_workspaces(core, monkeypatch):
         conn = db.connect(core["data"] / "board.db")
         try:
             conn.execute("INSERT INTO events (at, workspace_id, channel_id, kind, subject) VALUES (?, 2, NULL, "
-                         "'thread.created', 1)", (db.now(),))
+                         "'post.created', 1)", (db.now(),))
         finally:
             conn.close()
         time.sleep(1.0)
         assert len(looked) == before
         # in his own workspace: it hears it at once
-        new_thread(c, scene, "Loft", "Too blue?")
-        e = first(ws, "thread.created")
+        new_post(c, scene, "Too blue?")
+        e = first(ws, "post.created")
         assert said(e) == "Too blue?" and len(looked) > before
 
 
@@ -452,7 +450,7 @@ def test_notifications_say_which_workspace_and_whether_jobs_changed(core):
         try:
             conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
             conn.execute("INSERT INTO events (at, workspace_id, channel_id, kind, subject) VALUES (?, 2, NULL, "
-                         "'thread.created', 1)", (db.now(),))
+                         "'post.created', 1)", (db.now(),))
         finally:
             conn.close()
 

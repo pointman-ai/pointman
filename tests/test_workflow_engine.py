@@ -15,10 +15,10 @@ from messageboard.server import workflows as wf
 from messageboard.server.app import create_app
 from tests.test_server import make_token
 from tests.test_workflow_graph import FIXTURES, G
+from tests.test_workflows import ch, made_channels
 
 URL = "/v1/workspaces/ws_1/workflows"
 AGENTS = ("shipwright", "triage", "oncall", "reviewer", "security")
-CHANNELS = ("security", "eng", "alerts", "tasks", "deploys", "ops")
 
 
 @pytest.fixture
@@ -30,8 +30,7 @@ def env(tmp_path, monkeypatch):
             make_token(tmp_path, a, "member", "agent")
         conn = db.connect(tmp_path / "board.db")
         with db.transaction(conn):
-            for ch in CHANNELS:
-                board.create_channel(conn, ch, None, board.member_by_handle(conn, "james")["id"])
+            made_channels(conn, board.member_by_handle(conn, "james")["id"])
         yield {"c": c, "data": tmp_path, "james": james, "conn": conn}
         conn.close()
 
@@ -116,7 +115,7 @@ DRY = {   # each that saves, dry-run with EVENTS: each node's outcome in order
 
 def placed(g: dict) -> dict:
     """The fixture with a channel for each post that names no place, so it can post for real."""
-    return {**g, "nodes": [{**n, "with": {"channel": "#eng", **(n.get("with") or {})}}
+    return {**g, "nodes": [{**n, "with": {"channel": ch("eng"), **(n.get("with") or {})}}
                            if n["kind"] == "post" and not (n.get("with") or {}).get("channel") else n
                            for n in g["nodes"]]}
 
@@ -191,8 +190,8 @@ T = ("t", "trigger.webhook", {})
 
 def test_a_fork_goes_in_file_order_and_a_parked_branch_holds_up_none(env):
     g = G([T, ("a", "ask", {"person": "james", "text": "Go?", "options": ["Yes", "No"]}),
-           ("p", "post", {"channel": "#eng", "text": "meanwhile"}),
-           ("q", "post", {"channel": "#eng", "text": "after {{ a.answer }}"})],
+           ("p", "post", {"channel": ch("eng"), "text": "meanwhile"}),
+           ("q", "post", {"channel": ch("eng"), "text": "after {{ a.answer }}"})],
           [["t.fire", "a.in"], ["t.fire", "p.in"], ["a.answered", "q.in"]])
     save(env, "fork", g)
     rid = fire(env, "fork", {})
@@ -209,9 +208,9 @@ def test_a_fork_goes_in_file_order_and_a_parked_branch_holds_up_none(env):
 def test_a_join_fires_once_both_come_and_resets(env):
     # a loop of two items, each going down two branches that join: the join fires once per item
     g = G([T, ("l", "const", {"value": ["one", "two"], "type": "list"}), ("f", "foreach", {}),
-           ("x", "post", {"channel": "#eng", "text": "x {{ f.item }}"}),
-           ("y", "post", {"channel": "#eng", "text": "y {{ f.index }}"}), ("j", "join", {}),
-           ("p", "post", {"channel": "#tasks", "text": "joined"})],
+           ("x", "post", {"channel": ch("eng"), "text": "x {{ f.item }}"}),
+           ("y", "post", {"channel": ch("eng"), "text": "y {{ f.index }}"}), ("j", "join", {}),
+           ("p", "post", {"channel": ch("tasks"), "text": "joined"})],
           [["t.fire", "f.in"], ["l.value", "f.list"], ["f.each", "x.in"], ["f.each", "y.in"], ["x.done", "j.a"],
            ["y.done", "j.b"], ["x.post", "j.x"], ["y.post", "j.y"], ["j.done", "p.in"], ["p.done", "f.next"]])
     save(env, "joins", g)
@@ -238,8 +237,8 @@ def test_foreach_takes_its_list_at_in_and_loops_back_through_next(env):
     # (a list comes from a const or a call: a field's value is `any`, which a list input takes only through a check
     # node, which the catalog doesn't have yet)
     g = G([T, ("ids", "const", {"value": ["MB-1", "MB-2", "MB-3"], "type": "list"}), ("f", "foreach", {}),
-           ("n", "post", {"channel": "#tasks", "text": "{{ f.index }}: {{ f.item }}"}),
-           ("s", "post", {"channel": "#tasks", "text": "done"})],
+           ("n", "post", {"channel": ch("tasks"), "text": "{{ f.index }}: {{ f.item }}"}),
+           ("s", "post", {"channel": ch("tasks"), "text": "done"})],
           [["t.fire", "f.in"], ["ids.value", "f.list"], ["f.each", "n.in"], ["n.done", "f.next"],
            ["f.finished", "s.in"]])
     save(env, "loop", g)
@@ -260,8 +259,8 @@ def test_foreach_takes_its_list_at_in_and_loops_back_through_next(env):
 def test_pure_nodes_are_worked_out_when_read_and_text_is_neutralised_by_the_reader(env):
     g = G([("t", "trigger.canary", {}), ("who", "field", {"path": "memo"}),
            ("line", "template", {"text": "ping {name} now"}),
-           ("p", "post", {"channel": "#eng"}),
-           ("q", "post", {"channel": "#eng", "text": "by ref: {{ who.value }}"}),
+           ("p", "post", {"channel": ch("eng")}),
+           ("q", "post", {"channel": ch("eng"), "text": "by ref: {{ who.value }}"}),
            ("w", "wake", {"agent": "shipwright", "instructions": "Look at {{ line.text }}"})],
           [["t.fire", "p.in"], ["p.done", "q.in"], ["q.done", "w.in"], ["t.event", "who.record"],
            ["t.memo", "line.name"], ["line.text", "p.text"]])
@@ -281,17 +280,17 @@ def test_pure_nodes_are_worked_out_when_read_and_text_is_neutralised_by_the_read
 
 
 def test_a_failed_action_goes_out_of_its_failed_exit_or_fails_the_run(env, monkeypatch):
-    g = G([T, ("p", "post", {"channel": "#nope", "text": "x"}), ("s", "post", {"channel": "#eng", "text": "fell back"})],
+    g = G([T, ("p", "post", {"channel": "ch_999999", "text": "x"}), ("s", "post", {"channel": ch("eng"), "text": "fell back"})],
           [["t.fire", "p.in"], ["p.failed", "s.in"]])
     save(env, "fallback", g)
     run = run_of(env, fire(env, "fallback", {}))      # a channel that isn't there: no retries
     assert run["state"] == "done" and outcomes(run)[:3] == [("t", 1, "ran"), ("p", 1, "failed"), ("s", 1, "ran")]
     assert run["log"][0]["error"] and bodies(env, "eng")[-1].startswith("fell back")
-    save(env, "fallback", G([T, ("p", "post", {"channel": "#nope", "text": "x"})], [["t.fire", "p.in"]]))
+    save(env, "fallback", G([T, ("p", "post", {"channel": "ch_999999", "text": "x"})], [["t.fire", "p.in"]]))
     run = run_of(env, fire(env, "fallback", {}))
     assert run["state"] == "failed" and run["error"].startswith("p: ")
     # an action's own failure is tried 3 times, a minute apart, then its failed exit
-    g = G([T, ("p", "post", {"channel": "#eng", "text": "x"}), ("s", "stop", {"as": "failed", "why": "gave up"})],
+    g = G([T, ("p", "post", {"channel": ch("eng"), "text": "x"}), ("s", "stop", {"as": "failed", "why": "gave up"})],
           [["t.fire", "p.in"], ["p.failed", "s.in"]])
     save(env, "flaky", g)
     real = board.post
@@ -332,10 +331,10 @@ def test_the_limits_fail_the_run(env):
 
 
 def test_a_wait_for_a_reply_or_a_time_goes_on_by_its_exits(env):
-    g = G([T, ("say", "post", {"channel": "#eng", "text": "Reply to this"}),
+    g = G([T, ("say", "post", {"channel": ch("eng"), "text": "Reply to this"}),
            ("w", "wait", {"for": "reply", "from": "james", "minutes": 30}),
-           ("got", "post", {"channel": "#eng", "text": "got it"}), ("late", "post", {"channel": "#eng", "text": "none"}),
-           ("pause", "wait", {"for": "time", "minutes": 5}), ("end", "post", {"channel": "#tasks", "text": "later"})],
+           ("got", "post", {"channel": ch("eng"), "text": "got it"}), ("late", "post", {"channel": ch("eng"), "text": "none"}),
+           ("pause", "wait", {"for": "time", "minutes": 5}), ("end", "post", {"channel": ch("tasks"), "text": "later"})],
           [["t.fire", "say.in"], ["say.done", "w.in"], ["say.post", "w.reply_in"], ["w.done", "got.in"],
            ["w.timed_out", "late.in"], ["got.done", "pause.in"], ["pause.done", "end.in"]])
     save(env, "replies", g)
@@ -346,7 +345,7 @@ def test_a_wait_for_a_reply_or_a_time_goes_on_by_its_exits(env):
     m = env["conn"].execute("SELECT *, (SELECT name FROM machines WHERE id = messages.machine_id) AS machine FROM messages WHERE id = ?", (asked,)).fetchone()
     with db.transaction(env["conn"]):
         reply = board.post(env["conn"], m["channel_id"], board.member_by_handle(env["conn"], "james")["id"], "seen",
-                           thread_id=m["thread_id"] or m["id"], reply_to=asked)
+                           in_thread=asked, reply_to=asked)
         assert workflow_runs.replies(env["conn"]) == 1
     workflow_runs.run_ready(env["conn"])
     run = run_of(env, rid)
@@ -389,27 +388,30 @@ def test_runs_the_step_runner_left_open_fail_saying_why(env):
     assert rows[0][1].startswith("stopped when core moved to the graph runner")
 
 
-def test_a_post_named_by_hand_must_be_this_workspaces_and_a_title_stays_a_title(env):
-    g = G([T, ("p", "post", {"channel": "#eng", "thread": "2026", "text": "first"}),
-           ("q", "post", {"channel": "#eng", "reply_to": "post_999999", "text": "not a reply"}),
-           ("r", "post", {"channel": "#eng", "text": "a reply"})],
-          [["t.fire", "p.in"], ["p.done", "q.in"], ["q.done", "r.in"], ["p.post", "r.reply_to"]])
+def test_a_post_named_by_hand_must_be_this_workspaces(env):
+    g = G([T, ("p", "post", {"channel": ch("eng"), "thread": "post_999999", "text": "first"}),
+           ("q", "post", {"channel": ch("eng"), "reply_to": "post_999999", "text": "not a reply"}),
+           ("r", "post", {"channel": ch("eng"), "text": "a reply"}),
+           ("s", "post", {"channel": ch("eng"), "text": "in its thread"})],
+          [["t.fire", "p.in"], ["p.done", "q.in"], ["q.done", "r.in"], ["p.post", "r.reply_to"], ["r.done", "s.in"],
+           ["p.post", "s.thread"]])
     save(env, "refs", g)
     run = run_of(env, fire(env, "refs", {}))
     assert run["state"] == "done", run["error"]
     conn = env["conn"]
-    p, q, r = (dict(conn.execute("SELECT *, (SELECT name FROM machines WHERE id = messages.machine_id) AS machine FROM messages WHERE id = ?", (run["gave"][k]["post"],)).fetchone())
-               for k in ("p", "q", "r"))
-    assert p["title"] == "2026" and p["thread_id"] is None                  # "2026" is a thread's title, not post 2026
-    assert q["reply_to"] is None and q["thread_id"] is None                 # no such post here: not a reply
-    assert r["reply_to"] == p["id"] and r["thread_id"] == p["id"]           # a post wired in: a reply in its thread
+    p, q, r, s = (dict(conn.execute("SELECT * FROM messages WHERE id = ?", (run["gave"][k]["post"],)).fetchone())
+                  for k in ("p", "q", "r", "s"))
+    assert p["in_thread"] is None and p["channel_id"] == int(ch("eng")[3:])   # no such post here: in the channel
+    assert q["reply_to"] is None and q["in_thread"] is None                    # no such post here: not a reply
+    assert r["reply_to"] == p["id"] and r["in_thread"] is None                 # a reply goes where its post is
+    assert s["in_thread"] == p["id"] and s["reply_to"] is None                 # a post wired to thread: in its thread
 
 
 def test_a_fields_as_types_what_it_reads_or_fails_the_run_there(env):
     g = G([T, ("items", "field", {"path": "items", "as": "list"}), ("f", "foreach", {}),
-           ("n", "post", {"channel": "#ops", "text": "Item: {{ f.item }}"}),
+           ("n", "post", {"channel": ch("ops"), "text": "Item: {{ f.item }}"}),
            ("size", "field", {"path": "size", "as": "text"}),
-           ("s", "post", {"channel": "#ops"}), ("oops", "post", {"channel": "#ops", "text": "fell back"})],
+           ("s", "post", {"channel": ch("ops")}), ("oops", "post", {"channel": ch("ops"), "text": "fell back"})],
           [["t.fire", "f.in"], ["t.event", "items.record"], ["items.value", "f.list"], ["f.each", "n.in"],
            ["n.done", "f.next"], ["f.finished", "s.in"], ["t.event", "size.record"], ["size.value", "s.text"],
            ["s.failed", "oops.in"]])
@@ -482,10 +484,10 @@ def report(env, job: int, status: str, **more):
 
 def scan(failed: bool = True, **more) -> dict:
     """A scan whose items are posted one by one, then its counts; a failure posts why in #alerts."""
-    bad = [("bad", "post", {"channel": "#alerts", "text": "Scan failed: {{ scan.why }}"})] if failed else []
+    bad = [("bad", "post", {"channel": ch("alerts"), "text": "Scan failed: {{ scan.why }}"})] if failed else []
     return G([T, ("scan", "call", {"kind": "cve.scan", "params": {"project": "MB"}, **more}), ("f", "foreach", {}),
-              ("each", "post", {"channel": "#security", "text": "{{ f.item }}"}),
-              ("said", "post", {"channel": "#security", "text": "{{ scan.new }} new, {{ scan.open }} open"}), *bad],
+              ("each", "post", {"channel": ch("security"), "text": "{{ f.item }}"}),
+              ("said", "post", {"channel": ch("security"), "text": "{{ scan.new }} new, {{ scan.open }} open"}), *bad],
              [["t.fire", "scan.in"], ["scan.done", "f.in"], ["scan.items", "f.list"], ["f.each", "each.in"],
               ["each.done", "f.next"], ["f.finished", "said.in"], *([["scan.failed", "bad.in"]] if failed else [])])
 
@@ -593,8 +595,8 @@ def test_a_calls_answer_field_wired_to_an_if_reaches_it(cve):
     """release-pointman's flowrun_3 skipped every step: a call's answer fields are outputs the validator accepts on an
     edge, and the engine dropped those edges, so its `if` gates read nothing."""
     save(cve, "gate", G([T, ("scan", "call", {"kind": "cve.scan"}), ("i", "if", {"test": "is", "b": True}),
-                         ("yes", "post", {"channel": "#security", "text": "it changed"}),
-                         ("no", "post", {"channel": "#security", "text": "it didn't"})],
+                         ("yes", "post", {"channel": ch("security"), "text": "it changed"}),
+                         ("no", "post", {"channel": ch("security"), "text": "it didn't"})],
                         [["t.fire", "scan.in"], ["scan.done", "i.in"], ["scan.server", "i.a"], ["i.true", "yes.in"],
                          ["i.false", "no.in"]]))
     rid = fire(cve, "gate", {})
@@ -610,8 +612,8 @@ def test_a_wire_whose_source_gave_nothing_fails_the_run(cve):
     """FLOW-31's other half: an `if` reading a wire its source never filled fails the run, rather than taking false
     and letting a release skip its steps in silence. A dry run still goes on, with nothing on the wire."""
     g = G([T, ("scan", "call", {"kind": "cve.scan"}), ("i", "if", {"test": "is", "b": True}),
-           ("yes", "post", {"channel": "#security", "text": "it changed"}),
-           ("no", "post", {"channel": "#security", "text": "it didn't"})],
+           ("yes", "post", {"channel": ch("security"), "text": "it changed"}),
+           ("no", "post", {"channel": ch("security"), "text": "it didn't"})],
           [["t.fire", "scan.in"], ["scan.done", "i.in"], ["scan.server", "i.a"], ["i.true", "yes.in"],
            ["i.false", "no.in"]])
     save(cve, "gate", g)
@@ -839,8 +841,8 @@ def test_a_calls_dry_run_gives_its_sample_and_queues_nothing(cve):
     # (a call's step has no kind in the typed answer: WorkflowStepKind has none for it yet)
     assert {"step": "scan", "would": "run cve.scan on a machine running it, then wait for its answer "
                                      "(up to 10 min)"} in got["steps"]
-    assert [s["would"] for s in got["steps"] if s["step"] == "each"] == ["post in #security: <scan's first item>",
-                                                                        "post in #security: <scan's second item>"]
+    assert [s["would"] for s in got["steps"] if s["step"] == "each"] == [f"post in {ch('security')}: <scan's first item>",
+                                                                        f"post in {ch('security')}: <scan's second item>"]
     assert [(n["node"], n["outcome"]) for n in got["nodes"] if n["node"] in ("scan", "bad")] == [
         ("scan", "ran"), ("bad", "skipped")]
     assert cve["conn"].execute("SELECT COUNT(*) FROM requests WHERE kind LIKE 'cve.%'").fetchone()[0] == 0

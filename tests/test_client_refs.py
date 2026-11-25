@@ -6,7 +6,8 @@ from google.protobuf import json_format, descriptor_pb2, descriptor_pool, messag
 from pointman.v1 import agents_pb2, agents_service_pb2, people_pb2
 from tests.conftest import put_in_catalogue
 from tests.test_board import env  # noqa: F401
-from tests.test_v1 import machine_ref, new_post, new_thread, ok
+from tests.test_typed_conversations import new_channel, new_post
+from tests.test_v1 import machine_ref, ok
 from messageboard.extensions.manifest import parse
 from messageboard.server import spawning
 from messageboard.typed.routes import without_reserved_fields
@@ -53,8 +54,8 @@ def test_catalogue_client_updates_registers_and_reaches_authors(env):  # noqa: F
     people = ok(c.get(f"{BASE}/members", headers=james))["members"]
     assert next(m for m in people if m["handle"] == "scene")["clientExtension"] == {"id": "grok"}
     assert "clientExtension" not in next(m for m in people if m["handle"] == "james")
-    thread = new_thread(c, james, "Client references", "Checking clients")
-    post = new_post(c, scene, thread["id"], "My client is Grok")
+    ch = new_channel(c, james, "Client references", "Checking clients")
+    post = new_post(c, scene, ch["id"], "My client is Grok")
     response = ok(c.get(f"{BASE}/posts/{post['id']}", headers=james))
     author = next(m for m in response["linked"]["members"] if m["handle"] == "scene")
     assert author["clientExtension"] == {"id": "grok"}

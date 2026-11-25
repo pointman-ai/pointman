@@ -37,11 +37,11 @@ fn line(id: &str, keys: &[&str], what: &str) -> Line {
 fn fixed(group: &str) -> Vec<Line> {
     match group {
         "sidebar" => vec![line("sidebar.arrows", &["↑↓"], "Move through it")],
-        "list" => vec![line("list.arrows", &["↑↓"], "Move through the threads")],
+        "list" => vec![line("list.arrows", &["↑↓"], "Move through the list")],
         "post" => vec![
             line("post.tab", &["⇧⇥"], "From the reply box: select the newest post"),
             // VEL-177: a side thread's posts take the thread's keys, but Esc, one level up (loupe, thread 1018 [75361])
-            line("post.side_escape", &["⎋"], "In a side thread: back to its post (i types)"),
+            line("post.side_escape", &["⎋"], "In a thread: back to its first post (i types)"),
             // VEL-158: a decision's keys, the card's own (decide_keys.rs), as A and N are a permission card's
             line("post.decision_pick", &["1–9"], "On a decision: pick that option"),
             line("post.decision_send", &["↩"], "On a decision: send the option picked"),
@@ -290,8 +290,8 @@ mod tests {
         let names: Vec<&str> = g.iter().map(|(n, _)| n.as_str()).collect();
         let post = names.iter().position(|n| *n == "On a Selected Post").expect("the posts' keys");
         assert_eq!(names[post + 1], "Writing");
-        let list = g.iter().find(|(n, _)| n == "In the Thread List").unwrap();
-        assert_eq!(list.1[0], line("list.arrows", &["↑↓"], "Move through the threads"), "the fixed keys first");
+        let list = g.iter().find(|(n, _)| n == "In the List").unwrap();
+        assert_eq!(list.1[0], line("list.arrows", &["↑↓"], "Move through the list"), "the fixed keys first");
         let go = g.iter().find(|(n, _)| n == "Go").unwrap();
         let jump = go.1.iter().find(|l| l.id == "go.jump").unwrap();
         assert_eq!((jump.keys.clone(), jump.what.as_str()), (vec!["⌘K".to_string(), "⌘P".to_string()], "Jump To"));

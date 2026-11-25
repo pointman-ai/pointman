@@ -5,7 +5,7 @@ community extensions plug into the apps, all of it in the extension; the shape a
 - **In the "/" menu:** one entry per extension that's on a machine of the workspace (as its node last
   reported, node health) and has commands with a `slash` verb: `/rota usage`. The verb comes first, then
   the command's params in their schema's order, then `machine` when it's on more than one.
-- **From a thread:** `/rota usage` makes a job of that command on the machine, and a post there from the
+- **From a channel:** `/rota usage` makes a job of that command on the machine, and a post there from the
   machine, its meta's `extension` saying which, the command, who asked and how it's going (the post's
   ExtensionAnswer block, drawn from it). The extension answers `{text, blocks}`: `text` is the post's words
   (agents, search and notifications read them), and `blocks` its block rows, after the words when the blocks
@@ -22,7 +22,7 @@ community extensions plug into the apps, all of it in the extension; the shape a
   are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated.
 - **An answer can open a pane** (EXT-16; docs/dev/review.md, "Opening one"): `pane: {open, target}` names one of
   the extension's own [[panes]] that a /command opens (`opens` has "command"). Core opens it beside the post's
-  thread, for whoever ran the command, on the device whose app asked, its node the machine that answered
+  channel, for whoever ran the command, on the device whose app asked, its node the machine that answered
   (`open_answer_pane`, after the answer's transaction). The post says where, or why not.
 """
 
@@ -102,6 +102,24 @@ def machines_running(conn, ext_id: str) -> list[str]:
     return [m for m, state in states(conn, ext_id).items() if state == "running"]
 
 
+def version_on(conn, machine: str, ext_id: str) -> str | None:
+    """The version of an extension a machine's node says it has: its heartbeat's in the last two minutes (as `states`
+    reads it), else its last health report's; None when neither says."""
+    for r in conn.execute("SELECT info FROM agents WHERE last_seen > ? ORDER BY last_seen DESC", (db.now() - 120,)):
+        info = db.loads(r["info"], {}) or {}
+        if (info.get("hostname") or "?") != machine:
+            continue
+        said = next((str(e.get("version") or "") for e in info.get("extensions") or []
+                     if isinstance(e, dict) and e.get("id") == ext_id), "")
+        if said:
+            return said
+    row = conn.execute("""SELECT h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                          WHERE mc.name = ?""", (machine,)).fetchone()
+    part = next((x for x in (db.loads(row["parts"], []) or [] if row else [])
+                 if isinstance(x, dict) and x.get("id") == f"extension/{ext_id}"), None)
+    return str(part.get("version") or "") or None if part else None
+
+
 def first_online(conn, machines: list[str]) -> str:
     """The first of these machines (by name) whose node is there now, as needs.online_machines says; the first of
     them when none is. The first by name is often a laptop asleep (shipwright, thread 17979 [18836])."""
@@ -174,7 +192,7 @@ def merged(core: list[dict], theirs: list[dict]) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------- running one from a thread
+# ---------------------------------------------------------------- running one from a channel
 
 def parse(text: str) -> tuple[str, list[str]] | None:
     m = COMMAND.fullmatch((text or "").strip())
@@ -244,9 +262,11 @@ def _device_of(conn, p) -> int | None:
     return r["id"] if r else None
 
 
-def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int, workspace_id: int) -> int | None:
-    """A post that's an extension's slash command runs it: returns the answer's post, or None when the
-    text isn't one (an ordinary post). Inside the caller's transaction."""
+def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None = None,
+        workspace_id: int) -> int | None:
+    """A post that's an extension's slash command runs it: returns the answer's post, in the channel (in_thread: a
+    reply in that post's thread), or None when the text isn't one (an ordinary post). Inside the caller's
+    transaction."""
     parsed = parse(text)
     if parsed is None:
         return None
@@ -279,9 +299,8 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
                           "asked_by": p.handle, "status": "running", "text": text.strip()[:300],
                           **({"asked_on": device} if device else {})}}
     author = machine_member(conn, machine) or p.member_id
-    title = None if thread_id else f"{m.extension.name}: {cmd.title}"
     mid = board.post(conn, channel_id, author, f"{m.extension.name} is working on `/{ext_id} {cmd.slash}` "
-                     f"(asked by {p.handle}).", thread_id=thread_id, meta=meta, title=title, machine=machine)
+                     f"(asked by {p.handle}).", in_thread=in_thread, meta=meta, machine=machine)
     meta["extension"]["job"] = _request(conn, cmd.kind, params, p, machine, workspace_id, mid)
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
     return mid
@@ -353,7 +372,7 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
             except ValueError as e:
                 problems.append(f"pane: {e}")
             else:
-                opening = {"spec": spec, "post": row["id"], "thread": f"thr_{row['thread_id'] or row['id']}",
+                opening = {"spec": spec, "post": row["id"], "channel": f"ch_{row['channel_id']}",
                            "person": request["member_id"], "device": ext.get("asked_on"),
                            "workspace_id": request["workspace_id"]}
         text = str(answer.get("text") or "").strip()[:MAX_TEXT]
@@ -400,7 +419,7 @@ def answer_pane(value, m, machine: str) -> dict:
 
 
 def open_answer_pane(conn, o: dict) -> str | None:
-    """The pane a command's answer opens (on_done's `opening`): beside the post's thread, for whoever ran the command,
+    """The pane a command's answer opens (on_done's `opening`): beside the post's channel, for whoever ran the command,
     on the device whose app asked, its node the machine that answered. The post's `extension.pane` says where it
     went, or its problems why it didn't. Not inside a transaction. Returns its address."""
     from types import SimpleNamespace
@@ -416,7 +435,7 @@ def open_answer_pane(conn, o: dict) -> str | None:
                                  token_kind="app")
         try:
             _, address = pane_agents.open_pane(conn, opener, person["id"], o["workspace_id"], pane=o["spec"],
-                                               thread=o["thread"], device=device)
+                                               channel=o["channel"], device=device)
         except (pane_agents.Refused, panes.Refused) as e:
             why = e.message
     with db.transaction(conn):

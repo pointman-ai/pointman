@@ -1023,9 +1023,9 @@ mod tests {
         v.read_with(cx, |v, _| assert_eq!(v.listed(), ["38611"]));
         v.update(cx, |v, cx| v.open_selected(false, cx));
         v.read_with(cx, |v, cx| {
-            assert_eq!(v.opened(), Some("thr_38611"));
+            assert_eq!(v.opened(), Some("ch_38611"));
             let t = v.trace().read(cx);
-            assert_eq!(t.thread(), Some("thr_38611"));
+            assert_eq!(t.thread(), Some("ch_38611"));
             assert!(t.tree().is_some(), "a made-up trace for a row the fixtures have no GetTrace of");
         });
         v.update(cx, |v, cx| {
@@ -1050,7 +1050,7 @@ mod tests {
         let mut list = board.borrow().traces(7);
         list.items.truncate(5);
         list.more = true;
-        let mut compact = board.borrow().trace("thr_28818").expect("the running trace");
+        let mut compact = board.borrow().trace("ch_28818").expect("the running trace");
         compact.compact = true;
         let v = cx.update(|cx| new(board, cx));
         let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::<NavigatorEvent>::new()));
@@ -1066,11 +1066,11 @@ mod tests {
         });
         v.update(cx, |v, cx| v.open_selected(false, cx));
         v.read_with(cx, |v, cx| {
-            assert_eq!(v.opened(), Some("thr_28818"));
+            assert_eq!(v.opened(), Some("ch_28818"));
             let t = v.trace().read(cx);
             assert!(t.thread().is_none() && t.tree().is_none(), "nothing asked of the board: Loading… until it's given");
         });
-        assert_eq!(heard.borrow().last(), Some(&NavigatorEvent::Open("thr_28818".into())));
+        assert_eq!(heard.borrow().last(), Some(&NavigatorEvent::Open("ch_28818".into())));
         let oldest = v.read_with(cx, |v, _| v.oldest_end()).expect("an ended trace listed");
         v.update(cx, |v, cx| {
             assert!(v.older(cx), "older traces asked for");
@@ -1116,18 +1116,18 @@ mod tests {
         // in the list: the picked line's thread, and nothing was open on the right
         cx.update(|window, cx| window.focus(&v.read(cx).focus));
         cx.simulate_keystrokes("alt-enter");
-        assert_eq!(*popped.borrow(), ["thr_28818"]);
+        assert_eq!(*popped.borrow(), ["ch_28818"]);
         v.read_with(cx, |v, _| assert!(v.opened().is_none()));
         // opened on the right with the keys (↩), then ⌥↩ from inside the trace: out, and gone from the right
         cx.simulate_keystrokes("enter");
         draw(cx);
         cx.update(|window, cx| {
-            assert_eq!(v.read(cx).opened(), Some("thr_28818"));
+            assert_eq!(v.read(cx).opened(), Some("ch_28818"));
             assert!(v.read(cx).trace().focus_handle(cx).contains_focused(window, cx), "the trace has the keys");
         });
         cx.simulate_keystrokes("alt-enter");
         draw(cx);
-        assert_eq!(*popped.borrow(), ["thr_28818", "thr_28818"]);
+        assert_eq!(*popped.borrow(), ["ch_28818", "ch_28818"]);
         cx.update(|window, cx| {
             assert!(v.read(cx).opened().is_none(), "gone from the right");
             assert!(v.read(cx).focus.is_focused(window), "the list has the keys back");
@@ -1141,7 +1141,7 @@ mod tests {
         let b = v.read_with(cx, |v, _| v.rects.borrow().get(&A_POP_OUT).copied()).expect("the button is drawn while a trace is open");
         cx.simulate_click(b.center(), gpui::Modifiers::none());
         draw(cx);
-        assert_eq!(popped.borrow().last().map(String::as_str), Some("thr_38611"));
+        assert_eq!(popped.borrow().last().map(String::as_str), Some("ch_38611"));
         v.read_with(cx, |v, _| assert!(v.opened().is_none()));
         // and through the accessibility tree: the button is there only while a trace is open
         let ids = |v: &NavigatorView, cx: &App| v.fragment(cx).nodes.iter().map(|(id, _)| id.0).collect::<Vec<_>>();

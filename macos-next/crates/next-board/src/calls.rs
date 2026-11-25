@@ -50,9 +50,9 @@ pub fn is_live(c: &Call) -> bool {
     phase(c) != Phase::Ended
 }
 
-/// its thread's id (`thr_N`)
+/// its thread's id (`ch_N`)
 pub fn thread_of(c: &Call) -> &str {
-    c.thread.as_option().map(|t| t.id.as_str()).unwrap_or("")
+    c.channel.as_option().map(|t| t.id.as_str()).unwrap_or("")
 }
 
 /// the machine that hosts it, by name (its id where core gave no name)
@@ -264,7 +264,7 @@ impl Button {
     pub fn help(&self) -> &'static str {
         match self {
             Button::Start => "Start a call here, with the agents you pick (⇧⌘H)",
-            Button::Join(_) => "Join this thread's call (⇧⌘H)",
+            Button::Join(_) => "Join this channel's call (⇧⌘H)",
             Button::Open(_) => "Open the call (⌥⌘3)",
         }
     }
@@ -715,7 +715,7 @@ mod tests {
     }
 
     fn live(id: &str, thread: &str, members: &[(&str, bool)]) -> Call {
-        call(json!({"id": id, "thread": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_LIVE",
+        call(json!({"id": id, "channel": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_LIVE",
                     "startedAt": "2026-11-12T10:00:00Z",
                     "members": members.iter().map(|(m, agent)| json!({"member": {"id": m}, "agent": agent})).collect::<Vec<_>>()}))
     }
@@ -734,8 +734,8 @@ mod tests {
 
     #[test]
     fn a_call_reads_as_core_has_it_and_says_how_long_in_swifts_words() {
-        let c = live("call_1", "thr_30001", &[("mem_2", false), ("mem_20805", true)]);
-        assert_eq!((phase(&c), thread_of(&c), machine_of(&c)), (Phase::Live, "thr_30001", "mac-m4"));
+        let c = live("call_1", "ch_30001", &[("mem_2", false), ("mem_20805", true)]);
+        assert_eq!((phase(&c), thread_of(&c), machine_of(&c)), (Phase::Live, "ch_30001", "mac-m4"));
         assert_eq!(people_in(&c).len(), 1);
         assert_eq!(agents_in(&c).len(), 1);
         assert!(member(&c, "mem_2").is_some() && member(&c, "").is_none());
@@ -756,7 +756,7 @@ mod tests {
     fn an_ended_card_says_why_with_its_machine_by_name() {
         let name = |m: &pb::MemberRef| m.name.clone();
         let agent = |m: &pb::MemberRef| m.id == "mem_20805";
-        let base = live("call_1", "thr_1", &[]);
+        let base = live("call_1", "ch_1", &[]);
         let mut by = serde_json::to_value(ended(base.clone(), "END_REASON_ENDED")).unwrap();
         by["endedBy"] = json!({"id": "mem_3", "name": "James Briggs"});
         assert_eq!(ended_words(&from(by.clone()), "mem_2", &name, &agent), "ended by James Briggs");
@@ -775,8 +775,8 @@ mod tests {
 
     #[test]
     fn a_busy_agent_is_one_not_in_yet_and_says_what_its_run_is_doing() {
-        let mut v = serde_json::to_value(live("call_1", "thr_1", &[("mem_22", true)])).unwrap();
-        v["waiting"] = json!([{"agent": {"id": "mem_21026"}, "run": {"id": "run_9"}, "thread": {"id": "thr_9"}}, {"agent": {"id": "mem_22"}, "run": {"id": "run_8"}}]);
+        let mut v = serde_json::to_value(live("call_1", "ch_1", &[("mem_22", true)])).unwrap();
+        v["waiting"] = json!([{"agent": {"id": "mem_21026"}, "run": {"id": "run_9"}, "channel": {"id": "ch_9"}}, {"agent": {"id": "mem_22"}, "run": {"id": "run_8"}}]);
         let c: Call = from(v);
         let b = busy(&c);
         assert_eq!(b.iter().map(|w| wait_agent(w)).collect::<Vec<_>>(), ["mem_21026"], "a face the node has wins");
@@ -791,39 +791,39 @@ mod tests {
     #[test]
     fn starting_a_call_joins_it_once_its_node_takes_it_and_brings_its_panel_forward() {
         let mut s = CallStore::new("mem_2");
-        let mut starting = serde_json::to_value(live("call_5", "thr_30001", &[])).unwrap();
+        let mut starting = serde_json::to_value(live("call_5", "ch_30001", &[])).unwrap();
         starting["state"] = json!("STATE_STARTING");
         let next = s.started(from(starting));
         assert_eq!(next, Next::default(), "starting: no join yet");
-        assert_eq!(s.button("thr_30001"), Button::Open("call_5".into()));
-        assert_eq!(s.button("thr_30001").title(&s, NOW), "Starting…");
+        assert_eq!(s.button("ch_30001"), Button::Open("call_5".into()));
+        assert_eq!(s.button("ch_30001").title(&s, NOW), "Starting…");
         assert!(!s.may_open("call_5"), "not live yet");
         // the node took it: the event says live, and the join is the board's to send
-        let went = s.take(live("call_5", "thr_30001", &[]));
+        let went = s.take(live("call_5", "ch_30001", &[]));
         assert_eq!(went.as_deref(), Some("call_5"));
         assert!(s.take_open().is_none(), "forward only once joined");
-        s.joined_started(live("call_5", "thr_30001", &[("mem_2", false)]));
+        s.joined_started(live("call_5", "ch_30001", &[("mem_2", false)]));
         assert_eq!(s.take_open().as_deref(), Some("call_5"));
         assert!(s.take_open().is_none(), "once");
         assert!(s.may_open("call_5"));
         assert!(s.my_member().is_some(), "attached");
-        assert_eq!(s.button("thr_30001").title(&s, NOW), "In the Call · 6:12");
-        assert_eq!(s.toggle_title(Some("thr_30001")), "Leave the Call");
+        assert_eq!(s.button("ch_30001").title(&s, NOW), "In the Call · 6:12");
+        assert_eq!(s.toggle_title(Some("ch_30001")), "Leave the Call");
     }
 
     #[test]
     fn a_start_already_live_there_answers_with_that_call_and_a_new_one_leaves_the_last() {
         let mut s = CallStore::new("mem_2");
-        s.joined_call(live("call_1", "thr_1", &[("mem_2", false)]));
-        assert_eq!(s.start_plan("thr_1"), Start::Open("call_1".into()));
-        s.take(live("call_2", "thr_2", &[("mem_3", false)]));
-        assert_eq!(s.start_plan("thr_2"), Start::Join("call_2".into()));
-        assert_eq!(s.start_plan("thr_3"), Start::Start);
-        let next = s.joined_call(live("call_2", "thr_2", &[("mem_3", false), ("mem_2", false)]));
+        s.joined_call(live("call_1", "ch_1", &[("mem_2", false)]));
+        assert_eq!(s.start_plan("ch_1"), Start::Open("call_1".into()));
+        s.take(live("call_2", "ch_2", &[("mem_3", false)]));
+        assert_eq!(s.start_plan("ch_2"), Start::Join("call_2".into()));
+        assert_eq!(s.start_plan("ch_3"), Start::Start);
+        let next = s.joined_call(live("call_2", "ch_2", &[("mem_3", false), ("mem_2", false)]));
         assert_eq!(next.leave.as_deref(), Some("call_1"), "the call elsewhere is left");
         assert_eq!(s.mine().map(|m| m.id.as_str()), Some("call_2"));
         assert!(!s.may_open("call_1"));
-        let next = s.started(live("call_3", "thr_3", &[]));
+        let next = s.started(live("call_3", "ch_3", &[]));
         assert_eq!((next.leave.as_deref(), next.join.as_deref()), (Some("call_2"), Some("call_3")), "live at once: joined now");
     }
 
@@ -831,36 +831,36 @@ mod tests {
     fn the_toggle_leaves_joins_or_picks_by_what_this_device_knows() {
         let mut s = CallStore::new("mem_2");
         assert_eq!(s.toggle(None), None, "no thread, no call: nothing");
-        assert_eq!(s.toggle(Some("thr_1")), Some(Toggle::Pick));
-        assert_eq!(s.toggle_title(Some("thr_1")), "Start a Call…");
-        s.take(live("call_1", "thr_1", &[("mem_3", false)]));
-        assert_eq!(s.toggle(Some("thr_1")), Some(Toggle::Join("call_1".into())));
-        assert_eq!(s.toggle_title(Some("thr_1")), "Join the Call");
-        assert_eq!(s.button("thr_1"), Button::Join("call_1".into()));
-        assert_eq!(s.button("thr_1").help(), "Join this thread's call (⇧⌘H)");
-        s.joined_call(live("call_1", "thr_1", &[("mem_3", false), ("mem_2", false)]));
-        assert_eq!(s.toggle(Some("thr_9")), Some(Toggle::Leave("call_1".into())), "leave from anywhere");
+        assert_eq!(s.toggle(Some("ch_1")), Some(Toggle::Pick));
+        assert_eq!(s.toggle_title(Some("ch_1")), "Start a Call…");
+        s.take(live("call_1", "ch_1", &[("mem_3", false)]));
+        assert_eq!(s.toggle(Some("ch_1")), Some(Toggle::Join("call_1".into())));
+        assert_eq!(s.toggle_title(Some("ch_1")), "Join the Call");
+        assert_eq!(s.button("ch_1"), Button::Join("call_1".into()));
+        assert_eq!(s.button("ch_1").help(), "Join this channel's call (⇧⌘H)");
+        s.joined_call(live("call_1", "ch_1", &[("mem_3", false), ("mem_2", false)]));
+        assert_eq!(s.toggle(Some("ch_9")), Some(Toggle::Leave("call_1".into())), "leave from anywhere");
         assert_eq!(s.leave().as_deref(), Some("call_1"));
         assert!(s.mine().is_none() && !s.may_open("call_1"), "gone here at once");
         assert_eq!(s.leave(), None);
-        assert_eq!(s.toggle(Some("thr_1")), Some(Toggle::Join("call_1".into())), "still live: others are in");
+        assert_eq!(s.toggle(Some("ch_1")), Some(Toggle::Join("call_1".into())), "still live: others are in");
     }
 
     #[test]
     fn mute_and_hand_show_at_once_and_go_back_if_core_says_no() {
         let mut s = CallStore::new("mem_2");
         assert!(s.update_me(Some(true), None).is_none(), "in no call");
-        s.joined_call(live("call_1", "thr_1", &[("mem_2", false)]));
+        s.joined_call(live("call_1", "ch_1", &[("mem_2", false)]));
         let (id, before) = s.update_me(Some(true), Some(true)).unwrap();
         assert_eq!(id, "call_1");
         let me = s.my_member().unwrap();
         assert!(me.muted && me.hand);
-        assert!(s.live("thr_1").map(|c| c.members[0].muted).unwrap(), "the thread's too");
+        assert!(s.live("ch_1").map(|c| c.members[0].muted).unwrap(), "the thread's too");
         s.put_back(before);
         assert!(!s.my_member().unwrap().muted, "back as it was");
         // not attached yet: nothing here, core's answer says
         let mut t = CallStore::new("mem_2");
-        t.joined_call(live("call_1", "thr_1", &[]));
+        t.joined_call(live("call_1", "ch_1", &[]));
         assert!(t.update_me(Some(true), None).is_some());
         assert!(t.my_member().is_none());
     }
@@ -868,22 +868,22 @@ mod tests {
     #[test]
     fn an_end_moves_the_call_to_ended_and_lets_this_devices_go() {
         let mut s = CallStore::new("mem_2");
-        s.joined_call(live("call_1", "thr_1", &[("mem_2", false)]));
+        s.joined_call(live("call_1", "ch_1", &[("mem_2", false)]));
         let v = s.version();
-        assert_eq!(s.take(ended(live("call_1", "thr_1", &[]), "END_REASON_ENDED")), None);
+        assert_eq!(s.take(ended(live("call_1", "ch_1", &[]), "END_REASON_ENDED")), None);
         assert!(s.version() > v);
-        assert!(s.mine().is_none() && s.live("thr_1").is_none());
+        assert!(s.mine().is_none() && s.live("ch_1").is_none());
         assert_eq!(s.call("call_1").map(phase), Some(Phase::Ended), "its card still knows it");
         assert!(!s.ask("call_1"), "known: nothing to ask");
         assert!(s.ask("call_9") && !s.ask("call_9"), "once a run");
         s.unask("call_9");
         assert!(s.ask("call_9"), "asked again after a failure");
         // a thread whose call ended while no event came
-        s.take(live("call_2", "thr_2", &[("mem_3", false)]));
-        assert_eq!(s.took_thread("thr_2", vec![]), None);
-        assert!(s.live("thr_2").is_none());
+        s.take(live("call_2", "ch_2", &[("mem_3", false)]));
+        assert_eq!(s.took_thread("ch_2", vec![]), None);
+        assert!(s.live("ch_2").is_none());
         assert_eq!(s.call("call_2").map(|c| c.id.as_str()), Some("call_2"));
-        let mut nobody = serde_json::to_value(ended(live("call_3", "thr_3", &[]), "END_REASON_ERROR")).unwrap();
+        let mut nobody = serde_json::to_value(ended(live("call_3", "ch_3", &[]), "END_REASON_ERROR")).unwrap();
         nobody["joined"] = json!([]);
         assert_eq!(CallStore::never_started(&from(nobody)), Some("The call didn't start: no machine took it."));
     }
@@ -895,7 +895,7 @@ mod tests {
     #[test]
     fn your_shares_are_kept_until_core_stops_listing_them_and_go_when_you_leave() {
         let mut s = CallStore::new("mem_2");
-        s.joined_call(live("call_1", "thr_1", &[("mem_2", false)]));
+        s.joined_call(live("call_1", "ch_1", &[("mem_2", false)]));
         assert!(!s.shared(share("share_1", 1, "KIND_SCREEN", "Display 1"), "call_9"), "not this device's call");
         assert!(s.shared(share("share_1", 1, "KIND_SCREEN", "Display 1"), "call_1"));
         assert!(s.shared(share("share_2", 2, "KIND_CAMERA", "FaceTime HD Camera"), "call_1"));
@@ -903,7 +903,7 @@ mod tests {
         assert_eq!(s.same_kind(pb::call_share::Kind::KIND_SCREEN).map(|s| s.id.as_str()), Some("share_1"));
         assert!(s.same_kind(pb::call_share::Kind::KIND_PANE).is_none(), "panes: up to 4");
         // core lists both live, then share_1 no more (its node had no frames): it stops here
-        let mut v = serde_json::to_value(live("call_1", "thr_1", &[("mem_2", false)])).unwrap();
+        let mut v = serde_json::to_value(live("call_1", "ch_1", &[("mem_2", false)])).unwrap();
         v["shares"] = json!([serde_json::to_value(share("share_1", 1, "KIND_SCREEN", "Display 1")).unwrap(), serde_json::to_value(share("share_2", 2, "KIND_CAMERA", "c")).unwrap()]);
         s.take(from(v.clone()));
         v["shares"] = json!([serde_json::to_value(share("share_2", 2, "KIND_CAMERA", "c")).unwrap()]);
@@ -927,7 +927,7 @@ mod tests {
     #[test]
     fn force_invite_says_stopping_until_the_agent_joins() {
         let mut s = CallStore::new("mem_2");
-        let mut v = serde_json::to_value(live("call_1", "thr_1", &[("mem_2", false)])).unwrap();
+        let mut v = serde_json::to_value(live("call_1", "ch_1", &[("mem_2", false)])).unwrap();
         v["waiting"] = json!([{"agent": {"id": "mem_21026"}, "run": {"id": "run_9"}}]);
         s.joined_call(from(v.clone()));
         s.invited(from(v.clone()), &["mem_21026".into()], true);

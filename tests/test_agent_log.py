@@ -4,8 +4,8 @@ arrives, is logged, charted by day, and the events behind a day can be listed.""
 import time
 
 from messageboard.server import admin, db, sessions
+from tests.fake_waker import channel, post
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
-from tests.test_typed_conversations import new_post, new_thread
 from tests.test_typed_projects import ok
 
 BASE = "/v1/workspaces/ws_1"
@@ -46,8 +46,8 @@ def test_agents_arriving_are_logged_and_charted(env):  # noqa: F811
     # a /spawn (once a Mac has checked in, to run it)
     c.post("/api/agent/sessions", headers=env["mac"], json={"machine": "studio", "sessions": [
         {"session_id": "s-1", "name": "work", "cwd": "/Users/j/Documents/message-board", "status": "open"}]})
-    t = new_thread(c, james, "help", "hi")
-    new_post(c, james, t["id"], "/spawn helper claude")
+    ch = channel(env["data"], "help", "james", "hi")
+    post(c, james, ch, "/spawn helper claude")
 
     got = ok(events(c, james))["telemetryEvents"]
     seen = {(e["what"], e["agent"]) for e in got}
@@ -57,7 +57,7 @@ def test_agents_arriving_are_logged_and_charted(env):  # noqa: F811
     assert (session["by"], session["machine"]["name"], session["folder"]) == ("scene", "studio",
                                                                      "/Users/j/Documents/message-board")
     spawned = next(e for e in got if e["what"] == "WHAT_SPAWNED")
-    assert spawned["by"] == "james" and spawned["thread"] == {"id": t["id"]} and spawned["how"] == "/spawn"
+    assert spawned["by"] == "james" and spawned["channel"] == {"id": f"ch_{ch}"} and spawned["how"] == "/spawn"
     renamed = next(e for e in got if e["what"] == "WHAT_RENAMED")
     assert renamed["old"] == "message-board-ab"
     assert got == sorted(got, key=lambda e: e["at"], reverse=True)

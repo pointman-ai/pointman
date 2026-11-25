@@ -131,7 +131,16 @@ def _fresh_routing():
     from messageboard.server import routing
 
     routing._DECIDED.clear()
+    routing._HELD.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_public_registry(monkeypatch):
+    """The suite never asks the public MCP registry (EXT-177): a test that needs it gives its own servers."""
+    from messageboard.server import mcp_registry
+
+    monkeypatch.setattr(mcp_registry, "servers", lambda need: [])
 
 
 @pytest.fixture(autouse=True)
@@ -204,6 +213,6 @@ class _Postgres:
 
         pg.close_pools()
         with cls._connect() as a:
-            for name in cls.made:
+            for name in list(cls.made):
                 a.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         cls.made.clear()

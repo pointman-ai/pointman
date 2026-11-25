@@ -10,12 +10,12 @@ import pytest
 
 from messageboard.extensions.manifest import ManifestError, parse
 from messageboard.server import db
-from tests.fake_waker import open_run
+from tests.fake_waker import channel, open_run
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extensions import MINIMAL
 from tests.test_panes import NODE, core, stream  # noqa: F401  (core is a fixture)
 from tests.test_server import make_token
-from tests.test_typed_conversations import new_post, new_thread, ok
+from tests.test_typed_conversations import ok
 
 BASE = "/v1/workspaces/ws_1"
 TZ = {"tz": "Europe/London"}
@@ -24,6 +24,12 @@ TZ = {"tz": "Europe/London"}
 def new_task(c, headers, title: str, project: str = "MB") -> dict:
     body = {"project": {"name": project}, "task": {"work": {"title": title}}}
     return ok(c.post(f"{BASE}/tasks", json=body, headers=headers), 201)["task"]
+
+
+def say(c, who, ch: int, *words) -> dict:
+    """A post in channel `ch`, through CreatePost: the Post."""
+    return ok(c.post(f"{BASE}/posts", headers=who, json={
+        "channel": {"id": f"ch_{ch}"}, "blocks": [{"text": {"markdown": w}} for w in words]}), 201)["post"]
 
 
 def add(c, headers, text, link=None, **more):
@@ -79,14 +85,14 @@ def test_todos_carry_over_by_query_and_keep_their_history(env):  # noqa: F811
     set_times(env["data"], old["id"], created_at=at(before, 9))
     done_then = add(c, james, "Ship the core half")         # made three days ago, done yesterday
     set_times(env["data"], done_then["id"], created_at=at(before, 10), done_at=at(yesterday, 15))
-    fresh = add(c, james, "Review the apps' half", link="messageboard://thread/7945?post=7958")
+    fresh = add(c, james, "Review the apps' half", link="pointman://channel/7945?post=7958")
     r = c.patch(f"/v1/me/todos/{fresh['id']}", headers=james, json={"done": True})
     assert r.status_code == 200 and r.json()["todo"]["doneAt"], r.text
 
     got = todos(c, james)
     assert got["day"] == ymd(now.date())
     assert texts(got["open"]) == ["Write the contract"] and texts(got["done"]) == ["Review the apps' half"]
-    assert got["done"][0]["link"] == "messageboard://thread/7945?post=7958"
+    assert got["done"][0]["link"] == "pointman://channel/7945?post=7958"
     then = todos(c, james, day=yesterday.isoformat())
     assert texts(then["open"]) == ["Write the contract"] and texts(then["done"]) == ["Ship the core half"]
     earlier = todos(c, james, day=before.isoformat())
@@ -148,22 +154,23 @@ def make_person(env, handle):
 
 
 def seeded(env) -> dict:
-    """A decision for james, a run going on, a task closed and a ✅ result to him: each by its id (thr_12, post_34,
-    task_5), the posts with when they were made, the task with its ref (MB-2)."""
+    """A decision for james, a run going on, a task closed and a ✅ result to him: the channel by its number, the
+    rest by their ids (post_34, task_5), the posts with when they were made, the task with its ref (MB-2)."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = new_thread(c, james, "Relight", "go @scene")["id"]
-    asked = new_post(c, scene, t, "@james which model?")
+    ch = channel(env["data"], "Relight", "james")
+    first = say(c, james, ch, "go @scene")
+    asked = say(c, scene, ch, "@james which model?")
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import decisions
     decisions.attach(conn, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
     decisions.refresh(conn, None)
-    run = open_run(env["data"], "scene", int(t[4:]), "s1")
+    run = open_run(env["data"], "scene", int(first["id"][5:]), "s1")
     ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james), 201)
     task = new_task(c, james, "Launch")
     conn.execute("""UPDATE items SET category = 'done', closed_at = ?, owner_id = (SELECT id FROM members
                     WHERE handle = 'james') WHERE id = ?""", (time.time(), int(task["id"][5:])))
-    result = new_post(c, scene, t, "@james ✅ Relit the set\n\nDetails…")
-    return {"thread": {"id": t}, "asked": {"id": asked["id"], "created_at": asked["createdAt"]}, "run": run,
+    result = say(c, scene, ch, "@james ✅ Relit the set\n\nDetails…")
+    return {"channel": ch, "asked": {"id": asked["id"], "created_at": asked["createdAt"]}, "run": run,
             "task": {"id": task["id"], "ref": task["ref"]},
             "result": {"id": result["id"], "created_at": result["createdAt"]}, "conn": conn}
 
@@ -199,11 +206,11 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
 
     [cards] = blocks(out, "needs_you")
     assert cards["name"] == "needs_you" and cards["list"]["style"] == "STYLE_CARDS"
-    thread, post = s["thread"]["id"][4:], s["asked"]["id"][5:]
-    assert cards["list"]["items"] == [{
+    ch, post = s["channel"], s["asked"]["id"][5:]
+    assert cards["list"]["items"] == [{          # titled with its channel's name, which says where it is
         "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": {"id": members["scene"], "name": "scene"},
         "at": s["asked"]["created_at"], "icon": "hand.point.up.left.fill", "tone": "TONE_BAD", "badge": "Decision",
-        "context": "#general", "note": "1. SDXL   2. FLUX", "link": f"messageboard://thread/{thread}?post={post}",
+        "note": "1. SDXL   2. FLUX", "link": f"pointman://channel/{ch}?post={post}",
         "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]}]
 
     [checklist] = blocks(out, "todos")
@@ -218,7 +225,7 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
     result, task = done["list"]["items"]              # newest first
     assert result == {"id": s["result"]["id"], "title": "@james ✅ Relit the set", "who": {"id": members["scene"], "name": "scene"},
                       "at": s["result"]["created_at"],
-                      "link": f"messageboard://thread/{thread}?post={s['result']['id'][5:]}"}
+                      "link": f"pointman://channel/{ch}?post={s['result']['id'][5:]}"}
     assert task["title"] == f"{s['task']['ref']} · Launch" and task["icon"] == "checkmark.circle.fill"
     assert task["link"] == f"messageboard://item/{s['task']['ref']}" and task["who"] == {"id": members["james"], "name": "james"}
 
@@ -343,7 +350,7 @@ def test_today_updated_names_what_changed_and_is_todays_version(env):  # noqa: F
     assert [e["todayUpdated"]["sections"] for e in todays_events(c, james, start)] == [["rings"]]
     # a post that isn't a result doesn't touch Done today
     start = cursor(c, james)
-    new_thread(c, env["scene"], "Chat", "✗ not yet ✅")
+    channel(env["data"], "Chat", "scene", "✗ not yet ✅")
     assert todays_events(c, james, start) == []
     assert c.patch(f"/v1/me/todos/{todo['id']}", headers=james, json={"done": True}).status_code == 200
 

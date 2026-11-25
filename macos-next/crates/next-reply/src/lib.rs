@@ -37,14 +37,14 @@ use next_actions::{Action, Keys};
 use next_board::{Attachment, Outgoing, Post, SharedBoard, Source, io_reason, post_text};
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
-use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
+use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role, Toggled};
 use next_ui::text_input::{Changed, Escaped, MenuKey, PastedFiles, PastedImage};
 use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use drafts::Drafts;
 use looks::secondary;
-use next_theme::tokens::{Fill, MONO, Radius, Space, TypeStyle, alpha, pt};
+use next_theme::tokens::{Fill, MONO, Radius, Space, TypeStyle, Typed, alpha, pt};
 use mention::{Kind, Picker, Suggestion};
 
 /// this screen's node ids (110_000..120_000)
@@ -54,6 +54,9 @@ const A_SEND: u64 = 110_002;
 const A_ATTACH: u64 = 110_003;
 const A_QUOTE: u64 = 110_004;
 const A_QUOTE_CLEAR: u64 = 110_005;
+const A_ALSO: u64 = 110_006;
+/// what its box says (in a thread)
+const ALSO: &str = "Also show in channel";
 const A_MENU: u64 = 110_010;
 const A_ITEM0: u64 = 110_100;
 const A_ITEMS_END: u64 = 110_500;
@@ -89,7 +92,7 @@ const LINES: usize = 10;
 pub struct Target {
     pub thread: String,
     /// the post whose side thread this box is
-    pub side_of: Option<String>,
+    pub in_thread: Option<String>,
     /// a post it answers in the thread itself: its quote shows above the box
     pub reply_to: Option<String>,
 }
@@ -104,11 +107,11 @@ impl Target {
     }
 
     pub fn side(id: &str, root: &str) -> Target {
-        Target { thread: id.into(), side_of: Some(root.into()), ..Default::default() }
+        Target { thread: id.into(), in_thread: Some(root.into()), ..Default::default() }
     }
 
     fn place(&self) -> String {
-        drafts::place(&self.thread, self.side_of.as_deref())
+        drafts::place(&self.thread, self.in_thread.as_deref())
     }
 }
 
@@ -139,6 +142,8 @@ pub struct ReplyBox {
     target: Target,
     title: String,
     quote: Option<Quote>,
+    /// in a thread: the reply shows in the channel too (MB-827), until it's sent or the box points elsewhere
+    also: bool,
     picker: Picker,
     shown: Vec<Suggestion>,
     files: HashMap<String, Vec<Pending>>,
@@ -330,6 +335,7 @@ impl ReplyBox {
             answer_scroll: gpui::ScrollHandle::new(),
             vault: None,
             called: None,
+            also: false,
             watching: false,
             send_when_up: None,
             _subs: subs,
@@ -411,13 +417,13 @@ impl ReplyBox {
         if let Some(e) = self.editing.as_ref() {
             return if e.answer { editing::ANSWERING } else { editing::EDITING }.into();
         }
-        if let Some(c) = self.called.as_ref().filter(|_| self.quote.is_none() && self.target.side_of.is_none()) {
+        if let Some(c) = self.called.as_ref().filter(|_| self.quote.is_none() && self.target.in_thread.is_none()) {
             return c.clone();
         }
-        match (&self.quote, &self.target.side_of) {
+        match (&self.quote, &self.target.in_thread) {
             (Some(q), _) => format!("Reply to {}", q.author),
-            (None, Some(_)) => "Comment on the post".into(),
-            _ => format!("Reply to {}", if self.title.is_empty() { "the thread" } else { &self.title }),
+            (None, Some(_)) => "Reply in thread".into(),
+            _ => format!("Write in {}", if self.title.is_empty() { "the channel" } else { &self.title }),
         }
     }
 
@@ -426,24 +432,19 @@ impl ReplyBox {
     pub fn open(&mut self, target: Target, cx: &mut Context<Self>) {
         // another place: an edit here is left (its draft was this place's, kept already)
         self.editing = None;
+        self.also = false;
         self.target = target;
         let board = self.board.borrow();
-        self.title = board
-            .channels()
-            .iter()
-            .flat_map(|c| board.threads(&c.id))
-            .find(|t| t.id == self.target.thread)
-            .map(|t| t.title)
-            .unwrap_or_default();
+        self.title = board.channel(&self.target.thread).map(|c| next_board::title(&c)).unwrap_or_default();
         // the thread's posts are copied only when the box answers one of them (a 1,000-post thread cost 3.7 ms here)
-        let posts = if self.target.reply_to.is_some() || self.target.side_of.is_some() { board.posts(&self.target.thread) } else { vec![] };
+        let posts = if self.target.reply_to.is_some() || self.target.in_thread.is_some() { board.posts(&self.target.thread) } else { vec![] };
         let post_of = |id: &Option<String>| id.as_ref().and_then(|id| posts.iter().find(|p| p.id == *id).cloned());
-        let quoted = if self.target.side_of.is_some() { None } else { post_of(&self.target.reply_to) };
+        let quoted = if self.target.in_thread.is_some() { None } else { post_of(&self.target.reply_to) };
         self.quote = quoted.map(|p| Quote {
             author: p.author.as_option().map(|a| a.name.clone()).unwrap_or_default(),
             excerpt: post_text(&p).chars().take(120).collect::<String>().replace('\n', " "),
         });
-        if let Some(root) = post_of(&self.target.side_of) {
+        if let Some(root) = post_of(&self.target.in_thread) {
             let who = root.author.as_option().map(|a| a.name.clone()).unwrap_or_default();
             self.title = format!("{who}'s post");
         }
@@ -612,7 +613,8 @@ impl ReplyBox {
         let out = Outgoing {
             text: self.text(cx).trim().to_string(),
             reply_to: self.target.reply_to.clone(),
-            side_of: self.target.side_of.clone(),
+            in_thread: self.target.in_thread.clone(),
+            also_in_channel: self.offers_also() && self.also,
             files: self.files().iter().map(|p| p.file.clone()).collect(),
         };
         // an error keeps everything: the words, the files, the quote
@@ -636,6 +638,7 @@ impl ReplyBox {
         self.input.update(cx, |t, cx| t.set_text("", cx));
         self.shown.clear();
         self.input.update(cx, |t, _| t.set_menu_open(false));
+        self.also = false;
         self.drop_quote(cx);
         cx.emit(Sent(post));
         cx.notify();
@@ -1076,6 +1079,40 @@ impl ReplyBox {
         )
     }
 
+    /// In a thread: whether the reply shows in the channel too, under the box (loupe's prototype, MB-827). Not while a post
+    /// of yours is edited there: it stays where it was posted.
+    fn also_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.offers_also().then(|| {
+            let p = palette(cx);
+            div()
+                .id("reply-also")
+                .relative()
+                .flex()
+                .items_center()
+                .gap(pt(6.))
+                .px(pt(8.))
+                .typed(TypeStyle::Footnote, p)
+                .text_color(p.dim)
+                .cursor_pointer()
+                .child(track(&self.rects, A_ALSO))
+                .child(icons::symbol(if self.also { "checkmark.square.fill" } else { "square" }, 13., if self.also { p.highlight } else { p.dim }))
+                .child(ALSO)
+                .on_click(cx.listener(|v, _, _, cx| v.toggle_also(cx)))
+                .into_any_element()
+        })
+    }
+
+    fn offers_also(&self) -> bool {
+        self.target.in_thread.is_some() && self.editing.is_none()
+    }
+
+    pub fn toggle_also(&mut self, cx: &mut Context<Self>) {
+        if self.offers_also() {
+            self.also = !self.also;
+            cx.notify();
+        }
+    }
+
     fn quote_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let q = self.quote.clone()?;
         let p = palette(cx);
@@ -1178,6 +1215,7 @@ impl Render for ReplyBox {
                     .children(self.vim_badge(cx))
                     .child(self.button(A_SEND, send, can, cx).when(can, |d| d.on_click(cx.listener(|v, _, _, cx| v.send(cx))))),
             )
+            .children(self.also_row(cx))
             .child(div().h(px(0.)))
     }
 }
@@ -1272,6 +1310,14 @@ impl Screen for ReplyBox {
             bounds(&mut c, A_QUOTE_CLEAR);
             add(A_QUOTE_CLEAR, c, &mut kids);
         }
+        if self.offers_also() {
+            let mut c = Node::new(Role::CheckBox);
+            c.set_label(ALSO);
+            c.set_toggled(if self.also { Toggled::True } else { Toggled::False });
+            c.add_action(A11yAction::Click);
+            bounds(&mut c, A_ALSO);
+            add(A_ALSO, c, &mut kids);
+        }
         if !self.files().is_empty() {
             // a list of the files, each its name and size, with its remove button inside
             let mut chips = vec![];
@@ -1356,6 +1402,7 @@ impl Screen for ReplyBox {
             (A_INPUT, A11yAction::Focus) => self.focus(cx),
             (A_SEND, A11yAction::Click) => self.send(cx),
             (A_QUOTE_CLEAR, A11yAction::Click) => self.drop_quote(cx),
+            (A_ALSO, A11yAction::Click) => self.toggle_also(cx),
             (editing::A_EDIT_CANCEL, A11yAction::Click) => {
                 self.cancel_edit(cx);
             }
@@ -1417,86 +1464,110 @@ mod tests {
     #[gpui::test]
     fn a_reply_goes_to_the_board_and_the_box_empties(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
-        open(&w, cx, Target::thread("thr_30001"));
-        let before = board.borrow().posts("thr_30001").len();
+        open(&w, cx, Target::thread("ch_30001"));
+        let before = board.borrow().posts("ch_30001").len();
         type_text(&w, cx, "on it");
         assert!(w.read_with(cx, |r, cx| r.can_send(cx)).unwrap());
         press_send(&w, cx);
-        let posts = board.borrow().posts("thr_30001");
+        let posts = board.borrow().posts("ch_30001");
         assert_eq!(posts.len(), before + 1);
         assert_eq!(post_text(posts.last().unwrap()), "on it");
         assert_eq!(text(&w, cx), "");
         assert!(!w.read_with(cx, |r, cx| r.can_send(cx)).unwrap(), "nothing to send now");
-        assert_eq!(w.read_with(cx, |r, _| r.drafts.text("thread-thr_30001")).unwrap(), "", "the draft goes with it");
+        assert_eq!(w.read_with(cx, |r, _| r.drafts.text("thread-ch_30001")).unwrap(), "", "the draft goes with it");
     }
 
     #[gpui::test]
     fn an_empty_box_sends_nothing(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
-        open(&w, cx, Target::thread("thr_30001"));
-        let before = board.borrow().posts("thr_30001").len();
+        open(&w, cx, Target::thread("ch_30001"));
+        let before = board.borrow().posts("ch_30001").len();
         type_text(&w, cx, "  \n ");
         press_send(&w, cx);
-        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        assert_eq!(board.borrow().posts("ch_30001").len(), before);
     }
 
     #[gpui::test]
     fn drafts_are_kept_per_thread_and_per_side_thread(cx: &mut TestAppContext) {
         let (w, _) = setup(cx);
-        open(&w, cx, Target::thread("thr_30001"));
+        open(&w, cx, Target::thread("ch_30001"));
         type_text(&w, cx, "half a thought");
-        open(&w, cx, Target::thread("thr_30002"));
+        open(&w, cx, Target::thread("ch_30002"));
         assert_eq!(text(&w, cx), "", "another thread's box is its own");
         type_text(&w, cx, "other thread");
-        open(&w, cx, Target::side("thr_30001", "post_50000"));
+        open(&w, cx, Target::side("ch_30001", "post_50000"));
         assert_eq!(text(&w, cx), "", "and so is a side thread's");
         type_text(&w, cx, "an aside");
-        open(&w, cx, Target::thread("thr_30001"));
+        open(&w, cx, Target::thread("ch_30001"));
         assert_eq!(text(&w, cx), "half a thought");
-        open(&w, cx, Target::thread("thr_30002"));
+        open(&w, cx, Target::thread("ch_30002"));
         assert_eq!(text(&w, cx), "other thread");
-        open(&w, cx, Target::side("thr_30001", "post_50000"));
+        open(&w, cx, Target::side("ch_30001", "post_50000"));
         assert_eq!(text(&w, cx), "an aside");
     }
 
     #[gpui::test]
     fn answering_a_post_quotes_it_and_sends_its_id(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
-        let first = board.borrow().posts("thr_30001")[0].id.clone();
-        open(&w, cx, Target::answering("thr_30001", &first));
+        let first = board.borrow().posts("ch_30001")[0].id.clone();
+        open(&w, cx, Target::answering("ch_30001", &first));
         assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Reply to velocity");
         assert!(w.read_with(cx, |r, _| r.quote.as_ref().unwrap().excerpt.contains("GPUI shell")).unwrap());
         type_text(&w, cx, "yes");
         press_send(&w, cx);
-        let sent = board.borrow().posts("thr_30001").pop().unwrap();
+        let sent = board.borrow().posts("ch_30001").pop().unwrap();
         assert_eq!(sent.reply_to.as_option().map(|r| r.id.clone()), Some(first));
-        assert!(sent.side_of.as_option().is_none());
+        assert!(sent.in_thread.as_option().is_none());
         assert!(w.read_with(cx, |r, _| r.quote.is_none() && r.target.reply_to.is_none()).unwrap(), "the next one is a plain reply");
+    }
+
+    /// "Also show in channel" (MB-827): offered in a thread only, off each time, its reply shown in the channel while it's on.
+    #[gpui::test]
+    fn a_threads_reply_shows_in_the_channel_too_when_its_box_says_so(cx: &mut TestAppContext) {
+        let (w, board) = setup(cx);
+        let first = board.borrow().posts("ch_30001")[0].id.clone();
+        let offered = |cx: &mut TestAppContext| w.read_with(cx, |r, cx| r.fragment(cx).nodes.into_iter().find(|(n, _)| n.0 == A_ALSO).and_then(|(_, n)| n.toggled())).unwrap();
+        open(&w, cx, Target::thread("ch_30001"));
+        assert_eq!(offered(cx), None, "not in the channel itself");
+        open(&w, cx, Target::side("ch_30001", &first));
+        assert_eq!(offered(cx), Some(Toggled::False));
+        let click = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(A_ALSO), target_tree: accesskit::TreeId::ROOT, data: None };
+        assert!(w.update(cx, |r, _, cx| r.act(&click, cx)).unwrap());
+        assert_eq!(offered(cx), Some(Toggled::True));
+        type_text(&w, cx, "for everyone");
+        press_send(&w, cx);
+        let sent = board.borrow().side_posts("ch_30001", &first).pop().unwrap();
+        assert!(sent.also_in_channel && sent.in_thread.as_option().is_some_and(|r| r.id == first));
+        assert_eq!(board.borrow().posts("ch_30001").pop().map(|p| p.id), Some(sent.id), "in the channel too");
+        assert_eq!(offered(cx), Some(Toggled::False), "off again for the next one");
+        type_text(&w, cx, "aside");
+        press_send(&w, cx);
+        assert!(!board.borrow().side_posts("ch_30001", &first).pop().unwrap().also_in_channel);
     }
 
     #[gpui::test]
     fn a_side_thread_reply_names_its_root_and_the_quote_can_be_dropped(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
-        let first = board.borrow().posts("thr_30001")[0].id.clone();
-        open(&w, cx, Target::side("thr_30001", &first));
-        assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Comment on the post");
+        let first = board.borrow().posts("ch_30001")[0].id.clone();
+        open(&w, cx, Target::side("ch_30001", &first));
+        assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Reply in thread");
         type_text(&w, cx, "aside");
         press_send(&w, cx);
         // a side reply is kept in its root's side thread, not in the main stream
-        let sent = board.borrow().side_posts("thr_30001", &first).pop().unwrap();
-        assert_eq!(sent.side_of.as_option().map(|r| r.id.clone()), Some(first.clone()));
+        let sent = board.borrow().side_posts("ch_30001", &first).pop().unwrap();
+        assert_eq!(sent.in_thread.as_option().map(|r| r.id.clone()), Some(first.clone()));
         // dropping a quote keeps the words
-        open(&w, cx, Target::answering("thr_30001", &first));
+        open(&w, cx, Target::answering("ch_30001", &first));
         type_text(&w, cx, "words");
         w.update(cx, |r, _, cx| r.drop_quote(cx)).unwrap();
         assert_eq!(text(&w, cx), "words");
-        assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Reply to VEL-29 shell: window and sidebar");
+        assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Write in VEL-29 shell: window and sidebar");
     }
 
     #[gpui::test]
     fn at_completion_from_the_board(cx: &mut TestAppContext) {
         let (w, _) = setup(cx);
-        open(&w, cx, Target::thread("thr_28818"));
+        open(&w, cx, Target::thread("ch_28818"));
         type_text(&w, cx, "ask @vel");
         let handles = w.read_with(cx, |r, _| r.suggestions().iter().map(|s| s.insert.clone()).collect::<Vec<_>>()).unwrap();
         assert_eq!(handles[0], "velocity", "who's in the thread comes first: {handles:?}");
@@ -1517,7 +1588,7 @@ mod tests {
     #[gpui::test]
     fn a_click_on_a_suggestion_takes_it(cx: &mut TestAppContext) {
         let (w, _) = setup(cx);
-        open(&w, cx, Target::thread("thr_28818"));
+        open(&w, cx, Target::thread("ch_28818"));
         type_text(&w, cx, "@spa");
         w.update(cx, |r, _, cx| r.pick(0, cx)).unwrap();
         assert_eq!(text(&w, cx), "@spacesheep ");
@@ -1526,7 +1597,7 @@ mod tests {
     #[gpui::test]
     fn task_refs_complete_from_the_boards_tasks(cx: &mut TestAppContext) {
         let (w, _) = setup(cx);
-        open(&w, cx, Target::thread("thr_28818"));
+        open(&w, cx, Target::thread("ch_28818"));
         type_text(&w, cx, "see vel-2");
         let shown = w.read_with(cx, |r, _| r.suggestions().to_vec()).unwrap();
         assert_eq!(shown[0].insert, "VEL-29");
@@ -1538,7 +1609,7 @@ mod tests {
     #[gpui::test]
     fn files_by_drop_and_paste_go_with_the_reply(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
-        open(&w, cx, Target::thread("thr_30001"));
+        open(&w, cx, Target::thread("ch_30001"));
         let dir = std::env::temp_dir().join(format!("next-reply-files-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("shot.png");
@@ -1554,16 +1625,16 @@ mod tests {
         .unwrap();
         assert_eq!(w.read_with(cx, |r, _| r.files().len()).unwrap(), 2);
         // files stay with their thread's draft
-        open(&w, cx, Target::thread("thr_30002"));
+        open(&w, cx, Target::thread("ch_30002"));
         assert!(w.read_with(cx, |r, _| r.files().is_empty()).unwrap());
-        open(&w, cx, Target::thread("thr_30001"));
+        open(&w, cx, Target::thread("ch_30001"));
         let id = w.read_with(cx, |r, _| r.files()[0].id).unwrap();
         w.update(cx, |r, _, cx| r.remove_file(id, cx)).unwrap();
         assert_eq!(w.read_with(cx, |r, _| r.files().len()).unwrap(), 1);
         // a file alone can be sent
         assert!(w.read_with(cx, |r, cx| r.can_send(cx)).unwrap());
         press_send(&w, cx);
-        let sent = board.borrow().posts("thr_30001").pop().unwrap();
+        let sent = board.borrow().posts("ch_30001").pop().unwrap();
         assert_eq!(post_text(&sent), "\u{1F4CE} pasted-image-2.png");
         assert!(w.read_with(cx, |r, _| r.files().is_empty()).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1572,22 +1643,22 @@ mod tests {
     #[gpui::test]
     fn return_does_not_send_while_the_ime_is_composing(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
-        open(&w, cx, Target::thread("thr_30001"));
-        let before = board.borrow().posts("thr_30001").len();
+        open(&w, cx, Target::thread("ch_30001"));
+        let before = board.borrow().posts("ch_30001").len();
         w.update(cx, |r, window, cx| {
             r.input.update(cx, |t, cx| t.replace_and_mark_text_in_range(None, "にほん", Some(3..3), window, cx));
         })
         .unwrap();
         assert!(w.read_with(cx, |r, cx| r.input.read(cx).is_composing()).unwrap());
         press_send(&w, cx); // Return picks the IME's candidate
-        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        assert_eq!(board.borrow().posts("ch_30001").len(), before);
         w.update(cx, |r, window, cx| {
             r.input.update(cx, |t, cx| t.replace_text_in_range(None, "日本", window, cx));
         })
         .unwrap();
         assert_eq!(text(&w, cx), "日本", "the draft kept the committed text");
         press_send(&w, cx);
-        assert_eq!(post_text(&board.borrow().posts("thr_30001").pop().unwrap()), "日本");
+        assert_eq!(post_text(&board.borrow().posts("ch_30001").pop().unwrap()), "日本");
     }
 
     /// The box in a window with the text input's keys bound, typed into through GPUI's own key dispatch.
@@ -1627,7 +1698,7 @@ mod tests {
     fn slash_opens_the_commands_and_the_keys_pick_one(cx: &mut TestAppContext) {
         let (view, _, cx) = keyed(cx);
         let left = lefts(&view, cx);
-        opened(&view, cx, Target::thread("thr_28818"));
+        opened(&view, cx, Target::thread("ch_28818"));
         cx.simulate_input("/");
         let all = cx.read_entity(&view, |r, _| r.suggestions().to_vec());
         assert_eq!(all.len(), next_board::fixture_commands().len(), "every command the board has");
@@ -1667,7 +1738,7 @@ mod tests {
         let (view, board, cx) = keyed(cx);
         let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
         let shown = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| r.suggestions().iter().map(|s| s.insert.clone()).collect::<Vec<_>>());
-        opened(&view, cx, Target::thread("thr_28818"));
+        opened(&view, cx, Target::thread("ch_28818"));
         cx.simulate_input("/tok");
         cx.simulate_keystrokes("enter");
         assert_eq!(text(cx), "/token ");
@@ -1685,12 +1756,12 @@ mod tests {
         cx.simulate_keystrokes("backspace backspace");
 
         // Return runs it: nothing posted, the answer above the box for you only, the typed text gone
-        let posts = board.borrow().posts("thr_28818").len();
+        let posts = board.borrow().posts("ch_28818").len();
         cx.simulate_keystrokes("enter");
-        assert_eq!(board.borrow().posts("thr_28818").len(), posts, "never posted");
-        assert_eq!(board.borrow().runs.last().cloned(), Some(("token".into(), "create ci".into(), Some("thr_28818".into()))));
+        assert_eq!(board.borrow().posts("ch_28818").len(), posts, "never posted");
+        assert_eq!(board.borrow().runs.last().cloned(), Some(("token".into(), "create ci".into(), Some("ch_28818".into()))));
         assert_eq!(text(cx), "", "the typed text clears");
-        assert_eq!(cx.read_entity(&view, |r, _| r.drafts.text("thread-thr_28818")), "", "and its draft");
+        assert_eq!(cx.read_entity(&view, |r, _| r.drafts.text("thread-ch_28818")), "", "and its draft");
         let answer = cx.read_entity(&view, |r, _| r.answer().cloned()).expect("its answer");
         assert_eq!(answer.command, "token");
         assert!(answer.reply.contains("`pm_fixture_ci_7f3a9c`"), "{}", answer.reply);
@@ -1706,14 +1777,14 @@ mod tests {
         cx.simulate_keystrokes("enter");
         assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("/member has no bogus".into()));
         assert_eq!(text(cx), "/member bogus");
-        assert_eq!(board.borrow().posts("thr_28818").len(), posts);
+        assert_eq!(board.borrow().posts("ch_28818").len(), posts);
         view.update(cx, |r, cx| r.close_answer(cx));
         assert!(cx.read_entity(&view, |r, _| r.answer().is_none()));
         // a command that isn't private posts as it always did
         cx.simulate_keystrokes("cmd-a backspace");
         cx.simulate_input("/status");
         cx.simulate_keystrokes("escape enter");
-        assert_eq!(board.borrow().posts("thr_28818").len(), posts + 1);
+        assert_eq!(board.borrow().posts("ch_28818").len(), posts + 1);
     }
 
     /// VEL-129: a long answer is copied whole (no one `code` in it to take).
@@ -1728,7 +1799,7 @@ mod tests {
         let (view, board, cx) = keyed(cx);
         board.borrow_mut().vault = next_board::fixture_vault(40);
         set(&mut board.borrow_mut());
-        opened(&view, cx, Target::thread("thr_28818"));
+        opened(&view, cx, Target::thread("ch_28818"));
         cx.simulate_input("/secrets list");
         // no list is open once the verb's typed whole: Return runs it (an Esc here would give the keys back)
         assert!(cx.read_entity(&view, |r, _| r.suggestions().is_empty()));
@@ -1910,13 +1981,13 @@ mod tests {
         let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
         let mode = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| r.vim_mode());
         // off: Esc gives the keys back at once, and letters type
-        opened(&view, cx, Target::thread("thr_30001"));
+        opened(&view, cx, Target::thread("ch_30001"));
         cx.simulate_input("x");
         cx.simulate_keystrokes("escape");
         assert_eq!((left.get(), text(cx), mode(cx)), (1, "x".to_string(), None));
 
         view.update(cx, |r, cx| r.set_vim(true, cx));
-        opened(&view, cx, Target::thread("thr_30002"));
+        opened(&view, cx, Target::thread("ch_30002"));
         assert_eq!(mode(cx), Some(Mode::Insert), "typing, as the box always starts");
         cx.simulate_input("hello world");
         cx.simulate_keystrokes("escape");
@@ -1940,17 +2011,17 @@ mod tests {
         assert_eq!(text(cx), "next", "k up a line, dd takes it");
         cx.simulate_keystrokes("l l h");
         assert_eq!(cx.read_entity(&view, |r, cx| r.input.read(cx).selection()), 1..2, "hjkl move the block");
-        assert_eq!(cx.read_entity(&view, |r, _| r.drafts.text("thread-thr_30002")), "next", "the draft follows");
+        assert_eq!(cx.read_entity(&view, |r, _| r.drafts.text("thread-ch_30002")), "next", "the draft follows");
         assert_eq!(left.get(), 1);
         cx.simulate_keystrokes("escape");
         assert_eq!(left.get(), 2, "Esc in normal mode, nothing pending: the keys go back");
         assert_eq!(text(cx), "next");
 
         // Return in normal mode sends, and the box starts typing again
-        let before = board.borrow().posts("thr_30002").len();
+        let before = board.borrow().posts("ch_30002").len();
         cx.simulate_keystrokes("enter");
-        assert_eq!(board.borrow().posts("thr_30002").len(), before + 1);
-        assert_eq!(post_text(board.borrow().posts("thr_30002").last().unwrap()), "next");
+        assert_eq!(board.borrow().posts("ch_30002").len(), before + 1);
+        assert_eq!(post_text(board.borrow().posts("ch_30002").last().unwrap()), "next");
         assert_eq!((text(cx), mode(cx)), (String::new(), Some(Mode::Insert)));
     }
 
@@ -1960,7 +2031,7 @@ mod tests {
         let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
         let sel = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.input.read(cx).selection());
         view.update(cx, |r, cx| r.set_vim(true, cx));
-        opened(&view, cx, Target::thread("thr_30003"));
+        opened(&view, cx, Target::thread("ch_30003"));
         cx.simulate_input("one two");
         cx.simulate_keystrokes("backspace");
         assert_eq!(text(cx), "one tw", "typing: ⌫ deletes, as it always did");
@@ -1998,7 +2069,7 @@ mod tests {
     #[gpui::test]
     fn files_copied_in_finder_paste_as_chips_not_their_names(cx: &mut TestAppContext) {
         let (view, _, cx) = keyed(cx);
-        opened(&view, cx, Target::thread("thr_30004"));
+        opened(&view, cx, Target::thread("ch_30004"));
         let pdf = finder_copied()[0].clone();
         std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
         std::fs::write(&pdf, [0u8; 1500]).unwrap();
@@ -2026,7 +2097,7 @@ mod tests {
     #[gpui::test]
     fn files_show_as_chips_and_an_error_keeps_the_reply(cx: &mut TestAppContext) {
         let (view, board, cx) = keyed(cx);
-        opened(&view, cx, Target::thread("thr_30001"));
+        opened(&view, cx, Target::thread("ch_30001"));
         cx.simulate_input("caption");
         let dir = std::env::temp_dir().join(format!("next-reply-chips-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2062,9 +2133,9 @@ mod tests {
 
         // the file goes before it's sent: the reply doesn't go, and keeps its words and files
         std::fs::remove_file(&png).unwrap();
-        let before = board.borrow().posts("thr_30001").len();
+        let before = board.borrow().posts("ch_30001").len();
         cx.simulate_keystrokes("enter");
-        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        assert_eq!(board.borrow().posts("ch_30001").len(), before);
         assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("couldn't read shot.png: it's gone".into()));
         assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "caption");
         assert_eq!(cx.read_entity(&view, |r, _| r.files().len()), 2);
@@ -2076,7 +2147,7 @@ mod tests {
         view.update(cx, |r, cx| assert!(r.act(&click, cx)));
         assert_eq!(cx.read_entity(&view, |r, _| (r.files().len(), r.error().is_none())), (1, true));
         cx.simulate_keystrokes("enter");
-        let sent = board.borrow().posts("thr_30001").pop().unwrap();
+        let sent = board.borrow().posts("ch_30001").pop().unwrap();
         assert_eq!(post_text(&sent), "caption\n\u{1F4CE} pasted-image-2.png");
         let up: Vec<(String, String, Vec<u8>)> = board.borrow().uploads().iter().map(|(p, f, b)| (p.clone(), f.name.clone(), b.clone())).collect();
         assert_eq!(up, [(sent.id.clone(), "pasted-image-2.png".to_string(), vec![1, 2, 3])]);
@@ -2108,7 +2179,7 @@ mod tests {
     #[gpui::test]
     fn the_accessibility_tree_names_the_box(cx: &mut TestAppContext) {
         let (w, _) = setup(cx);
-        open(&w, cx, Target::thread("thr_28818"));
+        open(&w, cx, Target::thread("ch_28818"));
         type_text(&w, cx, "hi @spa");
         let f = w.read_with(cx, |r, cx| r.fragment(cx)).unwrap();
         assert_eq!(f.root, NodeId(A_BOX));
@@ -2116,7 +2187,7 @@ mod tests {
         let input = &f.nodes.iter().find(|(id, _)| id.0 == A_INPUT).unwrap().1;
         assert_eq!(input.role(), Role::MultilineTextInput);
         assert_eq!(input.value(), Some("hi @spa"));
-        assert_eq!(input.label(), Some("Reply to Planning"));
+        assert_eq!(input.label(), Some("Write in Planning"));
         assert!(f.nodes.iter().any(|(id, n)| id.0 == A_ITEM0 && n.label() == Some("@spacesheep Spacesheep")));
         let send = &f.nodes.iter().find(|(id, _)| id.0 == A_SEND).unwrap().1;
         assert_eq!(send.label(), Some("Send"));
@@ -2156,22 +2227,22 @@ mod tests {
     #[gpui::test]
     fn a_chip_shows_its_file_going_up_and_return_sends_once_its_up(cx: &mut TestAppContext) {
         let (view, board, cx) = keyed(cx);
-        opened(&view, cx, Target::thread("thr_30001"));
+        opened(&view, cx, Target::thread("ch_30001"));
         cx.simulate_input("the render");
         let dir = attach(&view, cx, &["render-uploading-42.png"]);
         assert!(cx.read_entity(&view, |r, _| r.files()[0].ticket.is_some()), "it started going up as it was attached");
         assert_eq!(chip_label(&view, cx, 0).as_deref(), Some("render-uploading-42.png, 3 B, 42 percent uploaded"));
-        let before = board.borrow().posts("thr_30001").len();
+        let before = board.borrow().posts("ch_30001").len();
         cx.simulate_keystrokes("enter");
-        assert_eq!(board.borrow().posts("thr_30001").len(), before, "not while it's going up");
+        assert_eq!(board.borrow().posts("ch_30001").len(), before, "not while it's going up");
         assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("Sending once render-uploading-42.png is up".into()));
         assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "the render", "the words stay till it goes");
         // a tick while it's going does nothing more; once it's up, the next one sends it
         assert!(view.update(cx, |r, cx| r.uploads_moved(cx)));
-        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        assert_eq!(board.borrow().posts("ch_30001").len(), before);
         board.borrow_mut().finish_uploads();
         assert!(!view.update(cx, |r, cx| r.uploads_moved(cx)), "nothing's going any more");
-        let posts = board.borrow().posts("thr_30001");
+        let posts = board.borrow().posts("ch_30001");
         assert_eq!(posts.len(), before + 1, "it sent itself");
         assert_eq!(post_text(posts.last().unwrap()), "the render\n\u{1F4CE} render-uploading-42.png");
         assert_eq!(cx.read_entity(&view, |r, _| (r.files().len(), r.error().map(str::to_string))), (0, None));
@@ -2181,13 +2252,13 @@ mod tests {
     #[gpui::test]
     fn a_file_that_didnt_go_up_says_so_and_keeps_the_reply(cx: &mut TestAppContext) {
         let (view, board, cx) = keyed(cx);
-        opened(&view, cx, Target::thread("thr_30001"));
+        opened(&view, cx, Target::thread("ch_30001"));
         let dir = attach(&view, cx, &["notes-failed.pdf", "shot.png"]);
         assert_eq!(chip_label(&view, cx, 0).as_deref(), Some("notes-failed.pdf, 3 B, didn't upload: core: 413 files are at most 5 GB here"));
         assert_eq!(chip_label(&view, cx, 1).as_deref(), Some("shot.png, 3 B"), "one that's up reads as before");
-        let before = board.borrow().posts("thr_30001").len();
+        let before = board.borrow().posts("ch_30001").len();
         cx.simulate_keystrokes("enter");
-        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        assert_eq!(board.borrow().posts("ch_30001").len(), before);
         assert_eq!(
             cx.read_entity(&view, |r, _| r.error().map(str::to_string)),
             Some("notes-failed.pdf didn't upload: core: 413 files are at most 5 GB here".into())
@@ -2197,14 +2268,14 @@ mod tests {
         let id = cx.read_entity(&view, |r, _| r.files()[0].id);
         view.update(cx, |r, cx| r.remove_file(id, cx));
         cx.simulate_keystrokes("enter");
-        assert_eq!(board.borrow().posts("thr_30001").len(), before + 1);
+        assert_eq!(board.borrow().posts("ch_30001").len(), before + 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[gpui::test]
     fn a_removed_chip_stops_its_upload(cx: &mut TestAppContext) {
         let (view, board, cx) = keyed(cx);
-        opened(&view, cx, Target::thread("thr_30001"));
+        opened(&view, cx, Target::thread("ch_30001"));
         let dir = attach(&view, cx, &["clip-preparing.mov"]);
         assert_eq!(chip_label(&view, cx, 0).as_deref(), Some("clip-preparing.mov, 3 B, getting ready to upload"));
         let (id, ticket) = cx.read_entity(&view, |r, _| (r.files()[0].id, r.files()[0].ticket.unwrap()));
@@ -2217,24 +2288,24 @@ mod tests {
     #[gpui::test]
     fn a_reply_waiting_for_its_files_stays_put_when_you_go_elsewhere(cx: &mut TestAppContext) {
         let (view, board, cx) = keyed(cx);
-        opened(&view, cx, Target::thread("thr_30001"));
+        opened(&view, cx, Target::thread("ch_30001"));
         cx.simulate_input("later");
         let dir = attach(&view, cx, &["cut-uploading-10.mov"]);
         cx.simulate_keystrokes("enter");
         // elsewhere (a thread the fixture takes posts in), with words of its own typed: the tick sends neither reply
-        opened(&view, cx, Target::thread("thr_28818"));
+        opened(&view, cx, Target::thread("ch_28818"));
         cx.simulate_input("a draft of its own");
-        let elsewhere = board.borrow().posts("thr_28818").len();
+        let elsewhere = board.borrow().posts("ch_28818").len();
         board.borrow_mut().finish_uploads();
         view.update(cx, |r, cx| r.uploads_moved(cx));
-        assert_eq!(board.borrow().posts("thr_28818").len(), elsewhere, "the other place's draft isn't sent");
+        assert_eq!(board.borrow().posts("ch_28818").len(), elsewhere, "the other place's draft isn't sent");
         assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "a draft of its own");
-        let before = board.borrow().posts("thr_30001").len();
-        assert!(post_text(board.borrow().posts("thr_30001").last().unwrap()) != "later\n\u{1F4CE} cut-uploading-10.mov", "not sent from elsewhere");
-        opened(&view, cx, Target::thread("thr_30001"));
+        let before = board.borrow().posts("ch_30001").len();
+        assert!(post_text(board.borrow().posts("ch_30001").last().unwrap()) != "later\n\u{1F4CE} cut-uploading-10.mov", "not sent from elsewhere");
+        opened(&view, cx, Target::thread("ch_30001"));
         assert_eq!(cx.read_entity(&view, |r, cx| (r.text(cx), r.files().len())), ("later".to_string(), 1), "its words and file wait there");
         cx.simulate_keystrokes("enter");
-        assert_eq!(board.borrow().posts("thr_30001").len(), before + 1);
+        assert_eq!(board.borrow().posts("ch_30001").len(), before + 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

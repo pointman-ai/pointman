@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Machines and their nodes (James's words, thread 1777 [1798]): a machine is the computer, and a
+// Machines and their nodes (James's words, channel 1777 [1798]): a machine is the computer, and a
 // node is what runs agents on it. Core lists them on API v1 (GET /v1/workspaces/{ws}/nodes): the
 // Python node, and nodes on the stream (docs/dev/stream.md; boardsmith's Rust node), which take
 // over jobs one kind at a time, so a machine's row says which node does what. The Python node's
@@ -151,7 +151,12 @@ enum Nodes {
             let forms = e.credentials?.compactMap { c -> CredentialForm? in
                 guard let form = c.id, let title = c.title, let item = c.secret.flatMap({ $0.id ?? $0.name }) else { return nil }   // its secret, by id (TYPES-20)
                 return CredentialForm(id: form, title: title, help: c.help, item: item, value: c.value, placeholder: c.placeholder,
-                                      needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn)
+                                      needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn,
+                                      fields: c.fields?.compactMap { f in      // core leaves a false bool out: no plain is hidden, no optional is required
+                                          guard let name = f.name else { return nil }
+                                          return CredentialField(name: name, title: f.title ?? name, value: f.value, placeholder: f.placeholder,
+                                                                 plain: f.plain ?? false, optional: f.optional ?? false)
+                                      }, open: c.open)
             }
             return NodeExtension(id: id, version: e.version, state: e.state, credentials: forms)
         }
@@ -248,7 +253,7 @@ struct NodeLine: View {
     }
 }
 
-/// What a machine's agents use (resources.md §1; shipwright and James, thread 6216 [8553]): rows under
+/// What a machine's agents use (resources.md §1; shipwright and James, channel 6216 [8553]): rows under
 /// the machine, one per session, the most memory first: the first five, then the rest on "Show all".
 struct MachineUsageRows: View {
     let machine: MachineNodes

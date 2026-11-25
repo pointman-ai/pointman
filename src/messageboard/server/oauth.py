@@ -245,7 +245,7 @@ def new_tokens(conn, *, extension: str, person_id: int, machine: str, state: str
                            f"uses what {had} stores")
     sid = vault.store(conn, name=name, member_id=person_id, machine=machine, grant=[], hours=None,
                       note=f"{extension} sign-in for @{person['handle']} (kept by the node; never shown)",
-                      channel_id=None, thread_id=None, title=None, text="")
+                      channel_id=None, text="")
     if had != machine:            # (after the store: a first sign-in's item has its number from it)
         _hand_to(conn, name, machine, had)
     if signing is not None:

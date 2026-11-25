@@ -3,7 +3,7 @@ import OpenAPIRuntime
 import XCTest
 @testable import MessageBoard
 
-/// needs-ui-review's repros of markSeen's failure at bb708926 (thread 7940 [9372], ss-oai's [9381]: carried into the
+/// needs-ui-review's repros of markSeen's failure at bb708926 (channel 7940 [9372], ss-oai's [9381]: carried into the
 /// fix): a seen lost after signing in to another board, and after an event cleared the record. An old completion
 /// changes nothing on the new board (its list, seen state, notice, cache, or what it asks), and core's newer list
 /// wins over the app's own copy. The control: the new board's own list once its GET answers.

@@ -10,7 +10,7 @@ import SwiftUI
 // forge them. And the app seals only to a machine key whose fingerprint the person confirmed on this
 // device, so a core handing out a key of its own can't sit in the middle. Shared with the Mac.
 
-/// What core passes through to the node, unchanged (thread 2800 [4002]).
+/// What core passes through to the node, unchanged (channel 2800 [4002]).
 struct SignedRequest: Equatable {
     /// the device's fingerprint
     let device: String
@@ -47,7 +47,7 @@ enum TerminalSigning {
         // a shell that starts a program (EXT-16): its line, beside the folder, so core can't add, change or
         // drop one; left out otherwise, so a plain shell signs as before
         if target.kind == .shell, let command = target.command { fields["command"] = command }
-        // an agent asked to type in it (Panel Control, thread 7347 [7363]): who, and until when, signed, so
+        // an agent asked to type in it (Panel Control, channel 7347 [7363]): who, and until when, signed, so
         // core can't grant it; left out otherwise, so today's signatures are unchanged
         if let driver = target.driver, let until = driverUntil {
             fields["driver"] = driver
@@ -57,7 +57,7 @@ enum TerminalSigning {
         return try SignedPayload.make(ws: ws, machine: target.machine, fields, now: now, nonce: nonce)
     }
 
-    /// A video pane's open (docs/dev/video.md, "Opening one"; settled in thread 11576 [11655]): which
+    /// A video pane's open (docs/dev/video.md, "Opening one"; settled in channel 11576 [11655]): which
     /// extension's pane, on what (`target` as it's sent, `{}` when none), and the key it carries. Core binds
     /// the pane's id to `open_id`; the node checks every field against `pane.open`'s params.
     static func paneOpenPayload(ext: String, open: String, target: [String: Any], machine: String, ws: String,
@@ -222,7 +222,7 @@ extension AppModel {
 
     /// Asks the person to compare a machine key with what the machine shows; true once they've said it
     /// matches. Answered once, however the sheet goes away; one still open when another is asked (Open
-    /// tapped again) is a no, else its terminal waited for ever (iobugs, thread 7376).
+    /// tapped again) is a no, else its terminal waited for ever (iobugs, channel 7376).
     func confirmMachineKey(_ machine: String, fingerprint: String) async -> Bool {
         await withCheckedContinuation { done in
             keyCheck?.answer(false)
@@ -238,7 +238,7 @@ extension AppModel {
 }
 
 extension View {
-    /// The machine-key check, as a small sheet (loupe, thread 2800 [4223]: an alert is too cramped to
+    /// The machine-key check, as a small sheet (loupe, channel 2800 [4223]: an alert is too cramped to
     /// compare by eye). `on`: from this view (false while a sheet over it shows it).
     func machineKeyCheck(_ model: AppModel, on: Bool = true) -> some View {
         sheet(item: Binding(get: { on ? model.keyCheck : nil }, set: { if $0 == nil { model.keyCheck?.answer(false) } })) { check in

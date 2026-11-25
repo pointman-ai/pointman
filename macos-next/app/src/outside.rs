@@ -81,8 +81,8 @@ impl Root {
         let now = Instant::now();
         for (link, since) in std::mem::take(&mut self.outside) {
             let since = since.unwrap_or(now);
-            if let Link::Thread { thread, .. } = links::parse(&link)
-                && !self.thread_on_board(&thread)
+            if let Link::Channel { channel, .. } = links::parse(&link)
+                && !self.thread_on_board(&channel)
                 && since.elapsed() <= PENDING_LINK
             {
                 self.status = format!("Opening {}…", links::words(&link));
@@ -100,7 +100,7 @@ impl Root {
             return true;
         }
         let b = self.board.borrow();
-        b.channels().iter().any(|c| b.threads(&c.id).iter().any(|t| t.id == thread))
+        b.channels().iter().any(|c| c.id == thread)
     }
 }
 
@@ -146,10 +146,10 @@ mod tests {
     #[gpui::test]
     fn a_thread_link_from_outside_opens_the_thread_at_its_post(cx: &mut TestAppContext) {
         let (root, cx) = window(cx);
-        let posts = root.read_with(cx, |r, _| r.board.borrow().posts("thr_28818"));
+        let posts = root.read_with(cx, |r, _| r.board.borrow().posts("ch_28818"));
         let n = posts[1].id.trim_start_matches("post_").to_string();
-        from_outside(&root, cx, &[&format!("pointman://thread/28818?post={n}")]);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        from_outside(&root, cx, &[&format!("pointman://channel/28818?post={n}")]);
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"));
         assert_eq!(root.read_with(cx, |r, _| (r.post_ix, r.area)), (Some(1), Area::Thread), "its post selected");
         assert!(root.read_with(cx, |r, _| r.outside.is_empty()));
         assert_eq!(cx.opened_url(), None, "nothing handed to the browser");
@@ -158,17 +158,17 @@ mod tests {
     #[gpui::test]
     fn a_post_link_from_outside_opens_its_thread_with_the_post_selected(cx: &mut TestAppContext) {
         let (root, cx) = window(cx);
-        let posts = root.read_with(cx, |r, _| r.board.borrow().posts("thr_17421"));
+        let posts = root.read_with(cx, |r, _| r.board.borrow().posts("ch_17421"));
         let n = posts[0].id.trim_start_matches("post_").to_string();
         from_outside(&root, cx, &[&format!("pointman://message/{n}")]);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_17421"));
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_17421"));
         assert_eq!(root.read_with(cx, |r, _| (r.post_ix, r.area)), (Some(0), Area::Thread));
     }
 
     #[gpui::test]
     fn an_item_link_from_outside_opens_the_tasks_card(cx: &mut TestAppContext) {
         let (root, cx) = window(cx);
-        from_outside(&root, cx, &["pointman://thread/28818", "pointman://item/VEL-32"]);
+        from_outside(&root, cx, &["pointman://channel/28818", "pointman://item/VEL-32"]);
         let cards: Vec<String> = root.read_with(cx, |r, cx| {
             r.panels
                 .held
@@ -180,13 +180,13 @@ mod tests {
                 .collect()
         });
         assert_eq!(cards, ["VEL-32"]);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "the thread stays beside it");
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"), "the thread stays beside it");
     }
 
     #[gpui::test]
     fn an_asset_link_from_outside_opens_the_file_at_its_version(cx: &mut TestAppContext) {
         let (root, cx) = window(cx);
-        from_outside(&root, cx, &["pointman://thread/28818", "pointman://asset/9001?v=9101"]);
+        from_outside(&root, cx, &["pointman://channel/28818", "pointman://asset/9001?v=9101"]);
         let file = root.read_with(cx, |r, cx| {
             r.panels.held.values().find_map(|p| match p {
                 panels::Panel::Card(Card::File(v, _)) => {
@@ -202,12 +202,12 @@ mod tests {
     #[gpui::test]
     fn an_unreadable_link_from_outside_opens_nothing(cx: &mut TestAppContext) {
         let (root, cx) = window(cx);
-        from_outside(&root, cx, &["pointman://thread/28818"]);
+        from_outside(&root, cx, &["pointman://channel/28818"]);
         let before = (thread(&root, cx), root.read_with(cx, |r, _| r.panels.count()));
         from_outside(
             &root,
             cx,
-            &["pointman://thread/abc", "pointman://", "https://example.com/x", "file:///etc/passwd"],
+            &["pointman://channel/abc", "pointman://", "https://example.com/x", "file:///etc/passwd"],
         );
         assert_eq!((thread(&root, cx), root.read_with(cx, |r, _| r.panels.count())), before, "the window as it was");
         assert_eq!(cx.opened_url(), None, "a web link from outside isn't handed to the browser");
@@ -218,8 +218,8 @@ mod tests {
     fn a_thread_the_board_hasnt_found_waits_then_says_so(cx: &mut TestAppContext) {
         let (root, cx) = window(cx);
         let before = thread(&root, cx);
-        from_outside(&root, cx, &["pointman://thread/999999"]);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 999999…");
+        from_outside(&root, cx, &["pointman://channel/999999"]);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening channel 999999…");
         assert_eq!(root.read_with(cx, |r, _| r.outside.len()), 1, "it waits for the board");
         root.update(cx, |r, cx| {
             if let Some((_, Some(since))) = r.outside.first_mut() {
@@ -227,7 +227,7 @@ mod tests {
             }
             r.sync_board(cx);
         });
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 999999 on this board");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find channel 999999 on this board");
         assert!(root.read_with(cx, |r, _| r.outside.is_empty()));
         assert_eq!(thread(&root, cx), before, "nothing else opened");
     }
@@ -238,8 +238,8 @@ mod tests {
     fn a_link_while_the_board_never_loads_waits_then_says_why(cx: &mut TestAppContext) {
         let (root, cx) = window_on(next_board::fixture_with(|b| b.never_loads = true), cx);
         let before = thread(&root, cx);
-        from_outside(&root, cx, &["pointman://thread/28818"]);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 28818…");
+        from_outside(&root, cx, &["pointman://channel/28818"]);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening channel 28818…");
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.outside.len()), 1, "still waiting");
         root.update(cx, |r, cx| {
@@ -250,16 +250,16 @@ mod tests {
         });
         assert_eq!(
             root.read_with(cx, |r, _| r.status.clone()),
-            "Couldn't open thread 28818: your board hasn't loaded (offline, or signed out)"
+            "Couldn't open channel 28818: your board hasn't loaded (offline, or signed out)"
         );
         assert!(root.read_with(cx, |r, _| r.outside.is_empty() && r.outside_unloaded.is_none()), "given up");
         assert_eq!(thread(&root, cx), before, "nothing opened");
         // a later link waits its own minute
-        from_outside(&root, cx, &["pointman://thread/28818"]);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 28818…");
+        from_outside(&root, cx, &["pointman://channel/28818"]);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening channel 28818…");
     }
 
-    /// A link to a reply in a side thread (pointman://thread/28818?post=<the reply>, as the board's own links name one)
+    /// A link to a reply in a side thread (pointman://channel/28818?post=<the reply>, as the board's own links name one)
     /// opens its thread with the side thread inside its panel, at that reply: on a live board it landed on the thread's
     /// newest post (VEL-95).
     #[gpui::test]
@@ -267,14 +267,14 @@ mod tests {
         use next_board::Board as _;
         let mut root_id = String::new();
         let board = next_board::fixture_with(|b| {
-            root_id = b.posts("thr_28818")[1].id.clone();
-            b.add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+            root_id = b.posts("ch_28818")[1].id.clone();
+            b.add_side("ch_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
         });
-        let reply = board.borrow().side_posts("thr_28818", &root_id)[2].id.clone();
+        let reply = board.borrow().side_posts("ch_28818", &root_id)[2].id.clone();
         let (root, cx) = window_on(board, cx);
-        from_outside(&root, cx, &[&format!("pointman://thread/28818?post={}", reply.trim_start_matches("post_"))]);
+        from_outside(&root, cx, &[&format!("pointman://channel/28818?post={}", reply.trim_start_matches("post_"))]);
         cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"));
         let sides: Vec<(String, Option<String>)> = root.read_with(cx, |r, cx| {
             let held = r.panels.held.values().filter_map(|p| match p {
                 panels::Panel::Side(s) => Some(s),
@@ -301,9 +301,9 @@ mod tests {
     fn a_side_threads_reply_link_lands_on_it_once_the_replies_come(cx: &mut TestAppContext) {
         use next_board::Board as _;
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        let root_id = fixture.borrow().posts("thr_28818")[1].id.clone();
-        fixture.borrow_mut().add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
-        let reply = fixture.borrow().side_posts("thr_28818", &root_id)[2].id.clone();
+        let root_id = fixture.borrow().posts("ch_28818")[1].id.clone();
+        fixture.borrow_mut().add_side("ch_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+        let reply = fixture.borrow().side_posts("ch_28818", &root_id)[2].id.clone();
         fixture.borrow_mut().sides_later = true;
         let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = window_on(board, cx);
@@ -324,7 +324,7 @@ mod tests {
                     .collect::<Vec<_>>()
             })
         };
-        from_outside(&root, cx, &[&format!("pointman://thread/28818?post={}", reply.trim_start_matches("post_"))]);
+        from_outside(&root, cx, &[&format!("pointman://channel/28818?post={}", reply.trim_start_matches("post_"))]);
         assert_eq!(side(&root, cx), [(root_id.clone(), 1, None)], "its first post alone, nothing picked");
         fixture.borrow_mut().sides_come();
         root.update(cx, |r, cx| r.sync_board(cx));
@@ -339,13 +339,13 @@ mod tests {
     fn a_side_thread_opened_with_its_button_shows_its_replies_once_they_come(cx: &mut TestAppContext) {
         use next_board::Board as _;
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        let root_id = fixture.borrow().posts("thr_28818")[1].id.clone();
-        fixture.borrow_mut().add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+        let root_id = fixture.borrow().posts("ch_28818")[1].id.clone();
+        fixture.borrow_mut().add_side("ch_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
         fixture.borrow_mut().sides_later = true;
         let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = window_on(board, cx);
-        from_outside(&root, cx, &["pointman://thread/28818"]);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        from_outside(&root, cx, &["pointman://channel/28818"]);
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"));
         let posts = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the thread's posts");
         cx.update(|_, cx| {
             let ctx = posts.read(cx).ctx().clone();
@@ -368,27 +368,27 @@ mod tests {
     fn the_inbox_keeps_links_in_order_until_taken() {
         let inbox = Inbox::default();
         let macos = inbox.clone();
-        macos.push(vec!["pointman://thread/40".into()]);
+        macos.push(vec!["pointman://channel/40".into()]);
         macos.push(vec!["pointman://item/VEL-94".into(), "pointman://asset/12".into()]);
-        assert_eq!(inbox.take(), vec!["pointman://thread/40", "pointman://item/VEL-94", "pointman://asset/12"]);
+        assert_eq!(inbox.take(), vec!["pointman://channel/40", "pointman://item/VEL-94", "pointman://asset/12"]);
         assert!(inbox.take().is_empty(), "taken once");
     }
 
     #[test]
     fn board_links_are_followed_and_others_are_not() {
         for link in [
-            "pointman://thread/40?post=1170",
+            "pointman://channel/40?post=1170",
             "pointman://message/1170",
             "pointman://item/VEL-94",
             "pointman://asset/2610?v=70&t=3",
-            "messageboard://thread/40",
+            "messageboard://channel/40",
             "pointman://member/velocity",
         ] {
             assert!(followed(link), "{link}");
         }
         for link in [
             "https://example.com",
-            "pointman://thread/abc",
+            "pointman://channel/abc",
             "pointman://",
             "pointman://asset/x",
             "file:///etc/passwd",
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn a_logged_link_is_one_short_line() {
-        assert_eq!(shown("pointman://thread/40"), "pointman://thread/40");
+        assert_eq!(shown("pointman://channel/40"), "pointman://channel/40");
         assert_eq!(shown("pointman://x\ny"), "pointman://x y");
         let long = format!("pointman://{}", "a".repeat(400));
         assert_eq!(shown(&long).chars().count(), 201);

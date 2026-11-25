@@ -31,7 +31,7 @@ def GetGithub(req: svc.GetGithubRequest, x: Call) -> svc.GetGithubResponse:
 def OfferGithubApp(req: svc.OfferGithubAppRequest, x: Call) -> svc.OfferGithubAppResponse:
     given = {"org": req.org if req.HasField("org") else None, **({"name": req.name} if req.HasField("name") else {})}
     o = v1_github.offer_app(x.request, body(AppIn, **given), w=x.w, p=x.p, c=x.c)
-    out = svc.OfferGithubAppResponse(thread=refs_pb2.ThreadRef(id="thr_" + o.message.removeprefix("msg_")))
+    out = svc.OfferGithubAppResponse(channel=refs_pb2.ChannelRef(id=o.channel))
     put(out, "sent_to", member_id(x.c, o.sent_to))
     out.linked.CopyFrom(linked(x, out))
     return out

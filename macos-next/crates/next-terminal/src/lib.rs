@@ -1699,7 +1699,6 @@ mod tests {
         fn projects(&self) -> Vec<next_board::Project> { self.fx.projects() }
         fn channels(&self) -> Vec<next_board::Channel> { self.fx.channels() }
         fn groups(&self) -> Vec<next_board::Group> { self.fx.groups() }
-        fn threads(&self, c: &str) -> Vec<next_board::Thread> { self.fx.threads(c) }
         fn inbox(&self) -> Vec<next_board::Thread> { self.fx.inbox() }
         fn needs_you(&self) -> Vec<next_board::Thread> { self.fx.needs_you() }
         fn tasks(&self, p: &str) -> Vec<next_board::Task> { self.fx.tasks(p) }

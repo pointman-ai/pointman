@@ -84,6 +84,7 @@ pub fn provisional(post: &Post, thread: &str, thread_title: &str, channel: Optio
         post: post.id.clone(),
         thread: thread.to_string(),
         channel: channel.map(|(id, _)| id.to_string()),
+        in_thread: post.in_thread.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty()),
         side,
         pinned_at: now,
         author_name: author_name.or_else(|| author.as_ref().map(|h| format!("@{h}"))).unwrap_or_else(|| "someone who's gone".into()),
@@ -110,12 +111,11 @@ impl FixtureBoard {
     /// The pin the post makes, named as the fixture names its thread, channel and author.
     fn pin_of(&self, post: &str, side: bool) -> Option<Pin> {
         let (thread, p) = self.find_post(post)?;
-        let (channel, t) = self.threads.iter().find(|(_, t)| t.id == thread)?;
-        let ch = self.channels.iter().find(|c| &c.id == channel);
-        let ch_name = ch.map(|c| if crate::is_dm(c) { "a DM".to_string() } else { format!("#{}", c.name.as_deref().unwrap_or_default()) });
+        let t = self.channels.iter().find(|t| t.id == thread)?;
+        let title = if crate::is_dm(t) { "a DM".to_string() } else { crate::title(t) };
         let author = p.author.as_option().map(|a| a.name.clone());
         let name = author.and_then(|h| self.members.iter().find(|m| m.handle == h).map(|m| m.name.clone()).filter(|n| !n.is_empty()));
-        Some(provisional(&p, &thread, &t.title, ch_name.as_deref().map(|n| (channel.as_str(), n)), name, side, crate::unix_now()))
+        Some(provisional(&p, &thread, &title, None, name, side, crate::unix_now()))
     }
 
     fn set_pin(&mut self, post: &str, pin: Option<Pin>) {
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn a_pin_shows_at_once_newest_first_named_as_its_thread_and_core_hears_it() {
         let mut b = board();
-        let post = first_post(&b, "thr_30003");
+        let post = first_post(&b, "ch_30003");
         let before = b.version();
         b.pin_post(&post, false).unwrap();
         assert!(b.version() > before, "the screens draw it again");
@@ -366,9 +366,9 @@ mod tests {
         let pins = b.pins().unwrap();
         let pin = &pins[0];
         assert_eq!(pin.post, post, "the newest first");
-        assert_eq!(pin.thread, "thr_30003");
+        assert_eq!(pin.thread, "ch_30003");
         assert!(!pin.excerpt.is_empty() && !pin.excerpt.contains('\n'), "its words on one line: {:?}", pin.excerpt);
-        assert!(pin.place().starts_with("Every block · #"), "{}", pin.place());
+        assert_eq!(pin.place(), "Every block", "its channel, by name");
         assert_eq!(b.acts(), [format!("PinPost {post} side=false")]);
         // with its side thread: the same pin, its side changed
         b.pin_post(&post, true).unwrap();
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn a_pin_core_turns_down_goes_back_at_the_next_look_saying_why() {
         let mut b = board();
-        let post = first_post(&b, "thr_30003");
+        let post = first_post(&b, "ch_30003");
         b.refuse_writes(Some("no such post"));
         b.pin_post(&post, false).unwrap();
         assert_eq!(b.pinned(&post), Some(false), "shown at once, before core's answer");
@@ -410,7 +410,7 @@ mod tests {
     #[test]
     fn an_unpin_of_one_that_wasnt_pinned_is_unpinned_all_the_same() {
         let mut b = board();
-        let post = first_post(&b, "thr_30003");
+        let post = first_post(&b, "ch_30003");
         b.refuse_writes(Some("no such pin of yours"));
         b.unpin_post(&post).unwrap();
         assert!(b.take_refused().is_empty(), "core's 404: not a failure");
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn following_shows_at_once_and_a_refusal_puts_it_back() {
         let mut b = board();
-        let root = first_post(&b, "thr_30003");
+        let root = first_post(&b, "ch_30003");
         assert_eq!(b.following(&root), Some(false), "the fixture knows its follows");
         b.follow(&root, true).unwrap();
         assert_eq!(b.following(&root), Some(true));
@@ -462,7 +462,6 @@ mod tests {
             fn projects(&self) -> Vec<Project> { vec![] }
             fn channels(&self) -> Vec<Channel> { vec![] }
             fn groups(&self) -> Vec<Group> { vec![] }
-            fn threads(&self, _: &str) -> Vec<Thread> { vec![] }
             fn inbox(&self) -> Vec<Thread> { vec![] }
             fn needs_you(&self) -> Vec<Thread> { vec![] }
             fn tasks(&self, _: &str) -> Vec<Task> { vec![] }

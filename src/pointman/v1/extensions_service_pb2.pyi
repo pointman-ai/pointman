@@ -6,6 +6,7 @@ from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import secrets_pb2 as _secrets_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
 from collections.abc import Iterable as _Iterable, Mapping as _Mapping
@@ -94,6 +95,71 @@ class DeleteExtensionResponse(_message.Message):
     VERSIONS_FIELD_NUMBER: _ClassVar[int]
     versions: int
     def __init__(self, versions: _Optional[int] = ...) -> None: ...
+
+class FindExtensionsRequest(_message.Message):
+    __slots__ = ("workspace", "need")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    NEED_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    need: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., need: _Optional[str] = ...) -> None: ...
+
+class FindExtensionsResponse(_message.Message):
+    __slots__ = ("matches",)
+    class Source(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        SOURCE_UNSPECIFIED: _ClassVar[FindExtensionsResponse.Source]
+        SOURCE_CONNECTED: _ClassVar[FindExtensionsResponse.Source]
+        SOURCE_CATALOGUE: _ClassVar[FindExtensionsResponse.Source]
+        SOURCE_WORKSPACE_MCP: _ClassVar[FindExtensionsResponse.Source]
+        SOURCE_CLAUDE_CONNECTOR: _ClassVar[FindExtensionsResponse.Source]
+        SOURCE_REGISTRY: _ClassVar[FindExtensionsResponse.Source]
+    SOURCE_UNSPECIFIED: FindExtensionsResponse.Source
+    SOURCE_CONNECTED: FindExtensionsResponse.Source
+    SOURCE_CATALOGUE: FindExtensionsResponse.Source
+    SOURCE_WORKSPACE_MCP: FindExtensionsResponse.Source
+    SOURCE_CLAUDE_CONNECTOR: FindExtensionsResponse.Source
+    SOURCE_REGISTRY: FindExtensionsResponse.Source
+    class Auth(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        AUTH_UNSPECIFIED: _ClassVar[FindExtensionsResponse.Auth]
+        AUTH_NONE: _ClassVar[FindExtensionsResponse.Auth]
+        AUTH_KEY: _ClassVar[FindExtensionsResponse.Auth]
+        AUTH_OAUTH: _ClassVar[FindExtensionsResponse.Auth]
+    AUTH_UNSPECIFIED: FindExtensionsResponse.Auth
+    AUTH_NONE: FindExtensionsResponse.Auth
+    AUTH_KEY: FindExtensionsResponse.Auth
+    AUTH_OAUTH: FindExtensionsResponse.Auth
+    class Trust(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        TRUST_UNSPECIFIED: _ClassVar[FindExtensionsResponse.Trust]
+        TRUST_VERIFIED: _ClassVar[FindExtensionsResponse.Trust]
+        TRUST_COMMUNITY: _ClassVar[FindExtensionsResponse.Trust]
+        TRUST_UNKNOWN: _ClassVar[FindExtensionsResponse.Trust]
+    TRUST_UNSPECIFIED: FindExtensionsResponse.Trust
+    TRUST_VERIFIED: FindExtensionsResponse.Trust
+    TRUST_COMMUNITY: FindExtensionsResponse.Trust
+    TRUST_UNKNOWN: FindExtensionsResponse.Trust
+    class Match(_message.Message):
+        __slots__ = ("name", "summary", "source", "auth", "trust", "ref", "next")
+        NAME_FIELD_NUMBER: _ClassVar[int]
+        SUMMARY_FIELD_NUMBER: _ClassVar[int]
+        SOURCE_FIELD_NUMBER: _ClassVar[int]
+        AUTH_FIELD_NUMBER: _ClassVar[int]
+        TRUST_FIELD_NUMBER: _ClassVar[int]
+        REF_FIELD_NUMBER: _ClassVar[int]
+        NEXT_FIELD_NUMBER: _ClassVar[int]
+        name: str
+        summary: str
+        source: FindExtensionsResponse.Source
+        auth: FindExtensionsResponse.Auth
+        trust: FindExtensionsResponse.Trust
+        ref: str
+        next: str
+        def __init__(self, name: _Optional[str] = ..., summary: _Optional[str] = ..., source: _Optional[_Union[FindExtensionsResponse.Source, str]] = ..., auth: _Optional[_Union[FindExtensionsResponse.Auth, str]] = ..., trust: _Optional[_Union[FindExtensionsResponse.Trust, str]] = ..., ref: _Optional[str] = ..., next: _Optional[str] = ...) -> None: ...
+    MATCHES_FIELD_NUMBER: _ClassVar[int]
+    matches: _containers.RepeatedCompositeFieldContainer[FindExtensionsResponse.Match]
+    def __init__(self, matches: _Optional[_Iterable[_Union[FindExtensionsResponse.Match, _Mapping]]] = ...) -> None: ...
 
 class InstallExtensionRequest(_message.Message):
     __slots__ = ("workspace", "extension", "nodes", "want", "allow_unverified")
@@ -212,16 +278,16 @@ class DeleteMcpServerResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class AskMcpServerRequest(_message.Message):
-    __slots__ = ("workspace", "server", "why", "thread")
+    __slots__ = ("workspace", "server", "why", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     SERVER_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     server: str
     why: str
-    thread: _refs_pb2.ThreadRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., server: _Optional[str] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., server: _Optional[str] = ..., why: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class AskMcpServerResponse(_message.Message):
     __slots__ = ("post", "server")
@@ -232,18 +298,20 @@ class AskMcpServerResponse(_message.Message):
     def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., server: _Optional[str] = ...) -> None: ...
 
 class CreateSignInRequest(_message.Message):
-    __slots__ = ("workspace", "extension", "nodes", "form", "label")
+    __slots__ = ("workspace", "extension", "nodes", "form", "label", "start")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     NODES_FIELD_NUMBER: _ClassVar[int]
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     extension: _refs_pb2.ExtensionRef
     nodes: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
     form: str
     label: str
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+    start: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., start: _Optional[str] = ...) -> None: ...
 
 class CreateSignInResponse(_message.Message):
     __slots__ = ("sign_in", "linked")

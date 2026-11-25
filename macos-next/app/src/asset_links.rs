@@ -76,7 +76,7 @@ mod tests {
         };
         // tapped in a post: a thread is open
         root.update(cx, |r, cx| {
-            r.open_link("pointman://thread/28818", cx);
+            r.open_link("pointman://channel/28818", cx);
         });
         cx.update(|window, cx| window.draw(cx).clear());
         root.update(cx, |r, cx| r.open_link("pointman://asset/9001?v=9101", cx));
@@ -116,7 +116,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
         root.update(cx, |r, cx| {
-            r.open_link("pointman://thread/30003", cx);
+            r.open_link("pointman://channel/30003", cx);
         });
         cx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(file_panel(&root, cx), None, "none yet");
@@ -129,11 +129,11 @@ mod tests {
         };
         // post_70008's file, attached with no version: its newest
         tap("file_9001", None, cx);
-        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9102".into()), Some("thr_30003".into()))));
+        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9102".into()), Some("ch_30003".into()))));
         // attached at its older version: that one, in the same panel
         let count = root.read_with(cx, |r, _| r.panels.count());
         tap("file_9001", Some("ver_9101"), cx);
-        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9101".into()), Some("thr_30003".into()))));
+        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9101".into()), Some("ch_30003".into()))));
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count, "the same panel, forward");
         assert!(root.read_with(cx, |r, _| r.status.is_empty()), "{:?}", root.read_with(cx, |r, _| r.status.clone()));
     }
@@ -144,15 +144,15 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
         root.update(cx, |r, cx| {
-            r.open_link("pointman://thread/30003", cx);
+            r.open_link("pointman://channel/30003", cx);
         });
         cx.update(|window, cx| window.draw(cx).clear());
-        root.update_in(cx, |r, window, cx| r.open_side("thr_30003", "post_70008", None, panels::SidePlace::Inside, false, window, cx));
+        root.update_in(cx, |r, window, cx| r.open_side("ch_30003", "post_70008", None, panels::SidePlace::Inside, false, window, cx));
         let posts = root.read_with(cx, |r, _| r.keyed_side().map(|(_, s)| s.posts.clone())).expect("the side thread is open");
         let ctx = posts.read_with(cx, |v, _| v.ctx().clone());
         cx.update(|_, cx| ctx.emit(next_posts::PostEvent::OpenFile { file: "file_9001".into(), version: Some("ver_9101".into()) }, cx));
         cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9101".into()), Some("thr_30003".into()))));
+        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9101".into()), Some("ch_30003".into()))));
     }
 
     /// A picture in a post on a board with no `image()` bytes (as a live board has none): its tile asks for a copy at
@@ -179,7 +179,7 @@ mod tests {
         assert!(log.lock().unwrap().iter().all(|(s, px)| s != V2 || px.is_some()), "never the whole file");
         // in, and the board says so
         fixture.borrow_mut().media_held.clear();
-        fixture.borrow_mut().set_status("thr_30003", vec![]);
+        fixture.borrow_mut().set_status("ch_30003", vec![]);
         root.update(cx, |r, cx| r.sync_board(cx));
         cx.update(|window, cx| window.draw(cx).clear());
         assert!(asks() > waiting, "the posts drawn again: the tile asked again");

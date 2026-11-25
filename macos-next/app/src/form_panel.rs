@@ -42,7 +42,7 @@ const A_END: u64 = 71_100;
 pub const NOTE_MOST: usize = 300;
 pub const NEEDED: &str = "Needed";
 pub const NOTE_LABEL: &str = "When to use (optional)";
-pub const NOTE_HINT: &str = "Agents read this. It isn't sealed.";
+pub const NOTE_HINT: &str = "Agents read this, and it's posted in the thread. It isn't sealed.";
 /// how long a store takes before the form says it's saving
 const SLOW: Duration = Duration::from_millis(400);
 
@@ -634,7 +634,7 @@ mod tests {
             crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach();
         });
         cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
-        root.update(cx, |r, _| r.open_thread_by_id("thr_30003"));
+        root.update(cx, |r, _| r.open_thread_by_id("ch_30003"));
         draw(cx);
         (root, cx, fixture)
     }
@@ -693,7 +693,7 @@ mod tests {
     }
 
     fn ask(root: &Entity<Root>, form: FormAsk, cx: &mut VisualTestContext) {
-        root.update(cx, |r, cx| r.want_form(form, Some("thr_30003".into()), cx));
+        root.update(cx, |r, cx| r.want_form(form, Some("ch_30003".into()), cx));
         draw(cx);
         draw(cx);
     }
@@ -855,10 +855,10 @@ mod tests {
     #[gpui::test]
     fn return_on_its_post_opens_the_form(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
-        let post = fixture.borrow_mut().add_form("thr_30003", "patchbay", "browser.zoom", "Zoom login", "To book the meetup.", serde_json::json!([{"name": "EMAIL", "title": "Email", "plain": true}]));
+        let post = fixture.borrow_mut().add_form("ch_30003", "patchbay", "browser.zoom", "Zoom login", "To book the meetup.", serde_json::json!([{"name": "EMAIL", "title": "Email", "plain": true}]));
         root.update(cx, |r, cx| r.sync_board(cx));
         draw(cx);
-        let ix = fixture.borrow().posts("thr_30003").iter().position(|p| p.id == post).unwrap();
+        let ix = fixture.borrow().posts("ch_30003").iter().position(|p| p.id == post).unwrap();
         root.update_in(cx, |r, window, cx| {
             window.focus(&r.focus);
             r.area = crate::root::Area::Thread;
@@ -872,7 +872,7 @@ mod tests {
         let v = form(&root, cx).expect("\u{21a9}: its form");
         v.read_with(cx, |v, _| {
             assert_eq!((v.ask.title.as_str(), v.ask.why.as_str(), v.ask.fields[0].label.as_str()), ("Zoom login", "To book the meetup.", "Email"));
-            assert_eq!(v.thread.as_deref(), Some("thr_30003"));
+            assert_eq!(v.thread.as_deref(), Some("ch_30003"));
         });
     }
 

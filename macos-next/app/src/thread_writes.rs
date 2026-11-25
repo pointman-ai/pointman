@@ -1,7 +1,7 @@
 //! A thread's own commands, and a thread row's menu, from the window (VEL-104), as the Mac app has them:
 //!   - Rename… (F2, the More menu over the thread): "Rename thread", its Title and Save, a sheet over the window
 //!     (ThreadView.swift's alert); only whoever started it, while it's open and not a task's own thread, else the status
-//!     line says why ("Only its author can rename a thread")
+//!     line says why ("Only whoever made a channel, or an admin, can rename it")
 //!   - Archive or Unarchive (⌃⌘E, the More menu, a row's menu; MB-638): at once, back with core's words if it's turned
 //!     down; a guest can't
 //!   - Stop Auto-Sync (the More menu, while it syncs) and Stop the Agent Working Here (⌘., ⌃C): "No agent is working
@@ -21,7 +21,7 @@
 //!     of you's), ⌘↩ and ⌘⌫ mark the picked one complete or dismiss it, ⇧⌘U marks it read, P switches For you and
 //!     Pinned. ⌫ (Deny) is an approval's (approval_cards.rs, VEL-105)
 //!   - ⇧↩ on a thread list's row with @N (Open the Mention, MB-859): its oldest unread post that names you, else
-//!     "No mentions of you left in this thread"; on a row without one, ⇧↩ is ↩
+//!     "No mentions of you left in this channel"; on a row without one, ⇧↩ is ↩
 //!   - a link to a project or an epic opens its board, to a workflow the Workflows screen on it, to Settings the
 //!     Settings window (they said "not in Pointman Next yet")
 //!
@@ -190,11 +190,6 @@ pub fn needs_said(dismissed: bool, n: usize) -> String {
         (false, n) => format!("Marked {n} complete"),
         (true, n) => format!("Dismissed {n}"),
     }
-}
-
-/// A thread's link (RefLink.thread: pointman://thread/40), as Copy Link has it.
-pub fn thread_link(thread: &str) -> String {
-    format!("pointman://thread/{}", thread.trim_start_matches("thr_"))
 }
 
 impl Root {
@@ -407,7 +402,7 @@ impl Root {
     }
 
     /// The More menu's items over the open thread (ThreadMenuAbove, ThreadMoreItems): Copy Link; Rename… while it's
-    /// yours, open and not a task's; Archive or Unarchive Thread for a person; Stop Auto-Sync under a line while it
+    /// yours to rename, open and not a DM; Archive or Unarchive Channel for a person (not a DM's); Stop Auto-Sync under a line while it
     /// syncs (its `true`).
     pub(super) fn more_items(&self, open: &Item) -> Vec<(&'static str, &'static str, bool)> {
         let mut items = vec![("Copy Link", "thread.copy_link", false)];
@@ -416,8 +411,8 @@ impl Root {
         if info.as_ref().is_some_and(|t| tw::can_rename(t, b.started_it(t), &b.me()).is_ok()) {
             items.push(("Rename\u{2026}", "thread.rename", false));
         }
-        if b.can_archive() {
-            items.push((if open.archived { "Unarchive Thread" } else { "Archive Thread" }, "thread.archive", false));
+        if b.can_archive() && !info.as_ref().is_some_and(next_board::is_dm) {
+            items.push((if open.archived { "Unarchive Channel" } else { "Archive Channel" }, "thread.archive", false));
         }
         if open.sync.is_some() {
             items.push(("Stop Auto-Sync", "thread.stop_sync", true));
@@ -430,8 +425,8 @@ impl Root {
         let checked = {
             let b = self.board.borrow();
             match b.thread_info(thread) {
-                Some(t) => tw::can_rename(&t, b.started_it(&t), &b.me()).map(|()| t.title.clone()),
-                None => Err("That thread isn't on this board".into()),
+                Some(t) => tw::can_rename(&t, b.started_it(&t), &b.me()).map(|()| next_board::title(&t)),
+                None => Err("That channel isn't on this board".into()),
             }
         };
         match checked {
@@ -604,8 +599,7 @@ impl Root {
         if !mentions {
             return self.run("list.reply", window, cx);
         }
-        let channel = self.board.borrow().thread_info(thread).and_then(|t| t.channel.as_option().map(|c| c.id.clone())).unwrap_or_default();
-        self.board.borrow_mut().find_mention(&channel, thread);
+        self.board.borrow_mut().find_mention(thread);
         self.lists.mention = Some(thread.to_string());
         cx.notify();
         true
@@ -933,7 +927,7 @@ impl Root {
         }
         let first = items.first().copied();
         let mut m = Node::new(Role::Menu);
-        m.set_label("Thread");
+        m.set_label("Channel");
         if let Some(b) = rects.get(&A_ROW_MENU) {
             m.set_bounds(arect(*b));
         }
@@ -1039,8 +1033,8 @@ impl Root {
                 }
             }
             "row.copy_link" => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(thread_link(thread)));
-                self.status = "Copied the thread's link".into();
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::links::channel(thread, None, None)));
+                self.status = "Copied the channel's link".into();
             }
             // dd-calls (VEL-109): a row's call items (calls.rs)
             "row.call_open" | "row.call" => self.call_row_run(thread, run, window, cx),
@@ -1130,7 +1124,7 @@ mod tests {
     type Fixture = Rc<RefCell<FixtureBoard>>;
 
     /// the thread with Needs-you posts of yours (Asked of you's question), in its channel
-    const PLANNING: &str = "thr_28818";
+    const PLANNING: &str = "ch_28818";
 
     /// The window on `thread` in its channel's list, the list with the keys. A key pressed goes the app's way: the key
     /// monitor (`Root::on_key`) first, then the window.
@@ -1140,10 +1134,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let fixture: Fixture = Rc::new(RefCell::new(FixtureBoard::new()));
-        let channel = {
-            let b = fixture.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("its channel")
-        };
+        let channel = thread.to_string();
         let board: SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
@@ -1154,6 +1145,20 @@ mod tests {
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel));
             let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str())).expect("the thread");
+            r.open_item(ix);
+            r.area = Area::List;
+        });
+        draw(cx);
+        (root, cx, fixture)
+    }
+
+    /// The window on Needs you, `thread`'s row picked in its list: a channel's own place has no list.
+    fn list_window<'a>(cx: &'a mut TestAppContext, thread: &str) -> (gpui::Entity<Root>, &'a mut VisualTestContext, Fixture) {
+        let (root, cx, fixture) = window(cx, thread);
+        let t = thread.to_string();
+        root.update(cx, |r, _| {
+            r.open_place(Place::NeedsYou);
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str())).expect("its row");
             r.open_item(ix);
             r.area = Area::List;
         });
@@ -1182,7 +1187,7 @@ mod tests {
     }
 
     fn title(fixture: &Fixture, thread: &str) -> String {
-        fixture.borrow().thread_info(thread).map(|t| t.title).unwrap_or_default()
+        fixture.borrow().thread_info(thread).map(|t| next_board::title(&t)).unwrap_or_default()
     }
 
     fn sync(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) {
@@ -1196,12 +1201,12 @@ mod tests {
         let (root, cx, fixture) = window(cx, PLANNING);
         fixture.borrow_mut().set_started_by(PLANNING, "someone-else");
         sync(&root, cx);
-        assert_eq!(more(&root, cx), ["Copy Link", "Archive Thread"]);
+        assert_eq!(more(&root, cx), ["Copy Link", "Archive Channel"]);
         let me = fixture.borrow().me();
         fixture.borrow_mut().set_started_by(PLANNING, &me);
         fixture.borrow_mut().set_sync(PLANNING, "sync_4", "renders/today");
         sync(&root, cx);
-        assert_eq!(more(&root, cx), ["Copy Link", "Rename\u{2026}", "Archive Thread", "Stop Auto-Sync"]);
+        assert_eq!(more(&root, cx), ["Copy Link", "Rename\u{2026}", "Archive Channel", "Stop Auto-Sync"]);
     }
 
     /// F2 on someone else's thread says why; on yours, the sheet with its title, and Save renames it on the board.
@@ -1224,7 +1229,7 @@ mod tests {
         draw(cx);
         assert_eq!(title(&fixture, PLANNING), "Planning, part 2");
         assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "put away");
-        assert!(fixture.borrow().acts().iter().any(|a| a == "UpdateThread thr_28818 title=Planning, part 2"));
+        assert!(fixture.borrow().acts().iter().any(|a| a == "UpdateChannel ch_28818 name=Planning, part 2"));
     }
 
     /// ⌃⌘E archives the open thread, and again unarchives it; a guest is told they can't.
@@ -1235,7 +1240,7 @@ mod tests {
         run(&root, cx, "thread.archive");
         assert!(archived(&fixture));
         sync(&root, cx);
-        assert_eq!(more(&root, cx).get(1).copied(), Some("Unarchive Thread"));
+        assert_eq!(more(&root, cx).get(1).copied(), Some("Unarchive Channel"));
         run(&root, cx, "thread.archive");
         assert!(!archived(&fixture));
         fixture.borrow_mut().workspace.role = next_board::pb::member::Role::ROLE_GUEST;
@@ -1247,26 +1252,26 @@ mod tests {
     /// ⌘. with no agent at work here says so; Stop Auto-Sync deletes the sync.
     #[gpui::test]
     fn stop_the_agent_and_stop_auto_sync(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, "thr_17421");
+        let (root, cx, fixture) = window(cx, "ch_17421");
         run(&root, cx, "thread.stop_agent");
         assert_eq!(status(&root, cx), tw::NO_AGENT);
-        fixture.borrow_mut().set_sync("thr_17421", "sync_4", "renders/today");
+        fixture.borrow_mut().set_sync("ch_17421", "sync_4", "renders/today");
         sync(&root, cx);
         run(&root, cx, "thread.stop_sync");
         assert!(fixture.borrow().acts().iter().any(|a| a == "DeleteSync sync_4"));
-        assert!(fixture.borrow().thread_info("thr_17421").is_some_and(|t| t.sync.as_option().is_none()));
+        assert!(fixture.borrow().thread_info("ch_17421").is_some_and(|t| t.sync.as_option().is_none()));
     }
 
     /// VEL-145: Stop's keys are the Thread menu's Stop the Agent Working Here, as in the Mac app, whose Stop button shows
     /// none either: ⌘. and ⌃C (keys.toml) each stop the run working in the open thread.
     #[gpui::test]
     fn cmd_period_and_ctrl_c_stop_the_agent_working_here(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, "thr_17421");
+        let (root, cx, fixture) = window(cx, "ch_17421");
         let working: next_board::StatusLine = serde_json::from_value(serde_json::json!(
             {"member": {"id": "mem_9", "name": "scene"}, "state": "STATE_WORKING", "run": {"id": "run_7"}}
         ))
         .unwrap();
-        fixture.borrow_mut().set_status("thr_17421", vec![working]);
+        fixture.borrow_mut().set_status("ch_17421", vec![working]);
         sync(&root, cx);
         for key in ["cmd-.", "ctrl-c"] {
             let before = fixture.borrow().acts().len();
@@ -1281,7 +1286,7 @@ mod tests {
     /// open its session (the fixture opens none, and says so).
     #[gpui::test]
     fn a_run_rows_terminal_button_opens_its_agents_session_or_says_why(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, "thr_17421");
+        let (root, cx, fixture) = window(cx, "ch_17421");
         let mut said = |handle: &str| -> String {
             root.update(cx, |r, cx| r.want_session(handle, cx));
             draw(cx);
@@ -1313,7 +1318,7 @@ mod tests {
     /// board; a click outside closes it.
     #[gpui::test]
     fn a_right_click_on_a_row_opens_its_menu_and_mark_complete_clears_its_needs(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, PLANNING);
+        let (root, cx, fixture) = list_window(cx, PLANNING);
         let ix = root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(PLANNING))).unwrap();
         let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied()).expect("the row");
         let at = row.center();
@@ -1341,7 +1346,7 @@ mod tests {
     /// ⌘⌫ on the selected row dismisses all its Needs-you posts of yours, saying so.
     #[gpui::test]
     fn cmd_delete_on_the_selected_row_dismisses_its_needs(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, PLANNING);
+        let (root, cx, fixture) = list_window(cx, PLANNING);
         let n = {
             let b = fixture.borrow();
             tw::needs_posts(&b.needs_items(), &b.asked_items(), PLANNING).len()
@@ -1374,7 +1379,7 @@ mod tests {
         sync(&root, cx);
         assert!(fixture.borrow().thread_info(PLANNING).is_some_and(|t| !tw::archived(&t)), "open again");
         assert_eq!(label(&root, cx, A_ARCHIVED_BAR), None, "the bar's gone");
-        assert!(fixture.borrow().acts().iter().any(|a| a == "RestoreThread thr_28818"));
+        assert!(fixture.borrow().acts().iter().any(|a| a == "RestoreChannel ch_28818"));
     }
 
     /// An Inbox row's menu (ThreadMenuItems for an inbox item), a Needs you post's (NeedsMenuItems) and a record's.
@@ -1419,7 +1424,7 @@ mod tests {
     }
 
     /// A record's row in a Needs you panel (NeedsYou.swift:169): wide, its button at the right beside where it is; narrow
-    /// (the window the stills have, 1280 pt and less), the button under the words at their start, never over the
+    /// (a channel in a window of 1100 pt), the button under the words at their start, never over the
     /// machine chip.
     #[gpui::test]
     fn a_narrow_needs_you_panel_puts_a_records_button_under_its_machine_chip(cx: &mut TestAppContext) {
@@ -1444,7 +1449,7 @@ mod tests {
         assert!(button.top() < chip.bottom() && chip.top() < button.bottom(), "wide: on the chip's line: {chip:?} {button:?}");
         assert!(near(button.right(), foot.right()), "wide: at the right: {button:?} in {foot:?}");
 
-        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.simulate_resize(gpui::size(px(1100.), px(800.)));
         draw(cx);
         let (chip, button, foot) = (at(cx, "chip"), at(cx, "button"), at(cx, "foot"));
         assert!(
@@ -1497,7 +1502,7 @@ mod tests {
 
     #[gpui::test]
     fn shift_enter_on_a_row_without_a_mention_is_return(cx: &mut TestAppContext) {
-        let (root, cx, _) = window(cx, "thr_17421");
+        let (root, cx, _) = window(cx, "ch_17421");
         run(&root, cx, "list.open_mention");
         assert_eq!(root.read_with(cx, |r, _| r.area), Area::Thread, "no @N: the reply box");
     }
@@ -1523,9 +1528,9 @@ mod tests {
         let (root, cx, fixture) = window(cx, PLANNING);
         let other = {
             let b = fixture.borrow();
-            b.channels().iter().flat_map(|c| b.threads(&c.id)).map(|t| t.id.clone()).find(|t| t != PLANNING).expect("another thread")
+            b.channels().iter().map(|t| t.id.clone()).find(|t| t != PLANNING).expect("another channel")
         };
-        let run: next_board::pb::Run = serde_json::from_value(serde_json::json!({"id": "run_77", "thread": {"id": other}})).expect("a run");
+        let run: next_board::pb::Run = serde_json::from_value(serde_json::json!({"id": "run_77", "channel": {"id": other}})).expect("a run");
         fixture.borrow_mut().machines.runs.insert(0, run);
         root.update(cx, |r, cx| r.open_link("pm:run:run_77", cx));
         draw(cx);
@@ -1582,7 +1587,7 @@ mod tests {
     #[gpui::test]
     fn the_row_menu_is_in_the_accessibility_tree_and_its_items_press(cx: &mut TestAppContext) {
         use next_ui::a11y::Screen;
-        let (root, cx, _) = window(cx, PLANNING);
+        let (root, cx, _) = list_window(cx, PLANNING);
         let ix = root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(PLANNING))).unwrap();
         let req = |action, n: u64| ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(n), data: None };
         assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::ShowContextMenu, A_THREAD_ROW + ix as u64), cx)));
@@ -1597,7 +1602,7 @@ mod tests {
         assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::Click, last), cx)));
         draw(cx);
         assert!(root.read_with(cx, |r, _| r.lists.menu.is_none()));
-        assert_eq!(status(&root, cx), "Copied the thread's link");
+        assert_eq!(status(&root, cx), "Copied the channel's link");
     }
 
     /// A row menu opened at the window's foot (a sidebar row there) is moved up into the window, all of it, as the post

@@ -435,6 +435,7 @@ def test_a_push_through_the_app_starts_a_workflow(made):
     webhook or secret of its own: only its installation's, as its `where` says, and never a repo webhook's."""
     c, env = made["client"], made["env"]
     connect(made)
+    general = channel_id(c, env["james"], "general")
     checks = '''name = "Checks"
 on = true
 [trigger]
@@ -442,8 +443,8 @@ kind = "event"
 event = "github.push"
 where = [{ field = "event.branch", is = "main" }]
 [[step]]
-post = { channel = "#general", text = "Pushed {{ event.sha }}" }
-'''
+post = { channel = "GENERAL", text = "Pushed {{ event.sha }}" }
+'''.replace("GENERAL", f"ch_{general}")
     r = c.post("/v1/workspaces/ws_1/workflows/checks:save", headers=env["james"], json={"text": checks})
     assert r.status_code == 200 and r.json()["workflow"]["on"], r.text
     push = {"ref": "refs/heads/main", "after": "a" * 40, "before": "b" * 40, "installation": {"id": 77},

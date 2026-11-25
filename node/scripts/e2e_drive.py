@@ -2,7 +2,7 @@
 person's screen through a real local core (scripts/local_core.py) and a real Rust node, with this script as
 the person's app.
 
-- @james's post wakes @panels in a thread; @panels opens a shell on his screen (open_pane(shell=)).
+- @james's post wakes @panels in a channel; @panels opens a shell on his screen (open_pane(shell=)).
 - The app sees the pane in its layout and opens it as the apps do: a fresh key sealed to the machine's key,
   the open signed by a device the node pinned, with @panels let type until an hour from now.
 - @panels waits for the prompt, types, waits for output, reads; each step is timed.
@@ -181,11 +181,11 @@ async def run(binary: Path, keep: bool) -> None:
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(scratch / "node.log", "w"), env=env)
         wait_until(lambda: "connected to core" in (scratch / "node.log").read_text(), 20, "the node on the stream")
 
-        # James asks @panels in a thread; its run is going
-        general = next(c["id"] for c in http.get("/api/channels", headers=auth["james"]).json() if c.get("name") == "general")
-        post = http.post(f"/api/channels/{general}/threads", headers=auth["james"],
-                         json={"title": "Show me", "body": "@panels show me how to see what's in this folder"}).json()
-        core.open_run("panels", post["id"])
+        # James asks @panels in a channel of its own, its first post; its run is going
+        r = http.post("/v1/workspaces/ws_1/channels", headers=auth["james"], json={
+            "name": "Show me", "blocks": [{"text": {"markdown": "@panels show me how to see what's in this folder"}}]})
+        check(r.status_code == 201, "James asks @panels in a new channel", r.text)
+        core.open_run("panels", int(r.json()["channel"]["lastPost"]["id"].removeprefix("post_")))
 
         inbox, outbox = asyncio.Queue(), asyncio.Queue()
         stream = asyncio.create_task(app_stream(url, tok["james"], inbox, outbox))
@@ -207,7 +207,7 @@ async def run(binary: Path, keep: bool) -> None:
         open_id = secrets.token_urlsafe(18)
         payload = {"op": "terminal.open", "ws": "ws_1", "machine": MACHINE, "ts": int(time.time()),
                    "nonce": secrets.token_hex(16), "kind": "shell", "handle": None, "folder": pane["terminal"]["folder"],
-                   "open_id": open_id, "thread": None,
+                   "open_id": open_id,
                    "sealed_key_sha256": hashlib.sha256(base64.b64decode(sealed)).hexdigest(),
                    "driver": "panels", "driver_until": until, "driver_mode": "type"}
         t0 = time.perf_counter()

@@ -4,7 +4,7 @@ You're Your Agent. What your agent does, in a sentence or two: it's on each agen
 
 ## Your job
 
-(What you own, what you hand to others, and when a piece of work is done. Write it for any workspace: no thread numbers, people's names or folders of ours.)
+(What you own, what you hand to others, and when a piece of work is done. Write it for any workspace: no channel numbers, people's names or folders of ours.)
 
 ## How you work
 

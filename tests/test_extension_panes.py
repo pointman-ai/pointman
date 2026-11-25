@@ -112,7 +112,7 @@ def counter(pane):
 
     @pane.on_context
     def looked(context):
-        seen[0] = context.thread.id if context.thread else "nothing"
+        seen[0] = context.channel.id if context.channel else "nothing"
         pane.show(blocks())
 
     @pane.on_close
@@ -209,7 +209,7 @@ def value(block: t.Block):
 
 def test_a_pane_opens_with_its_manifest_format_and_inputs_edit_it(panes_ext: Path, tmp_path: Path):
     with StandInNode(panes_ext, state_dir=tmp_path / "state") as node:
-        view = node.open_pane("counter", {"start": 1}, context=t.PaneContext(thread=t.ThreadRef(id="thr_1")))
+        view = node.open_pane("counter", {"start": 1}, context=t.PaneContext(channel=t.ChannelRef(id="ch_1")))
         assert view.format == t.PaneFormat.PANE_FORMAT_BLOCKS            # the manifest's, filled in by the SDK
         assert [b.name for b in view.blocks] == ["top", "plus"]
         assert value(view.block("count")) == 1             # inside a stack: found by name
@@ -251,8 +251,8 @@ def test_a_refused_input_says_why_and_changes_nothing(panes_ext: Path, tmp_path:
 def test_context_and_close_reach_the_pane(panes_ext: Path, tmp_path: Path):
     with StandInNode(panes_ext, state_dir=tmp_path / "state") as node:
         view = node.open_pane("counter")
-        view.look_at(t.PaneContext(thread=t.ThreadRef(id="thr_9")))
-        view.wait(lambda v: v.block("seen").text.markdown == "Looking at thr_9")
+        view.look_at(t.PaneContext(channel=t.ChannelRef(id="ch_9")))
+        view.wait(lambda v: v.block("seen").text.markdown == "Looking at ch_9")
         view.input("tap", block="plus")
         view.close("idle")
         closed = wait_for(lambda: node.events.get("panes.closed"))

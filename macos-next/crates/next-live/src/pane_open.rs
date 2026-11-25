@@ -31,9 +31,10 @@ pub(crate) fn request(spec: &Map<String, Value>) -> Result<Value, String> {
     if let Some(m) = word("machine") {
         req["machine"] = if m.starts_with("machine_") { json!({"id": m}) } else { json!({"name": m}) };
     }
-    if let Some(t) = word("thread") {
-        let id = if t.starts_with("thr_") { t.to_string() } else { format!("thr_{t}") };
-        req["context"] = json!({"thread": {"id": id}});
+    // (a panel kept on this Mac names its channel `thread`: VEL-186)
+    if let Some(t) = word("channel").or_else(|| word("thread")) {
+        let id = if t.starts_with("ch_") { t.to_string() } else { format!("ch_{t}") };
+        req["context"] = json!({"channel": {"id": id}});
     }
     Ok(req)
 }
@@ -93,8 +94,8 @@ mod tests {
 
     #[test]
     fn a_layouts_pane_asks_core_for_what_it_names() {
-        let spec = m(json!({"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}, "thread": "thr_28818", "opened_by": "cairn", "state": {"x": 1}}));
-        assert_eq!(request(&spec), Ok(json!({"extension": {"id": "linear"}, "open": "board", "target": {"project": "ALA"}, "context": {"thread": {"id": "thr_28818"}}})));
+        let spec = m(json!({"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}, "thread": "ch_28818", "opened_by": "cairn", "state": {"x": 1}}));
+        assert_eq!(request(&spec), Ok(json!({"extension": {"id": "linear"}, "open": "board", "target": {"project": "ALA"}, "context": {"channel": {"id": "ch_28818"}}})));
         assert_eq!(request(&m(json!({"extension": "blender", "open": "preview", "machine": "machine_4"}))), Ok(json!({"extension": {"id": "blender"}, "open": "preview", "machine": {"id": "machine_4"}})));
         assert_eq!(request(&m(json!({"extension": "blender", "machine": "mac-m4", "thread": 40}))), Ok(json!({"extension": {"id": "blender"}, "machine": {"name": "mac-m4"}})), "a thread that isn't words is left out");
         assert_eq!(request(&m(json!({"kind": "extension", "open": "board"}))), Err("That pane names no extension.".to_string()));
@@ -143,7 +144,7 @@ mod tests {
         until("the refusal", || !b.shared.state.lock().unwrap().refused.is_empty());
         assert_eq!(b.take_refused(), vec!["Couldn't open nope's pane: no machine runs nope".to_string()]);
         let (url, seen2) = core();
-        let w = Writes::Thread("thr_43983".into());
+        let w = Writes::Thread("ch_43983".into());
         let held = LiveBoard::with_client(pointman_client::Client::new(&url, "tok").with_writes(w.clone())).with_writes(w);
         until("the first load", || held.loaded());
         open(&held.shared, &held.client, &m(json!({"extension": "linear", "open": "board"}))).unwrap();

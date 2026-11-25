@@ -236,7 +236,7 @@ pub fn step_name(kind: &str) -> String {
 pub fn event_name(e: &str) -> String {
     match e {
         "post.created" => "A post",
-        "thread.created" => "A new thread",
+        "channel.created" => "A new channel",
         "item.created" => "A task made",
         "item.updated" => "A task changed",
         "item.moved" => "A task moved",
@@ -596,10 +596,10 @@ impl Schema {
 /// A field's placeholder, as Swift's step cards have them.
 pub fn placeholder(name: &str) -> &'static str {
     match name {
-        "channel" => "#security",
+        "channel" => "ch_101 or @handle",
         "agent" => "shipwright",
         "person" => "james",
-        "thread" => "a thread's title, or steps.<id>.post",
+        "thread" => "steps.<id>.post",
         "reply_to" | "in" => "steps.<id>.post",
         "for" => "reply or time",
         "as" => "done or failed",
@@ -766,15 +766,15 @@ pub struct Named {
 }
 
 impl Named {
-    /// The board's own link to it, as a post's words give one: `pm:thread:thr_12`.
+    /// The board's own link to it, as a post's words give one: `pm:channel:ch_12`.
     pub fn link(&self) -> String {
         format!("pm:{}:{}", self.kind, self.id)
     }
 
-    /// "a thread", "a person or an agent"
+    /// "a channel", "a person or an agent"
     pub fn kind_words(&self) -> &'static str {
         match self.kind {
-            "thread" => "a thread",
+            "post" => "a post",
             "channel" => "a channel",
             "workflow" => "a workflow",
             "run" => "a workflow's run",
@@ -789,8 +789,8 @@ impl Named {
 }
 
 impl EventField {
-    /// What it names, if it's an id or a name the app opens: `thr_12`, `ch_3`, `flow_4`, `run_56`, `job_`, `call_`,
-    /// `apr_`; a thread's or channel's number under its key; an author's handle; a machine's name.
+    /// What it names, if it's an id or a name the app opens: `ch_12`, `flow_4`, `run_56`, `job_`, `call_`,
+    /// `apr_`; a channel's number, or a thread's (its first post's), under its key; an author's handle; a machine's name.
     pub fn names(&self) -> Option<Named> {
         let key = self.key().to_lowercase();
         let named = |kind: &'static str, id: String| Some(Named { title: self.shown_value().trim_matches(['“', '”']).to_string(), kind, id });
@@ -801,7 +801,6 @@ impl EventField {
                     && n.bytes().all(|b| b.is_ascii_digit())
                 {
                     let kind = match prefix {
-                        "thr" => "thread",
                         "ch" => "channel",
                         "flow" => "workflow",
                         "run" => "run",
@@ -824,7 +823,7 @@ impl EventField {
             Value::Number(n) => {
                 let n = n.as_f64().filter(|n| *n == n.round() && *n > 0.)? as u64;
                 match key.as_str() {
-                    "thread" | "thread_id" => named("thread", format!("thr_{n}")),
+                    "thread" | "thread_id" | "in_thread" => named("post", format!("post_{n}")),
                     "channel" | "channel_id" => named("channel", format!("ch_{n}")),
                     _ => None,
                 }
@@ -1121,20 +1120,20 @@ mod tests {
         assert_eq!(s.fields.get("minutes"), None);
     }
 
-    /// A field names what the app opens as Swift's `ref` reads it: an id by its prefix, a thread's or channel's number
+    /// A field names what the app opens as Swift's `ref` reads it: an id by its prefix, a channel's or thread's number
     /// under its key, a handle under an author's key, a machine's name; nothing else does
     #[test]
     fn a_field_names_what_it_opens_as_swift_reads_it() {
         let ev = serde_json::json!({
-            "thread": "thr_12", "channel": 3, "thread_id": 40, "flow": "flow_4", "run": "run_56", "job": "job_7",
-            "call": "call_8", "approval": "apr_9", "author": "velocity", "machine": "mac-m4", "title": "thr_x",
+            "place": "ch_12", "channel": 3, "thread_id": 40, "flow": "flow_4", "run": "run_56", "job": "job_7",
+            "call": "call_8", "approval": "apr_9", "author": "velocity", "machine": "mac-m4", "title": "ch_x",
             "by": "two words", "count": 3, "other": "abc_12", "post": {"author": "loupe", "id": "post_5"}
         });
         let names: Vec<(String, Option<(&str, String)>)> = event_fields(&ev, EVENT_ROWS).iter().map(|f| (f.id(), f.names().map(|n| (n.kind, n.id)))).collect();
         let got = |id: &str| names.iter().find(|(i, _)| i == id).and_then(|(_, n)| n.clone());
-        assert_eq!(got("thread"), Some(("thread", "thr_12".into())));
+        assert_eq!(got("place"), Some(("channel", "ch_12".into())));
         assert_eq!(got("channel"), Some(("channel", "ch_3".into())), "a channel's number under its key");
-        assert_eq!(got("thread_id"), Some(("thread", "thr_40".into())));
+        assert_eq!(got("thread_id"), Some(("post", "post_40".into())), "a thread is named by its first post");
         assert_eq!(got("flow"), Some(("workflow", "flow_4".into())));
         assert_eq!(got("run"), Some(("run", "run_56".into())));
         assert_eq!(got("job"), Some(("job", "job_7".into())));
@@ -1146,7 +1145,7 @@ mod tests {
         for none in ["title", "by", "count", "other", "post", "post.id"] {
             assert_eq!(got(none), None, "{none} names nothing the app opens");
         }
-        let f = event_fields(&ev, EVENT_ROWS).into_iter().find(|f| f.id() == "thread").unwrap().names().unwrap();
-        assert_eq!((f.title.as_str(), f.link(), f.kind_words()), ("thr_12", "pm:thread:thr_12".to_string(), "a thread"));
+        let f = event_fields(&ev, EVENT_ROWS).into_iter().find(|f| f.id() == "place").unwrap().names().unwrap();
+        assert_eq!((f.title.as_str(), f.link(), f.kind_words()), ("ch_12", "pm:channel:ch_12".to_string(), "a channel"));
     }
 }

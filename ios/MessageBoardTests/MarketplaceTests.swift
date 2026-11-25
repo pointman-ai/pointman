@@ -4,7 +4,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// The extensions marketplace in the apps (James, thread 9921 [12540]; docs/dev/marketplace.md): decoding the spec's
+/// The extensions marketplace in the apps (James, channel 9921 [12540]; docs/dev/marketplace.md): decoding the spec's
 /// JSON, Browse's query, the deep link, where a card stands in the workspace, and Install, Update and Remove through
 /// core's routes. marketplace-fixture.json is the stand-in's index (ios/Tools/marketplace/stand-in.py serves it).
 @MainActor
@@ -72,7 +72,7 @@ final class MarketplaceTests: XCTestCase {
 
     /// Every page of the stand-in's index decodes, the manifest as mktindex sends it ([12569]): every key there,
     /// settings a JSON Schema, secrets as the manifest says them, clients the behaviour's and sessions' ones.
-    /// What an extension may do with its machine's agents (thread 6914 [15602]): `agents` and `post` decode, either is
+    /// What an extension may do with its machine's agents (channel 6914 [15602]): `agents` and `post` decode, either is
     /// something asked for, and a manifest from before them asks for neither.
     func testAgentsAndPostPermissions() throws {
         let sheep = try talkingSpacesheep()
@@ -81,6 +81,11 @@ final class MarketplaceTests: XCTestCase {
         let posts = try JSONDecoder().decode(Marketplace.Manifest.Permissions.self, from: Data(#"{"post": true}"#.utf8))
         XCTAssertTrue(posts.post && !posts.agents)
         XCTAssertFalse(posts.asksForNothing, "posting as the machine is asked for")
+        // reading the board's posts as its robot sees them (EXT-151)
+        let reads = try JSONDecoder().decode(Marketplace.Manifest.Permissions.self, from: Data(#"{"read": true}"#.utf8))
+        XCTAssertTrue(reads.read && !reads.post && !reads.agents)
+        XCTAssertFalse(reads.asksForNothing, "reading posts is asked for")
+        XCTAssertFalse(try fixture().contains { $0.manifest.permissions.read })
         XCTAssertFalse(try fixture().contains { $0.manifest.permissions.agents || $0.manifest.permissions.post })
     }
 
@@ -183,7 +188,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertNotNil(Marketplace.Link(URL(string: "pointman://extensions/")!))
         for bad in ["pointman://extensions/pointman-ai", "pointman://extensions/a/b/c", "pointman://extensions/../cam",
                     "https://pointman.ai/extensions/pointman-ai/cam", "pointman://settings/extensions",
-                    "pointman://thread/40", "spacesheep://extensions/a/b"] {
+                    "pointman://channel/40", "spacesheep://extensions/a/b"] {
             XCTAssertNil(Marketplace.Link(URL(string: bad)!), bad)
         }
         // not a board route either, nor Settings' page of the same name
@@ -249,7 +254,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertFalse(Marketplace.removable(github, in: list), "core's: nothing to remove from a machine")
     }
 
-    /// What the machines run, not the catalogue's newest (patchbay, thread 9921 [14484]): Dailies read "0.1.1 · Update to
+    /// What the machines run, not the catalogue's newest (patchbay, channel 9921 [14484]): Dailies read "0.1.1 · Update to
     /// 0.1.1" with mac-m4 on 0.1.0, and GitHub 0.1.0 with the machines on 0.6.1. A page's header says what's installed and
     /// what's newer, and never offers an older release than the machines run (resolve: 0.4.1 in, the index at 0.4.0).
     func testTheVersionShownIsTheOneInstalled() throws {
@@ -292,7 +297,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertFalse(Marketplace.older("1", than: "nightly"))
     }
 
-    /// Official and verified ones install in one step; a community one asks first (James, thread 9921 [12616]).
+    /// Official and verified ones install in one step; a community one asks first (James, channel 9921 [12616]).
     func testCommunityOnesAskFirst() throws {
         XCTAssertFalse(Marketplace.unverified(try card(tier: "official")))
         XCTAssertFalse(Marketplace.unverified(try card(tier: "verified")))
@@ -389,7 +394,7 @@ final class MarketplaceTests: XCTestCase {
     }
 
     /// A refresh reads the list again, as far as it showed, and each page loaded when it next shows; with the index
-    /// away, what's shown stays (James, thread 9921 [14478]: resolve 0.3.0 here with 0.4.1 out).
+    /// away, what's shown stays (James, channel 9921 [14478]: resolve 0.3.0 here with 0.4.1 out).
     func testARefreshReadsItAllAgain() async throws {
         let hits = Locked<[String]>([])
         let newer = Locked<[String: String]>([:])
@@ -434,7 +439,7 @@ final class MarketplaceTests: XCTestCase {
     }
 
     /// The manager reads the cards of what's installed, its page and the workspace's extensions again each time it
-    /// shows, and when the app comes back to the front with it open; closed, it reads nothing (James, thread 9921
+    /// shows, and when the app comes back to the front with it open; closed, it reads nothing (James, channel 9921
     /// [14478]). Nothing searched, it asks for no marketplace list (EXT-89).
     func testTheManagerReadsAgainWhenItShowsAndWhenTheAppComesBack() async throws {
         let hits = Locked<[String]>([])
@@ -755,7 +760,7 @@ final class MarketplaceTests: XCTestCase {
     }
 
     /// The installed rows and a page's header, against a workspace whose machines run other versions than its catalogue
-    /// says (thread 9921 [14484]): Camera's node a release behind, GitHub's ahead of the catalogue, Rota on an older
+    /// says (channel 9921 [14484]): Camera's node a release behind, GitHub's ahead of the catalogue, Rota on an older
     /// version on one machine, Resolve newer than the index. iPhone, dark, as PNGs in MARKET_PROOF_DIR with `VERSIONS_TAG`
     /// in their names (before, after). Skipped without it.
     func testRenderInstalledVersions() async throws {
@@ -809,7 +814,7 @@ final class MarketplaceTests: XCTestCase {
         }
     }
 
-    /// Spacesheep as 0.3.0 asks for it (thread 6914 [15602]): its node's agents and their sessions, and posting as its
+    /// Spacesheep as 0.3.0 asks for it (channel 6914 [15602]): its node's agents and their sessions, and posting as its
     /// machine, on top of what the fixture's version asks.
     private func talkingSpacesheep() throws -> Marketplace.Detail {
         let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try fixtureText().utf8)) as? [String: Any])

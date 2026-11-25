@@ -389,7 +389,7 @@ pub fn typed(v: &Value) -> Option<pb::Frame> {
         // the traces an app shows (MB-669): core follows their runs' events to it
         "traces_held" => pb::TracesHeldFrame {
             runs: texts(d, "runs")?.into_iter().map(|i| id!(RunRef, i)).collect(),
-            threads: texts(d, "threads")?.into_iter().map(|i| id!(ThreadRef, i)).collect(),
+            channels: texts(d, "channels")?.into_iter().map(|i| id!(ChannelRef, i)).collect(),
             ..Default::default()
         }
         .into(),
@@ -782,6 +782,10 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
             if let Some(v) = given(d, "direct") {
                 o.direct = direct(v)?.into();
             }
+            // a video pane people may control (EXT-156)
+            if let Some(v) = given(d, "control") {
+                o.control = Some(boolean(v)?);
+            }
             o.into()
         }
         "title" => pc::Title { title: text_or(d, "title", "")?, ..Default::default() }.into(),
@@ -792,8 +796,8 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
                 _ => &empty,
             };
             let mut ctx = pb::PaneContext::default();
-            if let Some(v) = given(c, "thread") {
-                ctx.thread = id!(ThreadRef, text(v)?).into();
+            if let Some(v) = given(c, "channel") {
+                ctx.channel = id!(ChannelRef, text(v)?).into();
             }
             if let Some(v) = given(c, "post") {
                 ctx.post = id!(PostRef, text(v)?).into();
@@ -1105,8 +1109,8 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         }
         K::TracesHeld(h) => {
             let runs: Vec<&str> = h.runs.iter().map(|i| i.id.as_str()).collect();
-            let threads: Vec<&str> = h.threads.iter().map(|i| i.id.as_str()).collect();
-            json!({"t": "traces_held", "runs": runs, "threads": threads})
+            let channels: Vec<&str> = h.channels.iter().map(|i| i.id.as_str()).collect();
+            json!({"t": "traces_held", "runs": runs, "channels": channels})
         }
         K::CallRelay(r) => call_relay_out(r)?,
         K::Event(_) => return None,
@@ -1369,6 +1373,7 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
                 o.insert("call".into(), json!({"down": audio_out(&c.down), "up": audio_out(&c.up)}));
             }
             insert_some(&mut o, "direct", x.direct.as_option().map(direct_out));
+            insert_some(&mut o, "control", x.control);
             o.insert("title".into(), x.title.as_str().into());
             "opened"
         }
@@ -1379,7 +1384,7 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
         Op::Context(x) => {
             let c = &x.context;
             let mut ctx = Obj::new();
-            insert_some(&mut ctx, "thread", c.thread.as_option().map(|i| i.id.as_str()));
+            insert_some(&mut ctx, "channel", c.channel.as_option().map(|i| i.id.as_str()));
             insert_some(&mut ctx, "item", c.item.as_option().map(item_out));
             insert_some(&mut ctx, "agent", c.agent.as_option().map(handle_out));
             insert_some(&mut ctx, "post", c.post.as_option().map(|i| i.id.as_str()));

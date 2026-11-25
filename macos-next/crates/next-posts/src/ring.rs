@@ -264,8 +264,8 @@ mod tests {
     #[test]
     fn a_posts_items_in_the_order_h_and_l_ring_them() {
         let board = next_board::fixture();
-        let ctx = PostCtx::new(board.clone(), "thr_30003");
-        let posts = board.borrow().posts("thr_30003");
+        let ctx = PostCtx::new(board.clone(), "ch_30003");
+        let posts = board.borrow().posts("ch_30003");
         let labels = |post: &Post, face| items(post, face, &ctx).into_iter().map(|i| i.label).collect::<Vec<_>>();
         assert_eq!(
             labels(&posts[0], true),
@@ -340,7 +340,7 @@ mod tests {
     fn a_posts_file_links_ring_as_their_names_and_open_at_their_version_and_moment() {
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let words = "Pictures: pointman://asset/9001?v=9101 and the cut at pointman://asset/9002?v=9201&t=83.4, gone: pointman://asset/9999.";
-        let post: Post = serde_json::from_value(serde_json::json!({"id": "post_79121", "thread": {"id": "thr_30003"},
+        let post: Post = serde_json::from_value(serde_json::json!({"id": "post_79121", "channel": {"id": "ch_30003"},
             "author": {"id": "mem_290", "name": "loupe"}, "createdAt": "2026-11-13T03:00:00Z",
             "blocks": [{"id": "block_79121", "text": {"markdown": words}}]}))
         .unwrap();
@@ -355,10 +355,10 @@ mod tests {
         })
         .collect();
         let activity = serde_json::from_value(serde_json::json!({"post": {"id": "post_79121"}, "refs": refs})).unwrap();
-        fixture.borrow_mut().put_post("thr_30003", post.clone());
-        fixture.borrow_mut().put_activity("thr_30003", activity);
+        fixture.borrow_mut().put_post("ch_30003", post.clone());
+        fixture.borrow_mut().put_activity("ch_30003", activity);
         let board: next_board::SharedBoard = fixture.clone();
-        let ctx = PostCtx::new(board, "thr_30003");
+        let ctx = PostCtx::new(board, "ch_30003");
         let got: Vec<_> = items(&post, false, &ctx).into_iter().map(|i| (i.label, i.opens)).collect();
         let open = |l: &str| PostEvent::Open(l.into());
         assert_eq!(
@@ -389,8 +389,8 @@ mod tests {
     fn a_file_attached_at_a_version_opens_at_it() {
         use next_board::pb::__buffa::oneof::block::Family;
         let board = next_board::fixture();
-        let ctx = PostCtx::new(board.clone(), "thr_30003");
-        let mut post = board.borrow().posts("thr_30003").into_iter().find(|p| p.id == "post_70008").unwrap();
+        let ctx = PostCtx::new(board.clone(), "ch_30003");
+        let mut post = board.borrow().posts("ch_30003").into_iter().find(|p| p.id == "post_70008").unwrap();
         for b in &mut post.blocks {
             if let Some(Family::Files(f)) = &mut b.family {
                 for fr in &mut f.files {

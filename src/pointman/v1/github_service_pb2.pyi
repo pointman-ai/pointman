@@ -34,14 +34,14 @@ class OfferGithubAppRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., org: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
 
 class OfferGithubAppResponse(_message.Message):
-    __slots__ = ("sent_to", "thread", "linked")
+    __slots__ = ("sent_to", "linked", "channel")
     SENT_TO_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     sent_to: _refs_pb2.MemberRef
-    thread: _refs_pb2.ThreadRef
     linked: _common_pb2.Linked
-    def __init__(self, sent_to: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, sent_to: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class GetGithubLinkRequest(_message.Message):
     __slots__ = ("workspace", "url")

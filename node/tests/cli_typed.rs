@@ -116,7 +116,7 @@ fn me() -> (u16, Value) {
 }
 
 fn post(id: &str, words: &str) -> Value {
-    json!({"id": id, "thread": {"id": "thr_5918"}, "author": {"id": "mem_7"},
+    json!({"id": id, "channel": {"id": "ch_5918"}, "author": {"id": "mem_7"},
            "createdAt": "2026-10-23T10:11:00Z", "blocks": [{"text": {"markdown": words}}]})
 }
 
@@ -133,7 +133,7 @@ fn a_post_goes_as_standard_json_and_its_answer_comes_back_so() {
             "create",
             "Release 50 is live.",
             "@shipwright: done",
-            "--thread",
+            "--channel",
             "5918",
             "--reply-to",
             "19443",
@@ -150,7 +150,7 @@ fn a_post_goes_as_standard_json_and_its_answer_comes_back_so() {
     assert!(got.iter().all(|g| g.auth == format!("Bearer {AGENT}")), "the agent's token, not the machine's");
     assert_eq!(
         got[1].body,
-        json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_5918"},
+        json!({"workspace": {"id": "ws_1"}, "channel": {"id": "ch_5918"},
                "blocks": [{"text": {"markdown": "Release 50 is live."}}, {"text": {"markdown": "@shipwright: done"}}],
                "replyTo": {"id": "post_19443"}, "task": {"name": "TYPES-4"}})
     );
@@ -164,7 +164,7 @@ fn reads_go_in_the_query_and_the_path() {
     let core = Core::start(vec![me(), (200, later), me(), (200, json!({"post": post("post_2", "two"), "linked": {}}))]);
     let dir = scratch("reads", &core, Some(AGENT));
     let out =
-        pointman(&dir, None, &["posts", "list", "--thread", "thr_5918", "--limit", "2", "--after", "c1", "--json"]);
+        pointman(&dir, None, &["posts", "list", "--channel", "ch_5918", "--limit", "2", "--after", "c1", "--json"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), page);
     // without --json, as core's MCP tools say it (printer.rs): its own id first
@@ -177,7 +177,7 @@ fn reads_go_in_the_query_and_the_path() {
         calls,
         [
             "GET /v1/me",
-            "GET /v1/workspaces/ws_1/posts?thread=thr_5918&after=c1&limit=2",
+            "GET /v1/workspaces/ws_1/posts?channel=ch_5918&after=c1&limit=2",
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/posts/post_2"
         ]
@@ -197,27 +197,41 @@ fn a_write_from_a_terminal_is_yours() {
         (403, json!({"error": {"code": "forbidden", "message": "CreatePost is for people and agents"}})),
     ]);
     let dir = scratch("machine", &core, Some(AGENT));
-    let out = pointman(&dir, None, &["posts", "create", "hi", "--thread", "1"]);
+    let out = pointman(&dir, None, &["posts", "create", "hi", "--channel", "1"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("this acts as you"), "{}", text(&out.stderr));
     let got = core.got();
     assert!(got.iter().all(|g| g.auth == format!("Bearer {MACHINE}") && g.method == "GET"), "{got:?}");
     // given the machine's token anyway, core's 403 is said as it is
-    let out = pointman(&dir, Some(MACHINE), &["posts", "create", "hi", "--thread", "1"]);
+    let out = pointman(&dir, Some(MACHINE), &["posts", "create", "hi", "--channel", "1"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("server: CreatePost is for people and agents"), "{}", text(&out.stderr));
     assert_eq!(core.got().iter().filter(|g| g.method == "POST").count(), 1);
 }
 
 #[test]
+fn the_vaults_list_from_a_terminal_is_yours() {
+    // MB-928: core shows a machine only the secrets it stored or was given, so `secrets list` with this machine's own
+    // token said "None." for a full vault. With no token given it's asked as the person, on their device (none here)
+    let core = Core::start(vec![me(), me(), me()]);
+    let dir = scratch("vault", &core, Some(AGENT));
+    for args in [&["secrets", "list"][..], &["secrets", "get", "GH_TOKEN"]] {
+        let out = pointman(&dir, None, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(text(&out.stderr).contains("this acts as you"), "{}", text(&out.stderr));
+    }
+    assert!(core.got().iter().all(|g| !g.path.contains("/secrets")), "nothing asked as the machine: {:?}", core.got());
+}
+
+#[test]
 fn what_core_refuses_is_said() {
-    let refused = json!({"error": {"code": "invalid_request", "message": "thread.value: value does not match regex",
-                                    "violations": [{"field": "thread.value", "message": "value does not match regex"}]}});
+    let refused = json!({"error": {"code": "invalid_request", "message": "channel.id: value does not match regex",
+                                    "violations": [{"field": "channel.id", "message": "value does not match regex"}]}});
     let core = Core::start(vec![me(), (422, refused)]);
     let dir = scratch("refused", &core, Some(AGENT));
-    let out = pointman(&dir, None, &["posts", "list", "--thread", "general"]);
+    let out = pointman(&dir, None, &["posts", "list", "--channel", "ch_x"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stderr).contains("server: thread.value: value does not match regex"), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("server: channel.id: value does not match regex"), "{}", text(&out.stderr));
 }
 
 #[test]
@@ -243,12 +257,14 @@ fn help_is_read_from_the_proto() {
     }
     let out = pointman(&dir, None, &["posts", "create", "--help"]);
     let help = text(&out.stdout);
-    assert!(help.contains("Post in a thread: the answer first, then the blocks."), "{help}");
-    assert!(help.contains("Usage: pointman posts create <blocks>... --thread <thread id> [flags]"), "{help}");
-    assert!(help.contains("--reply-to <post id>"), "{help}");
+    assert!(help.contains("Post in a channel, or reply in a post's thread: the answer first, then the blocks."), "{help}");
+    // where it goes is one of two (CreatePost's oneof): neither flag alone is required
+    assert!(help.contains("Usage: pointman posts create <blocks>... [flags]"), "{help}");
+    assert!(help.contains("--channel <channel id>") && help.contains("--in-thread <post id>"), "{help}");
+    assert!(help.contains("--reply-to <post id>") && !help.contains("--thread"), "{help}");
     assert!(!help.contains("--token"), "{help}");
     // a missing argument is said before anything's sent
-    let out = pointman(&dir, Some(AGENT), &["posts", "create", "--thread", "1"]);
+    let out = pointman(&dir, Some(AGENT), &["posts", "create", "--channel", "1"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(core.got().is_empty());
 }
@@ -277,7 +293,7 @@ fn an_agents_run_never_acts_as_the_person() {
         assert!(!text(&out.stderr).contains("acts as you"), "no card: {}", text(&out.stderr));
     }
     assert!(core.got().is_empty(), "nothing sent before");
-    let out = in_run(&["posts", "create", "hi", "--thread", "1"]);
+    let out = in_run(&["posts", "create", "hi", "--channel", "1"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let got = core.got();
     assert_eq!(got.iter().map(|g| g.method.as_str()).collect::<Vec<_>>(), ["GET", "POST"]);

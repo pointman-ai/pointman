@@ -76,7 +76,8 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .child(div().typed(TypeStyle::Headline, p).child(name.clone()))
         .when(robot, |d| d.child(tag(p, "BOT")))
         .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(fmt::clock(at)))
-        .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption2, p).text_color(p.faint).child("edited")));
+        .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption2, p).text_color(p.faint).child("edited")))
+        .when(item.in_side && post.also_in_channel, |d| d.child(div().typed(TypeStyle::Caption2, p).text_color(p.faint).child("also in channel")));
 
     // its tasks and links show while it's selected; at rest a post has its author, time, words and blocks
     // (MessageViews.swift:244)
@@ -99,6 +100,20 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         body = body.child(div().flex().flex_wrap().items_baseline().gap_x(pt(6.)).gap_y(pt(5.)).child(header).children(chips));
     } else if !chips.is_empty() {
         body = body.child(div().flex().flex_wrap().gap(pt(6.)).children(chips));
+    }
+    if let Some((root, words)) = &item.thread_of {
+        // a reply shown in the channel too: which thread it's in, in one line, a click opening it (MB-827)
+        let (c2, root) = (ctx.clone(), root.clone());
+        body = body.child(
+            div()
+                .id(SharedString::from(format!("{}-thread", post.id)))
+                .flex()
+                .typed(TypeStyle::Footnote, p)
+                .text_color(p.faint)
+                .cursor_pointer()
+                .child(div().flex_1().min_w_0().truncate().child(thread_words(words)))
+                .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(root.clone()), cx)),
+        );
     }
     if let Some((who, words)) = &item.quote {
         // the post it answers, in one line (Replies.swift:158's ReplyQuoteLine): a short bar, the reply arrow, the
@@ -183,7 +198,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         if !a.reactions.is_empty() {
             body = body.child(reactions(item, p, base));
         }
-        if let Some(side) = a.side.as_option().filter(|s| s.count > 0 && !item.in_side) {
+        if let Some(side) = a.thread.as_option().filter(|s| s.replies > 0 && !item.in_side) {
             // "3 replies · 1 new ›" and nothing else (MessageViews.swift:532's QuietSideLine): who replied is in its
             // accessibility label, as the Swift app has it in the tooltip
             let (c2, post_id) = (ctx.clone(), post.id.clone());
@@ -198,7 +213,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                     .typed(TypeStyle::Footnote, p)
                     .cursor_pointer()
                     .child(track(&ctx.rects, base + OFF_SIDE))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if side.count == 1 { "1 reply".to_string() } else { format!("{} replies", side.count) }))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if side.replies == 1 { "1 reply".to_string() } else { format!("{} replies", side.replies) }))
                     .when(side.unread > 0, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(format!("· {} new", side.unread))))
                     .child(icon("chevron.right").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
                     .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(post_id.clone()), cx)),
@@ -281,6 +296,9 @@ fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, pinned: bool, p: &Palet
     let edge = |left: f32, color, node| div().absolute().left(pt(left)).top_0().bottom_0().w(pt(3.)).bg(color).child(track(&item.ctx.rects, node));
     div()
         .relative()
+        // its width said: under a day or "N new" line it was measured again without one, after the post was laid out, and
+        // the post's words were painted at that measure's width (VEL-187)
+        .w_full()
         .when_some(item.flash, |d, f| d.bg(alpha(p.accent, FLASH * f)))
         .child(row)
         .child(edge(0., color, A_MARK))
@@ -343,9 +361,17 @@ pub const FACE: f32 = 34.;
 /// the reading column: face, gap and words (MessageViews.swift:384)
 pub const COLUMN: f32 = 640.;
 
-/// A pinned post's mark, and what its node says (Swift's PinMark): "Pinned", or "Pinned with its side thread".
+/// Over a reply shown in the channel too: "Replied in a thread: Migration plan: every side thread…".
+pub fn thread_words(root: &str) -> String {
+    if root.is_empty() { "Replied in a thread".into() } else { format!("Replied in a thread: {root}") }
+}
+
+/// What such a reply's node says in its thread.
+pub const ALSO: &str = "Also in channel";
+
+/// A pinned post's mark, and what its node says (Swift's PinMark): "Pinned", or "Pinned with its thread".
 pub fn pin_words(side: bool) -> &'static str {
-    if side { "Pinned with its side thread" } else { "Pinned" }
+    if side { "Pinned with its thread" } else { "Pinned" }
 }
 
 /// BOT beside a robot's name (ProfileView.swift:23's RobotMark): the label style, secondary, on a chip's fill

@@ -7,7 +7,8 @@ stored it, or an owner or admin, can; a posted `/secrets add` is refused so a va
 import json
 
 from messageboard.server import db, names
-from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.fake_waker import channel
+from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
 from tests.test_v1 import app_token
@@ -28,14 +29,13 @@ def stored(env, name="DEER_API_KEY"):
     return app
 
 
-def thread(env, title="Spark bugs"):
-    c, james = env["client"], env["james"]
-    return c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
-                  json={"title": title, "body": "@scene the DEER test needs the key"}, headers=james).json()["id"]
+def spark_bugs(env, name="Spark bugs") -> int:
+    """A channel James starts, asking @scene for the key: its id."""
+    return channel(env["data"], name, "james", "@scene the DEER test needs the key")
 
 
-def reply(env, root, text, who="james", headers=None):
-    return env["client"].post(f"{W}/posts", json={"thread": {"id": f"thr_{root}"},
+def reply(env, ch, text, who="james", headers=None):
+    return env["client"].post(f"{W}/posts", json={"channel": {"id": f"ch_{ch}"},
                                                   "blocks": [{"text": {"markdown": text}}]},
                               headers=headers or env[who])
 
@@ -82,23 +82,23 @@ def test_update_puts_them_on_the_list_and_takes_them_off(env):
 
 def test_a_posted_allow_or_disallow_is_refused_and_changes_nothing(env):
     stored(env)
-    root = thread(env)
+    ch = spark_bugs(env)
     for text in ("/secrets allow DEER_API_KEY @scene", "/secrets disallow DEER_API_KEY @james"):
-        r = reply(env, root, text)
+        r = reply(env, ch, text)
         assert r.status_code == 400 and "/secrets update <name> --access-" in r.json()["error"]["message"], r.text
     assert access(env) == ["james"]
 
 
 def test_only_a_person_who_stored_it_or_an_admin(env):
     stored(env)
-    root = thread(env)
+    ch = spark_bugs(env)
     olive = make_token(env["data"], "olive", "member", "human")          # a person, neither storer nor admin
-    reply(env, root, "hi", headers=olive)
+    reply(env, ch, "hi", headers=olive)
     r = run(env, "/secrets update DEER_API_KEY --access-add @scene", headers=olive)
     assert r.status_code == 403 and "whoever stored it, or a workspace's owner or admin" in r.json()["error"]["message"]
     assert run(env, "/secrets update DEER_API_KEY --access-add @scene", who="scene").status_code == 403
     # an agent over MCP is refused too, and nothing is posted
-    text, err = call(env["client"], env["scene"], "create_post", thread=root,
+    text, err = call(env["client"], env["scene"], "create_post", channel=f"ch_{ch}",
                      blocks=["/secrets allow DEER_API_KEY @scene"])
     assert err and "ask_secret" in text, text
     assert access(env) == ["james"]
@@ -116,19 +116,19 @@ def test_only_a_person_who_stored_it_or_an_admin(env):
 
 
 def test_a_posted_secrets_add_is_refused_so_a_value_is_never_posted(env):
-    root = thread(env)
-    r = reply(env, root, "/secrets add DEER_API_KEY sk-live-not-for-a-post")
+    ch = spark_bugs(env)
+    r = reply(env, ch, "/secrets add DEER_API_KEY sk-live-not-for-a-post")
     said = r.json()["error"]["message"]
     assert r.status_code == 400 and said.startswith("a secret's value goes in the vault, not a post: ")
     assert "sk-live" not in said                        # never repeated back
     conn = db.connect(env["data"] / "board.db")
     assert not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
-    text, err = call(env["client"], env["scene"], "create_post", thread=root,
+    text, err = call(env["client"], env["scene"], "create_post", channel=f"ch_{ch}",
                      blocks=["/secrets add DEER_API_KEY sk-live-not-for-a-post"])
     assert err and not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
     # however its name is cased, a refused one keeps no post: its words may hold the value (MB-718)
     for name in ("/Secrets", "/SECRETS"):
-        r = reply(env, root, f"{name} add DEER_API_KEY sk-live-not-for-a-post")
+        r = reply(env, ch, f"{name} add DEER_API_KEY sk-live-not-for-a-post")
         assert r.status_code == 400 and "sk-live" not in r.text, (name, r.text)
     assert not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
 
@@ -137,17 +137,17 @@ def test_an_agents_pointer_is_posted_and_anything_else_refused(env):
     """An agent's node takes a value out of its post and stores it (store_secret), then posts the pointer in its
     place (thread 7431 [13773]): posted as written once the agent may use it; changing who may is still people's."""
     app = stored(env)
-    root = thread(env)
+    ch = spark_bugs(env)
     text = "/secrets add DEER_API_KEY pointman://secret/DEER_API_KEY"
-    said, err = call(env["client"], env["scene"], "create_post", thread=root, blocks=[text])
+    said, err = call(env["client"], env["scene"], "create_post", channel=f"ch_{ch}", blocks=[text])
     assert err and "that you may use" in said                         # not on its list yet
     assert give(env, "scene", app).status_code == 200
-    said, err = call(env["client"], env["scene"], "create_post", thread=root, blocks=[text])
+    said, err = call(env["client"], env["scene"], "create_post", channel=f"ch_{ch}", blocks=[text])
     assert not err and line(said, "id").startswith("post_"), said
     conn = db.connect(env["data"] / "board.db")
     assert conn.execute("SELECT m.handle FROM messages x JOIN members m ON m.id = x.author_id WHERE x.body = ?",
                         (text,)).fetchone()["handle"] == "scene"
-    said, err = call(env["client"], env["scene"], "create_post", thread=root,
+    said, err = call(env["client"], env["scene"], "create_post", channel=f"ch_{ch}",
                      blocks=["/secrets allow DEER_API_KEY @editor"])
     assert err and "a person's" in said and "ask_secret" in said, said
 

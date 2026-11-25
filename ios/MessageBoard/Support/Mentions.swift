@@ -2,30 +2,28 @@ import SwiftUI
 
 // MARK: - a channel's @N opens its mentions
 
-// A channel's @N opens the posts it counts (MB-610; James, thread 2141 [18716]: "we have notification alerts, these
+// A channel's @N opens the posts it counts (MB-610; James, channel 2141 [18716]: "we have notification alerts, these
 // refer to a specific message but I can't click to go straight to the notified messages"). A click opens the first
 // mention of you there you haven't seen, at the post; each click after opens the next. Core counts a channel's
-// mentions as its posts that @mention you past where you've read their thread to, and lists those posts (GET
-// …/channels/{ch}/mentions, MB-611). A core from before that works them out from what it does give: the channel's
-// threads, each with where you've read it to (`read_through`) and how many mention you past that, and your inbox's
-// posts that mention you. Shared with the Mac.
+// mentions as its posts that @mention you past where you've read it to, and lists those posts (GET
+// …/channels/{ch}/mentions, MB-611). Shared with the Mac.
 
-/// A mention of you that you haven't seen: its post, in its thread. Where the inbox hasn't the post (an old one, past
-/// its page), its thread, which opens at the first post you haven't read.
+/// A mention of you that you haven't seen: its post, in its channel.
 struct MentionStop: Hashable {
-    let thread: Int
-    var post: Int? = nil
-    /// where it falls among the channel's, oldest first: its post, or for a thread alone, the post after where you've
-    /// read it to
+    let channel: Int
+    let post: Int
+    /// where it falls among the channel's, oldest first
     let order: Int
+    /// a reply's: the thread it's in, by its first post
+    var inThread: Int? = nil
 
-    /// what it opens, as every link to a post or a thread opens (a side thread's post beside its thread)
-    var url: URL { post.map { Ref.post($0, thread: thread) } ?? Ref.thread(thread) }
+    /// what it opens, as every link to a post opens (a thread's post beside its channel)
+    var url: URL { inThread.map { Ref.thread($0, channel: channel, post: post) } ?? Ref.post(post, channel: channel) }
 }
 
 /// The mentions a channel's badge steps through: those you hadn't seen when the walk began, oldest first, and the ones
-/// opened since. Opening one marks its thread read, so core's count drops and they'd go from the list; the walk keeps
-/// them, so the next click opens the next even in the same thread. A walk left for `lasts` starts over.
+/// opened since. Opening one marks its channel read, so core's count drops and they'd go from the list; the walk keeps
+/// them, so the next click opens the next even in the same channel. A walk left for `lasts` starts over.
 struct MentionWalk: Equatable {
     var stops: [MentionStop] = []
     var opened: Set<MentionStop> = []
@@ -33,34 +31,13 @@ struct MentionWalk: Equatable {
 
     static let lasts: TimeInterval = 15 * 60
 
-    /// A channel's mentions of you that you haven't seen, oldest first: for each thread core says has some past where
-    /// you've read it to, its posts in your inbox that mention you past that, the newest as many as core counts; for one
-    /// with none there, the thread itself.
-    static func unseen(in channel: Int, threads: [ForumThread], inbox: [InboxItem], me: String) -> [MentionStop] {
-        let me = me.lowercased()
-        let mine = inbox.map(\.message).filter { m in
-            m.channelId == channel && !m.deleted && m.mentions.contains { $0.lowercased() == me }
-        }
-        var stops: [MentionStop] = []
-        for t in threads where t.channelId == channel && t.mentions > 0 {
-            let read = t.readThrough ?? 0
-            let posts = Set(mine.filter { ($0.threadId ?? $0.id) == t.id && $0.id > read }.map(\.id)).sorted().suffix(t.mentions)
-            if posts.isEmpty {
-                stops.append(MentionStop(thread: t.id, order: read + 1))
-            } else {
-                stops += posts.map { MentionStop(thread: t.id, post: $0, order: $0) }
-            }
-        }
-        return stops.sorted { $0.order < $1.order }
-    }
-
     /// The next to open, given the mentions unseen now, and that one marked opened. The walk's own come first while it
     /// lasts, with any new ones in their place; once they're all opened, or it's been left too long, it starts over
     /// from what's unseen now. Nil when there's none.
     mutating func next(fresh: [MentionStop], now: Date = Date()) -> MentionStop? {
         if now.timeIntervalSince(at) > Self.lasts { self = MentionWalk() }
         var all = stops
-        for s in fresh where !all.contains(where: { $0.thread == s.thread && $0.post == s.post }) { all.append(s) }
+        for s in fresh where !all.contains(where: { $0.channel == s.channel && $0.post == s.post }) { all.append(s) }
         all.sort { $0.order < $1.order }
         var pick = all.first { !opened.contains($0) }
         if pick == nil {                            // all opened: from the start, with what's unseen now
@@ -79,13 +56,12 @@ struct MentionWalk: Equatable {
     }
 }
 
-/// Each channel's walk and each thread's, kept while the app runs.
+/// Each channel's walk, kept while the app runs.
 @MainActor final class MentionWalks {
     static let shared = MentionWalks()
-    /// by "c<channel>", or "t<thread>" for a thread's own @N
-    private(set) var walks: [String: MentionWalk] = [:]
+    private(set) var walks: [Int: MentionWalk] = [:]
 
-    func next(in key: String, fresh: [MentionStop], now: Date = Date()) -> MentionStop? {
+    func next(in key: Int, fresh: [MentionStop], now: Date = Date()) -> MentionStop? {
         var walk = walks[key] ?? MentionWalk()
         let pick = walk.next(fresh: fresh, now: now)
         walks[key] = pick == nil ? nil : walk
@@ -94,32 +70,17 @@ struct MentionWalk: Equatable {
 }
 
 extension AppModel {
-    /// The link to the next mention of you in a channel, for its @N and the Mac's key on its row (or in one of its threads,
-    /// for the thread's @N): core's list of them now (or, from a core without it, the channel's threads and your inbox),
+    /// The link to the next mention of you in a channel, for its @N and the Mac's key on its row: core's list of them now,
     /// with the walk so far. Nil, saying so, when there's none.
-    func nextMention(in channel: Int, thread: Int? = nil) async -> URL? {
-        guard let api, let me = me?.handle else { return nil }
+    func nextMention(in channel: Int) async -> URL? {
+        guard let api else { return nil }
         do {
-            let fresh: [MentionStop]
-            if let listed = try await api.mentions(in: channel, thread: thread) {
-                fresh = listed
-            } else {
-                async let threads = api.threads(in: channel, limit: 100)
-                async let inbox = api.inbox(limit: 200)
-                fresh = MentionWalk.unseen(in: channel, threads: try await threads.threads, inbox: try await inbox.items, me: me)
-                    .filter { thread == nil || $0.thread == thread }
-            }
-            if let stop = MentionWalks.shared.next(in: thread.map { "t\($0)" } ?? "c\(channel)", fresh: fresh) { return stop.url }
-            notice = "No mentions of you left in \(thread == nil ? channelName(channel) : "this thread")"
+            if let stop = MentionWalks.shared.next(in: channel, fresh: try await api.mentions(in: channel)) { return stop.url }
+            notice = "No mentions of you left in \(knownChannel(channel)?.title ?? "this channel")"
         } catch {
             notice = LoadFailure.line("Couldn't find your mentions", error)
         }
         return nil
-    }
-
-    private func channelName(_ id: Int) -> String {
-        guard let c = channels.first(where: { $0.id == id }) else { return "this channel" }
-        return c.isDM ? c.title : "#" + (c.name ?? c.title)
     }
 }
 
@@ -127,22 +88,14 @@ extension AppModel {
 /// is only a count.
 struct ChannelBadge: View {
     let channel: Channel
+    var suffix = ""
 
     var body: some View {
-        MentionBadge(unread: channel.unread, mentions: channel.mentions, channel: channel.id)
+        MentionBadge(unread: channel.unread, mentions: channel.mentions, suffix: suffix, channel: channel.id)
     }
 }
 
-/// A thread row's badge, as a channel's: its @N opens the next mention of you in the thread.
-struct ThreadBadge: View {
-    let thread: ForumThread
-
-    var body: some View {
-        MentionBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new", channel: thread.channelId, thread: thread.id)
-    }
-}
-
-/// CountBadge, its @N a link to the next mention of you (in the channel, or in one of its threads).
+/// CountBadge, its @N a link to the next mention of you in the channel.
 struct MentionBadge: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
@@ -150,13 +103,12 @@ struct MentionBadge: View {
     let mentions: Int
     var suffix = ""
     let channel: Int
-    var thread: Int? = nil
 
     var body: some View {
         if let badge = CountBadge(unread: unread, mentions: mentions, suffix: suffix) {
             if mentions > 0 {
                 Button {
-                    Task { if let url = await model.nextMention(in: channel, thread: thread) { openURL(url) } }
+                    Task { if let url = await model.nextMention(in: channel) { openURL(url) } }
                 } label: { badge }
                     .buttonStyle(.borderless)
                     .accessibilityAddTraits(.isLink)
@@ -181,20 +133,45 @@ enum MentionLinks {
     static func known(_ handle: String) -> Bool { Directory.shared.member(handle.lowercased()) != nil }
 
     private static let mention = try! NSRegularExpression(pattern: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#)
-    private static let link = try! NSRegularExpression(pattern: #"\[[^\]]*\]\([^)]*\)"#)
+    private static let link = try! NSRegularExpression(pattern: #"\[(?:[^\[\]]|\[[^\[\]]*\])*\]\([^)]*\)"#)   // [a [b] c](…) too
     private static let code = try! NSRegularExpression(pattern: #"`[^`]*`"#)
 
-    static func linkify(_ text: String, known: (String) -> Bool = known) -> String {
+    static func linkify(_ text: String, known: (String) -> Bool = known,
+                        shown: [(name: String, handle: String)] = Directory.shared.shown) -> String {
+        let text = asShown(text, shown)
         let ns = text as NSString
         let all = NSRange(location: 0, length: ns.length)
         let links = link.matches(in: text, range: all).map(\.range), codes = code.matches(in: text, range: all).map(\.range)
-        func within(_ r: NSRange, _ spans: [NSRange]) -> Bool { spans.contains { NSIntersectionRange($0, r).length == r.length } }
         var out = text
         for m in mention.matches(in: text, range: all).reversed() where !within(m.range, codes) {
             let handle = ns.substring(with: m.range(at: 1))
             guard let range = Range(m.range, in: out) else { continue }
             out.replaceSubrange(range, with: within(m.range, links) || !known(handle) ? "**@\(handle)**"
                                 : "[**@\(handle)**](\(Ref.member(handle).absoluteString))")
+        }
+        return out
+    }
+
+    private static func within(_ r: NSRange, _ spans: [NSRange]) -> Bool {
+        spans.contains { NSIntersectionRange($0, r).length == r.length }
+    }
+
+    /// "@Atlas [Grokbot]", a handle as shown its member chose (MB-948), linked first, longest first and in any case, as
+    /// core reads it (board.shown_mentions). A display name that wasn't chosen ("@James Briggs") isn't one.
+    private static func asShown(_ text: String, _ shown: [(name: String, handle: String)]) -> String {
+        let names = shown.sorted { $0.name.count > $1.name.count }
+        guard !names.isEmpty, text.contains("@"), let re = try? NSRegularExpression(
+            pattern: #"(?<![\w@/.`*\[])@("# + names.map { NSRegularExpression.escapedPattern(for: $0.name) }.joined(separator: "|")
+                + #")(?![\w-])"#, options: .caseInsensitive) else { return text }
+        let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
+        let links = link.matches(in: text, range: all).map(\.range), codes = code.matches(in: text, range: all).map(\.range)
+        var out = text
+        for m in re.matches(in: text, range: all).reversed() where !within(m.range, codes) {
+            let typed = ns.substring(with: m.range(at: 1))
+            guard let range = Range(m.range, in: out),
+                  let handle = names.first(where: { $0.name.caseInsensitiveCompare(typed) == .orderedSame })?.handle else { continue }
+            let words = "**@" + typed.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]") + "**"
+            out.replaceSubrange(range, with: within(m.range, links) ? words : "[\(words)](\(Ref.member(handle).absoluteString))")
         }
         return out
     }

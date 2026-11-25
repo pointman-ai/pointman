@@ -17,7 +17,7 @@ use gpui::{Context, Window};
 use next_board::Post;
 
 use super::Root;
-use super::post_menu::{REACTIONS, post_link};
+use super::post_menu::REACTIONS;
 
 /// the keys.toml actions this module does
 pub const KEYS: [&str; 10] = [
@@ -28,7 +28,7 @@ pub const KEYS: [&str; 10] = [
 /// the keys an archived thread refuses here (ThreadArchiveKeys.changes)
 const CHANGES: [&str; 3] = ["post.react", "post.reply", "post.link_task"];
 
-pub const ARCHIVED: &str = "This thread is archived: unarchive it first";
+pub const ARCHIVED: &str = "This channel is archived: unarchive it first";
 
 /// What r waits with, on the status line: which number is which reaction (ReactKeysHint), then esc.
 pub fn react_hint() -> String {
@@ -73,7 +73,7 @@ impl Root {
                 self.status = "Copied the post".into();
             }
             "post.copy_link" => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(post_link(thread, post)));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.post_link(thread, post)));
                 self.status = "Copied the post's link".into();
             }
             "post.react" => {
@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(clip(cx).as_deref(), Some("yank me"));
         assert_eq!(status(&root, cx), "Copied the post");
         assert!(run(&root, cx, "post.copy_link"));
-        assert_eq!(clip(cx), Some(post_link(&thread, &post)));
+        assert_eq!(clip(cx), Some(crate::links::post(&thread, &post, None)));
         assert_eq!(status(&root, cx), "Copied the post's link");
     }
 
@@ -392,7 +392,7 @@ mod tests {
     fn z_opens_a_posts_long_files_then_folds_them(cx: &mut gpui::TestAppContext) {
         let (root, cx, fixture, thread, _) = window(cx);
         let patch = format!("@@ -1,25 +1,25 @@\n{}", (0..25).map(|i| format!("+line {i}")).collect::<Vec<_>>().join("\n"));
-        let post: next_board::Post = serde_json::from_value(serde_json::json!({"id": "post_79001", "thread": {"id": thread},
+        let post: next_board::Post = serde_json::from_value(serde_json::json!({"id": "post_79001", "channel": {"id": thread},
             "author": {"id": "mem_20805", "name": "velocity"}, "createdAt": "2026-11-12T04:00:00Z",
             "blocks": [{"id": "block_79001", "code": {"diff": {"files": [{"path": "big.rs", "status": "modified", "patch": patch}]}}}]}))
         .expect("a post");
@@ -462,8 +462,8 @@ mod tests {
         cx.update(|window, cx| window.focus(&root.read(cx).focus));
         cx.update(|window, cx| root.update(cx, |r, cx| r.run("panels.split_right", window, cx)));
         draw(cx);
-        assert!(key(&root, cx, "1"), "the new panel's picker: Thread");
-        root.update(cx, |r, _| r.open_item(1));
+        assert!(key(&root, cx, "1"), "the new panel's picker: Channel");
+        root.update(cx, |r, _| r.open_place(super::super::Place::Channel("ch_30002".into())));
         draw(cx);
         assert!(run(&root, cx, "thread.select_post"), "a post picked in the window's thread");
         let other = root.read_with(cx, |r, _| {

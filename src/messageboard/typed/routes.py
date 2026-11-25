@@ -115,6 +115,11 @@ def message(full_name: str):
     return symbol_database.Default().GetSymbol(full_name.lstrip("."))
 
 
+def enum_prefix(enum) -> str:
+    """What every value of an enum starts with (Priority: PRIORITY_), the part people leave off (`--priority high`)."""
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", enum.name).upper() + "_"
+
+
 def from_text(field, text: str):
     """A path or query value, given as text, as its field's JSON: a Ref as {"id"} when the text is shaped as an id
     (task_412), else as {"name"} (MB-12, a leading @ or # off); a date as YYYY-MM-DD; true or false, numbers and enums
@@ -124,7 +129,7 @@ def from_text(field, text: str):
         if field.type == field.TYPE_BOOL:
             return {"true": True, "false": False, "1": True, "0": False}.get(text.lower(), text)
         if field.enum_type is not None:
-            prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", field.enum_type.name).upper() + "_"
+            prefix = enum_prefix(field.enum_type)
             names = {v.name for v in field.enum_type.values}
             return text if text in names else prefix + text.upper() if prefix + text.upper() in names else text
         if field.cpp_type in (field.CPPTYPE_INT32, field.CPPTYPE_UINT32, field.CPPTYPE_DOUBLE, field.CPPTYPE_FLOAT):

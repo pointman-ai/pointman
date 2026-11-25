@@ -1,5 +1,5 @@
 """An extension's own slash commands and the posts it answers with (MB-276; thread 649 [3966], [3970]):
-`/tally bump 3` in a thread runs its command on the machine it's on, the machine's post shows the answer's
+`/tally bump 3` in a channel runs its command on the machine it's on, the machine's post shows the answer's
 text and blocks, and a tap on one of its buttons runs that command as the person who tapped it."""
 
 import time
@@ -12,7 +12,8 @@ from messageboard.server import db, pane_agents
 from tests.conftest import put_in_catalogue
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_charts import loss_spec
-from tests.test_v1 import app_token, general_id, new_thread, ok
+from tests.fake_waker import channel
+from tests.test_v1 import app_token, ok
 
 WS = "/v1/workspaces/ws_1"
 
@@ -146,22 +147,23 @@ def installed(env, machine="studio"):
     assert r.status_code < 300, r.text
 
 
-def thread(env) -> str:
-    return new_thread(env["client"], env["iphone"], "Counts", "hi")["id"]
+def counts(env) -> str:
+    """A new channel of James's to run commands in: its id, ch_N."""
+    return f"ch_{channel(env['data'], 'Counts', 'james', 'hi')}"
 
 
-def say(env, thr: str, text: str, who=None):
-    """`text` posted in thread `thr` (CreatePost), as James's iPhone unless `who`."""
-    return env["client"].post(f"{WS}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]},
+def say(env, ch: str, text: str, who=None):
+    """`text` posted in channel `ch` (CreatePost), as James's iPhone unless `who`."""
+    return env["client"].post(f"{WS}/posts", json={"channel": {"id": ch}, "blocks": [{"text": {"markdown": text}}]},
                               headers=who or env["iphone"])
 
 
-def didnt_run(env, thr: str, r) -> str:
-    """A refused command stays in the thread as written, with @board's "Didn't run: …" in its side thread (MB-718): the
+def didnt_run(env, r) -> str:
+    """A refused command stays in the channel as written, with @board's "Didn't run: …" in its thread (MB-718): the
     refusal's words."""
     assert r.status_code == 201, r.text
     side = ok(env["client"].get(f"{WS}/posts", headers=env["iphone"],
-                                params={"thread": thr, "side_of": r.json()["post"]["id"]}))["posts"][1:]
+                                params={"in_thread": r.json()["post"]["id"]}))["posts"][1:]
     assert len(side) == 1 and side[0]["author"]["name"].lower() == "board", side
     return words(side[0]).removeprefix("Didn't run: ")
 
@@ -237,14 +239,14 @@ def test_the_menu_says_which_form_a_verb_opens(tally):
 def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally):
     c, james = tally["client"], tally["iphone"]
     installed(tally)
-    thr = thread(tally)
+    ch = counts(tally)
 
     def post(text):
-        return say(tally, thr, text)
+        return say(tally, ch, text)
 
     def mentioned() -> dict:
-        """James's unread mentions in general (ListUnreadMentions)."""
-        return ok(c.get(f"{WS}/channels/{general_id(c, james)}/mentions", headers=james))
+        """James's unread mentions in the channel the commands run in (ListUnreadMentions)."""
+        return ok(c.get(f"{WS}/channels/{ch}/mentions", headers=james))
 
     r = post("/tally bump 3")
     assert r.status_code == 201, r.text
@@ -255,9 +257,9 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     assert ran(p)["machine"]["name"] == "studio" and ran(p)["command"] == "tally.bump"
     assert mentioned() == {}
     # wrong verbs and params are said at once; another word is an ordinary post
-    assert "usage, bump" in didnt_run(tally, thr, post("/tally frob"))
-    assert "integer" in didnt_run(tally, thr, post("/tally bump lots"))
-    didnt_run(tally, thr, post("/tally bump"))                         # by is required
+    assert "usage, bump" in didnt_run(tally, post("/tally frob"))
+    assert "integer" in didnt_run(tally, post("/tally bump lots"))
+    didnt_run(tally, post("/tally bump"))                         # by is required
     assert words(post("/nottally hi").json()["post"]) == "/nottally hi"
 
     job = claim_and_finish(tally, "tally.bump", status="done", result={
@@ -295,8 +297,8 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
 
 def test_a_first_answer_that_fails_says_why(tally):
     installed(tally)
-    thr = thread(tally)
-    p = ok(say(tally, thr, "/tally usage"), 201)["post"]
+    ch = counts(tally)
+    p = ok(say(tally, ch, "/tally usage"), 201)["post"]
     claim_and_finish(tally, "tally.usage", status="failed", message="no counters yet")
     now = got(tally, p["id"])["post"]
     assert words(now) == "Tally couldn't do `/tally …`: no counters yet" and ran(now)["state"] == "STATE_FAILED"
@@ -327,16 +329,16 @@ def a_device(env, token_name: str = "iPhone") -> int:
                         (james, token, f"fp-{token_name}", time.time())).fetchone()[0]
 
 
-def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
+def test_an_answer_opens_its_pane_beside_the_channel_for_whoever_asked(tally):
     """EXT-16 (docs/dev/review.md, "Opening one"): `/review`'s answer opens the review pane."""
     put_in_catalogue(tally["data"] / "board.db",
                      {"extension.toml": (TALLY + PANES).replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
     device = a_device(tally)
     installed(tally)
-    thr = thread(tally)
+    ch = counts(tally)
 
     def ask(pane):
-        p = ok(say(tally, thr, "/tally usage"), 201)["post"]
+        p = ok(say(tally, ch, "/tally usage"), 201)["post"]
         assert ran(p)["askedOn"] == {"id": f"dev_{device}", "name": "iphone"}
         claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": pane})
         return got(tally, p["id"])["post"]
@@ -359,7 +361,7 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
         assert any(p.startswith("pane: ") and why in p for p in now["problems"]), now
     # from an app with no device key (or an agent, or the CLI) the answer's posted, and no pane opens
     other = app_token(tally["data"], "james", "iPad")
-    p = ok(say(tally, thr, "/tally usage", other), 201)["post"]
+    p = ok(say(tally, ch, "/tally usage", other), 201)["post"]
     assert "askedOn" not in ran(p)
     claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": {"open": "counters"}})
     now = got(tally, p["id"])["post"]
@@ -368,9 +370,9 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
 
 
 def test_nowhere_to_run_it(tally):
-    thr = thread(tally)
-    r = say(tally, thr, "/tally usage")
-    assert "isn't on any machine here" in didnt_run(tally, thr, r)
+    ch = counts(tally)
+    r = say(tally, ch, "/tally usage")
+    assert "isn't on any machine here" in didnt_run(tally, r)
 
 
 def test_a_panel_on_the_telemetry_board(tally):
@@ -418,11 +420,11 @@ def test_an_agent_posts_one_too(tally):
     from tests.test_board import call
 
     installed(tally)
-    thr = int(thread(tally).split("_")[1])
-    text, err = call(tally["client"], tally["scene"], "create_post", thread=thr, blocks=["/tally bump 2"])
+    ch = counts(tally)
+    text, err = call(tally["client"], tally["scene"], "create_post", channel=ch, blocks=["/tally bump 2"])
     assert not err and "Tally is working on `/tally bump`" in text, text
     assert c_job(tally, "tally.bump")["params"] == {"by": 2}
-    text, err = call(tally["client"], tally["scene"], "create_post", thread=thr, blocks=["/tally frob"])
+    text, err = call(tally["client"], tally["scene"], "create_post", channel=ch, blocks=["/tally frob"])
     assert not err and "/tally frob" in text and "refused: " in text and "usage, bump" in text, text          # posted as written; @board says why it didn't run
 
 
@@ -437,17 +439,17 @@ def test_a_command_any_machine_runs_on_the_first_and_one_still_asks(tally):
         'slash = "usage"', 'slash = "usage"\nmachines = "any"').replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
     installed(tally, "studio")
     installed(tally, "air")
-    thr = thread(tally)
+    ch = counts(tally)
 
     def post(text):
-        return say(tally, thr, text)
+        return say(tally, ch, text)
 
     r = post("/tally usage")
     assert r.status_code == 201, r.text
     assert ran(r.json()["post"])["machine"]["name"] == "air"                 # the first by name
     assert ran(post("/tally usage studio").json()["post"])["machine"]["name"] == "studio"
     r = post("/tally bump 3")
-    assert "which machine? It's on air, studio" in didnt_run(tally, thr, r)
+    assert "which machine? It's on air, studio" in didnt_run(tally, r)
     r = post("/tally bump 3 studio")
     assert r.status_code == 201 and ran(r.json()["post"])["machine"]["name"] == "studio"
     jobs = rows_of(tally, "SELECT kind, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind LIKE 'tally.%' ORDER BY id")
@@ -469,8 +471,8 @@ def test_an_answer_opens_an_all_pane_with_no_machine(tally):
         'opens = ["command"]', 'opens = ["command"]\nmachines = "all"').replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
     device = a_device(tally)
     installed(tally)
-    thr = thread(tally)
-    p = ok(say(tally, thr, "/tally usage"), 201)["post"]
+    ch = counts(tally)
+    p = ok(say(tally, ch, "/tally usage"), 201)["post"]
     claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": {"open": "counters"}})
     now = ran(got(tally, p["id"])["post"])
     assert now["pane"]["open"] == "counters", now
@@ -491,10 +493,10 @@ def test_a_command_any_machine_runs_where_a_node_is_online(tally):
     c = tally["client"]
     installed(tally, "studio")                       # the Mac's node, bound to the studio
     installed(tally, "air")                          # the Air, first by name, last heard of an hour ago
-    thr = thread(tally)
+    ch = counts(tally)
 
     def ran_on(text):
-        r = say(tally, thr, text)
+        r = say(tally, ch, text)
         assert r.status_code == 201, r.text
         return ran(r.json()["post"])["machine"]["name"]
 

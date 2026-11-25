@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// MCP servers as extensions (thread 10562 [10780]): the servers among the workspace's extensions as core sends
+/// MCP servers as extensions (channel 10562 [10780]): the servers among the workspace's extensions as core sends
 /// them, the form's checks, what a Save sends (the whole server, then grants), which servers an agent gets, an
 /// agent's extensions, an install to every machine, and the calls against a stand-in core with its routes.
 @MainActor
@@ -50,7 +50,7 @@ final class McpServersTests: XCTestCase {
         XCTAssertEqual(McpText.servers(for: "cairn", on: nil, in: list).map(\.name), ["linear", "memory"], "no machine set: wherever it runs")
     }
 
-    /// The form says the first thing that stops a Save, in words: core's own rules (thread 10562 [10577], [10586]).
+    /// The form says the first thing that stops a Save, in words: core's own rules (channel 10562 [10577], [10586]).
     func testTheFormSaysWhatsWrongFirst() {
         var d = McpServerDraft()
         XCTAssertEqual(d.problem, "Give it a name.")
@@ -95,7 +95,7 @@ final class McpServersTests: XCTestCase {
         XCTAssertNil(s.problem)
     }
 
-    /// A Save sends the whole server, as pm-cli's (thread 10562 [10795]): an http one's transport, URL, `oauth` and
+    /// A Save sends the whole server, as pm-cli's (channel 10562 [10795]): an http one's transport, URL, `oauth` and
     /// headers as `secret:` references; a stdio one's command, its arguments split as a shell would, and its
     /// environment; no machines (every node) or the machines picked. Never its agents: they're grants of their own.
     func testThePutSendsTheWholeServer() throws {
@@ -217,6 +217,14 @@ final class McpServersTests: XCTestCase {
         XCTAssertEqual(McpText.agents(memory.agents), "No agents yet")
         XCTAssertEqual(McpText.nodes(memory.nodes), "nixos")
         XCTAssertFalse(McpText.needsSignIn(memory, machines: machines))
+    }
+
+    /// ⌫ on a header's or variable's rows asks first, in the words Pointman Next asks with.
+    func testRemovingAHeaderAsksFirst() {
+        XCTAssertEqual(McpText.removeSecretTitle(key: "Authorization", http: true), "Remove the header Authorization?")
+        XCTAssertEqual(McpText.removeSecretTitle(key: " ", http: true), "Remove this header?")
+        XCTAssertEqual(McpText.removeSecretTitle(key: "API_KEY", http: false), "Remove the variable API_KEY?")
+        XCTAssertEqual(McpText.removeSecretWhy, "It comes off this server's form, and nothing changes until you save. Its secret stays in the vault.")
     }
 
     /// A node that doesn't give a server to its agents says why in its health (`mcp-server/<name>`, mcpnode [10612]):
@@ -794,7 +802,7 @@ final class McpCore: @unchecked Sendable {
     }
 }
 
-/// Clients as extensions, and kinds this app doesn't know (loupe, thread 10873 [11045]): `kind` is a plain string, so a
+/// Clients as extensions, and kinds this app doesn't know (loupe, channel 10873 [11045]): `kind` is a plain string, so a
 /// list with a made-up kind decodes and its other entries show; a client says on each machine whether it's yours or
 /// added, and Add and Remove change only Pointman's copy.
 @MainActor

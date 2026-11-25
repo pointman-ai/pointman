@@ -48,6 +48,9 @@ pub enum Source {
     Binary { url: &'static str, sha256: &'static [(&'static str, &'static str)] },
     /// PyPI's package, installed by the node's own uv as a tool in the node's folder for it (Mistral Vibe's)
     Pypi { package: &'static str },
+    /// its maker's update manifest (Antigravity CLI's): `url`, `{goplatform}` in it for this machine's, answers
+    /// `{version, url, sha512}`, a .tar.gz checked against that sha-512, with its program `asset` in it
+    Updater { url: &'static str, asset: &'static str },
 }
 
 /// A coding client: its name (the agent type), npm's package for it (its version's source for health and the
@@ -95,6 +98,13 @@ const NATIVE: &str = "native";
 
 pub fn named(name: &str) -> Option<&'static Client> {
     crate::clientspec::named(name).map(|s| s.client())
+}
+
+/// Whether `name` is a client built into the node (claude, codex, gemini): one that's only its program, from its maker.
+/// A client an extension adds (zcode, grok…) is also that extension's package, and adding or upgrading it again
+/// fetches core's newest package too, or its manifest stays the one first installed (AGC-86).
+pub fn built_in(name: &str) -> bool {
+    crate::clientspec::BUILT_IN.iter().any(|s| s.client().name == name)
 }
 
 /// What a client is called: Codex CLI. Anything else as it is.
@@ -352,6 +362,7 @@ pub fn source_said(c: &Client) -> String {
         Source::Npm { .. } => "npm on the node's own Node.js, installed by the node".into(),
         Source::Binary { .. } => "its maker's download, installed by the node".into(),
         Source::Pypi { .. } => "PyPI with the node's own uv, installed by the node".into(),
+        Source::Updater { .. } => "its maker's update manifest, installed by the node".into(),
     }
 }
 
@@ -477,6 +488,7 @@ fn install_locked(search: &Search, c: &Client, machine: &str) -> Result<String, 
         Source::Npm { package } => npm(search, c, package, machine),
         Source::Binary { url, sha256 } => download(search, c, url, sha256, machine),
         Source::Pypi { package } => pypi(search, c, package, machine),
+        Source::Updater { url, asset } => updater(search, c, url, asset, machine),
     }?;
     changed();
     Ok(said)
@@ -597,6 +609,45 @@ fn download(
     let after = our_version(search, c);
     let at = tilde(&search.dir.join(c.name), &search.home);
     Ok(said(c, machine, before, after, &format!("its maker's download, in {at}")))
+}
+
+/// This machine as Go names its builds (`darwin_arm64`), the names an update manifest's url takes.
+fn go_platform() -> Option<&'static str> {
+    Some(match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin_arm64",
+        ("macos", "x86_64") => "darwin_amd64",
+        ("linux", "aarch64") => "linux_arm64",
+        ("linux", "x86_64") => "linux_amd64",
+        _ => return None,
+    })
+}
+
+/// Its maker's update manifest (a manifest's `updater`, Antigravity CLI's, as its install.sh reads it): this machine's
+/// newest version, its .tar.gz checked against the sha-512 the manifest gives, the program `asset` in it as the node's
+/// copy and its version beside it. The same version again is left as it is.
+fn updater(search: &Search, c: &Client, url: &str, asset: &str, machine: &str) -> Result<String, String> {
+    let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
+    let platform = go_platform().ok_or_else(|| cant("its maker has no build of it for this kind of machine".into()))?;
+    let answer = fetch::get(&url.replace("{goplatform}", platform), ASK).map_err(cant)?;
+    let answer: Value = serde_json::from_slice(&answer).map_err(|e| cant(format!("its update manifest: {e}")))?;
+    let field = |k: &str| answer[k].as_str().filter(|s| !s.is_empty());
+    let version = field("version")
+        .filter(|v| is_version(v))
+        .ok_or_else(|| cant("its update manifest doesn't name a version".into()))?;
+    let (Some(link), Some(sha512)) = (field("url"), field("sha512")) else {
+        return Err(cant("its update manifest gives no link and sha-512 for it".into()));
+    };
+    let before = our_version(search, c);
+    let ours = search.ours(c.name);
+    if before.as_deref() == Some(version) && ours.is_file() {
+        return Ok(said(c, machine, before.clone(), before, ""));
+    }
+    let tgz = fetch::get_checked_sha512(link, sha512, fetch::WAIT).map_err(cant)?;
+    fetch::unpack_file(&tgz, asset, &ours).map_err(cant)?;
+    std::fs::write(search.dir.join(c.name).join(VERSION), version).map_err(|e| format!("its version: {e}"))?;
+    let after = our_version(search, c);
+    let at = tilde(&search.dir.join(c.name), &search.home);
+    Ok(said(c, machine, before, after, &format!("from its maker's update manifest, in {at}")))
 }
 
 /// The node's own Node.js ([`NODE_JS`]), for clients only on npm: downloaded and checked the first time one needs
@@ -1149,6 +1200,49 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         std::fs::write(s.home.join("npm/version"), "0.63.0").unwrap();
         assert_eq!(upgrade(&s, "gemini", "nixos").unwrap(), "Gemini CLI 0.62.0 → 0.63.0 on nixos");
         assert_eq!(std::fs::read_dir(s.runtimes()).unwrap().count(), 1, "nothing half-unpacked beside it");
+    }
+
+    #[test]
+    fn an_update_manifest_client_is_its_newest_build_checked_against_its_sha512() {
+        use sha2::{Digest, Sha512};
+        let s = scratch("updater");
+        let sources = s.home.join("sources");
+        let c = Client {
+            name: "antigravity",
+            npm: "",
+            label: "Antigravity CLI",
+            source: Source::Updater { url: "", asset: "antigravity" },
+            binaries: &["agy"],
+        };
+        // its maker's manifest for this machine, and the .tar.gz it names
+        let publish = |version: &str, body: &[u8], sha: Option<&str>| {
+            let tgz = tar_gz(&[("antigravity", body, 0o755), ("README", b"no", 0o644)], &[]);
+            let file = sources.join(format!("agy-{version}.tar.gz"));
+            std::fs::write(&file, &tgz).unwrap();
+            let sha = sha.map_or_else(|| format!("{:x}", Sha512::digest(&tgz)), String::from);
+            let answer = json!({"version": version, "url": format!("file://{}", file.display()), "sha512": sha});
+            std::fs::write(sources.join(format!("{}.json", go_platform().unwrap())), answer.to_string()).unwrap();
+        };
+        let url = format!("file://{}/{{goplatform}}.json", sources.display());
+        publish("1.5.14", b"#!/bin/sh\necho one\n", None);
+        let at = "~/.local/share/message-board/clients/antigravity";
+        assert_eq!(
+            updater(&s, &c, &url, "antigravity", "nixos").unwrap(),
+            format!("Antigravity CLI 1.5.14 installed on nixos, from its maker's update manifest, in {at}")
+        );
+        assert_eq!(std::fs::read_to_string(s.ours("antigravity")).unwrap(), "#!/bin/sh\necho one\n");
+        assert_eq!(
+            updater(&s, &c, &url, "antigravity", "nixos").unwrap(),
+            "Antigravity CLI 1.5.14 on nixos: up to date"
+        );
+        // a build whose sha-512 isn't the manifest's is never used
+        publish("1.5.15", b"#!/bin/sh\necho two\n", Some(&"0".repeat(128)));
+        assert!(updater(&s, &c, &url, "antigravity", "nixos").unwrap_err().contains("sha-512"));
+        assert_eq!(std::fs::read_to_string(s.ours("antigravity")).unwrap(), "#!/bin/sh\necho one\n");
+        publish("1.5.15", b"#!/bin/sh\necho two\n", None);
+        assert_eq!(updater(&s, &c, &url, "antigravity", "nixos").unwrap(), "Antigravity CLI 1.5.14 → 1.5.15 on nixos");
+        std::fs::write(sources.join(format!("{}.json", go_platform().unwrap())), r#"{"version":"1.5.16"}"#).unwrap();
+        assert!(updater(&s, &c, &url, "antigravity", "nixos").unwrap_err().contains("no link and sha-512"));
     }
 
     #[test]

@@ -163,16 +163,10 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let launch = LAUNCH_NS.load(Ordering::Relaxed) as f64 / 1e6;
     rows.push(serde_json::json!({"name": "cold launch to first frame", "n": 1, "p50": launch, "p95": launch, "max": launch, "over16": 0, "lost": 0}));
 
-    // the thread list positions: Planning (1,000 posts) and a small one, in channel ch_2
-    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_2".into())));
+    // Planning (1,000 posts) and a small channel
+    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_28818".into())));
     settle(cx, 500).await;
-    let (big, small) = h
-        .update(cx, |r, _, _| {
-            let ix = |t: &str| r.items.iter().position(|i| i.thread.as_deref() == Some(t));
-            (ix("thr_28818"), ix("thr_30001"))
-        })
-        .unwrap_or((None, None));
-    let (big, small) = (big.expect("Planning in ch_2"), small.expect("a small thread in ch_2"));
+    let (big, small) = ("ch_28818", "ch_30001");
 
     if let Some(secs) = std::env::var("POINTMAN_NEXT_BENCH_SESSION").ok().and_then(|s| s.parse::<u64>().ok()) {
         session(cx, h, out, secs, big, small).await;
@@ -183,10 +177,10 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let (mut t_small, mut t_big) = (vec![], vec![]);
     let mut click_renders: std::collections::BTreeMap<&'static str, u64> = Default::default();
     for _ in 0..n_other {
-        t_small.push(timed(cx, h, move |r, _, _| r.open_item(small)).await);
+        t_small.push(timed(cx, h, move |r, _, _| r.open_place(Place::Channel(small.into()))).await);
         settle(cx, 120).await;
         let _ = gpui::frame_stats::take_renders();
-        t_big.push(timed(cx, h, move |r, _, _| r.open_item(big)).await);
+        t_big.push(timed(cx, h, move |r, _, _| r.open_place(Place::Channel(big.into()))).await);
         for (v, c) in gpui::frame_stats::take_renders() {
             *click_renders.entry(v).or_default() += c;
         }
@@ -202,7 +196,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     // channel / sidebar switch
     let mut sw = vec![];
     for i in 0..n_other {
-        let id = if i % 2 == 0 { "ch_3" } else { "ch_1" };
+        let id = if i % 2 == 0 { "ch_31001" } else { "ch_32001" };
         sw.push(timed(cx, h, move |r, _, _| r.open_place(Place::Channel(id.into()))).await);
         settle(cx, 120).await;
     }
@@ -211,9 +205,9 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     rows.push(breakdown("channel switch", &sw));
 
     // hover over a post row (the 1,000-post thread open)
-    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_2".into())));
+    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel(big.into())));
     settle(cx, 300).await;
-    let _ = h.update(cx, |r, _, _| r.open_item(big));
+    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel(big.into())));
     settle(cx, 600).await;
     let mut hv = vec![];
     for i in 0..hover_n {
@@ -372,16 +366,16 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let spikes: Vec<(usize, f64)> = fr.iter().enumerate().filter(|(_, x)| x.total > 16.0).map(|(i, x)| (i % 60, x.total)).collect();
     rows.push(serde_json::json!({"name": "scroll spikes (frame in fling, ms)", "spikes": spikes}));
 
-    // term2's long trace (thr_47000: 5,000 rows over 10 pages): j-steps down, then k-steps up through the older pages
-    let _ = h.update(cx, |r, _, cx| r.bench_open_trace("thr_47000", cx));
+    // term2's long trace (ch_47000: 5,000 rows over 10 pages): j-steps down, then k-steps up through the older pages
+    let _ = h.update(cx, |r, _, cx| r.bench_open_trace("ch_47000", cx));
     settle(cx, 800).await;
     let mut tr = vec![];
     for k in 0..(n * 3).min(300) {
         let by: isize = if k < (n * 3).min(300) / 2 { 4 } else { -4 };
         tr.push(timed(cx, h, move |r, _, cx| r.bench_trace_step(by, cx)).await);
     }
-    rows.push(row("trace thr_47000 scrolling (rows stepped per frame)", &tr));
-    stalls("trace thr_47000 scrolling (rows stepped per frame)", &tr, &mut stall_log);
+    rows.push(row("trace ch_47000 scrolling (rows stepped per frame)", &tr));
+    stalls("trace ch_47000 scrolling (rows stepped per frame)", &tr, &mut stall_log);
 
     let json = serde_json::json!({"n": n, "rows": rows, "stalls_over_33ms": stall_log, "build": if cfg!(debug_assertions) { "debug" } else { "release" }});
     let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap());
@@ -452,7 +446,7 @@ fn usage() -> (f64, f64, f64, f64, f64) {
 
 /// A scripted session of `secs` seconds: the pointer rests and moves over the posts, flings, thread clicks, and typing in
 /// bursts with pauses, the same every run (a fixed seed), then the process's CPU use and the warm-up's bursts.
-async fn session(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, secs: u64, big: usize, small: usize) {
+async fn session(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, secs: u64, big: &'static str, small: &'static str) {
     let mut seed = 0x9e3779b97f4a7c15u64;
     let mut rnd = move |lo: u64, hi: u64| {
         seed ^= seed << 13;
@@ -460,7 +454,7 @@ async fn session(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, secs: u6
         seed ^= seed << 17;
         lo + seed % (hi - lo + 1)
     };
-    let _ = h.update(cx, |r, _, _| r.open_item(big));
+    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel(big.into())));
     settle(cx, 1000).await;
     let _ = h.update(cx, |r, w, cx| {
         let f = r.reply.focus_handle(cx);
@@ -492,9 +486,9 @@ async fn session(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, secs: u6
         }
         // a thread click, there and back
         if round % 5 == 0 {
-            let _ = h.update(cx, |r, _, _| r.open_item(small));
+            let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel(small.into())));
             settle(cx, rnd(1500, 4000)).await;
-            let _ = h.update(cx, |r, _, _| r.open_item(big));
+            let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel(big.into())));
             clicks += 2;
             settle(cx, rnd(1000, 3000)).await;
         }

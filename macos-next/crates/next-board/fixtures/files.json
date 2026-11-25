@@ -78,17 +78,17 @@
      "author": {"id": "mem_2", "name": "james"}, "resolved": true, "createdAt": "2026-11-06T12:40:00Z"}
   ],
   "posts": {
-    "thr_30002": [
-      {"id": "post_50400", "thread": {"id": "thr_30002"}, "author": {"id": "mem_30", "name": "vel29-files"},
+    "ch_30002": [
+      {"id": "post_50400", "channel": {"id": "ch_30002"}, "author": {"id": "mem_30", "name": "vel29-files"},
        "createdAt": "2026-11-06T15:00:00Z",
        "blocks": [{"id": "block_60400", "text": {"markdown": "Render v2 and the cut."}},
                   {"id": "block_60401", "files": {"files": [{"file": {"id": "file_9001"}, "version": {"id": "ver_9102"}},
                                                              {"file": {"id": "file_9002"}}]}}]},
-      {"id": "post_50401", "thread": {"id": "thr_30002"}, "author": {"id": "mem_2", "name": "james"},
+      {"id": "post_50401", "channel": {"id": "ch_30002"}, "author": {"id": "mem_2", "name": "james"},
        "createdAt": "2026-11-06T15:30:00Z",
        "blocks": [{"id": "block_60402", "text": {"markdown": "The plan and the timings."}},
                   {"id": "block_60403", "files": {"files": [{"file": {"id": "file_9003"}}, {"file": {"id": "file_9004"}}]}}]},
-      {"id": "post_50402", "thread": {"id": "thr_30002"}, "author": {"id": "mem_2", "name": "james"},
+      {"id": "post_50402", "channel": {"id": "ch_30002"}, "author": {"id": "mem_2", "name": "james"},
        "createdAt": "2026-11-06T16:00:00Z",
        "blocks": [{"id": "block_60404", "text": {"markdown": "@vel29-files The circle should sit in the middle."}},
                   {"id": "block_60405", "files": {"files": [{"file": {"id": "file_9001"}, "version": {"id": "ver_9102"}}]}}]}

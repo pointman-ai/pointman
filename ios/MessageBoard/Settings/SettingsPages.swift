@@ -3,11 +3,11 @@ import SwiftUI
 import UIKit
 #endif
 
-// Settings' pages (James, thread 649 [9157]: "massively improve the settings tab and structure"; the proposal,
+// Settings' pages (James, channel 649 [9157]: "massively improve the settings tab and structure"; the proposal,
 // [9171]–[9173], and loupe's picks, [9176]): an account card and the pages, the same names in the same order on
 // the Mac (a sidebar, as System Settings) and on the iPhone and iPad (a list, most used first). Each setting is
 // an item on one page, with words to find it by: the search on both, and its row's stop on the Mac. MCP servers
-// are among the extensions (thread 10562 [10780]), with their form in place of the list on the Mac.
+// are among the extensions (channel 10562 [10780]), with their form in place of the list on the Mac.
 
 enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
     case account, general, appearance, keys, terminals, agents, machines, security, advanced

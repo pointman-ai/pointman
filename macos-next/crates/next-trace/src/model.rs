@@ -145,7 +145,7 @@ impl Trace {
             totals: v.totals.as_option().map(Totals::from_pb).unwrap_or_default(),
             spans,
             compact: v.compact,
-            thread: v.thread.as_option().map(|t| t.id.clone()),
+            thread: v.channel.as_option().map(|t| t.id.clone()),
         }
     }
 
@@ -212,9 +212,9 @@ impl Trace {
         Trace { started: Some(old_start), totals, spans, ..self }
     }
 
-    /// the thread's number: `thr_21420` → 21420
+    /// the thread's number: `ch_21420` → 21420
     pub fn thread_number(&self) -> Option<u64> {
-        self.thread.as_deref().and_then(|t| t.trim_start_matches("thr_").parse().ok())
+        self.thread.as_deref().and_then(|t| t.trim_start_matches("ch_").parse().ok())
     }
 }
 
@@ -1270,7 +1270,7 @@ mod tests {
     #[test]
     fn the_fixture_trace_reads() {
         let b = next_board::fixture();
-        let v = b.borrow().trace("thr_28818").unwrap();
+        let v = b.borrow().trace("ch_28818").unwrap();
         let t = Trace::from_pb(&v);
         assert!(t.live);
         assert_eq!(t.spans.len(), 554);

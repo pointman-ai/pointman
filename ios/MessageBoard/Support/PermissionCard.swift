@@ -1,7 +1,7 @@
 import SwiftUI
 
 // A permission rule asked for in ~/.claude/settings.json, as a card (MB-336; docs/dev/permissions.md,
-// James in thread 4841 [5113]). An agent (or `pointman permissions request`) names one rule; core
+// James in channel 4841 [5113]). An agent (or `pointman permissions request`) names one rule; core
 // posts it with `permission` on the post. Approve signs `permission.add` with this device's key, as a
 // terminal's open is signed, and core hands the signature to the machine's node unchanged, which checks
 // it against the devices pinned there before it writes the rule. Not now declines it, unsigned. The card
@@ -54,8 +54,10 @@ enum PermissionSigning {
 }
 
 extension Notification.Name {
-    /// A permission card's keys from the thread (the Mac's selected post): `object` is a PermissionCardKey.
+    /// A permission card's keys from the channel (the Mac's selected post): `object` is a PermissionCardKey.
     static let permissionCardKey = Notification.Name("permissionCardKey")
+    /// Return on the Mac's selected post, for its decision card's "Sign in to <it>" (EXT-173): `object` is its id.
+    static let decisionSignInKey = Notification.Name("decisionSignInKey")
 }
 
 /// A selected post's A or N, for its permission card.
@@ -68,7 +70,7 @@ struct PermissionCard: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let permission: PermissionRequest
-    /// the card as core answered the tap, before the event or the thread's reload has it
+    /// the card as core answered the tap, before the event or the channel's reload has it
     @State private var answered: PermissionRequest?
     @State private var sending: Bool = false
     /// sent again after a lost connection, and that's taken a while (TryingAgain)
@@ -110,7 +112,7 @@ struct PermissionCard: View {
             if canDecide { buttons }
             if canDecide, sending, tryingAgain { TryingAgainLine() }
             if let late {               // by the buttons, where the tap was: a grey caption read as nothing happening
-                Label(late, systemImage: "exclamationmark.circle")    // (James, thread 1018 [13727], [13732])
+                Label(late, systemImage: "exclamationmark.circle")    // (James, channel 1018 [13727], [13732])
                     .font(.callout).foregroundStyle(Tone.warm)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("permission-late")
@@ -123,7 +125,7 @@ struct PermissionCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("permission-card")
         .task(id: p.state) { if p.isAdding { await follow() } }
-        // by keyboard: the thread's selected post, A approves, N says not now
+        // by keyboard: the channel's selected post, A approves, N says not now
         .onReceive(NotificationCenter.default.publisher(for: .permissionCardKey)) { note in
             guard let key = note.object as? PermissionCardKey, key.message == message.id, canDecide, !sending else { return }
             Task { if key.allow { await approve() } else { await decline() } }

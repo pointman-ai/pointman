@@ -1,10 +1,6 @@
 {
  "pipeline": "P1",
- "version": 1,
- "model": "jev-v1",
- "fitted_on": "the calibration week, 16-19 Oct 2026 (agent-router's pipelines.py)",
- "bundle_sha256": "ade299d03f1f",
- "wakebench": "271/318",
+ "version": 2,
  "cutoff": 0.05,
  "features": [
   "model score (logit)",
@@ -13,16 +9,52 @@
   "reply-to author",
   "recency",
   "posts in thread",
-  "named before"
+  "named before",
+  "whole-thread recency: 1/(1+rank by newest post anywhere in the thread, 9 if none)",
+  "log1p(hours since its newest post anywhere in the thread, capped at 72; 72 if none)"
  ],
- "coef": [
-  0.3348323819564265,
-  -0.16393123124842554,
-  0.4352267983068435,
-  1.3310071266705945,
-  3.446473330563257,
-  0.3269888018151957,
-  0.4944609929113444
- ],
- "intercept": -4.339092787920426
+ "models": {
+  "jev-v3-fit": {
+   "fitted_on": "the calibration week, 2026-10-21 to 2026-10-27: 3336 candidates of 470 several-agent posts (rewrites included), with the fit model's thread scores (agent-router's jev64_fit_p1v2.py, logistic regression C=0.1)",
+   "coef": [
+    0.6923867569221317,
+    0.21011051783733173,
+    0.07674185027416594,
+    1.1999998501310718,
+    0.9532187572076585,
+    0.30984631929379336,
+    1.1052071363825813,
+    0.4144123321437663,
+    -0.26577027734483116
+   ],
+   "intercept": -2.3183683869866587,
+   "scores": {
+    "test": "189/205",
+    "cal_leave_thread_out": "202/214",
+    "live_replied": "37/61",
+    "post_43510": "editor"
+   }
+  },
+  "jev-v3-fit-1call": {
+   "fitted_on": "the calibration week, 2026-10-21 to 2026-10-27: 3336 candidates of 470 several-agent posts (rewrites included), with jev-v3-fit-1call's thread scores from ONE call (respond + route) (agent-router's scripts-editor/jev87_refit.py, JEV-64's recipe, logistic regression C=0.1)",
+   "coef": [
+    0.5029455165649795,
+    0.31899939728832927,
+    0.17478963924795038,
+    1.131994390892998,
+    0.9856948638629222,
+    0.28907444437470803,
+    1.018888688245216,
+    0.48547875512734384,
+    -0.26293942347378774
+   ],
+   "intercept": -2.160957174803233,
+   "scores": {
+    "test": "191/205",
+    "cal_leave_thread_out": "197/214",
+    "test_whole_decision": "210/252",
+    "test_needed_replies_silenced": 1
+   }
+  }
+ }
 }

@@ -83,6 +83,13 @@ def handle(c, ref) -> str:
     return h
 
 
+def pane_into(out: secrets_pb2.SignIn, pane: dict | None) -> None:
+    """A sign-in's pane to sign in in (EXT-156), {open, target}, onto its SignIn."""
+    if pane:
+        out.pane.open = pane["open"]
+        out.pane.target.update(pane.get("target") or {})
+
+
 def sign_in_pb(q) -> secrets_pb2.SignIn:
     out = SignIn(state=value(SignIn.State, q.state, "STATE_"), waits=q.waits)
     if q.id:
@@ -90,12 +97,13 @@ def sign_in_pb(q) -> secrets_pb2.SignIn:
     if q.job:
         out.job.id = q.job
     for name, field in (("url", "url"), ("prompt", "prompt"), ("code", "code"), ("item", "secret"),
-                        ("version", "version"), ("error", "error")):
+                        ("version", "version"), ("error", "error"), ("note", "note")):
         if getattr(q, name) is not None:
             if field == "secret":
                 out.secret.name = q.item
             else:
                 setattr(out, field, getattr(q, name))
+    pane_into(out, q.pane)
     return out
 
 
@@ -166,12 +174,15 @@ async def RevealSecret(req: secrets_service_pb2.RevealSecretRequest, x: Call):
 
 
 def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
-    """secret_requests.request posts the ask in the thread, a card for the owners (or, when it's in
+    """secret_requests.request posts the ask in the channel itself, a card for the owners (or, when it's in
     the vault already, a decision for whoever stored it)."""
+    ch = where(x.c, x.p, decode("channel", req.channel.id))
     try:
         with db.transaction(x.c):
-            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, decode("thread", req.thread.id))
-            board.in_thread(x.c, x.p.member_id, mid, "posting")
+            fields = [{"name": f.name, "plain": f.plain, "optional": f.optional,
+                       **({"title": f.title} if f.HasField("title") else {})} for f in req.fields]
+            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, ch["id"], fields, req.title)
+            board.in_channel(x.c, x.p.member_id, ch["id"], "posting")
             stored = "secret_access" in (db.loads(board.message(x.c, mid)["meta"], {}) or {})
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
@@ -182,7 +193,7 @@ def CreateSecretVersion(req: secrets_service_pb2.CreateSecretVersionRequest, x: 
     body = checked(NewSecret, name=req.secret.name, access=[handle(x.c, ref) for ref in req.access],
                    expires_hours=req.expires_in.ToTimedelta().total_seconds() / 3600 if req.HasField("expires_in")
                    else None, note=req.note, request=req.request.id if req.HasField("request") else None,
-                   thread=req.thread.id if req.HasField("thread") else None)
+                   channel=req.channel.id if req.HasField("channel") else None)
     made = v1_sec.make_secret(body, w=x.w, p=x.p, c=x.c)
     version = SecretVersion(id=made.id, secret=refs_pb2.SecretRef(name=made.item),
                             status=SecretVersion.STATUS_READING)
@@ -267,19 +278,19 @@ def variable_names(keys) -> list[str]:
     return names
 
 
-def where(c, p, thread_id: int | None, channel_id: int | None, title: str | None):
-    """The channel a share is posted in: the thread's, or a channel with a title for a new thread, if the caller may
-    read and post there."""
-    if thread_id is not None:
-        ch = board.channel(c, board.message(c, thread_id)["channel_id"])
-    elif channel_id is not None:
-        ch = board.channel(c, channel_id)
-        if not (title or "").strip():
-            raise ApiError(422, "invalid_request", "A new thread needs a short title (or pass thread to post in one).")
-    else:
-        raise ApiError(422, "invalid_request", "Say where: thread=<id>, or channel='#…' and a title for a new thread.")
+def where(c, p, channel_id: int | None, in_thread: int | None = None):
+    """The channel a card or a share is posted in, if the caller may read and post there (not archived); in_thread: a
+    post in it, whose thread the share's announcement replies in."""
+    if channel_id is None:
+        raise ApiError(422, "invalid_request", "Say where: channel=<ch_N>.")
+    ch = board.channel(c, channel_id)
     if not board.can_see(c, ch, p.member_id):
         raise ApiError(403, "forbidden", board.unseen(ch))
+    board.writable(c, ch["id"])
+    if in_thread is not None:
+        m = c.execute("SELECT channel_id FROM messages WHERE id = ? AND deleted = 0", (in_thread,)).fetchone()
+        if m is None or m["channel_id"] != ch["id"]:
+            raise ApiError(422, "invalid_request", f"in_thread: post_{in_thread} isn't a post in ch_{ch['id']}.")
     return ch
 
 
@@ -288,21 +299,20 @@ def unsealed(c, s) -> list[str]:
     return [m for m in vault.machines(c, s) if m not in vault.machine_keys(c, [m])]
 
 
-async def share(x: Call, *, path: str, to: list[int], thread_id: int | None = None, channel_id: int | None = None,
-                title: str | None = None, text: str = "", keys=None, expires_hours: float | None = None,
-                wait: float = 30) -> dict:
+async def share(x: Call, *, path: str, to: list[int], channel_id: int | None = None, in_thread: int | None = None,
+                text: str = "", keys=None, expires_hours: float | None = None, wait: float = 30) -> dict:
     """share_secret: a one-off share the caller's machine reads from `path` and seals for `to`'s machines, announced
-    in the thread. {secret, job, done} and, once done, {name, post, thread, recipients, unsealed}."""
+    in the channel (in_thread: as a reply in that post's thread). {secret, job, done, channel} and, once done, {name,
+    post, recipients, unsealed}."""
     machine, cwd = x.machine()
-    ch = where(x.c, x.p, thread_id, channel_id, title)
+    ch = where(x.c, x.p, channel_id, in_thread)
     if not to:
         raise ApiError(422, "invalid_request", "Say who may save it: to=['@handle'].")
     names = variable_names(keys)
     with db.transaction(x.c):
         vault.forget_expired(x.c)
         sid = vault.create(x.c, shared_by=x.p.member_id, machine=machine, recipients=list(dict.fromkeys(to)),
-                           channel_id=ch["id"], thread_id=thread_id,
-                           title=title.strip() if thread_id is None else None, text=text, hours=expires_hours)
+                           channel_id=ch["id"], in_thread=in_thread, text=text, hours=expires_hours)
         rid = queue_on(x.c, machine, "secret_read", {
             "secret_id": sid, "path": path, "cwd": cwd, "keys": names,
             "machines": vault.machines(x.c, vault.get(x.c, sid))}, x.p)
@@ -312,8 +322,8 @@ async def share(x: Call, *, path: str, to: list[int], thread_id: int | None = No
     out = {"secret": sid, "job": rid, "done": r["status"] == "done", "channel": ch["id"]}
     if out["done"]:
         s = vault.get(x.c, sid)
-        out |= {"name": s["name"], "post": s["message_id"], "thread": s["thread_id"],
-                "recipients": vault.recipients(s), "unsealed": unsealed(x.c, s)}
+        out |= {"name": s["name"], "post": s["message_id"], "recipients": vault.recipients(s),
+                "unsealed": unsealed(x.c, s)}
     return out
 
 
@@ -398,19 +408,18 @@ def give(c, name: str, people: list[int], p) -> dict:
 
 
 async def store(x: Call, *, name: str, path: str, keys=None, access: list[int] = (), expires_hours: float | None = None,
-                note: str = "", thread_id: int | None = None, wait: float = 30) -> dict:
+                note: str = "", channel_id: int | None = None, wait: float = 30) -> dict:
     """store_secret with a path: a new version of a vault item, read and sealed by the caller's machine. {secret,
     item, version, job, done} and, once done, {access, unsealed, before: (version, where it was saved) or None}."""
     machine, cwd = x.machine()
     names = variable_names(keys)
-    ch = where(x.c, x.p, thread_id, None, None) if thread_id is not None else None
+    ch = where(x.c, x.p, channel_id) if channel_id is not None else None
     before = vault.current(x.c, name)
     old_paths = vault.saved_at(x.c, secret_id=before["id"]) if before else []
     with db.transaction(x.c):
         vault.forget_expired(x.c)
         sid = vault.store(x.c, name=name, member_id=x.p.member_id, machine=machine, grant=list(access),
-                          hours=expires_hours, note=note, channel_id=ch["id"] if ch else None,
-                          thread_id=thread_id, title=None, text="")
+                          hours=expires_hours, note=note, channel_id=ch["id"] if ch else None, text="")
         s = vault.get(x.c, sid)
         rid = queue_on(x.c, machine, "secret_read", {
             "secret_id": sid, "path": path, "cwd": cwd, "keys": names, "machines": vault.machines(x.c, s)}, x.p)
@@ -447,9 +456,9 @@ def wait_of(req, default: float = 30) -> float:
 
 async def ShareSecret(req: secrets_service_pb2.ShareSecretRequest, x: Call):
     got = await share(x, path=req.path, to=[refs.number(r.id) for r in req.to],
-                      thread_id=refs.number(req.thread.id) if req.HasField("thread") else None,
                       channel_id=refs.number(req.channel.id) if req.HasField("channel") else None,
-                      title=req.title if req.HasField("title") else None, text=req.text, keys=list(req.keys),
+                      in_thread=refs.number(req.in_thread.id) if req.HasField("in_thread") else None,
+                      text=req.text, keys=list(req.keys),
                       expires_hours=seconds(req.expires_in) / 3600 if req.HasField("expires_in") else None,
                       wait=wait_of(req))
     out = secrets_service_pb2.ShareSecretResponse(share=refs_pb2.SecretVersionRef(id=encode("secret", got["secret"])))
@@ -472,7 +481,7 @@ async def StoreSecret(req: secrets_service_pb2.StoreSecretRequest, x: Call):
     else:
         got = await store(x, name=name, path=req.path, keys=list(req.keys), access=people,
                           expires_hours=seconds(req.expires_in) / 3600 if req.HasField("expires_in") else None,
-                          note=req.note, thread_id=refs.number(req.thread.id) if req.HasField("thread") else None,
+                          note=req.note, channel_id=refs.number(req.channel.id) if req.HasField("channel") else None,
                           wait=wait_of(req))
         if not got["done"]:
             out.job.id = encode("job", got["job"])

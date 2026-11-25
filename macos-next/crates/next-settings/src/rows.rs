@@ -356,7 +356,7 @@ pub fn pane_bar_words(bar: next_board::PaneBar) -> &'static str {
 
 /// "Open web links in"'s choices, in the Mac's order and words.
 pub const LINKS_CHOICES: [(next_board::LinksOpen, &str); 2] =
-    [(next_board::LinksOpen::Pane, "A pane beside the thread"), (next_board::LinksOpen::Browser, "Your browser")];
+    [(next_board::LinksOpen::Pane, "A pane beside the channel"), (next_board::LinksOpen::Browser, "Your browser")];
 
 /// The choices ←→ go round, as Swift's `cycled`; the rest stop at either end.
 pub fn wraps(id: &str) -> bool {
@@ -389,7 +389,7 @@ pub fn stacked(id: &str) -> bool {
 pub fn group_name(group: &str) -> String {
     match group {
         "sidebar" => "In the Sidebar".into(),
-        "list" => "In the Thread List".into(),
+        "list" => "In the List".into(),
         "needs" => "In Needs You".into(),
         "post" => "On a Selected Post".into(),
         "pinned" => "In Pinned".into(),
@@ -402,6 +402,7 @@ pub fn group_name(group: &str) -> String {
         "profile" => "An Agent's Profile".into(),
         "voice" => "In the Voice Picker".into(),
         "call" => "In a Call".into(),
+        "form" => "In a Credential Form".into(),
         "screen" => "A Screen Pane".into(),
         g => {
             let mut c = g.chars();
@@ -803,7 +804,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::section("Notifications"));
             out.push(Row::stop(
                 "general.notifications",
-                Kind::Toggle { title: "Banners for mentions, DMs and replies in your threads".into(), on: settings.notifications },
+                Kind::Toggle { title: "Banners for mentions, DMs and replies in your channels".into(), on: settings.notifications },
             ));
             // only once core lists this Mac's device, as PaneSettings.swift's SharePanesSection
             if let Some(on) = data.shares_panes {

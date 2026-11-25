@@ -63,7 +63,7 @@ final class UploadTests: XCTestCase {
     }
 
     /// A photo's progress moves on the main actor: URLSession says what it has sent from its own queue, and
-    /// the upload's progress was set there, changing what SwiftUI draws off the main thread (iobugs, thread
+    /// the upload's progress was set there, changing what SwiftUI draws off the main thread (iobugs, channel
     /// 7376). The Mac's uploader already hopped.
     @MainActor
     func testAPhotosProgressMovesOnTheMainThread() async throws {
@@ -94,7 +94,7 @@ final class UploadTests: XCTestCase {
     }
 }
 
-/// MB-886 (James, thread 38012 [38116]): a camera clip of several GB "couldn't be opened", mapped whole into memory.
+/// MB-886 (James, channel 38012 [38116]): a camera clip of several GB "couldn't be opened", mapped whole into memory.
 /// Uploads now read files a range at a time; these need no board.
 final class UploadFromDiskTests: XCTestCase {
     private var url: URL!
@@ -210,6 +210,21 @@ final class UploadFromDiskTests: XCTestCase {
         if case .success = await second.result { XCTFail("a removed clip's turn throws CancellationError") }
     }
 
+    /// MB-889 and MB-886: however a clip's upload ends, the phone's copy goes. A file that isn't a video fails before
+    /// anything is sent, so this needs no board.
+    @MainActor
+    func testAClipsCopyGoesWhenItsUploadFails() async throws {
+        let copy = UploadScratch.file("mov")
+        try Data(repeating: 7, count: 4096).write(to: copy)
+        let upload = PendingUpload(name: "video.mp4", kind: "video")
+        let api = API(baseURL: URL(string: "https://nowhere.test")!, token: "unused")
+        do {
+            _ = try await Uploader.video(copy, api: api, upload: upload)
+            XCTFail("that isn't a video")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+    }
+
     /// A cancelled upload's hash stops at its next piece rather than reading the rest of a 5 GB file.
     func testACancelledHashStops() async throws {
         _ = try write(20 << 20)
@@ -251,7 +266,7 @@ final class UploadFromDiskTests: XCTestCase {
     }
 }
 
-/// MB-223 (thread 1018 [3148]): a connection that goes silent is given up on in seconds, and the
+/// MB-223 (channel 1018 [3148]): a connection that goes silent is given up on in seconds, and the
 /// request is asked again once, on a new session (a new connection) over HTTP/2.
 final class WireTests: XCTestCase {
     /// A network where the first request to each path never answers (a connection the ISP dropped)
@@ -286,7 +301,7 @@ final class WireTests: XCTestCase {
     }
 
     /// A network where the first request to each path finds its connection gone (-1005: iOS sent it on a reused
-    /// connection that had gone, James's answer in thread 1018 [14026]) and later ones are answered, a second
+    /// connection that had gone, James's answer in channel 1018 [14026]) and later ones are answered, a second
     /// later on /slow paths. /always-lost paths never get through.
     final class Lost: URLProtocol, @unchecked Sendable {
         nonisolated(unsafe) static var seen: [String] = []
@@ -322,7 +337,7 @@ final class WireTests: XCTestCase {
 
     private func sends(_ path: String) -> Int { Lost.lock.withLock { Lost.seen.filter { $0 == path }.count } }
 
-    /// Sent again after a lost connection only where a second send can't do anything twice (thread 1018 [14080]):
+    /// Sent again after a lost connection only where a second send can't do anything twice (channel 1018 [14080]):
     /// reads, PUT and DELETE, a write with a key, and the POSTs core never takes twice; never a new post unkeyed.
     func testWhichRequestsAreSentAgain() {
         func req(_ method: String, key: Bool = false) -> URLRequest {
@@ -461,7 +476,7 @@ final class WireTests: XCTestCase {
     }
 
     /// A read that finds the connection dead retires its session, and a long poll on it stops at once
-    /// rather than waiting out its own wait on the dead connection (review, thread 6216).
+    /// rather than waiting out its own wait on the dead connection (review, channel 6216).
     func testALongPollStopsWhenItsSessionIsRetired() async throws {
         let wire = wire()                                                 // reads give up after half a second
         let started = Date()
@@ -478,7 +493,7 @@ final class WireTests: XCTestCase {
     }
 
     /// Back after longer than core keeps an idle connection: a new session, and the long poll on the old one
-    /// stops (to ask again on the new); back sooner, the same connection (sprint, thread 6216).
+    /// stops (to ask again on the new); back sooner, the same connection (sprint, channel 6216).
     func testBackFromAwayTakesANewConnection() async throws {
         let wire = wire()
         let first = wire.session

@@ -118,7 +118,7 @@ def test_a_setup_card_approved_through_next_runs_its_plan_on_v1(world):  # noqa:
     plan as the person on /v1 before it answers."""
     w = world
     studio = machine(w.data, "studio")      # core has heard of it (its node's report makes it, TYPES-19)
-    say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe\nReview the settings screen.")
+    say(w.c, w.james, w.ch, "/spawn ux2 --profile loupe\nReview the settings screen.")
     [a] = pending(w)
     got = ok(w.c.get(f"{NEXT}/approvals/{a['id']}", headers=w.james))
     card = got["approval"]

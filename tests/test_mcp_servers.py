@@ -37,7 +37,7 @@ def store(conn, name: str, seals: dict[str, str], owner: str = "james") -> int:
     with db.transaction(conn):
         member = conn.execute("SELECT id FROM members WHERE handle = ?", (owner,)).fetchone()[0]
         sid = vault.store(conn, name=name, member_id=member, machine=next(iter(seals)), grant=[], hours=None,
-                          note="", channel_id=None, thread_id=None, title=None, text="")
+                          note="", channel_id=None, text="")
         vault.ready(conn, sid, seals, {"kind": "env", "name": name})
     return sid
 
@@ -284,7 +284,7 @@ def test_its_secrets_go_where_it_is_and_a_new_version_reaches_its_agents(world):
     with db.transaction(conn):
         v2 = vault.store(conn, name="LINEAR_KEY", member_id=conn.execute(
             "SELECT id FROM members WHERE handle = 'james'").fetchone()[0], machine="laptop", grant=[], hours=None,
-            note="", channel_id=None, thread_id=None, title=None, text="")
+            note="", channel_id=None, text="")
         vault.ready(conn, v2, {"laptop": "v2-laptop", "studio": "v2-studio"}, {"kind": "env", "name": "LINEAR_KEY"})
     assert set(vault.holders(conn, v2)) == {"laptop", "studio"}       # studio's kept: a server there names it
     assert jobs(conn)[before:] == [("studio", {"agents": ["scene"]})]

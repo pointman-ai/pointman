@@ -3,7 +3,7 @@ import XCTest
 @testable import MessageBoard
 
 /// An agent's voice in calls (VOICE-8; Profiles/AgentVoice.swift, VoicePicker.swift): the voice extension's answers
-/// (patchbay's shapes, thread 17032 [17604]), who has which voice, the speed's bounds, what a pick sends core, and core's
+/// (patchbay's shapes, channel 17032 [17604]), who has which voice, the speed's bounds, what a pick sends core, and core's
 /// 409 and 403 against a stand-in core. Nothing here reaches a board or a node.
 @MainActor
 final class AgentVoiceTests: XCTestCase {

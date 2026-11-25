@@ -41,7 +41,7 @@ fn the_fixtures_problems_most_serious_first() {
         ]
     );
     assert_eq!(got[0].route, Some(Route::Machine("nixos".into())));
-    assert_eq!(got[1].route, Some(Route::Thread("thr_28818".into())), "the last one's thread");
+    assert_eq!(got[1].route, Some(Route::Thread("ch_28818".into())), "the last one's thread");
     assert_eq!(got[1].id, "runs-run_9309");
     assert_eq!(got[2].route, Some(Route::Settings("security.machines".into())));
     // mac-m4's node has 19.4 GB free, but only a Python node's heartbeat says a disk is low (as Swift)
@@ -71,8 +71,8 @@ fn a_python_nodes_heartbeat_says_offline_files_that_didnt_publish_and_a_low_disk
 }
 
 #[test]
-fn one_failed_run_is_named_and_one_without_a_thread_opens_nothing() {
-    let run: pb::Run = from(json!({"id": "run_1", "agent": {"name": "scene"}, "state": "STATE_FAILED", "channel": {"id": "ch_1"},
+fn one_failed_run_is_named_and_one_without_a_channel_opens_nothing() {
+    let run: pb::Run = from(json!({"id": "run_1", "agent": {"name": "scene"}, "state": "STATE_FAILED",
         "startedAt": "2026-11-07T08:00:00Z"}));
     let got = problems(&[], &[run], &[], now());
     assert_eq!((got[0].title.as_str(), got[0].detail.as_str()), ("scene's run failed", "it stopped · 12 min ago"));
@@ -179,7 +179,7 @@ fn updates_and_sign_ins_sign_ins_first_then_by_machine() {
         seen,
         [
             // VEL-105 step 7: the fixture's credential its node still needs: a sign-in, by part id before Linear's
-            ("rota: Claude account".into(), "mac-m4 · No Claude account yet: /rota add in any thread".into(), None),
+            ("rota: Claude account".into(), "mac-m4 · No Claude account yet: /rota add in any channel".into(), None),
             ("Linear".into(), "mac-m4 · Needs @james to sign in".into(), Some("@james's".into())),
             ("Claude Code".into(), "mac-m4 · 2.4.1 → 2.4.3".into(), None),
             ("resolve".into(), "mac-m4 · DaVinci Resolve isn't running".into(), Some("Failing".into())),
@@ -230,7 +230,7 @@ fn permission_lists_in_order_and_why_there_are_none() {
     assert_eq!(rule_shown(&lists[0].1[0]), "Claude Code's built-in rules");
     assert_eq!(
         rules_words("mac-m4", b.permission_rules("mac-m4").as_ref()).unwrap(),
-        "From ~/.claude/settings.json on mac-m4. Agents ask for more with a card in their thread."
+        "From ~/.claude/settings.json on mac-m4. Agents ask for more with a card in their channel."
     );
     assert_eq!(rules_words("x", Some(&Rules::NotShared)).unwrap(), "x's node doesn't share its permission rules yet.");
     assert_eq!(rules_words("x", Some(&Rules::TimedOut)).unwrap(), "x didn't answer in time: try again in a moment.");
@@ -312,7 +312,7 @@ fn the_fixtures_machines_drawn_with_their_nodes(cx: &mut TestAppContext) {
     assert_eq!(label(&v, cx, A_PROBLEM0).as_deref(), Some("nixos is offline"));
     assert_eq!(label(&v, cx, A_PROBLEM0 + 2).as_deref(), Some("2 machines are waiting for approval"));
     assert_eq!(label(&v, cx, A_UPKEEP).as_deref(), Some("Updates and sign-ins"));
-    assert_eq!(label(&v, cx, A_NEED0).as_deref(), Some("rota: Claude account: mac-m4 · No Claude account yet: /rota add in any thread"));
+    assert_eq!(label(&v, cx, A_NEED0).as_deref(), Some("rota: Claude account: mac-m4 · No Claude account yet: /rota add in any channel"));
     assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: mac-m4 · Needs @james to sign in"));
     assert_eq!(label(&v, cx, machine_node(0, M_ROW)).as_deref(), Some("mac-m4, online"));
     assert_eq!(a11y(&v, cx, machine_node(0, M_ROW)).unwrap().description(), Some("kept awake: 2 agent runs"));
@@ -348,7 +348,7 @@ fn keys_go_through_the_rows_and_each_does_what_it_says(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("space");
     assert_eq!(
         *events.borrow(),
-        [MachinesEvent::OpenThread { thread: "thr_28818".into() }, MachinesEvent::OpenSettings { item: "security.machines".into() }]
+        [MachinesEvent::OpenThread { thread: "ch_28818".into() }, MachinesEvent::OpenSettings { item: "security.machines".into() }]
     );
     cx.simulate_keystrokes("k k");
     cx.simulate_keystrokes("up");
@@ -442,7 +442,7 @@ fn show_all_shows_every_session_and_a_click_does_what_its_key_does(cx: &mut Test
     let req = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_AGENT0), data: None };
     assert!(cx.update(|_, cx| v.update(cx, |v, cx| Screen::act(v, &req, cx))));
     assert_eq!(at(&v, cx), Some(Stop::Agent(0)));
-    assert_eq!(*events.borrow(), [MachinesEvent::OpenThread { thread: "thr_28818".into() }]);
+    assert_eq!(*events.borrow(), [MachinesEvent::OpenThread { thread: "ch_28818".into() }]);
     // airlane joined on its own, in no thread: nothing to open
     let req = accesskit::ActionRequest { target_node: NodeId(A_AGENT0 + 1), ..req };
     assert!(cx.update(|_, cx| v.update(cx, |v, cx| Screen::act(v, &req, cx))));
@@ -466,9 +466,6 @@ impl Board for AllFine {
         vec![]
     }
     fn groups(&self) -> Vec<Group> {
-        vec![]
-    }
-    fn threads(&self, _: &str) -> Vec<Thread> {
         vec![]
     }
     fn inbox(&self) -> Vec<Thread> {
@@ -543,9 +540,6 @@ impl Board for Fresh {
         vec![]
     }
     fn groups(&self) -> Vec<Group> {
-        vec![]
-    }
-    fn threads(&self, _: &str) -> Vec<Thread> {
         vec![]
     }
     fn inbox(&self) -> Vec<Thread> {

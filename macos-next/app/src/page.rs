@@ -67,7 +67,7 @@ pub struct PagePanel {
     page: Rc<Page>,
     /// where it opened
     url: String,
-    /// the thread it was opened from (`thr_…`), as the layout said
+    /// the thread it was opened from (`ch_…`), as the layout said
     thread: Option<String>,
     /// its name, if the layout gave one
     named: Option<String>,
@@ -170,11 +170,11 @@ pub fn host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
-/// The thread a spec names: `thr_28818`, from a layout's string or a kept panel's number.
+/// The channel a spec names: `ch_28818`, from a layout's `channel` or a kept panel's number (its `thread`, kept.rs).
 fn thread_of(spec: &Map<String, Value>) -> Option<String> {
-    match spec.get("thread") {
-        Some(Value::String(t)) if !t.is_empty() => Some(if t.starts_with("thr_") { t.clone() } else { format!("thr_{t}") }),
-        Some(Value::Number(n)) => n.as_i64().map(|n| format!("thr_{n}")),
+    match spec.get("channel").or_else(|| spec.get("thread")) {
+        Some(Value::String(t)) if !t.is_empty() => Some(if t.starts_with("ch_") { t.clone() } else { format!("ch_{t}") }),
+        Some(Value::Number(n)) => n.as_i64().map(|n| format!("ch_{n}")),
         _ => None,
     }
 }
@@ -797,7 +797,7 @@ mod tests {
         assert_eq!(panel_link("http://example.com/"), None, "http: the browser");
         assert_eq!(panel_link("https://console.pointman.ai/keys"), None, "the console: the browser, where its sign-in is");
         assert_eq!(panel_link("https://Console.Pointman.ai"), None);
-        assert_eq!(panel_link("pointman://thread/1"), None);
+        assert_eq!(panel_link("pointman://channel/1"), None);
     }
 
     #[test]
@@ -811,21 +811,21 @@ mod tests {
     #[test]
     fn its_thread_reads_from_a_layout_or_a_kept_panel() {
         let m = |v: Value| v.as_object().cloned().unwrap();
-        assert_eq!(thread_of(&m(json!({"thread": "thr_28818"}))).as_deref(), Some("thr_28818"), "a layout's");
-        assert_eq!(thread_of(&m(json!({"thread": 28818}))).as_deref(), Some("thr_28818"), "a kept panel's (Swift's number)");
-        assert_eq!(thread_of(&m(json!({"thread": "28818"}))).as_deref(), Some("thr_28818"));
+        assert_eq!(thread_of(&m(json!({"channel": "ch_28818"}))).as_deref(), Some("ch_28818"), "a layout's");
+        assert_eq!(thread_of(&m(json!({"thread": 28818}))).as_deref(), Some("ch_28818"), "a kept panel's (Swift's number)");
+        assert_eq!(thread_of(&m(json!({"thread": "28818"}))).as_deref(), Some("ch_28818"));
         assert_eq!(thread_of(&m(json!({}))), None);
     }
 
     #[gpui::test]
     fn a_page_panel_keeps_what_swift_keeps_and_names_itself_by_its_host(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
-        let spec = json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": "thr_28818", "opened_by": "velocity", "state": {"anchor": "files"}});
+        let spec = json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "channel": "ch_28818", "opened_by": "velocity", "state": {"anchor": "files"}});
         let s = PageSpec::of(spec.as_object().unwrap()).expect("a web link");
         let v = cx.new(|cx| PagePanel::new(s, cx));
         v.read_with(cx, |v, _| {
             assert_eq!(v.title(), "github.com", "no title yet: its host");
-            assert_eq!(v.thread(), Some("thr_28818"));
+            assert_eq!(v.thread(), Some("ch_28818"));
             assert_eq!(v.content(), json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": 28818}).as_object().cloned().unwrap());
         });
         let named = json!({"kind": "page", "url": "https://spacesheep.dev/@james/x", "title": "VEL-85 · Panes"});

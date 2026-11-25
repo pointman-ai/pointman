@@ -23,8 +23,8 @@ from ..server import answer
 from ..server.v1.common import encode
 
 # the kind a Ref names, for Linked's summaries: an item's of any level
-ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channel", "pointman.v1.ThreadRef": "thread",
-            "pointman.v1.PostRef": "post", "pointman.v1.FileRef": "file", "pointman.v1.TaskRef": "item",
+ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channel", "pointman.v1.PostRef": "post",
+            "pointman.v1.FileRef": "file", "pointman.v1.TaskRef": "item",
             "pointman.v1.EpicRef": "item", "pointman.v1.ProjectRef": "item", "pointman.v1.WorkflowRef": "workflow",
             "pointman.v1.WorkflowRunRef": "workflow_run", "pointman.v1.InitiativeRef": "item",
             "pointman.v1.ItemRef": "item", "pointman.v1.MilestoneRef": "milestone", "pointman.v1.SprintRef": "sprint",
@@ -34,7 +34,7 @@ ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channe
             "pointman.v1.TerminalRef": "terminal", "pointman.v1.SecretRef": "secret"}
 # summarised by name, as core keeps them today (TYPES-19 moves them to ids)
 BY_NAME = {"machine", "secret"}
-WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v1.Channel": "channel",
+WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Channel": "channel",
          "pointman.v1.Member": "member", "pointman.v1.Workflow": "workflow", "pointman.v1.WorkflowRun": "workflow_run"}
 LEVELS = {"task": ("task", refs_pb2.TaskRef, "task"), "epic": ("epic", refs_pb2.EpicRef, "epic"),
           "project": ("project", refs_pb2.ProjectRef, "project"), "initiative": ("initiative", refs_pb2.InitiativeRef, "init")}
@@ -121,45 +121,31 @@ def member(n: int | str | None) -> refs_pb2.MemberRef | None:
 # ---------------------------------------------------------------- channels and threads
 
 
-def channel_pb(o, w) -> conversations_pb2.Channel:
-    """/v1's ChannelOut as a Channel."""
+def channel_pb(o, w, about: dict[int, refs_pb2.ObjectRef] | None = None) -> conversations_pb2.Channel:
+    """/v1's ChannelOut as a Channel; `about`: items' typed ids (items())."""
     out = conversations_pb2.Channel(
         id=o.id, workspace=refs_pb2.WorkspaceRef(id=encode("workspace", w.id)),
         kind=conversations_pb2.Channel.KIND_DM if o.kind == "dm" else conversations_pb2.Channel.KIND_CHANNEL,
         members=[refs_pb2.MemberRef(id=m.id) for m in o.members or []], unread=o.unread, mentions=o.mentions,
-        thread_count=o.thread_count)
+        post_count=o.post_count, joined=o.joined)
     if o.name is not None:
         out.name = o.name
     if o.topic:
         out.topic = o.topic
-    if o.last_post_at:
-        out.last_post_at.CopyFrom(stamp(o.last_post_at))
-    if o.latest_thread:
-        out.latest_thread.id = o.latest_thread.id
-    if o.last_post:
-        out.last_post.id = o.last_post.id
-    return out
-
-
-def thread_pb(o, about: dict[int, refs_pb2.ObjectRef]) -> conversations_pb2.Thread:
-    """/v1's ThreadOut as a Thread; `about`: items' typed ids (items())."""
-    out = conversations_pb2.Thread(id=o.id, channel=refs_pb2.ChannelRef(id=o.channel),
-                                   title=o.title or "", created_at=stamp(o.created_at), replies=o.replies,
-                                   file_count=o.file_count, unread=o.unread, mentions=o.mentions)
-    if o.started_by:
-        out.started_by.id = o.started_by.id
-    if o.last_post_at:
-        out.last_post_at.CopyFrom(stamp(o.last_post_at))
-    if o.item and number(o.item.id) in about:
+    if o.item and about and number(o.item.id) in about:
         out.item.CopyFrom(about[number(o.item.id)])
-    if o.preview:
-        out.preview = o.preview
-    if o.last_post:
+    if o.created_by:
+        out.created_by.id = o.created_by.id
+    if o.created_at:
+        out.created_at.CopyFrom(stamp(o.created_at))
+    if o.last_post_at:
+        out.last_post_at.CopyFrom(stamp(o.last_post_at))
+    if o.last_post and o.last_post.id:
         out.last_post.id = o.last_post.id
-    if o.first_file:
-        out.first_file.id = o.first_file.id
     if o.read_through:
         out.read_through.id = o.read_through
+    if o.group:
+        out.group.id = o.group
     if o.sync is not None:   # a folder that posts into it: its row's folder line
         out.sync.path, out.sync.paused = o.sync.path, o.sync.paused
         if o.sync.id:
@@ -171,9 +157,30 @@ def thread_pb(o, about: dict[int, refs_pb2.ObjectRef]) -> conversations_pb2.Thre
     return out
 
 
-def threads_pb(c, outs) -> list[conversations_pb2.Thread]:
+def channels_pb(c, outs, w) -> list[conversations_pb2.Channel]:
     about = items(c, [number(o.item.id) for o in outs if o.item])
-    return [thread_pb(o, about) for o in outs]
+    return [channel_pb(o, w, about) for o in outs]
+
+
+def thread_pb(c, o) -> conversations_pb2.Thread:
+    """/v1's ThreadOut (a post's thread) as a Thread."""
+    out = conversations_pb2.Thread(post=refs_pb2.PostRef(id=o.post), channel=refs_pb2.ChannelRef(id=o.channel),
+                                   replies=o.replies, unread=o.unread, following=o.following)
+    if o.last_reply:
+        out.last_reply.id = o.last_reply
+    if o.last_reply_at:
+        out.last_reply_at.CopyFrom(stamp(o.last_reply_at))
+    by_handle = members_by_handle(c, o.people) if o.people else {}
+    out.people.extend(member(by_handle[h.lower()]) for h in o.people if h.lower() in by_handle)
+    if o.done_at:
+        out.done_at.CopyFrom(stamp(o.done_at))
+    return out
+
+
+def group_pb(o) -> conversations_pb2.Group:
+    """/v1's GroupOut as a Group."""
+    return conversations_pb2.Group(id=o.id, name=o.name, folded=o.folded,
+                                   channels=[refs_pb2.ChannelRef(id=ch) for ch in o.channels])
 
 
 def presence_pb(outs) -> list[conversations_pb2.Presence]:
@@ -198,8 +205,8 @@ def status_pb(outs) -> list[conversations_pb2.StatusLine]:
             line.expect_by.CopyFrom(stamp(o.expect_by))
         if o.run:
             line.run.id = o.run
-        if o.thread:
-            line.thread.id = o.thread
+        if o.channel:
+            line.channel.id = o.channel
         out.append(line)
     return out
 
@@ -208,8 +215,8 @@ def status_pb(outs) -> list[conversations_pb2.StatusLine]:
 
 
 OBJECTS = {"person": ("member", refs_pb2.MemberRef), "agent": ("member", refs_pb2.MemberRef),
-           "channel": ("channel", refs_pb2.ChannelRef), "thread": ("thread", refs_pb2.ThreadRef),
-           "post": ("post", refs_pb2.PostRef), "file": ("file", refs_pb2.FileRef), "run": ("run", refs_pb2.RunRef),
+           "channel": ("channel", refs_pb2.ChannelRef), "post": ("post", refs_pb2.PostRef),
+           "file": ("file", refs_pb2.FileRef), "run": ("run", refs_pb2.RunRef),
            "sprint": ("sprint", refs_pb2.SprintRef), "machine": ("machine", refs_pb2.MachineRef),
            "workflow": ("workflow", refs_pb2.WorkflowRef), "workflow_run": ("workflow_run", refs_pb2.WorkflowRunRef),
            "call": ("call", refs_pb2.CallRef), "job": ("job", refs_pb2.JobRef), "approval": ("approval", refs_pb2.ApprovalRef),
@@ -253,18 +260,21 @@ def labelled(out: text_pb2.TextRef, label: str | None) -> None:
 
 def activity_pb(q, by_handle: dict[str, int], about: dict[int, refs_pb2.ObjectRef],
                 block: refs_pb2.BlockRef | None) -> conversations_pb2.PostActivity:
-    """What's around /v1's PostOut: reactions, its side thread, your pin, what its words name (`block`: its text's)."""
+    """What's around /v1's PostOut: reactions, its thread, your pin, what its words name (`block`: its text's)."""
     out = conversations_pb2.PostActivity(post=refs_pb2.PostRef(id=q.id))
     for r in q.reactions:
         out.reactions.add(emoji=r.emoji, by=[member(by_handle[h]) for h in r.by if h in by_handle])
-    if q.side:
-        s = out.side
-        s.count, s.unread = q.side.count, q.side.unread
-        s.people.extend(member(by_handle[h]) for h in q.side.people if h in by_handle)
-        if q.side.last_id:
-            s.last.id = q.side.last_id
-        if q.side.last_at:
-            s.last_at.CopyFrom(stamp(q.side.last_at))
+    if q.thread:
+        t = out.thread
+        t.post.id, t.channel.id = q.thread.post, q.thread.channel
+        t.replies, t.unread, t.following = q.thread.replies, q.thread.unread, q.thread.following
+        t.people.extend(member(by_handle[h]) for h in q.thread.people if h in by_handle)
+        if q.thread.last_reply:
+            t.last_reply.id = q.thread.last_reply
+        if q.thread.last_reply_at:
+            t.last_reply_at.CopyFrom(stamp(q.thread.last_reply_at))
+        if q.thread.done_at:
+            t.done_at.CopyFrom(stamp(q.thread.done_at))
     if q.pinned:
         out.pinned = conversations_pb2.PostActivity.Pinned.Value(f"PINNED_{q.pinned.upper()}")
     out.refs.extend(text_ref_pb(r, block, about) for r in q.refs)
@@ -272,8 +282,8 @@ def activity_pb(q, by_handle: dict[str, int], about: dict[int, refs_pb2.ObjectRe
 
 
 def handles_of(qs) -> set[str]:
-    """The handles /v1's posts name in their reactions, side threads and extension answers: one lookup for all."""
-    return ({h for q in qs for r in q.reactions for h in r.by} | {h for q in qs if q.side for h in q.side.people}
+    """The handles /v1's posts name in their reactions, threads and extension answers: one lookup for all."""
+    return ({h for q in qs for r in q.reactions for h in r.by} | {h for q in qs if q.thread for h in q.thread.people}
             | {q.extension.get(k) for q in qs if q.extension for k in ("asked_by", "tapped_by") if q.extension.get(k)})
 
 
@@ -358,7 +368,7 @@ def visible(me: int) -> tuple[str, tuple]:
 def seen(w, me: int) -> tuple[str, tuple]:
     """A channel `ch` the reader can see in this workspace, as SQL and its arguments."""
     where, args = visible(me)
-    return f"ch.workspace_id = ? AND ch.deleted_at IS NULL AND {where}", (w.id, *args)
+    return f"ch.workspace_id = ? AND {where}", (w.id, *args)
 
 
 def member_seen(x) -> tuple[str, tuple]:
@@ -382,7 +392,7 @@ def linked(x, *messages) -> common_pb2.Linked:
             walk(m, found, present)
     out = common_pb2.Linked()
     where, args = seen(w, me)
-    # the posts, threads, channels and members the answer read already, that the reader may see (answer.py): taken as
+    # the posts, channels and members the answer read already, that the reader may see (answer.py): taken as
     # they are, and only the others read (TYPES-15)
     have = answer.rows() or answer.Rows()
 
@@ -396,20 +406,12 @@ def linked(x, *messages) -> common_pb2.Linked:
 
     posts = sorted({number(p) for p in found["post"] - present["post"]} - {None})
     for r in read(posts, lambda n: have.post(n, w.id),
-                  f"""SELECT m.id, m.thread_id, m.author_id, m.body, m.created_at FROM messages m
+                  f"""SELECT m.id, m.channel_id, m.author_id, m.body, m.created_at FROM messages m
                       JOIN channels ch ON ch.id = m.channel_id
                       WHERE m.id IN ({{}}) AND m.deleted = 0 AND {where}""", args):
-        out.posts.add(id=encode("post", r["id"]),
-                      thread=refs_pb2.ThreadRef(id=encode("thread", r["thread_id"] or r["id"])),
+        out.posts.add(id=encode("post", r["id"]), channel=refs_pb2.ChannelRef(id=encode("channel", r["channel_id"])),
                       author=member(r["author_id"]), preview=preview(r["body"]), created_at=stamp(r["created_at"]))
         found["member"].add(encode("member", r["author_id"]))
-        found["thread"].add(encode("thread", r["thread_id"] or r["id"]))
-    threads = sorted({number(t) for t in found["thread"] - present["thread"]} - {None})
-    for r in read(threads, lambda n: have.thread(n, w.id),
-                  f"""SELECT m.id, m.title, m.channel_id FROM messages m JOIN channels ch ON ch.id = m.channel_id
-                      WHERE m.id IN ({{}}) AND m.thread_id IS NULL AND m.deleted = 0 AND {where}""", args):
-        out.threads.add(id=encode("thread", r["id"]), title=r["title"] or "",
-                        channel=refs_pb2.ChannelRef(id=encode("channel", r["channel_id"])))
         found["channel"].add(encode("channel", r["channel_id"]))
     channels = sorted({number(ch) for ch in found["channel"] - present["channel"]} - {None})
     for r in read(channels, lambda n: have.channel(n, w.id),
@@ -552,8 +554,6 @@ def _machine(x, out, k, r, at):
 def _run(x, out, k, r, at):
     s = out.runs.add(id=f"run_{k}", agent=member(r["member_id"]),
                      state=state_of(agents_pb2.Run.State, r["status"]), started_at=at(r["started_at"]))
-    if r["thread_id"]:
-        s.thread.id = encode("thread", r["thread_id"])
     if r["activity"]:
         s.activity = r["activity"]
     if r["finished_at"] is not None:
@@ -578,8 +578,7 @@ def _call(x, out, k, r, at):
     live = r["state"] != "ended"
     who = x.c.execute("SELECT member_id FROM call_members WHERE call_id = ? ORDER BY joined_at" if live else
                       "SELECT member_id FROM call_joined WHERE call_id = ? ORDER BY id", (int(k),)).fetchall()
-    s = out.calls.add(id=f"call_{k}", thread=refs_pb2.ThreadRef(id=encode("thread", r["thread_id"])),
-                      state=state_of(calls_pb2.Call.State, r["state"]), members=[member(m[0]) for m in who],
+    s = out.calls.add(id=f"call_{k}", state=state_of(calls_pb2.Call.State, r["state"]), members=[member(m[0]) for m in who],
                       started_at=at(r["started_at"]))
     if r["end_reason"]:
         s.end_reason = state_of(calls_pb2.Call.EndReason, r["end_reason"], "END_REASON_")

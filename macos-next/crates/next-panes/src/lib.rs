@@ -797,6 +797,10 @@ impl PanesView {
                 };
                 main = main.child(note_text(&p, why));
             }
+            // nothing on offer (no machine of yours online with an extension that has a pane): there's no bar to point at
+            None if self.available.is_empty() => {
+                main = main.child(note_text(&p, "No panes to open: none of your machines offers one right now.".into()));
+            }
             None => {
                 main = main.child(note_text(&p, "Empty: open a pane from the bar above.".into()));
             }
@@ -3289,7 +3293,7 @@ mod tests {
         });
         nav.update(cx, |n, cx| n.open_selected(false, cx));
         let asked = fx.borrow().panes_asked.last().cloned().expect("the picked trace's pane asked for");
-        assert_eq!(serde_json::Value::Object(asked), serde_json::json!({"extension": "trace", "open": "trace", "target": {"thread": 28818}}));
+        assert_eq!(serde_json::Value::Object(asked), serde_json::json!({"extension": "trace", "open": "trace", "target": {"channel": 28818}}));
         for _ in 0..2 {
             draw(&v, cx);
         }
@@ -3388,20 +3392,20 @@ mod tests {
     fn a_pane_the_board_wont_open_says_why(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
-        fx.borrow_mut().open_refuse = Some("Writes go to the scratch thread only.".into());
+        fx.borrow_mut().open_refuse = Some("Writes go to the scratch channel only.".into());
         let board: SharedBoard = fx.clone();
         let spec = serde_json::json!({"extension": "screen", "open": "live"}).as_object().cloned().unwrap();
         let (v, cx) = cx.add_window_view(move |_, cx| PanesView::one(board, spec, cx));
         draw(&v, cx);
         v.read_with(cx, |v, _| {
-            assert_eq!(v.note().as_deref(), Some("Writes go to the scratch thread only."));
+            assert_eq!(v.note().as_deref(), Some("Writes go to the scratch channel only."));
             assert!(v.shown_pane().is_none());
         });
         assert!(fx.borrow().panes_asked.is_empty());
         // the board changes (a post arrives) and still lists no such pane: it isn't asked again
-        fx.borrow_mut().set_status("thr_28818", vec![]);
+        fx.borrow_mut().set_status("ch_28818", vec![]);
         v.update(cx, |v, cx| v.prepare_inputs(cx));
-        fx.borrow_mut().set_status("thr_28818", vec![]);
+        fx.borrow_mut().set_status("ch_28818", vec![]);
         v.update(cx, |v, cx| v.prepare_inputs(cx));
         assert_eq!(fx.borrow().open_tries, 1, "asked once, however often the board changes");
     }

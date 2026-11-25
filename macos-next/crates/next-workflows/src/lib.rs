@@ -254,7 +254,7 @@ pub struct WorkflowsView {
     focus: FocusHandle,
     /// what a link the screen opens goes to: the window, which opens a thread, a channel or a machine where it is
     on_open: Option<OnOpen>,
-    /// the last link a Filter field's menu opened (`pm:thread:thr_12`)
+    /// the last link a Filter field's menu opened (`pm:channel:ch_12`)
     pub opened: Option<String>,
 }
 

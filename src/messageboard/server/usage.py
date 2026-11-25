@@ -321,33 +321,3 @@ def messages(conn, since: float, day=None, slot=None) -> dict:
     if slot:
         out["posts_by_time"] = [{"time": h, **v} for h, v in sorted(per_slot.items())]
     return out
-
-
-def text(s: dict) -> str:
-    """The summary for a model to read (the usage MCP tool)."""
-    def n(x: float) -> str:
-        return f"{x / 1e9:.1f}B" if x >= 1e9 else f"{x / 1e6:.1f}M" if x >= 1e6 else f"{x / 1e3:.0f}k" if x >= 1e3 \
-            else str(int(x))
-
-    def tok(b: dict) -> str:
-        return (f"{n(b['output'])} out, {n(b['input'] + b['cache_write'])} in, {n(b['cache_read'])} cache reads, "
-                f"{b['turns']} calls, {b['active_seconds'] / 3600:.1f} h working")
-    t = s["tokens"]
-    lines = [f"Usage, last {s['days']} days", f"Tokens: {tok(t['total'])}",
-             f"At API list prices these tokens would cost ${t['total']['api_usd']:,.0f} (not what's paid: the "
-             f"sessions run on the subscription; prices as of {t['prices_as_of']}"
-             + (f"; not priced: {', '.join(t['unpriced'])}" if t["unpriced"] else "") + ")", "By agent:"]
-    lines += [f"  {r['agent']}: {tok(r)}" for r in t["by_agent"][:12]]
-    lines += ["By model: " + "; ".join(f"{r['model']} {n(r['output'])} out" for r in t["by_model"]),
-              "By machine: " + "; ".join(f"{r['machine']} {r['active_seconds'] / 3600:.1f} h, {n(r['output'])} out"
-                                        for r in t["by_machine"]),
-              ("Every 15 minutes (output tokens): " + ", ".join(f"{r['time'][11:16]} {n(r['output'])}"
-                                                                 for r in t["by_time"] if r["output"]) if "by_time" in t else
-               "By day (output tokens): " + ", ".join(f"{r['day'][5:]} {n(r['output'])}" for r in t["by_day"]))]
-    if s["runs"]:
-        lines.append("Woken runs: " + "; ".join(f"@{r['agent']} {r['runs']} ({(r['seconds'] or 0) / 60:.0f} min"
-                                                + (f", {r['failed']} failed" if r["failed"] else "") + ")"
-                                                for r in s["runs"]))
-    flows = s["messages"]["flows"]
-    lines.append("Messages: " + ", ".join(f"{k} {v}" for k, v in flows.items()) if flows else "Messages: none")
-    return "\n".join(lines)

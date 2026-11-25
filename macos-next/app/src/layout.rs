@@ -44,7 +44,7 @@ pub fn path() -> PathBuf {
     next_theme::settings::path().with_file_name("layouts.json")
 }
 
-/// Each thread's layout, by its id: `{"threads": {"thr_1": {"pane": 0.42}}}`. One with no file is kept only while the
+/// Each thread's layout, by its id: `{"threads": {"ch_1": {"pane": 0.42}}}`. One with no file is kept only while the
 /// app runs (tests, a window that never loads one).
 #[derive(Debug, Default)]
 pub struct Layouts {
@@ -127,19 +127,19 @@ mod tests {
         let p = dir.join("layouts.json");
         let _ = std::fs::remove_file(&p);
         let mut l = Layouts::load_from(&p);
-        assert_eq!(l.pane("thr_1"), PANE_SHARE, "nothing saved: half");
-        l.set_pane("thr_1", 0.3);
-        l.set_pane("thr_2", 0.7);
+        assert_eq!(l.pane("ch_1"), PANE_SHARE, "nothing saved: half");
+        l.set_pane("ch_1", 0.3);
+        l.set_pane("ch_2", 0.7);
         assert!(l.is_dirty());
         l.save();
         assert!(!l.is_dirty());
         let back = Layouts::load_from(&p);
-        assert_eq!((back.pane("thr_1"), back.pane("thr_2"), back.pane("thr_3")), (0.3, 0.7, 0.5));
-        std::fs::write(&p, "{\"threads\": {\"thr_1\": {\"pane\": 7}, \"thr_2\": {\"pane\": 0.25}}}").unwrap();
+        assert_eq!((back.pane("ch_1"), back.pane("ch_2"), back.pane("ch_3")), (0.3, 0.7, 0.5));
+        std::fs::write(&p, "{\"threads\": {\"ch_1\": {\"pane\": 7}, \"ch_2\": {\"pane\": 0.25}}}").unwrap();
         let odd = Layouts::load_from(&p);
-        assert_eq!((odd.pane("thr_1"), odd.pane("thr_2")), (0.5, 0.25), "a share that isn't one is left out");
+        assert_eq!((odd.pane("ch_1"), odd.pane("ch_2")), (0.5, 0.25), "a share that isn't one is left out");
         std::fs::write(&p, "not json").unwrap();
-        assert_eq!(Layouts::load_from(&p).pane("thr_2"), 0.5);
+        assert_eq!(Layouts::load_from(&p).pane("ch_2"), 0.5);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

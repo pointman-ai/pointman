@@ -50,9 +50,8 @@ def test_a_dm_file_is_not_found_by_anyone_outside_the_dm(env):
     dm_file, open_file = asset(a_file(c, james, channel=in_a_dm(c, james))), asset(a_file(c, james))
     stranger = outsider(env)
     for who in (editor, stranger):
-        for path in (f"/api/assets/{dm_file}", f"/api/assets/{dm_file}/messages"):
-            r = c.get(path, headers=who)
-            assert r.status_code == 404 and "no such asset" in r.text, (path, r.text)
+        r = c.get(f"/api/assets/{dm_file}", headers=who)
+        assert r.status_code == 404 and "no such asset" in r.text, r.text
         assert dm_file not in listed(c, who)
     assert open_file in listed(c, editor) and listed(c, stranger) == set()
     assert counted(c, editor)["board"] == 1 and counted(c, stranger) == {}
@@ -62,8 +61,6 @@ def test_a_dm_file_is_not_found_by_anyone_outside_the_dm(env):
         assert {dm_file, open_file} <= listed(c, who)
     assert ok(c.get(f"/v1/node/assets/{dm_file}", headers=mac))["id"] == dm_file
     assert counted(c, scene)["board"] == 2
-    where = ok(c.get(f"/api/assets/{dm_file}/messages", headers=scene))
-    assert len(where) == 1 and where[0]["channel_title"] == "a DM"
     assert c.get(f"/api/assets/{dm_file + 1000}", headers=james).status_code == 404
 
 
@@ -73,7 +70,7 @@ def test_a_project_file_is_seen_in_its_workspace_and_nowhere_else(env):
     stranger = outsider(env)
     assert ok(c.get(f"/api/assets/{fid}", headers=editor))["id"] == fid      # never posted: its workspace's
     assert counted(c, editor)["scene"] == 1 and fid in listed(c, editor)
-    for path in (f"/api/assets/{fid}", f"/v1/node/assets/{fid}", f"/api/assets/{fid}/messages"):
+    for path in (f"/api/assets/{fid}", f"/v1/node/assets/{fid}"):
         assert c.get(path, headers=stranger).status_code == 404, path
     assert listed(c, stranger) == set() and counted(c, stranger) == {}
 
@@ -98,15 +95,15 @@ def test_a_post_attaches_only_files_its_poster_can_see(env):
     c, james, editor = env["client"], env["james"], env["editor"]
     dm_file = asset(a_file(c, james, channel=in_a_dm(c, james)))
     general = channel_id(c, james, "general")
-    for path in (f"/api/channels/{general}/messages", f"/api/channels/{general}/threads"):
-        r = c.post(path, headers=editor, json={"title": "Look", "body": "look", "attachments": [{"asset_id": dm_file}]})
-        assert r.status_code == 400 and f"no asset {dm_file}" in r.text, r.text     # as for an unknown id
+    r = c.post(f"/api/channels/{general}/messages", headers=editor,
+               json={"body": "look", "attachments": [{"asset_id": dm_file}]})
+    assert r.status_code == 400 and f"no asset {dm_file}" in r.text, r.text     # as for an unknown id
     # a pasted link to it posts, without the file
     link = {"body": f"see pointman://asset/{dm_file}"}
     m = ok(c.post(f"/api/channels/{general}/messages", headers=editor, json=link))
     assert m["attachments"] == []
-    r = c.post(f"/api/threads/{m['id']}/posts", headers=editor,
-               json={"body": "this", "attachments": [{"asset_id": dm_file}]})
+    r = c.post(f"/api/channels/{general}/messages", headers=editor,
+               json={"body": "this", "in_thread": m["id"], "attachments": [{"asset_id": dm_file}]})
     assert r.status_code == 400 and f"no asset {dm_file}" in r.text, r.text
     assert c.get(f"/api/assets/{dm_file}", headers=editor).status_code == 404       # still only the DM's
     # someone in the DM shares it on, by link or by id

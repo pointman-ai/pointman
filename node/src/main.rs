@@ -27,6 +27,7 @@ mod clients;
 mod clientmanifest;
 mod clientstream;
 mod clientspec;
+mod signin_share; // AGC-93: a client's sign-in, shared by every machine it's on, through the vault
 mod compat; // MB-359: what differs between Unix and Windows
 mod config;
 mod codex;
@@ -129,9 +130,9 @@ struct Cli {
 enum Cmd {
     /// This machine's node: its background service
     Node(NodeArgs),
-    /// Post a message: to '#channel' or '@handle', the text or stdin
+    /// Post a message: to a channel (ch_N) or '@handle', the text or stdin
     Post(PostArgs),
-    /// The vault: add a secret, sealed here, or share one's chip in a thread (as you); agents run one without seeing it
+    /// The vault: add a secret, sealed here, or share one's chip in a channel (as you); agents run one without seeing it
     #[command(name = "secrets")]
     Vault(VaultArgs),
     /// Computers agent sessions run on (the name beside their posts), and their keys for secrets
@@ -262,6 +263,9 @@ enum Cmd {
         /// Only spawn it
         #[arg(long)]
         no_open: bool,
+        /// The channel its spawn card goes in (ch_N): needed unless it runs on this node already
+        #[arg(long)]
+        channel: Option<String>,
     },
     /// Same as /despawn: no more sessions; its posts stay
     Despawn { name: String },
@@ -285,7 +289,7 @@ enum Cmd {
     },
     // (end of P2)
     // P3 (MB-332): the board and file verbs (cli/board.rs)
-    /// Publish files or folders now; --watch keeps one published into a thread
+    /// Publish files or folders now; --watch keeps one published into a channel
     Push(cli::board::PushArgs),
     /// Projects as TOML files: export, apply, check (docs/dev/projects.md)
     Projects(cli::board::ProjectsArgs),
@@ -293,27 +297,27 @@ enum Cmd {
     Workflows(cli::workflows::WorkflowsArgs),
     /// The board as a Claude Code channel (Claude Code starts it; see README)
     Channel(cli::board::ChannelArgs),
-    /// Same as /pin: a link pinned to a thread's title bar, which agents see in get_thread (as you)
+    /// Same as /pin: a link pinned to a channel's title bar, which agents see in get_channel (as you)
     Pin {
         /// https://… or pointman://…
         link: String,
         /// What to call it [default: from the link]
         title: Vec<String>,
-        /// The thread's number
+        /// The channel's id (ch_N)
         #[arg(long)]
-        thread: String,
+        channel: String,
     },
-    /// Same as /unpin: a pinned link taken off a thread (as you)
+    /// Same as /unpin: a pinned link taken off a channel (as you)
     Unpin {
         /// The pinned link, or its title
         #[arg(required = true)]
         pin: Vec<String>,
-        /// The thread's number
+        /// The channel's id (ch_N)
         #[arg(long)]
-        thread: String,
+        channel: String,
     },
     /// GitHub: the github extension's own verbs (`github add`), beside the API's (`github get`; a PR's CI watched from a
-    /// thread is `github-watches create`)
+    /// channel is `github-watches create`)
     Github(GithubArgs),
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
@@ -467,13 +471,13 @@ enum NodeCmd {
 
 #[derive(Args)]
 struct PostArgs {
-    /// '#channel', or '@handle' for a DM
+    /// The channel: its id (ch_2800), or @handle for your DM with them
     channel: String,
     /// The message [default: stdin]
     text: Vec<String>,
-    /// Reply in this thread
-    #[arg(long)]
-    reply_to: Option<i64>,
+    /// A reply in this post's thread (post_33052, or 33052)
+    #[arg(long, value_name = "POST")]
+    in_thread: Option<String>,
     /// The project task it's about: its ref (PFE-12) or id, as create_post's task
     #[arg(long)]
     task: Option<String>,
@@ -573,13 +577,13 @@ enum VaultCmd {
     // P4 (MB-333): the vault as you, in cli/secrets.rs
     /// Store a secret, sealed here: pointman secrets add NAME "$VALUE" (no value: it asks, or reads a pipe)
     Add(cli::secrets::AddArgs),
-    /// Same as /secrets share: one that's stored already, its chip posted in a thread as you, to reveal and copy in
+    /// Same as /secrets share: one that's stored already, its chip posted in a channel as you, to reveal and copy in
     /// the apps (never its value)
     Share {
         name: String,
-        /// The thread's number
+        /// The channel's id (ch_N)
         #[arg(long)]
-        thread: String,
+        channel: String,
     },
     // end P4
     /// For agents: run one command with a secret: pointman secrets run TICKET -- cmd …
@@ -722,6 +726,10 @@ struct McpArgs {
     /// person; --socket is then the node's mcp.sock [default: in its state folder]
     #[arg(long)]
     server: Option<String>,
+    /// Every workspace MCP server the session's agent is given, through list_tools and call_tool (EXT-174);
+    /// --socket is the node's mcp.sock, as for --server
+    #[arg(long, conflicts_with = "server")]
+    gateway: bool,
     /// Seconds between a session's looks at whether its person has signed in (--server)
     #[arg(long, default_value_t = 20.0, hide = true)]
     watch_every: f64,
@@ -875,7 +883,7 @@ fn main() -> Result<()> {
                 &board.core(a.token.as_deref())?,
                 &a.channel,
                 &a.text,
-                a.reply_to,
+                a.in_thread.as_deref(),
                 a.task.as_deref(),
                 a.blocks.as_deref(),
             )
@@ -888,8 +896,8 @@ fn main() -> Result<()> {
         }
         // P4 (MB-333): secrets add | share, as you
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Add(a) }) => cli::secrets::add(&cli::board()?, a),
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::Share { name, thread } }) => {
-            cli::slash::run_here(cli::slash::secrets_share(&name, &thread))
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Share { name, channel } }) => {
+            cli::slash::run_here(cli::slash::secrets_share(&name, &channel))
         }
         // end P4
         Cmd::Machine(MachineArgs { cmd }) => match cmd {
@@ -906,8 +914,8 @@ fn main() -> Result<()> {
         // thread 7431 [13755]: the slash commands, in the same words, through core's run as you (/member add|remove,
         // /token and /pair make a token or a pairing, so they're the apps' alone: James, [13870])
         Cmd::Agent { name, verb, rest } => cli::slash::run_here(cli::slash::agent(&name, verb.as_deref(), &rest)),
-        Cmd::Pin { link, title, thread } => cli::slash::run_here(cli::slash::pin(&link, &title, &thread)),
-        Cmd::Unpin { pin, thread } => cli::slash::run_here(cli::slash::unpin(&pin, &thread)),
+        Cmd::Pin { link, title, channel } => cli::slash::run_here(cli::slash::pin(&link, &title, &channel)),
+        Cmd::Unpin { pin, channel } => cli::slash::run_here(cli::slash::unpin(&pin, &channel)),
         Cmd::Github(GithubArgs { cmd: GithubCmd::Other(args) }) => {
             cli::slash::extension_here(&[vec!["github".to_string()], args].concat())
         }
@@ -961,12 +969,13 @@ fn main() -> Result<()> {
             };
             cli::setup::agents_here(&cli::setup::Agents { action, handle, dir, model })
         }
-        Cmd::Spawn { name, rest, profile, node, no_open } => cli::setup::spawn_here(&cli::setup::Spawn {
+        Cmd::Spawn { name, rest, profile, node, no_open, channel } => cli::setup::spawn_here(&cli::setup::Spawn {
             name: &name,
             rest: &rest,
             profile: profile.as_deref(),
             node: node.as_deref(),
             no_open,
+            channel: channel.as_deref(),
         }),
         Cmd::Despawn { name } => cli::setup::despawn_here(&name),
         // (end of P2)
@@ -999,7 +1008,8 @@ fn main() -> Result<()> {
         }
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
-            if let Some(server) = a.server {
+            let server = if a.gateway { Some(crate::extensions::mcp::GATEWAY.to_string()) } else { a.server };
+            if let Some(server) = server {
                 let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(mcp_bridge::default_socket);
                 let every = Duration::from_secs_f64(a.watch_every.max(1.0));
                 return runtime()?.block_on(mcp_bridge::run(server, socket, every));
@@ -1089,6 +1099,11 @@ fn allow(a: AllowArgs) -> Result<()> {
 }
 
 async fn run(a: RunArgs) -> Result<()> {
+    match compat::more_open_files() {
+        Some((was, now)) if now > was => info!("open files: this node may hold {now} at once (it had {was})"),
+        Some((was, _)) => info!("open files: this node may hold {was} at once"),
+        None => {}
+    }
     // MB-117: ~/.config/message-board into ~/.config/pointman, once; only for the node that runs from its
     // own agent.toml, so a test's node (its own config, server or token) never moves the real folder
     let own_config =
@@ -1718,6 +1733,10 @@ async fn run(a: RunArgs) -> Result<()> {
         status,
         reports: gc_reports,
         sight: Some(sight),
+        note_channel: Some({
+            let waker = waker.clone();
+            std::sync::Arc::new(move |handle: &str, channel: u64| waker.note_channel(handle, Some(channel)))
+        }),
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 

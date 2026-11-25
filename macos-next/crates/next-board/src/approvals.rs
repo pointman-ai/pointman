@@ -717,7 +717,7 @@ impl FixtureApprovals {
         let expires = written((made + 600, 0));
         let at = written((made, 0));
         let mut command = fixture_card(json!({"id": FIXTURE_COMMAND, "kind": "KIND_COMMAND", "machines": [{"name": "mac-m4"}],
-            "askedBy": "mac-m4", "command": "pm post thr_28818 \"Release 19 is out\"", "summary": "Posts in Planning as you",
+            "askedBy": "mac-m4", "command": "pm post ch_28818 \"Release 19 is out\"", "summary": "Posts in Planning as you",
             "routes": [{"method": "POST", "path": "/v1/workspaces/*/threads/*/posts"}], "limit": 3, "state": "STATE_PENDING",
             "createdAt": at, "expiresAt": expires}));
         let mut read = fixture_card(json!({"id": FIXTURE_READ, "kind": "KIND_READ", "machines": [{"name": "jamess-macbook-air"}],
@@ -844,7 +844,7 @@ mod tests {
 
     fn command() -> Approval {
         card(json!({"id": "apr_1", "kind": "KIND_COMMAND", "machines": [{"name": "mac-m4"}], "askedBy": "mac-m4",
-            "command": "pm post thr_1 \"héllo\"", "summary": "Posts as you", "routes": [{"method": "POST", "path": "/v1/workspaces/*/posts"}],
+            "command": "pm post ch_1 \"héllo\"", "summary": "Posts as you", "routes": [{"method": "POST", "path": "/v1/workspaces/*/posts"}],
             "limit": 2, "requestSha256": "x", "state": "STATE_PENDING", "createdAt": "2025-11-13T18:53:20Z",
             "expiresAt": "2025-11-13T19:03:20.250Z"}))
     }
@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(a.expires_at, "2025-11-13T19:03:20.250Z");
         assert_eq!(
             a.card().unwrap().text(),
-            r#"{"command":"pm post thr_1 \"héllo\"","expires_at":"2025-11-13T19:03:20.250Z","limit":2,"machine":"mac-m4","routes":[{"method":"POST","path":"/v1/workspaces/*/posts"}]}"#
+            r#"{"command":"pm post ch_1 \"héllo\"","expires_at":"2025-11-13T19:03:20.250Z","limit":2,"machine":"mac-m4","routes":[{"method":"POST","path":"/v1/workspaces/*/posts"}]}"#
         );
         // a whole second: core still writes its milliseconds
         let b = card(json!({"id": "apr_2", "kind": "KIND_COMMAND", "expiresAt": "2025-11-13T19:03:20Z", "state": "STATE_PENDING"}));
@@ -924,7 +924,7 @@ mod tests {
         assert_eq!(fx.kept.shown(now).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec![FIXTURE_COMMAND, FIXTURE_READ, FIXTURE_UPGRADE]);
         assert_eq!(fx.kept.waiting(now), 3);
         fx.approve(FIXTURE_COMMAND, now).unwrap();
-        assert_eq!(fx.checks, vec!["let mac-m4 run pm post thr_28818 \"Release 19 is out\" as you".to_string()]);
+        assert_eq!(fx.checks, vec!["let mac-m4 run pm post ch_28818 \"Release 19 is out\" as you".to_string()]);
         assert_eq!(fx.kept.waiting(now), 2, "the badge drops");
         assert!(fx.kept.shown(now).iter().any(|a| a.id == FIXTURE_COMMAND && a.state == State::Approved), "shown decided here");
         // core's list no longer has it pending: kept, as this device decided it

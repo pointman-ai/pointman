@@ -214,21 +214,40 @@ final class CallSound: CallSoundIO {
         }
         #endif
         self.mic = mic
-        var step = "echo cancelling"
-        do {
-            if mic { try engine.inputNode.setVoiceProcessingEnabled(true) }        // echo cancelling, on both ends
-            step = "the speaker"
-            try play()
-            step = "the microphone"
-            if mic { try record() }
-            step = "the sound engine"
-            engine.prepare()
-            try engine.start()
-        } catch {
-            startFailed(step, error)
+        let failure = CallSoundStart.tried(mic: mic, build: build, unbuild: unbuild) { step, error in
+            MicWork.log.error("CALL sound: \(step, privacy: .public) failed with echo cancelling on: \(String(describing: error), privacy: .public); starting once more without it")
+        }
+        if let failure {
+            startFailed(failure.step, failure.error)
             return
         }
         watch()
+    }
+
+    /// The start, step by step; `step` is the one under way when it throws.
+    private func build(echoCancelling: Bool, step: inout String) throws {
+        step = CallSoundStart.echoCancelling
+        if mic { try engine.inputNode.setVoiceProcessingEnabled(echoCancelling) }  // on both ends, when the device can
+        step = "the speaker"
+        try play()
+        step = "the microphone"
+        if mic { try record() }
+        step = CallSoundStart.engine
+        engine.prepare()
+        try engine.start()
+    }
+
+    /// What a start that failed had built, taken off again, so the second one begins clean.
+    private func unbuild() {
+        engine.stop()
+        if tapped {
+            engine.inputNode.removeTap(onBus: 0)
+            tapped = false
+        }
+        if let source {
+            engine.detach(source)
+            self.source = nil
+        }
     }
 
     /// A start that failed: which step, with its error's code, and the whole error in the log. An AVFAudio error has no
@@ -250,7 +269,7 @@ final class CallSound: CallSoundIO {
         source = node
     }
 
-    /// The source node's render block, made off the main actor: the sound card calls it on its own thread.
+    /// The source node's render block, made off the main actor: the sound card calls it on its own channel.
     nonisolated private static func voices(_ format: AVAudioFormat, _ box: CallJitterBox) -> AVAudioSourceNode {
         AVAudioSourceNode(format: format) { _, _, frames, list -> OSStatus in
             let buffers = UnsafeMutableAudioBufferListPointer(list)
@@ -340,6 +359,37 @@ final class CallSound: CallSoundIO {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         #endif
+    }
+}
+
+/// A call's sound is started with echo cancelling, and once more without it when that is what failed: turning it on,
+/// or the engine starting with it on. Bluetooth earbuds that are both the microphone and the speaker fail the second
+/// way with -10875 (VOICE-38, call_22: Xiaomi Buds 5 Pro as the Mac's input and output); the call then goes on with
+/// the earbuds' own sound. A speaker, a microphone or a refused microphone failing is not tried again: echo
+/// cancelling isn't its cause. Kept apart from the sound card so the rule is tested without one.
+enum CallSoundStart {
+    static let echoCancelling = "echo cancelling"
+    static let engine = "the sound engine"
+
+    /// nil when the sound started; else the step that failed last and its error.
+    @MainActor
+    static func tried(mic: Bool, build: (_ echoCancelling: Bool, _ step: inout String) throws -> Void, unbuild: () -> Void,
+                      retrying: (_ step: String, _ error: Error) -> Void) -> (step: String, error: Error)? {
+        var step = echoCancelling
+        do {
+            try build(true, &step)
+            return nil
+        } catch {
+            guard mic, step == echoCancelling || step == engine else { return (step, error) }
+            retrying(step, error)
+        }
+        unbuild()
+        do {
+            try build(false, &step)
+            return nil
+        } catch {
+            return (step, error)
+        }
     }
 }
 

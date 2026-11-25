@@ -292,18 +292,22 @@ fn open_call(dir: &Scratch, phone: &Phone, job: i64, pane: &str, byte: u8, targe
         "nonce": format!("{job:032x}"), "extension": "voice", "open": "call", "target": target,
         "open_id": open_id, "sealed_key_sha256": sha256_hex(&B64.decode(&sealed).unwrap())});
     json!({"t": "command", "id": job, "kind": "pane.open", "params": {
-        "pane": pane, "extension": "voice", "open": "call", "target": target, "context": {"thread": "thr_17032"},
+        "pane": pane, "extension": "voice", "open": "call", "target": target, "context": {"channel": "ch_17032"},
         "viewer": {"person": "james"}, "open_id": open_id, "sealed_key": sealed, "signed": phone.sign(&payload)}})
 }
 
-/// What core's live route answers for a run: an `agent.wake`'s params but its prompt, and the agent's voice.
+/// The call's primer core gives a live session (VOICE-49): the agent's newest posts, for a fresh session.
+const PRIMER: &str = "You are @scene on Pointman, joining a voice call. Your 1 newest posts: [17033] the loft's beams.";
+
+/// What core's live route answers for a run: an `agent.wake`'s params but `resident`, the call's primer as its
+/// prompt, and the agent's voice.
 fn live_answer(run: i64, folder: &Path) -> (u16, Value) {
     (
         201,
-        json!({"run_id": run, "handle": "scene", "thread": 17032, "folder": folder.to_string_lossy(),
+        json!({"run_id": run, "handle": "scene", "channel": 17032, "folder": folder.to_string_lossy(),
                "client": "claude", "model": null, "mcp": "board", "session": {"id": SESSION, "how": "resume"},
                "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
-               "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1}),
+               "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1, "prompt": PRIMER}),
     )
 }
 
@@ -467,7 +471,7 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
     let asked = asked.await.unwrap_or_else(|| panic!("core wasn't asked:\n{}\n{}", node.log_text(), ext_log(&dir)));
     assert_eq!(asked["method"], "POST");
     assert_eq!(asked["query"]["machine"], MACHINE, "{asked}");
-    assert_eq!(asked["body"], json!({"pane": "pane_80", "thread": 17032}), "the thread its pane's open named");
+    assert_eq!(asked["body"], json!({"pane": "pane_80", "channel": 17032}), "the channel its pane's open named");
 
     let joined = heard(&dir, "agents.join ", 1).await;
     assert_eq!(joined[0], r#"agents.join {"live": 77, "voice": "af_heart", "voice_speed": 1.1}"#);
@@ -487,7 +491,9 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
     assert_eq!(after("--system-prompt-snapshot"), Some("off"), "{args:?}");
     assert_eq!(after("--effort"), Some("low"));
     let system = std::fs::read_to_string(after("--append-system-prompt-file").expect("its system prompt's addition"));
-    assert!(system.unwrap().ends_with("Speak in short sentences."), "the call's instructions go last");
+    let system = system.unwrap();
+    assert!(system.starts_with(PRIMER), "core's primer goes first: {system}");
+    assert!(system.ends_with("Speak in short sentences."), "the call's instructions go last");
 
     // the hello, the count (interrupted), then the leave
     heard(&dir, "agents.left ", 1).await;

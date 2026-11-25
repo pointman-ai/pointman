@@ -1,6 +1,6 @@
 import Foundation
 
-// Settings › Extensions' MCP server form (thread 10562): a server as it's being added or changed, what's wrong
+// Settings › Extensions' MCP server form (channel 10562): a server as it's being added or changed, what's wrong
 // with it yet, and what goes to core: the whole server, an Add's and an Edit's alike (PUT …/extensions/{name}
 // replaces it, its grants kept), then a grant for each agent picked and a revoke for each unpicked. A header's or
 // a variable's value is always a vault secret, by name, never typed here.
@@ -210,6 +210,14 @@ struct McpServerDraft: Equatable {
 
 /// A server in words, for its row and each agent's page.
 enum McpText {
+    /// ⌫ on a header's or variable's rows asks first, as Remove Server… does: its question, and the line under it.
+    static func removeSecretTitle(key: String, http: Bool) -> String {
+        let what = http ? "header" : "variable"
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? "Remove this \(what)?" : "Remove the \(what) \(key)?"
+    }
+    static let removeSecretWhy = "It comes off this server's form, and nothing changes until you save. Its secret stays in the vault."
+
     /// Where it points: the URL without its scheme, or the command and its arguments.
     static func target(_ s: McpServer) -> String {
         switch s.transport {
@@ -269,7 +277,7 @@ enum McpText {
     }
 
     /// Where a machine's node doesn't give it to its agents, from node health's `mcp-server/<name>` parts (mcpnode,
-    /// thread 10562 [10612]): `stopped`, turned off there; `failing`, a secret not there yet or won't open. Each with its `why`, a sentence for people.
+    /// channel 10562 [10612]): `stopped`, turned off there; `failing`, a secret not there yet or won't open. Each with its `why`, a sentence for people.
     static func notRunning(_ s: McpServer, health: [BoardV1.NodeHealth]) -> [(text: String, failing: Bool, machine: String)] {
         health.compactMap { m in
             guard let p = m.parts.first(where: { $0.id == "mcp-server/\(s.name)" }), let state = p.state, state != "ok" else { return nil }

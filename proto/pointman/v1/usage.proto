@@ -182,10 +182,12 @@ message TelemetryEvent {
   optional string how = 5;
   optional MachineRef machine = 6;
   optional string folder = 7;
-  // Where it was spawned.
-  optional ThreadRef thread = 8;
+  reserved 8;
+  reserved "thread";
   // Renamed: its handle before.
   optional string old = 9;
+  // Where it was spawned.
+  optional ChannelRef channel = 10;
 
   enum What {
     WHAT_UNSPECIFIED = 0;
@@ -203,7 +205,7 @@ enum TimingApp {
   TIMING_APP_MAC = 2;
 }
 
-// What an app timed: how long you waited for a thread, the first screen, a post to send. Kept 30 days.
+// What an app timed: how long you waited for a channel, the first screen, a post to send. Kept 30 days.
 message Timing {
   option (google.api.resource) = { type: "pointman.ai/Timing" pattern: "workspaces/{workspace}/timings/{timing}" };
   string id = 1 [
@@ -211,11 +213,11 @@ message Timing {
     (buf.validate.field).string.pattern = "^tim_[1-9][0-9]*$",
     (google.api.field_behavior) = IDENTIFIER
   ];
-  // What: thread, launch, send, inbox, channel, needs-you, today…
+  // What: channel, launch, send, inbox, needs-you, today…
   string name = 2;
   // How long it took.
   google.protobuf.Duration took = 3;
-  // A thread's: where it came from (cache, prefetched, cold, disk…).
+  // A channel's: where it came from (cache, prefetched, cold, disk…).
   optional string origin = 4;
   // Like 50 posts.
   string detail = 5;

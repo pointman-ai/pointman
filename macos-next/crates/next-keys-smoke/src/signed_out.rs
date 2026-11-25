@@ -108,11 +108,10 @@ fn serve(mut conn: TcpStream, takes: &str, streams: Arc<Mutex<Vec<Sender<String>
     let (status, body) = match (taken, path.as_str()) {
         (false, _) => (401, json!({"error": {"code": "unauthenticated", "message": "unknown token"}})),
         (true, "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-        (true, "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-        (true, "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "thr_8", "title": "Planning", "channel": {"id": "ch_2"}}]})),
+        (true, "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_8", "kind": "KIND_CHANNEL", "name": "Planning", "joined": true}]})),
         (true, "/v1/workspaces/ws_1/posts") => (
             200,
-            json!({"posts": [{"id": "post_1", "thread": {"id": "thr_8"}, "author": {"id": "mem_1"}, "blocks": [{"text": {"markdown": "before"}}]}]}),
+            json!({"posts": [{"id": "post_1", "channel": {"id": "ch_8"}, "author": {"id": "mem_1"}, "blocks": [{"text": {"markdown": "before"}}]}]}),
         ),
         (true, _) => (200, json!({})),
     };
@@ -176,7 +175,7 @@ fn g_signed_out_bar(cx: &mut TestAppContext) {
     s.update(|r, cx| r.signed_in(Ok(()), cx));
     assert_eq!(s.read(|r| r.status.clone()), SIGNED_IN_AGAIN);
     assert!(!live.borrow().signed_out());
-    until("the thread's posts, read with the new token", || live.borrow().posts("thr_8").iter().any(|p| p.id == "post_1"));
+    until("the thread's posts, read with the new token", || live.borrow().posts("ch_8").iter().any(|p| p.id == "post_1"));
     until("the stream connected with it", || live.borrow().connection().live);
     s.update(|r, cx| {
         r.sync_board(cx);
@@ -186,10 +185,10 @@ fn g_signed_out_bar(cx: &mut TestAppContext) {
 
     // and the events flow: core's new post reaches the thread
     core.post(
-        json!({"event": {"event": {"id": "evt_1", "workspace": {"id": "ws_1"}, "channel": {"id": "ch_2"}, "thread": {"id": "thr_8"},
-              "postCreated": {"post": {"id": "post_9", "thread": {"id": "thr_8"}, "author": {"id": "mem_1"},
+        json!({"event": {"event": {"id": "evt_1", "workspace": {"id": "ws_1"}, "channel": {"id": "ch_8"},
+              "postCreated": {"post": {"id": "post_9", "channel": {"id": "ch_8"}, "author": {"id": "mem_1"},
                                        "blocks": [{"text": {"markdown": "after signing in"}}]}}}}})
         .to_string(),
     );
-    until("core's new post in the thread", || live.borrow().posts("thr_8").iter().any(|p| p.id == "post_9"));
+    until("core's new post in the thread", || live.borrow().posts("ch_8").iter().any(|p| p.id == "post_9"));
 }

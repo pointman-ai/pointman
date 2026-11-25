@@ -56,9 +56,6 @@ impl Board for BigFolder {
     fn groups(&self) -> Vec<Group> {
         vec![]
     }
-    fn threads(&self, _: &str) -> Vec<Thread> {
-        vec![]
-    }
     fn inbox(&self) -> Vec<Thread> {
         vec![]
     }

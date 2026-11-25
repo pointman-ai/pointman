@@ -78,8 +78,13 @@ pub fn listed(ctx: &Ctx, session: &str) -> Vec<Value> {
     tools()
         .iter()
         .filter(|(_, e)| (e.gate)(ctx, session))
-        .map(|(t, _)| json!({"name": t.mcp, "description": t.doc, "inputSchema": input_schema(t)}))
+        .map(|(t, _)| definition(t))
         .collect()
+}
+
+/// A tool as tools/list gives it: its name, description and input schema, derived from its .proto (the gateway's too).
+pub fn definition(t: &NodeTool) -> Value {
+    json!({"name": t.mcp, "description": t.doc, "inputSchema": input_schema(t)})
 }
 
 /// Core's tool list with the node's tools open to this session after its own, in place of any of core's of the same
@@ -164,8 +169,8 @@ fn look<'a>(ctx: &'a Ctx, session: &'a str, req: Value) -> BoxFuture<'a, Result<
 
 /// typed/mcp.py's input schema of a tool, as core lists its own (pydantic's, for each input's annotation): each input
 /// in the request's order, with its comment and what its type and limits add (`described`), unset ones null by
-/// default. Only the kinds NodeToolService's requests take are ported: text, numbers, true or false, a message as
-/// its JSON object, one or a list of them, and one reference's half.
+/// default. Only the kinds NodeToolService's requests take are ported: text, numbers, true or false, a message (a
+/// Struct too) as its JSON object, one or a list of them, and one reference's half.
 pub fn input_schema(tool: &NodeTool) -> Value {
     let pool = types::pool();
     let req = pool.message_by_name(&tool.input).expect("a node tool's request is in the descriptors");
@@ -228,7 +233,9 @@ fn annotation(pool: &DescriptorPool, f: &FieldDescriptor) -> Result<Value, Strin
             SingularKind::Scalar(ScalarType::Double | ScalarType::Float) => json!({"type": "number"}),
             SingularKind::Scalar(ScalarType::String | ScalarType::Bytes) => json!({"type": "string"}),
             SingularKind::Scalar(_) => json!({"type": "integer"}),
-            SingularKind::Message(i) if plain_message(pool.message(i)) => {
+            SingularKind::Message(i)
+                if plain_message(pool.message(i)) || pool.message(i).full_name() == "google.protobuf.Struct" =>
+            {
                 json!({"additionalProperties": true, "type": "object"})
             }
             SingularKind::Message(i) => {
@@ -273,7 +280,7 @@ fn described(d: &Field) -> String {
             match d.typ.as_str() {
                 "duration" => "a duration: 90s, 45m or 1h30m",
                 "time" => "a time, RFC 3339: 2026-10-24T09:00:00Z",
-                "channel id" => "channel id, or its #name, or @handle for your DM with them",
+                "channel id" => "ch_N, or @handle for your DM with them",
                 other => other,
             }
             .to_string(),

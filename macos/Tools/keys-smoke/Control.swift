@@ -115,6 +115,8 @@ func controlled(holding: Bool, reason: String? = nil) -> Frame {
     }
     var shown: PaneSession? { model.shownPane(nav.panels.tree.leaves.first { $0.id == panel }) }
     await until(4) { shown != nil }
+    // the node's opened: the screen extension's open said it takes control (EXT-156 §4)
+    shown?.receive(Frame(paneCtl: .init(opened: .init(control: true, format: "PANE_FORMAT_VIDEO", title: "Screen"), pane: .init("pane_31"))))
     guard let pane = shown, let control = pane.control, let feed = pane.video, let picture = standInDesktop() else {
         check("control: the screen pane opens, with its Control", false, "pane \(shown?.id ?? "none")")
         return

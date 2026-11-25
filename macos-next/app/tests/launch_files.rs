@@ -21,11 +21,7 @@ fn a_draft_typed_before_a_quit_is_there_after_it(cx: &mut TestAppContext) {
     assert_eq!(next_reply::drafts::Drafts::default_path(), folder.join("drafts.json"));
 
     let board = next_board::fixture();
-    let thread = {
-        let b = board.borrow();
-        let channel = b.channels().first().map(|c| c.id.clone()).expect("the fixture has a channel");
-        b.threads(&channel).first().map(|t| t.id.clone()).expect("and a thread")
-    };
+    let thread = board.borrow().channels().first().map(|c| c.id.clone()).expect("the fixture has a channel");
     cx.update(|cx| next_theme::install(cx, "night"));
     // typed into the thread's box, as a key typed there does (the box keeps its draft on each change)
     let reply = cx.update(|cx| {

@@ -51,9 +51,8 @@ fn core() -> (String, Arc<StdMutex<Vec<String>>>) {
             let (status, body) = match (token == "new", path.as_str()) {
                 (false, _) => (401, json!({"error": {"code": "unauthenticated", "message": "unknown token"}})),
                 (true, "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                (true, "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                (true, "/v1/workspaces/ws_1/threads") => {
-                    (200, json!({"threads": [{"id": "thr_8", "title": "Planning", "channel": {"id": "ch_2"}}]}))
+                (true, "/v1/workspaces/ws_1/channels") => {
+                    (200, json!({"channels": [{"id": "ch_8", "kind": "KIND_CHANNEL", "name": "Planning"}]}))
                 }
                 (true, _) => (200, json!({})),
             };
@@ -65,14 +64,13 @@ fn core() -> (String, Arc<StdMutex<Vec<String>>>) {
 }
 
 fn has_planning(b: &LiveBoard) -> bool {
-    b.threads("ch_2").iter().any(|t| t.id == "thr_8")
+    b.channels().iter().any(|t| t.id == "ch_8")
 }
 
 #[test]
 fn a_refused_token_is_swapped_for_the_keychain_s_new_one_and_the_board_loads() {
     let (url, seen) = core();
     let b = LiveBoard::with_client(Client::new(&url, "old")).with_refresh(Arc::new(|| Some("new".into())));
-    b.load_first(&["ch_2".to_string()]);
     wait_for("the threads, with the new token", || has_planning(&b));
     assert!(!b.signed_out());
     assert!(seen.lock().unwrap().iter().any(|t| t.starts_with("old ")), "it was turned away first");
@@ -86,7 +84,6 @@ fn a_refusal_before_the_refresh_is_set_still_takes_the_keychain_s_new_one() {
     let b = LiveBoard::with_client(Client::new(&url, "old"));
     wait_for("a refusal before the refresh is set", || b.signed_out());
     let b = b.with_refresh(Arc::new(|| Some("new".into())));
-    b.load_first(&["ch_2".to_string()]);
     wait_for("the threads, with the new token", || has_planning(&b));
     assert!(!b.signed_out());
     assert!(seen.lock().unwrap().iter().any(|t| t.starts_with("new ")));
@@ -98,7 +95,6 @@ fn with_no_new_token_it_is_signed_out_and_signing_in_again_carries_on_without_a_
     let keychain = Arc::new(StdMutex::new(None::<String>));
     let k = keychain.clone();
     let mut b = LiveBoard::with_client(Client::new(&url, "old")).with_refresh(Arc::new(move || k.lock().unwrap().clone()));
-    b.load_first(&["ch_2".to_string()]);
     wait_for("Signed out", || b.signed_out());
     assert!(!has_planning(&b));
     assert!(b.error().is_some(), "the refusal said");
@@ -139,7 +135,6 @@ fn the_events_go_on_after_core_refuses_the_stream() {
 fn a_loader_that_panics_comes_back_after_its_wait_and_serves_the_next_read() {
     let (url, seen) = core();
     let b = LiveBoard::with_client(Client::new(&url, "new"));
-    b.load_first(&["ch_2".to_string()]);
     wait_for("the first load", || has_planning(&b));
     // reads, not the stream's tries to connect (this core has no stream)
     let reads = || seen.lock().unwrap().iter().filter(|r| !r.ends_with("/v1/stream")).count();
@@ -162,7 +157,6 @@ fn a_panic_with_the_board_s_locks_held_takes_nothing_down_after_it() {
         .name("live-loader".into())
         .spawn(move || {
             let _st = shared.state.lock().unwrap();
-            let _first = shared.first.lock().unwrap();
             let _w = shared.writer.lock().unwrap();
             panic!("a loader's panic, the board's locks held");
         })
@@ -171,9 +165,8 @@ fn a_panic_with_the_board_s_locks_held_takes_nothing_down_after_it() {
     assert!(b.shared.state.is_poisoned());
     // reads and writes after it work as before
     assert!(!b.loaded());
-    let _ = b.threads("ch_2");
-    b.load_first(&["ch_2".to_string()]);
-    let _ = b.reply("thr_1", "hi");
+    let _ = b.channels();
+    let _ = b.reply("ch_1", "hi");
     drop(b);
 }
 

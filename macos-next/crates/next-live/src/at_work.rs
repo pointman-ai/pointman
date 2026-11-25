@@ -23,9 +23,9 @@ pub(crate) struct Kept {
     pub runs: Vec<pb::Run>,
 }
 
-/// GetThread {include_runs}: the three lists as core has them now.
+/// GetChannel {include_runs}: the three lists as core has them now.
 pub(crate) fn load(shared: &Shared, client: &Client, thread: &str) -> Result<(), String> {
-    let got: pb::GetThreadResponse = call(client, "GetThread", json!({"thread": ws(thread), "includeRuns": true}))?;
+    let got: pb::GetChannelResponse = call(client, "GetChannel", json!({"channel": ws(thread), "includeRuns": true}))?;
     let runs = at_work::merged(&[], &got.runs);
     shared.state.lock().unwrap().at_work.insert(thread.to_string(), Kept { present: got.present, status: got.status, runs });
     Ok(())
@@ -147,7 +147,7 @@ mod tests {
 
     type Sent = Arc<Mutex<Vec<(String, Value)>>>;
 
-    /// A stand-in core whose thread thr_3 has loupe in it, at work on run_9, and that notes every write (path, body),
+    /// A stand-in core whose thread ch_3 has loupe in it, at work on run_9, and that notes every write (path, body),
     /// turning down a Stop of run_11.
     fn core() -> (String, Sent) {
         let sent: Sent = Arc::default();
@@ -156,12 +156,12 @@ mod tests {
             let path = path.split('?').next().unwrap().to_string();
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", r) if r.ends_with("/threads/thr_3") => (200, json!({"thread": {"id": "thr_3"},
+                ("GET", r) if r.ends_with("/channels/ch_3") => (200, json!({"channel": {"id": "ch_3"},
                     "present": [{"member": {"id": "mem_7", "name": "loupe"}, "state": "STATE_ACTIVE", "doing": "reading", "working": true}],
                     "status": [{"member": {"id": "mem_7", "name": "loupe"}, "state": "STATE_WORKING", "run": {"id": "run_9"}}],
-                    "runs": [{"id": "run_9", "agent": {"id": "mem_7", "name": "loupe"}, "state": "STATE_RUNNING", "thread": {"id": "thr_3"},
+                    "runs": [{"id": "run_9", "agent": {"id": "mem_7", "name": "loupe"}, "state": "STATE_RUNNING", "channel": {"id": "ch_3"},
                               "startedAt": "2026-11-16T01:00:00Z", "activity": "Reading the thread"},
-                             {"id": "run_5", "agent": {"id": "mem_7", "name": "loupe"}, "state": "STATE_DONE", "thread": {"id": "thr_3"}}]})),
+                             {"id": "run_5", "agent": {"id": "mem_7", "name": "loupe"}, "state": "STATE_DONE", "channel": {"id": "ch_3"}}]})),
                 ("GET", _) => (200, json!({})),
                 (_, p) => {
                     seen.lock().unwrap().push((p.to_string(), body.clone()));
@@ -180,7 +180,7 @@ mod tests {
     }
 
     fn run(id: &str, state: &str) -> Value {
-        json!({"id": id, "agent": {"id": "mem_8", "name": "cairn"}, "state": state, "thread": {"id": "thr_3"}, "startedAt": "2026-11-16T01:05:00Z"})
+        json!({"id": id, "agent": {"id": "mem_8", "name": "cairn"}, "state": state, "channel": {"id": "ch_3"}, "startedAt": "2026-11-16T01:05:00Z"})
     }
 
     /// The thread's first read brings who's here, its lines and its runs (a finished run not among them); the stream
@@ -190,29 +190,29 @@ mod tests {
         let (url, _) = core();
         let b = LiveBoard::open(&url, "tok");
         // the stream speaking of a thread not read yet leaves it alone: its first read brings all three
-        crate::apply(&b.shared, event(json!({"thread": {"id": "thr_3"}, "threadStatus": {"status": []}})));
+        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "channelStatus": {"status": []}})));
         crate::apply(&b.shared, event(json!({"runUpdated": {"run": run("run_10", "STATE_RUNNING")}})));
-        assert!(b.present("thr_3").is_empty(), "nothing until core answers");
-        wait_for("the thread's read", || !b.thread_runs("thr_3").is_empty());
-        assert_eq!(b.present("thr_3").len(), 1);
-        assert_eq!(b.status("thr_3").len(), 1);
-        assert_eq!(b.thread_runs("thr_3").iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["run_9"], "only the run going on, as core says");
+        assert!(b.present("ch_3").is_empty(), "nothing until core answers");
+        wait_for("the thread's read", || !b.thread_runs("ch_3").is_empty());
+        assert_eq!(b.present("ch_3").len(), 1);
+        assert_eq!(b.status("ch_3").len(), 1);
+        assert_eq!(b.thread_runs("ch_3").iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["run_9"], "only the run going on, as core says");
 
         let v = b.version();
-        crate::apply(&b.shared, event(json!({"thread": {"id": "thr_3"}, "threadPresent": {"present": [
+        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "channelPresent": {"present": [
             {"member": {"id": "mem_7", "name": "loupe"}, "state": "STATE_ACTIVE"}, {"member": {"id": "mem_8", "name": "cairn"}, "state": "STATE_WATCHING"}]}})));
         assert!(b.version() > v, "the view draws again");
-        assert_eq!(b.present("thr_3").len(), 2, "who's here now");
+        assert_eq!(b.present("ch_3").len(), 2, "who's here now");
 
-        crate::apply(&b.shared, event(json!({"thread": {"id": "thr_3"}, "threadStatus": {"status": []}})));
-        assert!(b.status("thr_3").is_empty(), "nothing going on, as core says now");
+        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "channelStatus": {"status": []}})));
+        assert!(b.status("ch_3").is_empty(), "nothing going on, as core says now");
 
         crate::apply(&b.shared, event(json!({"runUpdated": {"run": run("run_10", "STATE_RUNNING")}})));
-        assert_eq!(b.thread_runs("thr_3").len(), 2, "a run that starts comes");
+        assert_eq!(b.thread_runs("ch_3").len(), 2, "a run that starts comes");
         let mut ended = run("run_9", "STATE_DONE");
         ended["agent"] = json!({"id": "mem_7", "name": "loupe"});
         crate::apply(&b.shared, event(json!({"runUpdated": {"run": ended}})));
-        assert_eq!(b.thread_runs("thr_3").iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["run_10"], "a run that ends goes");
+        assert_eq!(b.thread_runs("ch_3").iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["run_10"], "a run that ends goes");
     }
 
     /// A run's Stop says "Stopping…" at once and asks core to stop that run; one core turns down is as it was, and the
@@ -221,21 +221,21 @@ mod tests {
     fn stop_stops_that_run_at_once_and_a_refusal_puts_it_back() {
         let (url, sent) = core();
         let mut b = LiveBoard::open(&url, "tok");
-        b.thread_runs("thr_3");
-        wait_for("the thread's read", || !b.thread_runs("thr_3").is_empty());
+        b.thread_runs("ch_3");
+        wait_for("the thread's read", || !b.thread_runs("ch_3").is_empty());
         crate::apply(&b.shared, event(json!({"runUpdated": {"run": run("run_10", "STATE_RUNNING")}})));
-        b.stop_run("thr_3", "run_10").unwrap();
-        let state = |b: &LiveBoard, id: &str| b.thread_runs("thr_3").into_iter().find(|r| r.id == id).map(|r| r.state.as_known());
+        b.stop_run("ch_3", "run_10").unwrap();
+        let state = |b: &LiveBoard, id: &str| b.thread_runs("ch_3").into_iter().find(|r| r.id == id).map(|r| r.state.as_known());
         assert_eq!(state(&b, "run_10"), Some(Some(pb::run::State::STATE_CANCELLING)), "stopping, at once");
-        assert_eq!(next_board::at_work::headline(&b.thread_runs("thr_3")[1], "cairn"), "Stopping cairn…");
+        assert_eq!(next_board::at_work::headline(&b.thread_runs("ch_3")[1], "cairn"), "Stopping cairn…");
         wait_for("core told", || !sent.lock().unwrap().is_empty());
         let (path, body) = sent.lock().unwrap()[0].clone();
         assert!(body.to_string().contains("run_10"), "StopRun on that run: {path} {body}");
-        assert_eq!(b.stop_run("thr_3", "run_10"), Err(next_board::thread_writes::NO_AGENT.into()), "stopping already");
-        assert_eq!(b.stop_run("thr_3", "run_404"), Err(next_board::thread_writes::NO_AGENT.into()));
+        assert_eq!(b.stop_run("ch_3", "run_10"), Err(next_board::thread_writes::NO_AGENT.into()), "stopping already");
+        assert_eq!(b.stop_run("ch_3", "run_404"), Err(next_board::thread_writes::NO_AGENT.into()));
 
         crate::apply(&b.shared, event(json!({"runUpdated": {"run": run("run_11", "STATE_RUNNING")}})));
-        b.stop_run("thr_3", "run_11").unwrap();
+        b.stop_run("ch_3", "run_11").unwrap();
         let mut said = vec![];
         wait_for("the refusal", || {
             said.extend(b.take_refused());
@@ -250,10 +250,10 @@ mod tests {
     fn the_stop_key_stops_the_first_run_the_rows_show() {
         let (url, sent) = core();
         let mut b = LiveBoard::open(&url, "tok");
-        b.thread_runs("thr_3");
-        wait_for("the thread's read", || !b.thread_runs("thr_3").is_empty());
-        b.stop_agent("thr_3").unwrap();
-        assert_eq!(b.thread_runs("thr_3")[0].state.as_known(), Some(pb::run::State::STATE_CANCELLING));
+        b.thread_runs("ch_3");
+        wait_for("the thread's read", || !b.thread_runs("ch_3").is_empty());
+        b.stop_agent("ch_3").unwrap();
+        assert_eq!(b.thread_runs("ch_3")[0].state.as_known(), Some(pb::run::State::STATE_CANCELLING));
         wait_for("core told", || !sent.lock().unwrap().is_empty());
         assert!(sent.lock().unwrap()[0].1.to_string().contains("run_9"), "{:?}", sent.lock().unwrap()[0]);
     }

@@ -229,7 +229,7 @@ mod tests {
         };
         // a device that isn't pinned here, even with a good signature
         let signed = sign(&other_sk, &other.fingerprint, &asked("K", 1, &to));
-        assert!(refused(f.reveals.perform(&job(1, "K", &sealed, signed)).await).contains("hasn't joined"));
+        assert!(refused(f.reveals.perform(&job(1, "K", &sealed, signed)).await).contains("isn't in"));
         // signed for another secret than the job's
         let signed = sign(&sk, &d.fingerprint, &asked("OTHER", 2, &to));
         assert!(refused(f.reveals.perform(&job(2, "K", &sealed, signed)).await).contains("(name)"));
@@ -298,7 +298,7 @@ mod tests {
         let out = f.reveals.perform(&cmd).await;
         assert_eq!(out.status, "failed");
         assert!(
-            out.message.contains("1A2B-3C4D-5E6F-7A8B") && out.message.contains("hasn't joined"),
+            out.message.contains("1A2B-3C4D-5E6F-7A8B") && out.message.contains("isn't in"),
             "{}",
             out.message
         );

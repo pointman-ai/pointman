@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{TracePage, from, iso, pb};
 
 /// the thread whose trace is long
-pub const THREAD: &str = "thr_47000";
+pub const THREAD: &str = "ch_47000";
 /// how many days (pages) of work it has
 pub const PAGES: usize = 10;
 /// runs a day, each a run and 9 calls: 500 rows a page, 5,000 in all (and the 2 agents over them)
@@ -71,7 +71,7 @@ pub fn page(made_secs: i64, p: usize) -> pb::WaterfallView {
     // each after its parent and by start: the agents first (the second starts with its first run)
     from(json!({"title": "Trace paging: ten days of work", "state": "STATE_DONE", "started": iso_ms(started),
         "totals": {"ms": agent_end[0].max(agent_end[1]), "costUsd": cost, "tokens": tokens, "llmCalls": llm, "toolCalls": tool, "errors": errors},
-        "thread": {"id": THREAD}, "spans": spans}))
+        "channel": {"id": THREAD}, "spans": spans}))
 }
 
 /// The page before `until_ms`: the newest whose day ends by then; End past the tenth.

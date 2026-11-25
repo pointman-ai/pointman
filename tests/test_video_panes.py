@@ -93,7 +93,7 @@ def video_open(core, **over) -> tuple[dict, dict]:
     """A video pane's open as the app makes it (CreatePane's request), and the payload it signed."""
     key, _ = sealed_key("studio", "video")
     body = {"extension": {"id": "cam"}, "open": "live", "machine": {"name": "studio"}, "target": {"device": "0"},
-            "context": {"thread": {"id": "thr_11576"}}, "sealedKey": key, "openId": "open_" + os.urandom(8).hex()}
+            "context": {"channel": {"id": "ch_11576"}}, "sealedKey": key, "openId": "open_" + os.urandom(8).hex()}
     body.update(over)
     asked = {"op": "pane.open", "ws": "ws_1", "machine": body["machine"]["name"], "extension": body["extension"]["id"],
              "open": body["open"], "target": body["target"], "open_id": body["openId"],
@@ -174,7 +174,7 @@ def test_a_video_pane_opens_with_its_key_and_a_devices_signature(core):
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["params"] == {
             "pane": pid, "extension": "cam", "open": "live", "target": {"device": "0"},
-            "context": {"thread": "thr_11576"}, "viewer": {"person": "james"},
+            "context": {"channel": "ch_11576"}, "viewer": {"person": "james"},
             "sealed_key": body["sealedKey"], "open_id": body["openId"], "signed": signed}     # unchanged
         [row] = rows(core, "SELECT *, (SELECT name FROM machines WHERE id = panes.machine_id) AS machine FROM panes")
         assert row["format"] == "video" and body["sealedKey"] not in json.dumps(row, default=str)
@@ -219,9 +219,9 @@ def test_a_video_panes_frames_never_go_through_core(core):
         assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "title", "title": "Desk camera"}
         # nor the apps' to the node
         app.send_json({"t": "pane", "id": pid, "seq": 0, "op": "input", "event": {"kind": "tap", "block": "x"}})
-        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"thread": "thr_1"}})
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"channel": "ch_1"}})
         assert next_of(node, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "context",
-                                                     "context": {"thread": "thr_1"}}
+                                                     "context": {"channel": "ch_1"}}
 
         # direct: a path attached or gone, where the node is now, checked as a terminal's
         node.send_json({"t": "pane_ctl", "id": pid, "op": "direct"})                        # says neither
@@ -264,6 +264,21 @@ def test_a_video_panes_sound_passes_in_its_opened(core):
                         "video": {**VIDEO, "audio": {**sound, "secret": "dropped"}}})
         assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "opened", "format": "video",
                                                     "title": "Camera", "video": {**VIDEO, "audio": sound}}
+
+
+def test_a_video_pane_its_extension_lets_people_control_says_so_in_its_opened(core):
+    """EXT-156: an extension's `pane.open` answer with `control: true` makes the node's `opened` say `control`, and
+    core passes it to the apps, which offer Control from it rather than from the extension's id. Only a true."""
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        body, asked = video_open(core)
+        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]
+        next_of(node, "command")
+        opened = {"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Sign in", "video": VIDEO}
+        node.send_json({**opened, "control": False})
+        assert next_of(app, "pane", "pane_ctl") == opened
+        node.send_json({**opened, "control": True})
+        assert next_of(app, "pane", "pane_ctl") == {**opened, "control": True}
 
 
 def test_a_video_pane_closed_by_its_app_records_the_count_its_node_sends_after(core):

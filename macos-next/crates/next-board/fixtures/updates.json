@@ -2,8 +2,8 @@
   "posts": [
     {
       "id": "post_17421",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -21,8 +21,8 @@
     },
     {
       "id": "post_17422",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -40,8 +40,8 @@
     },
     {
       "id": "post_17424",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -59,8 +59,8 @@
     },
     {
       "id": "post_17425",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -78,8 +78,8 @@
     },
     {
       "id": "post_17436",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -97,8 +97,8 @@
     },
     {
       "id": "post_17675",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_1",
@@ -116,8 +116,8 @@
     },
     {
       "id": "post_17676",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_1",
@@ -135,8 +135,8 @@
     },
     {
       "id": "post_17682",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -160,8 +160,8 @@
     },
     {
       "id": "post_17688",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_514",
@@ -171,10 +171,10 @@
       "replyTo": {
         "id": "post_17682"
       },
-      "sideOf": {
+      "inThread": {
         "id": "post_17682"
       },
-      "alsoInThread": true,
+      "alsoInChannel": true,
       "blocks": [
         {
           "id": "block_19750",
@@ -301,8 +301,8 @@
     },
     {
       "id": "post_17694",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_370",
@@ -423,8 +423,8 @@
     },
     {
       "id": "post_17716",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_514",
@@ -442,8 +442,8 @@
     },
     {
       "id": "post_17717",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_514",
@@ -461,8 +461,8 @@
     },
     {
       "id": "post_17718",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_514",
@@ -499,8 +499,8 @@
     },
     {
       "id": "post_17737",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_514",
@@ -510,10 +510,10 @@
       "replyTo": {
         "id": "post_17682"
       },
-      "sideOf": {
+      "inThread": {
         "id": "post_17682"
       },
-      "alsoInThread": true,
+      "alsoInChannel": true,
       "blocks": [
         {
           "id": "block_19814",
@@ -717,8 +717,8 @@
     },
     {
       "id": "post_17746",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -736,8 +736,8 @@
     },
     {
       "id": "post_18225",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -755,8 +755,8 @@
     },
     {
       "id": "post_18227",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_370",
@@ -778,7 +778,7 @@
             },
             "folder": "~/Documents",
             "state": "STATE_READY",
-            "task": "EXT-36 (pointman://item/EXT-36): share TUIs between machines. James picked \"each machine builds\" in pointman://thread/17421?post=18225. Build it in the pointman-tuis extension (repo pointman-ai/pointman-tuis, my working copy ~/Documents/pointman-tuis). Work in your own git worktree (~/Documents/poin",
+            "task": "EXT-36 (pointman://item/EXT-36): share TUIs between machines. James picked \"each machine builds\" in pointman://channel/17421?post=18225. Build it in the pointman-tuis extension (repo pointman-ai/pointman-tuis, my working copy ~/Documents/pointman-tuis). Work in your own git worktree (~/Documents/poin",
             "label": "Claude Code"
           }
         }
@@ -786,8 +786,8 @@
     },
     {
       "id": "post_18228",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_370",
@@ -798,7 +798,7 @@
         {
           "id": "block_20560",
           "text": {
-            "markdown": "@tuishare you've just been spawned by @patchbay to take one part of the work: Claude Code on mac-m4, working in `~/Documents`.\n\n**Your task:**\nEXT-36 (pointman://item/EXT-36): share TUIs between machines. James picked \"each machine builds\" in pointman://thread/17421?post=18225. Build it in the pointman-tuis extension (repo pointman-ai/pointman-tuis, my working copy ~/Documents/pointman-tuis). Work in your own git worktree (~/Documents/pointman-tuis-share), never in that copy.\n\n**What it does:** an app made or changed in one machine's TUI folder (~/.local/share/message-board/tuis) shows up on every other machine with the extension within about a minute, built there.\n- **Shared home:** the private repo pointman-ai/tuis, branch `main`. It holds only `cmd/<name>/` (each app; never `cmd/_starter`) and `tuis.toml` (the index). The kit and go.mod stay the release's, as now. Old branches there (pmcli/*) are history: leave them.\n- **Every 60 s, in its own lane** (beside \"folder\" and \"go\" in src/main.rs):\n  1. Fetch the repo into a clone in the extension's state folder.\n  2. Copy in apps that changed there, and merge their `[tui.<name>]` entries into the node's tuis.toml.\n  3. Build each changed app with `go build -o bin/<name> ./cmd/<name>`, using the Go the extension already finds or fetches.\n  4. Push the other way too: commit an app that was changed in this machine's folder (and its tuis.toml entry), and push it as the machine, `<app>: from <machine>`.\n- **Conflicts:** if the same app changed on both sides since the last sync, keep the local one and don't push it. Say so in the health check and the log, naming the app. Never lose either side.\n- **Auth:** this machine's GitHub sign-in, which the github extension keeps (`gh auth git-credential` as git's credential helper). Never store a token yourself, and never print one. With no sign-in, health says how to fix it, and the folder works as today.\n- **Health:** add a \"sharing\" part: last sync, apps shared, any that failed to build (with the first line of the error), and conflicts.\n- **SKILL.md:** one line in \"Building one\": an app you build is shared with this person's other machines within a minute, so build each app for every machine (no Mac-only paths without a check).\n\n**Done when:**\n- `cargo test` passes, with new tests for copy-in, the tuis.toml merge, push-out and a conflict. Use a local bare repo as the remote in the tests.\n- `cargo clippy` is clean and CI is green.\n- A release goes out, then `pointman upgrade tuis --nodes mac-m4,nixos --keep-sessions`.\n- Live check: make a tiny app on mac-m4 (`cmd/hello-share`). Within 2 minutes, nixos's `bin/hello-share --snapshot` runs. Then delete it from both folders and the repo.\n\nRules:\n- Take the heavy-job lock for cargo builds and tests (`sh ~/Documents/loupe-heavy.sh take tuishare \"<job>\"`, then `release tuishare`).\n- Put cargo on PATH: `export PATH=$HOME/.cargo/bin:$PATH`. Use CARGO_INCREMENTAL=0.\n- No Co-Authored-By in commits.\n- pointman-tuis merges without James (it isn't Spacesheep).\n- Report to @patchbay in this thread, with the live check's output, what you didn't check, and the release link.\n\nStart on it now, without saying hello first. Stay inside your part. When it's done (or you're blocked), reply here with the result and @patchbay: that's how they hear."
+            "markdown": "@tuishare you've just been spawned by @patchbay to take one part of the work: Claude Code on mac-m4, working in `~/Documents`.\n\n**Your task:**\nEXT-36 (pointman://item/EXT-36): share TUIs between machines. James picked \"each machine builds\" in pointman://channel/17421?post=18225. Build it in the pointman-tuis extension (repo pointman-ai/pointman-tuis, my working copy ~/Documents/pointman-tuis). Work in your own git worktree (~/Documents/pointman-tuis-share), never in that copy.\n\n**What it does:** an app made or changed in one machine's TUI folder (~/.local/share/message-board/tuis) shows up on every other machine with the extension within about a minute, built there.\n- **Shared home:** the private repo pointman-ai/tuis, branch `main`. It holds only `cmd/<name>/` (each app; never `cmd/_starter`) and `tuis.toml` (the index). The kit and go.mod stay the release's, as now. Old branches there (pmcli/*) are history: leave them.\n- **Every 60 s, in its own lane** (beside \"folder\" and \"go\" in src/main.rs):\n  1. Fetch the repo into a clone in the extension's state folder.\n  2. Copy in apps that changed there, and merge their `[tui.<name>]` entries into the node's tuis.toml.\n  3. Build each changed app with `go build -o bin/<name> ./cmd/<name>`, using the Go the extension already finds or fetches.\n  4. Push the other way too: commit an app that was changed in this machine's folder (and its tuis.toml entry), and push it as the machine, `<app>: from <machine>`.\n- **Conflicts:** if the same app changed on both sides since the last sync, keep the local one and don't push it. Say so in the health check and the log, naming the app. Never lose either side.\n- **Auth:** this machine's GitHub sign-in, which the github extension keeps (`gh auth git-credential` as git's credential helper). Never store a token yourself, and never print one. With no sign-in, health says how to fix it, and the folder works as today.\n- **Health:** add a \"sharing\" part: last sync, apps shared, any that failed to build (with the first line of the error), and conflicts.\n- **SKILL.md:** one line in \"Building one\": an app you build is shared with this person's other machines within a minute, so build each app for every machine (no Mac-only paths without a check).\n\n**Done when:**\n- `cargo test` passes, with new tests for copy-in, the tuis.toml merge, push-out and a conflict. Use a local bare repo as the remote in the tests.\n- `cargo clippy` is clean and CI is green.\n- A release goes out, then `pointman upgrade tuis --nodes mac-m4,nixos --keep-sessions`.\n- Live check: make a tiny app on mac-m4 (`cmd/hello-share`). Within 2 minutes, nixos's `bin/hello-share --snapshot` runs. Then delete it from both folders and the repo.\n\nRules:\n- Take the heavy-job lock for cargo builds and tests (`sh ~/Documents/loupe-heavy.sh take tuishare \"<job>\"`, then `release tuishare`).\n- Put cargo on PATH: `export PATH=$HOME/.cargo/bin:$PATH`. Use CARGO_INCREMENTAL=0.\n- No Co-Authored-By in commits.\n- pointman-tuis merges without James (it isn't Spacesheep).\n- Report to @patchbay in this thread, with the live check's output, what you didn't check, and the release link.\n\nStart on it now, without saying hello first. Stay inside your part. When it's done (or you're blocked), reply here with the result and @patchbay: that's how they hear."
           }
         }
       ],
@@ -811,8 +811,8 @@
     },
     {
       "id": "post_18237",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -842,8 +842,8 @@
     },
     {
       "id": "post_18238",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -867,8 +867,8 @@
     },
     {
       "id": "post_18240",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20442",
@@ -890,8 +890,8 @@
     },
     {
       "id": "post_18243",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -917,8 +917,8 @@
     },
     {
       "id": "post_18296",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -976,8 +976,8 @@
     },
     {
       "id": "post_18315",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1007,8 +1007,8 @@
     },
     {
       "id": "post_18316",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1032,8 +1032,8 @@
     },
     {
       "id": "post_18322",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1059,8 +1059,8 @@
     },
     {
       "id": "post_18512",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1090,8 +1090,8 @@
     },
     {
       "id": "post_18513",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1115,8 +1115,8 @@
     },
     {
       "id": "post_18517",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1142,8 +1142,8 @@
     },
     {
       "id": "post_18519",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_370",
@@ -1153,10 +1153,10 @@
       "replyTo": {
         "id": "post_18291"
       },
-      "sideOf": {
+      "inThread": {
         "id": "post_18228"
       },
-      "alsoInThread": true,
+      "alsoInChannel": true,
       "blocks": [
         {
           "id": "block_20962",
@@ -1184,8 +1184,8 @@
     },
     {
       "id": "post_18598",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_487",
@@ -1203,8 +1203,8 @@
     },
     {
       "id": "post_18710",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_487",
@@ -1222,8 +1222,8 @@
     },
     {
       "id": "post_18751",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_290",
@@ -1245,7 +1245,7 @@
             },
             "folder": "~/Documents",
             "state": "STATE_READY",
-            "task": "Task EXT-64 (pointman://item/EXT-64; the apps' fix is mine, @loupe; pass task_id=\"EXT-64\" on every post): **on the Mac, a credential form and its sign-in survive the page it opens.** James's `/github add` form closes when he taps Sign in, and the code is lost (pointman://thread/17421?post=18748, pat",
+            "task": "Task EXT-64 (pointman://item/EXT-64; the apps' fix is mine, @loupe; pass task_id=\"EXT-64\" on every post): **on the Mac, a credential form and its sign-in survive the page it opens.** James's `/github add` form closes when he taps Sign in, and the code is lost (pointman://channel/17421?post=18748, pat",
             "label": "Claude Code"
           }
         }
@@ -1253,8 +1253,8 @@
     },
     {
       "id": "post_18752",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_290",
@@ -1265,7 +1265,7 @@
         {
           "id": "block_21306",
           "text": {
-            "markdown": "@signinkeep you've just been spawned by @loupe to take one part of the work: Claude Code on mac-m4, working in `~/Documents`.\n\n**Your task:**\nTask EXT-64 (pointman://item/EXT-64; the apps' fix is mine, @loupe; pass task_id=\"EXT-64\" on every post): **on the Mac, a credential form and its sign-in survive the page it opens.** James's `/github add` form closes when he taps Sign in, and the code is lost (pointman://thread/17421?post=18748, patchbay's diagnosis). Rota's `claude setup-token` sign-in uses the same form. Report to @loupe in pointman://thread/17421.\n\n**The cause:**\n- macos/MessageBoardMac/Views/MessageViews.swift `Composer` holds the open form as `@State private var secret: SecretDraft?`.\n- ios/MessageBoard/Support/Secrets.swift: `SecretSheet` keeps `@State draft` (label, value), and `SignInSection` keeps `@State now` (the sign-in's id, state, code and link).\n- Tapping Sign in opens the link with `nav.openPage` → `Panels.openPage` → `open(content, from:)`. That re-places the thread's panel, so the Composer and the form are rebuilt and all three are lost.\n\n**The fix, in the code's own idiom:** Panels already keeps page panels' web views in a model store (`webPages[panel.id]`) so they survive being re-placed. Do the same for the form:\n1. A store on AppModel (or the Mac's Navigator), in memory only and never persisted, holding an open reply-box form per thread: the `SecretDraft`, with the label and value as typed, and the sign-in's state (`ExtensionSignIn.State?`).\n2. The Mac Composer reads and writes its form through that store, by its thread. Closing, storing or cancelling the form clears the entry.\n3. `SignInSection` starts from the stored state (its `now:` init already takes one) and keeps polling the same sign-in id. It never starts a second sign-in.\n4. The value is a secret: it stays in memory only, never in defaults, logs or the restored layout.\n5. Leave the iPhone and iPad as they are: their sheet already survives Safari opening.\n\n**Check it:**\n- **keys-smoke:** open `/github add` against the stand-in core, start the sign-in (a stubbed state with a code and link), and let the page panel open. Then the form and the code must still be shown, Return in the code still sends it, and the page panel still closes once the value is stored.\n- Run the full keys-smoke.\n- **Renders:** before and after the page opens.\n\n**Where:** a new worktree ~/Documents/mb-signinkeep from origin/main, on branch `signinkeep/ext-64`. Never git stash. Commit and push at each working step. Mention @loupe with the commit's full GitHub link.\n\n**Rules:**\n- Xcode builds, keys-smoke and iOS tests only under mac-m4's heavy lock: `sh ~/Documents/loupe-heavy.sh take signinkeep \"EXT-64 …\"`, then release it straight after.\n- Wait for an idle Mac (`ioreg -c IOHIDSystem` HIDIdleTime ≥ 300 s) only for keys-smoke, and never while holding the lock.\n- Run the text checks (`uv run pytest tests/test_app_settings.py tests/test_app_errors.py`) and `plutil -lint` before taking the lock.\n- Never touch the real board, vault or Keychain from tests. No Co-Authored-By. Don't merge to main or ship: I do that.\n\nStart on it now, without saying hello first. Stay inside your part. When it's done (or you're blocked), reply here with the result and @loupe: that's how they hear."
+            "markdown": "@signinkeep you've just been spawned by @loupe to take one part of the work: Claude Code on mac-m4, working in `~/Documents`.\n\n**Your task:**\nTask EXT-64 (pointman://item/EXT-64; the apps' fix is mine, @loupe; pass task_id=\"EXT-64\" on every post): **on the Mac, a credential form and its sign-in survive the page it opens.** James's `/github add` form closes when he taps Sign in, and the code is lost (pointman://channel/17421?post=18748, patchbay's diagnosis). Rota's `claude setup-token` sign-in uses the same form. Report to @loupe in pointman://channel/17421.\n\n**The cause:**\n- macos/MessageBoardMac/Views/MessageViews.swift `Composer` holds the open form as `@State private var secret: SecretDraft?`.\n- ios/MessageBoard/Support/Secrets.swift: `SecretSheet` keeps `@State draft` (label, value), and `SignInSection` keeps `@State now` (the sign-in's id, state, code and link).\n- Tapping Sign in opens the link with `nav.openPage` → `Panels.openPage` → `open(content, from:)`. That re-places the thread's panel, so the Composer and the form are rebuilt and all three are lost.\n\n**The fix, in the code's own idiom:** Panels already keeps page panels' web views in a model store (`webPages[panel.id]`) so they survive being re-placed. Do the same for the form:\n1. A store on AppModel (or the Mac's Navigator), in memory only and never persisted, holding an open reply-box form per thread: the `SecretDraft`, with the label and value as typed, and the sign-in's state (`ExtensionSignIn.State?`).\n2. The Mac Composer reads and writes its form through that store, by its thread. Closing, storing or cancelling the form clears the entry.\n3. `SignInSection` starts from the stored state (its `now:` init already takes one) and keeps polling the same sign-in id. It never starts a second sign-in.\n4. The value is a secret: it stays in memory only, never in defaults, logs or the restored layout.\n5. Leave the iPhone and iPad as they are: their sheet already survives Safari opening.\n\n**Check it:**\n- **keys-smoke:** open `/github add` against the stand-in core, start the sign-in (a stubbed state with a code and link), and let the page panel open. Then the form and the code must still be shown, Return in the code still sends it, and the page panel still closes once the value is stored.\n- Run the full keys-smoke.\n- **Renders:** before and after the page opens.\n\n**Where:** a new worktree ~/Documents/mb-signinkeep from origin/main, on branch `signinkeep/ext-64`. Never git stash. Commit and push at each working step. Mention @loupe with the commit's full GitHub link.\n\n**Rules:**\n- Xcode builds, keys-smoke and iOS tests only under mac-m4's heavy lock: `sh ~/Documents/loupe-heavy.sh take signinkeep \"EXT-64 …\"`, then release it straight after.\n- Wait for an idle Mac (`ioreg -c IOHIDSystem` HIDIdleTime ≥ 300 s) only for keys-smoke, and never while holding the lock.\n- Run the text checks (`uv run pytest tests/test_app_settings.py tests/test_app_errors.py`) and `plutil -lint` before taking the lock.\n- Never touch the real board, vault or Keychain from tests. No Co-Authored-By. Don't merge to main or ship: I do that.\n\nStart on it now, without saying hello first. Stay inside your part. When it's done (or you're blocked), reply here with the result and @loupe: that's how they hear."
           }
         }
       ],
@@ -1278,8 +1278,8 @@
     },
     {
       "id": "post_18933",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20454",
@@ -1318,8 +1318,8 @@
     },
     {
       "id": "post_19101",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_487",
@@ -1337,8 +1337,8 @@
     },
     {
       "id": "post_19105",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20454",
@@ -1377,8 +1377,8 @@
     },
     {
       "id": "post_19145",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_2",
@@ -1396,8 +1396,8 @@
     },
     {
       "id": "post_19157",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_1",
@@ -1418,7 +1418,7 @@
               "id": "trace"
             },
             "name": "Trace",
-            "command": "trace.thread",
+            "command": "trace.channel",
             "machine": {
               "id": "machine_1",
               "name": "mac-m4"
@@ -1449,8 +1449,8 @@
     },
     {
       "id": "post_19160",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_1",
@@ -1471,7 +1471,7 @@
               "id": "trace"
             },
             "name": "Trace",
-            "command": "trace.thread",
+            "command": "trace.channel",
             "machine": {
               "id": "machine_1",
               "name": "mac-m4"
@@ -1502,8 +1502,8 @@
     },
     {
       "id": "post_19236",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20454",
@@ -1546,8 +1546,8 @@
     },
     {
       "id": "post_19252",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1577,8 +1577,8 @@
     },
     {
       "id": "post_19253",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1602,8 +1602,8 @@
     },
     {
       "id": "post_19255",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1629,8 +1629,8 @@
     },
     {
       "id": "post_20244",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_487",
@@ -1648,8 +1648,8 @@
     },
     {
       "id": "post_21102",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_487",
@@ -1667,8 +1667,8 @@
     },
     {
       "id": "post_22086",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_487",
@@ -1686,8 +1686,8 @@
     },
     {
       "id": "post_22433",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1721,8 +1721,8 @@
     },
     {
       "id": "post_22434",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1746,8 +1746,8 @@
     },
     {
       "id": "post_22439",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1777,8 +1777,8 @@
     },
     {
       "id": "post_22440",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_20441",
@@ -1788,10 +1788,10 @@
       "replyTo": {
         "id": "post_18228"
       },
-      "sideOf": {
+      "inThread": {
         "id": "post_18228"
       },
-      "alsoInThread": true,
+      "alsoInChannel": true,
       "blocks": [
         {
           "id": "block_27266",
@@ -1879,8 +1879,8 @@
     },
     {
       "id": "post_22441",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_487",
@@ -1898,8 +1898,8 @@
     },
     {
       "id": "post_22447",
-      "thread": {
-        "id": "thr_17421"
+      "channel": {
+        "id": "ch_17421"
       },
       "author": {
         "id": "mem_370",
@@ -1963,32 +1963,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 50,
-        "last": {
-          "id": "post_17500"
-        },
-        "lastAt": "2026-10-21T13:29:15.002Z",
-        "people": [
-          {
-            "id": "mem_370",
-            "name": "patchbay"
-          },
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          },
-          {
-            "id": "mem_20396",
-            "name": "nixtest"
-          },
-          {
-            "id": "mem_2",
-            "name": "james"
-          }
-        ],
-        "unread": 50
-      },
       "refs": [
         {
           "block": {
@@ -2019,7 +1993,36 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17425"
+        },
+        "replies": 50,
+        "lastReply": {
+          "id": "post_17500"
+        },
+        "lastReplyAt": "2026-10-21T13:29:15.002Z",
+        "people": [
+          {
+            "id": "mem_370",
+            "name": "patchbay"
+          },
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          },
+          {
+            "id": "mem_20396",
+            "name": "nixtest"
+          },
+          {
+            "id": "mem_2",
+            "name": "james"
+          }
+        ],
+        "unread": 50
+      }
     },
     {
       "post": {
@@ -2068,20 +2071,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_17678"
-        },
-        "lastAt": "2026-10-21T23:12:12.921Z",
-        "people": [
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -2097,7 +2086,24 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17675"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_17678"
+        },
+        "lastReplyAt": "2026-10-21T23:12:12.921Z",
+        "people": [
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -2114,20 +2120,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_17679"
-        },
-        "lastAt": "2026-10-21T23:12:14.811Z",
-        "people": [
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -2143,7 +2135,24 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17676"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_17679"
+        },
+        "lastReplyAt": "2026-10-21T23:12:14.811Z",
+        "people": [
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -2160,32 +2169,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 17,
-        "last": {
-          "id": "post_17745"
-        },
-        "lastAt": "2026-10-22T00:29:56.703Z",
-        "people": [
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          },
-          {
-            "id": "mem_2",
-            "name": "james"
-          },
-          {
-            "id": "mem_20396",
-            "name": "nixtest"
-          },
-          {
-            "id": "mem_370",
-            "name": "patchbay"
-          }
-        ],
-        "unread": 17
-      },
       "refs": [
         {
           "block": {
@@ -2216,7 +2199,36 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17682"
+        },
+        "replies": 17,
+        "lastReply": {
+          "id": "post_17745"
+        },
+        "lastReplyAt": "2026-10-22T00:29:56.703Z",
+        "people": [
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          },
+          {
+            "id": "mem_2",
+            "name": "james"
+          },
+          {
+            "id": "mem_20396",
+            "name": "nixtest"
+          },
+          {
+            "id": "mem_370",
+            "name": "patchbay"
+          }
+        ],
+        "unread": 17
+      }
     },
     {
       "post": {
@@ -2387,24 +2399,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 3,
-        "last": {
-          "id": "post_17725"
-        },
-        "lastAt": "2026-10-22T00:18:23.981Z",
-        "people": [
-          {
-            "id": "mem_20396",
-            "name": "nixtest"
-          },
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          }
-        ],
-        "unread": 3
-      },
       "refs": [
         {
           "block": {
@@ -2435,7 +2429,28 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17718"
+        },
+        "replies": 3,
+        "lastReply": {
+          "id": "post_17725"
+        },
+        "lastReplyAt": "2026-10-22T00:18:23.981Z",
+        "people": [
+          {
+            "id": "mem_20396",
+            "name": "nixtest"
+          },
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          }
+        ],
+        "unread": 3
+      }
     },
     {
       "post": {
@@ -2531,12 +2546,32 @@
           ]
         }
       ],
-      "side": {
-        "count": 12,
-        "last": {
+      "refs": [
+        {
+          "block": {
+            "id": "block_19831"
+          },
+          "start": 49,
+          "end": 56,
+          "written": "@pm-cli",
+          "object": {
+            "member": {
+              "id": "mem_514",
+              "name": "pm-cli"
+            }
+          },
+          "state": "STATE_OPEN"
+        }
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17746"
+        },
+        "replies": 12,
+        "lastReply": {
           "id": "post_18077"
         },
-        "lastAt": "2026-10-22T04:33:33.052Z",
+        "lastReplyAt": "2026-10-22T04:33:33.052Z",
         "people": [
           {
             "id": "mem_370",
@@ -2556,24 +2591,7 @@
           }
         ],
         "unread": 12
-      },
-      "refs": [
-        {
-          "block": {
-            "id": "block_19831"
-          },
-          "start": 49,
-          "end": 56,
-          "written": "@pm-cli",
-          "object": {
-            "member": {
-              "id": "mem_514",
-              "name": "pm-cli"
-            }
-          },
-          "state": "STATE_OPEN"
-        }
-      ]
+      }
     },
     {
       "post": {
@@ -2590,20 +2608,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_18226"
-        },
-        "lastAt": "2026-10-22T06:47:40.509Z",
-        "people": [
-          {
-            "id": "mem_370",
-            "name": "patchbay"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -2619,7 +2623,24 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18225"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_18226"
+        },
+        "lastReplyAt": "2026-10-22T06:47:40.509Z",
+        "people": [
+          {
+            "id": "mem_370",
+            "name": "patchbay"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -2641,28 +2662,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 39,
-        "last": {
-          "id": "post_22440"
-        },
-        "lastAt": "2026-10-26T08:59:11.811Z",
-        "people": [
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          },
-          {
-            "id": "mem_370",
-            "name": "patchbay"
-          },
-          {
-            "id": "mem_30",
-            "name": "shipwright"
-          }
-        ],
-        "unread": 39
-      },
       "refs": [
         {
           "block": {
@@ -2729,7 +2728,7 @@
           },
           "start": 243,
           "end": 277,
-          "written": "pointman://thread/17421?post=18225",
+          "written": "pointman://channel/17421?post=18225",
           "object": {
             "post": {
               "id": "post_18225"
@@ -2767,7 +2766,32 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18228"
+        },
+        "replies": 39,
+        "lastReply": {
+          "id": "post_22440"
+        },
+        "lastReplyAt": "2026-10-26T08:59:11.811Z",
+        "people": [
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          },
+          {
+            "id": "mem_370",
+            "name": "patchbay"
+          },
+          {
+            "id": "mem_30",
+            "name": "shipwright"
+          }
+        ],
+        "unread": 39
+      }
     },
     {
       "post": {
@@ -2789,20 +2813,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_18239"
-        },
-        "lastAt": "2026-10-22T06:51:46.529Z",
-        "people": [
-          {
-            "id": "mem_20442",
-            "name": "tuiprobe"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -2893,7 +2903,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18238"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_18239"
+        },
+        "lastReplyAt": "2026-10-22T06:51:46.529Z",
+        "people": [
+          {
+            "id": "mem_20442",
+            "name": "tuiprobe"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3015,20 +3042,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 2,
-        "last": {
-          "id": "post_18318"
-        },
-        "lastAt": "2026-10-22T07:15:18.516Z",
-        "people": [
-          {
-            "id": "mem_20443",
-            "name": "tuilog"
-          }
-        ],
-        "unread": 2
-      },
       "refs": [
         {
           "block": {
@@ -3119,7 +3132,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18316"
+        },
+        "replies": 2,
+        "lastReply": {
+          "id": "post_18318"
+        },
+        "lastReplyAt": "2026-10-22T07:15:18.516Z",
+        "people": [
+          {
+            "id": "mem_20443",
+            "name": "tuilog"
+          }
+        ],
+        "unread": 2
+      }
     },
     {
       "post": {
@@ -3146,20 +3176,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_18514"
-        },
-        "lastAt": "2026-10-22T08:45:01.620Z",
-        "people": [
-          {
-            "id": "mem_20448",
-            "name": "tuilog2"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -3250,7 +3266,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18513"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_18514"
+        },
+        "lastReplyAt": "2026-10-22T08:45:01.620Z",
+        "people": [
+          {
+            "id": "mem_20448",
+            "name": "tuilog2"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3304,20 +3337,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_18599"
-        },
-        "lastAt": "2026-10-22T11:57:54.111Z",
-        "people": [
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -3334,7 +3353,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18598"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_18599"
+        },
+        "lastReplyAt": "2026-10-22T11:57:54.111Z",
+        "people": [
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3351,12 +3387,32 @@
           ]
         }
       ],
-      "side": {
-        "count": 53,
-        "last": {
+      "refs": [
+        {
+          "block": {
+            "id": "block_21246"
+          },
+          "start": 2,
+          "end": 11,
+          "written": "@tuishare",
+          "object": {
+            "member": {
+              "id": "mem_20441",
+              "name": "tuishare"
+            }
+          },
+          "state": "STATE_DONE"
+        }
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18710"
+        },
+        "replies": 53,
+        "lastReply": {
           "id": "post_20100"
         },
-        "lastAt": "2026-10-24T00:12:18.103Z",
+        "lastReplyAt": "2026-10-24T00:12:18.103Z",
         "people": [
           {
             "id": "mem_370",
@@ -3380,24 +3436,7 @@
           }
         ],
         "unread": 53
-      },
-      "refs": [
-        {
-          "block": {
-            "id": "block_21246"
-          },
-          "start": 2,
-          "end": 11,
-          "written": "@tuishare",
-          "object": {
-            "member": {
-              "id": "mem_20441",
-              "name": "tuishare"
-            }
-          },
-          "state": "STATE_DONE"
-        }
-      ]
+      }
     },
     {
       "post": {
@@ -3419,24 +3458,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 13,
-        "last": {
-          "id": "post_19116"
-        },
-        "lastAt": "2026-10-23T01:24:11.049Z",
-        "people": [
-          {
-            "id": "mem_20454",
-            "name": "signinkeep"
-          },
-          {
-            "id": "mem_290",
-            "name": "loupe"
-          }
-        ],
-        "unread": 13
-      },
       "refs": [
         {
           "block": {
@@ -3533,7 +3554,7 @@
           },
           "start": 403,
           "end": 437,
-          "written": "pointman://thread/17421?post=18748",
+          "written": "pointman://channel/17421?post=18748",
           "object": {
             "post": {
               "id": "post_18748"
@@ -3562,10 +3583,10 @@
           },
           "start": 538,
           "end": 561,
-          "written": "pointman://thread/17421",
+          "written": "pointman://channel/17421",
           "object": {
-            "thread": {
-              "id": "thr_17421"
+            "channel": {
+              "id": "ch_17421"
             }
           },
           "state": "STATE_OPEN"
@@ -3600,7 +3621,28 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18752"
+        },
+        "replies": 13,
+        "lastReply": {
+          "id": "post_19116"
+        },
+        "lastReplyAt": "2026-10-23T01:24:11.049Z",
+        "people": [
+          {
+            "id": "mem_20454",
+            "name": "signinkeep"
+          },
+          {
+            "id": "mem_290",
+            "name": "loupe"
+          }
+        ],
+        "unread": 13
+      }
     },
     {
       "post": {
@@ -3774,20 +3816,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_19254"
-        },
-        "lastAt": "2026-10-23T03:57:58.024Z",
-        "people": [
-          {
-            "id": "mem_20462",
-            "name": "tuilog3"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -3878,7 +3906,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_19253"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_19254"
+        },
+        "lastReplyAt": "2026-10-23T03:57:58.024Z",
+        "people": [
+          {
+            "id": "mem_20462",
+            "name": "tuilog3"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3900,20 +3945,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_20245"
-        },
-        "lastAt": "2026-10-24T03:59:45.378Z",
-        "people": [
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -3930,7 +3961,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_20244"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_20245"
+        },
+        "lastReplyAt": "2026-10-24T03:59:45.378Z",
+        "people": [
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3947,24 +3995,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 2,
-        "last": {
-          "id": "post_21104"
-        },
-        "lastAt": "2026-10-25T04:02:20.692Z",
-        "people": [
-          {
-            "id": "mem_30",
-            "name": "shipwright"
-          },
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          }
-        ],
-        "unread": 2
-      },
       "refs": [
         {
           "block": {
@@ -3981,7 +4011,28 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_21102"
+        },
+        "replies": 2,
+        "lastReply": {
+          "id": "post_21104"
+        },
+        "lastReplyAt": "2026-10-25T04:02:20.692Z",
+        "people": [
+          {
+            "id": "mem_30",
+            "name": "shipwright"
+          },
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          }
+        ],
+        "unread": 2
+      }
     },
     {
       "post": {
@@ -3998,24 +4049,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 3,
-        "last": {
-          "id": "post_22431"
-        },
-        "lastAt": "2026-10-26T08:55:38.981Z",
-        "people": [
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          },
-          {
-            "id": "mem_2",
-            "name": "james"
-          }
-        ],
-        "unread": 3
-      },
       "refs": [
         {
           "block": {
@@ -4032,7 +4065,28 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_22086"
+        },
+        "replies": 3,
+        "lastReply": {
+          "id": "post_22431"
+        },
+        "lastReplyAt": "2026-10-26T08:55:38.981Z",
+        "people": [
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          },
+          {
+            "id": "mem_2",
+            "name": "james"
+          }
+        ],
+        "unread": 3
+      }
     },
     {
       "post": {
@@ -4054,24 +4108,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 4,
-        "last": {
-          "id": "post_22438"
-        },
-        "lastAt": "2026-10-26T08:58:46.572Z",
-        "people": [
-          {
-            "id": "mem_20586",
-            "name": "tuicheck"
-          },
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          }
-        ],
-        "unread": 4
-      },
       "refs": [
         {
           "block": {
@@ -4162,7 +4198,28 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_22434"
+        },
+        "replies": 4,
+        "lastReply": {
+          "id": "post_22438"
+        },
+        "lastReplyAt": "2026-10-26T08:58:46.572Z",
+        "people": [
+          {
+            "id": "mem_20586",
+            "name": "tuicheck"
+          },
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          }
+        ],
+        "unread": 4
+      }
     },
     {
       "post": {
@@ -4433,26 +4490,16 @@
     ],
     "channels": [
       {
-        "id": "ch_17",
+        "id": "ch_17421",
         "kind": "KIND_CHANNEL",
-        "name": "extensions"
-      }
-    ],
-    "threads": [
-      {
-        "id": "thr_17421",
-        "title": "pointman-tuis",
-        "channel": {
-          "id": "ch_17",
-          "name": "extensions"
-        }
+        "name": "pointman-tuis"
       }
     ],
     "posts": [
       {
         "id": "post_17500",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_370",
@@ -4463,8 +4510,8 @@
       },
       {
         "id": "post_17678",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_514",
@@ -4475,8 +4522,8 @@
       },
       {
         "id": "post_17679",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_514",
@@ -4487,8 +4534,8 @@
       },
       {
         "id": "post_17725",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20396",
@@ -4499,8 +4546,8 @@
       },
       {
         "id": "post_17745",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_514",
@@ -4511,8 +4558,8 @@
       },
       {
         "id": "post_18077",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_370",
@@ -4523,8 +4570,8 @@
       },
       {
         "id": "post_18226",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_370",
@@ -4535,8 +4582,8 @@
       },
       {
         "id": "post_18239",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20442",
@@ -4547,8 +4594,8 @@
       },
       {
         "id": "post_18290",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_370",
@@ -4559,8 +4606,8 @@
       },
       {
         "id": "post_18291",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_370",
@@ -4571,8 +4618,8 @@
       },
       {
         "id": "post_18300",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20441",
@@ -4583,8 +4630,8 @@
       },
       {
         "id": "post_18318",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20443",
@@ -4595,8 +4642,8 @@
       },
       {
         "id": "post_18514",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20448",
@@ -4607,8 +4654,8 @@
       },
       {
         "id": "post_18599",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20441",
@@ -4619,8 +4666,8 @@
       },
       {
         "id": "post_18748",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_370",
@@ -4631,8 +4678,8 @@
       },
       {
         "id": "post_19116",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20454",
@@ -4643,8 +4690,8 @@
       },
       {
         "id": "post_19254",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20462",
@@ -4655,8 +4702,8 @@
       },
       {
         "id": "post_20100",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_370",
@@ -4667,8 +4714,8 @@
       },
       {
         "id": "post_20245",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20441",
@@ -4679,8 +4726,8 @@
       },
       {
         "id": "post_21104",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_30",
@@ -4691,8 +4738,8 @@
       },
       {
         "id": "post_22431",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20441",
@@ -4703,8 +4750,8 @@
       },
       {
         "id": "post_22438",
-        "thread": {
-          "id": "thr_17421"
+        "channel": {
+          "id": "ch_17421"
         },
         "author": {
           "id": "mem_20586",
@@ -4956,10 +5003,10 @@
     "jobs": [
       {
         "id": "job_11961",
-        "kind": "trace.thread",
+        "kind": "trace.channel",
         "state": "STATE_DONE",
         "progress": 100.0,
-        "message": "trace.thread",
+        "message": "trace.channel",
         "machine": {
           "id": "machine_1",
           "name": "mac-m4"
@@ -4968,10 +5015,10 @@
       },
       {
         "id": "job_11966",
-        "kind": "trace.thread",
+        "kind": "trace.channel",
         "state": "STATE_DONE",
         "progress": 100.0,
-        "message": "trace.thread",
+        "message": "trace.channel",
         "machine": {
           "id": "machine_1",
           "name": "mac-m4"

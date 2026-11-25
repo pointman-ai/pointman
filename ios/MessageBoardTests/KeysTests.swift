@@ -7,7 +7,7 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// Your keys (thread 5827 [6735], [6746], [6771]): keys/keys.toml as the apps have it, its keys by default
+/// Your keys (channel 5827 [6735], [6746], [6771]): keys/keys.toml as the apps have it, its keys by default
 /// (the ones the apps had before, but for Neovim's and Ghostty's that [6771] brought), keys and sequences
 /// read and shown, a sequence waiting a second for its next press, yours over the defaults, menus following
 /// a change, and a change saved to a core here (core's message when it says no, as it is). Compiled into
@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 247)
+        XCTAssertEqual(keys.actions.count, 252)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -40,9 +40,9 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
-                        "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
-                        "In Workflows", "In a Workflow's Graph", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "Panels",
-                        "App"])
+                        "In the Channel List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
+                        "In Workflows", "In a Workflow's Graph", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "In a Credential Form",
+                        "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -67,7 +67,7 @@ final class KeysTests: XCTestCase {
             "panels.split_right": ["cmd+d"], "panels.split_down": ["shift+cmd+d"], "panels.close": ["cmd+w"],
             "panels.reopen": ["shift+cmd+t"], "panels.zoom": ["shift+cmd+enter"], "panels.even": ["ctrl+cmd+=", "opt+cmd+="],
             "panels.focus_previous": ["cmd+["], "panels.focus_next": ["cmd+]"], "panels.save_layout": ["shift+cmd+s"],
-            // since: an agent let into the focused terminal, or taken back (Panel Control, thread 7347)
+            // since: an agent let into the focused terminal, or taken back (Panel Control, channel 7347)
             "terminal.let_agent": ["ctrl+cmd+a"], "terminal.take_back": ["ctrl+cmd+t"],
         ]
         for n in 1...9 {
@@ -91,7 +91,7 @@ final class KeysTests: XCTestCase {
             // Neovim's in each place: j/k, gg and G, h/l, / and ?, i to type, o to reply, y and Y to copy, dd to delete
             "sidebar.next": ["j"], "sidebar.previous": ["k"], "sidebar.first": ["g>g", "home"], "sidebar.last": ["shift+g", "end"],
             "sidebar.open": ["l", "right"], "sidebar.search": ["/"],
-            // arranging the sidebar (James, thread 649 [11146]): fold, a group, rename, delete, move
+            // arranging the sidebar (James, channel 649 [11146]): fold, a group, rename, delete, move
             "sidebar.fold": ["f", "space"], "sidebar.new_group": ["n"], "sidebar.rename": ["r"], "sidebar.delete": ["d>d", "delete"],
             "sidebar.move_down": ["shift+j"], "sidebar.move_up": ["shift+k"], "sidebar.move_to": ["m"], "sidebar.undo": ["u"],
             "list.first": ["g>g", "home"], "list.last": ["shift+g", "end"], "list.reply": ["enter", "i"],
@@ -100,7 +100,7 @@ final class KeysTests: XCTestCase {
             "post.delete": ["d>d", "delete"], "post.reply": ["o"], "post.copy_text": ["y"], "post.copy_link": ["shift+y"],
             "post.to_reply": ["i", "escape"], "post.to_list": [], "post.search": ["/"], "post.shortcuts": ["shift+/"],
             "files.next": ["l", "right"], "files.previous": ["h", "left"],
-            // Neovim's ⌃W window keys beside Ghostty's; ⌘D a new panel where there's room (James, thread 5179 [10150])
+            // Neovim's ⌃W window keys beside Ghostty's; ⌘D a new panel where there's room (James, channel 5179 [10150])
             "panels.new": ["cmd+d"], "panels.split_right": ["ctrl+w>v"], "panels.split_down": ["shift+cmd+d", "ctrl+w>s"],
             "panels.close": ["cmd+w", "ctrl+w>q"], "panels.zoom": ["shift+cmd+enter", "ctrl+w>o"], "panels.even": ["ctrl+cmd+=", "ctrl+w>="],
             "panels.focus_previous": ["cmd+[", "ctrl+w>shift+w"], "panels.focus_next": ["cmd+]", "ctrl+w>w"],
@@ -110,51 +110,51 @@ final class KeysTests: XCTestCase {
             "panels.resize_up": ["ctrl+cmd+up", "ctrl+w>-"], "panels.resize_down": ["ctrl+cmd+down", "ctrl+w>shift+="],
             "panels.swap_left": ["ctrl+shift+cmd+left", "ctrl+w>shift+h"], "panels.swap_right": ["ctrl+shift+cmd+right", "ctrl+w>shift+l"],
             "panels.swap_up": ["ctrl+shift+cmd+up", "ctrl+w>shift+k"], "panels.swap_down": ["ctrl+shift+cmd+down", "ctrl+w>shift+j"],
-            // Today's (docs/dev/today.md): ⌃⌘N beside ⌘N's new thread, ⇧⌘Y a browser's history
+            // Today's (docs/dev/today.md): ⌃⌘N beside ⌘N's new channel, ⇧⌘Y a browser's history
             "today.add_todo": ["ctrl+cmd+n"], "today.history": ["shift+cmd+y"],
-            // the View menu as a browser's (James, thread 649 [8140]): Reload, Force Reload, Full Screen and zoom, so
+            // the View menu as a browser's (James, channel 649 [8140]): Reload, Force Reload, Full Screen and zoom, so
             // Reply and Inbox moved off ⇧⌘R and ⌘0
             "view.force_reload": ["shift+cmd+r"], "view.full_screen": ["ctrl+cmd+f"], "view.actual_size": ["cmd+0"],
             "view.zoom_in": ["cmd+=", "shift+cmd+="], "view.zoom_out": ["cmd+-"],
             "thread.reply": ["opt+cmd+r"], "go.inbox": ["shift+cmd+i"],
-            // the extensions manager from anywhere, Extensions in the sidebar or not (thread 9921 [12920])
+            // the extensions manager from anywhere, Extensions in the sidebar or not (channel 9921 [12920])
             "go.extensions": ["shift+cmd+x"],
-            // an approval in Needs you: ↩ approves it (list.reply), ⌫ denies it (thread 10562)
+            // an approval in Needs you: ↩ approves it (list.reply), ⌫ denies it (channel 10562)
             "list.deny": ["delete"],
-            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, ⇧↩ or Q quotes in the thread, F follows;
+            // replies and threads (docs/dev/replies.md): ↩ replies in the thread, ⇧↩ or Q quotes in the channel, F follows;
             // P in the inbox: your pins in place of what's for you (MB-849)
             "post.quote": ["shift+enter", "q"], "post.follow": ["f"], "list.pinned": ["p"],
-            // from a side thread's panel to the post it's on, in the thread (James, thread 649 [14224]): u for up
+            // from a thread's panel to the post it's on, in the channel (James, channel 649 [14224]): u for up
             "thread.side_root": ["opt+cmd+u"],
-            // a side thread inside its thread's panel to a panel of its own (James, thread 649 [18017]): ⇧⌘O, and ⌃W T as
+            // a thread inside its channel's panel to a panel of its own (James, channel 649 [18017]): ⇧⌘O, and ⌃W T as
             // Neovim moves a window to a tab
             "panels.side_out": ["shift+cmd+o", "ctrl+w>shift+t"],
-            // the extensions manager (thread 9921): Neovim's moves, I installs, U updates, dd removes, T C S filter and sort;
+            // the extensions manager (channel 9921): Neovim's moves, I installs, U updates, dd removes, T C S filter and sort;
             // B browses the marketplace without searching (EXT-89, [21896]: the installed list until you ask)
             "extensions.next": ["j", "down"], "extensions.previous": ["k", "up"], "extensions.first": ["g>g", "home"],
             "extensions.last": ["shift+g", "end"], "extensions.open": ["l", "enter"], "extensions.back": ["h", "left"],
             "extensions.install": ["i"], "extensions.machine": ["m"], "extensions.update": ["u"], "extensions.remove": ["d>d", "delete"],
             "extensions.tier": ["t"], "extensions.kind": ["c"], "extensions.sort": ["s"], "extensions.search": ["/"],
             "extensions.browse": ["b"],
-            // a trace's waterfall (EXT-53, thread 17979): the mock's keys, Neovim's moves, h/l fold, ↩ the card, z fits the time
+            // a trace's waterfall (EXT-53, channel 17979): the mock's keys, Neovim's moves, h/l fold, ↩ the card, z fits the time
             "trace.next": ["j", "down"], "trace.previous": ["k", "up"], "trace.first": ["g>g", "home"], "trace.last": ["shift+g", "end"],
             "trace.fold": ["h", "left"], "trace.unfold": ["l", "right"], "trace.card": ["enter"], "trace.close": ["escape"],
             "trace.fit": ["z"], "trace.filter": ["/"], "trace.fold_all": ["shift+h"],
-            // the trace navigator (EXT-70, thread 17979 [19172]): ⌥↩ the picked trace in a panel of its own
+            // the trace navigator (EXT-70, channel 17979 [19172]): ⌥↩ the picked trace in a panel of its own
             "trace.pop_out": ["opt+enter"],
-            // a selected post's task card (MB-526, thread 14876): T, as ↩ already replies; a project's settings, ⌘I as Get Info
+            // a selected post's task card (MB-526, channel 14876): T, as ↩ already replies; a project's settings, ⌘I as Get Info
             "post.task": ["t"], "post.link_task": ["shift+t"], "project.settings": ["cmd+i"],
-            // a post's file, or the file open, in Finder when it's on this Mac too (James, thread 649 [16301]): F for Finder
+            // a post's file, or the file open, in Finder when it's on this Mac too (James, channel 649 [16301]): F for Finder
             "post.show_in_finder": ["shift+f"], "files.show_in_finder": ["shift+f"],
             // a file's pins hidden, or shown again (VEL-86): P, the eye after Fit in Next's file panel
             "files.toggle_pins": ["p"],
             // a post's long files, folded to their headers, open together and fold again (MB-685): z, as vim's folds
             "post.unfold": ["z"],
-            // archiving a board, or bringing it back (MB-537, thread 2141): ⇧⌘A, as Mail's Archive is ⌃⌘A (⌃⌘A is the terminal's)
+            // archiving a board, or bringing it back (MB-537, channel 2141): ⇧⌘A, as Mail's Archive is ⌃⌘A (⌃⌘A is the terminal's)
             "project.archive": ["shift+cmd+a"],
             // the Mac app updating itself (MB-548): Check for Updates…, ⌃⌘U
             "app.check_updates": ["ctrl+cmd+u"],
-            // closing or deleting the selected task (MB-576, thread 2141): ⌥⌘↩ done, ⌥⌘X not needed, ⌥⌘O its original,
+            // closing or deleting the selected task (MB-576, channel 2141): ⌥⌘↩ done, ⌥⌘X not needed, ⌥⌘O its original,
             // ⌥⌘⌫ as Finder's Delete Immediately (⌥⌘D is the Dock's)
             "task.close_done": ["opt+cmd+enter"], "task.close_not_needed": ["opt+cmd+x"], "task.close_duplicate": ["opt+cmd+o"],
             "task.delete": ["opt+cmd+delete"],
@@ -175,25 +175,25 @@ final class KeysTests: XCTestCase {
             "graph.all_values": ["v"], "graph.fit": ["f"],
             // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
             "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
-            // a task's references in a picker (MB-610, thread 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘
+            // a task's references in a picker (MB-610, channel 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘
             "task.references": ["opt+cmd+l"],
-            // a screen pane's Mac controlled from here, or given back (EXT-60, thread 649 [18194]): ⌃⌘R, R for remote
+            // a screen pane's Mac controlled from here, or given back (EXT-60, channel 649 [18194]): ⌃⌘R, R for remote
             "screen.control": ["ctrl+cmd+r"],
-            // Needs you's selected row (MB-616, thread 649 [18983]): ⌘↩ marks it complete, ⌘⌫ dismisses it, as Mail's
+            // Needs you's selected row (MB-616, channel 649 [18983]): ⌘↩ marks it complete, ⌘⌫ dismisses it, as Mail's
             // ⌘⌫ deletes the selected message
             "needs.complete": ["cmd+enter"], "needs.dismiss": ["cmd+delete"],
             // a channel's next mention of you, as its @N badge opens it (MB-610, thread 2141): @; a selected post's poster
-            // (P for profile) and the post it answers (U for up, as ⌥⌘U goes up to a side thread's post)
+            // (P for profile) and the post it answers (U for up, as ⌥⌘U goes up to a thread's post)
             "sidebar.mention": ["shift+2"], "post.author": ["p"], "post.replied_to": ["u"],
-            // the workflow a selected post links to, as its chip opens it (MB-657, thread 22629): W for workflow
+            // the workflow a selected post links to, as its chip opens it (MB-657, channel 22629): W for workflow
             "post.workflow": ["w"],
-            // an agent's voice picker (VOICE-8, thread 17032 [18842]): ⌥⌘V opens it from the agent's profile ([19139]); ↑↓ (and
+            // an agent's voice picker (VOICE-8, channel 17032 [18842]): ⌥⌘V opens it from the agent's profile ([19139]); ↑↓ (and
             // Neovim's j/k) through the voices, Space plays, ↩ picks, ⌥←/→ the speed, Esc closes
             "profile.choose_voice": ["opt+cmd+v"],
             "voice.next": ["j", "down"], "voice.previous": ["k", "up"], "voice.play": ["space"], "voice.pick": ["enter"],
             "voice.slower": ["opt+left"], "voice.faster": ["opt+right"], "voice.close": ["escape"],
             // a call's panel (VOICE-10): M mutes, H raises a hand; Leave has no key of its own, ⇧⌘H leaving from anywhere
-            // (thread.start_call's toggle); ⌥⇧⌘H ends it for everyone, I invites an agent, C shows the selected post in
+            // (channel.start_call's toggle); ⌥⇧⌘H ends it for everyone, I invites an agent, C shows the selected post in
             // your call (VOICE-16, loupe 21420 [21512])
             "call.mute": ["m"], "call.hand": ["h"], "call.leave": [], "call.end": ["opt+shift+cmd+h"], "call.invite": ["i"],
             "post.show_in_call": ["c"],
@@ -205,35 +205,39 @@ final class KeysTests: XCTestCase {
             // calls with no command (VOICE-16, #pm-voice 21420 [21512]): ⇧⌘H starts, joins or leaves, as Slack's huddle key;
             // ⌥⌘3 opens the call you're in, beside ⌥⌘1 and ⌥⌘2's focus keys
             "thread.start_call": ["shift+cmd+h"], "go.call": ["opt+cmd+3"],
-            // James's way through the posts (MB-682, thread 5179 [23634]): ↩ opens a post's side thread to read (or starts one,
+            // James's way through the posts (MB-682, channel 5179 [23634]): ↩ opens a post's thread to read (or starts one,
             // its box ready), o still replies there; ⇧↩ quotes, as q; h/l ring the post's items (its face, chips, files, then
             // what its words name), ↩ opening the ringed one; ⌥⌘← takes over going back to the list
             "post.open_side": ["enter"], "post.item_next": ["l", "right"], "post.item_previous": ["h", "left"],
-            // a thread's @N from the list (MB-859, James, 649 [34618]): ⇧↩ opens its next mention of you, as a click on @N does
+            // a channel's @N from the list (MB-859, James, 649 [34618]): ⇧↩ opens its next mention of you, as a click on @N does
             "list.open_mention": ["shift+enter"],
-            // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
+            // the selected channel read (MB-623, channel 649 [19299]): ⇧⌘U, as Mail's Mark as Read
             "list.mark_read": ["shift+cmd+u"],
-            // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
-            // its side thread; and Pinned's own list keys, as the other lists', ⌫ or ⇧P unpinning
+            // pinning the selected post (MB-624, channel 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
+            // its thread; and Pinned's own list keys, as the other lists', ⌫ or ⇧P unpinning
             "post.pin": ["shift+p"], "post.pin_side": ["opt+shift+p"],
             "pinned.next": ["j", "down"], "pinned.previous": ["k", "up"], "pinned.first": ["g>g", "home"], "pinned.last": ["shift+g", "end"],
             "pinned.open": ["enter", "l"], "pinned.unpin": ["delete", "shift+p"],
-            // moving the selected task to another project (MB-627, thread 5918): ⌥⌘P, P for project, beside the task keys' ⌥⌘
+            // moving the selected task to another project (MB-627, channel 5918): ⌥⌘P, P for project, beside the task keys' ⌥⌘
             "task.move_project": ["opt+cmd+p"],
-            // a thread's status lines, folded into one pill above the reply box, opened or folded again (MB-629, thread 649): ⌥⌘S,
+            // a channel's status lines, folded into one pill above the reply box, opened or folded again (MB-629, channel 649): ⌥⌘S,
             // S for status
             "thread.status": ["opt+cmd+s"],
-            // archiving the open thread, or unarchiving it (MB-638, thread 649 [21292]): ⌃⌘E, E for Gmail's archive, as Mail's
+            // archiving the open channel, or unarchiving it (MB-638, channel 649 [21292]): ⌃⌘E, E for Gmail's archive, as Mail's
             // ⌃⌘A is the terminal's
             "thread.archive": ["ctrl+cmd+e"],
             // a menu from the keyboard (VEL-120, James, 649 [56489]): . opens the selected post's menu, or its ringed file's
             "post.menu": ["."],
+            // a credential form's values and Sign in yourself's Save (MB-926, EXT-156): ⌥⌘A adds, as the workflow editor's
+            // Add a Step does (another place), ⇧⌘. shows or hides as Finder's hidden files, ⇧⌘⌫ removes, ⌘S saves
+            "form.add_value": ["opt+cmd+a"], "form.show_value": ["shift+cmd+."], "form.remove_value": ["shift+cmd+delete"],
+            "form.save_sign_in": ["cmd+s"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }
 
         // the panel keys that act only with several panels (the monitor took them only then; left and right
-        // now go on to the thread list and the sidebar), and the iPad's
+        // now go on to the channel list and the sidebar), and the iPad's
         let arrows = ["focus", "resize", "swap"].flatMap { v in ["left", "right", "up", "down"].map { "panels.\(v)_\($0)" } }
         XCTAssertEqual(Set(Keys.shared.actions.filter(\.several).map(\.id)),
                        Set(["panels.close", "panels.zoom", "panels.even", "panels.focus_previous", "panels.focus_next",
@@ -291,9 +295,9 @@ final class KeysTests: XCTestCase {
 
     /// What may start a key: anywhere, ctrl, opt or cmd, or f1–f12 alone; a place's, any.
     func testWhereAKeyWorks() throws {
-        let thread = try XCTUnwrap(Keys.shared.action("thread.rename")), first = try XCTUnwrap(Keys.shared.action("list.first"))
-        for ok in ["f2", "shift+f5", "ctrl+w>h", "cmd+k>x>y", "opt+e"] { XCTAssertTrue(thread.takes(try XCTUnwrap(KeyTrigger(ok))), ok) }
-        for no in ["e", "shift+e", "g>g", "enter", "h>ctrl+w"] { XCTAssertFalse(thread.takes(try XCTUnwrap(KeyTrigger(no))), no) }
+        let channel = try XCTUnwrap(Keys.shared.action("thread.rename")), first = try XCTUnwrap(Keys.shared.action("list.first"))
+        for ok in ["f2", "shift+f5", "ctrl+w>h", "cmd+k>x>y", "opt+e"] { XCTAssertTrue(channel.takes(try XCTUnwrap(KeyTrigger(ok))), ok) }
+        for no in ["e", "shift+e", "g>g", "enter", "h>ctrl+w"] { XCTAssertFalse(channel.takes(try XCTUnwrap(KeyTrigger(no))), no) }
         for ok in ["e", "shift+/", "g>g", "d>d>d", "cmd+e"] { XCTAssertTrue(first.takes(try XCTUnwrap(KeyTrigger(ok))), ok) }
     }
 
@@ -403,6 +407,28 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(Keys.shared.action(for: right, in: "list", on: "mac")?.id, "list.select_post")
     }
 
+    /// A credential form's keys are its own place's (MB-926): ⌥⌘A adds a value there and a step in a workflow's editor,
+    /// and nothing the window does, so neither takes the other's, nor a menu's.
+    func testACredentialFormsKeysAreItsOwn() throws {
+        XCTAssertTrue(Keys.places.contains("form"))
+        XCTAssertEqual(Keys.groupName("form"), "In a Credential Form")
+        let add = try XCTUnwrap(KeyTrigger("opt+cmd+a"))
+        XCTAssertEqual(Keys.shared.action(for: add, in: "form", on: "mac")?.id, "form.add_value")
+        XCTAssertEqual(Keys.shared.action(for: add, in: "workflows", on: "mac")?.id, "workflows.add_step")
+        XCTAssertNil(Keys.shared.action(for: add, several: false, on: "mac"))
+        for id in ["form.add_value", "form.show_value", "form.remove_value", "form.save_sign_in"] {
+            XCTAssertEqual(Keys.shared.action(id)?.place, "form", id)
+            XCTAssertNil(Keys.shared.shortcut(id), "\(id): no menu's")
+            XCTAssertTrue(Keys.shared.actions(on: "ipad").allSatisfy { $0.id != id }, "\(id): the Mac's")
+        }
+        XCTAssertEqual(Keys.shared.label("form.save_sign_in"), "⌘S")
+        XCTAssertNil(Keys.shared.clash([:]))
+        // yours over them, as every place's
+        Keys.shared.adopt(config(["app.keys.form.show_value": .array([.string("ctrl+cmd+h")])]))
+        XCTAssertEqual(Keys.shared.action(for: try XCTUnwrap(KeyTrigger("ctrl+cmd+h")), in: "form", on: "mac")?.id, "form.show_value")
+        XCTAssertNil(Keys.shared.action(for: try XCTUnwrap(KeyTrigger("shift+cmd+.")), in: "form", on: "mac"))
+    }
+
     // MARK: presses one after the other
 
     private func press(_ keys: Keys, _ text: String, _ scope: String = "window", several: Bool = false, terminal: Bool = false,
@@ -463,7 +489,7 @@ final class KeysTests: XCTestCase {
     }
 
     /// Keys you set yourself act in a terminal too, as Ghostty's keybinds; the defaults without ⌘ stay its
-    /// own even then (James, thread 1018 [7106]).
+    /// own even then (James, channel 1018 [7106]).
     func testYourKeysActInATerminal() throws {
         let keys = Keys.shared, t = Date()
         keys.adopt(config(["app.keys.panels.focus_left": .array([.string("opt+h"), .string("ctrl+w>h")]),
@@ -504,25 +530,25 @@ final class KeysTests: XCTestCase {
     // MARK: Settings › Keys' recording
 
     func testRecordingAKey() throws {
-        let thread = try XCTUnwrap(Keys.shared.action("new.thread")), next = try XCTUnwrap(Keys.shared.action("list.next"))
+        let channel = try XCTUnwrap(Keys.shared.action("new.thread")), next = try XCTUnwrap(Keys.shared.action("list.next"))
         let stroke = { (t: String) in KeyStroke(t) }
         let cmdE = try XCTUnwrap(KeyTrigger("cmd+e"))
-        XCTAssertEqual(KeyRecord.pressed(stroke("escape"), after: [], for: thread), .stop)
-        XCTAssertEqual(KeyRecord.pressed(stroke("escape"), after: [try XCTUnwrap(stroke("ctrl+w"))], for: thread), .stop)
-        XCTAssertEqual(KeyRecord.pressed(stroke("cmd+escape"), after: [], for: thread), .more([try XCTUnwrap(stroke("cmd+escape"))]))
-        XCTAssertEqual(KeyRecord.pressed(stroke("cmd+e"), after: [], for: thread), .more(cmdE.steps))
+        XCTAssertEqual(KeyRecord.pressed(stroke("escape"), after: [], for: channel), .stop)
+        XCTAssertEqual(KeyRecord.pressed(stroke("escape"), after: [try XCTUnwrap(stroke("ctrl+w"))], for: channel), .stop)
+        XCTAssertEqual(KeyRecord.pressed(stroke("cmd+escape"), after: [], for: channel), .more([try XCTUnwrap(stroke("cmd+escape"))]))
+        XCTAssertEqual(KeyRecord.pressed(stroke("cmd+e"), after: [], for: channel), .more(cmdE.steps))
         // the next within a second: a sequence, three presses at most
         let two = [try XCTUnwrap(stroke("ctrl+w")), try XCTUnwrap(stroke("x"))]
-        XCTAssertEqual(KeyRecord.pressed(stroke("x"), after: Array(two.prefix(1)), for: thread), .more(two))
-        XCTAssertEqual(KeyRecord.pressed(stroke("y"), after: two, for: thread), .done(try XCTUnwrap(KeyTrigger("ctrl+w>x>y"))))
+        XCTAssertEqual(KeyRecord.pressed(stroke("x"), after: Array(two.prefix(1)), for: channel), .more(two))
+        XCTAssertEqual(KeyRecord.pressed(stroke("y"), after: two, for: channel), .done(try XCTUnwrap(KeyTrigger("ctrl+w>x>y"))))
         // a window's key starts with ⌘, ⌥, ⌃ or an F key; a place's with any
-        guard case .keep = KeyRecord.pressed(stroke("j"), after: [], for: thread) else { return XCTFail("a window's key needs ⌘, ⌥ or ⌃") }
-        XCTAssertEqual(KeyRecord.pressed(stroke("f5"), after: [], for: thread), .more([try XCTUnwrap(stroke("f5"))]))
+        guard case .keep = KeyRecord.pressed(stroke("j"), after: [], for: channel) else { return XCTFail("a window's key needs ⌘, ⌥ or ⌃") }
+        XCTAssertEqual(KeyRecord.pressed(stroke("f5"), after: [], for: channel), .more([try XCTUnwrap(stroke("f5"))]))
         XCTAssertEqual(KeyRecord.pressed(stroke("j"), after: [], for: next), .more([try XCTUnwrap(stroke("j"))]))
-        guard case .keep = KeyRecord.pressed(nil, after: [], for: thread) else { return XCTFail("not a key") }
+        guard case .keep = KeyRecord.pressed(nil, after: [], for: channel) else { return XCTFail("not a key") }
 
-        XCTAssertEqual(KeyRecord.keys(cmdE, adding: false, to: thread.defaults), .save([cmdE]))
-        XCTAssertEqual(KeyRecord.keys(cmdE, adding: true, to: thread.defaults), .save(thread.defaults + [cmdE]))
+        XCTAssertEqual(KeyRecord.keys(cmdE, adding: false, to: channel.defaults), .save([cmdE]))
+        XCTAssertEqual(KeyRecord.keys(cmdE, adding: true, to: channel.defaults), .save(channel.defaults + [cmdE]))
         XCTAssertEqual(KeyRecord.keys(cmdE, adding: true, to: [cmdE]), .save([cmdE]))
         let four = ["ctrl+a", "ctrl+b", "ctrl+c", "ctrl+d"].compactMap { KeyTrigger($0) }
         guard case .keep = KeyRecord.keys(cmdE, adding: true, to: four) else { return XCTFail("four at most") }
@@ -533,7 +559,7 @@ final class KeysTests: XCTestCase {
 
     /// The iPad's page lists the actions its Panels menu has, in keys.toml's order, each with a key of one
     /// press by default (the iPad runs no sequences; ⌃W then v is the Mac's), but Split Right: ⌘D is New Panel's,
-    /// where there's room, and a set side is ⌃W v's (James, thread 5179 [10150]).
+    /// where there's room, and a set side is ⌃W v's (James, channel 5179 [10150]).
     func testTheIPadsKeysPage() throws {
         let groups = Keys.shared.groups()
         XCTAssertEqual(groups.map(\.name), ["Panels"])
@@ -703,7 +729,7 @@ final class KeysTests: XCTestCase {
     }
 
     /// One key does one thing: the app checks it before saving, as core did before it stored settings as they
-    /// come (James, thread 649 [7053]). Each message here is what core's keybindings.clash said for the same keys.
+    /// come (James, channel 649 [7053]). Each message here is what core's keybindings.clash said for the same keys.
     func testAClashAsCoreSaidIt() {
         let keys = Keys.shared
         XCTAssertNil(keys.clash([:]), "the defaults share no key")
@@ -815,7 +841,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(model.config?.from[AppConfig.terminalOpacityKey], "app.toml", "one at its default went to every device")
 
-        // Settings › Keys, its clash check on this device's keys (app.iphone.toml's ⌘T is new.thread's here)
+        // Settings › Keys, its clash check on this device's keys (app.iphone.toml's ⌘T is new.channel's here)
         let split = await model.setKeys("panels.split_right", [try XCTUnwrap(KeyTrigger("cmd+e"))])   // ⌘I's project.settings
         XCTAssertNil(split)
         XCTAssertNil(core.sent.last?["on"], "app.toml's")
@@ -857,7 +883,7 @@ final class KeysTests: XCTestCase {
 }
 
 /// A core on 127.0.0.1 for GetConfig and UpdateConfig (the typed JSON): it keeps each update's body and saves it as it
-/// comes on the layer it names, sending back only the keys set, as core does (James, thread 649 [7053]), as `device`
+/// comes on the layer it names, sending back only the keys set, as core does (James, channel 649 [7053]), as `device`
 /// ends up with them, each with its file (docs/dev/config.md, "Per device and per group").
 final class ConfigCore: @unchecked Sendable {
     private let listener: NWListener

@@ -1,30 +1,26 @@
-"""Attention's calls from attention_service.proto (TYPES-5, docs/dev/types.md): your inbox, unread mentions, read
-states, Needs you and its records, the side threads you follow and the visits the apps log, through the routes core
-builds under /next. Each answers what today's /v1 route does, as the .proto's messages with what they link beside
-them, and refuses what /v1 refuses, plus what the .proto's rules and callers do."""
+"""Attention's calls from attention_service.proto (TYPES-5, docs/dev/types.md; the flatter board,
+docs/dev/flatter-board.md): your inbox, unread mentions, read states, Needs you and its records, the threads you follow
+and the visits the apps log, through the routes core builds. Each answers what today's /v1 route does, as the .proto's
+messages with what they link beside them, and refuses what /v1 refuses, plus what the .proto's rules and callers do."""
 
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_needs import BUILD, bind, report
 from tests.test_server import make_token
-from tests.test_v1 import general_id, machine_ref, new_post, new_thread
+from tests.test_typed_conversations import new_channel, new_post
+from tests.test_v1 import machine_ref
 
-V1 = "/v1/workspaces/ws_1"
 NEXT = "/v1/workspaces/ws_1"
 
 
-def general(c, who) -> str:
-    return general_id(c, who)
+def channel(c, who, text=None, name="Types") -> tuple[str, str | None]:
+    """A new channel, `text` its first post: its id and its first post's."""
+    ch = new_channel(c, who, name, *([text] if text else []))
+    return ch["id"], ch.get("lastPost", {}).get("id")
 
 
-def thread(c, who, text, title="Types") -> tuple[str, str]:
-    """A new thread in #general: its id and its first post's."""
-    thr = new_thread(c, who, title, text)["id"]
-    first = ok(c.get(f"{NEXT}/posts", params={"thread": thr}, headers=who))["posts"][0]["id"]
-    return thr, first
-
-
-def post(c, who, thr, text, **more) -> str:
-    return new_post(c, who, thr, text, **more)["id"]
+def post(c, who, where, text, **more) -> str:
+    """A post in channel `where`, or a reply in post `where`'s thread: its id."""
+    return new_post(c, who, where, text, **more)["id"]
 
 
 def ok(r, status=200):
@@ -34,8 +30,8 @@ def ok(r, status=200):
 
 def test_the_inbox_and_its_read_state(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr, first = thread(c, james, "Release 50 is live @scene")
-    second = post(c, james, thr, "And the nodes @scene")
+    ch, first = channel(c, james, "Release 50 is live @scene")
+    second = post(c, james, ch, "And the nodes @scene")
     got = ok(c.get(f"{NEXT}/inbox", headers=scene))
     # newest first, each saying why, as typed posts
     assert [i["post"]["id"] for i in got["items"]] == [second, first]
@@ -43,8 +39,8 @@ def test_the_inbox_and_its_read_state(env):  # noqa: F811
     assert (item["why"], item["unread"], item["alert"]) == ("WHY_MENTION", True, True)
     assert item["post"]["blocks"][0]["text"]["markdown"] == "Release 50 is live @scene"
     assert got["unread"] == 2
-    # the thread's title and the pills of the author and whom the posts @mention come once each, beside the posts
-    assert got["linked"]["threads"] == [{"id": thr, "title": "Types", "channel": {"id": general(c, james), "name": "general"}}]
+    # the channel's name and the pills of the author and whom the posts @mention come once each, beside the posts
+    assert got["linked"]["channels"] == [{"id": ch, "kind": "KIND_CHANNEL", "name": "Types"}]
     author, mentioned = got["linked"]["members"]
     assert (author["handle"], author["kind"], mentioned["handle"]) == ("james", "KIND_PERSON", "scene")
     # paged as /v1 pages it, and only what's arrived since a time
@@ -69,45 +65,47 @@ def test_what_the_inbox_and_read_states_refuse(env):  # noqa: F811
     assert c.get(f"{NEXT}/inbox", params={"since": "yesterday"}, headers=scene).status_code == 400
     r = c.patch(f"{NEXT}/inbox/readState", json={}, headers=scene)   # through is required
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "through", r.text
-    r = c.patch(f"{NEXT}/inbox/readState", json={"through": {"id": "thr_1"}}, headers=scene)
+    r = c.patch(f"{NEXT}/inbox/readState", json={"through": {"id": "ch_1"}}, headers=scene)
     assert r.status_code == 422 and "through" in r.text
     # a node reads as its machine's own member, as /v1 lets it (MB-549): its own inbox, never another's
     mac = env["mac"]
     assert ok(c.get(f"{NEXT}/inbox", headers=mac)).get("items", []) == []
     assert c.get("/v1/workspaces/ws_9/inbox", headers=scene).status_code == 404
-    assert c.patch(f"{NEXT}/threads/thr_999999/readState", json={}, headers=james).status_code == 404
+    assert c.patch(f"{NEXT}/threads/post_999999/readState", json={}, headers=james).status_code == 404
 
 
 def test_unread_mentions_and_marking_threads_and_channels_read(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    ch = general(c, james)
-    thr, first = thread(c, james, "Can you look @scene")
-    side = post(c, james, thr, "In the side thread @scene", sideOf={"id": first})
-    other, other_first = thread(c, james, "And this one @scene", title="Other")
+    ch, _ = channel(c, james, name="Mentions")
+    ok(c.post(f"{NEXT}/channels/{ch}:join", headers=scene, json={}))     # its posts count for scene once in it
+    first = post(c, james, ch, "Can you look @scene")
+    reply = post(c, james, first, "In its thread @scene")
+    second = post(c, james, ch, "And this one @scene")
     got = ok(c.get(f"{NEXT}/channels/{ch}/mentions", headers=scene))
-    # each unread post that @mentions you, oldest first, a side thread's naming the post it's the side thread of
-    assert got["unreadMentions"] == [{"post": {"id": first}, "thread": {"id": thr}},
-                                     {"post": {"id": side}, "thread": {"id": thr}, "sideOf": {"id": first}},
-                                     {"post": {"id": other_first}, "thread": {"id": other}}]
-    # one thread's, a page at a time
-    one = ok(c.get(f"{NEXT}/channels/{ch}/mentions", params={"thread": other, "limit": 1}, headers=scene))
-    assert one["unreadMentions"] == [{"post": {"id": other_first}, "thread": {"id": other}}]
-    # a thread read up to its first post: its side-thread mention is still unread; read whole, it's gone
-    assert ok(c.patch(f"{NEXT}/threads/{thr}/readState", json={"through": {"id": first}}, headers=scene)) == {}
-    left = ok(c.get(f"{NEXT}/channels/{ch}/mentions", params={"thread": thr}, headers=scene))
-    assert [m["post"]["id"] for m in left["unreadMentions"]] == [side]
-    assert ok(c.patch(f"{NEXT}/threads/{thr}/readState", json={}, headers=scene)) == {}
-    assert ok(c.get(f"{NEXT}/channels/{ch}/mentions", params={"thread": thr}, headers=scene)) == {}
-    # the channel read: the other thread's too
+    # each unread post that @mentions you, oldest first, a reply's naming the thread it's in
+    assert got["unreadMentions"] == [{"post": {"id": first}, "channel": {"id": ch}},
+                                     {"post": {"id": reply}, "channel": {"id": ch}, "inThread": {"id": first}},
+                                     {"post": {"id": second}, "channel": {"id": ch}}]
+    # a page at a time
+    one = ok(c.get(f"{NEXT}/channels/{ch}/mentions", params={"limit": 1}, headers=scene))
+    assert one["unreadMentions"] == [{"post": {"id": first}, "channel": {"id": ch}}] and one["page"]["next"]
+    # a thread read: its reply's mention is gone, the channel's posts' stay
+    assert ok(c.patch(f"{NEXT}/threads/{first}/readState", json={"through": {"id": reply}}, headers=scene)) == {}
+    left = ok(c.get(f"{NEXT}/channels/{ch}/mentions", headers=scene))
+    assert [m["post"]["id"] for m in left["unreadMentions"]] == [first, second]
+    # the channel read up to its first post, then whole
+    assert ok(c.patch(f"{NEXT}/channels/{ch}/readState", json={"read_through": {"id": first}}, headers=scene)) == {}
+    assert [m["post"]["id"] for m in ok(c.get(f"{NEXT}/channels/{ch}/mentions", headers=scene))["unreadMentions"]] == [
+        second]
     assert ok(c.patch(f"{NEXT}/channels/{ch}/readState", json={}, headers=scene)) == {}
     assert ok(c.get(f"{NEXT}/channels/{ch}/mentions", headers=scene)) == {}
-    assert all(not t.get("unread") for t in ok(c.get(f"{NEXT}/threads", params={"channel": ch}, headers=scene))["threads"])
+    assert not ok(c.get(f"{NEXT}/channels/{ch}", headers=scene))["channel"].get("unread")
     # what they refuse
     assert c.get(f"{NEXT}/channels/{ch}/mentions", params={"limit": 0}, headers=scene).status_code == 422
     assert c.get(f"{NEXT}/channels/ch_999999/mentions", headers=scene).status_code == 404
-    assert c.patch(f"{NEXT}/channels/{ch}/readState", json={"through": {"id": "post_1"}},
-                   headers=scene).status_code == 422
-    assert c.patch(f"{NEXT}/threads/{thr}/readState", json={}, headers=env["mac"]).status_code == 403   # writes: never
+    assert c.patch(f"{NEXT}/channels/{ch}/readState", json={"read_through": {"id": "ch_1"}},
+                   headers=scene).status_code == 422                           # a post, not a channel
+    assert c.patch(f"{NEXT}/threads/{first}/readState", json={}, headers=env["mac"]).status_code == 403   # writes: never
     # a node reads its machine's own member's mentions, as /v1 lets it (MB-549): none of scene's
     assert ok(c.get(f"{NEXT}/channels/{ch}/mentions", headers=env["mac"])) == {}
 
@@ -116,13 +114,13 @@ def test_asked_and_clearing_it(env):  # noqa: F811
     """An agent's question and request are asked of you (ListAsked, oldest first), not in Needs you (MB-849); either
     list is cleared with ClearNeedsYou."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr, _ = thread(c, james, "Ship it?", title="Tonight")
-    q = post(c, scene, thr, "@james ship it tonight?")
-    ask = post(c, scene, thr, "@james could you approve the render")
+    ch, _ = channel(c, james, "Ship it?", name="Tonight")
+    q = post(c, scene, ch, "@james ship it tonight?")
+    ask = post(c, scene, ch, "@james could you approve the render")
     assert ok(c.get(f"{NEXT}/needsYou", headers=james)) == {"linked": {}}
     got = ok(c.get(f"{NEXT}/asked", headers=james))
     assert [(i["kind"], i["post"]["id"]) for i in got["items"]] == [("KIND_QUESTION", q), ("KIND_REQUEST", ask)]
-    assert got["linked"]["threads"][0]["title"] == "Tonight"
+    assert got["linked"]["channels"][0]["name"] == "Tonight"
     assert [m["handle"] for m in got["linked"]["members"]] == ["james", "scene"]   # whom they @mention, who asked
     assert len(got["activity"]) == 2
     # cleared: complete unless it says, or dismissed
@@ -172,18 +170,18 @@ def test_needs_you_records_are_a_persons(env):  # noqa: F811
                   headers=james).status_code == 404
 
 
-def test_a_records_button_agent_and_thread(env):  # noqa: F811
-    """A command button, and the agent and thread a record is about: the agent by id, its pill beside it."""
+def test_a_records_button_agent_and_channel(env):  # noqa: F811
+    """A command button, and the agent and channel a record is about: the agent by id, its pill beside it."""
     machine_ref(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]
     bind(env)
-    thr, first = thread(c, james, "Builds")
-    n, at = int(thr.split("_")[1]), int(first.split("_")[1])
+    ch, first = channel(c, james, "Builds")
+    n, at = int(ch.split("_")[1]), int(first.split("_")[1])
     run = {"id": "studio/sessions/scene/ask", "state": "blocked", "kind": "question", "title": "Which branch?",
            "for": ["james"], "action": {"label": "Answer", "command": "resolve.marker_done", "machine": "studio",
                                         "params": {"marker": 3, "note": "ok"}}}
     opens = {"id": "studio/checks/open", "state": "error", "for": ["james"],
-             "action": {"label": "Open", "open": f"pointman://thread/{n}?post={at}"}}
+             "action": {"label": "Open", "open": f"pointman://channel/{n}?post={at}"}}
     assert report(env, run, opens).status_code == 200
     got = ok(c.get(f"{NEXT}/needRecords", headers=james))
     records = {r["id"]: r for r in got["needRecords"]}
@@ -191,24 +189,24 @@ def test_a_records_button_agent_and_thread(env):  # noqa: F811
     assert records[run["id"]]["agent"] == {"id": scene["id"], "name": "scene"} and scene["kind"] == "KIND_AGENT"
     assert records[run["id"]]["action"] == {"label": "Answer", "command": {
         "command": "resolve.marker_done", "machine": machine_ref(env), "params": {"marker": 3, "note": "ok"}}}
-    assert (records[opens["id"]]["thread"], records[opens["id"]]["post"]) == ({"id": thr}, {"id": first})
+    assert (records[opens["id"]]["channel"], records[opens["id"]]["post"]) == ({"id": ch}, {"id": first})
     assert records[opens["id"]]["state"] == "STATE_ERROR" and "kind" not in records[opens["id"]]
 
 
-def test_following_side_threads(env):  # noqa: F811
+def test_following_threads(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr, first = thread(c, james, "Follow me")
-    root = post(c, james, thr, "A root")
+    ch, first = channel(c, james, "Follow me")
+    root = post(c, james, ch, "A root")
     made = ok(c.post(f"{NEXT}/follows", json={"post": {"id": root}}, headers=scene), 201)
     f = made["follow"]
-    assert (f["post"], f["thread"], f["reason"]) == ({"id": root}, {"id": thr}, "REASON_MANUAL")
+    assert (f["post"], f["channel"], f["reason"]) == ({"id": root}, {"id": ch}, "REASON_MANUAL")
     assert f["followedAt"].endswith("Z") and "latest" not in f
     [summary] = made["linked"]["posts"]
-    assert summary == {"id": root, "thread": {"id": thr}, "author": {"id": made["linked"]["members"][0]["id"], "name": "james"},
+    assert summary == {"id": root, "channel": {"id": ch}, "author": {"id": made["linked"]["members"][0]["id"], "name": "james"},
                        "preview": "A root", "createdAt": summary["createdAt"]} and summary["createdAt"].endswith("Z")
-    assert made["linked"]["threads"][0]["title"] == "Types"
+    assert made["linked"]["channels"][0]["name"] == "Types"
     # a reply from someone else: unread, the newest, its post linked beside the root's
-    reply = post(c, james, thr, "A reply", sideOf={"id": root})
+    reply = post(c, james, root, "A reply")
     got = ok(c.get(f"{NEXT}/follows", headers=scene))
     [f] = got["follows"]
     assert (f["post"], f["latest"], f["unread"]) == ({"id": root}, {"id": reply}, 1)
@@ -225,23 +223,24 @@ def test_following_side_threads(env):  # noqa: F811
     assert ok(c.delete(f"{NEXT}/follows/{root}", headers=scene)) == {}
     assert ok(c.get(f"{NEXT}/follows", headers=scene)) == {"linked": {}}
     assert c.post(f"{NEXT}/follows:complete", json={"post": {"id": root}}, headers=scene).status_code == 404
-    # what they refuse: a post in a side thread (follow its root), none, a node
-    r = c.post(f"{NEXT}/follows", json={"post": {"id": reply}}, headers=scene)
-    assert r.status_code == 422 and "side thread" in r.text
+    # a reply's own id follows the thread it's in
+    assert ok(c.post(f"{NEXT}/follows", json={"post": {"id": reply}}, headers=scene), 201)["follow"]["post"] == {"id": root}
+    assert ok(c.delete(f"{NEXT}/follows/{root}", headers=scene)) == {}
+    # what they refuse: none, one that's no post, a node
     assert c.post(f"{NEXT}/follows", json={}, headers=scene).status_code == 422
     assert c.delete(f"{NEXT}/follows/post_999999", headers=scene).status_code == 404
-    assert c.delete(f"{NEXT}/follows/thr_1", headers=scene).status_code == 422
+    assert c.delete(f"{NEXT}/follows/ch_1", headers=scene).status_code == 422
     assert c.post(f"{NEXT}/follows", json={"post": {"id": root}}, headers=env["mac"]).status_code == 403
     assert ok(c.get(f"{NEXT}/follows", headers=env["mac"])) == {"linked": {}}   # a node's own follows, as /v1: none
 
 
 def test_visits_are_a_persons(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    thr, _ = thread(c, james, "Visit")
-    got = ok(c.post(f"{NEXT}/engagements", json={"thread": {"id": thr}, "source": "SOURCE_SEARCH", "query": "visit"},
+    ch, _ = channel(c, james, "Visit")
+    got = ok(c.post(f"{NEXT}/engagements", json={"channel": {"id": ch}, "source": "SOURCE_SEARCH", "query": "visit"},
                     headers=james), 201)["engagement"]
     assert got["id"].startswith("eng_")
-    assert (got["thread"], got["source"], got["query"]) == ({"id": thr}, "SOURCE_SEARCH", "visit")
+    assert (got["channel"], got["source"], got["query"]) == ({"id": ch}, "SOURCE_SEARCH", "visit")
     eid = got["id"]
     assert ok(c.post(f"{NEXT}/engagements/{eid}:close", json={"dwell": "12.5s", "readToEnd": True}, headers=james)) == {}
     assert ok(c.post(f"{NEXT}/engagements/{eid}:close", json={"dwell": "13s"}, headers=james)) == {}   # twice is fine
@@ -257,15 +256,15 @@ def test_visits_are_a_persons(env):  # noqa: F811
               headers=james), 201)
     # what they refuse
     assert c.post(f"{NEXT}/engagements", json={"source": "SOURCE_LIST"}, headers=james).status_code == 422
-    assert c.post(f"{NEXT}/engagements", json={"thread": {"id": thr}}, headers=james).status_code == 422
-    assert c.post(f"{NEXT}/engagements", json={"thread": {"id": thr}, "source": "SOURCE_LIST", "query": "q" * 501},
+    assert c.post(f"{NEXT}/engagements", json={"channel": {"id": ch}}, headers=james).status_code == 422
+    assert c.post(f"{NEXT}/engagements", json={"channel": {"id": ch}, "source": "SOURCE_LIST", "query": "q" * 501},
                   headers=james).status_code == 422
-    assert c.post(f"{NEXT}/engagements", json={"thread": {"id": "thr_999999"}, "source": "SOURCE_LIST"},
+    assert c.post(f"{NEXT}/engagements", json={"channel": {"id": "ch_999999"}, "source": "SOURCE_LIST"},
                   headers=james).status_code == 404
     assert c.post(f"{NEXT}/engagements/{eid}:close", json={"dwell": "-1s"}, headers=james).status_code == 422
     assert c.post(f"{NEXT}/engagements/{eid}:close", json={}, headers=james).status_code == 422
     assert c.post(f"{NEXT}/engagements/eng_999999:close", json={"dwell": "1s"}, headers=james).status_code == 404
-    r = c.post(f"{NEXT}/engagements", json={"thread": {"id": thr}, "source": "SOURCE_LIST"}, headers=env["scene"])
+    r = c.post(f"{NEXT}/engagements", json={"channel": {"id": ch}, "source": "SOURCE_LIST"}, headers=env["scene"])
     assert r.status_code == 403 and "people" in r.text
     assert c.post(f"{NEXT}/engagements/{eid}:close", json={"dwell": "1s"}, headers=env["scene"]).status_code == 403
     other = make_token(env["data"], "ana", "member", "human")
@@ -286,7 +285,7 @@ def test_the_attention_doors(env):  # noqa: F811
                                "pointman unread-mentions list"),
         "UpdateInboxReadState": ("PATCH", f"{w}/inbox/readState", "update_inbox_read_state",
                                  "pointman inbox-read-states update"),
-        "UpdateThreadReadState": ("PATCH", f"{w}/threads/{{thread.id}}/readState", "update_thread_read_state",
+        "UpdateThreadReadState": ("PATCH", f"{w}/threads/{{post.id}}/readState", "update_thread_read_state",
                                   "pointman thread-read-states update"),
         "UpdateChannelReadState": ("PATCH", f"{w}/channels/{{channel.id}}/readState", "update_channel_read_state",
                                    "pointman channel-read-states update"),

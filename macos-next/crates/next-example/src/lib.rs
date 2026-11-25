@@ -32,11 +32,11 @@ pub struct ThreadsView {
     focus: FocusHandle,
 }
 
-/// The screen: a channel's threads (the first channel, until the app says which).
+/// The screen: your channels (Next's own names are the old ones until VEL-186: a `Thread` is a channel).
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ThreadsView> {
     let channel = board.borrow().channels().first().map(|c| c.id.clone()).unwrap_or_default();
     cx.new(|cx| {
-        let threads = board.borrow().threads(&channel);
+        let threads = board.borrow().channels();
         let list = ListState::new(threads.len(), ListAlignment::Top, px(200.));
         ThreadsView { board, channel, threads, selected: 0, list, rects: Rects::default(), focus: cx.focus_handle() }
     })
@@ -58,7 +58,7 @@ impl ThreadsView {
     /// what the `example.reload` action does: asks the board again
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.board.borrow_mut().refresh();
-        self.threads = self.board.borrow().threads(&self.channel);
+        self.threads = self.board.borrow().channels();
         self.list.reset(self.threads.len());
         cx.notify();
     }
@@ -82,8 +82,8 @@ impl ThreadsView {
             .cursor_pointer()
             .when(on, |d| d.bg(p.surface).border_1().border_color(p.edge))
             .child(track(&self.rects, A_ROW0 + ix as u64))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(t.title.clone()))
-            .child(div().text_color(p.dim).text_xs().child(t.preview.clone().unwrap_or_default()))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(next_board::title(t)))
+            .child(div().text_color(p.dim).text_xs().child(t.topic.clone().unwrap_or_default()))
             .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
             .into_any_element()
     }
@@ -108,7 +108,7 @@ impl Render for ThreadsView {
             .p_2()
             .child(track(&self.rects, A_LIST))
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
-            .child(div().p_2().text_xs().text_color(palette(cx).dim).child(format!("{} threads", self.threads.len())))
+            .child(div().p_2().text_xs().text_color(palette(cx).dim).child(format!("{} channels", self.threads.len())))
     }
 }
 
@@ -126,7 +126,7 @@ impl Screen for ThreadsView {
         for ix in &visible {
             let t = &self.threads[*ix];
             let mut n = Node::new(Role::ListItem);
-            n.set_label(format!("{}: {}", t.title, t.preview.clone().unwrap_or_default()));
+            n.set_label(format!("{}: {}", next_board::title(t), t.topic.clone().unwrap_or_default()));
             n.set_selected(*ix == self.selected);
             n.add_action(A11yAction::Click);
             if let Some(b) = rects.get(&(A_ROW0 + *ix as u64)) {
@@ -135,7 +135,7 @@ impl Screen for ThreadsView {
             nodes.push((NodeId(A_ROW0 + *ix as u64), n));
         }
         let mut list = Node::new(Role::List);
-        list.set_label(format!("Threads in {}", self.channel));
+        list.set_label("Your channels".to_string());
         list.set_children(visible.iter().map(|i| NodeId(A_ROW0 + *i as u64)).collect::<Vec<_>>());
         if let Some(b) = rects.get(&A_LIST) {
             list.set_bounds(arect(*b));
@@ -160,16 +160,14 @@ mod tests {
     use gpui::TestAppContext;
 
     #[gpui::test]
-    fn the_view_lists_the_first_channels_threads(cx: &mut TestAppContext) {
+    fn the_view_lists_your_channels(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
+        let names: Vec<String> = board.borrow().channels().iter().map(next_board::title).collect();
         let v = cx.update(|cx| view(board, cx));
-        v.read_with(cx, |v, _| {
-            assert_eq!(v.threads.len(), 4);
-            assert_eq!(v.selected().unwrap().title, "Planning");
-        });
+        v.read_with(cx, |v, _| assert_eq!(v.selected().map(next_board::title), names.first().cloned()));
         v.update(cx, |v, cx| v.select(2, cx));
-        v.read_with(cx, |v, _| assert_eq!(v.selected().unwrap().title, "VEL-29 shell: window and sidebar"));
+        v.read_with(cx, |v, _| assert_eq!(v.selected().map(next_board::title), names.get(2).cloned()));
     }
 
     #[test]

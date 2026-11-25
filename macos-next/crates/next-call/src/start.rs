@@ -2,7 +2,7 @@
 //! VEL-109.
 //!
 //! Under the thread's Call button, or over the window when asked from a row's menu or by ⇧⌘H with no button on screen:
-//! "Start a call in “<title>”", "Anyone who can see this thread can join.", then the agents: the thread's own first
+//! "Start a call in “<title>”", "Anyone who can see this channel can join.", then the agents: the thread's own first
 //! (who posted in it, newest first, each "posted 4 min. ago"), then every other agent by name, each "@loupe · mac-m4".
 //! The thread's newest three are ticked as it opens; a call takes at most 8. Under them what's kept ("Transcribed into
 //! this thread. No sound is kept."), Start Call ↩ and Just Me ⌥↩, and the key line. j k (↓ ↑) move, space ticks, ↩
@@ -26,8 +26,8 @@ pub const MOST: usize = 8;
 /// the thread's newest agents ticked as the picker opens (VOICE-10's "Call @a, @b, @c")
 pub const TICKED: usize = 3;
 
-pub const WHO_CAN_JOIN: &str = "Anyone who can see this thread can join.";
-pub const KEPT: &str = "Transcribed into this thread. No sound is kept.";
+pub const WHO_CAN_JOIN: &str = "Anyone who can see this channel can join.";
+pub const KEPT: &str = "Transcribed into this channel. No sound is kept.";
 pub const KEY_LINE: &str = "j k move · space pick · ↩ start · ⌥↩ just you · esc cancel";
 /// a start on a board with no calls (the picker's own words, with Swift's full stop)
 pub const NOT_ON_BOARD: &str = "Calls aren't on this board yet.";
@@ -366,7 +366,7 @@ pub fn nodes(k: &Picker, rects: &Rects, nodes: &mut Vec<(NodeId, Node)>) -> (Nod
         let id = A_START_ROW0 + i as u64;
         let mut n = Node::new(Role::CheckBox);
         n.set_label(match r.here {
-            Some(_) => format!("{}, {}, in this thread", r.name, r.subtitle()),
+            Some(_) => format!("{}, {}, in this channel", r.name, r.subtitle()),
             None => format!("{}, {}", r.name, r.subtitle()),
         });
         n.set_author_id(format!("call-start-{}", r.handle));
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(toggle("mem_3", &picks).unwrap().len(), 7);
         assert_eq!(toggle("mem_9", &picks[..2]), Some(vec!["mem_1".into(), "mem_2".into(), "mem_9".into()]));
         let rows: Vec<Row> = (1..=9).map(|i| Row { member: format!("mem_{i}"), handle: format!("a{i}"), name: format!("A{i}"), machine: None, here: None }).collect();
-        let mut k = Picker::new("thr_1", Some("Ideas"), rows, None);
+        let mut k = Picker::new("ch_1", Some("Ideas"), rows, None);
         assert_eq!(k.title, "Start a call in \u{201c}Ideas\u{201d}");
         for i in 0..8 {
             k.tick(i);
@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn its_keys_move_tick_start_and_close() {
         let posts = [post("mem_16", "2026-11-12T10:02:00Z")];
-        let mut k = Picker::new("thr_1", None, rows(&posts, &members()), None);
+        let mut k = Picker::new("ch_1", None, rows(&posts, &members()), None);
         assert_eq!(k.title, "Start a call");
         assert_eq!(k.picked(), ["mem_16"], "loupe posted here: ticked");
         assert_eq!(k.key(&ks("k")), Asked::Nothing);
@@ -519,11 +519,11 @@ mod tests {
         assert_eq!(k.picked(), [k.rows[1].member.as_str()], "a click on a row ticks it");
     }
 
-    /// The fixture board: "VEL-29 shell" (thr_30001) has velocity's posts, so velocity is first and ticked.
+    /// The fixture board: "VEL-29 shell" (ch_30001) has velocity's posts, so velocity is first and ticked.
     #[test]
     fn the_fixtures_shell_thread_puts_velocity_first() {
         let b = next_board::FixtureBoard::new();
-        let rows = rows(&b.posts("thr_30001"), &b.members());
+        let rows = rows(&b.posts("ch_30001"), &b.members());
         assert_eq!(rows.first().map(|r| r.handle.as_str()), Some("velocity"), "{rows:?}");
         assert_eq!(first_picks(&rows).first().map(String::as_str), Some(rows[0].member.as_str()));
         assert!(rows.iter().all(|r| r.handle != "mac"));

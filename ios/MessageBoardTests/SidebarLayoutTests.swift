@@ -6,60 +6,39 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// Your sidebar's folds and groups (James, thread 649 [11146]): read from `app.sidebar.folded` and
-/// `app.sidebar.groups`, laid over the channels there are, and changed as the Mac's sidebar changes it.
+/// Your sidebar's folds and items (James, channel 649 [11146]): read from `app.sidebar.folded` and `app.sidebar.items`,
+/// and changed as the sidebar changes them. Your groups are core's rows, not settings (MB-822).
 final class SidebarLayoutTests: XCTestCase {
     private typealias Layout = SidebarLayout
 
-    private func group(_ name: String, _ ids: [Int], folded: Bool? = nil) -> JSONValue {
-        var t: [String: JSONValue] = ["name": .string(name), "channels": .array(ids.map { .number(Double($0)) })]
-        if let folded { t["folded"] = .bool(folded) }
-        return .object(t)
-    }
-
-    private func layout(folded: [String] = [], groups: [JSONValue]) -> Layout {
-        Layout(AppConfig(values: [Layout.foldedKey: .array(folded.map(JSONValue.string)), Layout.groupsKey: .array(groups)]))
+    private func layout(folded: [String] = []) -> Layout {
+        Layout(AppConfig(values: [Layout.foldedKey: .array(folded.map(JSONValue.string))]))
     }
 
     func testReadsWhatItCanAndLeavesOutTheRest() {
-        let l = layout(folded: ["board", "channels", "dms", "projects"], groups: [
-            group("Spark", [12, 40], folded: true),
-            group("  Ops ", [3, 12, 7]),                       // 12 is Spark's already
-            group("spark", [9]),                              // a name used already, in any case
-            .object(["channels": .array([.number(5)])]),      // no name
-            .object(["name": .string("Odd"), "channels": .array([.number(-1), .number(2.5), .string("8"), .number(8)])]),
-        ])
-        XCTAssertEqual(l.folded, [.projects, .board], "channels (Board's old name) and dms aren't sections that fold")
-        XCTAssertEqual(l.groups, [Layout.Group(name: "Spark", channels: [12, 40], folded: true),
-                                  Layout.Group(name: "Ops", channels: [3, 7]),
-                                  Layout.Group(name: "Odd", channels: [8])])
-        XCTAssertEqual(Layout(nil), Layout(), "nothing set: nothing folded, no groups")
-        XCTAssertEqual(Layout(AppConfig(values: [Layout.groupsKey: .string("Spark")])).groups, [], "not a list")
+        XCTAssertEqual(layout(folded: ["board", "channels", "dms", "projects"]).folded, [.projects, .board],
+                       "channels (Board's old name) and dms aren't sections that fold")
+        XCTAssertEqual(Layout(nil), Layout(), "nothing set: nothing folded")
+        XCTAssertEqual(Layout(AppConfig(values: [Layout.foldedKey: .string("board")])).folded, [], "not a list")
     }
 
-    /// Unknown ids are dropped, each group's in its order, then the rest in the board's, new channels among them.
-    func testLaidOverTheChannelsThereAre() {
-        let l = layout(groups: [group("Spark", [40, 99, 12]), group("Empty", [98])])
-        let a = l.arrange([3, 12, 40, 41], id: { $0 })
-        XCTAssertEqual(a.groups.map(\.group.name), ["Spark", "Empty"])
-        XCTAssertEqual(a.groups.map(\.channels), [[40, 12], []], "99 and 98 aren't there now")
-        XCTAssertEqual(a.rest, [3, 41], "in no group: as the board lists them, 41 new")
-        XCTAssertEqual(l.ordered([3, 12, 40, 41], id: { $0 }), [40, 12, 3, 41], "⌘1–9 go groups first")
+    /// `app.sidebar.groups` went with the flat board: one a device still has is left alone, neither read nor sent back.
+    func testOldGroupsSettingsAreNotReadOrSent() {
+        let l = Layout(AppConfig(values: ["app.sidebar.groups": .array([.object(["name": .string("Spark"), "channels": .array([.number(5)])])]),
+                                          Layout.foldedKey: .array([.string("board")])]))
+        XCTAssertEqual(l, Layout(folded: [.board]))
+        XCTAssertEqual(Array(l.values.keys), [Layout.foldedKey])
     }
 
-    func testSentAsItReadsAndNullWhenTheresNothing() throws {
-        var l = Layout(folded: [.board], groups: [Layout.Group(name: "Spark", channels: [12, 40], folded: true)])
+    func testSentAsItReadsAndNullWhenTheresNothing() {
+        let l = Layout(folded: [.board])
         XCTAssertEqual(Layout(AppConfig(values: l.values)), l)
         XCTAssertEqual(l.values[Layout.foldedKey], .array([.string("board")]))
-        XCTAssertEqual(l.values[Layout.groupsKey], .array([group("Spark", [12, 40], folded: true)]))
-        let data = try JSONEncoder().encode(l.values[Layout.groupsKey])
-        XCTAssertEqual(String(decoding: data, as: UTF8.self).contains("12.0"), false, "ids go as whole numbers")
-        l = Layout()
-        XCTAssertEqual(l.values, [Layout.foldedKey: .null, Layout.groupsKey: .null], "back to the defaults")
+        XCTAssertEqual(Layout().values, [Layout.foldedKey: .null], "back to the default")
     }
 
     /// The items in your order, each once, the ones it doesn't know left out; none: Today alone; unset: Today,
-    /// Needs you, Extensions, Pinned, Workflows and Board (James, thread 9921 [12920], [12928]; Pinned: MB-624; Workflows:
+    /// Needs you, Extensions, Pinned, Workflows and Board (James, channel 9921 [12920], [12928]; Pinned: MB-624; Workflows:
     /// FLOW-6, "a default sidebar item … before board", 21252 [21273]).
     func testItemsInYourOrder() {
         func items(_ list: JSONValue?) -> [Layout.Item] {
@@ -88,72 +67,11 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertTrue(l.isFolded(.projects))
         l.toggle(.projects)
         XCTAssertFalse(l.isFolded(.projects))
-        l.groups = [Layout.Group(name: "Spark", channels: [])]
-        l.toggleGroup("SPARK")
-        XCTAssertTrue(l.groups[0].folded, "a group by its name in any case")
-    }
-
-    func testGroupsMadeRenamedAndDeleted() throws {
-        var l = Layout()
-        XCTAssertEqual(try l.addGroup(with: 12), "New Group")
-        XCTAssertEqual(try l.addGroup(), "New Group 2")
-        XCTAssertEqual(l.group(of: 12), "New Group")
-        try l.renameGroup("New Group", to: "  Spark ")
-        XCTAssertEqual(l.groups.map(\.name), ["Spark", "New Group 2"])
-        try l.renameGroup("Spark", to: "SPARK")
-        XCTAssertEqual(l.groups[0].name, "SPARK", "its own name in another case")
-        XCTAssertThrowsError(try l.renameGroup("SPARK", to: "new group 2"), "another group's")
-        XCTAssertThrowsError(try l.renameGroup("SPARK", to: "   "), "no name")
-        XCTAssertThrowsError(try l.renameGroup("SPARK", to: String(repeating: "x", count: 65)), "too long")
-        XCTAssertThrowsError(try l.addGroup("spark"))
-        l.deleteGroup("spark")
-        XCTAssertEqual(l.groups.map(\.name), ["New Group 2"])
-        XCTAssertNil(l.group(of: 12), "its channels go back to the plain list")
-        XCTAssertEqual(l.arrange([12], id: { $0 }).rest, [12])
-    }
-
-    func testMovedIntoAndOutOfGroups() throws {
-        var l = layout(groups: [group("Spark", [12, 40]), group("Ops", [3])])
-        try l.move(40, to: "Ops", before: 3)
-        XCTAssertEqual(l.groups.map(\.channels), [[12], [40, 3]], "out of Spark, before 3")
-        try l.move(12, to: "ops")
-        XCTAssertEqual(l.groups.map(\.channels), [[], [40, 3, 12]], "at the end")
-        try l.move(3, to: nil)
-        XCTAssertEqual(l.groups.map(\.channels), [[], [40, 12]], "the plain list")
-        try l.move(40, to: "Ops", before: 12)
-        XCTAssertEqual(l.groups[1].channels, [40, 12], "in its own group, before the one after it: where it was")
-        l.groups[0].channels = Array(100..<164)
-        XCTAssertThrowsError(try l.move(40, to: "Spark"), "a group holds 64")
-        XCTAssertEqual(l.groups[1].channels, [40, 12], "and nothing moved")
-    }
-
-    /// Up and down go past a group's edges into the next, ones that aren't there now skipped.
-    func testSteppedUpAndDown() throws {
-        var l = layout(groups: [group("Spark", [12, 99, 40]), group("Ops", [98, 3])])
-        let here: Set<Int> = [3, 12, 40, 41]
-        XCTAssertTrue(try l.step(40, by: -1, present: here))
-        XCTAssertEqual(l.groups[0].channels, [40, 99, 12], "past 99, which isn't there")
-        XCTAssertFalse(try l.step(40, by: -1, present: here), "the top of the first group")
-        XCTAssertTrue(try l.step(12, by: 1, present: here))
-        XCTAssertEqual(l.groups.map(\.channels), [[40, 99], [98, 12, 3]], "into Ops, at the top of what shows")
-        XCTAssertTrue(try l.step(12, by: -1, present: here))
-        XCTAssertEqual(l.groups.map(\.channels), [[40, 99, 12], [98, 3]], "back to the end of Spark")
-        XCTAssertTrue(try l.step(3, by: 1, present: here))
-        XCTAssertEqual(l.groups[1].channels, [98], "down from the last group's last: the plain list")
-        XCTAssertFalse(try l.step(3, by: 1, present: here), "the plain list keeps the board's order")
-        XCTAssertTrue(try l.step(41, by: -1, present: here))
-        XCTAssertEqual(l.groups[1].channels, [98, 41], "up from the plain list: the end of the last group")
-        var none = Layout()
-        XCTAssertFalse(try none.step(41, by: -1, present: here), "no groups")
-
-        XCTAssertTrue(l.stepGroup("Ops", by: -1))
-        XCTAssertEqual(l.groups.map(\.name), ["Ops", "Spark"])
-        XCTAssertFalse(l.stepGroup("Ops", by: -1))
     }
 }
 
 #if os(iOS)
-/// The iPad's sidebar and the iPhone's tabs from `app.sidebar.items` (James, thread 9921 [12920], [12928], [12929]): your
+/// The iPad's sidebar and the iPhone's tabs from `app.sidebar.items` (James, channel 9921 [12920], [12928], [12929]): your
 /// items in your order, less Telemetry, which they haven't; a list that isn't a tab opens in its sheet (loupe, [12943]).
 @MainActor
 final class TouchSidebarTests: XCTestCase {
@@ -172,34 +90,34 @@ final class TouchSidebarTests: XCTestCase {
         return TouchTiles(defaults: kept, key: "tiles")
     }
 
-    /// iPad rows, as the sidebar lays them out (the Board's sections on their own), and the iPhone's tabs.
-    private func check(_ items: [String]?, rows: [[SidebarLayout.Item]], tabs: [Tab], _ why: String,
+    /// The iPad sidebar's rows, in their order (the Board is one of them: your channels are its list's), and the iPhone's tabs.
+    private func check(_ items: [String]?, rows: [SidebarLayout.Item], tabs: [Tab], _ why: String,
                        file: StaticString = #filePath, line: UInt = #line) {
         let l = layout(items)
-        XCTAssertEqual(BoardSidebar.runs(l.touchItems), rows, "iPad: " + why, file: file, line: line)
+        XCTAssertEqual(l.touchItems, rows, "iPad: " + why, file: file, line: line)
         XCTAssertEqual(l.tabs, tabs, "iPhone: " + why, file: file, line: line)
     }
 
     func testTheDefault() {
-        check(nil, rows: [[.today, .needsYou, .extensions, .pinned, .workflows], [.board]],
+        check(nil, rows: [.today, .needsYou, .extensions, .pinned, .workflows, .board],
               tabs: [.today, .needsYou, .extensions, .pinned, .workflows, .board],
-              "nothing set: Today, Needs you, Extensions, Pinned, Workflows and the Board: six tabs, iOS's More holding the last two")
+              "nothing set: Today, Needs you, Extensions, Pinned, Workflows and Home: six tabs, iOS's More holding the last two")
         XCTAssertEqual(layout(nil).touchItems, SidebarLayout.defaultItems)
     }
 
     func testOneSetInItsOrder() {
-        check(["machines", "board", "inbox", "today", "projects"], rows: [[.machines], [.board], [.inbox, .today, .projects]],
-              tabs: [.mac, .board, .inbox, .today, .projects], "in the order written, the rows after the Board in a section of their own")
-        check(["board", "needs_you"], rows: [[.board], [.needsYou]], tabs: [.board, .needsYou], "no Today")
+        check(["machines", "board", "inbox", "today", "projects"], rows: [.machines, .board, .inbox, .today, .projects],
+              tabs: [.mac, .board, .inbox, .today, .projects], "in the order written")
+        check(["board", "needs_you"], rows: [.board, .needsYou], tabs: [.board, .needsYou], "no Today")
     }
 
     func testNoneIsTodayAlone() {
-        check([], rows: [[.today]], tabs: [.today], "none set")
+        check([], rows: [.today], tabs: [.today], "none set")
     }
 
     func testTelemetryIsLeftOut() {
-        check(["today", "usage", "board"], rows: [[.today], [.board]], tabs: [.today, .board], "Telemetry isn't on the iPad or iPhone")
-        check(["usage"], rows: [[.today]], tabs: [.today], "Telemetry alone: nothing left, so Today")
+        check(["today", "usage", "board"], rows: [.today, .board], tabs: [.today, .board], "Telemetry isn't on the iPad or iPhone")
+        check(["usage"], rows: [.today], tabs: [.today], "Telemetry alone: nothing left, so Today")
         let every = SidebarLayout.Item.allCases.map(\.rawValue)
         XCTAssertEqual(layout(every).tabs, [.today, .needsYou, .inbox, .extensions, .board, .projects, .mac, .workflows, .pinned],
                        "every one: nine tabs, iOS's More holding those past five")
@@ -212,16 +130,14 @@ final class TouchSidebarTests: XCTestCase {
                 XCTAssertEqual(pick.tab, tab, "\(item)'s row is its tab")
                 XCTAssertEqual(BoardSidebar.item(for: pick), item)
             } else {
-                XCTAssertTrue([.board, .needsYou, .inbox, .extensions, .mac, .pinned, .workflows].contains(tab),
-                              "\(item): the Board's channels, or a tile")
+                XCTAssertTrue([.needsYou, .inbox, .extensions, .mac, .pinned, .workflows].contains(tab),
+                              "\(item): a tile")
             }
         }
-        XCTAssertEqual(SidebarPick.channel(3).tab, .board)
-        XCTAssertEqual(BoardSidebar.item(for: .channel(3)), .board)
     }
 
     /// On the iPhone, a ring's or a link's list that isn't one of your tabs opens in its sheet, its own stack, and a
-    /// thread opened from it opens there; one that is a tab goes to it, closing the sheet.
+    /// channel opened from it opens there; one that is a tab goes to it, closing the sheet.
     func testAHiddenListsLinkOpensItsSheet() {
         let model = AppModel()
         model.useColumns(false)
@@ -231,24 +147,24 @@ final class TouchSidebarTests: XCTestCase {
         model.go(to: .machines)                      // Today's Machines ring, or its pointman://machines link
         XCTAssertEqual(model.listSheet, .mac, "Machines isn't a tab: its sheet")
         XCTAssertEqual(model.tab, .today, "the tabs stay as they were")
-        model.open(.thread(40))                      // a row in it
-        XCTAssertEqual(model.paths[.mac], [.thread(40)], "in the sheet's own stack")
+        model.open(.channel(40))                      // a row in it
+        XCTAssertEqual(model.paths[.mac], [.channel(40)], "in the sheet's own stack")
         XCTAssertEqual(model.paths[.today], [])
 
         model.go(to: .needsYou)
         XCTAssertEqual(model.listSheet, .needsYou, "Needs you's ring: its sheet, with neither it nor the Inbox a tab")
         XCTAssertEqual(model.paths[.needsYou], [], "afresh")
-        model.open(.thread(41), in: .needsYou)
-        XCTAssertEqual(model.paths[.needsYou], [.thread(41)])
+        model.open(.channel(41), in: .needsYou)
+        XCTAssertEqual(model.paths[.needsYou], [.channel(41)])
 
-        model.open(.channel(3), in: .board)          // a push: the Board is a tab
+        model.open(.channel(3), in: .board)             // a push: the Board is a tab
         XCTAssertNil(model.listSheet, "a tab's route closes the sheet")
         XCTAssertEqual(model.tab, .board)
         XCTAssertEqual(model.paths[.board], [.channel(3)])
 
-        model.open(.thread(42), in: .inbox)          // a route for a list that isn't a tab: where you are
+        model.open(.channel(42), in: .inbox)          // a route for a list that isn't a tab: where you are
         XCTAssertEqual(model.tab, .board)
-        XCTAssertEqual(model.paths[.board], [.channel(3), .thread(42)])
+        XCTAssertEqual(model.paths[.board], [.channel(3), .channel(42)])
 
         model.go(.mac)                               // ⌘3
         XCTAssertEqual(model.listSheet, .mac)
@@ -268,7 +184,7 @@ final class TouchSidebarTests: XCTestCase {
     }
 
     /// On the iPad, Needs you, Inbox, Machines and Extensions open as tiles from the sidebar, a ring or a key, or bring
-    /// forward the one showing them (James, thread 5179 [12954]); the middle column keeps what it had. Narrowed to the
+    /// forward the one showing them (James, channel 5179 [12954]); the middle column keeps what it had. Narrowed to the
     /// tabs a list's sheet carries back as its tile.
     func testTheIPadOpensListsAsTiles() throws {
         let model = AppModel()
@@ -276,11 +192,12 @@ final class TouchSidebarTests: XCTestCase {
         tiles.connect(model)
         model.config = config(["today", "board"])
         model.useColumns(true)
-        model.sidebarPick = .channel(3)
+        model.sidebarPick = .board
+        model.show(.channel(3))
 
         model.go(to: .machines)                      // Today's Machines ring
         XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .machines, "a Machines tile, in front")
-        XCTAssertEqual(model.sidebarPick, .channel(3), "the middle column keeps the channel")
+        XCTAssertEqual(model.sidebarPick, .board, "the middle column keeps your channels")
         let one = tiles.count
         model.go(.inbox)                             // ⌘1
         XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .inbox)
@@ -306,16 +223,16 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertNil(model.listSheet)
         XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .needsYou)
         XCTAssertEqual(tiles.count, before + 1)
-        XCTAssertEqual(model.sidebarPick, .channel(3))
+        XCTAssertEqual(model.sidebarPick, .board)
     }
 
     /// "What goes here?", Show Here and the + menu offer Needs you, Machines, Pinned and Workflows beside the Inbox (James,
-    /// thread 5179 [12954]; MB-624; FLOW-6), not Telemetry, which is the Mac's.
+    /// channel 5179 [12954]; MB-624; FLOW-6), not Telemetry, which is the Mac's.
     func testThePickersOfferTheLists() {
         let lists = TileChooser.contents.compactMap(\.shownList)
         XCTAssertEqual(lists, [.inbox, .needsYou, .machines, .pinned, .workflows], "after one another, where the Inbox was")
         XCTAssertEqual(Set(TileChooser.contents.map(TileChooser.id)).count, TileChooser.contents.count, "each its own row")
-        XCTAssertEqual(TileChooser.contents.map(\.label), ["Thread", "Project", "Inbox", "Needs you", "Machines", "Pinned", "Workflows",
+        XCTAssertEqual(TileChooser.contents.map(\.label), ["Channel", "Project", "Inbox", "Needs you", "Machines", "Pinned", "Workflows",
                                                          "Terminal", PanelKind.accounts.title, "Extensions"])
     }
 
@@ -334,20 +251,17 @@ final class TouchSidebarTests: XCTestCase {
         let patchbay: [String: Any] = ["id": 5, "handle": "patchbay", "name": "Patchbay", "kind": "agent"]
         model.me = try decode(Member.self, james)
         model.members = try [james, loupe, patchbay].map { try decode(Member.self, $0) }
-        func channel(_ id: Int, _ name: String, unread: Int = 0, mentions: Int = 0, dm: [String: Any]? = nil) throws -> Channel {
-            var c: [String: Any] = ["id": id, "kind": dm == nil ? "channel" : "dm", "created_at": now - 86400,
-                                    "last_message_at": now - Double(id) * 900, "unread": unread, "last_read": 0,
-                                    "mentions": mentions, "title": dm == nil ? "#\(name)" : name, "thread_count": 12]
-            if let dm { c["members"] = [james, dm] } else { c["name"] = name }
-            return try decode(Channel.self, c)
+        func channel(_ id: Int, _ title: String, unread: Int = 0, mentions: Int = 0, dm: [String: Any]? = nil) throws -> Channel {
+            Channel(id: id, kind: dm == nil ? "channel" : "dm", title: title, members: try dm.map { try [james, $0].map { try decode(Member.self, $0) } },
+                    createdAt: now - 86400, lastPostAt: now - Double(id) * 900, unread: unread, mentions: mentions, joined: true)
         }
-        model.channels = try [channel(1, "general"), channel(2, "extensions", unread: 4, mentions: 1), channel(3, "board-eng"),
-                              channel(4, "scene", unread: 2), channel(20, "Loupe", unread: 1, dm: loupe),
+        model.channels = try [channel(1, "General"), channel(2, "Ext Pages", unread: 4, mentions: 1), channel(3, "Planning"),
+                              channel(4, "Scene", unread: 2), channel(20, "Loupe", unread: 1, dm: loupe),
                               channel(21, "Patchbay", dm: patchbay)]
         func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double, decision: [String: Any]? = nil) -> [String: Any] {
-            var m: [String: Any] = ["id": id, "channel_id": 2, "thread_id": 9921, "author": author, "body": body,
+            var m: [String: Any] = ["id": id, "channel_id": 9921, "author": author, "body": body,
                                     "kind": "message", "meta": [:], "created_at": now - ago, "deleted": false,
-                                    "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
+                                    "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
             if let decision { m["decision"] = decision }
             return m
         }
@@ -355,9 +269,9 @@ final class TouchSidebarTests: XCTestCase {
         let needs = try [
             decode(NeedsYouItem.self, ["kind": "decision", "message": message(12942, by: loupe, "@james a list with no tab: where should its ring go?",
                                                                              ago: 600, decision: decision),
-                                       "thread": ["id": 9921, "title": "Ext Pages"], "channel": ["id": 2, "name": "extensions", "kind": "channel"]]),
+                                       "channel": ["id": 9921, "title": "Ext Pages", "kind": "channel"]]),
             decode(NeedsYouItem.self, ["kind": "question", "message": message(12950, by: patchbay, "@james should the 4 repos go public now?", ago: 3600),
-                                       "thread": ["id": 9921, "title": "Ext Pages"], "channel": ["id": 2, "name": "extensions", "kind": "channel"]]),
+                                       "channel": ["id": 9921, "title": "Ext Pages", "kind": "channel"]]),
         ]
         model.needsYouCache = needs
         model.needsYou = 2
@@ -393,14 +307,14 @@ final class TouchSidebarTests: XCTestCase {
         }
     }
 
-    /// A thread opened from a tab past the fifth has one navigation bar, so one back button (MB-743): iOS's own More put
+    /// A channel opened from a tab past the fifth has one navigation bar, so one back button (MB-743): iOS's own More put
     /// its navigation bar over the tab's own stack, and every page under it showed two ‹ stacked.
     func testATabPastTheFifthHasOneNavigationBar() async throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's tabs") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        for path: [Route] in [[], [.thread(9921)]] {
+        for path: [Route] in [[], [.channel(9921)]] {
             let model = try proofModel(nil)
-            XCTAssertEqual(model.tabs.count, 6, "the default: six tabs, the Board sixth")
+            XCTAssertEqual(model.tabs.count, 6, "the default: six tabs, Home sixth")
             let tiles = try freshTiles()
             tiles.connect(model)
             model.tab = .board
@@ -410,7 +324,7 @@ final class TouchSidebarTests: XCTestCase {
             window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .seconds(2))
-            XCTAssertEqual(Self.navigationBars(in: window), 1, path.isEmpty ? "the Board's list" : "a thread in it")
+            XCTAssertEqual(Self.navigationBars(in: window), 1, path.isEmpty ? "Home's list" : "a channel in it")
             window.isHidden = true
         }
     }
@@ -427,7 +341,7 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertTrue(nav.showsList(.workflows, more: more), "under its list")
         nav.picked()
         nav.shown(.board, more: more)
-        XCTAssertFalse(nav.showsList(.board, more: more), "the Board picked in it")
+        XCTAssertFalse(nav.showsList(.board, more: more), "Home picked in it")
         nav.back(from: .board)
         XCTAssertTrue(nav.showsList(.board, more: more), "back to the list")
 
@@ -442,13 +356,13 @@ final class TouchSidebarTests: XCTestCase {
         nav.shown(.pinned, more: more)
         XCTAssertEqual(nav.tapped(from: .pinned, more: more), .board)
         nav.shown(.board, more: more)
-        XCTAssertFalse(nav.showsList(.board, more: more), "More left on the Board shows the Board")
+        XCTAssertFalse(nav.showsList(.board, more: more), "More left on Home shows Home")
 
-        nav.back(from: .board)                                           // a link: a thread on the Board takes the list away
+        nav.back(from: .board)                                           // a link: a channel on the Board takes the list away
         nav.shown(.today, more: more)
         nav.shown(.board, more: more)
-        nav.opened([.thread(9921)])
-        XCTAssertFalse(nav.showsList(.board, more: more), "a thread opened there")
+        nav.opened([.channel(9921)])
+        XCTAssertFalse(nav.showsList(.board, more: more), "a channel opened there")
         nav.back(from: .board)                                           // or another of More's tabs
         nav.shown(.workflows, more: more)
         XCTAssertFalse(nav.showsList(.workflows, more: more), "Workflows opened by a link")
@@ -475,12 +389,12 @@ final class TouchSidebarTests: XCTestCase {
         return all(window).filter { $0 is UINavigationBar && shown($0) }.count
     }
 
-    /// The Board past the fifth tab (MB-743): its list under More, and a thread in it.
+    /// The Board past the fifth tab (MB-743): its list under More, and a channel in it.
     func testRenderTheBoardUnderMore() async throws {
         try await shoot("more-board", items: nil) { model in model.tab = .board }
         try await shoot("more-thread", items: nil) { model in
             model.tab = .board
-            model.paths[.board] = [.thread(9921)]
+            model.paths[.board] = [.channel(9921)]
         }
     }
 

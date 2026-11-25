@@ -1,9 +1,9 @@
-//! A thread's own commands (VEL-104), as the Mac app does them (ThreadView.swift, ThreadArchive.swift,
-//! ThreadMenu.swift):
-//!   - Rename… (F2, its More menu): UpdateThread {thread, title}; only whoever started it, while it's open and not a
-//!     task's own thread ("Only its author can rename a thread"); the new title shows at once
-//!   - Archive and Unarchive (⌃⌘E, its More menu, a row's menu; MB-638): ArchiveThread or RestoreThread; at once, back
-//!     as it was if core doesn't take it ("Couldn't archive it: …"); a guest can't ("Guests can't archive threads")
+//! The open channel's own commands (VEL-104; `Thread` is core's Channel), as the Mac app does them (ThreadView.swift,
+//! ThreadArchive.swift, ThreadMenu.swift):
+//!   - Rename… (F2, its More menu): UpdateChannel {channel, name}; whoever made it and the workspace's owners and admins,
+//!     while it's open and not a DM; the new name shows at once
+//!   - Archive and Unarchive (⌃⌘E, its More menu, a row's menu; MB-638): ArchiveChannel or RestoreChannel; at once, back
+//!     as it was if core doesn't take it ("Couldn't archive it: …"); a guest can't ("Guests can't archive channels")
 //!   - Stop Auto-Sync (its More menu): DeleteSync {sync}; its folder line goes at once
 //!   - Stop the Agent Working Here (⌘., ⌃C): StopRun on the run at work in it (the first running one, as Swift's
 //!     `runs.first { $0.status == "running" }`), else "No agent is working here"
@@ -11,7 +11,7 @@
 //!   - a Needs you record's Mark Complete or Dismiss (NeedsActions.swift's NeedsTarget.record): AcknowledgeNeedRecord
 //!     {record, version} for a done one (seen), else DismissNeedRecord, at the version shown; off Needs you at once
 //!   - ⇧↩ on a thread's row with @N (Open the Mention, MB-859): the oldest post in it that @mentions you and you haven't
-//!     read (ListUnreadMentions {channel, thread}), or "No mentions of you left in this thread"
+//!     read (ListUnreadMentions {channel}), or "No mentions of you left in this channel"
 //!
 //! Each shows at once and core is told after; one core turns down is put back unless it's been changed since, its line
 //! in `take_refused` (writes.rs). An Err: nothing changed, nothing sent.
@@ -30,23 +30,24 @@ pub const COMPLETE_REFUSED: &str = "It wasn't marked complete";
 pub const DISMISS_REFUSED: &str = "It wasn't dismissed";
 
 /// What's said instead (ThreadView.swift's `threadCommand`).
-pub const ONLY_AUTHOR: &str = "Only its author can rename a thread";
-pub const TASK_TITLE: &str = "A task's thread keeps its task's title";
-pub const GUESTS: &str = "Guests can't archive threads";
+pub const ONLY_AUTHOR: &str = "Only whoever made a channel, or an admin, can rename it";
+/// a DM has no name of its own: it's named by who's in it
+pub const DM_NAME: &str = "A direct message is named by who's in it";
+pub const GUESTS: &str = "Guests can't archive channels";
 pub const NO_AGENT: &str = "No agent is working here";
-pub const NO_SYNC: &str = "This thread isn't auto-synced";
-pub const EMPTY_TITLE: &str = "A thread needs a title";
+pub const NO_SYNC: &str = "This channel isn't auto-synced";
+pub const EMPTY_TITLE: &str = "A channel needs a name";
 /// a run's link core can't show (gone, or not yours to see)
 pub const RUN_GONE: &str = "That run isn't on this board";
-/// a run's link to a run with no thread
-pub const RUN_NO_THREAD: &str = "That run has no thread to open";
+/// a run's link to a run with no channel
+pub const RUN_NO_THREAD: &str = "That run has no channel to open";
 
-/// Where a run's link opens (RefLink.swift's `follow(.run)`): its thread at the post that started it, else its thread.
+/// Where a run's link opens (RefLink.swift's `follow(.run)`): its channel at the post that started it, else its channel.
 pub fn run_link(run: &crate::pb::Run) -> Option<String> {
-    let thread = run.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty())?;
+    let channel = run.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty())?;
     match run.trigger.as_option().map(|p| p.id.clone()).filter(|p| !p.is_empty()) {
         Some(post) => Some(format!("pm:post:{post}")),
-        None => Some(format!("pm:thread:{thread}")),
+        None => Some(format!("pm:channel:{channel}")),
     }
 }
 
@@ -74,19 +75,19 @@ pub fn unarchive_first(t: &Thread, me: &str) -> String {
     format!("{}: unarchive it first", archived_line(t, me))
 }
 
-/// Whether `me` started it (its `started_by`, by handle or id).
+/// Whether `me` made it (its `created_by`, by handle or id).
 pub fn started_by(t: &Thread, me: &str, me_id: Option<&str>) -> bool {
-    t.started_by.as_option().is_some_and(|m| (!m.name.is_empty() && m.name == me) || me_id.is_some_and(|id| !id.is_empty() && m.id == id))
+    t.created_by.as_option().is_some_and(|m| (!m.name.is_empty() && m.name == me) || me_id.is_some_and(|id| !id.is_empty() && m.id == id))
 }
 
-/// Whether Rename… may be asked for, as Swift's More menu has it (`mine && lead == nil && archive == nil`): Err, what's
-/// said instead.
+/// Whether Rename… may be asked for: an open channel, not a DM, that's `mine` to rename (you made it, or you're one of
+/// the workspace's owners and admins: core's `editable`). Err: what's said instead.
 pub fn can_rename(t: &Thread, mine: bool, me: &str) -> Result<(), String> {
+    if crate::is_dm(t) {
+        return Err(DM_NAME.into());
+    }
     if archived(t) {
         return Err(unarchive_first(t, me));
-    }
-    if t.item.as_option().is_some() {
-        return Err(TASK_TITLE.into());
     }
     if !mine {
         return Err(ONLY_AUTHOR.into());
@@ -94,7 +95,7 @@ pub fn can_rename(t: &Thread, mine: bool, me: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A new title as core takes it: trimmed, at most 200 characters (UpdateThreadRequest's `title`). Err: blank.
+/// A new name as core takes it: trimmed, at most 200 characters (UpdateChannelRequest's `name`). Err: blank.
 pub fn title_of(typed: &str) -> Result<String, String> {
     let t = typed.trim();
     if t.is_empty() {
@@ -103,27 +104,27 @@ pub fn title_of(typed: &str) -> Result<String, String> {
     Ok(t.chars().take(200).collect())
 }
 
-/// The run Stop the Agent stops: the first status line at work here with its run (one at work in another thread, as
-/// its `thread` says, isn't this one's to stop).
+/// The run Stop the Agent stops: the first status line at work here with its run (one at work in another channel, as
+/// its `channel` says, isn't this one's to stop).
 pub fn running_run(lines: &[StatusLine], thread: &str) -> Option<String> {
     lines
         .iter()
-        .filter(|l| l.thread.as_option().is_none_or(|t| t.id == thread))
+        .filter(|l| l.channel.as_option().is_none_or(|c| c.id == thread))
         .filter(|l| l.state.as_known() != Some(pb::status_line::State::STATE_OFFLINE))
         .find_map(|l| l.run.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty()))
 }
 
 /// The request for each write, as the Mac app sends them.
 pub fn rename_request(thread: &str, title: &str) -> serde_json::Value {
-    serde_json::json!({"thread": {"id": thread}, "title": title})
+    serde_json::json!({"channel": {"id": thread}, "name": title})
 }
 
 pub fn archive_request(thread: &str) -> serde_json::Value {
-    serde_json::json!({"thread": {"id": thread}})
+    serde_json::json!({"channel": {"id": thread}})
 }
 
 pub fn archive_method(archive: bool) -> &'static str {
-    if archive { "ArchiveThread" } else { "RestoreThread" }
+    if archive { "ArchiveChannel" } else { "RestoreChannel" }
 }
 
 pub fn sync_request(sync: &str) -> serde_json::Value {
@@ -146,7 +147,7 @@ pub fn needs_posts(needs: &[crate::notify::Item], asked: &[crate::notify::Item],
     out
 }
 
-pub const NO_MENTION: &str = "No mentions of you left in this thread";
+pub const NO_MENTION: &str = "No mentions of you left in this channel";
 pub const MENTION_REFUSED: &str = "Couldn't find your mentions";
 
 /// A record's act (NeedsTarget.record): a done one is seen (AcknowledgeNeedRecord), a blocked or failed one dismissed
@@ -159,18 +160,9 @@ pub fn record_request(record: &str, version: i64) -> serde_json::Value {
     serde_json::json!({"record": {"id": record}, "version": version.max(1)})
 }
 
-/// ListUnreadMentions' request for one thread (none: the whole channel): its oldest first, one is enough.
-pub fn mentions_request(channel: &str, thread: &str) -> serde_json::Value {
-    let mut v = serde_json::json!({"channel": {"id": channel}, "page": {"limit": 1}});
-    if !thread.is_empty() {
-        v["thread"] = serde_json::json!({"id": thread});
-    }
-    v
-}
-
-/// What a find is kept by: its thread, else (a whole channel's) its channel.
-pub fn mention_key<'a>(channel: &'a str, thread: &'a str) -> &'a str {
-    if thread.is_empty() { channel } else { thread }
+/// ListUnreadMentions' request for a channel: its oldest first, one is enough.
+pub fn mentions_request(channel: &str) -> serde_json::Value {
+    serde_json::json!({"channel": {"id": channel}, "page": {"limit": 1}})
 }
 
 /// The first post ListUnreadMentions answered (None: none left).
@@ -197,7 +189,7 @@ pub struct ListsFixture {
 impl FixtureBoard {
     /// A thread by its id, wherever the fixture has it.
     pub(crate) fn thread_mut(&mut self, thread: &str) -> Option<&mut Thread> {
-        self.threads.iter_mut().map(|(_, t)| t).find(|t| t.id == thread)
+        self.channels.iter_mut().find(|t| t.id == thread)
     }
 
     /// A test's: `thread` auto-synced from `path` (its sync's id `sync`), as core's ListThreads would say.
@@ -212,7 +204,7 @@ impl FixtureBoard {
     /// A test's: who started `thread` (a handle).
     pub fn set_started_by(&mut self, thread: &str, handle: &str) {
         if let Some(t) = self.thread_mut(thread) {
-            t.started_by = pb::MemberRef { id: "mem_7".into(), name: handle.into(), ..Default::default() }.into();
+            t.created_by = pb::MemberRef { id: "mem_7".into(), name: handle.into(), ..Default::default() }.into();
         }
         self.changes += 1;
     }
@@ -230,7 +222,7 @@ impl FixtureBoard {
 
     /// One change to a thread: made at once, core told after (`act`), back as it was if core turns it down.
     fn change_thread(&mut self, thread: &str, act: String, line: &str, change: impl FnOnce(&mut Thread)) -> Result<(), String> {
-        let Some(t) = self.thread_mut(thread) else { return Err("That thread isn't on this board".into()) };
+        let Some(t) = self.thread_mut(thread) else { return Err("That channel isn't on this board".into()) };
         let was = t.clone();
         change(t);
         let made = t.clone();
@@ -242,19 +234,20 @@ impl FixtureBoard {
     pub(crate) fn write_rename(&mut self, thread: &str, title: &str) -> Result<(), String> {
         let title = title_of(title)?;
         let me = crate::Board::me(self);
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
-        can_rename(t, started_by(t, &me, Some("mem_2")), &me)?;
-        if t.title == title {
+        let admin = matches!(self.workspace.role, pb::member::Role::ROLE_OWNER | pb::member::Role::ROLE_ADMIN);
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
+        can_rename(t, admin || started_by(t, &me, Some("mem_2")), &me)?;
+        if t.name.as_deref() == Some(title.as_str()) {
             return Ok(());
         }
-        self.change_thread(thread, format!("UpdateThread {thread} title={title}"), RENAME_REFUSED, |t| t.title = title)
+        self.change_thread(thread, format!("UpdateChannel {thread} name={title}"), RENAME_REFUSED, |t| t.name = Some(title))
     }
 
     pub(crate) fn write_archive(&mut self, thread: &str, archive: bool) -> Result<(), String> {
         if self.workspace.role == pb::member::Role::ROLE_GUEST {
             return Err(GUESTS.into());
         }
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
         if archived(t) == archive {
             return Ok(());
         }
@@ -273,7 +266,7 @@ impl FixtureBoard {
     }
 
     pub(crate) fn write_stop_sync(&mut self, thread: &str) -> Result<(), String> {
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
         let Some(sync) = t.sync.as_option().and_then(|s| s.id.clone()) else { return Err(NO_SYNC.into()) };
         self.change_thread(thread, format!("DeleteSync {sync}"), SYNC_REFUSED, |t| t.sync = Default::default())
     }
@@ -352,20 +345,13 @@ impl FixtureBoard {
         !self.lists.cleared_records.iter().any(|r| r == record)
     }
 
-    /// The fixture's unread mentions of you in a thread (none: in its channel's threads): their posts that @mention you,
-    /// while they show @N; the oldest.
-    pub(crate) fn find_mention_now(&mut self, channel: &str, thread: &str) {
+    /// The fixture's unread mentions of you in a channel: its posts that @mention you, while it shows @N; the oldest.
+    pub(crate) fn find_mention_now(&mut self, channel: &str) {
         let me = format!("@{}", crate::Board::me(self));
-        let threads: Vec<String> = self
-            .threads
-            .iter()
-            .filter(|(c, t)| t.mentions > 0 && if thread.is_empty() { c == channel } else { t.id == thread })
-            .map(|(_, t)| t.id.clone())
-            .collect();
-        let found = threads.iter().find_map(|t| crate::Board::posts(self, t).iter().find(|p| crate::post_text(p).contains(&me)).map(|p| p.id.clone()));
-        let key = mention_key(channel, thread).to_string();
-        self.lists.mentions.retain(|(t, _)| *t != key);
-        self.lists.mentions.push((key, Ok(found)));
+        let any = crate::Board::channel(self, channel).is_some_and(|c| c.mentions > 0);
+        let found = any.then(|| crate::Board::posts(self, channel).iter().find(|p| crate::post_text(p).contains(&me)).map(|p| p.id.clone())).flatten();
+        self.lists.mentions.retain(|(t, _)| t != channel);
+        self.lists.mentions.push((channel.to_string(), Ok(found)));
         self.changes += 1;
     }
 
@@ -391,8 +377,8 @@ mod tests {
         let run = b.run_place("run_9301").expect("a recent run is known at once").expect("on the board");
         assert_eq!(run_link(&run).as_deref(), Some("pm:post:post_42260"));
         assert_eq!(b.run_place("run_1"), Some(Err(RUN_GONE.to_string())));
-        let bare: crate::pb::Run = crate::from(serde_json::json!({"id": "run_2", "thread": {"id": "thr_40"}}));
-        assert_eq!(run_link(&bare).as_deref(), Some("pm:thread:thr_40"), "no trigger: its thread");
+        let bare: crate::pb::Run = crate::from(serde_json::json!({"id": "run_2", "channel": {"id": "ch_40"}}));
+        assert_eq!(run_link(&bare).as_deref(), Some("pm:channel:ch_40"), "no trigger: its channel");
         let none: crate::pb::Run = crate::from(serde_json::json!({"id": "run_3"}));
         assert_eq!(run_link(&none), None);
     }
@@ -407,7 +393,7 @@ mod tests {
             v["run"] = serde_json::json!({"id": r});
         }
         if let Some(t) = elsewhere {
-            v["thread"] = serde_json::json!({"id": t});
+            v["channel"] = serde_json::json!({"id": t});
         }
         crate::from(v)
     }
@@ -415,50 +401,56 @@ mod tests {
     #[test]
     fn rename_is_for_whoever_started_it_and_shows_at_once() {
         let mut b = board();
-        b.set_started_by("thr_28818", "someone-else");
-        assert_eq!(b.rename_thread("thr_28818", "New name"), Err(ONLY_AUTHOR.into()));
+        b.workspace.role = pb::member::Role::ROLE_MEMBER;
+        b.set_started_by("ch_28818", "someone-else");
+        assert_eq!(b.rename_thread("ch_28818", "New name"), Err(ONLY_AUTHOR.into()));
         assert!(b.acts().is_empty(), "nothing sent");
-        b.set_started_by("thr_28818", &b.me());
-        assert_eq!(b.rename_thread("thr_28818", "  "), Err(EMPTY_TITLE.into()));
-        b.rename_thread("thr_28818", "  Planning, again ").unwrap();
-        assert_eq!(thread(&b, "thr_28818").title, "Planning, again");
-        assert_eq!(b.acts(), ["UpdateThread thr_28818 title=Planning, again"]);
+        b.set_started_by("ch_28818", &b.me());
+        assert_eq!(b.rename_thread("ch_28818", "  "), Err(EMPTY_TITLE.into()));
+        b.rename_thread("ch_28818", "  Planning, again ").unwrap();
+        assert_eq!(thread(&b, "ch_28818").name.as_deref(), Some("Planning, again"));
+        assert_eq!(b.acts(), ["UpdateChannel ch_28818 name=Planning, again"]);
+        // the workspace's owners and admins may rename anyone's; a DM has no name
+        b.set_started_by("ch_28818", "someone-else");
+        b.workspace.role = pb::member::Role::ROLE_ADMIN;
+        b.rename_thread("ch_28818", "Planning").unwrap();
+        assert_eq!(b.rename_thread("ch_35001", "x"), Err(DM_NAME.into()));
     }
 
     #[test]
     fn a_rename_core_turns_down_is_put_back_with_its_words() {
         let mut b = board();
-        b.set_started_by("thr_28818", &b.me());
-        let was = thread(&b, "thr_28818").title;
+        b.set_started_by("ch_28818", &b.me());
+        let was = thread(&b, "ch_28818").name;
         b.refuse_writes(Some("core is down"));
-        b.rename_thread("thr_28818", "Gone wrong").unwrap();
-        assert_eq!(thread(&b, "thr_28818").title, "Gone wrong", "at once");
+        b.rename_thread("ch_28818", "Gone wrong").unwrap();
+        assert_eq!(thread(&b, "ch_28818").name.as_deref(), Some("Gone wrong"), "at once");
         assert_eq!(b.take_refused(), ["Couldn't rename: core is down"]);
-        assert_eq!(thread(&b, "thr_28818").title, was, "back");
+        assert_eq!(thread(&b, "ch_28818").name, was, "back");
     }
 
     #[test]
     fn archive_and_unarchive_show_at_once_and_say_who() {
         let mut b = board();
-        b.archive_thread("thr_28818", true).unwrap();
-        let t = thread(&b, "thr_28818");
+        b.archive_thread("ch_28818", true).unwrap();
+        let t = thread(&b, "ch_28818");
         assert!(archived(&t));
         assert_eq!(archived_line(&t, &b.me()), "Archived by you");
         // an archived thread keeps its title
-        b.set_started_by("thr_28818", &b.me());
-        assert_eq!(b.rename_thread("thr_28818", "x"), Err("Archived by you: unarchive it first".into()));
-        b.archive_thread("thr_28818", false).unwrap();
-        assert!(!archived(&thread(&b, "thr_28818")));
-        assert_eq!(b.acts(), ["ArchiveThread thr_28818", "RestoreThread thr_28818"]);
+        b.set_started_by("ch_28818", &b.me());
+        assert_eq!(b.rename_thread("ch_28818", "x"), Err("Archived by you: unarchive it first".into()));
+        b.archive_thread("ch_28818", false).unwrap();
+        assert!(!archived(&thread(&b, "ch_28818")));
+        assert_eq!(b.acts(), ["ArchiveChannel ch_28818", "RestoreChannel ch_28818"]);
     }
 
     #[test]
     fn an_archive_core_turns_down_comes_back_open() {
         let mut b = board();
         b.refuse_writes(Some("no"));
-        b.archive_thread("thr_17421", true).unwrap();
+        b.archive_thread("ch_17421", true).unwrap();
         assert_eq!(b.take_refused(), ["Couldn't archive it: no"]);
-        assert!(!archived(&thread(&b, "thr_17421")));
+        assert!(!archived(&thread(&b, "ch_17421")));
     }
 
     #[test]
@@ -466,47 +458,47 @@ mod tests {
         let mut b = board();
         b.workspace.role = pb::member::Role::ROLE_GUEST;
         assert!(!b.can_archive());
-        assert_eq!(b.archive_thread("thr_17421", true), Err(GUESTS.into()));
+        assert_eq!(b.archive_thread("ch_17421", true), Err(GUESTS.into()));
         assert!(b.acts().is_empty());
     }
 
     #[test]
     fn stop_auto_sync_deletes_its_sync_and_its_line_goes() {
         let mut b = board();
-        assert_eq!(b.stop_sync("thr_17421"), Err(NO_SYNC.into()));
-        b.set_sync("thr_17421", "sync_4", "renders/today");
-        b.stop_sync("thr_17421").unwrap();
-        assert!(thread(&b, "thr_17421").sync.as_option().is_none());
+        assert_eq!(b.stop_sync("ch_17421"), Err(NO_SYNC.into()));
+        b.set_sync("ch_17421", "sync_4", "renders/today");
+        b.stop_sync("ch_17421").unwrap();
+        assert!(thread(&b, "ch_17421").sync.as_option().is_none());
         assert_eq!(b.acts(), ["DeleteSync sync_4"]);
         // turned down: the sync is back
-        b.set_sync("thr_17421", "sync_5", "renders/today");
+        b.set_sync("ch_17421", "sync_5", "renders/today");
         b.refuse_writes(Some("offline"));
-        b.stop_sync("thr_17421").unwrap();
+        b.stop_sync("ch_17421").unwrap();
         assert_eq!(b.take_refused(), ["Couldn't stop the sync: offline"]);
-        assert_eq!(thread(&b, "thr_17421").sync.as_option().and_then(|s| s.id.clone()).as_deref(), Some("sync_5"));
+        assert_eq!(thread(&b, "ch_17421").sync.as_option().and_then(|s| s.id.clone()).as_deref(), Some("sync_5"));
     }
 
     #[test]
     fn stop_the_agent_stops_the_run_at_work_here() {
         let mut b = board();
-        b.set_status("thr_17421", vec![]);
-        assert_eq!(b.stop_agent("thr_17421"), Err(NO_AGENT.into()));
-        b.set_status("thr_17421", vec![
-            line(Some("run_8"), "STATE_WORKING", Some("thr_1")),
+        b.set_status("ch_17421", vec![]);
+        assert_eq!(b.stop_agent("ch_17421"), Err(NO_AGENT.into()));
+        b.set_status("ch_17421", vec![
+            line(Some("run_8"), "STATE_WORKING", Some("ch_1")),
             line(None, "STATE_WAITING", None),
             line(Some("run_9"), "STATE_QUIET", None),
         ]);
-        b.stop_agent("thr_17421").unwrap();
-        assert_eq!(b.acts(), ["StopRun run_9"], "not the run at work in another thread");
+        b.stop_agent("ch_17421").unwrap();
+        assert_eq!(b.acts(), ["StopRun run_9"], "not the run at work in another channel");
     }
 
     #[test]
     fn a_rows_needs_posts_are_its_threads_from_both_lists_once() {
         use crate::notify::{Item, Why};
         let item = |post: &str, thread: &str| Item { post: post.into(), thread: thread.into(), why: Why::Decision, ..Item::default() };
-        let needs = [item("post_1", "thr_1"), item("post_2", "thr_2")];
-        let asked = [item("post_1", "thr_1"), item("post_3", "thr_1")];
-        assert_eq!(needs_posts(&needs, &asked, "thr_1"), ["post_1", "post_3"]);
+        let needs = [item("post_1", "ch_1"), item("post_2", "ch_2")];
+        let asked = [item("post_1", "ch_1"), item("post_3", "ch_1")];
+        assert_eq!(needs_posts(&needs, &asked, "ch_1"), ["post_1", "post_3"]);
     }
 
     #[test]
@@ -544,8 +536,9 @@ mod tests {
     #[test]
     fn the_next_mention_is_the_oldest_post_that_names_you_while_it_shows_at_n() {
         let mut b = board();
-        let thread = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions > 0).expect("a thread with @N");
-        b.find_mention(&thread.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(), &thread.id);
+        // not the first with @N: the list is newest first now, and that's the DM, whose @1 no post of the fixture's names
+        let thread = b.channel("ch_28818").filter(|t| t.mentions > 0).expect("a channel with @N");
+        b.find_mention(&thread.id);
         let me = format!("@{}", b.me());
         match b.take_mention(&thread.id) {
             Some(Ok(Some(post))) => {
@@ -555,22 +548,17 @@ mod tests {
             other => panic!("its mention: {other:?}"),
         }
         assert_eq!(b.take_mention(&thread.id), None, "taken");
-        let quiet = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions == 0).unwrap();
-        b.find_mention("", &quiet.id);
+        let quiet = b.channels().into_iter().find(|t| t.mentions == 0).unwrap();
+        b.find_mention(&quiet.id);
         assert_eq!(b.take_mention(&quiet.id), Some(Ok(None)), "none left");
-        // a whole channel's: the sidebar's @
-        let channel = b.threads.iter().find(|(_, t)| t.id == thread.id).map(|(c, _)| c.clone()).expect("its channel");
-        b.find_mention(&channel, "");
-        assert!(matches!(b.take_mention(&channel), Some(Ok(Some(_)))), "its channel's mention");
-        assert!(mentions_request("ch_2", "").get("thread").is_none());
         assert_eq!(first_mention(&serde_json::json!({"unreadMentions": [{"post": {"id": "post_4"}}]})).as_deref(), Some("post_4"));
         assert_eq!(first_mention(&serde_json::json!({})), None);
     }
 
     #[test]
     fn running_run_skips_offline_and_elsewhere() {
-        let lines = [line(Some("run_1"), "STATE_OFFLINE", None), line(Some("run_2"), "STATE_WORKING", Some("thr_9")), line(Some("run_3"), "STATE_WORKING", Some("thr_5"))];
-        assert_eq!(running_run(&lines, "thr_5").as_deref(), Some("run_3"));
-        assert_eq!(running_run(&lines[..2], "thr_5"), None);
+        let lines = [line(Some("run_1"), "STATE_OFFLINE", None), line(Some("run_2"), "STATE_WORKING", Some("ch_9")), line(Some("run_3"), "STATE_WORKING", Some("ch_5"))];
+        assert_eq!(running_run(&lines, "ch_5").as_deref(), Some("run_3"));
+        assert_eq!(running_run(&lines[..2], "ch_5"), None);
     }
 }

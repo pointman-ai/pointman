@@ -275,7 +275,7 @@ struct SwitchWorkspaceView: View {
 
 extension AppModel {
     /// A workspace's link opened (pointman://workspace/<name>, the console's Open): on its core already, just
-    /// "You're in <name>", with no web page and no call to api.pointman.ai (James, thread 9927 [10914]). Otherwise,
+    /// "You're in <name>", with no web page and no call to api.pointman.ai (James, channel 9927 [10914]). Otherwise,
     /// signed out, the first screen signs in straight into it (signsInFromLinks); signed in, Switch Workspace does
     /// (switchesWorkspaceFromLinks).
     func openWorkspace(_ link: WorkspaceLink) {

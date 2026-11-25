@@ -15,7 +15,7 @@ def client(**changes):
 
 
 def test_stream_clients_have_explicit_isolated_paths():
-    for protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream"):
+    for protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream", "agy-stream"):
         c = client(protocol=protocol)
         assert c.run.env["VENDOR_HOME"] == "{home}/.vendor"
         assert c.mcp.key == "mcp.servers"
@@ -41,7 +41,7 @@ def test_home_placeholder_needs_an_isolated_home():
 
 
 def test_streams_require_an_argv_prompt():
-    for protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream"):
+    for protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream", "agy-stream"):
         with pytest.raises(ValueError):
             client(protocol=protocol, run={"args": [], "prompt": "stdin"})
 
@@ -156,3 +156,34 @@ def test_pypi_package_names_are_pypis_not_npms(package, ok):
 def test_npm_package_names_are_still_checked():
     with pytest.raises(ValueError, match="npm package"):
         ClientInstall.model_validate({"from": "npm", "package": "Not An Npm Name"})
+
+
+UPDATER = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{goplatform}.json"
+
+
+def test_antigravity_installs_from_its_update_manifest():
+    c = client(protocol="agy-stream", install={"from": "updater", "url": UPDATER, "asset": "antigravity"},
+               run={"args": ["-p", "{prompt}", "--output-format", "stream-json", "{session}"],
+                    "resume": ["--conversation", "{value}"]},
+               mcp={"via": "config-file", "file": ".gemini/config/mcp_config.json", "key": "mcpServers"},
+               sign_in={"how": "agy", "files": [".gemini/antigravity-cli/antigravity-oauth-token"],
+                        "key": "token.refresh_token"})
+    assert (c.install.from_, c.install.url, c.install.asset) == ("updater", UPDATER, "antigravity")
+    assert c.sign_in.files == [".gemini/antigravity-cli/antigravity-oauth-token"]
+    assert c.sign_in.key == "token.refresh_token"
+    with pytest.raises(ValueError, match="sign_in.files"):
+        client(sign_in={"how": "agy", "files": ["../.ssh/id_ed25519"]})
+    with pytest.raises(ValueError, match="key"):
+        client(sign_in={"how": "agy", "files": ["t"], "key": "token[0]"})
+
+
+@pytest.mark.parametrize("install, error", [
+    ({"from": "updater", "url": UPDATER}, "needs asset"),
+    ({"from": "updater", "asset": "antigravity"}, "needs url"),
+    ({"from": "updater", "url": UPDATER.replace("{goplatform}", "{platform}"), "asset": "a"}, "{goplatform}"),
+    ({"from": "updater", "url": UPDATER, "asset": "bin/antigravity"}, "asset"),
+    ({"from": "updater", "url": UPDATER, "asset": "a", "sha256": {"darwin-arm64": "0" * 64}}, "sha256 is only"),
+])
+def test_an_update_manifest_names_its_link_and_program(install, error):
+    with pytest.raises(ValueError, match=error):
+        ClientInstall.model_validate(install)

@@ -562,7 +562,7 @@ pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(70
 /// Extensions is the panes your extensions have open (next-panes' view: Release 18, Linear's board…), as the extensions
 /// manager the Mac app opens there isn't Next's.
 pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
-    (Kind::Thread, "Thread", None),
+    (Kind::Thread, "Channel", None),
     (Kind::Project, "Project", None),
     (Kind::Rota, "Rota", None),
     (Kind::Terminal, "Terminal", None),
@@ -895,7 +895,13 @@ impl Root {
                     };
                 }
                 if !self.panels.tiles.move_focus(Dir::Left) {
-                    self.area = Area::List;
+                    if self.list_shown() {
+                        self.area = Area::List;
+                    } else {
+                        // a channel has no list: the sidebar
+                        self.sidebar_shown = true;
+                        self.area = Area::Sidebar;
+                    }
                     window.focus(&self.focus);
                     return true;
                 }
@@ -905,7 +911,7 @@ impl Root {
                 if !in_panels {
                     return match self.area {
                         Area::Sidebar => {
-                            self.area = Area::List;
+                            self.area = self.beside_sidebar();
                             true
                         }
                         _ => {
@@ -1373,13 +1379,19 @@ impl Root {
     /// A thread picked in the list goes into the empty panel with the focus, as What goes here? says: that panel becomes
     /// a thread panel first, and opens it. The keys stay in the list.
     pub(super) fn open_item_here(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.fill_picking(window, cx);
+        self.open_item(ix);
+    }
+
+    /// The empty panel with the focus, beside another, becomes a thread panel for what's opened next; the keys stay where
+    /// they are.
+    pub(super) fn fill_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panels.count() > 1 && self.panels.picking() {
             let area = self.area;
             self.pick(Kind::Thread, window, cx);
             self.area = area;
             window.focus(&self.focus);
         }
-        self.open_item(ix);
     }
 
     /// VEL-144: a thread opened (`open_item`, `open_place`, a link to the window's own thread) while no panel shows the
@@ -1940,7 +1952,7 @@ impl Root {
                     .thread
                     .as_ref()
                     .and_then(|t| self.thread_title(t))
-                    .unwrap_or_else(|| "Pick a thread in the list".into());
+                    .unwrap_or_else(|| "Pick a channel".into());
                 // the thread as its own view draws it, its header with its title (ThreadView): the strip names it too
                 let col = div()
                     .flex_1()
@@ -1949,7 +1961,7 @@ impl Root {
                     .min_w_0()
                     // none yet: what opens here (PanelsView.swift:595, ContentUnavailableView)
                     .when(slot.thread.is_none(), |d| {
-                        d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here."))
+                        d.child(unavailable(&p, "bubble.left", "Pick a channel", "A channel picked in the sidebar opens here."))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
                     // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift); an
@@ -1977,7 +1989,7 @@ impl Root {
             }
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
-            Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
+            Some(Panel::Side(s)) => ("Thread".into(), self.side_element(s, id, false, cx)),
             Some(Panel::Card(c)) => (c.title(cx), c.element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
@@ -2446,11 +2458,10 @@ impl Root {
             .into_any_element()
     }
 
-    /// A thread's channel as a strip names it: #name, or a DM's people.
-    fn thread_channel(&self, thread: &str) -> Option<String> {
-        let b = self.board.borrow();
-        let c = b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread))?.clone();
-        Some(if next_board::is_dm(&c) { next_board::title(&c) } else { format!("#{}", next_board::title(&c)) })
+    /// What a strip says beside a panel's title. Nothing is above a channel, so nothing: its own name is the title
+    /// (the function goes with VEL-186).
+    fn thread_channel(&self, _thread: &str) -> Option<String> {
+        None
     }
 
     /// The strip's ⋯ menu (Swift's strip Menu): Zoom or Unzoom, and Even Out. Drawn over everything (a terminal under it
@@ -2879,8 +2890,8 @@ impl Root {
             let key = t.content.key();
             let title = match key.as_ref().and_then(|k| self.panels.held.get(k)) {
                 None => "What goes here?".to_string(),
-                Some(Panel::Thread(None)) => format!("Thread: {}", self.shown_thread().and_then(|t| self.thread_title(&t)).unwrap_or_default()),
-                Some(Panel::Thread(Some(s))) => format!("Thread: {}", s.thread.as_ref().and_then(|t| self.thread_title(t)).unwrap_or_default()),
+                Some(Panel::Thread(None)) => self.channel_label(self.shown_thread().as_deref()),
+                Some(Panel::Thread(Some(s))) => self.channel_label(s.thread.as_deref()),
                 Some(Panel::Project(v)) => self.project_title(v, cx),
                 Some(Panel::Workflows(_)) => "Workflows".into(),
                 Some(Panel::Traces(_)) => "Traces".into(),
@@ -2892,7 +2903,7 @@ impl Root {
                 Some(Panel::Telemetry(_)) => "Telemetry".into(),
                 Some(Panel::Inbox) => "Inbox".into(),
                 Some(Panel::NeedsYou) => "Needs you".into(),
-                Some(Panel::Side(_)) => "Side thread".into(),
+                Some(Panel::Side(_)) => "Thread".into(),
                 Some(Panel::Page(v)) => v.read(cx).title(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
@@ -3032,7 +3043,7 @@ impl Root {
     /// A thread's title, wherever it is.
     /// a popped-out trace's panel: "Trace: " and its thread's title
     fn trace_title(&self, thread: &str) -> String {
-        format!("Trace: {}", self.thread_title(thread).unwrap_or_else(|| thread.trim_start_matches("thr_").to_string()))
+        format!("Trace: {}", self.thread_title(thread).unwrap_or_else(|| thread.trim_start_matches("ch_").to_string()))
     }
 
     /// Keeps an eye on a trace navigator: ⌥↩ (or its button) pops its trace out into a panel here.
@@ -3049,7 +3060,7 @@ impl Root {
     pub fn open_pin(&mut self, thread: &str, post: &str, side: bool, cx: &mut Context<Self>) {
         self.status.clear();
         if !self.open_thread_found(thread) {
-            self.status = "Couldn't find that pin's thread on this board".into();
+            self.status = "Couldn't find that pin's channel on this board".into();
         } else {
             // a deleted post's pin: its thread, at its start
             self.reveal(thread, post);
@@ -3071,7 +3082,7 @@ impl Root {
             match e {
                 MachinesEvent::OpenThread { thread } => {
                     if !r.open_thread_found(thread) {
-                        r.status = "Couldn't find that thread on this board".into();
+                        r.status = "Couldn't find that channel on this board".into();
                     }
                 }
                 MachinesEvent::OpenTerminal { machine } => {
@@ -3125,6 +3136,10 @@ impl Root {
     /// screen (Traces, Files…) the window first goes back to its panels, where it was.
     pub fn open_side_panel(&mut self, which: super::sidebar::SidePanel, window: &mut Window, cx: &mut Context<Self>) {
         use super::sidebar::SidePanel;
+        if which == SidePanel::Browse {
+            self.open_sheet(super::sheets::Kind::Browse, window, cx);
+            return;
+        }
         self.back_to_panels();
         let shows = |p: Option<&Panel>| match which {
             SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
@@ -3134,6 +3149,7 @@ impl Root {
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
             // dd-tasks (VEL-104): a Project panel on the Roadmap
             SidePanel::Roadmap => matches!(p, Some(Panel::Project(v)) if v.read(cx).on_roadmap()),
+            SidePanel::Browse => false,
         };
         let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
         match there {
@@ -3149,6 +3165,7 @@ impl Root {
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
                     SidePanel::Roadmap => Kind::Project,
+                    SidePanel::Browse => return,
                 };
                 let Some(panel) = self.make_panel(kind, window, cx) else { return };
                 if let (SidePanel::Roadmap, Panel::Project(v)) = (which, &panel) {
@@ -3555,18 +3572,25 @@ impl Root {
 
     pub(super) fn thread_title(&self, id: &str) -> Option<String> {
         let b = self.board.borrow();
-        b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == id).map(|t| t.title.clone())
+        b.channel(id).map(|c| next_board::title(&c))
     }
 
-    /// The window's own thread panel while no thread is on it (PanelsView.swift:571): "No thread selected" and what to
+    /// What VoiceOver hears of a panel showing a channel: "Channel: Planning", "Direct message: airlane".
+    fn channel_label(&self, id: Option<&str>) -> String {
+        let c = id.and_then(|id| self.board.borrow().channel(id));
+        let what = if c.as_ref().is_some_and(next_board::is_dm) { "Direct message" } else { "Channel" };
+        format!("{what}: {}", c.map(|c| next_board::title(&c)).unwrap_or_default())
+    }
+
+    /// The window's own thread panel while no thread is on it (PanelsView.swift:571): "No channel selected" and what to
     /// do, over the whole panel, with no reply box
     fn no_thread(&self, cx: &gpui::App) -> AnyElement {
         let p = palette(cx).clone();
         let note = match self.key_symbol("new.thread") {
-            Some(k) => format!("Pick a thread, or start one with {k}."),
-            None => "Pick a thread, or start one.".into(),
+            Some(k) => format!("Pick a channel, or make one with {k}."),
+            None => "Pick a channel, or make one.".into(),
         };
-        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No thread selected", &note)).into_any_element()
+        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No channel selected", &note)).into_any_element()
     }
 
     /// The thread the window's own thread panel shows, for its strip: the one on screen (kept while the list shows
@@ -3626,9 +3650,8 @@ impl Root {
             return true;
         }
         if (super::A_SIDE_ROW..super::A_THREADS).contains(&node) {
-            // a sidebar row that opens a panel (Pinned, Machines)
-            let Some(which) = self.rows.get((node - super::A_SIDE_ROW) as usize).and_then(|r| r.panel()) else { return false };
-            self.open_side_panel(which, window, cx);
+            // a sidebar row that opens a panel (Pinned, Machines), or a channel in the empty panel with the focus
+            self.open_row_in((node - super::A_SIDE_ROW) as usize, window, cx);
             return true;
         }
         if (super::A_THREAD_ROW..super::A_REPLY).contains(&node) {
@@ -4239,7 +4262,7 @@ impl Root {
             Some(t) => {
                 if !self.open_thread_found(&t) {
                     if let Some(n) = kept::thread_number(&t) {
-                        self.pending_link = Some((format!("pointman://thread/{n}"), std::time::Instant::now()));
+                        self.pending_link = Some((format!("pointman://channel/{n}"), std::time::Instant::now()));
                         // VEL-142: kept in what's saved while it opens, and if it doesn't come in time
                         self.panels.reopen = self.panels.active.clone().map(|k| (k, t.clone()));
                     }
@@ -4510,12 +4533,22 @@ mod tests {
         });
         cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
         root.update(cx, |r, _| {
-            let channel = sidebar::channel_order(&r.rows).into_iter().find(|c| r.board.borrow().threads(c).len() >= 3).expect("a channel");
+            let channel = sidebar::channel_order(&r.rows).into_iter().next().expect("a channel");
             r.open_place(Place::Channel(channel));
             r.area = Area::Thread;
         });
         draw(cx);
         (root, cx)
+    }
+
+    /// The Inbox in the middle column, its first one open: a channel has no list (MB-821).
+    fn inbox(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |r, _| {
+            r.open_place(Place::Inbox);
+            r.area = Area::Thread;
+        });
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.items.len() >= 3 && r.item_ix == Some(0)), "its rows");
     }
 
     fn draw(cx: &mut VisualTestContext) {
@@ -4812,7 +4845,7 @@ mod tests {
             "tree": {"split": {"axis": "h", "ratio": 0.5,
                 "first": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread"}}}},
                 "second": {"leaf": {"_0": {"id": "B2222222-2222-4222-8222-222222222222", "content": {"kind": "thread", "thread": 28818,
-                    "pane": {"kind": "thread", "thread": "thr_28818", "opened_by": "board", "state": {"post": 3},
+                    "pane": {"kind": "channel", "channel": "ch_28818", "opened_by": "board", "state": {"post": 3},
                              "instructions": "Ship what's green."}}}}}}},
             "focused": "B2222222-2222-4222-8222-222222222222",
             "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
@@ -4842,13 +4875,13 @@ mod tests {
         });
         assert_eq!(
             pane(&root, cx),
-            Some(serde_json::json!({"kind": "thread", "thread": "thr_28818", "opened_by": "board", "state": {"post": 3}})),
+            Some(serde_json::json!({"kind": "channel", "channel": "ch_28818", "opened_by": "board", "state": {"post": 3}})),
             "Done drops only the instructions"
         );
         // on another thread, the panel's spec is the old thread's: it's left out
         root.update(cx, |r, cx| {
             let board = r.board.borrow();
-            let other = board.channels().iter().find_map(|c| board.threads(&c.id).iter().map(|t| t.id.clone()).find(|t| t != "thr_28818")).unwrap();
+            let other = board.channels().into_iter().map(|c| c.id).find(|c| c != "ch_28818").unwrap();
             drop(board);
             assert!(r.open_thread_found(&other), "another thread in the active panel");
             cx.notify();
@@ -4864,7 +4897,7 @@ mod tests {
     fn one_thread_panel_with_instructions_has_the_card_in_the_tree(cx: &mut TestAppContext) {
         let kept = serde_json::json!({
             "tree": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread", "thread": 28818,
-                "pane": {"kind": "thread", "thread": "thr_28818", "opened_by": "board", "instructions": "Ship what's green."}}}}},
+                "pane": {"kind": "channel", "channel": "ch_28818", "opened_by": "board", "instructions": "Ship what's green."}}}}},
             "focused": "A1111111-1111-4111-8111-111111111111",
             "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
                          "tree": {"leaf": {"_0": {"id": "D4444444-4444-4444-8444-444444444444"}}}}],
@@ -4908,9 +4941,9 @@ mod tests {
             let s = r.saved_panels(cx);
             assert_eq!(s.tree.shape(), "h62(thread,v40(v50(project,inbox),h30(terminal,·)))", "the same panels, places and sizes");
             assert_eq!(json(&s.bytes()), json(SWIFT), "kept again, it's what Swift wrote");
-            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "the thread panel has the window's views, on its thread");
+            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"), "the thread panel has the window's views, on its thread");
             let inside: Vec<(String, String)> = r.panels.inside.values().map(|s| (s.thread.clone(), s.root.clone())).collect();
-            assert_eq!(inside, [("thr_28818".to_string(), "post_42078".to_string())], "the side thread the Mac app left inside it, open again");
+            assert_eq!(inside, [("ch_28818".to_string(), "post_42078".to_string())], "the side thread the Mac app left inside it, open again");
             assert_eq!(r.panels.keyed.len(), 1, "with the keys, as it had them");
             assert_eq!(r.panels.ids.get(&r.panels.tiles.focused).map(String::as_str), Some("22222222-2222-4222-8222-222222222222"));
             match r.panels.focused_panel() {
@@ -5088,7 +5121,7 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Traces));
         draw(cx);
         let nav = root.read_with(cx, |r, _| r.traces.clone()).expect("the navigator is made");
-        nav.update(cx, |n, cx| n.open("thr_28818", true, cx));
+        nav.update(cx, |n, cx| n.open("ch_28818", true, cx));
         draw(cx);
         nav.update(cx, |n, cx| n.pop_out(n.opened().map(str::to_string), cx));
         draw(cx);
@@ -5097,9 +5130,9 @@ mod tests {
             assert_eq!(r.current_thread(), was, "on the thread it had open");
             assert_eq!(r.panels.count(), 2);
         });
-        assert_eq!(focused_trace(&root, cx), Some(("thr_28818".into(), true)), "the trace's panel, with the keys");
+        assert_eq!(focused_trace(&root, cx), Some(("ch_28818".into(), true)), "the trace's panel, with the keys");
         nav.read_with(cx, |n, _| assert!(n.opened().is_none(), "gone from the navigator's right"));
-        let title = root.read_with(cx, |r, _| r.trace_title("thr_28818"));
+        let title = root.read_with(cx, |r, _| r.trace_title("ch_28818"));
         assert!(title.starts_with("Trace: ") && title.len() > "Trace: ".len(), "{title}");
         // from a Traces panel: the trace goes beside it
         cx.update(|window, cx| {
@@ -5113,10 +5146,10 @@ mod tests {
             Some(Panel::Traces(v)) => v.clone(),
             _ => panic!("a Traces panel"),
         });
-        nav2.update(cx, |n, cx| n.pop_out(Some("thr_38611".into()), cx));
+        nav2.update(cx, |n, cx| n.pop_out(Some("ch_38611".into()), cx));
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 4);
-        assert_eq!(focused_trace(&root, cx), Some(("thr_38611".into(), true)));
+        assert_eq!(focused_trace(&root, cx), Some(("ch_38611".into(), true)));
         // Esc in it with nothing to close: the keys go back to the window
         cx.simulate_keystrokes("escape");
         draw(cx);
@@ -5193,7 +5226,7 @@ mod tests {
         keep(&root, cx);
         let saves = fx.borrow().layout_saves.clone();
         assert_eq!(saves.len(), 1, "{saves:?}");
-        assert_eq!(saves[0].pointer("/pane/kind"), Some(&serde_json::json!("thread")), "the window's thread panel, as core's tree");
+        assert_eq!(saves[0].pointer("/pane/kind"), Some(&serde_json::json!("channel")), "the window's channel, as core's tree");
         settle();
         keep(&root, cx);
         assert_eq!(fx.borrow().layout_saves.len(), 1, "nothing changed: not saved again");
@@ -5276,15 +5309,15 @@ mod tests {
     #[gpui::test]
     fn a_kept_thread_that_comes_late_reopens_and_core_never_gets_its_panel_empty(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        fx.borrow_mut().threads_later = vec!["thr_28818".into()];
+        fx.borrow_mut().threads_later = vec!["ch_28818".into()];
         let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-late", 28818);
         let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
         let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
         assert_eq!(thread(&root, cx), None, "its channel's threads haven't come");
-        assert_eq!(root.read_with(cx, |r, _| r.panels.reopen.clone().map(|(_, t)| t)).as_deref(), Some("thr_28818"));
+        assert_eq!(root.read_with(cx, |r, _| r.panels.reopen.clone().map(|(_, t)| t)).as_deref(), Some("ch_28818"));
         // the board moves on, the channel's threads still loading: it waits, and doesn't give up; nothing's said for
         // 400 ms, then that it's opening (no number: nobody knows a thread by it)
-        assert!(!root.update(cx, |r, cx| r.open_link("pointman://thread/28818", cx)), "it waits");
+        assert!(!root.update(cx, |r, cx| r.open_link("pointman://channel/28818", cx)), "it waits");
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "", "nothing said yet");
         root.update(cx, |r, cx| {
             if let Some((_, since)) = r.pending_link.as_mut() {
@@ -5302,14 +5335,14 @@ mod tests {
         fx.borrow_mut().threads_come();
         root.update(cx, |r, cx| r.sync_board(cx));
         draw(cx);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "reopened");
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"), "reopened");
         assert!(root.read_with(cx, |r, _| r.pending_link.is_none() && r.status.is_empty()), "{:?}", root.read_with(cx, |r, _| r.status.clone()));
         keep(&root, cx);
         settle();
         keep(&root, cx);
         let saves = fx.borrow().layout_saves.clone();
         assert_eq!(saves.len(), 1, "{saves:?}");
-        assert_eq!(saves[0].pointer("/pane/thread"), Some(&serde_json::json!("thr_28818")), "the save names the thread");
+        assert_eq!(saves[0].pointer("/pane/channel"), Some(&serde_json::json!("ch_28818")), "the save names the channel");
         assert!(root.read_with(cx, |r, _| r.panels.reopen.is_none()), "let go once open");
         crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);
@@ -5321,7 +5354,7 @@ mod tests {
     #[gpui::test]
     fn a_kept_thread_that_never_comes_says_so_and_its_panel_keeps_it(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        fx.borrow_mut().threads_later = vec!["thr_28818".into()];
+        fx.borrow_mut().threads_later = vec!["ch_28818".into()];
         let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-never", 28818);
         let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
         let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
@@ -5336,7 +5369,7 @@ mod tests {
             r.sync_board(cx);
         });
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the thread", "not put down to the board");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the channel", "not put down to the board");
         assert_eq!(thread(&root, cx), None, "nothing opened in its place");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})), "still kept on it");
         // another panel beside it: kept here and saved to core, the first panel still on its thread
@@ -5347,7 +5380,7 @@ mod tests {
         let saves = fx.borrow().layout_saves.clone();
         assert!(!saves.is_empty(), "another panel's change goes to core");
         for s in &saves {
-            assert!(s.to_string().contains(r#""thread":"thr_28818""#), "no save has that panel empty: {s}");
+            assert!(s.to_string().contains(r#""channel":"ch_28818""#), "no save has that panel empty: {s}");
         }
         let here = std::fs::read_to_string(&f).expect("kept on this Mac");
         assert!(here.contains(r#""thread":28818"#), "kept on this Mac with its thread: {here}");
@@ -5362,13 +5395,13 @@ mod tests {
     fn a_kept_thread_no_channel_has_says_so_and_its_panel_keeps_it(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-gone", 999999);
-        assert!(root.update(cx, |r, cx| r.open_link("pointman://thread/999999", cx)), "every channel's threads are in: no wait");
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the thread");
+        assert!(root.update(cx, |r, cx| r.open_link("pointman://channel/999999", cx)), "every channel's threads are in: no wait");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the channel");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 999999})), "still kept on it");
         // a link to it from a post, with no panel kept on it, says so as before
         root.update(cx, |r, _| r.panels.reopen = None);
-        assert!(root.update(cx, |r, cx| r.open_link("pointman://thread/999999", cx)));
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 999999 on this board");
+        assert!(root.update(cx, |r, cx| r.open_link("pointman://channel/999999", cx)));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find channel 999999 on this board");
         crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);
     }
@@ -5376,6 +5409,7 @@ mod tests {
     #[gpui::test]
     fn a_thread_clicked_in_the_list_fills_the_empty_panel_with_the_focus(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
+        inbox(&root, cx);
         let first = thread(&root, cx);
         act(&root, cx, "panels.split_right");
         let blank = root.read_with(cx, |r, _| r.panels.tiles.focused);
@@ -5396,11 +5430,44 @@ mod tests {
         });
     }
 
+    /// MB-821: a channel picked in the sidebar, by a click or by Return, goes in the empty panel with the focus; the other
+    /// keeps its own.
+    #[gpui::test]
+    fn a_channel_picked_in_the_sidebar_fills_the_empty_panel_with_the_focus(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let first = thread(&root, cx);
+        let side = |r: &Root, id: &str| r.rows.iter().position(|row| row.place() == Some(&Place::Channel(id.into()))).expect("in the sidebar");
+        let kept = |cx: &mut VisualTestContext| {
+            let left = root.read_with(cx, |r, _| r.panels.tiles.leaves()[0].content.key()).expect("the first panel");
+            root.read_with(cx, |r, _| match r.panels.held.get(&left) {
+                Some(Panel::Thread(Some(slot))) => slot.thread.clone(),
+                _ => panic!("the first panel is a thread panel with its own views"),
+            })
+        };
+        act(&root, cx, "panels.split_right");
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_SIDE_ROW + side(r, "ch_31002") as u64)).copied()).expect("its row");
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        draw(cx);
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_31002"), "in the empty panel");
+        assert_eq!(root.read_with(cx, |r, _| (r.panels.count(), r.area)), (2, Area::Sidebar), "the keys stay in the sidebar");
+        assert_eq!(kept(cx), first, "the first panel keeps its channel");
+        act(&root, cx, "panels.split_right");
+        root.update(cx, |r, _| {
+            r.cursor = side(r, "ch_31003");
+            r.area = Area::Sidebar;
+        });
+        act(&root, cx, "sidebar.open");
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_31003"), "by Return too");
+        assert_eq!(root.read_with(cx, |r, _| (r.panels.count(), r.area)), (3, Area::Thread), "its posts have the keys");
+        assert_eq!(kept(cx), first);
+    }
+
     /// VEL-151: one click in the reply box of a thread panel without the keys puts the caret there, as in Slack, Mail and
     /// the Swift app: the panel takes the keys on the way down and the box keeps them, so what's typed goes in at once.
     #[gpui::test]
     fn one_click_in_another_panels_reply_box_types_there(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
+        inbox(&root, cx);
         act(&root, cx, "panels.split_right");
         let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + 2)).copied()).expect("the third row");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
@@ -5437,6 +5504,7 @@ mod tests {
         use next_ui::a11y::Screen;
         use next_ui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
         let (root, cx) = open(cx);
+        inbox(&root, cx);
         cx.update(|window, cx| window.focus(&root.read(cx).focus));
         // a post picked in the first thread, then a second thread panel on the right with the keys in its posts
         cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("thread.select_post", window, cx))));
@@ -5480,6 +5548,7 @@ mod tests {
     #[gpui::test]
     fn closing_the_active_thread_panel_gives_the_window_another_and_reopen_brings_it_back(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
+        inbox(&root, cx);
         let first = thread(&root, cx);
         act(&root, cx, "panels.split_right");
         let key = |k: &str| Keystroke::parse(k).unwrap();
@@ -5517,6 +5586,7 @@ mod tests {
     #[gpui::test]
     fn a_thread_picked_with_no_thread_panel_left_opens_in_a_new_one(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
+        inbox(&root, cx);
         let key = |k: &str| Keystroke::parse(k).unwrap();
         let close = |cx: &mut VisualTestContext, tile: TileId| {
             cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.close_panel(Some(tile), window, cx)), "panel {tile} closes"));
@@ -5561,7 +5631,7 @@ mod tests {
         close(cx, shown);
         let other = root.update(cx, |r, _| {
             let here = r.place.clone();
-            let ix = r.rows.iter().position(|row| matches!(row.place(), Some(Place::Channel(c)) if Place::Channel(c.clone()) != here && !r.board.borrow().threads(c).is_empty()));
+            let ix = r.rows.iter().position(|row| matches!(row.place(), Some(Place::Channel(c)) if Place::Channel(c.clone()) != here));
             r.cursor = ix.expect("another channel with threads");
             r.area = Area::Sidebar;
             r.rows[r.cursor].place().cloned()
@@ -5571,19 +5641,24 @@ mod tests {
         assert_eq!((count, panel), (2, true), "the channel's thread in a new thread panel");
         assert!(open.is_some() && root.read_with(cx, |r, _| Some(r.place.clone()) == other), "the channel picked, and a thread of it open");
 
-        // the empty panel alone (the thread and the terminal closed): it takes the thread clicked, the window's one panel
+        // the empty panel alone (the thread and the terminal closed): it takes the channel clicked in the sidebar (a channel
+        // has no list to click in), the window's one panel
         let thread_tile = active(cx);
         root.update(cx, |r, _| r.panels.tiles.focus(thread_tile));
         act(&root, cx, "panels.split_right");
         close(cx, terminal);
         close(cx, thread_tile);
         assert!(root.read_with(cx, |r, _| r.panels.count() == 1 && r.panels.picking() && r.panels.active_tile().is_none()), "What goes here? alone");
-        let row = thread_row(&root, cx, 0);
+        let (ix, top) = root.read_with(cx, |r, _| {
+            let here = r.place.clone();
+            let ix = r.rows.iter().position(|row| matches!(row.place(), Some(Place::Channel(_))) && row.place() != Some(&here)).expect("another channel");
+            let Some(Place::Channel(id)) = r.rows[ix].place().cloned() else { unreachable!() };
+            (ix, id)
+        });
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_SIDE_ROW + ix as u64)).copied()).expect("its row");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         draw(cx);
-        let top = root.read_with(cx, |r, _| r.items[0].thread.clone());
-        assert!(top.is_some());
-        assert_eq!(shows(&root, cx), (1, true, top), "the empty panel is the thread's");
+        assert_eq!(shows(&root, cx), (1, true, Some(top)), "the empty panel is the channel's");
         assert!(root.read_with(cx, |r, _| r.panels.pickers.is_empty()), "and no picker's left over");
     }
 
@@ -5593,6 +5668,7 @@ mod tests {
     fn started_on_a_lone_terminal_a_thread_clicked_opens_in_a_new_panel(cx: &mut TestAppContext) {
         const ID: &str = "1B76CB40-A106-4AAA-B3D7-B33999DB2764";
         let (root, cx) = open(cx);
+        inbox(&root, cx);
         let kept = serde_json::json!({
             "tree": {"leaf": {"_0": {"id": ID, "content": {"kind": "terminal"}}}},
             "focused": ID,
@@ -5634,10 +5710,9 @@ mod tests {
         root.update(cx, |r, _| r.back_to_panels());
         draw(cx);
         assert_eq!(shows(&root, cx), (1, false, open), "back from Traces: the terminal alone still");
-        root.update(cx, |r, _| r.open_item(1));
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_31002".into())));
         draw(cx);
-        let second = root.read_with(cx, |r, _| r.items[1].thread.clone());
-        assert_eq!(shows(&root, cx), (2, true, second), "a thread opened after: in a new thread panel");
+        assert_eq!(shows(&root, cx), (2, true, Some("ch_31002".into())), "a channel opened after: in a new thread panel");
     }
 
     /// A Project panel kept on VEL, opened while the projects are still loading: it waits for VEL (Loading…, not "Which
@@ -5780,18 +5855,12 @@ mod tests {
     #[gpui::test]
     fn thread_panels_side_by_side_have_one_bar_each_and_one_height(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
-        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
-        draw(cx);
-        let ix = |cx: &mut VisualTestContext, id: &str| {
-            root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(id))).expect("in the list")
-        };
-        let planning = ix(cx, "thr_28818");
-        root.update(cx, |r, _| r.open_item(planning));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_28818".into())));
         draw(cx);
         act(&root, cx, "panels.split_right");
-        let shell = ix(cx, "thr_30001");
-        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + shell as u64)).copied()).expect("its row");
+        let shell = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.place() == Some(&Place::Channel("ch_30001".into())))).expect("in the sidebar");
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_SIDE_ROW + shell as u64)).copied()).expect("its row");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         // the long title's panel the narrow one
         root.update(cx, |r, _| r.panels.tiles.set_ratio(&[], 0.8));
@@ -5817,14 +5886,14 @@ mod tests {
         // the narrow one's title would take two lines at its width (it did before VEL-89): one line now, as the wide one's
         assert!((words(cx, two) - words(cx, one)).abs() < 0.5, "the narrow one's title keeps to one line: {} against {}", words(cx, two), words(cx, one));
         // cut, the whole title is still in reach: its bar has a tip with it on hover (drawn while the title isn't whole)
-        let full = root.read_with(cx, |r, _| r.thread_title("thr_30001")).expect("its title");
+        let full = root.read_with(cx, |r, _| r.thread_title("ch_30001")).expect("its title");
         assert_eq!(full, "VEL-29 shell: window and sidebar");
         assert_eq!(root.read_with(cx, |r, cx| r.bar_title(two, &full, palette(cx), cx)), Title::Clamped, "cut with \"…\", so its bar has the tip");
         let (b1, b2) = (bar(cx, one), bar(cx, two));
         assert_eq!(b1.top(), b2.top(), "side by side");
         assert!((f32::from(b1.size.height) - f32::from(b2.size.height)).abs() < 0.5, "one height: {b1:?} {b2:?}");
         root.read_with(cx, |r, cx| {
-            assert_eq!(r.current_thread().as_deref(), Some("thr_30001"));
+            assert_eq!(r.current_thread().as_deref(), Some("ch_30001"));
             assert!(!r.posts_view.as_ref().expect("the window's posts").read(cx).header(), "panel 2's thread draws no header");
             match r.panels.key_of(one).and_then(|k| r.panels.held.get(&k)) {
                 Some(Panel::Thread(Some(s))) => assert!(!s.posts_view.as_ref().expect("its posts").read(cx).header(), "nor panel 1's"),
@@ -5838,8 +5907,8 @@ mod tests {
             (n.as_ref().and_then(|n| n.label().map(str::to_string)), n.as_ref().and_then(|n| n.description().map(str::to_string)))
         });
         // and VoiceOver hears it whole, though the bar shows it cut
-        assert_eq!(label.as_deref(), Some("Panel: Thread: VEL-29 shell: window and sidebar"));
-        assert!(said.as_deref().is_some_and(|s| s.contains("Thread 30001") && s.contains("repl")), "{said:?}");
+        assert_eq!(label.as_deref(), Some("Panel: Channel: VEL-29 shell: window and sidebar"));
+        assert!(said.as_deref().is_some_and(|s| s.contains("Channel 30001") && s.contains("post")), "{said:?}");
         // alone again: no bar, so the thread's own header names it
         act(&root, cx, "panels.close");
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 1);
@@ -5913,18 +5982,12 @@ mod tests {
     #[gpui::test]
     fn a_narrow_bar_keeps_its_menu_and_close_whole_and_its_name_findable(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
-        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
-        draw(cx);
-        let ix = |cx: &mut VisualTestContext, id: &str| {
-            root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(id))).expect("in the list")
-        };
-        let planning = ix(cx, "thr_28818");
-        root.update(cx, |r, _| r.open_item(planning));
+        cx.simulate_resize(gpui::size(gpui::px(880.), gpui::px(900.)));
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_28818".into())));
         draw(cx);
         act(&root, cx, "panels.split_right");
-        let shell = ix(cx, "thr_30001");
-        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + shell as u64)).copied()).expect("its row");
+        let shell = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.place() == Some(&Place::Channel("ch_30001".into())))).expect("in the sidebar");
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_SIDE_ROW + shell as u64)).copied()).expect("its row");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         draw(cx);
         let (one, two) = root.read_with(cx, |r, _| {
@@ -5957,14 +6020,14 @@ mod tests {
                 assert!(f32::from(b.size.width) * 16. / rem >= Parts::HOVER_TARGET - 0.5, "a 24 pt target: {b:?}");
             }
         };
-        let title = root.read_with(cx, |r, _| r.thread_title("thr_30001")).expect("its title");
+        let title = root.read_with(cx, |r, _| r.thread_title("ch_30001")).expect("its title");
         let look = |cx: &mut VisualTestContext| root.read_with(cx, |r, cx| r.bar_title(two, &title, &palette(cx).clone(), cx));
         let fits = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.bar_fits(two, false, false));
         narrow_to(cx, 150.);
         assert_eq!(fits(cx), Fit { icon: false, tight: false, number: true }, "150 pt: its number, ⋯ and Close at their spacing");
         whole_inside(cx);
-        // ~72 pt, as the largest text gives three panels in a 1668 pt window
-        cx.simulate_resize(gpui::size(gpui::px(1668.), gpui::px(900.)));
+        // ~72 pt, as the largest text gives three panels in a 1668 pt window beside a list; two here, with none
+        cx.simulate_resize(gpui::size(gpui::px(1028.), gpui::px(900.)));
         root.update_in(cx, |r, window, _| r.set_zoom(2.0, window, false));
         draw(cx);
         draw(cx);
@@ -5978,7 +6041,7 @@ mod tests {
             r.panel_nodes(&mut nodes, cx);
             nodes.into_iter().find(|(id, _)| id.0 == panel_node(two, P_PANEL)).and_then(|(_, n)| n.label().map(str::to_string))
         });
-        assert_eq!(label, Some(format!("Panel: Thread: {title}")), "VoiceOver still names it");
+        assert_eq!(label, Some(format!("Panel: Channel: {title}")), "VoiceOver still names it");
     }
 
     /// A bar's where-line (VEL-75): each piece after the first carries its "·", so pieces that don't fit go with their
@@ -6264,13 +6327,13 @@ mod tests {
         let (root, cx) = open(cx);
         // somewhere other than the run's thread first
         root.update(cx, |r, _| {
-            let other = r.board.borrow().threads(&r.board.borrow().channels()[0].id).iter().map(|t| t.id.clone()).find(|t| t != "thr_28818");
+            let other = r.board.borrow().channels().into_iter().map(|c| c.id).find(|c| c != "ch_28818");
             if let Some(t) = other {
                 assert!(r.open_thread_found(&t));
             }
             r.area = Area::Thread;
         });
-        assert_ne!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        assert_ne!(thread(&root, cx).as_deref(), Some("ch_28818"));
         act(&root, cx, "panels.split_right");
         for k in ["m", "a", "c", "h", "enter"] {
             cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
@@ -6287,7 +6350,7 @@ mod tests {
         // the first row is nixos offline; the next, a failed run in Planning
         cx.simulate_keystrokes("down enter");
         draw(cx);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "the run's thread, in the window's thread panel");
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"), "the run's thread, in the window's thread panel");
         cx.update(|window, cx| machines.update(cx, |v, cx| v.take_keys(window, cx)));
         cx.simulate_keystrokes("left");
         draw(cx);
@@ -6319,18 +6382,18 @@ mod tests {
         cx.simulate_keystrokes("enter");
         draw(cx);
         root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"));
-            let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
+            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"));
+            let at = r.post_ix.and_then(|i| r.board.borrow().posts("ch_28818").get(i).map(|p| p.id.clone()));
             assert_eq!(at.as_deref(), Some("post_37436"), "its post, selected");
             let inside: Vec<(String, String)> = r.panels.inside.values().map(|s| (s.thread.clone(), s.root.clone())).collect();
-            assert_eq!(inside, [("thr_28818".to_string(), "post_37436".to_string())], "a side pin: its side thread, inside the thread's panel");
+            assert_eq!(inside, [("ch_28818".to_string(), "post_37436".to_string())], "a side pin: its side thread, inside the thread's panel");
         });
         // back to the panel: j, ↩ opens the next, not a side pin
         cx.update(|window, cx| pinned.update(cx, |v, cx| v.take_keys(window, cx)));
         cx.simulate_keystrokes("j enter");
         draw(cx);
         root.read_with(cx, |r, _| {
-            let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
+            let at = r.post_ix.and_then(|i| r.board.borrow().posts("ch_28818").get(i).map(|p| p.id.clone()));
             assert_eq!(at.as_deref(), Some("post_30065"));
             assert!(r.status.is_empty(), "{}", r.status);
         });
@@ -6631,9 +6694,9 @@ mod tests {
         let found = |q: &str| Panels::rows(q).iter().map(|r| (r.0, r.2)).collect::<Vec<_>>();
         // best first, as KeyPicker.score: a title that starts with it before one with it inside (Telemetry, "tr")
         assert_eq!(found("tr"), [(14, "Traces"), (10, "Telemetry")]);
-        assert_eq!(found("ne"), [(8, "Needs you"), (9, "Machines"), (11, "Pinned")], "its start first, then the list's order");
+        assert_eq!(found("ne"), [(8, "Needs you"), (1, "Channel"), (9, "Machines"), (11, "Pinned")], "its start first, then the list's order");
         assert_eq!(found("work"), [(12, "Workflows")], "a row keeps its number");
-        assert_eq!(found("th"), [(1, "Thread")]);
+        assert_eq!(found("chan"), [(1, "Channel")]);
         assert_eq!(Panels::rows("").len(), ROWS.len());
         assert_eq!(roomy_axis(800., 400.), Axis::H);
         assert_eq!(roomy_axis(300., 700.), Axis::V);

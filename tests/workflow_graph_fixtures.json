@@ -14,7 +14,7 @@
      "id": "p",
      "kind": "post",
      "with": {
-      "channel": "#eng",
+      "channel": "ch_9102",
       "text": "Daily check at {{ t.at }}"
      }
     },
@@ -87,7 +87,7 @@
      "id": "p",
      "kind": "post",
      "with": {
-      "channel": "#alerts",
+      "channel": "ch_9104",
       "text": "Alert: {{ ttl.value }}"
      }
     }
@@ -157,7 +157,7 @@
      "id": "p",
      "kind": "post",
      "with": {
-      "channel": "#eng"
+      "channel": "ch_9102"
      }
     }
    ],
@@ -225,7 +225,7 @@
      "id": "n",
      "kind": "post",
      "with": {
-      "channel": "#tasks",
+      "channel": "ch_9103",
       "text": "Stale: {{ f.item }}"
      }
     },
@@ -233,7 +233,7 @@
      "id": "s",
      "kind": "post",
      "with": {
-      "channel": "#tasks",
+      "channel": "ch_9103",
       "text": "Nudged {{ f.index }} tasks."
      }
     }
@@ -308,7 +308,7 @@
      "id": "d",
      "kind": "post",
      "with": {
-      "channel": "#deploys",
+      "channel": "ch_9105",
       "text": "Approved."
      }
     },
@@ -383,7 +383,7 @@
      "id": "n",
      "kind": "post",
      "with": {
-      "channel": "#ops",
+      "channel": "ch_9106",
       "text": "Item: {{ f.item }}"
      }
     }
@@ -426,8 +426,7 @@
      "id": "say",
      "kind": "post",
      "with": {
-      "channel": "#security",
-      "thread": "Canary",
+      "channel": "ch_9101",
       "text": "Decoy {{ t.memo }} used from {{ t.src_ip }}"
      }
     },

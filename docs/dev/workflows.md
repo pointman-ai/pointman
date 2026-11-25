@@ -44,7 +44,7 @@ kind = "canary"                   # a Canarytokens webhook: its secret address, 
 
 [[step]]
 id = "say"
-post = { channel = "#security", thread = "Canary", text = "Decoy {{ event.memo }} used from {{ event.src_ip }}" }
+post = { channel = "ch_101", text = "Decoy {{ event.memo }} used from {{ event.src_ip }}" }   # a channel by its id
 
 [[step]]
 id = "check"
@@ -66,7 +66,7 @@ needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names"
 | `webhook` | A POST reaches the workflow's secret address, `https://<core>/v1/hooks/w/<id>/<secret>` | `verify`: `secret-url` (the address is the secret), `hmac-sha256` (`header` names where the signature comes), `github`, `stripe`; each signed with the workflow's own secret, which core derives from its key and never stores, or with the sender's own key where a person gave it (`PUT …/sender-key`: Stripe makes its `whsec_…`). A Stripe signature's `t` must be within 5 minutes, and any of its `v1`s may match. The body is `event`, at most 64 KB of JSON, read no further |
 | `canary` | A Canarytokens alert arrives | A `webhook` with Canarytokens' fields: `memo`, `src_ip`, `time`, `channel`, `token_type`, `manage_url`, `additional_data` |
 | `schedule` | Core's clock | `cron` (five fields) and `zone` (an IANA name; default the owner's) |
-| `event` | Something on the board | `event`: one of core's change feed's (`post.created`, a thread's first post too; `thread.created`, `item.created`, `item.updated`, `item.moved`, `run.updated`, `node.updated`, `job.updated`, `needs_you.changed`), read as the person who switched it on may see it, never one in a thread its own runs posted in |
+| `event` | Something on the board | `event`: one of core's change feed's (`post.created`, a reply in a post's thread too; `channel.created`, `item.created`, `item.updated`, `item.moved`, `run.updated`, `node.updated`, `job.updated`, `needs_you.changed`), read as the person who switched it on may see it, never one in a thread or DM its own runs posted in |
 | `extension` | An extension's event on a machine | `event` (its `[[events]]` name), `machine` (or any). Each event in a manifest gains a `sample`, for the editor and dry runs |
 | `manual` | A member starts it (`StartWorkflow`, below): one of its `starters` or the workspace's owners and admins (FLOW-22) | Graph files only (`trigger.manual`): `inputs`, at most 20 `{name, type, required, help}` with `type` one of `text` (at most 1,000 characters), `number`, `bool`; `starters`, at most 50 handles. Each input is an output of the trigger by its name, beside `by` (who started it); there's no `where`, and no secret to leak: each start is audited with who and with what. Inputs are audited and kept with the run, so they're never for secrets: a release's SHA, never a key |
 
@@ -78,11 +78,11 @@ They run in order. Each has an `id` (its name in later steps) and one kind, and 
 
 | Step | Does | Gives later steps |
 |---|---|---|
-| `post` | Posts in a `thread` (by title, made if missing) or as a reply, in a `channel`. As the workflow, naming who made it | `post` (its id) |
-| `wake` | Wakes an `agent` with `instructions`, in a thread (the post's, else a new one). The event goes in as data, fenced, never as instructions | `run` |
-| `panel` | Opens a pane on a `person`'s device: a thread, a project, a page, or an extension's pane, with `instructions` shown on top (a pane open's new `instructions` field, panes.md; the apps draw it on top, dismissable) | `pane` |
+| `post` | Posts in a `channel` (`ch_N`, or `@handle` for the workflow's DM with them), in a post's `thread` (`steps.<id>.post`, or `post_N` written in the file; never a title), or as a reply (`reply_to`, where that post is). As the workflow, naming who made it | `post` (its id) |
+| `wake` | Wakes an `agent` with `instructions`, in a post's `thread`, else in the workflow's DM with it. The event goes in as data, fenced, never as instructions | `run`, `post` |
+| `panel` | Opens a pane on a `person`'s device: a post's thread (beside its channel), a project, a page, or an extension's pane, with `instructions` shown on top (a pane open's new `instructions` field, panes.md; the apps draw it on top, dismissable) | `pane` |
 | `needs_you` | Puts a card in a `person`'s Needs you, with `title` and `actions` | — |
-| `ask` | A decision card for a `person` (`text`, `options`); the run waits for the answer | `choice`, `answer`, `by` |
+| `ask` | A decision card for a `person` (`text`, `options`), in a post's `thread`, else in the workflow's DM with them; the run waits for the answer | `choice`, `answer`, `by`, `post` |
 | `wait` | Waits: `for = "reply"` (in a step's post, from someone, `up_to` a time), or `for = "time"` (`minutes`) | `timed_out`, `post` |
 | `call` | Runs an extension's command (`kind`, like `cve.scan`) on a `machine` (or any running the extension), with `params`, and waits for its answer up to `timeout_minutes` (10) | its answer's fields by name (`new`), its list as `items`, all of it as `answer`; on failure `why` |
 | `stop` | Ends the run (`done` or `failed`, with `why`) | — |
@@ -135,7 +135,7 @@ show the last 50 per workflow, and a run's log step by step.
 | Guests read workflows; only members and agents save, switch, archive or make secrets; only the workspace's owners delete one, once it's archived and no run of it is going | Guests can't rewire it; nothing's deleted in one step |
 | The event is data, never instructions | A webhook's body can't steer an agent |
 | A secret address or signature for each webhook; the secret shown once, replaceable | Strangers can't fire it |
-| A workflow ignores the posts and events in threads its own runs posted in | Workflows can't loop on their own wakes |
+| A workflow ignores the posts and events in threads and DMs its own runs posted in (a channel it posts in is still watched outside them) | Workflows can't loop on their own wakes |
 | Wrong secret addresses and bad signatures are rate limited per address | Secrets can't be guessed |
 | At most 5 runs a minute each; the next run says how many it skipped | Floods |
 | At most 50 steps, waits of 7 days, 20 wakes a day each | Cost and runaway runs |

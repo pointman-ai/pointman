@@ -58,7 +58,8 @@ message PageInfo {
 message Linked {
   repeated MemberSummary members = 1;
   repeated ChannelSummary channels = 2;
-  repeated ThreadSummary threads = 3;
+  reserved 3;
+  reserved "threads";  // before MB-822: a thread is a post's replies now, and its post is in posts
   repeated PostSummary posts = 4;
   repeated FileSummary files = 5;
   repeated ProjectSummary projects = 6;

@@ -25,7 +25,7 @@ pub enum Writes {
     All,
     /// nothing: only the named reads go out, and a pairing code's trade for a token (CreateApp with no token)
     None,
-    /// the named reads, and writes in this thread only (its id)
+    /// the named reads, and writes in this channel only (its id, `ch_N`), its threads included
     Thread(String),
 }
 
@@ -44,12 +44,18 @@ pub enum Writes {
 /// write.
 pub const READS: &[&str] = &[
     "GetAgent",
+    // the flatter board's reads (MB-827): core's typed/conversations.py `GetChannel`, `BrowseChannels`, `ListGroups` and
+    // `ListChannelFiles` call server/v1/conversations.py `get_channel`, `browse_channels`, `list_groups` and
+    // `list_channel_files`, whose own queries are SELECTs (a channel's presence, status lines and runs beside it)
+    "BrowseChannels",
+    "GetChannel",
+    "ListChannelFiles",
+    "ListGroups",
     "GetConfig",
     "GetFile",
     "GetMe",
     "GetPost",
     "GetProfile",
-    "GetThread",
     "GetToday",
     "GetTrace",
     "GetWorkflow",
@@ -80,8 +86,6 @@ pub const READS: &[&str] = &[
     "ListSecrets",
     "ListTasks",
     "ListTerminals",
-    "ListThreadFiles",
-    "ListThreads",
     "ListWorkflowEvents",
     "ListWorkflows",
     "SearchPosts",
@@ -120,10 +124,11 @@ pub const READS: &[&str] = &[
     // ---- end of step 7
 ];
 
-/// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their
-/// post's thread (asked of core first, with GetPost).
-const BY_THREAD: &[&str] = &["CreatePost", "UpdateThreadReadState"];
-const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou", "AnswerDecision", "LinkPost", "UnlinkPost"];
+/// The writes [`Writes::Thread`] lets through, when they land in its channel (Next's own name for it: VEL-186): by the
+/// channel they name, or by their post's channel (asked of core first, with GetPost). A CreatePost names its channel, or
+/// the post whose thread it goes in.
+const BY_THREAD: &[&str] = &["CreatePost", "UpdateChannelReadState"];
+const BY_POST: &[&str] = &["UpdateThreadReadState", "UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou", "AnswerDecision", "LinkPost", "UnlinkPost"];
 
 /// The writes that make a reply's files (VEL-84; upload.rs): they name no thread, so [`Writes::Thread`] lets them through
 /// only for a post in its thread ([`For::Thread`], [`crate::Client::call_for`]). `UploadBytes` is the plain PUT of an
@@ -178,9 +183,20 @@ fn withheld(method: &str, writes: &Writes) -> Error {
     })
 }
 
-/// The thread a request names (`{"thread": {"id"}}`, or its `post`'s thread when it carries one).
-fn thread_of(req: &Value) -> Option<&str> {
-    req.pointer("/thread/id").and_then(Value::as_str)
+/// The channel a request names (`{"channel": {"id"}}`).
+fn channel_of(req: &Value) -> Option<&str> {
+    req.pointer("/channel/id").and_then(Value::as_str)
+}
+
+/// The post whose thread a request goes in (`{"inThread": {"id"}}`).
+fn in_thread_of(req: &Value) -> Option<&str> {
+    req.pointer("/inThread/id").and_then(Value::as_str)
+}
+
+/// The channel core has a post in (GetPost).
+fn posts_channel(post: &str, ask: &dyn Fn(&str, Value) -> Result<Value, Error>) -> Result<Option<String>, Error> {
+    let got = ask("GetPost", json!({"post": {"id": post}}))?;
+    Ok(got.pointer("/post/channel/id").and_then(Value::as_str).map(str::to_string))
 }
 
 /// The post a request names: its `post`, or the `decision` an answer names (AnswerDecision's is the post that asks it).
@@ -220,14 +236,15 @@ pub fn check_for(
     }
     let Writes::Thread(only) = writes else { return Err(withheld(method, writes)) };
     let lands = if BY_THREAD.contains(&method) {
-        thread_of(req) == Some(only.as_str())
+        match (channel_of(req), in_thread_of(req)) {
+            (Some(c), None) => c == only.as_str(),
+            (None, Some(post)) => posts_channel(post, ask)?.as_deref() == Some(only.as_str()),
+            // neither, or both: not one place it plainly lands
+            _ => false,
+        }
     } else if BY_POST.contains(&method) {
         match post_of(req) {
-            Some(post) => {
-                let got = ask("GetPost", json!({"post": {"id": post}}))?;
-                let thread = got.pointer("/post/thread/id").or_else(|| got.pointer("/thread/id")).and_then(Value::as_str);
-                thread == Some(only.as_str())
-            }
+            Some(post) => posts_channel(post, ask)?.as_deref() == Some(only.as_str()),
             None => false,
         }
     } else if FOR_A_POST.contains(&method) {
@@ -261,8 +278,8 @@ fn on_file_in(only: &str, method: &str, req: &Value, what: &For, ask: &dyn Fn(&s
     let got = ask("ListFilePosts", json!({"file": {"id": file}, "page": {"limit": 50}}))?;
     let posts = got["filePosts"].as_array().cloned().unwrap_or_default();
     let more = got.pointer("/page/next").and_then(Value::as_str).is_some_and(|n| !n.is_empty());
-    let thread_of = |p: &Value| p.pointer("/thread/id").or_else(|| p.pointer("/post/thread/id")).and_then(Value::as_str).map(str::to_string);
-    Ok(!posts.is_empty() && !more && posts.iter().all(|p| thread_of(p).as_deref() == Some(only)))
+    let channel = |p: &Value| p.pointer("/channel/id").or_else(|| p.pointer("/post/channel/id")).and_then(Value::as_str).map(str::to_string);
+    Ok(!posts.is_empty() && !more && posts.iter().all(|p| channel(p).as_deref() == Some(only)))
 }
 
 /// Whether frames may go up the stream (a terminal's keys, a pane's edits): only with every write allowed.
@@ -290,7 +307,7 @@ mod tests {
         for r in READS {
             assert!(crate::http::door_of(r).is_ok(), "{r} isn't a method of the API");
         }
-        for w in ["TakeInbox", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob",
+        for w in ["TakeInbox", "UpdateChannelReadState", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob",
             // answering a decision (VEL-83)
             "AnswerDecision", "SettleDecision",
             // Needs you's and the inbox's writes, beside the reads that list them (VEL-82)
@@ -308,14 +325,14 @@ mod tests {
     #[test]
     fn read_only_withholds_every_write_and_lets_reads_go() {
         let w = Writes::None;
-        let send = json!({"thread": {"id": "thr_1"}, "blocks": [{"text": {"markdown": "hi"}}]});
+        let send = json!({"channel": {"id": "ch_1"}, "blocks": [{"text": {"markdown": "hi"}}]});
         assert!(is_withheld(check(&w, "CreatePost", &send, "tok", &no_ask)), "a send");
         assert!(is_withheld(check(&w, "UpdatePost", &json!({"post": {"id": "post_1"}}), "tok", &no_ask)), "an edit");
         assert!(is_withheld(check(&w, "DeletePost", &json!({"post": {"id": "post_1"}}), "tok", &no_ask)), "a delete");
         assert!(is_withheld(check(&w, "TakeInbox", &json!({}), "tok", &no_ask)), "looks like a read, takes the inbox");
-        assert!(is_withheld(check(&w, "UpdateThreadReadState", &json!({"thread": {"id": "thr_1"}}), "tok", &no_ask)));
+        assert!(is_withheld(check(&w, "UpdateChannelReadState", &json!({"channel": {"id": "ch_1"}}), "tok", &no_ask)));
         assert!(is_withheld(check(&w, "NoSuchMethod", &json!({}), "tok", &no_ask)), "not named: a write");
-        assert!(check(&w, "ListPosts", &json!({"thread": {"id": "thr_1"}}), "tok", &no_ask).is_ok());
+        assert!(check(&w, "ListPosts", &json!({"channel": {"id": "ch_1"}}), "tok", &no_ask).is_ok());
         assert!(check(&w, "GetMe", &json!({}), "tok", &no_ask).is_ok());
         // Today is read (GetToday only reads), and what's done on it is a write
         assert!(check(&w, "GetToday", &json!({"tz": "Asia/Singapore"}), "tok", &no_ask).is_ok());
@@ -339,23 +356,31 @@ mod tests {
     /// One thread: its sends and its posts' edits go; another thread's, and every other write, are withheld.
     #[test]
     fn a_thread_lets_through_only_its_own_writes() {
-        let w = Writes::Thread("thr_9".into());
+        let w = Writes::Thread("ch_9".into());
         let asked = RefCell::new(vec![]);
         let ask = |m: &str, req: Value| -> Result<Value, Error> {
             asked.borrow_mut().push((m.to_string(), req.clone()));
-            let thread = if req["post"]["id"] == "post_in" { "thr_9" } else { "thr_1" };
-            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+            let thread = if req["post"]["id"] == "post_in" { "ch_9" } else { "ch_1" };
+            Ok(json!({"post": {"id": req["post"]["id"], "channel": {"id": thread}}}))
         };
-        assert!(check(&w, "CreatePost", &json!({"thread": {"id": "thr_9"}}), "tok", &ask).is_ok());
-        assert!(is_withheld(check(&w, "CreatePost", &json!({"thread": {"id": "thr_1"}}), "tok", &ask)));
-        assert!(is_withheld(check(&w, "CreatePost", &json!({}), "tok", &ask)), "no thread named");
+        assert!(check(&w, "CreatePost", &json!({"channel": {"id": "ch_9"}}), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "CreatePost", &json!({"channel": {"id": "ch_1"}}), "tok", &ask)));
+        assert!(is_withheld(check(&w, "CreatePost", &json!({}), "tok", &ask)), "no channel named");
+        // a reply in a thread names its first post: it lands where that post is
+        assert!(check(&w, "CreatePost", &json!({"inThread": {"id": "post_in"}}), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "CreatePost", &json!({"inThread": {"id": "post_out"}}), "tok", &ask)), "a thread in another channel");
+        assert!(is_withheld(check(&w, "CreatePost", &json!({"channel": {"id": "ch_9"}, "inThread": {"id": "post_out"}}), "tok", &ask)), "both named");
+        // a thread read names its first post, as a post's writes do: only where core has that post
+        assert!(check(&w, "UpdateThreadReadState", &json!({"post": {"id": "post_in"}}), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "UpdateThreadReadState", &json!({"post": {"id": "post_out"}}), "tok", &ask)));
+        assert!(is_withheld(check(&Writes::None, "UpdateThreadReadState", &json!({"post": {"id": "post_in"}}), "tok", &no_ask)));
         assert!(check(&w, "UpdatePost", &json!({"post": {"id": "post_in"}}), "tok", &ask).is_ok());
         assert!(is_withheld(check(&w, "DeletePost", &json!({"post": {"id": "post_out"}}), "tok", &ask)));
-        assert_eq!(asked.borrow()[0], ("GetPost".to_string(), json!({"post": {"id": "post_in"}})));
+        assert!(asked.borrow().contains(&("GetPost".to_string(), json!({"post": {"id": "post_in"}}))));
         assert!(is_withheld(check(&w, "TakeInbox", &json!({}), "tok", &ask)));
-        assert!(is_withheld(check(&w, "CreateTask", &json!({"thread": {"id": "thr_9"}}), "tok", &ask)), "only a post's writes");
-        let said = check(&w, "CreatePost", &json!({"thread": {"id": "thr_1"}}), "tok", &ask).unwrap_err().to_string();
-        assert_eq!(said, "CreatePost not sent: Next writes only in thr_9");
+        assert!(is_withheld(check(&w, "CreateTask", &json!({"channel": {"id": "ch_9"}}), "tok", &ask)), "only a post's writes");
+        let said = check(&w, "CreatePost", &json!({"channel": {"id": "ch_1"}}), "tok", &ask).unwrap_err().to_string();
+        assert_eq!(said, "CreatePost not sent: Next writes only in ch_9");
     }
 
     /// The Inbox and Needs you item by item (VEL-82): their four reads go read-only and in a scratch thread alike;
@@ -363,7 +388,7 @@ mod tests {
     /// you is a post's: clearing_needs_you_goes_only_for_a_post_in_the_thread).
     #[test]
     fn inbox_and_needs_you_items_are_read_and_their_marks_are_writes() {
-        for w in [Writes::None, Writes::Thread("thr_43983".into())] {
+        for w in [Writes::None, Writes::Thread("ch_43983".into())] {
             for read in ["ListInbox", "ListNeedsYou", "ListAsked", "ListNeedRecords"] {
                 assert!(check(&w, read, &json!({}), "tok", &no_ask).is_ok(), "{read} under {w:?}");
             }
@@ -377,11 +402,11 @@ mod tests {
     /// write: in a scratch thread it goes only for a post in it; read-only, never; with every write allowed, always.
     #[test]
     fn clearing_needs_you_goes_only_for_a_post_in_the_thread() {
-        let w = Writes::Thread("thr_43983".into());
+        let w = Writes::Thread("ch_43983".into());
         let ask = |m: &str, req: Value| -> Result<Value, Error> {
             assert_eq!(m, "GetPost");
-            let thread = if req["post"]["id"] == "post_in" { "thr_43983" } else { "thr_1" };
-            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+            let thread = if req["post"]["id"] == "post_in" { "ch_43983" } else { "ch_1" };
+            Ok(json!({"post": {"id": req["post"]["id"], "channel": {"id": thread}}}))
         };
         let clear = |post: &str| json!({"post": {"id": post}, "reason": "REASON_DISMISSED"});
         assert!(check(&w, "ClearNeedsYou", &clear("post_in"), "tok", &ask).is_ok(), "a post in the scratch thread");
@@ -394,11 +419,11 @@ mod tests {
     /// A reply's uploads and the file made of them name no thread: held to one, they go for a post in it, only.
     #[test]
     fn a_threads_uploads_go_for_its_posts_only() {
-        let w = Writes::Thread("thr_43983".into());
-        let here = For::Thread("thr_43983".into());
+        let w = Writes::Thread("ch_43983".into());
+        let here = For::Thread("ch_43983".into());
         for m in FOR_A_POST {
-            assert!(check_for(&w, m, &json!({}), "tok", &no_ask, &here).is_ok(), "{m} for a post in thr_43983");
-            assert!(is_withheld(check_for(&w, m, &json!({}), "tok", &no_ask, &For::Thread("thr_28818".into()))), "{m} elsewhere");
+            assert!(check_for(&w, m, &json!({}), "tok", &no_ask, &here).is_ok(), "{m} for a post in ch_43983");
+            assert!(is_withheld(check_for(&w, m, &json!({}), "tok", &no_ask, &For::Thread("ch_28818".into()))), "{m} elsewhere");
             assert!(is_withheld(check_for(&w, m, &json!({}), "tok", &no_ask, &For::Nothing)), "{m}, nothing said");
             assert!(is_withheld(check(&w, m, &json!({}), "tok", &no_ask)), "{m} by check");
             assert!(is_withheld(check_for(&Writes::None, m, &json!({}), "tok", &no_ask, &here)), "{m} read-only");
@@ -408,15 +433,15 @@ mod tests {
         for m in ["CreateUpload", "CompleteUpload", "CreateFile", "CreateNote", "UpdateNote"] {
             assert!(crate::http::door_of(m).is_ok(), "{m} is the API's");
         }
-        let said = check_for(&w, "CreateUpload", &json!({}), "tok", &no_ask, &For::Thread("thr_1".into())).unwrap_err().to_string();
-        assert_eq!(said, "CreateUpload not sent: Next writes only in thr_43983");
+        let said = check_for(&w, "CreateUpload", &json!({}), "tok", &no_ask, &For::Thread("ch_1".into())).unwrap_err().to_string();
+        assert_eq!(said, "CreateUpload not sent: Next writes only in ch_43983");
     }
 
     /// A note goes, held to one thread, when every post its file is on is there; a change, when core has the note on
     /// that file too.
     #[test]
     fn a_threads_notes_go_on_its_files_only() {
-        let w = Writes::Thread("thr_43983".into());
+        let w = Writes::Thread("ch_43983".into());
         let asked = RefCell::new(vec![]);
         let ask = |m: &str, req: Value| -> Result<Value, Error> {
             asked.borrow_mut().push(m.to_string());
@@ -424,15 +449,15 @@ mod tests {
             Ok(match (m, file.as_str()) {
                 ("ListNotes", "file_in") => json!({"notes": [{"id": "note_1"}]}),
                 ("ListNotes", _) => json!({"notes": []}),
-                ("ListFilePosts", "file_in") => json!({"filePosts": [{"post": {"id": "post_1"}, "thread": {"id": "thr_43983"}}]}),
-                ("ListFilePosts", "file_both") => json!({"filePosts": [{"post": {"id": "post_1"}, "thread": {"id": "thr_43983"}},
-                    {"post": {"id": "post_2", "thread": {"id": "thr_28818"}}}]}),
-                ("ListFilePosts", "file_many") => json!({"filePosts": [{"post": {"id": "post_1"}, "thread": {"id": "thr_43983"}}], "page": {"next": "c2"}}),
+                ("ListFilePosts", "file_in") => json!({"filePosts": [{"post": {"id": "post_1"}, "channel": {"id": "ch_43983"}}]}),
+                ("ListFilePosts", "file_both") => json!({"filePosts": [{"post": {"id": "post_1"}, "channel": {"id": "ch_43983"}},
+                    {"post": {"id": "post_2", "channel": {"id": "ch_28818"}}}]}),
+                ("ListFilePosts", "file_many") => json!({"filePosts": [{"post": {"id": "post_1"}, "channel": {"id": "ch_43983"}}], "page": {"next": "c2"}}),
                 _ => json!({"filePosts": []}),
             })
         };
         let note = |f: &str| json!({"file": {"id": f}, "text": "Brighter here", "x": 0.5, "y": 0.5});
-        assert!(check(&w, "CreateNote", &note("file_in"), "tok", &ask).is_ok(), "its file is only in thr_43983");
+        assert!(check(&w, "CreateNote", &note("file_in"), "tok", &ask).is_ok(), "its file is only in ch_43983");
         assert!(is_withheld(check(&w, "CreateNote", &note("file_both"), "tok", &ask)), "it's in another thread too");
         assert!(is_withheld(check(&w, "CreateNote", &note("file_many"), "tok", &ask)), "on more posts than a page");
         assert!(is_withheld(check(&w, "CreateNote", &note("file_none"), "tok", &ask)), "on no post");
@@ -445,17 +470,17 @@ mod tests {
         assert!(is_withheld(check(&Writes::None, "CreateNote", &note("file_in"), "tok", &no_ask)), "read-only asks nothing");
         assert!(asked.borrow().contains(&"ListNotes".to_string()) && asked.borrow().contains(&"ListFilePosts".to_string()));
         let said = check(&w, "CreateNote", &note("file_both"), "tok", &ask).unwrap_err().to_string();
-        assert_eq!(said, "CreateNote not sent: Next writes only in thr_43983");
+        assert_eq!(said, "CreateNote not sent: Next writes only in ch_43983");
     }
 
     /// VEL-83: an answer, an edit and a delete from a client held to one thread go only for that thread's posts (an
     /// answer by the decision it names, asked of core with GetPost); read-only, none go; the "/" list is a read.
     #[test]
     fn a_scratch_client_answers_edits_and_deletes_only_in_its_thread() {
-        let w = Writes::Thread("thr_43983".into());
+        let w = Writes::Thread("ch_43983".into());
         let ask = |_: &str, req: Value| -> Result<Value, Error> {
-            let thread = if req["post"]["id"] == "post_in" { "thr_43983" } else { "thr_28818" };
-            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+            let thread = if req["post"]["id"] == "post_in" { "ch_43983" } else { "ch_28818" };
+            Ok(json!({"post": {"id": req["post"]["id"], "channel": {"id": thread}}}))
         };
         let answer = |post: &str| json!({"decision": {"id": post}, "choice": 1});
         assert!(check(&w, "AnswerDecision", &answer("post_in"), "tok", &ask).is_ok(), "the scratch thread's decision");
@@ -467,7 +492,7 @@ mod tests {
         assert!(check(&w, "DeletePost", &json!({"post": {"id": "post_in"}}), "tok", &ask).is_ok());
         assert!(is_withheld(check(&w, "DeletePost", &json!({"post": {"id": "post_out"}}), "tok", &ask)));
         let said = check(&w, "AnswerDecision", &answer("post_out"), "tok", &ask).unwrap_err().to_string();
-        assert_eq!(said, "AnswerDecision not sent: Next writes only in thr_43983");
+        assert_eq!(said, "AnswerDecision not sent: Next writes only in ch_43983");
         for none in [Writes::None] {
             assert!(is_withheld(check(&none, "AnswerDecision", &answer("post_in"), "tok", &no_ask)), "read-only");
             assert!(check(&none, "ListCommands", &json!({}), "tok", &no_ask).is_ok(), "the / list is a read");
@@ -478,10 +503,10 @@ mod tests {
     /// that thread's posts (asked of core with GetPost); read-only, neither goes; core's suggestions are a read.
     #[test]
     fn a_scratch_client_links_a_posts_task_only_in_its_thread() {
-        let w = Writes::Thread("thr_43983".into());
+        let w = Writes::Thread("ch_43983".into());
         let ask = |_: &str, req: Value| -> Result<Value, Error> {
-            let thread = if req["post"]["id"] == "post_in" { "thr_43983" } else { "thr_28818" };
-            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+            let thread = if req["post"]["id"] == "post_in" { "ch_43983" } else { "ch_28818" };
+            Ok(json!({"post": {"id": req["post"]["id"], "channel": {"id": thread}}}))
         };
         let link = |post: &str| json!({"post": {"id": post}, "task": {"name": "VEL-12"}});
         for m in ["LinkPost", "UnlinkPost"] {
@@ -489,7 +514,7 @@ mod tests {
             assert!(is_withheld(check(&w, m, &link("post_out"), "tok", &ask)), "{m} in another thread");
             assert!(is_withheld(check(&Writes::None, m, &link("post_in"), "tok", &no_ask)), "{m} read-only");
         }
-        assert_eq!(check(&w, "LinkPost", &link("post_out"), "tok", &ask).unwrap_err().to_string(), "LinkPost not sent: Next writes only in thr_43983");
+        assert_eq!(check(&w, "LinkPost", &link("post_out"), "tok", &ask).unwrap_err().to_string(), "LinkPost not sent: Next writes only in ch_43983");
         assert!(check(&Writes::None, "SuggestTasks", &json!({"post": {"id": "post_out"}}), "tok", &no_ask).is_ok(), "a read");
     }
 
@@ -513,17 +538,17 @@ mod tests {
     /// it names, and only a client let write everything sends them.
     #[test]
     fn the_layout_and_an_extensions_pane_are_writes_held_outside_all() {
-        let scratch = Writes::Thread("thr_43983".into());
+        let scratch = Writes::Thread("ch_43983".into());
         let calls = [
             ("GetPaneLayout", json!({})),
             ("UpdatePaneLayout", json!({"version": 3, "windows": [{"tab": 0, "tabs": [{"root": {}}]}]})),
-            ("CreatePane", json!({"extension": {"id": "linear"}, "open": "board", "target": {"project": "ALA"}, "context": {"thread": "thr_43983"}})),
+            ("CreatePane", json!({"extension": {"id": "linear"}, "open": "board", "target": {"project": "ALA"}, "context": {"thread": "ch_43983"}})),
         ];
         for (m, req) in &calls {
             assert!(crate::http::door_of(m).is_ok(), "{m} is a method of the API");
             assert!(!READS.contains(m), "{m} isn't a read");
             assert!(is_withheld(check(&scratch, m, req, "tok", &no_ask)), "{m} from a scratch-only client");
-            assert!(is_withheld(check(&scratch, m, &json!({"thread": {"id": "thr_43983"}}), "tok", &no_ask)), "{m}, even naming the scratch thread");
+            assert!(is_withheld(check(&scratch, m, &json!({"channel": {"id": "ch_43983"}}), "tok", &no_ask)), "{m}, even naming the scratch thread");
             assert!(is_withheld(check(&Writes::None, m, req, "tok", &no_ask)), "{m} read-only");
             assert!(check(&Writes::All, m, req, "tok", &no_ask).is_ok(), "{m} with every write");
         }
@@ -539,11 +564,11 @@ mod tests {
         let req = json!({"task": {"id": "task_40"}});
         assert!(check(&Writes::All, "DiscussTask", &req, "tok", &no_ask).is_ok());
         assert!(is_withheld(check(&Writes::None, "DiscussTask", &req, "tok", &no_ask)));
-        let scratch = Writes::Thread("thr_43983".into());
+        let scratch = Writes::Thread("ch_43983".into());
         assert!(is_withheld(check(&scratch, "DiscussTask", &req, "tok", &no_ask)));
-        let naming = json!({"task": {"id": "task_40"}, "thread": {"id": "thr_43983"}});
+        let naming = json!({"task": {"id": "task_40"}, "channel": {"id": "ch_43983"}});
         assert!(is_withheld(check(&scratch, "DiscussTask", &naming, "tok", &no_ask)), "naming the scratch thread doesn't let it in");
-        assert_eq!(check(&scratch, "DiscussTask", &req, "tok", &no_ask).unwrap_err().to_string(), "DiscussTask not sent: Next writes only in thr_43983");
+        assert_eq!(check(&scratch, "DiscussTask", &req, "tok", &no_ask).unwrap_err().to_string(), "DiscussTask not sent: Next writes only in ch_43983");
         // someone's profile is a read: it goes while writes are held
         let profile = json!({"member": {"name": "velocity"}});
         assert!(check(&scratch, "GetProfile", &profile, "tok", &no_ask).is_ok());

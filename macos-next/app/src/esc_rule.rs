@@ -75,7 +75,7 @@ fn the_navigators_search(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_traces_filter(cx: &mut TestAppContext) {
-    check(cx, "trace", 161_001, |_, cx| next_trace::trace_view(next_board::fixture(), "thr_28818", cx), |_, _, _| {});
+    check(cx, "trace", 161_001, |_, cx| next_trace::trace_view(next_board::fixture(), "ch_28818", cx), |_, _, _| {});
 }
 
 #[gpui::test]

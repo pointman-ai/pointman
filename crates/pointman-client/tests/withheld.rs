@@ -50,21 +50,22 @@ fn read_only_sends_reads_and_nothing_else() {
     let c = Client::new(&url, "tok").with_writes(Writes::None);
     let ws = json!({"id": "ws_1"});
     let writes = [
-        ("CreatePost", json!({"workspace": ws, "thread": {"id": "thr_1"}, "blocks": [{"text": {"markdown": "hi"}}]})),
+        ("CreatePost", json!({"workspace": ws, "channel": {"id": "ch_1"}, "blocks": [{"text": {"markdown": "hi"}}]})),
         ("UpdatePost", json!({"workspace": ws, "post": {"id": "post_1"}, "blocks": [{"text": {"markdown": "edit"}}]})),
         ("DeletePost", json!({"workspace": ws, "post": {"id": "post_1"}})),
         ("TakeInbox", json!({"workspace": ws})),
-        ("UpdateThreadReadState", json!({"workspace": ws, "thread": {"id": "thr_1"}})),
+        ("UpdateChannelReadState", json!({"workspace": ws, "channel": {"id": "ch_1"}})),
+        ("UpdateThreadReadState", json!({"workspace": ws, "post": {"id": "post_1"}})),
     ];
     for (m, req) in writes {
         let e = call(&c, m, req).expect_err(m);
         assert!(matches!(e, Error::Withheld(_)), "{m}: {e:?}");
     }
     assert!(seen.lock().unwrap().is_empty(), "nothing reached core: {:?}", seen.lock().unwrap());
-    call(&c, "ListPosts", json!({"workspace": ws, "thread": {"id": "thr_1"}})).expect("a read goes");
+    call(&c, "ListPosts", json!({"workspace": ws, "channel": {"id": "ch_1"}})).expect("a read goes");
     let got = seen.lock().unwrap().clone();
     assert_eq!(got.len(), 1, "{got:?}");
-    assert!(got[0].starts_with("GET /v1/") && got[0].contains("thr_1"), "{got:?}");
+    assert!(got[0].starts_with("GET /v1/") && got[0].contains("ch_1"), "{got:?}");
     // nothing loosens it
     let c = c.with_writes(Writes::All);
     assert_eq!(c.writes(), Writes::None);
@@ -75,12 +76,12 @@ fn read_only_sends_reads_and_nothing_else() {
 #[test]
 fn a_thread_client_writes_there_and_nowhere_else() {
     let (url, seen) = stand_in();
-    let c = Client::new(&url, "tok").with_writes(Writes::Thread("thr_9".into()));
+    let c = Client::new(&url, "tok").with_writes(Writes::Thread("ch_9".into()));
     let ws = json!({"id": "ws_1"});
-    let other = call(&c, "CreatePost", json!({"workspace": ws, "thread": {"id": "thr_1"}, "blocks": [{"text": {"markdown": "hi"}}]}));
+    let other = call(&c, "CreatePost", json!({"workspace": ws, "channel": {"id": "ch_1"}, "blocks": [{"text": {"markdown": "hi"}}]}));
     assert!(matches!(other, Err(Error::Withheld(_))));
     assert!(seen.lock().unwrap().is_empty());
-    call(&c, "CreatePost", json!({"workspace": ws, "thread": {"id": "thr_9"}, "blocks": [{"text": {"markdown": "hi"}}]})).expect("its thread");
+    call(&c, "CreatePost", json!({"workspace": ws, "channel": {"id": "ch_9"}, "blocks": [{"text": {"markdown": "hi"}}]})).expect("its thread");
     let got = seen.lock().unwrap().clone();
     assert!(got.len() == 1 && got[0].starts_with("POST /v1/"), "only the send in its thread reached core: {got:?}");
 }

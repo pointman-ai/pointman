@@ -67,18 +67,16 @@ TASKS = {t.name: t for t in [
 
 
 def seed(path: Path) -> dict:
-    """A small board: James, @claude (wakes when mentioned), the Mac, and #general."""
+    """A small board: James, @claude (wakes when mentioned) and the Mac. Each trial's task makes its own channel."""
     if (path / "seed.json").exists():
         return json.loads((path / "seed.json").read_text())
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     os.environ["MB_STORAGE"] = "local"
-    from fastapi.testclient import TestClient
-
     from messageboard.server import admin, db
     from messageboard.server.app import create_app
 
-    web = TestClient(create_app(path))
+    create_app(path)
     conn = db.connect(path / "board.db")
     admin.upsert_member(conn, "james", kind="human", name="James Briggs")
     admin.upsert_member(conn, "claude", kind="agent",
@@ -88,9 +86,7 @@ def seed(path: Path) -> dict:
               "claude": admin.create_token(conn, "claude-mcp", "member", "claude"),
               "mac": admin.create_token(conn, "mac", "daemon")}
     conn.close()
-    channels = {c["name"]: c["id"] for c in web.get("/api/channels", headers={
-        "Authorization": f"Bearer {tokens['james']}"}).json() if c.get("name")}
-    meta = {"tokens": tokens, "channels": channels}
+    meta = {"tokens": tokens}
     (path / "seed.json").write_text(json.dumps(meta))
     return meta
 
@@ -163,9 +159,9 @@ def run_trial(task: Task, rep: int, meta: dict, label: str, minutes: float) -> d
             {"session_id": "S0", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]}).raise_for_status()
         threading.Thread(target=stand_in_mac, args=(base, meta["tokens"]["mac"], stop), daemon=True).start()
         top = ctx.db().execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
-        general = meta["channels"]["general"]
-        ctx.api("james").post(f"/api/channels/{general}/threads",
-                              json={"title": f"{task.name.replace('-', ' ').title()}", "body": task.text})
+        ctx.api("james").post(f"{harness.WS}/channels", json={
+            "name": task.name.replace("-", " ").title(),
+            "blocks": [{"text": {"markdown": task.text}}]}).raise_for_status()   # a new topic: its own channel
         items = ctx.wake("claude", f"bench-{rep}")
         assert items, "the task didn't wake @claude"
         prompt = prompt_v4("claude", items)

@@ -1,11 +1,11 @@
-//! Jump To's matching (the Mac app's JumpSheet, Slack's switcher): part of a channel, a DM, a thread, a person, a
+//! Jump To's matching (the Mac app's JumpSheet, Slack's switcher): part of a channel, a DM, a person, a
 //! project or an action, or a task's ref, and where each goes. Next has no sheet for it: since VEL-75 (James's pick b),
 //! ⌘K (keys.toml's `go.jump`) puts the keys in the ⌘K bar, whose "Go to" rows are the top of what this finds for the
 //! bar's words, over what the board's search found (search.rs). With nothing typed: the Inbox, then channels with
 //! something new, then the rest.
 //!
-//! The Mac app matches channels, people and actions itself and asks the board's search for tasks and threads. Here the
-//! board's threads and tasks are matched by title too, and a task by its ref (typed whole, it comes first of all, as the
+//! The Mac app matches channels, people and actions itself and asks the board's search for tasks. Here the board's tasks
+//! are matched by title too, and a task by its ref (typed whole, it comes first of all, as the
 //! Mac app's does). A person's profile isn't in Next yet: picking one says so.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
@@ -28,8 +28,7 @@ const DM: &str = "Direct message";
 fn symbol_of(t: &Target) -> &'static str {
     match t {
         Target::Inbox => "tray",
-        Target::Channel(_) => "number",
-        Target::Thread(_) => "text.bubble",
+        Target::Channel(_) => crate::sidebar::CHANNEL_ICON,
         Target::Task(_) => "checklist",
         Target::Project(_) => "folder",
         Target::Profile(_) => "person",
@@ -48,7 +47,6 @@ fn symbol_of(t: &Target) -> &'static str {
 pub enum Target {
     Inbox,
     Channel(String),
-    Thread(String),
     /// a task, by its ref (VEL-48)
     Task(String),
     Project(String),
@@ -70,7 +68,7 @@ pub struct Item {
 /// The actions Jump To finds, as the Mac app's JumpAction: their words and their keys.toml id. Not its Search the
 /// Board: the bar that finds them searches the board too.
 pub const ACTIONS: [(&str, &str); 5] = [
-    ("New Thread", "new.thread"),
+    ("New Channel with a Post", "new.thread"),
     ("New Direct Message", "new.dm"),
     ("New Channel", "new.channel"),
     ("Keyboard Shortcuts", "view.shortcuts"),
@@ -92,10 +90,10 @@ pub fn score(text: &str, query: &str) -> Option<i32> {
     t.contains(&q).then_some(1)
 }
 
-/// "thread 40", "#40" or "40": a thread's number
-fn thread_number(q: &str) -> Option<u64> {
+/// "channel 40", "#40" or "40": a channel's number
+fn channel_number(q: &str) -> Option<u64> {
     let q = q.trim().to_lowercase();
-    let q = q.strip_prefix("thread").map(str::trim_start).or(q.strip_prefix('#')).unwrap_or(&q);
+    let q = q.strip_prefix("channel").map(str::trim_start).or(q.strip_prefix('#')).unwrap_or(&q);
     q.parse().ok()
 }
 
@@ -103,8 +101,8 @@ fn plural(n: i32, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-/// A channel's or a DM's row (Jump.channel): a channel by its name beside its # (no second #), a DM by the name of who
-/// it's with, whose face it shows.
+/// A channel's or a DM's row (Jump.channel): a channel by its name with its topic under it (names repeat), a DM by the
+/// name of who it's with, whose face it shows.
 fn channel_item(c: &next_board::Channel, me: &str, people: &[next_board::Member]) -> Item {
     let dm = c.kind.as_known() == Some(next_board::pb::channel::Kind::KIND_DM);
     let news = if c.mentions > 0 {
@@ -114,7 +112,11 @@ fn channel_item(c: &next_board::Channel, me: &str, people: &[next_board::Member]
     } else {
         String::new()
     };
-    let what = if dm { DM.to_string() } else { plural(c.thread_count, "thread") };
+    let what = match c.topic.as_deref().filter(|t| !t.is_empty()) {
+        _ if dm => DM.to_string(),
+        Some(topic) => topic.to_string(),
+        None => plural(c.post_count, "post"),
+    };
     let title = match dm_member(c, me, people) {
         Some(m) if dm && !m.name.is_empty() => m.name.clone(),
         _ => next_board::title(c),
@@ -157,16 +159,22 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
         let (fresh, rest): (Vec<_>, Vec<_>) = channels.iter().partition(|c| c.unread > 0);
         return std::iter::once(inbox()).chain(fresh.into_iter().chain(rest).take(9).map(|c| channel_item(c, &me, &people))).collect();
     }
-    // what's here: a thread's number, the Inbox, channels and DMs, people, actions
+    // what's here: a channel's number, the Inbox, channels and DMs, people, actions
     let mut local: Vec<(i32, Item)> = vec![];
-    if let Some(n) = thread_number(q) {
-        local.push((9, Item { id: format!("thread-{n}"), title: format!("Thread {n}"), detail: "Open it".into(), target: Target::Thread(format!("thr_{n}")) }));
+    if let Some(n) = channel_number(q) {
+        let id = format!("ch_{n}");
+        local.push((9, match channels.iter().find(|c| c.id == id) {
+            Some(c) => channel_item(c, &me, &people),
+            None => Item { id: format!("channel-{id}"), title: format!("Channel {n}"), detail: "Open it".into(), target: Target::Channel(id) },
+        }));
     }
     if let Some(s) = score("Inbox", q).filter(|s| *s >= 2) {
         local.push((s, inbox()));
     }
     for c in &channels {
-        if let Some(s) = score(&next_board::title(c), q) {
+        if local.iter().all(|(_, i)| i.target != Target::Channel(c.id.clone()))
+            && let Some(s) = score(&next_board::title(c), q)
+        {
             local.push((s, channel_item(c, &me, &people)));
         }
     }
@@ -199,7 +207,7 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
         }
     }
     local.extend(best(objects, 4));
-    // what the board's search would find, from what Next has: tasks by ref or title, then threads by title
+    // what the board's search would find, from what Next has: tasks by ref or title
     let mut tasks = vec![];
     let mut named = vec![];
     for p in b.projects() {
@@ -214,17 +222,8 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
             }
         }
     }
-    let mut threads = vec![];
-    for c in &channels {
-        for t in b.threads(&c.id) {
-            if let Some(s) = score(&t.title, q).filter(|s| *s >= 2) {
-                let number = t.id.trim_start_matches("thr_");
-                threads.push((s, Item { id: format!("thread-{number}"), title: t.title.clone(), detail: format!("#{} · thread {number}", next_board::title(c)), target: Target::Thread(t.id.clone()) }));
-            }
-        }
-    }
     let seen: Vec<String> = local.iter().map(|i| i.id.clone()).collect();
-    let found: Vec<Item> = best(tasks, 8).into_iter().chain(best(threads, 8)).filter(|i| !seen.contains(&i.id)).collect();
+    let found: Vec<Item> = best(tasks, 8).into_iter().filter(|i| !seen.contains(&i.id)).collect();
     named.into_iter().chain(local).chain(found).take(ROWS).collect()
 }
 
@@ -243,8 +242,7 @@ impl Root {
         }
     }
 
-    /// Goes where a row says: a channel with its list, a thread with the keys in its reply box (you jumped there to
-    /// reply, as the Mac app has it), a task's card, a project's board, an action done; a profile says it isn't here yet.
+    /// Goes where a row says: a channel with the keys in its reply box (you jumped there to reply, as the Mac app has it), a task's card, a project's board, an action done; a profile says it isn't here yet.
     pub fn open_jump_item(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         match &item.target {
@@ -254,15 +252,11 @@ impl Root {
                 self.area = Area::List;
             }
             Target::Channel(id) => {
-                self.open_channel_by_id(id);
-                self.area = Area::List;
-            }
-            Target::Thread(id) => {
                 if self.open_thread_found(id) {
                     self.area = Area::Thread;
                     self.reply.update(cx, |b, cx| b.focus(cx));
                 } else {
-                    self.status = format!("Couldn't find thread {} on this board", id.trim_start_matches("thr_"));
+                    self.status = format!("Couldn't find channel {} on this board", id.trim_start_matches("ch_"));
                 }
             }
             Target::Task(r) => {
@@ -327,10 +321,10 @@ mod tests {
         assert_eq!(score("Keyboard Shortcuts", "short"), Some(2));
         assert_eq!(score("Keyboard Shortcuts", "board"), Some(1));
         assert_eq!(score("Inbox", "zz"), None);
-        assert_eq!(thread_number("thread 40"), Some(40));
-        assert_eq!(thread_number("#40"), Some(40));
-        assert_eq!(thread_number("40"), Some(40));
-        assert_eq!(thread_number("forty"), None);
+        assert_eq!(channel_number("channel 40"), Some(40));
+        assert_eq!(channel_number("#40"), Some(40));
+        assert_eq!(channel_number("40"), Some(40));
+        assert_eq!(channel_number("forty"), None);
     }
 
     #[test]
@@ -349,12 +343,11 @@ mod tests {
         let vel = find("vel-44");
         assert_eq!(vel[0].target, Target::Task("VEL-44".into()), "{vel:?}");
         // a thread by its number, and by its title
-        assert_eq!(find("28818")[0].target, Target::Thread("thr_28818".into()));
-        assert!(find("release").iter().any(|i| i.target == Target::Thread("thr_31001".into())), "{:?}", find("release"));
+        assert_eq!(find("28818")[0].target, Target::Channel("ch_28818".into()));
+        assert!(find("release").iter().any(|i| i.target == Target::Channel("ch_31001".into())), "{:?}", find("release"));
         // a thread's title alone: it's first (keys-smoke-ax's g_search_jump_to types this)
-        assert_eq!(find("planning")[0].target, Target::Thread("thr_28818".into()), "{:?}", find("planning"));
-        // a channel
-        assert!(find("pm-vel").iter().any(|i| matches!(&i.target, Target::Channel(_)) && i.title == "pm-velocity"), "{:?}", find("pm-vel"));
+        assert_eq!(find("planning")[0].target, Target::Channel("ch_28818".into()), "{:?}", find("planning"));
+
         // an action by a word's start, not inside one
         assert!(find("short").iter().any(|i| i.target == Target::Action("view.shortcuts".into())));
         assert!(!find("board").iter().any(|i| i.target == Target::Action("view.shortcuts".into())));
@@ -370,10 +363,10 @@ mod tests {
         let b = b.borrow();
         let (channels, me, people) = (b.channels(), b.me(), b.members());
         let face = |t: Target| face_of(&t, &channels, &me, &people).map(|m| (m.handle.clone(), m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_AGENT)));
-        assert_eq!(face(Target::Channel("ch_11".into())), Some(("airlane".into(), true)));
-        assert_eq!(face(Target::Channel("ch_10".into())), Some(("james-briggs".into(), false)));
+        assert_eq!(face(Target::Channel("ch_36001".into())), Some(("airlane".into(), true)));
+        assert_eq!(face(Target::Channel("ch_35001".into())), Some(("james-briggs".into(), false)));
         assert_eq!(face(Target::Profile("velocity".into())), Some(("velocity".into(), true)));
         // a channel that isn't a DM has no face
-        assert_eq!(face(Target::Channel("ch_2".into())), None);
+        assert_eq!(face(Target::Channel("ch_28818".into())), None);
     }
 }

@@ -99,23 +99,21 @@ pub fn search_held(b: &dyn Board, query: &str) -> SearchResults {
     let members = b.members();
     let whole = query.trim().to_uppercase();
     let mut found: Vec<(Post, String)> = vec![];
-    let mut threads: Vec<(crate::Thread, String)> = vec![];
+    let mut threads: Vec<crate::Thread> = vec![];
     let mut files: Vec<SearchFile> = vec![];
     for c in b.channels() {
-        for t in b.threads(&c.id) {
-            for p in b.posts_shared(&t.id).iter() {
-                if has_words(&post_text(p), &words) {
-                    found.push((p.clone(), t.id.clone()));
-                }
-            }
-            threads.push((t.clone(), c.id.clone()));
-            let held = b.thread_files(&t.id);
-            for f in &held.linked.files {
-                if has_words(&f.name, &words) && !files.iter().any(|x| x.id == f.id) {
-                    files.push(SearchFile { id: f.id.clone(), name: f.name.clone(), kind: f.kind.clone(), thumb_url: f.thumb_url.clone() });
-                }
+        for p in b.posts_shared(&c.id).iter() {
+            if has_words(&post_text(p), &words) {
+                found.push((p.clone(), c.id.clone()));
             }
         }
+        let held = b.thread_files(&c.id);
+        for f in &held.linked.files {
+            if has_words(&f.name, &words) && !files.iter().any(|x| x.id == f.id) {
+                files.push(SearchFile { id: f.id.clone(), name: f.name.clone(), kind: f.kind.clone(), thumb_url: f.thumb_url.clone() });
+            }
+        }
+        threads.push(c);
     }
     found.sort_by_key(|(p, _)| std::cmp::Reverse(p.created_at.as_option().map(|t| (t.seconds, t.nanos)).unwrap_or_default()));
     found.truncate(SEARCH_LIMIT as usize);
@@ -142,9 +140,9 @@ pub fn search_held(b: &dyn Board, query: &str) -> SearchResults {
         if hit_threads.iter().any(|t| t.id == p.thread) {
             continue;
         }
-        let Some((t, channel)) = threads.iter().find(|(t, _)| t.id == p.thread) else { continue };
+        let Some(t) = threads.iter().find(|t| t.id == p.thread) else { continue };
         let post_ids = posts.iter().filter(|q| q.thread == t.id).map(|q| q.id.clone()).collect();
-        hit_threads.push(SearchThread { id: t.id.clone(), title: t.title.clone(), channel: channel.clone(), post_ids });
+        hit_threads.push(SearchThread { id: t.id.clone(), title: crate::title(t), channel: t.id.clone(), post_ids });
     }
     let mut tasks: Vec<SearchTask> = vec![];
     for project in b.projects() {
@@ -214,7 +212,7 @@ mod tests {
     #[test]
     fn files_match_by_their_name() {
         let mut b = FixtureBoard::new();
-        let file = b.channels().iter().flat_map(|c| b.threads(&c.id)).flat_map(|t| b.thread_files(&t.id).linked.files.clone())
+        let file = b.channels().iter().flat_map(|c| b.thread_files(&c.id).linked.files.clone())
             .find(|f| f.name.chars().any(char::is_alphabetic)).expect("the fixture has files");
         let word: String = file.name.split(|c: char| !c.is_alphanumeric()).find(|w| w.len() > 2).unwrap().to_string();
         b.search(&word);
@@ -255,7 +253,6 @@ mod tests {
             fn projects(&self) -> Vec<Project> { vec![] }
             fn channels(&self) -> Vec<Channel> { vec![] }
             fn groups(&self) -> Vec<Group> { vec![] }
-            fn threads(&self, _: &str) -> Vec<Thread> { vec![] }
             fn inbox(&self) -> Vec<Thread> { vec![] }
             fn needs_you(&self) -> Vec<Thread> { vec![] }
             fn tasks(&self, _: &str) -> Vec<Task> { vec![] }

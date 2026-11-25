@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 
-// Video panes (docs/dev/video.md; James, #extensions "Cam", thread 11576): live frames from a node, a
+// Video panes (docs/dev/video.md; James, #extensions "Cam", channel 11576): live frames from a node, a
 // camera's or a screen's, drawn by one renderer for every extension. Core opens the pane as any other, with
 // a fresh key sealed to the machine and the open signed by this device, as a terminal's is
 // (Support/TerminalSigning.swift); it never sees a frame. The frames come only on a direct path, found and
@@ -37,7 +37,7 @@ struct VideoInfo: Equatable {
     }
 }
 
-/// A frame on the wire (docs/dev/video.md, "A frame"; its layout settled in thread 11576 [11666]): the
+/// A frame on the wire (docs/dev/video.md, "A frame"; its layout settled in channel 11576 [11666]): the
 /// nonce (a big-endian u32 1, the node's direction for pictures, then the seq as a big-endian u64) ‖
 /// ciphertext ‖ tag, ChaCha20-Poly1305 under the pane's key with no associated data. Inside: the time it was
 /// captured (Unix ms), the seq again, its width and height, and a whole JPEG. Sound comes the same way with
@@ -139,7 +139,7 @@ final class VideoDecoder: @unchecked Sendable {
     }
 }
 
-/// The highest seq taken so far, across paths and threads: a frame at or below it is dropped.
+/// The highest seq taken so far, across paths and channels: a frame at or below it is dropped.
 final class VideoSeqGate: @unchecked Sendable {
     private let lock = NSLock()
     private var last: UInt64?
@@ -156,7 +156,7 @@ final class VideoSeqGate: @unchecked Sendable {
     }
 }
 
-/// When a path last heard anything, from any thread.
+/// When a path last heard anything, from any channel.
 final class VideoHeard: @unchecked Sendable {
     private let lock = NSLock()
     private var at = Date()
@@ -214,7 +214,7 @@ final class VideoFeed {
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private let gate = VideoSeqGate()
     @ObservationIgnored private let soundGate = VideoSeqGate()
-    /// the sound's player while it's wanted; the reader hands it frames from its own thread
+    /// the sound's player while it's wanted; the reader hands it frames from its own channel
     @ObservationIgnored private let sink = SoundSink()
     /// pictures waiting for their moment in the sound, and what shows them when it comes
     @ObservationIgnored private var pictures = PicturesOnClock()
@@ -600,7 +600,7 @@ extension AppModel {
     /// By the format a pane's manifest gives it, as last learned from the extensions list (`list`), which is asked
     /// for when it's not known (a layout restored before the list came); a list that doesn't come says why. A plain
     /// open that fails learns the formats again, since the ones kept here can be stale (James's iPad sent Screen
-    /// plain, thread 11576 [12421]), and opens as video once if the pane turns out to be; else its failure stands. A
+    /// plain, channel 11576 [12421]), and opens as video once if the pane turns out to be; else its failure stands. A
     /// call's pane (docs/dev/calls.md, VOICE-16) names its call and no extension: it opens as a video one does, its key
     /// sealed with kind `call`, and only for a call this device started or joined (CallStore.mayOpen). No extension's
     /// pane is a call any more.

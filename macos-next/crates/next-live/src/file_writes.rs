@@ -1,12 +1,11 @@
 //! Files as writes on core (VEL-46), as the Swift app sends them: DeleteFile {file} (BoardV1+Board.swift's
-//! `deleteFile`), and a share as CreatePost {thread, blocks, requestId} (`reply`) or, for a new thread, CreateThread
-//! {channel, title, blocks, requestId} (`newThread`), the blocks the words then the file at its version
-//! (next_board::file_writes::share_blocks).
+//! `deleteFile`), and a share as CreatePost {channel, blocks, requestId}, the blocks the words then the file at its
+//! version (next_board::file_writes::share_blocks). A share makes no channel: it goes in one of yours.
 //!
 //! Each shows here at once, then goes to core on the writer (writes.rs), after the writes made before it. A deletion
-//! takes the file out of the posts here that show it and out of the files lists (files.rs); a share puts a post of yours at its thread's end (a new thread
-//! first in its channel, its first post the share) until core's own comes. One core turns down is put back (each post
-//! as it was unless it's changed since; the shared post, and the thread it made, taken away), and its line ("Couldn't
+//! takes the file out of the posts here that show it and out of the files lists (files.rs); a share puts a post of yours at its channel's end
+//! until core's own comes. One core turns down is put back (each post as it was unless it's changed since; the shared
+//! post taken away), and its line ("Couldn't
 //! delete it: …", "Couldn't share it: …", core's words) waits for the app.
 //!
 //! A request (Republish from the Mac, Render a Fresh Preview) is CreateJob {job, requestId} (BoardV1+Board.swift's
@@ -16,8 +15,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use next_board::file_writes::{DELETE_REFUSED, REQUEST_REFUSED, SHARE_REFUSED, ShareTo, job, share_blocks, without_file};
-use next_board::{Post, Thread, pb};
+use next_board::file_writes::{DELETE_REFUSED, REQUEST_REFUSED, SHARE_REFUSED, job, share_blocks, without_file};
+use next_board::{Post, pb};
 use pointman_client::Client;
 use serde_json::{Value, json};
 
@@ -118,7 +117,7 @@ pub(crate) fn request(shared: &Arc<Shared>, client: &Client, kind: &str, params:
 fn provisional_post(st: &State, id: &str, thread: &str, blocks: &Value) -> Post {
     let now = next_board::iso(next_board::unix_now());
     serde_json::from_value(
-        json!({"id": id, "thread": ws(thread), "author": {"id": st.me_id, "name": st.me}, "createdAt": now,
+        json!({"id": id, "channel": ws(thread), "author": {"id": st.me_id, "name": st.me}, "createdAt": now,
         "blocks": blocks}),
     )
     .expect("a post the API's types read")
@@ -138,114 +137,43 @@ fn settle_post(st: &mut State, thread: &str, pending: &str, post: Option<Post>) 
     }
 }
 
-/// A new thread's share taken back: the thread shown before core's answer, and its post.
-fn drop_thread(st: &mut State, channel: &str, pending: &str) {
-    st.posts.remove(pending);
-    if let Some(list) = st.threads.get_mut(channel) {
-        list.retain(|t| t.id != pending);
-    }
-}
-
-pub(crate) fn share(
-    shared: &Arc<Shared>,
-    client: &Client,
-    file: &str,
-    version: Option<&str>,
-    to: ShareTo,
-    text: &str,
-) -> Result<(), String> {
+pub(crate) fn share(shared: &Arc<Shared>, client: &Client, file: &str, version: Option<&str>, channel: &str, text: &str) -> Result<(), String> {
     let blocks = share_blocks(text.trim(), file, version);
-    match to {
-        ShareTo::Thread(thread) => {
-            let pending = pending_id("post");
-            {
-                let mut st = shared.state.lock().unwrap();
-                let post = provisional_post(&st, &pending, &thread, &blocks);
-                // at the thread's end, when its posts are here (else they come with it in them)
-                if let Some(list) = st.posts.get_mut(&thread) {
-                    Arc::make_mut(list).push(post);
-                }
-            }
-            shared.changed();
-            let (t1, p1, t2, p2) = (thread.clone(), pending.clone(), thread.clone(), pending);
-            let s = shared.clone();
-            send(
-                shared,
-                client,
-                Job {
-                    method: "CreatePost",
-                    req: json!({"thread": ws(&thread), "blocks": blocks, "requestId": crate::create::request_id()}),
-                    late: None,
-                    back: Box::new(move |st, e| {
-                        settle_post(st, &t1, &p1, None);
-                        Some(format!("{SHARE_REFUSED}: {}", words(e)))
-                    }),
-                    took: Box::new(move |st, v| {
-                        let r: pb::CreatePostResponse = serde_json::from_value(v).unwrap_or_default();
-                        let refused = (!r.post.is_set())
-                            .then(|| r.refused.clone().unwrap_or_else(|| "core refused the post".into()));
-                        settle_post(st, &t2, &p2, r.post.into_option());
-                        if let Some(why) = refused {
-                            st.refused.push(format!("{SHARE_REFUSED}: {why}"));
-                        }
-                        s.want(Want::Lists);
-                    }),
-                },
-            );
-        }
-        ShareTo::NewThread { channel, title } => {
-            let title = title.trim().to_string();
-            if title.is_empty() {
-                return Err("Give the new thread a title".into());
-            }
-            let pending = pending_id("thr");
-            {
-                let mut st = shared.state.lock().unwrap();
-                let now = next_board::iso(next_board::unix_now());
-                let preview: String = text.trim().chars().take(90).collect();
-                let thread: Thread =
-                    serde_json::from_value(json!({"id": pending, "channel": ws(&channel), "title": title,
-                    "startedBy": {"id": st.me_id, "name": st.me}, "createdAt": now, "lastPostAt": now, "replies": 0,
-                    "preview": if preview.is_empty() { None } else { Some(preview) }}))
-                    .expect("a thread the API's types read");
-                let post = provisional_post(&st, &pending_id("post"), &pending, &blocks);
-                st.threads.entry(channel.clone()).or_default().insert(0, thread);
-                st.posts.insert(pending.clone(), Arc::new(vec![post]));
-            }
-            shared.changed();
-            let (c1, p1, c2, p2) = (channel.clone(), pending.clone(), channel.clone(), pending);
-            let s = shared.clone();
-            send(
-                shared,
-                client,
-                Job {
-                    method: "CreateThread",
-                    req: json!({"channel": ws(&channel), "title": title, "blocks": blocks, "requestId": crate::create::request_id()}),
-                    late: None,
-                    back: Box::new(move |st, e| {
-                        drop_thread(st, &c1, &p1);
-                        Some(format!("{SHARE_REFUSED}: {}", words(e)))
-                    }),
-                    // core's thread in place of the one shown, then its channel's threads read again
-                    took: Box::new(move |st, v| {
-                        let r: pb::CreateThreadResponse = serde_json::from_value(v).unwrap_or_default();
-                        st.posts.remove(&p2);
-                        let list = st.threads.entry(c2.clone()).or_default();
-                        let at = list.iter().position(|t| t.id == p2);
-                        match (at, r.thread.into_option()) {
-                            (Some(i), Some(t)) if !list.iter().any(|x| x.id == t.id) => list[i] = t,
-                            (Some(i), _) => {
-                                list.remove(i);
-                            }
-                            _ => {}
-                        }
-                        s.want(Want::Lists);
-                        s.want(Want::Threads(c2));
-                    }),
-                },
-            );
+    let thread = channel.to_string();
+    let pending = pending_id("post");
+    {
+        let mut st = shared.state.lock().unwrap();
+        let post = provisional_post(&st, &pending, &thread, &blocks);
+        // at the channel's end, when its posts are here (else they come with it in them)
+        if let Some(list) = st.posts.get_mut(&thread) {
+            Arc::make_mut(list).push(post);
         }
     }
+    shared.changed();
+    let (t1, p1, t2, p2) = (thread.clone(), pending.clone(), thread.clone(), pending);
+    let s = shared.clone();
+    send(
+        shared,
+        client,
+        Job {
+            method: "CreatePost",
+            req: json!({"channel": ws(&thread), "blocks": blocks, "requestId": crate::create::request_id()}),
+            late: None,
+            back: Box::new(move |st, e| {
+                settle_post(st, &t1, &p1, None);
+                Some(format!("{SHARE_REFUSED}: {}", words(e)))
+            }),
+            took: Box::new(move |st, v| {
+                let r: pb::CreatePostResponse = serde_json::from_value(v).unwrap_or_default();
+                let refused = (!r.post.is_set()).then(|| r.refused.clone().unwrap_or_else(|| "core refused the post".into()));
+                settle_post(st, &t2, &p2, r.post.into_option());
+                if let Some(why) = refused {
+                    st.refused.push(format!("{SHARE_REFUSED}: {why}"));
+                }
+                s.want(Want::Lists);
+            }),
+        },
+    );
     Ok(())
 }
 
@@ -255,7 +183,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use next_board::{Board, ShareTo};
+    use next_board::Board;
     use serde_json::{Value, json};
 
     use crate::LiveBoard;
@@ -279,21 +207,18 @@ mod tests {
                     (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}}))
                 }
                 ("GET", "/v1/workspaces/ws_1/channels") => {
-                    (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]}))
-                }
-                ("GET", "/v1/workspaces/ws_1/threads") => {
-                    (200, json!({"threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]}))
+                    (200, json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts") => (
                     200,
                     crate::in_asked_order(query, json!({"posts": [
-                    {"id": "post_1", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "first"}}]},
-                    {"id": "post_2", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "the renders"}}, files]}]})),
+                    {"id": "post_1", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "first"}}]},
+                    {"id": "post_2", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "the renders"}}, files]}]})),
                 ),
                 (_, r)
                     if r.contains("/files/")
                         || r == "/v1/workspaces/ws_1/posts"
-                        || r == "/v1/workspaces/ws_1/threads"
+                        || r == "/v1/workspaces/ws_1/channels"
                         || r == "/v1/workspaces/ws_1/jobs" =>
                 {
                     std::thread::sleep(Duration::from_millis(150));
@@ -306,11 +231,11 @@ mod tests {
                     match r {
                         "/v1/workspaces/ws_1/posts" => (
                             201,
-                            json!({"post": {"id": "post_3", "thread": {"id": "thr_9"},
+                            json!({"post": {"id": "post_3", "channel": {"id": "ch_9"},
                             "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}}),
                         ),
-                        "/v1/workspaces/ws_1/threads" => {
-                            (201, json!({"thread": {"id": "thr_77", "channel": req["channel"], "title": req["title"]}}))
+                        "/v1/workspaces/ws_1/channels" => {
+                            (201, json!({"channel": {"id": "ch_77", "channel": req["channel"], "title": req["title"]}}))
                         }
                         "/v1/workspaces/ws_1/jobs" => (201, json!({"job": {"id": "job_5", "kind": req["job"]["kind"]}})),
                         _ => (200, json!({})),
@@ -330,10 +255,9 @@ mod tests {
         let (url, seen) = core(refuse.clone());
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
-        b.threads("ch_2");
-        until("the channel's threads", || b.threads("ch_2").len() == 1);
-        b.posts("thr_9");
-        until("the thread's posts", || b.posts("thr_9").len() == 2);
+        until("your channels", || b.channels().len() == 1);
+        b.posts("ch_9");
+        until("the thread's posts", || b.posts("ch_9").len() == 2);
         (b, seen, refuse)
     }
 
@@ -352,16 +276,16 @@ mod tests {
     #[test]
     fn a_deletion_takes_the_file_from_posts_at_once_then_core_hears_deletefile() {
         let (mut b, seen, _) = board();
-        assert_eq!(files(&b.posts("thr_9")[1]), ["file_7", "file_8"]);
+        assert_eq!(files(&b.posts("ch_9")[1]), ["file_7", "file_8"]);
         b.delete_file("file_7").unwrap();
-        assert_eq!(files(&b.posts("thr_9")[1]), ["file_8"], "gone from its post at once");
+        assert_eq!(files(&b.posts("ch_9")[1]), ["file_8"], "gone from its post at once");
         assert!(writes(&seen).is_empty(), "before core's heard");
         until("DeleteFile", || !writes(&seen).is_empty());
         let (m, path, _) = writes(&seen)[0].clone();
         assert_eq!((m.as_str(), path.as_str()), ("DELETE", "/v1/workspaces/ws_1/files/file_7"));
         // the last file of a post's Files block: the block goes
         b.delete_file("file_8").unwrap();
-        let p = &b.posts("thr_9")[1];
+        let p = &b.posts("ch_9")[1];
         assert_eq!((files(p).len(), p.blocks.len()), (0, 1), "the words stay");
         until("both", || writes(&seen).len() == 2);
         std::thread::sleep(Duration::from_millis(50));
@@ -371,19 +295,19 @@ mod tests {
     #[test]
     fn a_deletion_core_turns_down_puts_the_file_back_on_its_post_saying_why() {
         let (mut b, _seen, refuse) = board();
-        let before = b.posts("thr_9");
+        let before = b.posts("ch_9");
         refuse.store(true, Ordering::SeqCst);
         b.delete_file("file_7").unwrap();
-        assert_eq!(files(&b.posts("thr_9")[1]), ["file_8"], "at once");
-        until("put back", || b.posts("thr_9") == before);
+        assert_eq!(files(&b.posts("ch_9")[1]), ["file_8"], "at once");
+        until("put back", || b.posts("ch_9") == before);
         assert_eq!(b.take_refused(), ["Couldn't delete it: only its uploader or an admin"]);
     }
 
     #[test]
-    fn a_share_shows_at_the_threads_end_at_once_and_goes_as_createpost_with_the_words_and_the_file() {
+    fn a_share_shows_at_the_channels_end_at_once_and_goes_as_createpost_with_the_words_and_the_file() {
         let (mut b, seen, _) = board();
-        b.share_file("file_7", Some("ver_71"), ShareTo::Thread("thr_9".into()), " Look at this ").unwrap();
-        let posts = b.posts("thr_9");
+        b.share_file("file_7", Some("ver_71"), "ch_9", " Look at this ").unwrap();
+        let posts = b.posts("ch_9");
         assert_eq!(posts.len(), 3, "at once");
         assert_eq!(
             (posts[2].author.as_option().map(|a| a.name.as_str()), files(&posts[2])),
@@ -392,40 +316,15 @@ mod tests {
         until("CreatePost", || !writes(&seen).is_empty());
         let (m, path, body) = writes(&seen)[0].clone();
         assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/posts"));
-        assert_eq!(body["thread"], json!({"id": "thr_9"}));
+        assert_eq!(body["channel"], json!({"id": "ch_9"}));
         assert_eq!(
             body["blocks"],
             json!([{"text": {"markdown": "Look at this"}}, {"files": {"files": [{"file": {"id": "file_7"}, "version": {"id": "ver_71"}}]}}])
         );
         assert_eq!(body["requestId"].as_str().map(str::len), Some(32), "a retry's key: {body}");
-        until("core's post in its place", || b.posts("thr_9").last().map(|p| p.id.clone()) == Some("post_3".into()));
-        assert_eq!(b.posts("thr_9").len(), 3, "once");
+        until("core's post in its place", || b.posts("ch_9").last().map(|p| p.id.clone()) == Some("post_3".into()));
+        assert_eq!(b.posts("ch_9").len(), 3, "once");
         assert!(b.take_refused().is_empty());
-    }
-
-    #[test]
-    fn a_share_to_a_new_thread_shows_first_in_its_channel_and_goes_as_createthread() {
-        let (mut b, seen, _) = board();
-        b.share_file("file_8", None, ShareTo::NewThread { channel: "ch_2".into(), title: " Renders ".into() }, "")
-            .unwrap();
-        let t = b.threads("ch_2")[0].clone();
-        assert_eq!(t.title, "Renders", "first in its channel at once");
-        assert_eq!(files(&b.posts(&t.id)[0]), ["file_8"], "its first post the share");
-        until("CreateThread", || !writes(&seen).is_empty());
-        let (m, path, body) = writes(&seen)[0].clone();
-        assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/threads"));
-        assert_eq!((body["channel"].clone(), body["title"].clone()), (json!({"id": "ch_2"}), json!("Renders")));
-        assert_eq!(
-            body["blocks"],
-            json!([{"files": {"files": [{"file": {"id": "file_8"}}]}}]),
-            "no words: the file alone"
-        );
-        until("core's thread in its place", || b.threads("ch_2").iter().any(|t| t.id == "thr_77"));
-        assert!(!b.threads("ch_2").iter().any(|x| x.id == t.id), "the one shown before, gone");
-        // a title of spaces: nothing sent
-        assert!(
-            b.share_file("file_8", None, ShareTo::NewThread { channel: "ch_2".into(), title: " ".into() }, "").is_err()
-        );
     }
 
     #[test]
@@ -466,13 +365,9 @@ mod tests {
     fn a_share_core_turns_down_is_taken_back_saying_why() {
         let (mut b, seen, refuse) = board();
         refuse.store(true, Ordering::SeqCst);
-        b.share_file("file_7", None, ShareTo::Thread("thr_9".into()), "").unwrap();
-        b.share_file("file_7", None, ShareTo::NewThread { channel: "ch_2".into(), title: "Renders".into() }, "Look")
-            .unwrap();
-        assert_eq!((b.posts("thr_9").len(), b.threads("ch_2").len()), (3, 2), "both at once");
-        until("both answers", || {
-            writes(&seen).len() == 2 && b.posts("thr_9").len() == 2 && b.threads("ch_2").len() == 1
-        });
-        assert_eq!(b.take_refused(), ["Couldn't share it: only its uploader or an admin"; 2]);
+        b.share_file("file_7", None, "ch_9", "").unwrap();
+        assert_eq!(b.posts("ch_9").len(), 3, "at once");
+        until("its answer", || writes(&seen).len() == 1 && b.posts("ch_9").len() == 2);
+        assert_eq!(b.take_refused(), ["Couldn't share it: only its uploader or an admin"]);
     }
 }

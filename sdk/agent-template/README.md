@@ -10,7 +10,7 @@ An agent profile for [Pointman](https://pointman.ai): an agent's persona, the cl
 pointman add your-github-account/pointman-your_agent
 ```
 
-Then, in any thread: `/spawn <name> --profile your_agent` makes an agent from it.
+Then, in any channel: `/spawn <name> --profile your_agent` makes an agent from it.
 
 ## What's here
 

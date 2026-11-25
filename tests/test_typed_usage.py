@@ -78,12 +78,12 @@ def test_timings_recorded_and_read_through_the_typed_routes(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     body = {"device": "James's iPhone", "app": "TIMING_APP_IOS", "build": "1.4 (212)", "items": [
-        {"name": "thread", "took": "0.250s", "origin": "cache", "detail": "50 posts", "at": at},
+        {"name": "channel", "took": "0.250s", "origin": "cache", "detail": "50 posts", "at": at},
         {"name": "Not A Name", "took": "1s", "at": at}]}                                  # dropped, not refused
     assert c.post(f"{NEXT}/timings:record", headers=scene, json=body).status_code == 403   # a person's app's
     r = c.post(f"{NEXT}/timings:record", headers=james, json=body)
     assert r.status_code == 200 and r.json() == {}, r.text
-    r = c.get(f"{NEXT}/timings", headers=james, params={"name": "thread"})
+    r = c.get(f"{NEXT}/timings", headers=james, params={"name": "channel"})
     assert r.status_code == 200, r.text
     [t] = r.json()["timings"]
     assert t["id"].startswith("tim_") and t["took"] == "0.250s" and t["origin"] == "cache"

@@ -7,7 +7,7 @@
 //! post sent there makes the task's thread first (`Board::discuss_task`), then goes in it. Each board's `send` does
 //! that, so the box needs nothing of its own.
 //!
-//! The fixture makes the thread as core does (thr_<n>, with no posts yet) and notes `DiscussTask VEL-40`; a refusal
+//! The fixture makes the thread as core does (ch_<n>, with no posts yet) and notes `DiscussTask VEL-40`; a refusal
 //! (`create_refuse`, as a new thread's) comes back in core's words and nothing is posted.
 
 use serde_json::json;
@@ -29,7 +29,7 @@ pub fn task_of(thread: &str) -> Option<&str> {
 
 /// The task's own thread, once it has one (`work.thread`).
 pub fn thread_of(t: &Task) -> Option<String> {
-    t.work.as_option().and_then(|w| w.thread.as_option()).map(|r| r.id.clone()).filter(|id| !id.is_empty())
+    t.work.as_option().and_then(|w| w.channel.as_option()).map(|r| r.id.clone()).filter(|id| !id.is_empty())
 }
 
 /// Where a task's comments go: its thread, else the address that makes it (`task:<id>`).
@@ -43,7 +43,7 @@ pub fn with_thread(t: &Task, thread: &str) -> Task {
     if let Some(o) = v.as_object_mut() {
         let work = o.entry("work").or_insert_with(|| json!({}));
         if let Some(w) = work.as_object_mut() {
-            w.insert("thread".into(), json!({"id": thread}));
+            w.insert("channel".into(), json!({"id": thread}));
         }
     }
     from(v)
@@ -59,7 +59,7 @@ pub const POSTS_PAGE: usize = 10;
 
 /// The fixture's task with comments (VEL-37, "Projects: board, task, Gantt"): its thread, outside every channel's list
 /// as a task's own is in a fixture, and the comments in it.
-pub const COMMENTED: (&str, &str) = ("VEL-37", "thr_30037");
+pub const COMMENTED: (&str, &str) = ("VEL-37", "ch_30037");
 
 impl FixtureBoard {
     /// VEL-37's thread with three comments, so a card with comments can be drawn (`COMMENTED`); every other task has
@@ -77,7 +77,7 @@ impl FixtureBoard {
             .iter()
             .enumerate()
             .map(|(i, (id, name, at, text))| {
-                from(json!({"id": format!("post_3003{i}"), "thread": {"id": thread}, "author": {"id": id, "name": name},
+                from(json!({"id": format!("post_3003{i}"), "channel": {"id": thread}, "author": {"id": id, "name": name},
                     "createdAt": at, "blocks": [{"id": format!("block_3003{i}"), "text": {"markdown": text}}]}))
             })
             .collect();
@@ -97,7 +97,7 @@ impl FixtureBoard {
             .flat_map(|(th, ps)| ps.iter().map(move |p| (th, p)))
             .filter(|(_, p)| p.tasks.iter().any(|r| r.id == t.id || r.name == t.r#ref))
             .map(|(th, p)| {
-                let title = self.threads.iter().find(|(_, x)| x.id == *th).map(|(_, x)| x.title.clone()).unwrap_or_else(|| th.clone());
+                let title = self.channels.iter().find(|x| x.id == *th).map(crate::title).unwrap_or_else(|| th.clone());
                 (p.clone(), title)
             })
             .collect();
@@ -125,7 +125,7 @@ impl FixtureBoard {
         if let Some(why) = &self.create_refuse {
             return Err(why.clone());
         }
-        let id = format!("thr_{}", 40_000 + self.made_id());
+        let id = format!("ch_{}", 40_000 + self.made_id());
         self.tasks[at] = with_thread(&self.tasks[at], &id);
         self.posts.push((id.clone(), std::sync::Arc::new(vec![])));
         self.writes.acts.push(format!("DiscussTask {}", self.tasks[at].r#ref));
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(task_thread("VEL-40"), "task:VEL-40");
         assert_eq!(task_of("task:VEL-40"), Some("VEL-40"));
         assert_eq!(task_of("task:task_1840"), Some("task_1840"));
-        assert_eq!(task_of("thr_43983"), None);
+        assert_eq!(task_of("ch_43983"), None);
         assert_eq!(task_of("task:"), None, "no task named");
     }
 
@@ -176,7 +176,7 @@ mod tests {
         assert!(b.writes.acts.is_empty(), "opening it posts nothing");
         let sent = b.send(&at, Outgoing { text: "On it".into(), ..Default::default() }).expect("sent");
         let thread = thread_of(&task(&b, "VEL-40")).expect("its thread now");
-        assert_eq!(sent.thread.as_option().map(|r| r.id.clone()), Some(thread.clone()));
+        assert_eq!(sent.channel.as_option().map(|r| r.id.clone()), Some(thread.clone()));
         assert_eq!(words(&b, &thread), ["On it"]);
         assert_eq!(b.writes.acts, ["DiscussTask VEL-40"]);
         // its address now is the thread, and a second comment makes no other
@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(words(&b, thread).len(), 3);
         assert_eq!(b.discuss_task(r).as_deref(), Ok(thread));
         assert!(b.writes.acts.is_empty());
-        assert!(!b.channels().iter().any(|c| b.threads(&c.id).iter().any(|t| t.id == thread)), "in no channel's list");
+        assert!(!b.channels().iter().any(|c| c.id == thread), "not in your list");
     }
 
     /// The posts about a task elsewhere: those that carry it, in any thread but its own, newest first, with their
@@ -205,7 +205,7 @@ mod tests {
     fn a_tasks_posts_elsewhere_are_those_that_carry_it() {
         let mut b = FixtureBoard::new();
         assert_eq!(b.task_posts("VEL-40").map(|v| v.len()), Some(0));
-        let (_, list) = b.posts.iter_mut().find(|(t, _)| t == "thr_30002").unwrap();
+        let (_, list) = b.posts.iter_mut().find(|(t, _)| t == "ch_30002").unwrap();
         let mut p = list[0].clone();
         p.tasks = vec![from(json!({"id": "task_1840", "name": "VEL-40"}))];
         std::sync::Arc::make_mut(list).push(p.clone());

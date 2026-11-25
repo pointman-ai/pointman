@@ -88,7 +88,7 @@ struct TerminalSheet: View {
                 TerminalCanvas(session: session, box: screen)
                 phaseOverlay
             }
-            .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }   // an agent let in (thread 7347)
+            .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }   // an agent let in (channel 7347)
             .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             .padding(.horizontal, Space.s)
             bottomBar
@@ -164,7 +164,7 @@ final class TerminalScreenBox {
 
 /// The terminal's area. A shell fills it and follows its size, its text inset from the dark's edge.
 /// A session's pane keeps the agent's size: it's drawn whole and fitted, with pinch to zoom, pan and a
-/// double tap between fitted and 1:1, as Photos does (loupe, thread 2800 [4096]); turning the phone
+/// double tap between fitted and 1:1, as Photos does (loupe, channel 2800 [4096]); turning the phone
 /// gives it more room. The dark ends at the pane's edge.
 struct TerminalCanvas: View {
     let session: TerminalSession
@@ -362,7 +362,7 @@ final class KeyedTerminalView: UITerminalView {
         passesTouches ? nil : super.hitTest(point, with: event)
     }
 
-    /// Copy on select with a mouse or trackpad, as the Mac does (James, thread 649 [10047]): what the pointer selected
+    /// Copy on select with a mouse or trackpad, as the Mac does (James, channel 649 [10047]): what the pointer selected
     /// goes on the clipboard as its button comes up. A finger's selection keeps its handles and its Copy menu; a
     /// click, a drag over nothing but blanks and a selection made by keys leave the clipboard as it was.
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -457,7 +457,7 @@ struct TerminalScreen: UIViewRepresentable {
             self.box = box
         }
 
-        /// its cell, for a session's pane (the size the node hears comes from Ghostty's IO thread: TerminalBytes)
+        /// its cell, for a session's pane (the size the node hears comes from Ghostty's IO channel: TerminalBytes)
         func terminalDidResize(_ size: TerminalGridMetrics) {
             guard let view else { return }
             view.bytes.measured(size, scale: view.traitCollection.displayScale, font: TerminalEngine.fontSize)
@@ -630,7 +630,7 @@ struct TerminalBannerInset: View {
 }
 
 extension View {
-    /// The way a live terminal's frames go (this Mac, home or via core; thread 6653), under its title
+    /// The way a live terminal's frames go (this Mac, home or via core; channel 6653), under its title
     /// where iOS draws a subtitle.
     @ViewBuilder
     func terminalPath(_ path: TermPath?) -> some View {

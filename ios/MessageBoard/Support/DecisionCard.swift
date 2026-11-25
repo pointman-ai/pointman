@@ -2,7 +2,7 @@ import SwiftUI
 
 // Decisions as buttons (Hick, Fitts, Tesler): an agent's question with 2–4 options, its pick
 // marked "Recommended", answered with one tap or in your own words ("Other…"). The answer goes in
-// the thread as your reply and wakes only the agent that asked. Decided in the conversation
+// the channel as your reply and wakes only the agent that asked. Decided in the conversation
 // instead ("Already decided", a reply naming an option, the agent saying so), it's settled. Once
 // answered or settled, the card says what was decided, by whom and where, and goes quiet. Open and
 // yours to answer, it's Needs you, lit (brand v2, MB-800); open and waiting on someone else, warm.
@@ -12,17 +12,19 @@ struct DecisionCard: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let decision: Decision
-    /// the decision as the board returned it, before the thread reloads
+    /// the decision as the board returned it, before the channel reloads
     @State private var answered: Decision?
     /// a tap that came after someone else had answered or settled it
     @State private var late = false
     @State private var sending: Int?             // the option on its way; 0 for your own words
-    /// your last tap, and why it didn't go through, by the card with Try again (thread 1018 [14080])
+    /// your last tap, and why it didn't go through, by the card with Try again (channel 1018 [14080])
     @State private var tried: Tap?
     @State private var failure: String?
     /// your tap is being sent again after a lost connection, and that's taken a while (TryingAgain)
     @State private var tryingAgain = false
     @State private var writing: Writing?
+    /// the vault's form for an extension it added (EXT-173), open
+    @State private var signingIn: SecretDraft?
     @State private var words = ""
     @FocusState private var wordsFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -68,6 +70,7 @@ struct DecisionCard: View {
             ForEach(Array(d.options.enumerated()), id: \.offset) { i, label in
                 option(i + 1, label, d, canAnswer: canAnswer)
             }
+            if let s = d.signIn, d.status == "answered", d.answer?.choice == 1 { signIn(s, d) }
             if let a = d.answer, a.choice == nil, let text = a.text, a.how != "asked_again" {
                 Text(RefText.attributed("“\(text)”")).font(.callout.italic()).padding(.top, 2)   // its refs and links open
             }
@@ -83,6 +86,39 @@ struct DecisionCard: View {
         .frame(maxWidth: 520, alignment: .leading)
         .statusCard(tone(d), quiet: !d.isOpen, lit: canAnswer)
         .accessibilityIdentifier("decision-card")
+        .secretForm($signingIn)
+        .onReceive(NotificationCenter.default.publisher(for: .decisionSignInKey)) { note in   // Return on the Mac's selected post
+            guard note.object as? Int == message.id, let f = Self.signInForm(answered ?? decision, nodes: model.nodes) else { return }
+            signingIn = SecretDraft(form: f)
+        }
+    }
+
+    /// The form "Sign in to <it>" opens: an Add card answered 1, once the machine it goes on has reported it (EXT-173)
+    static func signInForm(_ d: Decision, nodes: [NodeInfo]?) -> ExtensionForm? {
+        guard let s = d.signIn, d.status == "answered", d.answer?.choice == 1 else { return nil }
+        let there = (nodes ?? []).filter { s.machine == nil || MachineNames.shared.key(stored: $0.machine) == s.machine }
+        return ExtensionForms.all(there).first { $0.ext == s.ext }
+    }
+
+    /// An extension it added that a person signs in to (EXT-173): installing until its machine's node says what it needs,
+    /// then "Sign in to <it>", the same form as `/<it> add` there.
+    @ViewBuilder
+    private func signIn(_ s: Decision.SignIn, _ d: Decision) -> some View {
+        if let form = Self.signInForm(d, nodes: model.nodes) {
+            Button { signingIn = SecretDraft(form: form) } label: {
+                Label("Sign in to \(model.extensions?.first { $0.id == s.ext }?.name ?? s.ext)", systemImage: "person.badge.key")
+            }
+            .inkButton().clickable()
+            #if os(macOS)
+            .controlSize(.large)
+            #endif
+            .padding(.leading, 8)
+            .accessibilityIdentifier("decision-sign-in")
+            .task { if model.extensions == nil { await model.refreshExtensions() } }   // its name, not its id
+        } else {
+            Text("Installing on \(s.machine.map(MachineNames.shared.name) ?? "its machine")…")
+                .font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
+        }
     }
 
     /// Open and yours to answer: Needs you's red, lit. Open and waiting on someone else: warm. Answered or settled: done.
@@ -146,7 +182,7 @@ struct DecisionCard: View {
     @ViewBuilder
     private func whereLink(_ d: Decision) -> some View {
         if d.isSettled, let a = d.answer, let post = a.messageId,
-           let url = URL(string: "messageboard://thread/\(message.threadId ?? message.id)?post=\(post)") {
+           let url = URL(string: "pointman://channel/\(message.channelId)?post=\(post)") {
             Link(destination: url) {
                 Label(a.how == "asked_again" ? "See the new question" : a.how == "reply" ? "See the reply" : "See where",
                       systemImage: "arrow.turn.down.right")
@@ -218,7 +254,7 @@ struct DecisionCard: View {
             .fixedSize()
     }
 
-    /// "Other…" (answer in your own words) and "Already decided" (it was decided in the thread:
+    /// "Other…" (answer in your own words) and "Already decided" (it was decided in the channel:
     /// which option, or what, in words), from the card.
     @ViewBuilder
     private func yourWords(_ d: Decision) -> some View {
@@ -269,7 +305,7 @@ struct DecisionCard: View {
                     wordsLabel("Already decided")
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().clickable()
-                .accessibilityHint("Say which option was decided in the thread, or what")
+                .accessibilityHint("Say which option was decided in the channel, or what")
             }
             .disabled(sending != nil)
             .padding(.leading, 8)

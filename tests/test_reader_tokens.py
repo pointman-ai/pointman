@@ -19,10 +19,10 @@ def test_a_reader_token_reads_and_nothing_else(env):  # noqa: F811
     reader = {"Authorization": f"Bearer {token}"}
     assert c.get("/v1/me", headers=reader).json()["me"]["handle"] == "james"     # reads as James
     general = channel_id(c, james, "general")
-    assert c.get("/v1/workspaces/ws_1/threads", params={"channel": f"ch_{general}"}, headers=reader).status_code == 200
+    assert c.get(f"/v1/workspaces/ws_1/channels/ch_{general}", headers=reader).status_code == 200
     assert c.head("/v1/me", headers=reader).status_code in (200, 405)
-    new = {"channel": {"id": f"ch_{general}"}, "title": "x", "blocks": [{"text": {"markdown": "x"}}]}
-    for method, path, body in (("POST", "/v1/workspaces/ws_1/threads", new),
+    new = {"channel": {"id": f"ch_{general}"}, "blocks": [{"text": {"markdown": "x"}}]}
+    for method, path, body in (("POST", "/v1/workspaces/ws_1/posts", new),
                                ("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
                                ("PATCH", "/v1/me", {"changes": {"name": "Not James"}}),
                                ("DELETE", "/api/admin/tokens/bench", None),
@@ -34,7 +34,7 @@ def test_a_reader_token_reads_and_nothing_else(env):  # noqa: F811
             ws.receive_json()
     assert closed.value.code == 4403
     # an ordinary token still writes; and owners can make reader tokens from the apps too
-    assert c.post("/v1/workspaces/ws_1/threads", json=new, headers=james).status_code == 201
+    assert c.post("/v1/workspaces/ws_1/posts", json=new, headers=james).status_code == 201
     made = c.post("/v1/workspaces/ws_1/commands/token:run", json={"args": "create bench2 reader @james"},
                   headers=james).json()["reply"]
     assert "Token bench2 (reader, @james)" in made and "`mbr_" in made

@@ -208,9 +208,9 @@ struct Live {
     video: OnceLock<Arc<Video>>,
     /// A call pane's sound and paths, the same.
     call: OnceLock<Arc<Call>>,
-    /// The thread its open named (`context.thread`, `thr_<id>`): a call's agents join in it (VOICE-6). A hosted
-    /// call's pane, its call's thread.
-    thread: Option<u64>,
+    /// The channel its open named (`context.channel`, `ch_<id>`): a call's agents join in it (VOICE-6). A hosted
+    /// call's pane, its call's channel.
+    channel: Option<u64>,
     /// The call it's a pane of, when it's one this node hosts (VOICE-16, calls.rs): answered by the node, not asked of
     /// an extension.
     hosted_call: Option<String>,
@@ -272,13 +272,13 @@ pub struct Panes {
 /// What's told a call pane's id as it closes.
 pub type CallClosed = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// A thread's id as a pane's context names it: `thr_<id>`, or the number.
-fn thread_id(v: Option<&str>) -> Option<u64> {
-    v?.strip_prefix("thr_")?.parse().ok().filter(|t| *t > 0)
+/// A channel's id as a pane's context names it: `ch_<id>`.
+fn channel_id(v: Option<&str>) -> Option<u64> {
+    v?.strip_prefix("ch_")?.parse().ok().filter(|c| *c > 0)
 }
 
-/// A pane's context as core and the apps write it (`{thread: "thr_4159", item: "MB-3"}`), as the message the
-/// extension reads: ids are text there, a number or `thr_<id>`.
+/// A pane's context as core and the apps write it (`{channel: "ch_4159", item: "MB-3"}`), as the message the
+/// extension reads: ids are text there, a number or `ch_<id>`.
 fn pane_context(v: &Value) -> wire::PaneContext {
     let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     let number = |k: &str, prefix: &str| {
@@ -287,7 +287,7 @@ fn pane_context(v: &Value) -> wire::PaneContext {
     };
     let line = |k: &str| v.get(k).and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok());
     wire::PaneContext {
-        thread: number("thread", "thr").map(|n| wire::thread_id(n as i64)).into(),
+        channel: number("channel", "ch").map(|n| wire::channel_id(n as i64)).into(),
         // an item by its id (task_412) or its name (MB-3): a name is never shaped like an id
         item: text("item")
             .map(|t| {
@@ -583,9 +583,9 @@ impl Panes {
         let _ = self.call_closed.set(f);
     }
 
-    /// The thread of `ext`'s open call pane `pane`, for its agents to join a call in (VOICE-6): only its own, only
-    /// a call whose key checked, only one whose open named a thread.
-    pub fn call_thread(&self, pane: &str, ext: &str) -> Result<u64, String> {
+    /// The channel of `ext`'s open call pane `pane`, for its agents to join a call in (VOICE-6): only its own, only
+    /// a call whose key checked, only one whose open named a channel.
+    pub fn call_channel(&self, pane: &str, ext: &str) -> Result<u64, String> {
         let live =
             self.open.lock().unwrap().get(pane).cloned().ok_or_else(|| format!("no pane {pane:?} is open here"))?;
         if live.ext != ext {
@@ -594,7 +594,7 @@ impl Panes {
         if live.format != Format::Call || live.call.get().is_none() || *live.closed.borrow() {
             return Err(format!("pane {pane} isn't an open call"));
         }
-        live.thread.ok_or_else(|| format!("pane {pane}'s call names no thread (context.thread)"))
+        live.channel.ok_or_else(|| format!("pane {pane}'s call names no channel (context.channel)"))
     }
 
     /// Video and call panes take terminals' keys, listener and iroh endpoint, and close after `no_viewer` without
@@ -1458,13 +1458,13 @@ impl Panes {
             return Err("pane: an id like pane_12".into());
         }
         let hosted_call = p.call.as_option().map(|c| c.id.clone());
-        let (ext, open, format, thread) = match &hosted_call {
+        let (ext, open, format, channel) = match &hosted_call {
             // a call's pane (VOICE-16): the node hosts the call, and the engine's host does its sound
             Some(call) => {
                 let hosted = self.hosted().ok_or("this node hosts no calls")?;
-                let thread = hosted.check_open(call, &p.viewer.person.name)?;
+                let channel = hosted.check_open(call, &p.viewer.person.name)?;
                 let host = host.as_ref().ok_or("this node hosts no calls")?;
-                (host.id.clone(), "call".to_string(), Format::Call, Some(thread))
+                (host.id.clone(), "call".to_string(), Format::Call, Some(channel))
             }
             None => {
                 let (ext, open) = (p.extension.id.as_str(), p.open.as_str());
@@ -1473,7 +1473,7 @@ impl Panes {
                 let format = Format::parse(&decl.format).ok_or_else(|| {
                     format!("{ext}'s {open} pane has the format {:?}: blocks, board, page, video or call", decl.format)
                 })?;
-                (ext.to_string(), open.to_string(), format, thread_id(p.context.thread.as_option().map(|t| t.id.as_str())))
+                (ext.to_string(), open.to_string(), format, channel_id(p.context.channel.as_option().map(|c| c.id.as_str())))
             }
         };
         let host = host.expect("checked above");
@@ -1492,7 +1492,7 @@ impl Panes {
             // the target as the app sent it
             target: jobparams::value(p)["target"].take(),
             person: Some(&p.viewer.person.name).filter(|h| !h.is_empty()).map_or(Value::Null, |h| json!(h)),
-            thread,
+            channel,
             hosted_call,
             held: AtomicBool::new(false),
             format,
@@ -1608,6 +1608,10 @@ impl Panes {
             let shape = video_shape(first).map_err(|why| format!("{} sent {why}", live.ext))?;
             video.set_sound(shape.get("audio").is_some());
             let mut opened = json!({"format": format, "title": title, "video": shape});
+            // a pane its extension lets people control (EXT-156): the apps offer Control from this, not its id
+            if answer.control == Some(true) {
+                opened["control"] = json!(true);
+            }
             let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
             if let Some(d) = terminals.pane_opened(video.clone()).await {
                 opened["direct"] = d;
@@ -1810,7 +1814,7 @@ mod tests {
         let (panes, live, _stream, dir) = test_pane_for("fixture-open", params);
         assert_eq!((live.id.as_str(), live.ext.as_str(), live.open.as_str()), ("pane_42", "resolve", "counter"));
         assert_eq!(live.target, json!({"project": "Episode 12", "timeline": 2}));
-        assert_eq!((&live.person, live.thread), (&json!("james"), Some(5918)));
+        assert_eq!((&live.person, live.channel), (&json!("james"), Some(5918)));
         let closed = PaneOpenResult {
             seconds: Some(buffa_types::google::protobuf::Duration { seconds: 900, ..Default::default() }).into(),
             inputs: Some(12),
@@ -1831,7 +1835,7 @@ mod tests {
         let out = panes.perform(|_| None, &bad).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("PaneOpenParams: "), "{}", out.message);
-        assert_eq!((thread_id(Some("thr_0")), thread_id(Some("5918")), thread_id(None)), (None, None, None));
+        assert_eq!((channel_id(Some("ch_0")), channel_id(Some("5918")), channel_id(None)), (None, None, None));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2034,7 +2038,7 @@ mod tests {
         }
     }
 
-    /// A call's pane (VOICE-16) opens on the engine's host for a call hosted here, in its call's thread; another
+    /// A call's pane (VOICE-16) opens on the engine's host for a call hosted here, in its call's channel; another
     /// call's is refused; it's claimed back by its call; and its close is the hosted calls', so its agents stay in.
     #[tokio::test]
     async fn a_calls_pane_is_the_hosted_calls() {
@@ -2052,7 +2056,7 @@ mod tests {
         };
         let engine = Host::new(dir.join("engine"), super::super::engine::manifest(), &dir.join("state"), launch, Arc::new(NoMethods), None);
         let hosted = crate::calls::Hosted::new(Arc::new(AnyEngine), Arc::new(AnyCore));
-        let start = json!({"call": {"id": "call_7"}, "thread": {"id": "thr_4159"}, "agents": [],
+        let start = json!({"call": {"id": "call_7"}, "channel": {"id": "ch_4159"}, "agents": [],
                            "startedBy": {"name": "james"}, "workspace": {"id": "ws_1"}});
         let cmd = Command { id: 1, kind: "call.start".into(), params: start, machine: None, created_at: None, created_by: None };
         assert_eq!(hosted.perform(&cmd).await.status, "done");
@@ -2075,7 +2079,7 @@ mod tests {
         assert!(p.extension.id.is_empty() && p.call.as_option().is_some(), "{:?}", cmd.params);
         let (live, _notes) = panes.register(Some(engine.clone()), &cmd, &p).unwrap();
         assert_eq!(
-            (live.ext.as_str(), live.open.as_str(), live.format, live.thread, live.hosted_call.as_deref()),
+            (live.ext.as_str(), live.open.as_str(), live.format, live.channel, live.hosted_call.as_deref()),
             ("calls", "call", Format::Call, Some(4159), Some("call_7"))
         );
         let cmd = open("pane_41", "call_8");

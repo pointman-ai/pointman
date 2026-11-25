@@ -1,5 +1,5 @@
 //! Where a click into the 1,000-post thread spends its frame (VEL-61), as the bench's click loop does it (bench.rs):
-//! the main window on `bench_fixture(1000)`, channel ch_2, then the small thread and Planning (1,000 posts) in turn, and
+//! the main window on `bench_fixture(1000)`, channel grp_2, then the small thread and Planning (1,000 posts) in turn, and
 //! the frame after each Planning click timed by its parts (frame_stats spans). Not run with the rest:
 //!
 //!     GPUI_TEST_TEXT=mac cargo test -p pointman-next --release --test thread_click_timing -- --ignored --nocapture
@@ -168,12 +168,12 @@ fn clicks(cx: &mut VisualTestContext, root: &gpui::Entity<Root>, big: usize, sma
     done(run)
 }
 
-/// The bench's channel switch (ch_3 and ch_1 in turn), timed the same way: on the Air it draws in 7.6 ms (VEL-56 r10),
+/// The bench's channel switch (grp_3 and grp_1 in turn), timed the same way: on the Air it draws in 7.6 ms (VEL-56 r10),
 /// so it says how far these numbers are from the Air's.
 fn switches(cx: &mut VisualTestContext, root: &gpui::Entity<Root>, n: usize) -> Run {
     let mut run = new_run();
     for i in 0..n {
-        let id = if i % 2 == 0 { "ch_3" } else { "ch_1" };
+        let id = if i % 2 == 0 { "grp_3" } else { "grp_1" };
         timed(cx, &mut run, |cx| cx.update(|_, cx| root.update(cx, |r, cx| {
             r.open_place(Place::Channel(id.into()));
             cx.notify();
@@ -207,11 +207,11 @@ fn timing_click_into_the_1000_post_thread(cx: &mut TestAppContext) {
     let n: usize = std::env::var("CLICKS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
     println!("text system: {}", if std::env::var("GPUI_TEST_TEXT").is_ok_and(|v| v == "mac") { "Core Text" } else { "none (no shaping)" });
     let (root, cx) = open(cx);
-    cx.update(|_, cx| root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into()))));
+    cx.update(|_, cx| root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into()))));
     settle(cx);
     let (big, small) = cx.read_entity(&root, |r, _| {
         let ix = |t: &str| r.items.iter().position(|i| i.thread.as_deref() == Some(t));
-        (ix("thr_28818").expect("Planning in ch_2"), ix("thr_30001").expect("a small thread in ch_2"))
+        (ix("ch_28818").expect("Planning in grp_2"), ix("ch_30001").expect("a small thread in grp_2"))
     });
     // warm: fonts loaded, caches filled
     clicks(cx, &root, big, small, 5);

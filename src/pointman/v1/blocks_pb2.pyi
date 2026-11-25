@@ -526,12 +526,21 @@ class Ask(_message.Message):
         how: Ask.Answer.How
         def __init__(self, by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., how: _Optional[_Union[Ask.Answer.How, str]] = ...) -> None: ...
     class Choice(_message.Message):
-        __slots__ = ("options", "pick")
+        __slots__ = ("options", "pick", "sign_in")
+        class SignIn(_message.Message):
+            __slots__ = ("extension", "machine")
+            EXTENSION_FIELD_NUMBER: _ClassVar[int]
+            MACHINE_FIELD_NUMBER: _ClassVar[int]
+            extension: _refs_pb2.ExtensionRef
+            machine: _refs_pb2.MachineRef
+            def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
         OPTIONS_FIELD_NUMBER: _ClassVar[int]
         PICK_FIELD_NUMBER: _ClassVar[int]
+        SIGN_IN_FIELD_NUMBER: _ClassVar[int]
         options: _containers.RepeatedScalarFieldContainer[str]
         pick: int
-        def __init__(self, options: _Optional[_Iterable[str]] = ..., pick: _Optional[int] = ...) -> None: ...
+        sign_in: Ask.Choice.SignIn
+        def __init__(self, options: _Optional[_Iterable[str]] = ..., pick: _Optional[int] = ..., sign_in: _Optional[_Union[Ask.Choice.SignIn, _Mapping]] = ...) -> None: ...
     class Permission(_message.Message):
         __slots__ = ("rule", "list", "machine", "why", "result", "id", "file", "device")
         RULE_FIELD_NUMBER: _ClassVar[int]

@@ -21,16 +21,15 @@ def plant(env) -> dict:
         [(scene, )] = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchall()
         [(general, )] = conn.execute("SELECT id FROM channels WHERE name = 'general' AND workspace_id = 1").fetchall()
         [(proj, )] = conn.execute("SELECT id FROM items WHERE ref = 'MB'").fetchall()
-        thread = conn.execute("SELECT id FROM messages WHERE channel_id = ? ORDER BY id LIMIT 1", (general,)).fetchone()[0]
         with db.transaction(conn):
             def one(sql, args):
                 return conn.execute(sql + " RETURNING id", args).fetchone()[0]
             got = {
-                "call": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO calls (workspace_id, thread_id, channel_id, machine_id, state, started_by, started_at,
-                                                  updated_at) VALUES (1, ?, ?, (SELECT id FROM mc), 'live', ?, ?, ?)""",
-                            (thread, general, james, now, now)),
-                "run": one("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, started_at, activity)
-                              VALUES (?, ?, ?, 'running', ?, 'reading')""", (scene, general, thread, now)),
+                "call": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO calls (workspace_id, channel_id, machine_id, state, started_by, started_at,
+                                                  updated_at) VALUES (1, ?, (SELECT id FROM mc), 'live', ?, ?, ?)""",
+                            (general, james, now, now)),
+                "run": one("""INSERT INTO agent_runs (member_id, channel_id, status, started_at, activity)
+                              VALUES (?, ?, 'running', ?, 'reading')""", (scene, general, now)),
                 "job": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO requests (kind, status, progress, machine_id, created_at, updated_at, workspace_id)
                               VALUES ('blender.render', 'running', 0.5, (SELECT id FROM mc), ?, ?, 1)""", (now, now)),
                 "approval": one("""INSERT INTO approvals (workspace_id, person_id, machine_id, asked_by, command, summary,

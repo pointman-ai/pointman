@@ -17,7 +17,7 @@ use crate::{LiveBoard, State, Want};
 fn only_thread(st: &State, file: &str) -> Option<String> {
     let posts = &st.files.get(file)?.posts;
     let thread = |p: &pb::FilePost| {
-        p.thread.as_option().map(|t| t.id.clone()).or_else(|| p.post.as_option().and_then(|p| p.thread.as_option().map(|t| t.id.clone())))
+        p.channel.as_option().map(|t| t.id.clone()).or_else(|| p.post.as_option().and_then(|p| p.channel.as_option().map(|t| t.id.clone())))
     };
     let first = thread(posts.first()?)?;
     posts.iter().all(|p| thread(p).as_deref() == Some(first.as_str())).then_some(first)
@@ -143,7 +143,7 @@ mod tests {
         }
     }
 
-    /// A stand-in core with file_7 (an image, posted in thr_43983) and file_8 (posted in thr_43983 and thr_28818), each
+    /// A stand-in core with file_7 (an image, posted in ch_43983) and file_8 (posted in ch_43983 and ch_28818), each
     /// with one open note.
     fn core() -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core(move |method, path, req| {
@@ -161,9 +161,9 @@ mod tests {
                     (200, json!({"notes": [{"id": format!("note_{}1", &f[5..]), "file": {"id": f}, "version": {"id": "ver_71"}, "text": "halo",
                         "x": 0.2, "y": 0.3, "author": {"id": "mem_5", "name": "velocity"}}]}))
                 }
-                ("GET", "/files/file_7/posts") => (200, json!({"filePosts": [{"post": {"id": "post_2"}, "thread": {"id": "thr_43983"}}]})),
-                ("GET", "/files/file_8/posts") => (200, json!({"filePosts": [{"post": {"id": "post_2"}, "thread": {"id": "thr_43983"}},
-                    {"post": {"id": "post_3"}, "thread": {"id": "thr_28818"}}]})),
+                ("GET", "/files/file_7/posts") => (200, json!({"filePosts": [{"post": {"id": "post_2"}, "channel": {"id": "ch_43983"}}]})),
+                ("GET", "/files/file_8/posts") => (200, json!({"filePosts": [{"post": {"id": "post_2"}, "channel": {"id": "ch_43983"}},
+                    {"post": {"id": "post_3"}, "channel": {"id": "ch_28818"}}]})),
                 ("POST", "/notes") => (201, json!({"note": {"id": "note_99", "file": req["file"], "version": req["version"], "text": req["text"],
                     "x": req["x"], "y": req["y"], "author": {"id": "mem_1"}, "resolved": false}})),
                 ("PATCH", r) if r.starts_with("/notes/") => {
@@ -234,14 +234,14 @@ mod tests {
     /// it's refused before anything's sent, saying so.
     #[test]
     fn a_scratch_only_board_notes_only_files_in_the_scratch_thread() {
-        let (mut b, seen) = board(Writes::Thread("thr_43983".into()));
+        let (mut b, seen) = board(Writes::Thread("ch_43983".into()));
         assert!(b.add_note(pin("file_8", "here")).is_none());
         assert!(b.resolve_note("note_81", true).is_none());
         assert!(writes(&seen).is_empty(), "nothing left the machine: {:?}", writes(&seen));
         let said = b.take_refused();
-        assert_eq!(said, ["Not sent: Next writes only in thr_43983 (your note)"; 2]);
+        assert_eq!(said, ["Not sent: Next writes only in ch_43983 (your note)"; 2]);
         assert!(!b.notes("file_8")[0].resolved && b.notes("file_8").len() == 1, "nothing changed here");
-        assert!(b.add_note(pin("file_7", "here")).is_some(), "its only post is in thr_43983");
+        assert!(b.add_note(pin("file_7", "here")).is_some(), "its only post is in ch_43983");
         assert!(b.resolve_note("note_71", true).is_some());
         let w = writes(&seen);
         assert_eq!(w.len(), 2, "{w:?}");

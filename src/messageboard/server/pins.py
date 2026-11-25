@@ -1,7 +1,7 @@
-"""Links pinned to a thread: a post that's `/pin <link> [title]` pins it to the thread's title bar
-(both apps), and `/unpin <link or title>` takes it off. Agents see a thread's pins in
-get_thread(include_pins=true). As with /spawn, a post is the way in, so anyone (a person in the apps, an agent over
-MCP) can do it and the thread shows who did: the post itself becomes "📌 Pinned [title](link)".
+"""Links pinned to a channel: a post that's `/pin <link> [title]` pins it to the channel's title bar
+(both apps), and `/unpin <link or title>` takes it off. Agents see a channel's pins in
+get_channel(include_pins=true). As with /spawn, a post is the way in, so anyone (a person in the apps, an agent over
+MCP) can do it and the channel shows who did: the post itself becomes "📌 Pinned [title](link)".
 """
 
 from __future__ import annotations
@@ -45,42 +45,39 @@ def default_title(link: str) -> str:
     return re.sub(r"[-_]+", " ", re.sub(r"\.(html?|md)$", "", last)).strip()[:80] or u.netloc
 
 
-def listing(conn, thread_id: int) -> list[dict]:
-    rows = conn.execute("""SELECT p.url, p.title, p.created_at, m.handle FROM thread_pins p
-                           JOIN members m ON m.id = p.pinned_by WHERE p.thread_id = ? ORDER BY p.created_at, p.id""",
-                        (thread_id,)).fetchall()
+def listing(conn, channel_id: int) -> list[dict]:
+    rows = conn.execute("""SELECT p.url, p.title, p.created_at, m.handle FROM channel_pins p
+                           JOIN members m ON m.id = p.pinned_by WHERE p.channel_id = ? ORDER BY p.created_at, p.id""",
+                        (channel_id,)).fetchall()
     return [{"url": r["url"], "title": r["title"], "pinned_by": r["handle"], "pinned_at": r["created_at"]} for r in rows]
 
 
-def run(conn, actor_id: int, text: str, *, thread_id: int | None) -> int | None:
-    """A post that's a /pin or /unpin does that, and is posted as a note of it: returns the note's
+def run(conn, actor_id: int, text: str, *, channel_id: int) -> int | None:
+    """A post that's a /pin or /unpin does that, and is posted in the channel as a note of it: returns the note's
     id, or None if the text is an ordinary post."""
     parsed = parse(text)
     if parsed is None:
         return None
-    if thread_id is None:
-        raise board.BoardError("pins belong to a thread: post /pin in the thread")
-    root = board.message(conn, thread_id)
-    root_id = root["thread_id"] or root["id"]
-    board.writable(conn, root_id)
+    board.writable(conn, channel_id)
     action, target, title = parsed
     if action == "pin":
         title = title or default_title(target)
-        if conn.execute("SELECT 1 FROM thread_pins WHERE thread_id = ? AND url = ?", (root_id, target)).fetchone():
-            conn.execute("UPDATE thread_pins SET title = ? WHERE thread_id = ? AND url = ?", (title, root_id, target))
+        if conn.execute("SELECT 1 FROM channel_pins WHERE channel_id = ? AND url = ?", (channel_id, target)).fetchone():
+            conn.execute("UPDATE channel_pins SET title = ? WHERE channel_id = ? AND url = ?", (title, channel_id, target))
         else:
-            if conn.execute("SELECT COUNT(*) FROM thread_pins WHERE thread_id = ?", (root_id,)).fetchone()[0] >= MAX_PINS:
-                raise board.BoardError(f"a thread holds {MAX_PINS} pins: /unpin one first")
-            conn.execute("INSERT INTO thread_pins (thread_id, url, title, pinned_by, created_at) VALUES (?, ?, ?, ?, ?)",
-                         (root_id, target, title, actor_id, db.now()))
+            if conn.execute("SELECT COUNT(*) FROM channel_pins WHERE channel_id = ?",
+                            (channel_id,)).fetchone()[0] >= MAX_PINS:
+                raise board.BoardError(f"a channel holds {MAX_PINS} pins: /unpin one first")
+            conn.execute("INSERT INTO channel_pins (channel_id, url, title, pinned_by, created_at) VALUES (?, ?, ?, ?, ?)",
+                         (channel_id, target, title, actor_id, db.now()))
         body = f"📌 Pinned [{escape(title)}]({target})"
     else:
-        pin = next((p for p in listing(conn, root_id) if target in (p["url"], p["title"])), None)
+        pin = next((p for p in listing(conn, channel_id) if target in (p["url"], p["title"])), None)
         if pin is None:
             raise board.BoardError(f"nothing pinned here is “{target}”: /unpin takes a pinned link or its title")
-        conn.execute("DELETE FROM thread_pins WHERE thread_id = ? AND url = ?", (root_id, pin["url"]))
+        conn.execute("DELETE FROM channel_pins WHERE channel_id = ? AND url = ?", (channel_id, pin["url"]))
         body = f"Unpinned [{escape(pin['title'])}]({pin['url']})"
-    return board.post(conn, root["channel_id"], actor_id, body, thread_id=root_id,
+    return board.post(conn, channel_id, actor_id, body,
                       meta={"pin": {"action": action, "url": target if action == "pin" else pin["url"]}})
 
 

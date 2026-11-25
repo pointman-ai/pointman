@@ -25,6 +25,8 @@ mod media;
 /// the Inbox, Needs you, Asked of you and records item by item (VEL-82)
 mod notify;
 pub mod open;
+/// VEL-176: how long a thread's or a side thread's first open waited for its posts, said in the log
+mod open_timer;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
 /// with its test of every case in proto/fixtures/panes/edits.json.
 #[path = "../../../../node/src/extensions/pane_edits.rs"]
@@ -33,6 +35,7 @@ mod panes;
 mod pins;
 pub mod places;
 mod posts;
+mod project_channels;
 mod post_tasks;
 mod search;
 // dd-chips (VEL-102): a secret's value revealed to this device
@@ -117,7 +120,14 @@ use zeroize::Zeroizing;
 enum Want {
     Everything,
     Lists,
-    Threads(String),
+    /// a channel that isn't in your list (GetChannel)
+    Channel(String),
+    /// your groups (ListGroups; sidebar_writes.rs)
+    Groups,
+    /// the channels you're not in, with these words (BrowseChannels; sidebar_writes.rs)
+    Browse(String),
+    /// a project's channels, by its id or key (ListChannels' `item`; project_channels.rs)
+    ProjectChannels(String),
     Posts(String),
     Tasks(String),
     /// dd-tasks (VEL-164): one task by its id or ref that no held list has, for a link or a search result (GetTask)
@@ -130,6 +140,8 @@ enum Want {
     Run(String),
     Attention,
     Read(String),
+    /// a post's thread read, all of it (UpdateThreadReadState)
+    ReadThread(String),
     /// your terminals open now (ListTerminals)
     Terminals,
     /// the workspace's nodes, online or not (ListNodes)
@@ -148,7 +160,7 @@ enum Want {
     Today,
     /// the thread a post is in, for a link that names the post alone (GetPost)
     PostThread(String),
-    /// a post's side thread (thread, root): ListPosts with `side_of` (sides.rs)
+    /// a post's side thread (thread, root): ListPosts with `in_thread` (sides.rs)
     Side(String, String),
     /// the side threads you follow (ListFollows; writes.rs)
     Follows,
@@ -166,7 +178,7 @@ enum Want {
     WorkflowSchema,
     /// what a workflow's trigger saw lately, newest first (ListWorkflowEvents): the editor's Filter's sample events
     WorkflowEvents(String),
-    /// a thread's files (ListThreadFiles; files.rs)
+    /// a thread's files (ListChannelFiles; files.rs)
     ThreadFiles(String),
     /// a file, its notes and the posts it's on (GetFile, ListNotes, ListFilePosts; files.rs)
     File(String),
@@ -198,11 +210,13 @@ struct State {
     channels: Vec<Channel>,
     projects: Vec<Project>,
     panes: Vec<Pane>,
-    /// channel id -> its threads
-    threads: HashMap<String, Vec<Thread>>,
-    /// channel id -> how its last ListThreads went (`threads_load`); none: core hasn't answered yet (Loading)
-    thread_loads: HashMap<String, ListLoad>,
-    /// thread id -> its newest reply as its row says it, from ListThreads' `linked` (`thread_last_post`)
+    /// how the last ListChannels went (`channels_load`); None: core hasn't answered yet (Loading)
+    channels_load: Option<ListLoad>,
+    /// your groups and Browse channels (sidebar_writes.rs)
+    sidebar: sidebar_writes::Kept,
+    /// projects' channels, by the project as asked (project_channels.rs)
+    project_channels: project_channels::Kept,
+    /// channel id -> its newest post as its row says it, from ListChannels' `linked` (`thread_last_post`)
     last_posts: HashMap<String, LastPost>,
     /// how the last ListProjects went (`projects_load`); None: core hasn't answered yet (Loading)
     projects_load: Option<ListLoad>,
@@ -227,8 +241,10 @@ struct State {
     needs_you: Vec<String>,
     /// the same lists item by item, with Asked of you and Needs you's records (notify.rs)
     attention: notify::Kept,
-    /// Threads asked for from outside the cached channels (an inbox's thread of a channel not loaded yet).
-    extra: HashMap<String, Thread>,
+    /// channels that aren't in your list, read one by one (GetChannel): the Inbox's, a link's, one you've left
+    extra: HashMap<String, Channel>,
+    /// channels core didn't give (gone, or not yours to see), so they aren't asked for again until a full load
+    channels_gone: HashSet<String>,
     /// your terminals open now, from all your devices
     terminals: Vec<Terminal>,
     /// the workspace's nodes: whether each is online says whether its machine's terminals are Away
@@ -290,6 +306,8 @@ struct State {
     pins: Option<Vec<next_board::Pin>>,
     /// the roots whose side threads you follow (ListFollows); None until core has said
     follows: Option<Vec<String>>,
+    /// the same, as the Threads list shows them (next_board::followed)
+    followed: Option<Vec<next_board::followed::Followed>>,
     /// lines for writes core turned down, each put back already (writes.rs), until the app takes them
     refused: Vec<String>,
     /// MB-944: post id -> why core turned down your answer to its ask, said on its card (posts.rs `turned_down`)
@@ -304,8 +322,8 @@ struct State {
     epics: HashMap<String, Vec<Epic>>,
     /// everything added to the workspace (ListExtensions), MCP servers' saves shown at once; None until core has said
     extensions: Option<Vec<pb::Extension>>,
-    /// thread id -> its files, as ListThreadFiles gave them (files.rs)
-    thread_files: HashMap<String, pb::ListThreadFilesResponse>,
+    /// thread id -> its files, as ListChannelFiles gave them (files.rs)
+    thread_files: HashMap<String, pb::ListChannelFilesResponse>,
     /// file id -> it, its notes and the posts it's on, as last read (files.rs)
     files: HashMap<String, files::Read>,
     /// the last few searches, by their words (search.rs)
@@ -349,6 +367,8 @@ struct Shared {
     /// what a screen waits on (a thread's posts and side threads, a channel's threads, Today): a loader of their own
     /// (VEL-64, VEL-66), so they don't wait behind the first load
     post_wants: Mutex<Sender<Want>>,
+    /// VEL-176: when a thread's posts or a side thread were first asked for, until they're shown (open_timer.rs)
+    asked_at: open_timer::AskedAt,
     /// the channels a screen shows, the first first (`load_first`): their threads come first in the first load
     first: Mutex<Vec<String>>,
     /// the terminals opened from here, by id
@@ -426,7 +446,7 @@ impl Shared {
         match w {
             // where a post is (GetPost, for a link) too: a link waits for it, and on the loader it waited behind the
             // first load's other channels, past the link's wait (VEL-95)
-            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Threads(_) | Want::Search(_) | Want::PostThread(_) => {
+            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Channel(_) | Want::Browse(_) | Want::ProjectChannels(_) | Want::Search(_) | Want::PostThread(_) => {
                 let _ = self.post_wants.lock().unwrap().send(w);
             }
             Want::Stop => {
@@ -442,6 +462,7 @@ impl Shared {
     /// Asks once while it's pending: the cache says what's been asked for and not yet loaded.
     fn want_once(&self, w: Want) {
         if self.state.lock().unwrap().asked.insert(w.clone()) {
+            open_timer::asked(self, &w);
             self.want(w);
         }
     }
@@ -465,18 +486,14 @@ fn ws(id: &str) -> Value {
 fn run_command_request(command: &str, args: &str, thread: Option<&str>) -> Value {
     let mut req = json!({"command": command, "args": args});
     if let Some(t) = thread {
-        req["thread"] = ws(t);
+        req["channel"] = ws(t);
     }
     req
 }
 
-/// `{"id": …}` for an id (`thr_1`), `{"name": …}` for a name or key (`VEL`).
+/// `{"id": …}` for an id (`ch_1`), `{"name": …}` for a name or key (`VEL`).
 fn reference(text: &str, prefix: &str) -> Value {
     if text.starts_with(prefix) { json!({"id": text}) } else { json!({"name": text}) }
-}
-
-fn secs(t: &pb::Thread) -> i64 {
-    t.last_post_at.as_option().map_or(0, |t| t.seconds)
 }
 
 impl LiveBoard {
@@ -504,6 +521,7 @@ impl LiveBoard {
             me_tries: AtomicU32::new(0),
             wants: Mutex::new(tx),
             post_wants: Mutex::new(post_tx),
+            asked_at: Default::default(),
             first: Mutex::default(),
             opened: Mutex::default(),
             early: Mutex::default(),
@@ -832,7 +850,7 @@ fn failed(e: &pointman_client::Error) -> ListLoad {
     ListLoad::Failed { why, offline: matches!(e, E::Network(_)) }
 }
 
-/// A thread's newest reply for its row, as Swift's `V1Models.thread` reads it: `linked.posts[thread.last_post]`, its
+/// A channel's newest post for its row: `linked.posts[channel.last_post]`, its
 /// author in `linked.members` (none without them), the first line of its preview.
 fn last_post_of(t: &Thread, linked: &pb::Linked) -> Option<LastPost> {
     let id = &t.last_post.as_option()?.id;
@@ -993,16 +1011,9 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             // posts are drawn again only when the board's version moves (VEL-170)
             shared.changed();
             lists(shared, client)?;
-            // the sidebar shows its channels now, and the app says which are in view (load_first) before their threads
+            // the sidebar shows its channels now; one core wouldn't give before may be there now
+            shared.state.lock().unwrap().channels_gone.clear();
             shared.changed();
-            let ids: Vec<String> = shared.state.lock().unwrap().channels.iter().map(|c| c.id.clone()).collect();
-            // the channels in view first (VEL-66): up to IN_VIEW of them before the inbox and the rest of the first load,
-            // the others' threads after it, in the background. A channel whose threads didn't come is its own trouble,
-            // not the whole first load's.
-            let taken: Mutex<std::collections::HashSet<String>> = Mutex::default();
-            for (id, e) in threads_of_all(shared, client, &ids, IN_VIEW, &taken) {
-                eprintln!("pointman-next: {id}'s threads: {e}");
-            }
             attention(shared, client)?;
             // what a view had asked for before this load
             for t in were_posts {
@@ -1019,7 +1030,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             let sides: Vec<(String, String)> =
                 shared.state.lock().unwrap().sides.iter().map(|(root, s)| (s.thread.clone(), root.clone())).collect();
             for (t, root) in sides {
-                if let Err(e) = sides::side_of(shared, client, &t, &root) {
+                if let Err(e) = sides::in_thread(shared, client, &t, &root) {
                     eprintln!("pointman-next: {root}'s side thread: {e}");
                 }
             }
@@ -1060,7 +1071,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                         let _ = device_of(shared, &c);
                     });
                 }
-                for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions, Want::Layout] {
+                for w in [Want::Groups, Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions, Want::Layout] {
                     let c = client.clone();
                     s.spawn(move || {
                         if let Err(e) = serve(shared, &c, &w) {
@@ -1073,12 +1084,10 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             if shared.state.lock().unwrap().today.is_some() {
                 shared.want(Want::Today);
             }
+            // projects' channels again when next shown (what changed meanwhile came with no event)
+            project_channels::stale(shared);
             shared.state.lock().unwrap().loaded = true;
             shared.changed();
-            // and the rest of the channels' threads, behind a screen that's usable already
-            for (id, e) in threads_of_all(shared, client, &ids, usize::MAX, &taken) {
-                eprintln!("pointman-next: {id}'s threads: {e}");
-            }
             Ok(())
         }
         Want::Terminals => terminals_of(shared, client),
@@ -1093,10 +1102,13 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Layout => layout::read(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
         Want::Lists => lists(shared, client),
-        Want::Threads(c) => threads(shared, client, c),
+        Want::Channel(c) => channel_of(shared, client, c),
+        Want::Groups => sidebar_writes::list(shared, client),
+        Want::Browse(q) => sidebar_writes::browse_now(shared, client, q),
+        Want::ProjectChannels(p) => project_channels::load(shared, client, p),
         Want::Posts(t) => posts_of(shared, client, t),
         Want::AtWork(t) => at_work::load(shared, client, t),
-        Want::Side(t, root) => sides::side_of(shared, client, t, root),
+        Want::Side(t, root) => sides::in_thread(shared, client, t, root),
         Want::Members => create::members_of(shared, client),
         Want::Extensions => mcp_writes::extensions_of(shared, client),
         Want::Workflows => workflow_writes::workflows_of(shared, client),
@@ -1119,7 +1131,11 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Agent(h) => profiles::agent_of(shared, client, h),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
-            let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
+            let _: Value = call(client, "UpdateChannelReadState", json!({"channel": ws(t)}))?;
+            Ok(())
+        }
+        Want::ReadThread(root) => {
+            let _: Value = call(client, "UpdateThreadReadState", json!({"post": ws(root)}))?;
             Ok(())
         }
         Want::Health => health_fix::health_of(shared, client),
@@ -1138,113 +1154,81 @@ fn lists(shared: &Shared, client: &Client) -> Result<(), String> {
     // the three at once (VEL-66: each is a round trip to the board, and none needs another's answer)
     let (channels, projects, panes) = std::thread::scope(|s| {
         let (c1, c2, c3) = (client.clone(), client.clone(), client.clone());
-        let channels = s.spawn(move || call_as::<pb::ListChannelsResponse>(&c1, "ListChannels", json!({"page": {"limit": 200}})));
+        let channels = s.spawn(move || channels_of(&c1));
         let projects = s.spawn(move || call_as::<pb::ListProjectsResponse>(&c2, "ListProjects", json!({})));
         let panes = s.spawn(move || call::<pb::ListPanesResponse>(&c3, "ListPanes", json!({"page": {"limit": 100}})).unwrap_or_default());
         (channels.join().unwrap(), projects.join().unwrap(), panes.join().unwrap())
     });
-    let mut channels = channels.map_err(projects_failed)?;
+    let (mut channels, last) = channels.map_err(|e| {
+        shared.state.lock().unwrap().channels_load = Some(failed(&e));
+        projects_failed(e)
+    })?;
     let projects = projects.map_err(projects_failed)?;
-    channels.channels.sort_by_key(|c| std::cmp::Reverse(c.last_post_at.as_option().map_or(0, |t| t.seconds)));
+    channels.sort_by_key(|c| std::cmp::Reverse(c.last_post_at.as_option().map_or(0, |t| t.seconds)));
     let mut st = shared.state.lock().unwrap();
-    st.channels = channels.channels;
+    st.channels = channels;
+    st.channels_load = Some(ListLoad::Loaded);
+    st.last_posts = last;
     st.projects = projects.projects;
     st.projects_load = Some(ListLoad::Loaded);
     st.panes = panes.panes;
     Ok(())
 }
 
-/// Channels whose threads the first load lists at once (VEL-66): a real board answers a ListThreads in about 0.3 s,
-/// most of it the network's, so 45 channels one at a time took about 13 s.
+/// Reads sent at once (VEL-66): a real board answers one in about 0.3 s, most of it the network's.
 static AT_ONCE: AtomicUsize = AtomicUsize::new(6);
 
-/// Channels whose threads the first load lists before it's done (VEL-66): about what a sidebar shows. The rest come
-/// after, in the background.
-const IN_VIEW: usize = 24;
+/// The most channels of yours read: ten pages.
+const CHANNELS_PAGES: usize = 10;
 
-/// Up to `most` more channels' threads (none already `taken`), AT_ONCE at a time, each on the client's kept
-/// connections: those that failed, and why. The next one listed is always the first not yet taken among those the app
-/// says are in view (`load_first`: the open channel, then the sidebar's), then the rest in their order (VEL-66).
-fn threads_of_all(
-    shared: &Shared,
-    client: &Client,
-    ids: &[String],
-    most: usize,
-    taken: &Mutex<std::collections::HashSet<String>>,
-) -> Vec<(String, String)> {
-    let failed: Mutex<Vec<(String, String)>> = Mutex::default();
-    let listed = std::sync::atomic::AtomicUsize::new(0);
-    let next = || {
-        if listed.fetch_add(1, Ordering::Relaxed) >= most {
-            return None;
-        }
-        let first = shared.first.lock().unwrap().clone();
-        let mut taken = taken.lock().unwrap();
-        let id = first.iter().filter(|c| ids.contains(c)).chain(ids.iter()).find(|c| !taken.contains(*c))?.clone();
-        taken.insert(id.clone());
-        Some(id)
-    };
-    std::thread::scope(|s| {
-        for _ in 0..AT_ONCE.load(Ordering::Relaxed).min(ids.len()) {
-            let (client, failed, next) = (client.clone(), &failed, &next);
-            s.spawn(move || {
-                while let Some(id) = next() {
-                    if shared.stopped.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    match threads(shared, &client, &id) {
-                        // its threads show as they come (the middle column, the inbox's threads)
-                        Ok(()) => shared.changed(),
-                        Err(e) => failed.lock().unwrap().push((id, e)),
-                    }
-                }
-            });
-        }
-    });
-    failed.into_inner().unwrap()
-}
-
-/// Core gives at most this many threads a page (ListThreads refuses more: "page.limit: 1 to 100").
-const THREADS_PAGE: i32 = 100;
-/// A channel's newest threads kept: two pages.
-const THREADS_KEPT: usize = 200;
-
-/// A channel's threads, newest first: a page at a time, up to THREADS_KEPT, with each one's last post from its page's
-/// `linked`. Its load (`threads_load`) is Loaded once they're in; a page that fails makes it Failed, and the threads
-/// already here stay.
-fn threads(shared: &Shared, client: &Client, channel: &str) -> Result<(), String> {
+/// Your channels and DMs, every page (ListChannels), and each one's newest post for its row, from the page's `linked`.
+fn channels_of(client: &Client) -> Result<(Vec<Channel>, HashMap<String, LastPost>), pointman_client::Error> {
     let mut all = vec![];
     let mut last: HashMap<String, LastPost> = HashMap::new();
     let mut after: Option<String> = None;
-    while all.len() < THREADS_KEPT {
-        let mut page = json!({"limit": THREADS_PAGE});
+    for _ in 0..CHANNELS_PAGES {
+        let mut page = json!({"limit": 200});
         if let Some(a) = &after {
             page["after"] = json!(a);
         }
-        let got: pb::ListThreadsResponse = call_as(client, "ListThreads", json!({"channel": ws(channel), "page": page})).map_err(|e| {
-            shared.state.lock().unwrap().thread_loads.insert(channel.to_string(), failed(&e));
-            e.to_string()
-        })?;
+        let got: pb::ListChannelsResponse = call_as(client, "ListChannels", json!({"page": page}))?;
         if let Some(linked) = got.linked.as_option() {
-            last.extend(got.threads.iter().filter_map(|t| last_post_of(t, linked).map(|p| (t.id.clone(), p))));
+            last.extend(got.channels.iter().filter_map(|c| last_post_of(c, linked).map(|p| (c.id.clone(), p))));
         }
-        all.extend(got.threads);
-        match got.page.next.clone() {
-            Some(n) if !n.is_empty() => after = Some(n),
-            _ => break,
+        all.extend(got.channels);
+        match got.page.next.clone().filter(|n| !n.is_empty()) {
+            Some(n) => after = Some(n),
+            None => break,
         }
     }
-    all.sort_by_key(|t| std::cmp::Reverse(secs(t)));
-    let mut st = shared.state.lock().unwrap();
-    for t in &all {
-        match last.remove(&t.id) {
-            Some(p) => st.last_posts.insert(t.id.clone(), p),
-            None => st.last_posts.remove(&t.id),
-        };
+    Ok((all, last))
+}
+
+/// GetChannel: one that isn't in your list (the Inbox's, a link's). One core doesn't give isn't asked for again until
+/// the next full load.
+fn channel_of(shared: &Shared, client: &Client, channel: &str) -> Result<(), String> {
+    let got: Result<pb::GetChannelResponse, pointman_client::Error> = call_as(client, "GetChannel", json!({"channel": ws(channel)}));
+    match got {
+        Ok(got) => {
+            let mut st = shared.state.lock().unwrap();
+            match got.channel.into_option() {
+                Some(c) => {
+                    st.extra.insert(channel.to_string(), c);
+                }
+                None => {
+                    st.channels_gone.insert(channel.to_string());
+                }
+            }
+            Ok(())
+        }
+        Err(e) => {
+            // (with core out of reach it's asked for again once the board is back)
+            if matches!(e, pointman_client::Error::Status { .. }) {
+                shared.state.lock().unwrap().channels_gone.insert(channel.to_string());
+            }
+            Err(e.to_string())
+        }
     }
-    st.threads.insert(channel.to_string(), all);
-    st.thread_loads.insert(channel.to_string(), ListLoad::Loaded);
-    Ok(())
 }
 
 /// A thread opened with nothing here yet: its newest posts first, enough to fill a window (VEL-64).
@@ -1262,13 +1246,16 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
     let showing = !shared.state.lock().unwrap().posts.contains_key(thread);
     let (mut posts, mut activity): (Vec<Post>, Vec<PostActivity>) = (vec![], vec![]);
     let mut after: Option<String> = None;
+    let started = std::time::Instant::now();
+    let mut calls = 0;
     for n in 0..MOST_PAGES {
         let mut page = json!({"limit": if n == 0 && showing { FIRST_PAGE } else { OLDER_PAGE }});
         if let Some(a) = &after {
             page["after"] = json!(a);
         }
         let got: pb::ListPostsResponse =
-            call(client, "ListPosts", json!({"thread": ws(thread), "order": "ORDER_NEWEST", "page": page}))?;
+            call(client, "ListPosts", json!({"channel": ws(thread), "order": "ORDER_NEWEST", "page": page}))?;
+        calls += 1;
         // a page comes newest first: oldest first here, before the newer posts already read
         let mut older = got.posts;
         older.reverse();
@@ -1284,6 +1271,7 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
             st.activity.insert(thread.to_string(), activity.clone());
             drop(st);
             shared.changed();
+            open_timer::shown(shared, &Want::Posts(thread.to_string()), started, posts.len());
         }
         match next {
             Some(n) => after = Some(n),
@@ -1293,8 +1281,13 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
     let mut st = shared.state.lock().unwrap();
     // what a write still on its way shows, in place of core's answer from before it (posts.rs)
     posts::overlay(&st, &mut posts);
+    let count = posts.len();
     st.posts.insert(thread.to_string(), Arc::new(posts));
     st.activity.insert(thread.to_string(), activity);
+    drop(st);
+    // a thread of one page is shown now; one of several was at its first (said once: the first takes the entry)
+    open_timer::shown(shared, &Want::Posts(thread.to_string()), started, count);
+    open_timer::read(thread, showing, started, count, calls);
     Ok(())
 }
 
@@ -1352,8 +1345,8 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     let ids = |posts: Vec<&Post>| -> Vec<String> {
         let mut out: Vec<String> = vec![];
         for p in posts {
-            if !p.thread.id.is_empty() && !out.contains(&p.thread.id) {
-                out.push(p.thread.id.clone());
+            if !p.channel.id.is_empty() && !out.contains(&p.channel.id) {
+                out.push(p.channel.id.clone());
             }
         }
         out
@@ -1370,10 +1363,8 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
             let (client, next, missing) = (client.clone(), &next, &missing);
             s.spawn(move || {
                 while let Some(id) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Ok(t) = call::<pb::GetThreadResponse>(&client, "GetThread", json!({"thread": ws(id)})) {
-                        if let Some(t) = t.thread.into_option() {
-                            shared.state.lock().unwrap().extra.insert(id.clone(), t);
-                        }
+                    if let Err(e) = channel_of(shared, &client, id) {
+                        eprintln!("pointman-next: {id}: {e}");
                     }
                 }
             });
@@ -1391,7 +1382,7 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
 }
 
 fn find<'a>(st: &'a State, id: &str) -> Option<&'a Thread> {
-    st.threads.values().flatten().find(|t| t.id == id).or_else(|| st.extra.get(id))
+    st.channels.iter().find(|t| t.id == id).or_else(|| st.extra.get(id))
 }
 
 // ---------------------------------------------------------------- the events
@@ -1435,6 +1426,7 @@ fn follow(
             }
             // behind, or reconnected: what's cached may be stale
             Err(pointman_client::Error::Gap(_)) => {
+                open_timer::gap(shared.state.lock().unwrap().posts.len());
                 shared.want(Want::Everything);
                 traces::rehold(&shared);
             }
@@ -1488,8 +1480,8 @@ fn route(shared: &Shared, frame: Value) {
 
 fn apply(shared: &Shared, event: pb::Event) {
     use pb::event::Payload as P;
-    let thread = event.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
-    let channel = event.channel.as_option().map(|c| c.id.clone()).unwrap_or_default();
+    // (Next's own name for a channel: VEL-186)
+    let thread = event.channel.as_option().map(|c| c.id.clone()).unwrap_or_default();
     match event.payload {
         // one of your devices changed: this Mac's may have been let in
         Some(P::DeviceUpdated(_)) => {
@@ -1519,7 +1511,7 @@ fn apply(shared: &Shared, event: pb::Event) {
         // a held trace's run did more, or one started or ended: its newest page again
         Some(P::RunEvents(_)) => traces::heard(shared, Some(thread.as_str()).filter(|t| !t.is_empty())),
         Some(P::RunUpdated(r)) => {
-            let of = r.run.as_option().and_then(|run| run.thread.as_option()).map(|t| t.id.clone()).filter(|t| !t.is_empty());
+            let of = r.run.as_option().and_then(|run| run.channel.as_option()).map(|t| t.id.clone()).filter(|t| !t.is_empty());
             traces::heard(shared, of.as_deref().or(Some(thread.as_str()).filter(|t| !t.is_empty())));
             // VEL-145: the thread's run rows (at_work.rs)
             if let Some(run) = r.run.into_option() {
@@ -1542,7 +1534,7 @@ fn apply(shared: &Shared, event: pb::Event) {
             }
             None => shared.want(Want::Nodes),
         },
-        // into the main stream, or its side thread, or both (`also_in_thread`): sides.rs
+        // into the main stream, or its side thread, or both (`also_in_channel`): sides.rs
         Some(P::PostCreated(p)) => {
             let p = *p;
             if let Some(post) = p.post.into_option() {
@@ -1551,10 +1543,7 @@ fn apply(shared: &Shared, event: pb::Event) {
                 sides::keep(shared, post, p.activity.into_option());
             }
             shared.changed();
-            // the threads' counts and order, the channels' badges, the inbox
-            if !channel.is_empty() {
-                shared.want(Want::Threads(channel));
-            }
+            // the channels' counts and order, the inbox
             shared.want(Want::Lists);
             shared.want(Want::Attention);
         }
@@ -1570,11 +1559,19 @@ fn apply(shared: &Shared, event: pb::Event) {
             sides::changed(shared, None, p.activity.into_option());
             shared.changed();
         }
-        // a side thread's line, as core has it now
-        Some(P::SideUpdated(s)) => {
-            if let Some(root) = s.root.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty()) {
-                sides::side_updated(shared, &thread, &root, s.side.clone().into_option());
-                shared.changed();
+        // a thread's line under its first post, as core has it now
+        Some(P::ThreadUpdated(t)) => {
+            if let Some(line) = t.thread.clone().into_option() {
+                let root = line.post.as_option().map(|r| r.id.clone()).unwrap_or_default();
+                if !root.is_empty() {
+                    let line = Some(line).filter(|l| l.replies > 0);
+                    sides::side_updated(shared, &thread, &root, line);
+                    shared.changed();
+                    // one you follow: its row in Threads
+                    if shared.state.lock().unwrap().follows.as_ref().is_some_and(|l| l.iter().any(|r| *r == root)) {
+                        shared.want(Want::Follows);
+                    }
+                }
             }
         }
         Some(P::PostDeleted(p)) => {
@@ -1592,25 +1589,32 @@ fn apply(shared: &Shared, event: pb::Event) {
             }
         }
         // VEL-145: who's in it now, and what's going on in it now (at_work.rs); the status's lists too, as before
-        Some(P::ThreadPresent(p)) => at_work::present(shared, &thread, p.present),
-        Some(P::ThreadStatus(st)) => {
+        Some(P::ChannelPresent(p)) => at_work::present(shared, &thread, p.present),
+        Some(P::ChannelStatus(st)) => {
             at_work::status(shared, &thread, st.status);
-            if !channel.is_empty() {
-                shared.want(Want::Threads(channel));
+            shared.want(Want::Lists);
+            shared.want(Want::Attention);
+        }
+        Some(p @ (P::ChannelCreated(_) | P::ChannelRead(_) | P::ThreadRead(_))) => {
+            if matches!(p, P::ChannelCreated(_)) {
+                project_channels::stale(shared);
             }
             shared.want(Want::Lists);
             shared.want(Want::Attention);
         }
-        Some(P::ThreadCreated(_)) | Some(P::ThreadRead(_)) => {
-            if !channel.is_empty() {
-                shared.want(Want::Threads(channel));
+        // one that isn't in your list is read again when it's held
+        Some(P::ChannelUpdated(_) | P::ChannelArchived(_) | P::ChannelRestored(_)) => {
+            project_channels::stale(shared);
+            if shared.state.lock().unwrap().extra.contains_key(&thread) {
+                shared.want(Want::Channel(thread));
             }
             shared.want(Want::Lists);
-            shared.want(Want::Attention);
         }
-        Some(
-            P::ChannelUpdated(_) | P::ChannelDeleted(_) | P::ChannelRestored(_) | P::ProjectUpdated(_) | P::ProjectArchived(_),
-        ) => shared.want(Want::Lists),
+        // someone joined or left: you, on another device, or someone else (your list says which are yours)
+        Some(P::ChannelMembers(_)) => shared.want(Want::Lists),
+        // a group of yours changed, here or on another device
+        Some(P::GroupUpdated(_)) => shared.want(Want::Groups),
+        Some(P::ProjectUpdated(_) | P::ProjectArchived(_)) => shared.want(Want::Lists),
         // dd-tasks (VEL-164): a task made, changed or moved, as it is now, in its project's list (a task made since
         // the list was read couldn't be opened from a link or a search)
         Some(P::ItemCreated(i)) => {
@@ -1677,34 +1681,32 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().channels.clone()
     }
 
-    /// Your groups (VEL-104): your setting `app.sidebar.groups`, as GetConfig gave it (sidebar_writes.rs).
-    fn groups(&self) -> Vec<Group> {
-        sidebar_writes::kept(&self.shared.state.lock().unwrap()).into_iter().map(|g| Group { name: g.name, channels: g.channels }).collect()
+    fn channels_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().channels_load.clone().unwrap_or(ListLoad::Loading)
     }
 
-    fn threads(&self, channel: &str) -> Vec<Thread> {
+    /// One of yours, else one read by itself: asked for the first time (GetChannel), unless core has said it has none.
+    fn channel(&self, id: &str) -> Option<Channel> {
         let st = self.shared.state.lock().unwrap();
-        match st.threads.get(channel) {
-            Some(t) => t.clone(),
-            None => {
-                drop(st);
-                self.shared.want_once(Want::Threads(channel.to_string()));
-                vec![]
-            }
+        if let Some(c) = find(&st, id) {
+            return Some(c.clone());
         }
+        let one = id.strip_prefix("ch_").is_some_and(|n| n.parse::<u64>().is_ok());
+        let ask = one && st.loaded && !st.channels_gone.contains(id);
+        drop(st);
+        if ask {
+            self.shared.want_once(Want::Channel(id.to_string()));
+        }
+        None
+    }
+
+    /// Your groups, as ListGroups gave them (sidebar_writes.rs).
+    fn groups(&self) -> Vec<Group> {
+        self.shared.state.lock().unwrap().sidebar.groups.clone()
     }
 
     fn thread_last_post(&self, thread: &str) -> Option<LastPost> {
         self.shared.state.lock().unwrap().last_posts.get(thread).cloned()
-    }
-
-    /// The channels a screen shows, the first first: the first load lists their threads before the rest's (VEL-66).
-    fn load_first(&self, channels: &[String]) {
-        *self.shared.first.lock().unwrap() = channels.to_vec();
-    }
-
-    fn threads_load(&self, channel: &str) -> ListLoad {
-        self.shared.state.lock().unwrap().thread_loads.get(channel).cloned().unwrap_or(ListLoad::Loading)
     }
 
     /// Loading until core first answers GetToday; Failed (why, offline) when one fails, Today as it was still shown.
@@ -2069,7 +2071,7 @@ impl Board for LiveBoard {
         }
     }
 
-    /// A post's side thread, from what's loaded; the first time, it's loaded (ListPosts with `side_of`), and meanwhile
+    /// A post's side thread, from what's loaded; the first time, it's loaded (ListPosts with `in_thread`), and meanwhile
     /// it's the root alone when the main stream has it.
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
         let st = self.shared.state.lock().unwrap();
@@ -2104,7 +2106,7 @@ impl Board for LiveBoard {
         self.send(thread, Outgoing { text: text.into(), ..Default::default() }).ok()
     }
 
-    /// Sends it with the post it answers and the side thread it goes in (CreatePost's reply_to and side_of), and waits
+    /// Sends it with the post it answers and the side thread it goes in (CreatePost's reply_to and in_thread), and waits
     /// for core's answer (one round trip): the post as core has it, kept where it belongs (sides::keep). Its files go
     /// up first, on this thread (uploads.rs); the reply box starts them as they're attached, and sends with
     /// `send_uploaded`.
@@ -2123,12 +2125,19 @@ impl Board for LiveBoard {
             return Err(SendError(why));
         }
         let blocks = uploads::blocks(self, thread, &out, tickets).map_err(SendError)?;
-        let mut req = json!({"thread": ws(thread), "blocks": blocks});
+        // in a post's thread, or in the channel itself: one or the other, as core takes it
+        let mut req = json!({"blocks": blocks});
+        match &out.in_thread {
+            Some(p) => {
+                req["inThread"] = ws(p);
+                if out.also_in_channel {
+                    req["alsoInChannel"] = json!(true);
+                }
+            }
+            None => req["channel"] = ws(thread),
+        }
         if let Some(p) = &out.reply_to {
             req["replyTo"] = ws(p);
-        }
-        if let Some(p) = &out.side_of {
-            req["sideOf"] = ws(p);
         }
         let done: Result<pb::CreatePostResponse, String> = call(&self.client, "CreatePost", req);
         let why = match done {
@@ -2175,21 +2184,13 @@ impl Board for LiveBoard {
     fn read(&mut self, thread: &str) {
         {
             let mut st = self.shared.state.lock().unwrap();
-            let (mut unread, mut mentions, mut channel) = (0, 0, String::new());
-            for (c, list) in st.threads.iter_mut() {
-                for t in list.iter_mut().filter(|t| t.id == thread) {
-                    (unread, mentions, channel) = (t.unread, t.mentions, c.clone());
-                    t.unread = 0;
-                    t.mentions = 0;
-                }
+            for c in st.channels.iter_mut().filter(|c| c.id == thread) {
+                c.unread = 0;
+                c.mentions = 0;
             }
-            if let Some(t) = st.extra.get_mut(thread) {
-                t.unread = 0;
-                t.mentions = 0;
-            }
-            if let Some(ch) = st.channels.iter_mut().find(|c| c.id == channel) {
-                ch.unread = (ch.unread - unread.min(ch.unread)).max(0);
-                ch.mentions = (ch.mentions - mentions.min(ch.mentions)).max(0);
+            if let Some(c) = st.extra.get_mut(thread) {
+                c.unread = 0;
+                c.mentions = 0;
             }
             st.inbox.retain(|id| id != thread);
             // VEL-160: Needs you stays as core has it: a decision waits until it's answered or Done, not until its
@@ -2207,6 +2208,36 @@ impl Board for LiveBoard {
         }
     }
 
+    /// Its line's unread here at once, then core; nothing to say when nothing was unread.
+    fn read_thread(&mut self, channel: &str, root: &str) {
+        let had = {
+            let mut st = self.shared.state.lock().unwrap();
+            let st = &mut *st;
+            let mut had = false;
+            let lists = st.activity.values_mut().chain(st.sides.values_mut().map(|s| &mut s.activity));
+            for a in lists.flat_map(|l| l.iter_mut()).filter(|a| a.post.as_option().is_some_and(|p| p.id == root)) {
+                if let Some(t) = a.thread.as_option_mut().filter(|t| t.unread > 0) {
+                    t.unread = 0;
+                    had = true;
+                }
+            }
+            had
+        };
+        if !had {
+            return;
+        }
+        self.shared.changed();
+        // a write on core: quietly not while it may not write there (nobody asked for it)
+        let may = match &self.writes {
+            Writes::All => true,
+            Writes::Thread(t) => t == channel,
+            Writes::None => false,
+        };
+        if may {
+            self.shared.want(Want::ReadThread(root.to_string()));
+        }
+    }
+
     /// Read when first asked for (the New Direct Message sheet), then kept.
     fn members(&self) -> Vec<pb::Member> {
         let got = self.shared.state.lock().unwrap().members.clone();
@@ -2216,25 +2247,17 @@ impl Board for LiveBoard {
         })
     }
 
-    fn start_thread(&mut self, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
-        if let Some(why) = self.withheld("a new thread", None) {
-            return Err(why);
+    /// New Channel with a first post: its files up already (or sent now, one that wasn't started), then CreateChannel with
+    /// the words and a Files block naming them, as a reply's are named (uploads.rs)
+    fn create_channel_with(&mut self, name: &str, topic: Option<&str>, out: &Outgoing, tickets: &[u64]) -> Result<Channel, String> {
+        if out.files.is_empty() && out.text.trim().is_empty() {
+            return self.create_channel(name, topic);
         }
-        create::start_thread(&self.shared, &self.client, channel, title, text)
-    }
-
-    // dd-files (VEL-102)
-    /// New Thread with files: each up already (or sent now, one that wasn't started), then CreateThread with the words
-    /// and a Files block naming them, as a reply's are named (uploads.rs)
-    fn start_thread_with(&mut self, channel: &str, title: &str, out: &Outgoing, tickets: &[u64]) -> Result<Thread, String> {
-        if out.files.is_empty() {
-            return self.start_thread(channel, title, &out.text);
-        }
-        if let Some(why) = self.withheld("a new thread", None) {
+        if let Some(why) = self.withheld("a new channel", None) {
             return Err(why);
         }
         let blocks = uploads::blocks(self, "", out, tickets)?;
-        let made = create::made_thread(&self.shared, &self.client, channel, create::blocks_request(channel, title, blocks))?;
+        let made = create::create_channel(&self.shared, &self.client, name, topic, blocks)?;
         uploads::sent(tickets);
         Ok(made)
     }
@@ -2243,7 +2266,7 @@ impl Board for LiveBoard {
         if let Some(why) = self.withheld("a new channel", None) {
             return Err(why);
         }
-        create::create_channel(&self.shared, &self.client, name, topic)
+        create::create_channel(&self.shared, &self.client, name, topic, json!([]))
     }
 
     fn open_dm(&mut self, handle: &str) -> Result<Channel, String> {
@@ -2333,14 +2356,14 @@ impl Board for LiveBoard {
     }
 
     fn pin_post(&mut self, post: &str, side: bool) -> Result<(), String> {
-        if let Some(why) = self.withheld("the pin", self.post_thread(post).as_deref()) {
+        if let Some(why) = self.withheld("the pin", self.post_channel(post).as_deref()) {
             return Err(why);
         }
         writes::pin(&self.shared, &self.client, post, side)
     }
 
     fn unpin_post(&mut self, post: &str) -> Result<(), String> {
-        if let Some(why) = self.withheld("the unpin", self.post_thread(post).as_deref()) {
+        if let Some(why) = self.withheld("the unpin", self.post_channel(post).as_deref()) {
             return Err(why);
         }
         writes::unpin(&self.shared, &self.client, post)
@@ -2350,15 +2373,23 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().follows.as_ref().map(|l| l.iter().any(|r| r == root))
     }
 
+    fn followed(&self) -> Vec<next_board::followed::Followed> {
+        self.shared.state.lock().unwrap().followed.clone().unwrap_or_default()
+    }
+
+    fn followed_load(&self) -> ListLoad {
+        if self.shared.state.lock().unwrap().followed.is_some() { ListLoad::Loaded } else { ListLoad::Loading }
+    }
+
     fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
-        if let Some(why) = self.withheld("following", self.post_thread(root).as_deref()) {
+        if let Some(why) = self.withheld("following", self.post_channel(root).as_deref()) {
             return Err(why);
         }
         writes::follow(&self.shared, &self.client, root, on)
     }
 
     fn react(&mut self, post: &str, emoji: &str) -> Result<bool, String> {
-        if let Some(why) = self.withheld("your reaction", self.post_thread(post).as_deref()) {
+        if let Some(why) = self.withheld("your reaction", self.post_channel(post).as_deref()) {
             return Err(why);
         }
         writes::react(&self.shared, &self.client, post, emoji)
@@ -2412,15 +2443,11 @@ impl Board for LiveBoard {
         file_writes::delete(&self.shared, &self.client, file)
     }
 
-    fn share_file(&mut self, file: &str, version: Option<&str>, to: next_board::ShareTo, text: &str) -> Result<(), String> {
-        let into = match &to {
-            next_board::ShareTo::Thread(t) => Some(t.as_str()),
-            next_board::ShareTo::NewThread { .. } => None,
-        };
-        if let Some(why) = self.withheld("sharing a file", into) {
+    fn share_file(&mut self, file: &str, version: Option<&str>, channel: &str, text: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("sharing a file", Some(channel)) {
             return Err(why);
         }
-        file_writes::share(&self.shared, &self.client, file, version, to, text)
+        file_writes::share(&self.shared, &self.client, file, version, channel, text)
     }
 
     fn create_request(&mut self, kind: &str, params: Value) -> Result<(), String> {
@@ -2463,11 +2490,11 @@ impl Board for LiveBoard {
         self.client.reconnect();
     }
 
-    /// A thread's files as ListThreadFiles gave them; none until they've come (files.rs). No thread (a Files screen
+    /// A channel's files as ListChannelFiles gave them; none until they've come (files.rs). No thread (a Files screen
     /// or file panel made before any thread was open) asks core nothing (VEL-159).
-    fn thread_files(&self, thread: &str) -> pb::ListThreadFilesResponse {
+    fn thread_files(&self, thread: &str) -> pb::ListChannelFilesResponse {
         if thread.is_empty() {
-            return pb::ListThreadFilesResponse::default();
+            return pb::ListChannelFilesResponse::default();
         }
         let st = self.shared.state.lock().unwrap();
         match st.thread_files.get(thread) {
@@ -2475,7 +2502,7 @@ impl Board for LiveBoard {
             None => {
                 drop(st);
                 self.shared.want_once(Want::ThreadFiles(thread.to_string()));
-                pb::ListThreadFilesResponse::default()
+                pb::ListChannelFilesResponse::default()
             }
         }
     }
@@ -2632,7 +2659,7 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().shares_panes
     }
 
-    fn post_thread(&self, post: &str) -> Option<String> {
+    fn post_channel(&self, post: &str) -> Option<String> {
         {
             let st = self.shared.state.lock().unwrap();
             if let Some((t, _)) = st.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)) {
@@ -2646,10 +2673,10 @@ impl Board for LiveBoard {
         None
     }
 
-    fn post_side_of(&self, post: &str) -> Option<String> {
+    fn post_in_thread(&self, post: &str) -> Option<String> {
         let st = self.shared.state.lock().unwrap();
         st.post_sides.get(post).cloned().or_else(|| {
-            st.posts.iter().flat_map(|(_, ps)| ps.iter()).find(|p| p.id == post).and_then(|p| p.side_of.as_option().map(|r| r.id.clone()))
+            st.posts.iter().flat_map(|(_, ps)| ps.iter()).find(|p| p.id == post).and_then(|p| p.in_thread.as_option().map(|r| r.id.clone()))
         })
     }
 
@@ -2882,7 +2909,7 @@ impl Board for LiveBoard {
         if let Some(thread) = tasks::known(&self.shared, task) {
             return Ok(thread);
         }
-        if let Some(why) = self.withheld("a task's thread", None) {
+        if let Some(why) = self.withheld("a task's channel", None) {
             return Err(why);
         }
         tasks::discuss(&self.shared, &self.client, task)
@@ -2905,7 +2932,7 @@ impl Board for LiveBoard {
     }
 
     fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
-        if let Some(why) = self.withheld("taking it off Needs you", self.post_thread(post).as_deref()) {
+        if let Some(why) = self.withheld("taking it off Needs you", self.post_channel(post).as_deref()) {
             return Err(why);
         }
         notify::clear(&self.shared, &self.client, post, dismissed)
@@ -2999,24 +3026,20 @@ impl Board for LiveBoard {
 
     // dd-tasks (VEL-104; thread_writes.rs): a thread's Rename…, Archive and Unarchive, Stop Auto-Sync and Stop the Agent
 
-    fn thread_info(&self, thread: &str) -> Option<Thread> {
-        find(&self.shared.state.lock().unwrap(), thread).cloned()
-    }
-
     fn started_it(&self, t: &Thread) -> bool {
         let st = self.shared.state.lock().unwrap();
         next_board::thread_writes::started_by(t, &st.me, Some(st.me_id.as_str()))
     }
 
     fn rename_thread(&mut self, thread: &str, title: &str) -> Result<(), String> {
-        if let Some(why) = self.withheld("renaming the thread", Some(thread)) {
+        if let Some(why) = self.withheld("renaming the channel", Some(thread)) {
             return Err(why);
         }
         thread_writes::rename(&self.shared, &self.client, thread, title)
     }
 
     fn archive_thread(&mut self, thread: &str, archive: bool) -> Result<(), String> {
-        if let Some(why) = self.withheld(if archive { "archiving the thread" } else { "unarchiving the thread" }, Some(thread)) {
+        if let Some(why) = self.withheld(if archive { "archiving the channel" } else { "unarchiving the channel" }, Some(thread)) {
             return Err(why);
         }
         thread_writes::archive(&self.shared, &self.client, thread, archive)
@@ -3067,8 +3090,8 @@ impl Board for LiveBoard {
         thread_writes::clear_record(&self.shared, &self.client, record, version, done)
     }
 
-    fn find_mention(&mut self, channel: &str, thread: &str) {
-        thread_writes::find_mention(&self.shared, &self.client, channel, thread)
+    fn find_mention(&mut self, channel: &str) {
+        thread_writes::find_mention(&self.shared, &self.client, channel)
     }
 
     fn take_mention(&mut self, thread: &str) -> Option<next_board::thread_writes::Found> {
@@ -3100,8 +3123,80 @@ impl Board for LiveBoard {
         task_close::move_project(&self.shared, &self.client, task, project, epic)
     }
 
-    fn kept_groups(&self) -> Vec<next_board::sidebar_groups::Kept> {
-        sidebar_writes::kept(&self.shared.state.lock().unwrap())
+    fn create_group(&mut self, name: &str) -> Result<Group, String> {
+        if let Some(why) = self.withheld("making the group", None) {
+            return Err(why);
+        }
+        sidebar_writes::create_group(&self.shared, &self.client, name)
+    }
+
+    fn rename_group(&mut self, group: &str, name: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("renaming the group", None) {
+            return Err(why);
+        }
+        sidebar_writes::rename_group(&self.shared, &self.client, group, name)
+    }
+
+    fn fold_group(&mut self, group: &str, folded: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("folding the group", None) {
+            return Err(why);
+        }
+        sidebar_writes::fold_group(&self.shared, &self.client, group, folded)
+    }
+
+    fn delete_group(&mut self, group: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting the group", None) {
+            return Err(why);
+        }
+        sidebar_writes::delete_group(&self.shared, &self.client, group)
+    }
+
+    fn move_group(&mut self, group: &str, after: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.withheld("moving the group", None) {
+            return Err(why);
+        }
+        sidebar_writes::move_group(&self.shared, &self.client, group, after)
+    }
+
+    fn move_channel(&mut self, channel: &str, group: Option<&str>, after: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.withheld("moving the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::move_channel(&self.shared, &self.client, channel, group, after)
+    }
+
+    fn join_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("joining the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::join(&self.shared, &self.client, channel)
+    }
+
+    fn leave_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("leaving the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::leave(&self.shared, &self.client, channel)
+    }
+
+    fn browse(&mut self, query: &str) {
+        sidebar_writes::browse(&self.shared, query);
+    }
+
+    fn browsed(&self, query: &str) -> Option<Vec<Channel>> {
+        sidebar_writes::browsed(&self.shared, query)
+    }
+
+    fn browse_load(&self, query: &str) -> ListLoad {
+        sidebar_writes::browse_load(&self.shared, query)
+    }
+
+    fn project_channels(&self, project: &str) -> Option<Vec<Channel>> {
+        project_channels::get(&self.shared, project)
+    }
+
+    fn project_channels_load(&self, project: &str) -> ListLoad {
+        project_channels::load_of(&self.shared, project)
     }
 
     fn rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {
@@ -3111,15 +3206,15 @@ impl Board for LiveBoard {
         sidebar_writes::rename(&self.shared, &self.client, channel, name)
     }
 
-    fn delete_channel(&mut self, channel: &str) -> Result<(), String> {
-        if let Some(why) = self.withheld("deleting the channel", None) {
+    fn archive_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("archiving the channel", None) {
             return Err(why);
         }
-        sidebar_writes::delete(&self.shared, &self.client, channel)
+        sidebar_writes::archive(&self.shared, &self.client, channel)
     }
 
     fn restore_channel(&mut self, channel: &str) -> Result<(), String> {
-        if let Some(why) = self.withheld("bringing the channel back", None) {
+        if let Some(why) = self.withheld("restoring the channel", None) {
             return Err(why);
         }
         sidebar_writes::restore(&self.shared, &self.client, channel)
@@ -4116,8 +4211,8 @@ mod tests {
     #[test]
     fn a_command_goes_to_core_with_its_thread() {
         assert_eq!(
-            run_command_request("token", "create ci", Some("thr_28818")),
-            json!({"command": "token", "args": "create ci", "thread": {"id": "thr_28818"}})
+            run_command_request("token", "create ci", Some("ch_28818")),
+            json!({"command": "token", "args": "create ci", "channel": {"id": "ch_28818"}})
         );
         assert_eq!(run_command_request("member", "", None), json!({"command": "member", "args": ""}));
     }
@@ -4130,7 +4225,7 @@ mod tests {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [{"id": "post_1", "thread": {"id": "thr_9"}}]})),
+                ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [{"id": "post_1", "channel": {"id": "ch_9"}}]})),
                 _ => (200, json!({})),
             }
         });
@@ -4138,23 +4233,22 @@ mod tests {
         // (on a thread of its own, so a board that locks itself up fails the test rather than hanging it)
         std::thread::spawn(move || {
             let b = LiveBoard::open(&url, "tok");
-            let first = b.post_count("thr_9");
+            let first = b.post_count("ch_9");
             let end = std::time::Instant::now() + Duration::from_secs(10);
-            while b.post_count("thr_9") == 0 && std::time::Instant::now() < end {
+            while b.post_count("ch_9") == 0 && std::time::Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(30));
             }
-            let _ = tx.send((first, b.post_count("thr_9")));
+            let _ = tx.send((first, b.post_count("ch_9")));
         });
         let (first, then) = rx.recv_timeout(Duration::from_secs(20)).expect("post_count locked the board up");
         assert_eq!(first, 0, "not loaded yet");
         assert_eq!(then, 1, "asked for, then counted");
     }
 
-    /// Core gives at most 100 threads a page and refuses more (ListThreads: "page.limit: 1 to 100"). A channel's 150
-    /// come in two pages core takes, and the first load goes on to the inbox after them: a refused page once stopped it
-    /// there, and the board showed no threads, no inbox and its Mac offline.
+    /// Your channels come a page at a time: 450 of them in three pages of 200, and the first load goes on to the inbox
+    /// after them. One of the Inbox's that isn't yours is read by itself.
     #[test]
-    fn a_channels_threads_come_in_pages_core_takes_and_the_first_load_goes_on_to_the_inbox() {
+    fn your_channels_come_in_pages_and_the_first_load_goes_on_to_the_inbox() {
         let (url, seen) = next_device::stand_in::core(|method, path, _| {
             let (route, query) = path.split_once('?').unwrap_or((path, ""));
             let arg = |key: &str| {
@@ -4163,63 +4257,85 @@ mod tests {
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/channels") => {
-                    (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]}))
-                }
-                ("GET", r) if r.ends_with("/threads") => {
                     let limit: usize = arg("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
-                    if limit > 100 {
-                        return (422, json!({"error": {"code": "invalid_request", "message": "page.limit: 1 to 100"}}));
-                    }
-                    let start: usize = arg("after").and_then(|a| a.trim_start_matches("thr_").parse().ok()).unwrap_or(0);
-                    let end = (start + limit).min(150);
-                    let threads: Vec<Value> =
-                        (start + 1..=end).map(|i| json!({"id": format!("thr_{i}"), "title": format!("t{i}"), "channel": {"id": "ch_2"}})).collect();
-                    let page = if end < 150 { json!({"next": format!("thr_{end}")}) } else { json!({}) };
-                    (200, json!({"threads": threads, "page": page}))
+                    let start: usize = arg("after").and_then(|a| a.trim_start_matches("ch_").parse().ok()).unwrap_or(0);
+                    let end = (start + limit).min(450);
+                    let channels: Vec<Value> =
+                        (start + 1..=end).map(|i| json!({"id": format!("ch_{i}"), "kind": "KIND_CHANNEL", "name": format!("c{i}")})).collect();
+                    let page = if end < 450 { json!({"next": format!("ch_{end}")}) } else { json!({}) };
+                    (200, json!({"channels": channels, "page": page}))
                 }
+                ("GET", "/v1/workspaces/ws_1/channels/ch_900") => (200, json!({"channel": {"id": "ch_900", "kind": "KIND_CHANNEL", "name": "Not mine"}})),
                 ("GET", r) if r.contains("inbox") => {
-                    (200, json!({"items": [{"post": {"id": "post_1", "thread": {"id": "thr_140"}}}]}))
+                    (200, json!({"items": [{"post": {"id": "post_1", "channel": {"id": "ch_440"}}}, {"post": {"id": "post_2", "channel": {"id": "ch_900"}}}]}))
                 }
                 _ => (200, json!({})),
             }
         });
         let b = LiveBoard::open(&url, "tok");
         wait_for("the first load", || b.loaded());
-        assert_eq!(b.threads("ch_2").len(), 150, "both pages");
+        assert_eq!((b.channels().len(), b.channels_load()), (450, ListLoad::Loaded), "every page");
         let asked: Vec<String> =
-            seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("/threads")).map(|(_, p, _)| p.clone()).collect();
-        assert_eq!(asked.len(), 2, "{asked:?}");
-        assert!(asked[1].contains("after=thr_100"), "{asked:?}");
-        assert_eq!(b.inbox().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["thr_140"], "the inbox, after the threads");
+            seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.split('?').next() == Some("/v1/workspaces/ws_1/channels")).map(|(_, p, _)| p.clone()).collect();
+        assert!(asked.len() >= 3 && asked[1].contains("after=ch_200") && asked[2].contains("after=ch_400"), "{asked:?}");
+        assert_eq!(b.inbox().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["ch_440", "ch_900"], "the inbox, after the channels");
+        assert!(!b.channels().iter().any(|c| c.id == "ch_900"), "not one of yours");
     }
 
-    /// A thread's row says its newest reply as Swift's `V1Models.thread` reads it: ListThreads' `linked.posts` by the
-    /// thread's `last_post`, its author's handle and name from `linked.members`, the preview's first line, when. None for
-    /// a thread with no last post, one whose post or author core didn't link, and one whose last post has gone since.
+    /// A channel that isn't in your list is asked for once (GetChannel) when something needs it, and one core won't give
+    /// isn't asked for again each time a view draws.
     #[test]
-    fn a_threads_last_post_is_read_from_list_threads_linked_post_and_member() {
+    fn a_channel_not_in_your_list_is_read_by_itself_and_a_refused_one_is_asked_once() {
+        let (url, seen) = next_device::stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("GET", "/v1/workspaces/ws_1/channels/ch_7") => (200, json!({"channel": {"id": "ch_7", "kind": "KIND_CHANNEL", "name": "Found"}})),
+            ("GET", "/v1/workspaces/ws_1/channels/ch_8") => (404, json!({"error": {"code": "not_found", "message": "no such channel"}})),
+            _ => (200, json!({})),
+        });
+        let b = LiveBoard::open(&url, "tok");
+        wait_for("the first load", || b.loaded());
+        let gets = |id: &str| seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains(&format!("/channels/{id}"))).count();
+        assert_eq!(b.channel("ch_7"), None, "not here yet: asked");
+        wait_for("GetChannel's answer", || b.channel("ch_7").is_some());
+        assert_eq!(b.channel("ch_7").map(|c| next_board::title(&c)).as_deref(), Some("Found"));
+        assert_eq!(b.channel("ch_8"), None);
+        wait_for("the refusal", || b.shared.state.lock().unwrap().channels_gone.contains("ch_8"));
+        for _ in 0..5 {
+            assert_eq!(b.channel("ch_8"), None);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        assert_eq!((gets("ch_7"), gets("ch_8")), (1, 1), "each once");
+        // an address that isn't a channel's id asks core nothing
+        assert_eq!(b.channel("task:task_4"), None);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(gets("task"), 0);
+    }
+
+    /// A channel's row says its newest post: ListChannels' `linked.posts` by the channel's `last_post`, its author's
+    /// handle and name from `linked.members`, the preview's first line, when. None for a channel with no last post, one whose post or author core didn't link, and one whose last post has gone since.
+    #[test]
+    fn a_channels_last_post_is_read_from_list_channels_linked_post_and_member() {
         let gone = Arc::new(AtomicBool::new(false));
         let later = gone.clone();
         let (url, _seen) = next_device::stand_in::core(move |method, path, _| match (method, path.split_once('?').map_or(path, |(r, _)| r)) {
             ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-            ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]})),
-            ("GET", r) if r.ends_with("/threads") => {
-                let mut release = json!({"id": "thr_1", "title": "Release", "channel": {"id": "ch_2"}, "lastPostAt": "2026-11-08T09:30:00Z"});
+            ("GET", r) if r.ends_with("/channels") => {
+                let mut release = json!({"id": "ch_1", "kind": "KIND_CHANNEL", "name": "Release", "lastPostAt": "2026-11-08T09:30:00Z"});
                 if !later.load(Ordering::Relaxed) {
                     release["lastPost"] = json!({"id": "post_7"});
                 }
-                (200, json!({"threads": [
+                (200, json!({"channels": [
                     release,
-                    {"id": "thr_2", "title": "Quiet", "channel": {"id": "ch_2"}},
-                    {"id": "thr_3", "title": "Unlinked", "channel": {"id": "ch_2"}, "lastPost": {"id": "post_404"}},
-                    {"id": "thr_4", "title": "Stranger", "channel": {"id": "ch_2"}, "lastPost": {"id": "post_8"}},
-                    {"id": "thr_5", "title": "Nameless", "channel": {"id": "ch_2"}, "lastPost": {"id": "post_9"}}],
+                    {"id": "ch_2", "kind": "KIND_CHANNEL", "name": "Quiet"},
+                    {"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Unlinked", "lastPost": {"id": "post_404"}},
+                    {"id": "ch_4", "kind": "KIND_CHANNEL", "name": "Stranger", "lastPost": {"id": "post_8"}},
+                    {"id": "ch_5", "kind": "KIND_CHANNEL", "name": "Nameless", "lastPost": {"id": "post_9"}}],
                   "linked": {
                     "posts": [
-                        {"id": "post_7", "thread": {"id": "thr_1"}, "author": {"id": "mem_5", "name": "airlane"},
+                        {"id": "post_7", "channel": {"id": "ch_1"}, "author": {"id": "mem_5", "name": "airlane"},
                          "preview": "  Notarised and live.\nRelease 18 is out.", "createdAt": "2026-11-08T09:30:00Z"},
-                        {"id": "post_8", "thread": {"id": "thr_4"}, "author": {"id": "mem_404"}, "preview": "who?", "createdAt": "2026-11-08T09:00:00Z"},
-                        {"id": "post_9", "thread": {"id": "thr_5"}, "author": {"id": "mem_6"}, "preview": "hi", "createdAt": "2026-11-08T08:00:00Z"}],
+                        {"id": "post_8", "channel": {"id": "ch_4"}, "author": {"id": "mem_404"}, "preview": "who?", "createdAt": "2026-11-08T09:00:00Z"},
+                        {"id": "post_9", "channel": {"id": "ch_5"}, "author": {"id": "mem_6"}, "preview": "hi", "createdAt": "2026-11-08T08:00:00Z"}],
                     "members": [{"id": "mem_5", "kind": "KIND_AGENT", "handle": "airlane", "name": "Airlane"},
                                 {"id": "mem_6", "kind": "KIND_AGENT", "handle": "quiet-one"}]}}))
             }
@@ -4228,34 +4344,32 @@ mod tests {
         let mut b = LiveBoard::open(&url, "tok");
         wait_for("the first load", || b.loaded());
         let release = LastPost { author: "airlane".into(), author_name: "Airlane".into(), preview: "Notarised and live.".into(), at: 1_794_130_200 };
-        assert_eq!(b.thread_last_post("thr_1"), Some(release));
-        assert_eq!(b.thread_last_post("thr_2"), None, "no reply yet");
-        assert_eq!(b.thread_last_post("thr_3"), None, "its post not linked");
-        assert_eq!(b.thread_last_post("thr_4"), None, "its author not linked (Swift's guard)");
-        assert_eq!(b.thread_last_post("thr_5").map(|p| (p.author, p.author_name)), Some(("quiet-one".into(), "quiet-one".into())), "no name: the handle");
+        assert_eq!(b.thread_last_post("ch_1"), Some(release));
+        assert_eq!(b.thread_last_post("ch_2"), None, "no post yet");
+        assert_eq!(b.thread_last_post("ch_3"), None, "its post not linked");
+        assert_eq!(b.thread_last_post("ch_4"), None, "its author not linked (Swift's guard)");
+        assert_eq!(b.thread_last_post("ch_5").map(|p| (p.author, p.author_name)), Some(("quiet-one".into(), "quiet-one".into())), "no name: the handle");
         gone.store(true, Ordering::Relaxed);
         let v = b.version();
         b.refresh();
-        wait_for("the threads again", || b.version() > v && b.thread_last_post("thr_1").is_none());
+        wait_for("the threads again", || b.version() > v && b.thread_last_post("ch_1").is_none());
     }
 
-    /// A channel's threads say Loading until core first answers ListThreads, then Loaded; the projects the same for
+    /// Your channels say Loading until core first answers ListChannels, then Loaded; the projects the same for
     /// ListProjects.
     #[test]
-    fn a_channels_threads_and_the_projects_are_loading_until_core_answers_then_loaded() {
+    fn your_channels_and_the_projects_are_loading_until_core_answers_then_loaded() {
         let (url, _seen) = slow_core(1, 1_500, 0, 0);
         let b = LiveBoard::open(&url, "tok");
-        assert_eq!(b.threads_load("ch_0"), ListLoad::Loading, "not answered yet");
-        assert_eq!(b.projects_load(), ListLoad::Loading);
-        wait_for("the projects", || b.projects_load() != ListLoad::Loading);
-        assert_eq!(b.projects_load(), ListLoad::Loaded);
-        assert_eq!(b.threads_load("ch_0"), ListLoad::Loading, "its threads take 1.5 s");
+        assert_eq!((b.channels_load(), b.projects_load()), (ListLoad::Loading, ListLoad::Loading), "not answered yet");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(b.channels_load(), ListLoad::Loading, "they take 1.5 s");
         wait_for("the first load", || b.loaded());
-        assert_eq!(b.threads_load("ch_0"), ListLoad::Loaded);
-        assert_eq!(b.threads("ch_0").len(), 1);
+        assert_eq!((b.channels_load(), b.projects_load()), (ListLoad::Loaded, ListLoad::Loaded));
+        assert_eq!(b.channels().len(), 1);
     }
 
-    /// A stand-in core whose ListThreads (for ch_2) and ListProjects answer, then refuse with these words while
+    /// A stand-in core whose ListChannels and ListProjects answer, then refuse with these words while
     /// `refuse` is set, then answer again once it's not.
     fn refusing_core(refuse: Arc<AtomicBool>) -> String {
         next_device::stand_in::core(move |method, path, _| {
@@ -4263,9 +4377,8 @@ mod tests {
             let refused = |words: &str| (422, json!({"error": {"code": "invalid_request", "message": words}}));
             match (method, path.split_once('?').map_or(path, |(r, _)| r)) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]})),
-                ("GET", r) if r.ends_with("/threads") && no => refused("this channel's threads can't be listed now"),
-                ("GET", r) if r.ends_with("/threads") => (200, json!({"threads": [{"id": "thr_1", "title": "Release", "channel": {"id": "ch_2"}}]})),
+                ("GET", r) if r.ends_with("/channels") && no => refused("channels are resting"),
+                ("GET", r) if r.ends_with("/channels") => (200, json!({"channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "Release"}]})),
                 ("GET", r) if r.ends_with("/projects") && no => refused("projects are resting"),
                 ("GET", r) if r.ends_with("/projects") => (200, json!({"projects": [{"id": "project_1", "key": "VEL"}]})),
                 _ => (200, json!({})),
@@ -4274,68 +4387,59 @@ mod tests {
         .0
     }
 
-    /// A ListThreads core refuses makes the channel's threads Failed, in core's words and not offline, while the threads
+    /// A ListChannels core refuses makes your channels Failed, in core's words and not offline, while the ones
     /// it had still show; the next that's answered makes them Loaded again. The projects the same for ListProjects.
     #[test]
     fn a_refused_list_is_failed_in_cores_words_not_offline_and_keeps_what_it_had_till_one_is_answered() {
         let refuse = Arc::new(AtomicBool::new(false));
         let mut b = LiveBoard::open(&refusing_core(refuse.clone()), "tok");
         wait_for("the first load", || b.loaded());
-        assert_eq!((b.threads_load("ch_2"), b.projects_load()), (ListLoad::Loaded, ListLoad::Loaded));
+        assert_eq!((b.channels_load(), b.projects_load()), (ListLoad::Loaded, ListLoad::Loaded));
         refuse.store(true, Ordering::Relaxed);
         b.refresh();
         let words = |why: &str| ListLoad::Failed { why: why.into(), offline: false };
-        wait_for("the projects refused", || b.projects_load() != ListLoad::Loaded);
-        assert_eq!(b.projects_load(), words("projects are resting"));
+        wait_for("both refused", || b.channels_load() != ListLoad::Loaded && b.projects_load() != ListLoad::Loaded);
+        assert_eq!(b.channels_load(), words("channels are resting"));
+        assert_eq!(b.channels().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["ch_1"], "the channels it had");
+        // (the projects aren't looked at once the channels are refused: they say why too)
+        assert_eq!(b.projects_load(), words("channels are resting"));
         assert_eq!(b.projects().len(), 1, "the projects it had");
-        // the first load stops at the projects: a channel's threads asked for alone
-        b.shared.want(Want::Threads("ch_2".into()));
-        wait_for("the threads refused", || b.threads_load("ch_2") != ListLoad::Loaded);
-        assert_eq!(b.threads_load("ch_2"), words("this channel's threads can't be listed now"));
-        assert_eq!(b.threads("ch_2").iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["thr_1"], "the threads it had");
         refuse.store(false, Ordering::Relaxed);
         b.refresh();
-        wait_for("answered again", || b.threads_load("ch_2") == ListLoad::Loaded && b.projects_load() == ListLoad::Loaded);
+        wait_for("answered again", || b.channels_load() == ListLoad::Loaded && b.projects_load() == ListLoad::Loaded);
     }
 
-    /// With core out of reach a channel's threads and the projects are Failed and offline, saying so.
+    /// With core out of reach your channels and the projects are Failed and offline, saying so.
     #[test]
     fn a_list_core_cant_be_reached_for_is_failed_and_offline() {
         let b = board();
-        let _ = b.threads("ch_1");
         let end = std::time::Instant::now() + Duration::from_secs(90);
-        while b.threads_load("ch_1") == ListLoad::Loading || b.projects_load() == ListLoad::Loading {
-            assert!(std::time::Instant::now() < end, "still loading: {:?} {:?}", b.threads_load("ch_1"), b.projects_load());
+        while b.channels_load() == ListLoad::Loading || b.projects_load() == ListLoad::Loading {
+            assert!(std::time::Instant::now() < end, "still loading: {:?} {:?}", b.channels_load(), b.projects_load());
             std::thread::sleep(Duration::from_millis(100));
         }
-        for load in [b.threads_load("ch_1"), b.projects_load()] {
+        for load in [b.channels_load(), b.projects_load()] {
             let ListLoad::Failed { why, offline } = load else { panic!("{load:?}") };
             assert!(offline, "{why}");
             assert!(why.starts_with("can't reach http://127.0.0.1:9"), "{why}");
         }
     }
 
-    /// A stand-in core with `channels` channels whose threads take `threads_ms` to list (the first load), and one thread,
-    /// thr_9, of `posts` posts (post_1 the oldest) that take `posts_ms` a page, newest first or oldest first as asked. It
-    /// answers calls at once, as core does: the first load's ListThreads (six at a time) don't hold up a thread's posts.
-    fn slow_core(channels: usize, threads_ms: u64, posts: usize, posts_ms: u64) -> (String, next_device::stand_in::Seen) {
+    /// A stand-in core with `channels` channels that take `channels_ms` to list (the first load), the first of them, ch_9, of `posts` posts (post_1 the oldest) that take `posts_ms` a page, newest first or oldest first as asked. It
+    /// answers calls at once, as core does: the first load's ListChannels doesn't hold up a channel's posts.
+    fn slow_core(channels: usize, channels_ms: u64, posts: usize, posts_ms: u64) -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core_parallel(move |method, path, _| {
             let (route, query) = path.split_once('?').unwrap_or((path, ""));
             let arg = |key: &str| {
                 query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.ends_with(key)).map(|(_, v)| v.to_string()))
             };
-            let post = |i: usize| json!({"id": format!("post_{i}"), "thread": {"id": "thr_9"}, "blocks": [{"text": {"markdown": format!("post {i}")}}]});
+            let post = |i: usize| json!({"id": format!("post_{i}"), "channel": {"id": "ch_9"}, "blocks": [{"text": {"markdown": format!("post {i}")}}]});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/channels") => {
-                    let all: Vec<Value> = (0..channels).map(|c| json!({"id": format!("ch_{c}"), "kind": "KIND_CHANNEL", "name": format!("c{c}")})).collect();
+                    std::thread::sleep(Duration::from_millis(channels_ms));
+                    let all: Vec<Value> = (0..channels).map(|c| json!({"id": format!("ch_{}", 9 + c), "kind": "KIND_CHANNEL", "name": format!("c{c}")})).collect();
                     (200, json!({"channels": all}))
-                }
-                ("GET", r) if r.ends_with("/threads") => {
-                    std::thread::sleep(Duration::from_millis(threads_ms));
-                    let mine = arg("id").is_some_and(|c| c == "ch_0") || query.contains("ch_0");
-                    let threads = if mine { json!([{"id": "thr_9", "title": "Long", "channel": {"id": "ch_0"}}]) } else { json!([]) };
-                    (200, json!({"threads": threads}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts") => {
                     std::thread::sleep(Duration::from_millis(posts_ms));
@@ -4371,16 +4475,16 @@ mod tests {
         let (url, seen) = slow_core(3, 3_000, 450, 150);
         let b = LiveBoard::open(&url, "tok");
         let clicked = std::time::Instant::now();
-        assert!(b.posts("thr_9").is_empty(), "nothing here yet: asked");
-        assert!(b.posts_loading("thr_9"), "and it says so");
-        wait_for("the newest posts", || !b.posts("thr_9").is_empty());
+        assert!(b.posts("ch_9").is_empty(), "nothing here yet: asked");
+        assert!(b.posts_loading("ch_9"), "and it says so");
+        wait_for("the newest posts", || !b.posts("ch_9").is_empty());
         let (shown, asked) = (clicked.elapsed(), posts_asked(&seen));
-        let first = b.posts("thr_9");
+        let first = b.posts("ch_9");
         assert!(asked <= 2, "shown after one call (the next may be on its way): {asked}");
         assert_eq!((first.len(), first.last().map(|p| p.id.as_str())), (50, Some("post_450")), "the newest 50 alone, oldest first");
-        assert!(shown < Duration::from_millis(1_500), "beside the first load (its threads take 3 s): {shown:?}");
-        wait_for("every page", || !b.posts_loading("thr_9"));
-        let all: Vec<String> = b.posts("thr_9").iter().map(|p| p.id.clone()).collect();
+        assert!(shown < Duration::from_millis(1_500), "beside the first load (its channels take 3 s): {shown:?}");
+        wait_for("every page", || !b.posts_loading("ch_9"));
+        let all: Vec<String> = b.posts("ch_9").iter().map(|p| p.id.clone()).collect();
         assert_eq!(all.len(), 450);
         assert_eq!((all[0].as_str(), all[449].as_str()), ("post_1", "post_450"), "oldest first");
         assert!(all.windows(2).all(|w| w[0].trim_start_matches("post_").parse::<u32>().unwrap() + 1 == w[1].trim_start_matches("post_").parse::<u32>().unwrap()));
@@ -4402,10 +4506,10 @@ mod tests {
                 wait_for_long(|| b.loaded());
             }
             let clicked = std::time::Instant::now();
-            let _ = b.posts("thr_9");
-            wait_for_long(|| !b.posts("thr_9").is_empty());
+            let _ = b.posts("ch_9");
+            wait_for_long(|| !b.posts("ch_9").is_empty());
             let first = clicked.elapsed();
-            wait_for_long(|| b.posts("thr_9").len() == posts);
+            wait_for_long(|| b.posts("ch_9").len() == posts);
             println!("v64 {when}: first posts {:.2} s, all {posts} {:.2} s", first.as_secs_f64(), clicked.elapsed().as_secs_f64());
         }
     }
@@ -4418,36 +4522,31 @@ mod tests {
         }
     }
 
-    /// VEL-66: the first load lists six channels' threads at a time (a real board answers each in about 0.3 s, most of it
-    /// the network's): 12 channels whose threads take 300 ms each come in two rounds, never more than six asked at once,
-    /// and a channel core refuses is that channel's trouble: the rest and the inbox after them load. One at a time took
-    /// 3.6 s here, and the refusal stopped the first load.
+    /// VEL-66: the Inbox's channels that aren't yours are read six at a time (a real board answers each in about 0.3 s,
+    /// most of it the network's): 12 that take 300 ms each come in two rounds, never more than six asked at once, and one
+    /// core refuses is that channel's trouble: the rest are there and the first load ends.
     #[test]
-    fn the_first_load_lists_six_channels_threads_at_a_time_and_one_refused_doesnt_stop_it() {
-
+    fn the_inboxs_other_channels_are_read_six_at_a_time_and_one_refused_doesnt_stop_it() {
         let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (n2, m2) = (now.clone(), most.clone());
         let (url, _seen) = next_device::stand_in::core_parallel(move |method, path, _| {
-            let (route, query) = path.split_once('?').unwrap_or((path, ""));
-            let channel = query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.starts_with("channel")).map(|(_, v)| v.to_string()));
+            let route = path.split('?').next().unwrap();
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => {
-                    (200, json!({"channels": (0..12).map(|c| json!({"id": format!("ch_{c}"), "kind": "KIND_CHANNEL", "name": format!("c{c}")})).collect::<Vec<_>>()}))
-                }
-                ("GET", r) if r.ends_with("/threads") => {
+                ("GET", r) if r.contains("/channels/ch_") => {
                     let at_once = n2.fetch_add(1, Ordering::SeqCst) + 1;
                     m2.fetch_max(at_once, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(300));
                     n2.fetch_sub(1, Ordering::SeqCst);
-                    let c = channel.unwrap_or_default();
-                    if c == "ch_3" {
+                    let id = r.rsplit('/').next().unwrap();
+                    if id == "ch_3" {
                         return (403, json!({"error": {"code": "permission_denied", "message": "not a member"}}));
                     }
-                    let n = c.trim_start_matches("ch_").to_string();
-                    (200, json!({"threads": [{"id": format!("thr_{n}"), "title": format!("t{n}"), "channel": {"id": c}}]}))
+                    (200, json!({"channel": {"id": id, "kind": "KIND_CHANNEL", "name": id}}))
                 }
-                ("GET", r) if r.contains("inbox") => (200, json!({"items": [{"post": {"id": "post_1", "thread": {"id": "thr_11"}}}]})),
+                ("GET", r) if r.contains("inbox") => {
+                    (200, json!({"items": (0..12).map(|c| json!({"post": {"id": format!("post_{c}"), "channel": {"id": format!("ch_{c}")}}})).collect::<Vec<_>>()}))
+                }
                 _ => (200, json!({})),
             }
         });
@@ -4457,76 +4556,10 @@ mod tests {
         let took = opened.elapsed();
         let most = most.load(Ordering::SeqCst);
         let at_once = AT_ONCE.load(Ordering::Relaxed);
-        assert!((4..=at_once).contains(&most), "{most} channels' threads asked at once");
+        assert!((4..=at_once).contains(&most), "{most} channels asked at once");
         assert!(took < Duration::from_millis(1_500), "12 channels in rounds of 6: {took:?}");
-        assert_eq!(b.threads("ch_5").len(), 1);
-        assert!(b.threads("ch_3").is_empty(), "the refused one");
-        assert_eq!(b.inbox().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["thr_11"], "and the inbox after them");
-    }
-
-    /// VEL-66: the channels the app says are in view (`load_first`) are listed in the first load's first round, before
-    /// the rest in their order: of 12, the last two said in view come with the first six asked.
-    #[test]
-    fn the_channels_in_view_are_listed_first() {
-        let (url, seen) = next_device::stand_in::core_parallel(move |method, path, _| {
-            let (route, query) = path.split_once('?').unwrap_or((path, ""));
-            match (method, route) {
-                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => {
-                    std::thread::sleep(Duration::from_millis(200));
-                    (200, json!({"channels": (0..12).map(|c| json!({"id": format!("ch_{c}"), "kind": "KIND_CHANNEL", "name": format!("c{c}")})).collect::<Vec<_>>()}))
-                }
-                ("GET", r) if r.ends_with("/threads") => {
-                    std::thread::sleep(Duration::from_millis(200));
-                    let c = query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.starts_with("channel")).map(|(_, v)| v.to_string())).unwrap_or_default();
-                    (200, json!({"threads": [{"id": format!("thr_{}", c.trim_start_matches("ch_")), "title": "t", "channel": {"id": c}}]}))
-                }
-                _ => (200, json!({})),
-            }
-        });
-        let b = LiveBoard::open(&url, "tok");
-        b.load_first(&["ch_11".to_string(), "ch_10".to_string(), "ch_99".to_string()]);
-        wait_for("the first load", || b.loaded());
-        let asked: Vec<String> = seen
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(m, p, _)| m == "GET" && p.contains("/threads"))
-            .filter_map(|(_, p, _)| p.split('?').nth(1).and_then(|q| q.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.starts_with("channel")).map(|(_, v)| v.to_string()))))
-            .collect();
-        let first_round: Vec<&String> = asked.iter().take(AT_ONCE.load(Ordering::Relaxed)).collect();
-        assert!(first_round.contains(&&"ch_11".to_string()) && first_round.contains(&&"ch_10".to_string()), "{asked:?}");
-        assert_eq!(asked.len(), 12, "each once, one not on the board skipped: {asked:?}");
-    }
-
-    /// VEL-66: the first load is done once the channels in view (IN_VIEW of them, those the app named first) and the
-    /// inbox are here; the other channels' threads come after it, in the background.
-    #[test]
-    fn the_first_load_is_done_with_the_channels_in_view_and_the_rest_come_after() {
-        let (url, _seen) = next_device::stand_in::core_parallel(move |method, path, _| {
-            let (route, query) = path.split_once('?').unwrap_or((path, ""));
-            match (method, route) {
-                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => {
-                    std::thread::sleep(Duration::from_millis(100));
-                    (200, json!({"channels": (0..40).map(|c| json!({"id": format!("ch_{c}"), "kind": "KIND_CHANNEL", "name": format!("c{c}")})).collect::<Vec<_>>()}))
-                }
-                ("GET", r) if r.ends_with("/threads") => {
-                    std::thread::sleep(Duration::from_millis(300));
-                    let c = query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.starts_with("channel")).map(|(_, v)| v.to_string())).unwrap_or_default();
-                    (200, json!({"threads": [{"id": format!("thr_{}", c.trim_start_matches("ch_")), "title": "t", "channel": {"id": c}}]}))
-                }
-                _ => (200, json!({})),
-            }
-        });
-        let b = LiveBoard::open(&url, "tok");
-        b.load_first(&["ch_39".to_string(), "ch_38".to_string()]);
-        wait_for("the first load", || b.loaded());
-        let here = |b: &LiveBoard| (0..40).filter(|c| b.threads_load(&format!("ch_{c}")) == ListLoad::Loaded).count();
-        let at_load = here(&b);
-        assert!((IN_VIEW..40).contains(&at_load), "done with those in view, before the rest: {at_load}");
-        assert_eq!(b.threads_load("ch_39"), ListLoad::Loaded, "named in view: in the first part");
-        wait_for("the rest", || here(&b) == 40);
+        assert_eq!(b.inbox().len(), 11, "all but the refused one");
+        assert!(b.inbox().iter().all(|c| c.id != "ch_3"));
     }
 
     /// VEL-66's timing inside Next, on one client's kept connections, against a board (ignored: it needs one): V66_URL
@@ -4536,7 +4569,7 @@ mod tests {
     #[ignore]
     fn v66_first_load_and_click_timing() {
         let (url, token) = (std::env::var("V66_URL").expect("V66_URL"), std::env::var("V66_TOKEN").expect("V66_TOKEN"));
-        let thread = std::env::var("V66_THREAD").unwrap_or_else(|_| "thr_28818".into());
+        let thread = std::env::var("V66_THREAD").unwrap_or_else(|_| "ch_28818".into());
         let opened = std::time::Instant::now();
         let b = LiveBoard::with_client(Client::new(&url, &token).with_writes(pointman_client::Writes::None));
         wait_for_long(|| b.loaded());
@@ -4546,60 +4579,6 @@ mod tests {
         let _ = b.posts(&thread);
         wait_for_long(|| !b.posts(&thread).is_empty());
         println!("v66 first load {:.2} s ({channels} channels); click to first posts {:.2} s", loaded.as_secs_f64(), clicked.elapsed().as_secs_f64());
-    }
-
-    /// VEL-66's usable screen inside Next against a board (ignored: it needs one; V66_URL, V66_TOKEN, read-only), as the
-    /// app opens it: the open thread's posts asked for (V66_THREAD) and its channel's threads (V66_CHANNEL), and the board
-    /// told what's in view, that channel then the first V66_VISIBLE in the sidebar's order. Usable: those posts and those
-    /// channels' threads here. Then the whole first load. Runs alternate AT_ONCE over V66_AT_ONCE ("6,10"), V66_RUNS each.
-    #[test]
-    #[ignore]
-    fn v66_usable_screen_timing() {
-        let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
-        let (url, token) = (env("V66_URL", ""), env("V66_TOKEN", ""));
-        let (thread, channel) = (env("V66_THREAD", "thr_28818"), env("V66_CHANNEL", "ch_81"));
-        let visible: usize = env("V66_VISIBLE", "20").parse().unwrap();
-        let sizes: Vec<usize> = env("V66_AT_ONCE", "6").split(',').map(|n| n.trim().parse().unwrap()).collect();
-        for run in 0..env("V66_RUNS", "1").parse::<usize>().unwrap() {
-            for &n in &sizes {
-                AT_ONCE.store(n, Ordering::Relaxed);
-                let opened = std::time::Instant::now();
-                let b = LiveBoard::with_client(Client::new(&url, &token).with_writes(pointman_client::Writes::None));
-                let _ = b.posts(&thread);
-                let _ = b.threads(&channel);
-                let mut told = false;
-                let mut usable = None;
-                while !b.loaded() || usable.is_none() {
-                    let mut in_view = vec![channel.clone()];
-                    in_view.extend(b.channels().iter().map(|c| c.id.clone()).filter(|c| *c != channel).take(visible));
-                    if !told && in_view.len() > 1 {
-                        b.load_first(&in_view);
-                        told = true;
-                    }
-                    if usable.is_none()
-                        && told
-                        && !b.posts(&thread).is_empty()
-                        && in_view.iter().all(|c| b.threads_load(c) != ListLoad::Loading)
-                    {
-                        usable = Some(opened.elapsed());
-                    }
-                    assert!(opened.elapsed() < Duration::from_secs(300), "timed out");
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                let loaded = opened.elapsed();
-                while b.channels().iter().any(|c| b.threads_load(&c.id) == ListLoad::Loading) {
-                    assert!(opened.elapsed() < Duration::from_secs(300), "timed out");
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                println!(
-                    "v66 run {run} at once {n}: usable screen {:.2} s, first load {:.2} s, every channel's threads {:.2} s ({} channels)",
-                    usable.unwrap().as_secs_f64(),
-                    loaded.as_secs_f64(),
-                    opened.elapsed().as_secs_f64(),
-                    b.channels().len()
-                );
-            }
-        }
     }
 
     /// A break says the stream is down; anything heard from core after (an event, a frame, a reconnect's gap) says
@@ -4706,11 +4685,11 @@ mod tests {
     fn a_scratch_only_board_opens_no_agents_shell() {
         let key = DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new()));
         let (url, seen) = core_with_device(key.fingerprint().unwrap(), "STATE_JOINED");
-        let w = Writes::Thread("thr_43983".into());
+        let w = Writes::Thread("ch_43983".into());
         let mut b = LiveBoard::with_client(pointman_client::Client::new(&url, "tok").with_writes(w.clone())).with_writes(w).with_trust(MachineTrust::in_memory());
         b.register_device(key, "tok", mark("agent-shell-scratch"));
         let spec = json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "driver": "velocity"}, "ref": "Rk3x9QpLm2Ab"});
-        assert!(b.open_agent_shell(spec.as_object().unwrap()).unwrap_err().contains("thr_43983"));
+        assert!(b.open_agent_shell(spec.as_object().unwrap()).unwrap_err().contains("ch_43983"));
         std::thread::sleep(Duration::from_millis(300));
         assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p.ends_with("/terminals")));
     }

@@ -179,7 +179,7 @@ fn left(s: &Shared, c: &Client, id: &str) {
 
 /// The thread's live call as core has it now (ListCalls {thread, live}).
 fn live_in(c: &Client, thread: &str) -> Result<Vec<Call>, Box<E>> {
-    let v: Value = crate::call_as(c, "ListCalls", json!({"thread": {"id": thread}, "live": true}))?;
+    let v: Value = crate::call_as(c, "ListCalls", json!({"channel": {"id": thread}, "live": true}))?;
     Ok(v["calls"].as_array().into_iter().flatten().filter_map(|c| serde_json::from_value(c.clone()).ok()).collect())
 }
 
@@ -195,13 +195,13 @@ pub(crate) fn start(shared: &Shared, thread: &str, agents: &[String]) {
         Start::Start => {
             let (thread, agents) = (thread.to_string(), agents.to_vec());
             on_writer(shared, move |s, c| {
-                let req = json!({"thread": {"id": thread}, "agents": agents.iter().map(|a| json!({"id": a})).collect::<Vec<_>>()});
+                let req = json!({"channel": {"id": thread}, "agents": agents.iter().map(|a| json!({"id": a})).collect::<Vec<_>>()});
                 let started = match ask(c, "StartCall", req) {
                     Ok(call) => call,
                     // one live call a thread: that one, as core has it now
                     Err(e) if matches!(*e, E::Status { status: 409, .. }) => {
                         let live = live_in(c, &thread).map_err(|e| line("Couldn't start the call", &e))?;
-                        let Some(call) = live.into_iter().find(calls::is_live) else { return Err("Couldn't start the call: the thread's call has ended".into()) };
+                        let Some(call) = live.into_iter().find(calls::is_live) else { return Err("Couldn't start the call: the channel's call has ended".into()) };
                         let id = call.id.clone();
                         store(s).take(call);
                         return join_now(s, c, &id);
@@ -340,7 +340,7 @@ pub(crate) fn end(shared: &Shared) -> Result<(), String> {
 pub(crate) fn refresh_thread(shared: &Shared, thread: &str) {
     let thread = thread.to_string();
     on_writer(shared, move |s, c| {
-        let calls = live_in(c, &thread).map_err(|e| line("Couldn't load the thread's call", &e))?;
+        let calls = live_in(c, &thread).map_err(|e| line("Couldn't load the channel's call", &e))?;
         let join = store(s).took_thread(&thread, calls);
         s.changed();
         match join {
@@ -524,7 +524,7 @@ fn open_pane(shared: &Arc<Shared>, client: &Client, call: &Call) -> Result<(), S
                          "sealedKey": sealed, "openId": open_id, "signed": signed.json()});
     let thread = calls::thread_of(call);
     if !thread.is_empty() {
-        req["context"] = json!({"thread": {"id": thread}});
+        req["context"] = json!({"channel": {"id": thread}});
     }
     let made: Value = futures::executor::block_on(client.call("CreatePane", &req)).map_err(|e| e.to_string())?;
     let pane = made["pane"]["id"].as_str().filter(|i| !i.is_empty()).ok_or("Core's answer had no pane.")?.to_string();
@@ -702,7 +702,7 @@ mod tests {
     }
 
     fn call_json(id: &str, thread: &str, state: &str, members: &[&str]) -> Value {
-        json!({"id": id, "thread": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": state,
+        json!({"id": id, "channel": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": state,
                "startedAt": "2026-11-12T10:00:00Z",
                "members": members.iter().map(|m| json!({"member": {"id": m}})).collect::<Vec<_>>()})
     }
@@ -714,7 +714,7 @@ mod tests {
             let no = refuse.load(Ordering::SeqCst);
             match (method, path) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/calls") => (200, json!({"calls": [call_json("call_7", "thr_9", "STATE_LIVE", &["mem_5"])]})),
+                ("GET", "/v1/workspaces/ws_1/calls") => (200, json!({"calls": [call_json("call_7", "ch_9", "STATE_LIVE", &["mem_5"])]})),
                 (_, r) if r.ends_with("calls:start") => {
                     let (status, call) = start.clone();
                     if status == 409 {
@@ -727,17 +727,17 @@ mod tests {
                         return (404, json!({"error": {"code": "not_found", "message": "the call isn't live"}}));
                     }
                     let id = r.trim_end_matches(":join").rsplit('/').next().unwrap_or_default().to_string();
-                    (200, json!({"call": call_json(&id, "thr_9", "STATE_LIVE", &["mem_5", "mem_1"])}))
+                    (200, json!({"call": call_json(&id, "ch_9", "STATE_LIVE", &["mem_5", "mem_1"])}))
                 }
                 (_, r) if r.ends_with(":leave") => {
                     let id = r.trim_end_matches(":leave").rsplit('/').next().unwrap_or_default().to_string();
-                    (200, json!({"call": call_json(&id, "thr_9", "STATE_LIVE", &["mem_5"])}))
+                    (200, json!({"call": call_json(&id, "ch_9", "STATE_LIVE", &["mem_5"])}))
                 }
                 (_, r) if r.contains("/members/") => {
                     if no & 2 != 0 {
                         return (409, json!({"error": {"code": "failed_precondition", "message": "the call has ended"}}));
                     }
-                    let mut c = call_json("call_1", "thr_9", "STATE_LIVE", &["mem_1"]);
+                    let mut c = call_json("call_1", "ch_9", "STATE_LIVE", &["mem_1"]);
                     c["members"][0]["muted"] = body["muted"].clone();
                     (200, json!({"call": c}))
                 }
@@ -776,8 +776,8 @@ mod tests {
 
     #[test]
     fn starting_a_call_live_at_once_joins_it_and_brings_it_forward() {
-        let (mut b, seen) = board((200, call_json("call_1", "thr_9", "STATE_LIVE", &[])), Arc::default());
-        b.start_call("thr_9", &["mem_5".into()]).unwrap();
+        let (mut b, seen) = board((200, call_json("call_1", "ch_9", "STATE_LIVE", &[])), Arc::default());
+        b.start_call("ch_9", &["mem_5".into()]).unwrap();
         until("the join", || b.calls().is_some_and(|s| s.my_member().is_some()));
         assert_eq!(asked(&seen), ["POST /v1/workspaces/ws_1/calls:start", "POST /v1/workspaces/ws_1/calls/call_1:join"]);
         let start = seen.lock().unwrap().iter().find(|(_, r, _)| r.ends_with("calls:start")).map(|(_, _, b)| b.clone()).unwrap();
@@ -788,11 +788,11 @@ mod tests {
 
     #[test]
     fn a_start_that_waits_for_its_node_joins_when_the_event_says_live() {
-        let (mut b, seen) = board((200, call_json("call_1", "thr_9", "STATE_STARTING", &[])), Arc::default());
-        b.start_call("thr_9", &[]).unwrap();
+        let (mut b, seen) = board((200, call_json("call_1", "ch_9", "STATE_STARTING", &[])), Arc::default());
+        b.start_call("ch_9", &[]).unwrap();
         until("the start", || b.calls().is_some_and(|s| s.mine().is_some()));
         assert_eq!(asked(&seen), ["POST /v1/workspaces/ws_1/calls:start"], "starting: no join yet");
-        let live: pb::Call = serde_json::from_value(call_json("call_1", "thr_9", "STATE_LIVE", &[])).unwrap();
+        let live: pb::Call = serde_json::from_value(call_json("call_1", "ch_9", "STATE_LIVE", &[])).unwrap();
         heard(&b.shared, Some(live));
         until("the join", || asked(&seen).len() == 2);
         assert!(asked(&seen)[1].ends_with("call_1:join"));
@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn a_thread_with_a_live_call_already_joins_that_one() {
         let (mut b, seen) = board((409, Value::Null), Arc::default());
-        b.start_call("thr_9", &[]).unwrap();
+        b.start_call("ch_9", &[]).unwrap();
         until("the join", || b.calls().is_some_and(|s| s.mine().is_some_and(|m| m.id == "call_7")));
         assert_eq!(asked(&seen), ["POST /v1/workspaces/ws_1/calls:start", "GET /v1/workspaces/ws_1/calls", "POST /v1/workspaces/ws_1/calls/call_7:join"]);
         assert!(b.take_refused().is_empty());
@@ -810,8 +810,8 @@ mod tests {
     #[test]
     fn a_turned_down_join_says_why_and_a_mute_core_refuses_goes_back() {
         let refuse = Arc::new(AtomicU32::new(1));
-        let (mut b, _seen) = board((200, call_json("call_1", "thr_9", "STATE_LIVE", &[])), refuse.clone());
-        b.start_call("thr_9", &[]).unwrap();
+        let (mut b, _seen) = board((200, call_json("call_1", "ch_9", "STATE_LIVE", &[])), refuse.clone());
+        b.start_call("ch_9", &[]).unwrap();
         let mut lines = vec![];
         until("the refusal", || {
             lines.extend(b.take_refused());

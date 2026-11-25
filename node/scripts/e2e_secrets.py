@@ -1,9 +1,9 @@
 """pointman-node's vault jobs end to end against a real local core (scripts/local_core.py): secrets move
 between sessions through Rust nodes, and no value shows anywhere.
 
-Set up as tests/test_secrets.py's `board` fixture does: a thread where @james mentions @scene and
-@editor, their sessions registered as runs (S0, S1), and two machines, each a Rust node with its own
-token, key file and home folder:
+Set up as tests/test_secrets.py's `board` fixture does: a channel whose first post, @james's, mentions
+@scene and @editor, their sessions registered as runs (S0, S1), and two machines, each a Rust node with
+its own token, key file and home folder:
 
 - studio (`pointman-node run --machine studio`, secret kinds): its key goes to core, James approves it by
   its fingerprint. @scene shares OPENAI_API_KEY from ~/a/.env with share_secret, through `pointman-node mcp`;
@@ -35,7 +35,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import httpx
@@ -55,6 +54,16 @@ def line(text: str, field: str) -> str:
     found = re.search(rf"^ *{field}: (.*)$", text, re.M)
     assert found, (field, text)
     return found.group(1)
+
+
+def new_channel(http: httpx.Client, auth: dict, name: str, words: str) -> tuple[str, int]:
+    """A channel made with its first post (CreateChannel), as `auth`'s caller: its id (ch_N) and that post's number,
+    which a run is opened for."""
+    r = http.post("/v1/workspaces/ws_1/channels", headers=auth,
+                  json={"name": name, "blocks": [{"text": {"markdown": words}}]})
+    assert r.status_code == 201, r.text
+    channel = r.json()["channel"]
+    return channel["id"], int(channel["lastPost"]["id"].removeprefix("post_"))
 
 
 class Node:
@@ -141,11 +150,9 @@ def main() -> None:
         james, mac = auth["james"], auth["mac"]
         http = httpx.Client(base_url=url, timeout=30)
 
-        general = next(c["id"] for c in http.get("/api/channels", headers=james).json() if c.get("name") == "general")
-        tid = http.post(f"/api/channels/{general}/threads", headers=james,
-                        json={"title": "Keys", "body": "@scene @editor"}).json()["id"]
+        channel, first = new_channel(http, james, "Keys", "@scene @editor")
         for n, h in enumerate(("scene", "editor")):
-            core.open_run(h, tid, f"S{n}")
+            core.open_run(h, first, f"S{n}")
 
         # ---- studio: its key goes to core, and James approves it by the fingerprint it logs
         studio = Node(binary, scratch, url, files["mac"], "studio-rs", "studio")
@@ -157,7 +164,7 @@ def main() -> None:
         r = http.post("/api/machines/approve", headers=james, json={"machine": "studio", "fingerprint": fp})
         assert r.status_code == 200 and r.json()["status"] == "approved", r.text
         assert "is waiting for approval" in studio.log.read_text()
-        print(f"ok  studio's key {fp} sent by the Rust node (PUT /api/agent/machine-key, opens v1+age), approved by James")
+        print(f"ok  studio's key {fp} sent by the Rust node (PUT /v1/node/agent/machine-key, opens v1+age), approved by James")
 
         # ---- share on studio, save on studio
         (studio.home / "a").mkdir()
@@ -168,7 +175,7 @@ def main() -> None:
         editor = Session(binary, studio, tok["editor"], "S1", scratch / "relays.log")
         sessions += [scene, editor]
         text, err = scene.tool("share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
-                               thread=f"thr_{tid}", text="For the TTS test", wait="15s")
+                               channel=channel, text="For the TTS test", wait="15s")
         said.append(text)
         assert not err and line(text, "share") == "sec_1" and line(text, "post").startswith("post_"), text
         print(f"ok  @scene share_secret through pointman-node mcp: share {line(text, 'share')}, {line(text, 'post')}")
@@ -192,7 +199,7 @@ def main() -> None:
         wait_until(lambda: [n for n in http.get("/api/nodes", headers=james).json()
                             if n["node"] == "studio-rs" and n["kinds"] == ["node_ping"]], 5, "studio to drop them")
         text, err = scene.tool("share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
-                               thread=f"thr_{tid}", wait="0")
+                               channel=channel, wait="0")
         said.append(text)
         assert not err, text
         queued = wait_until(lambda: [r for r in http.get("/api/requests", params={"status": "queued"},
@@ -244,7 +251,7 @@ def main() -> None:
         print(f"ok  laptop approved late: studio resealed ({resealed[0]['message']!r}), laptop saved: {text!r}")
 
         # ---- the value is nowhere
-        posts = http.get(f"/api/threads/{tid}", headers=james).json()
+        posts = http.get("/v1/workspaces/ws_1/posts", params={"channel": channel}, headers=james).json()
         requests_ = http.get("/api/requests", params={"limit": 500}, headers=james).json()
         for r in requests_:
             assert r["status"] in ("done", "failed"), r

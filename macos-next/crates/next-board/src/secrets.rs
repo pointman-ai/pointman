@@ -445,7 +445,7 @@ mod tests {
         assert!(has("use pointman://secret/OPENAI_KEY"));
         assert!(!has("pointman://secret/ alone"));
         assert!(!has("pointman://secret/9 starts with a digit"));
-        assert!(!has("pointman://thread/12"));
+        assert!(!has("pointman://channel/12"));
         assert_eq!(pieces("Stored as pointman://secret/GRAFANA_KEY; use it."), [t("Stored as "), s("GRAFANA_KEY"), t("; use it.")]);
         assert_eq!(pieces("It's pointman://secret/rota.work."), [t("It's "), s("rota.work"), t(".")], "the sentence's full stop isn't the name's");
         assert_eq!(pieces("in `pointman://secret/K` and <pointman://secret/J>"), [t("in "), s("K"), t(" and "), s("J")], "code and brackets go with it");

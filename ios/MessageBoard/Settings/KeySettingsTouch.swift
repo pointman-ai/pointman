@@ -2,7 +2,7 @@
 import SwiftUI
 import UIKit
 
-// Settings › Keys on the iPad, for a hardware keyboard (loupe, thread 649 [9176]): the iPad's actions (its
+// Settings › Keys on the iPad, for a hardware keyboard (loupe, channel 649 [9176]): the iPad's actions (its
 // Panels menu) with their keys in force, as the Mac's page (macos/…/Views/KeySettings.swift) has them and with
 // its keys. ↑↓ move between the actions; Return records a key in place of its keys, + records one more; ⌫
 // leaves it with none; D puts its defaults back; Esc stops recording. A key here is one press: the iPad runs
@@ -12,7 +12,7 @@ import UIKit
 // action, as does what core says.
 //
 // The keys come through a UIKit responder of the page's own (KeyCatcher), not SwiftUI's focus: in a Form on
-// the iPad no row ever had the focus, so .onKeyPress saw no press (ipadkeys, thread 9175: keys typed in a UI
+// the iPad no row ever had the focus, so .onKeyPress saw no press (ipadkeys, channel 9175: keys typed in a UI
 // test). The responder sees a press before any menu item or button with its key does, so while a key's being
 // recorded ⌘D is recorded and doesn't split a panel (measured the same way). Keys iPadOS keeps (⌘E, ⌘H, ⌘Tab,
 // ⌘Space) never come to the app, so they can't be recorded.

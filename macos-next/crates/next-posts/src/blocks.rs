@@ -170,7 +170,6 @@ pub fn object_target(o: &pb::ObjectRef, ctx: &PostCtx) -> Option<String> {
     Some(match o.kind.as_ref()? {
         K::Member(m) => format!("member:{}", ctx.member_handle(&m.id, &m.name)),
         K::Task(t) => format!("task:{}", t.id),
-        K::Thread(t) => format!("thread:{}", t.id),
         K::Post(p) => format!("post:{}", p.id),
         K::Channel(c) => format!("channel:{}", c.id),
         K::File(f) => format!("file:{}", f.id),
@@ -1561,5 +1560,89 @@ fn layout_view(l: &pb::Layout, bx: &Bx, key: &SharedString, block_ix: usize) -> 
             div().flex().flex_col().gap(rems(0.5)).child(head).child(body).into_any_element()
         }
         None => div().into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, px};
+    use next_board::Post;
+    use serde_json::json;
+
+    use crate::ThreadView;
+    use crate::text::PAINTED;
+
+    /// The words the post's `rich` runs painted, each with how many lines they were wrapped to and how many fit the
+    /// height they were given, drawn in a window `width` wide: at rest, landed on (marked), or under a "N new" line too.
+    fn drawn(cx: &mut TestAppContext, blocks: &serde_json::Value, width: f32, landed: bool, new: bool) -> Vec<(String, usize, usize)> {
+        let post = |id: &str, at: &str, blocks: serde_json::Value| -> Post {
+            serde_json::from_value(json!({"id": id, "channel": {"id": "ch_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+                "createdAt": at, "blocks": blocks}))
+            .unwrap()
+        };
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post("post_79601", "2026-11-12T04:00:00Z", json!([{"text": {"markdown": "One before it."}}])));
+        f.arrive(post("post_79602", "2026-11-12T04:01:00Z", blocks.clone()));
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
+        vcx.simulate_resize(gpui::size(px(width), px(1600.)));
+        view.update(vcx, |v, cx| {
+            if new {
+                v.mark_new_in_draw(1);
+                assert_eq!(v.new_line().map(|(id, _)| id.to_string()), Some("post_79602".into()));
+            }
+            if landed {
+                let at = v.posts().iter().position(|p| p.id == "post_79602").unwrap();
+                v.land(at, cx);
+            }
+        });
+        for _ in 0..2 {
+            vcx.run_until_parked();
+            PAINTED.with_borrow_mut(Vec::clear);
+            vcx.update(|window, cx| window.draw(cx).clear());
+        }
+        PAINTED.with_borrow_mut(std::mem::take)
+            .into_iter()
+            .map(|(words, layout)| {
+                let lines = layout.wrapped_text().lines().count();
+                (words, lines, (f32::from(layout.bounds().size.height) / f32::from(layout.line_height())).round() as usize)
+            })
+            .collect()
+    }
+
+    /// VEL-187: a post with a list, alone, among words and over a diff wider than any panel, paints each run of words in
+    /// as many lines as its place has room for: in a wide window and a narrow panel, at rest, marked (landed on), and
+    /// either under the "N new" line. Marked and under the line, its list's rows were painted from a layout measured at
+    /// no width: a character a line, over the blocks below (the mark's block was measured again with no width, after the
+    /// post was laid out).
+    #[gpui::test]
+    fn a_marked_posts_list_under_the_new_line_is_painted_as_wide_as_its_row(cx: &mut TestAppContext) {
+        let long = "let sum = rows.iter().filter(|r| r.open).map(|r| r.width + r.gap).fold(0, |a, b| a + b) + margin + border + padding; ".repeat(3);
+        let list = json!({"list": {"style": "STYLE_ROWS", "items": [
+            {"id": "a", "title": "Orchard: the gate opens on the left", "subtitle": "Three crates wide, checked twice, and the hinge was oiled"},
+            {"id": "b", "title": "Meadow: the path keeps to the wall", "subtitle": "Shorter than the old one by a field, with a stile where it runs"}]}});
+        let words = json!({"text": {"markdown": "Both, as they stand.\n\n- one way round the pond\n- another way round the pond\n\nThe line that changed:"}});
+        let diff = json!({"code": {"diff": {"files": [{"path": "src/rows.rs", "status": "modified", "additions": 1, "deletions": 1,
+            "patch": format!("@@ -1,1 +1,1 @@\n-{long}\n+{long}")}]}}});
+        let after = json!({"text": {"markdown": "And what it was like after that, in enough words to take more than one line of a post's column at any width it has."}});
+        let mut wrong = vec![];
+        for (name, blocks) in [
+            ("a list alone", json!([list])),
+            ("a list and words", json!([words, list, after])),
+            ("a list and a wide diff", json!([words, list, words, diff, after])),
+        ] {
+            for width in [1400., 900., 700., 420., 320.] {
+                for (landed, new) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let drawn = drawn(cx, &blocks, width, landed, new);
+                    let rows = drawn.iter().filter(|(w, ..)| w.starts_with("Orchard") || w.starts_with("Meadow")).count();
+                    assert_eq!(rows, 2, "{name}, {width} wide: its rows are painted: {drawn:?}");
+                    wrong.extend(drawn.into_iter().filter(|(_, lines, room)| lines != room).map(|(w, lines, room)| {
+                        format!("{name}, {width} wide, landed {landed}, new {new}: {lines} lines in room for {room}: {w:?}")
+                    }));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} runs of words painted in lines their place has no room for:\n{}", wrong.len(), wrong.join("\n"));
     }
 }

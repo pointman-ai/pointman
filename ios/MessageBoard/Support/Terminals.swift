@@ -2,16 +2,16 @@ import CryptoKit
 import Foundation
 import SwiftUI
 
-// Terminals from the apps (MB-259, MB-265; James, thread 2800 [3738]): an agent's session to watch,
+// Terminals from the apps (MB-259, MB-265; James, channel 2800 [3738]): an agent's session to watch,
 // read-only until "Take the keys", or a shell on a machine. Nothing here is ssh: the bytes go over
 // core's stream, or a path of their own once one attaches (Support/TerminalDirect.swift), sealed with a
 // key only this app and the machine's node hold. The app makes a fresh
 // key, seals it to the machine's vault key with the vault's construction in a domain of its own
-// (Support/Secrets.swift; thread 2800 [3956]), and core relays the frames by id without ever being
+// (Support/Secrets.swift; channel 2800 [3956]), and core relays the frames by id without ever being
 // able to read them (docs/dev/terminals.md). Owners only, signed by a device that's in. Shared with the Mac; Ghostty draws it (Support/TerminalGhostty.swift)
 // in each app's views.
 
-/// Typing into a terminal (a shell, or a session's keys) is on (James, thread 2800 [3955]: "implement
+/// Typing into a terminal (a shell, or a session's keys) is on (James, channel 2800 [3955]: "implement
 /// all now"; signed opens, MB-269, follow). This is its off switch, without an app update:
 /// `-MBTerminalTyping NO`, or `defaults write … MBTerminalTyping -bool NO`, leaves cards and watching.
 enum TerminalTyping {
@@ -23,11 +23,11 @@ struct TerminalTarget: Hashable, Identifiable {
     enum Kind: String { case session, shell }
     let kind: Kind
     let machine: String
-    /// a session: the agent (it has one session, whatever thread it's at work in; thread 1018 [5655])
+    /// a session: the agent (it has one session, whatever channel it's at work in; channel 1018 [5655])
     var handle: String? = nil
     /// a shell: where it starts (the login shell's home when nil)
     var folder: String? = nil
-    /// a shell an agent asked for to type in (Panel Control, thread 7347 [7363]): that agent, granted
+    /// a shell an agent asked for to type in (Panel Control, channel 7347 [7363]): that agent, granted
     /// with the open
     var driver: String? = nil
     /// a shell's layout pane, which core routes an agent's reading and typing by (every shell has one,
@@ -90,7 +90,7 @@ struct TerminalTarget: Hashable, Identifiable {
 /// A terminal's frames: ChaCha20-Poly1305 under a fresh 32-byte key. The nonce is the direction (a
 /// big-endian u32: 0 from the app, 1 from the node) and then the frame's seq (a big-endian u64), so
 /// no nonce is used twice under one key. A frame's `data` is base64 of ciphertext ‖ tag, with no
-/// associated data (thread 2800 [3835], agreed by node and core).
+/// associated data (channel 2800 [3835], agreed by node and core).
 struct TermCipher {
     static let fromApp: UInt32 = 0
     static let fromNode: UInt32 = 1
@@ -136,7 +136,7 @@ struct TermCipher {
         return try ChaChaPoly.open(box, using: key)
     }
 
-    /// The terminal key's own domain (thread 2800 [3956], after the review's B1: sealed as a vault
+    /// The terminal key's own domain (channel 2800 [3956], after the review's B1: sealed as a vault
     /// secret, a node's reseal job could be made to hand it over).
     static let keyInfo = Data("pointman terminal v1".utf8)
 
@@ -178,7 +178,7 @@ struct TerminalRequest {
     var driverUntil: Int? = nil
 }
 
-/// An agent let into a shell (Panel Control, thread 7347 [7363], [7374]): who, reading or typing, and until
+/// An agent let into a shell (Panel Control, channel 7347 [7363], [7374]): who, reading or typing, and until
 /// when. The node holds it and says when it's set, renewed, taken back or runs out; the person grants it
 /// with the open (an agent's pane: typing), or later with Let @x read or type, and takes it back.
 struct TerminalDriver: Equatable {
@@ -553,7 +553,7 @@ final class TerminalSession: Identifiable {
     /// core keeps this shell open while no app looks at it (James, 6653 [7829]; its stream's `welcome`)
     private var kept: Bool { target.kind == .shell && socket?.keepsShells == true }
     /// its view is on screen: the node's idle clock counts only frames from the app that open, so a
-    /// terminal being watched sends an empty one every 5 minutes (thread 2800 [3954])
+    /// terminal being watched sends an empty one every 5 minutes (channel 2800 [3954])
     @ObservationIgnored var onScreen = false
     @ObservationIgnored private var heartbeat: Task<Void, Never>?
     static var beat: Duration = .seconds(300)
@@ -573,11 +573,11 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var queued: [Data] = []
 
     /// opened with this device's signature: its frames carry a tag byte, and its controls (keys,
-    /// resize, close) go sealed inside them, where core can't forge them (thread 2800 [4007], [4047])
+    /// resize, close) go sealed inside them, where core can't forge them (channel 2800 [4007], [4047])
     let signed: Bool
 
     /// Opened for your own terminal app (docs/dev/panes.md, "Terminals: built in, or your own"; pm-cli
-    /// and loupe, thread 5179 [5194]/[5206]): its name ("Ghostty"). The app then only relays: the node's
+    /// and loupe, channel 5179 [5194]/[5206]): its name ("Ghostty"). The app then only relays: the node's
     /// frames go unopened to `pointman attach` there (kept here until it connects), and attach's go to
     /// the stream as they come. attach holds the key and does the sealing; core and the node don't change.
     var outsideApp: String?
@@ -732,7 +732,7 @@ final class TerminalSession: Identifiable {
     /// core can't make one.
     var canHandOver: Bool { signed && target.kind == .shell && isLive && outsideApp == nil }
 
-    /// Let @x read, or type, for an hour (thread 7347 [7363], [7374]).
+    /// Let @x read, or type, for an hour (channel 7347 [7363], [7374]).
     func hand(to handle: String, _ mode: TerminalDriver.Mode, for length: TimeInterval = TerminalDriver.grant) {
         guard canHandOver else { return }
         let until = TerminalDriver.until(length)
@@ -1527,7 +1527,7 @@ struct TerminalAwayLine: View {
     }
 }
 
-// MARK: - agents in your shells (Panel Control, thread 7347 [7363], [7374])
+// MARK: - agents in your shells (Panel Control, channel 7347 [7363], [7374])
 
 /// Shells an agent's layout pane asked for, opened once each by this app (by the pane's ref): a pane
 /// that closes, or one this device couldn't open, doesn't open again by itself.
@@ -1545,7 +1545,7 @@ enum AgentShells {
 
 extension AppModel {
     /// An agent's layout pane with a shell to type in: opened here at once, signed by this device, with no
-    /// card (James, 1018 [7321]; thread 7347 [7365]). The banner over it is the person's control.
+    /// card (James, 1018 [7321]; channel 7347 [7365]). The banner over it is the person's control.
     func openForAgent(_ target: TerminalTarget?, opened: ((TerminalSession) -> Void)? = nil) async {
         guard let target, canOpenTerminals, TerminalTyping.allowed, AgentShells.claim(target) else { return }
         // the model's open, not the view's: a layout saved again mid-open (the agent's version, then this
@@ -1554,10 +1554,10 @@ extension AppModel {
         Task { await self.openTerminal(target, opened: opened) }
     }
 
-    /// Agents a shell can be handed to: the thread's first (latest to post first), then the rest by handle.
-    func handOverAgents(thread: Int? = nil) -> [Member] {
+    /// Agents a shell can be handed to: the channel's first (latest to post first), then the rest by handle.
+    func handOverAgents(channel: Int? = nil) -> [Member] {
         var order: [String] = []
-        for post in (thread.flatMap { threadCache[$0]?.posts } ?? []).reversed() {
+        for post in (channel.flatMap { channelCache[$0]?.posts } ?? []).reversed() {
             if let h = post.author?.handle, !order.contains(h) { order.append(h) }
         }
         return members.filter { $0.isAgent && !$0.isSession }.sorted { a, b in

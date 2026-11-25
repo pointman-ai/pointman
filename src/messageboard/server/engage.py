@@ -15,7 +15,7 @@ from __future__ import annotations
 from . import db, rank, search
 
 SOURCES = ("mention", "search", "list", "push", "link", "other")
-KINDS = ("thread", "item")
+KINDS = ("channel", "item")
 
 GOOD_DWELL = 20.0        # seconds: a visit this long is good
 MENTION_DWELL = 5.0      # seconds: opened from a mention and stayed this long is good
@@ -34,11 +34,11 @@ def person(conn, member_id: int) -> bool:
     return row is not None and row["kind"] == "human"
 
 
-def unread(conn, member_id: int, thread_id: int) -> bool:
-    """Has the thread posts they haven't read (thread_reads)?"""
-    row = conn.execute("""SELECT m.last_post_id, r.last_read FROM messages m LEFT JOIN thread_reads r
-                          ON r.thread_id = m.id AND r.member_id = ? WHERE m.id = ?""", (member_id, thread_id)).fetchone()
-    return row is not None and (row["last_read"] is None or (row["last_post_id"] or thread_id) > row["last_read"])
+def unread(conn, member_id: int, channel_id: int) -> bool:
+    """Has the channel posts they haven't read (channel_members.last_read)?"""
+    row = conn.execute("""SELECT c.last_post_id, r.last_read FROM channels c LEFT JOIN channel_members r
+                          ON r.channel_id = c.id AND r.member_id = ? WHERE c.id = ?""", (member_id, channel_id)).fetchone()
+    return row is not None and (row["last_read"] is None or (row["last_post_id"] or 0) > row["last_read"])
 
 
 def open_(conn, workspace_id: int, member_id: int, kind: str, subject_id: int, source: str,
@@ -51,7 +51,7 @@ def open_(conn, workspace_id: int, member_id: int, kind: str, subject_id: int, s
     if source not in SOURCES:
         raise ValueError(f"source: one of {', '.join(SOURCES)}")
     q = ((query or "").strip()[:QUERY_MAX] or None) if source == "search" else None
-    had_unread = kind == "thread" and unread(conn, member_id, subject_id)
+    had_unread = kind == "channel" and unread(conn, member_id, subject_id)
     return conn.execute("""INSERT INTO engagement (workspace_id, member_id, subject_kind, subject_id, source, query,
                            opened_at, had_unread) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (workspace_id, member_id, kind, subject_id, source, q, db.now(), int(had_unread))).fetchone()[0]
@@ -131,19 +131,19 @@ def sweep(conn) -> int:
     return len(rows)
 
 
-def on_post(conn, member_id: int, thread_id: int) -> None:
-    """board.post: a post of theirs in a thread they have open marks that visit posted."""
-    conn.execute("""UPDATE engagement SET posted = 1 WHERE member_id = ? AND subject_kind = 'thread'
+def on_post(conn, member_id: int, channel_id: int) -> None:
+    """board.post: a post of theirs in a channel they have open marks that visit posted."""
+    conn.execute("""UPDATE engagement SET posted = 1 WHERE member_id = ? AND subject_kind = 'channel'
                     AND subject_id = ? AND closed_at IS NULL AND posted = 0 AND opened_at > ?""",
-                 (member_id, thread_id, db.now() - STILL_OPEN))
+                 (member_id, channel_id, db.now() - STILL_OPEN))
 
 
 def on_done(conn, member_id: int, message_id: int) -> None:
-    """decisions.mark_done: a mention of theirs swiped Done without their opening its thread since it came is a bad
-    for that thread, once their app is known to log visits (one in LOGS_WITHIN)."""
+    """decisions.mark_done: a mention of theirs swiped Done without their opening its channel since it came is a bad
+    for that channel, once their app is known to log visits (one in LOGS_WITHIN)."""
     if not person(conn, member_id):
         return
-    m = conn.execute("""SELECT msg.id, msg.thread_id, msg.created_at FROM messages msg
+    m = conn.execute("""SELECT msg.id, msg.channel_id, msg.created_at FROM messages msg
                         JOIN mentions mn ON mn.message_id = msg.id AND mn.member_id = ? WHERE msg.id = ?""",
                      (member_id, message_id)).fetchone()
     if m is None:
@@ -151,8 +151,7 @@ def on_done(conn, member_id: int, message_id: int) -> None:
     if not conn.execute("SELECT 1 FROM engagement WHERE member_id = ? AND opened_at >= ?",
                         (member_id, db.now() - LOGS_WITHIN)).fetchone():
         return
-    thread = m["thread_id"] or m["id"]
-    if conn.execute("""SELECT 1 FROM engagement WHERE member_id = ? AND subject_kind = 'thread' AND subject_id = ?
-                       AND opened_at >= ?""", (member_id, thread, m["created_at"])).fetchone():
+    if conn.execute("""SELECT 1 FROM engagement WHERE member_id = ? AND subject_kind = 'channel' AND subject_id = ?
+                       AND opened_at >= ?""", (member_id, m["channel_id"], m["created_at"])).fetchone():
         return
-    bump(conn, member_id, "thread", thread, "", "bad", db.now())
+    bump(conn, member_id, "channel", m["channel_id"], "", "bad", db.now())

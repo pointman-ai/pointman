@@ -137,7 +137,8 @@ pub fn ask_of(post: &Post) -> Option<&pb::Ask> {
 pub fn answer_reply(post: &Post, id: &str, words: &str, me: &pb::MemberRef) -> Post {
     let mut p = Post {
         id: id.to_string(),
-        thread: post.thread.clone(),
+        channel: post.channel.clone(),
+        in_thread: post.in_thread.clone(),
         author: me.clone().into(),
         reply_to: pb::PostRef { id: post.id.clone(), ..Default::default() }.into(),
         ..Default::default()
@@ -222,7 +223,7 @@ pub fn closed_why(a: &pb::Ask, who: impl Fn(&pb::MemberRef) -> String) -> Option
                 None => "decided by a reply".into(),
             },
             Some(How::HOW_MARKED) => named("marked decided"),
-            _ => named("decided in the thread"),
+            _ => named("decided in the channel"),
         },
         Some(State::STATE_GONE) => match a.kind {
             Some(Kind::Question(_) | Kind::Permission(_)) => "the request ended before an answer".into(),
@@ -384,7 +385,7 @@ impl crate::FixtureBoard {
         }
         let now = answered(&p, choice, text, &me).ok_or_else(|| why_not(&p))?;
         // VEL-160: answered, it's no longer waiting on you (core's Needs you holds open decisions only)
-        if let Some(thread) = p.thread.as_option().map(|t| t.id.clone()) {
+        if let Some(thread) = p.channel.as_option().map(|t| t.id.clone()) {
             self.needs_kept().retain(|t| *t != thread);
         }
         let words = ask_of(&now).and_then(|a| a.answer.as_option()).and_then(|a| a.text.clone()).unwrap_or_default();
@@ -475,7 +476,7 @@ mod tests {
             ("STATE_SETTLED", Some("HOW_ASKER"), "choice", Some(("Closed: settled by @loupe", at))),
             ("STATE_SETTLED", Some("HOW_REPLY"), "choice", Some(("Closed: decided by a reply from @loupe", at))),
             ("STATE_SETTLED", Some("HOW_MARKED"), "choice", Some(("Closed: marked decided by @loupe", at))),
-            ("STATE_SETTLED", None, "choice", Some(("Closed: decided in the thread", None))),
+            ("STATE_SETTLED", None, "choice", Some(("Closed: decided in the channel", None))),
             ("STATE_ANSWERED", Some("HOW_ANSWER"), "choice", Some(("Answered by @loupe", at))),
             ("STATE_DECLINED", Some("HOW_ANSWER"), "permission", Some(("Declined by @loupe", at))),
             ("STATE_GONE", None, "question", Some(("Closed: the request ended before an answer", None))),
@@ -497,7 +498,7 @@ mod tests {
     }
 
     fn decision() -> Post {
-        post(json!({"id": "post_7", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
+        post(json!({"id": "post_7", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
             {"text": {"markdown": "Which?"}},
             {"ask": {"state": "STATE_OPEN", "asker": {"id": "mem_5", "name": "velocity"}, "decides": [{"id": "mem_2", "name": "james"}],
                      "choice": {"options": ["Now", "Later"], "pick": 1}}}]}))
@@ -572,13 +573,13 @@ mod tests {
     }
 
     fn question() -> Post {
-        post(json!({"id": "post_8", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
+        post(json!({"id": "post_8", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
             {"ask": {"state": "STATE_OPEN", "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}, {"key": "esc", "label": "No"}],
                      "machine": {"id": "machine_1", "name": "mac-m4"}, "pane": "w1:p2"}}}]}))
     }
 
     fn permission() -> Post {
-        post(json!({"id": "post_9", "thread": {"id": "thr_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [
+        post(json!({"id": "post_9", "channel": {"id": "ch_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [
             {"ask": {"state": "STATE_OPEN", "permission": {"id": "perm_3", "rule": "Bash(cargo build:*)", "list": "permissions.allow",
                      "machine": {"id": "machine_1", "name": "mac-m4"}, "file": "~/.claude/settings.json", "why": "builds"}}}]}))
     }
@@ -616,7 +617,7 @@ mod tests {
             from(json!({"id": "node_7", "name": "air", "machine": {"id": "machine_16530", "name": "jamess-macbook-air"}})),
             from(json!({"id": "node_3", "name": "m4", "machine": {"id": "machine_1", "name": "mac-m4"}})),
         ];
-        let by_id = |m: Value| question_answer(&post(json!({"id": "post_8", "thread": {"id": "thr_9"}, "blocks": [
+        let by_id = |m: Value| question_answer(&post(json!({"id": "post_8", "channel": {"id": "ch_9"}, "blocks": [
             {"ask": {"state": "STATE_OPEN", "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}], "machine": m, "pane": "w1:p2"}}}]})), 1, &nodes)
             .unwrap()
             .machine;

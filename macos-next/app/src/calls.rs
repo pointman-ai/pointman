@@ -81,7 +81,7 @@ pub fn pill_fit(sizes: Option<[f32; 4]>, rem: f32, buttons: bool) -> PillFit {
 }
 
 /// ⇧⌘H in an archived thread with no call (StartCall refuses one, MB-638)
-pub const UNARCHIVE: &str = "Unarchive the thread to start a call in it";
+pub const UNARCHIVE: &str = "Unarchive the channel to start a call in it";
 /// core's line for a start it turned down (the board's `take_refused`): it goes in the picker's note
 pub const START_REFUSED: &str = "Couldn't start the call";
 /// what a join that fails says
@@ -186,6 +186,22 @@ impl Root {
             Some(look) => bar::pill(&b, look, &p, &self.rects, now, on),
             None => bar::sidebar(&b, &p, &self.rects, now, on),
         })
+    }
+
+    /// Whether you're in a call.
+    pub(super) fn in_call(&self) -> bool {
+        Bar::of(&self.board).is_some()
+    }
+
+    /// The call's clock and Leave in the thread's band (`Root::band_pill`): its least look, so the ⌘K bar keeps its room.
+    pub(super) fn call_band_element(&self, shown: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let b = Bar::of(&self.board).filter(|_| shown)?;
+        let p = palette(cx).clone();
+        let me = cx.entity().downgrade();
+        let on: bar::OnBar = Rc::new(move |a, window, cx| {
+            let _ = me.update(cx, |r, cx| r.call_bar_act(a, window, cx));
+        });
+        Some(bar::pill(&b, bar::PillLook::Clock, &p, &self.rects, next_board::unix_now(), on))
     }
 
     /// What the list's toolbar picks the pill's look by, while you're in a call: an unseen part, 0 high and as wide as
@@ -347,7 +363,7 @@ impl Root {
     pub(super) fn ask_call_start(&mut self, thread: &str, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
         let (rows, title) = {
             let b = self.board.borrow();
-            let title = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread).map(|t| t.title.clone());
+            let title = b.channel(thread).map(|c| next_board::title(&c));
             (start::rows(&b.posts(thread), &b.members()), title)
         };
         self.call_start = Some(Picker::new(thread, title.as_deref(), rows, at));
@@ -792,7 +808,8 @@ mod tests {
     }
 
     /// The call bar at the sidebar's foot while you're in a call, with Swift's ids; its Mute goes to the board. With the
-    /// sidebar hidden, the toolbar's pill instead.
+    /// sidebar hidden, the toolbar's pill instead: a channel's, with no list, in the band over its posts (MB-821), the ⌘K
+    /// bar clear of it.
     #[gpui::test]
     fn the_call_bar_shows_while_youre_in_a_call(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, LIVE_THREAD);
@@ -817,25 +834,37 @@ mod tests {
         draw(cx);
         let got = ids(&root, cx);
         assert!(got.iter().any(|i| i == "call-bar") && !got.iter().any(|i| i == "call-bar-mute"), "the pill: open and leave, {got:?}");
+        // the ⌘K bar's room is the last frame's pill's
+        cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(784.)));
+        for _ in 0..3 {
+            draw(cx);
+        }
+        let at = |cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied());
+        let (pill, field) = (at(cx, bar::A_PILL).expect("the pill"), at(cx, crate::root::search::A_SEARCH_FIELD).expect("the ⌘K bar"));
+        assert!(field.right() <= pill.left(), "clear of it: {field:?} {pill:?}");
+        assert!(root.update(cx, |r, cx| r.call_bar_press(bar::A_PILL_LEAVE, cx)));
+        draw(cx);
+        assert!(mine(&fixture).is_none(), "left");
+        assert!(!ids(&root, cx).iter().any(|i| i == "call-bar"), "and no pill");
     }
 
-    /// The list's toolbar at the stills' size (a 1280 x 784 window, the sidebar hidden, the live call's channel): its
-    /// title keeps at least TITLE_FLOOR, the pill's bare clock and Leave show inside the column, and New Thread and
-    /// Mark All Read give way to them. Out of the call they're back (VEL-109).
+    /// The list's toolbar at the stills' size (a 1280 x 784 window, the sidebar hidden, the Inbox: a channel has no list):
+    /// its title keeps at least TITLE_FLOOR, and the pill's clock and Leave show inside the column, its faces given way.
+    /// Out of the call there's no pill (VEL-109).
     #[gpui::test]
     fn at_the_stills_size_the_pill_keeps_its_clock_and_leave(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, LIVE_THREAD);
         cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(784.)));
         draw(cx);
         fixture.borrow_mut().join_call(LIVE_CALL).unwrap();
+        root.update(cx, |r, _| r.open_place(crate::root::Place::Inbox));
         assert!(run(&root, cx, "view.sidebar"));
         // the pill's look is picked by the sizes the frame before laid out
         draw(cx);
         let at = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied());
         let fit = root.read_with(cx, |r, _| r.pill_fit);
-        assert_eq!(fit, PillFit { look: Some(bar::PillLook::Clock), hide_buttons: true }, "the bare clock and Leave, the buttons given way");
+        assert!(fit.look.is_some_and(|l| l != bar::PillLook::All), "the clock and Leave: {fit:?}");
         // what this frame drew (the list forgets its rects as it draws; gpui's debug_bounds keeps every frame's)
-        assert!(at(&root, cx, crate::root::list::A_LIST_BUTTONS).is_none(), "the buttons gave way");
         let toolbar = at(&root, cx, A_LIST_BAR).expect("the toolbar");
         let pill = at(&root, cx, bar::A_PILL).expect("the pill");
         let clock = at(&root, cx, bar::A_PILL_CLOCK).expect("its clock");
@@ -861,12 +890,11 @@ mod tests {
         assert!(wider.look.is_some() && !wider.hide_buttons, "at 400 pt the pill and the buttons: {wider:?}");
         assert_eq!(pill_fit(Some([4., sizes[1], sizes[2], sizes[3]]), 16., true), PillFit::default(), "in 4 pt: nothing of it half shown");
         assert_eq!(pill_fit(None, 16., true), PillFit::default(), "not measured yet: none, for a frame");
-        // out of the call: the buttons are back, and no pill
+        // out of the call: no pill
         assert!(root.update(cx, |r, cx| r.call_bar_press(bar::A_PILL_LEAVE, cx)));
         draw(cx);
         assert!(mine(&fixture).is_none(), "left");
         assert!(at(&root, cx, bar::A_PILL).is_none(), "no pill");
-        assert!(at(&root, cx, crate::root::list::A_LIST_BUTTONS).is_some(), "the buttons are back");
     }
 
     /// The pill's looks, the most first, as the toolbar narrows: in a channel the buttons give way after Open's chip and

@@ -41,7 +41,7 @@ pub struct Settings {
     pub test_board: Option<String>,
     /// `[board] url`: the board Next opens as the app, signed in by pairing ("https://…"); None: as before
     pub board_url: Option<String>,
-    /// `[board] writes`: "all" (every write), or the one thread (its id, "thr_…") Next may write in; None: read-only
+    /// `[board] writes`: "all" (every write), or the one thread (its id, "ch_…") Next may write in; None: read-only
     pub board_writes: Option<String>,
     /// `[workflows] make_shows`: the workflow editor's Make shows the graph ("graph", unless you say) or the step cards
     /// ("steps"), as the Mac app keeps it on each device (⌥⌘G)
@@ -460,8 +460,8 @@ mod tests {
         let s = Settings::parse("[board]\nurl = \" https://james.pointman.network \"\n");
         assert_eq!(s.board_url.as_deref(), Some("https://james.pointman.network"));
         assert_eq!(s.board_writes, None, "no writes thread: read-only");
-        let s = Settings::parse("[board]\nurl = \"https://james.pointman.network\"\nwrites = \"thr_42\"\n");
-        assert_eq!(s.board_writes.as_deref(), Some("thr_42"));
+        let s = Settings::parse("[board]\nurl = \"https://james.pointman.network\"\nwrites = \"ch_42\"\n");
+        assert_eq!(s.board_writes.as_deref(), Some("ch_42"));
         assert_eq!(Settings::parse("[board]\nwrites = \"  \"").board_writes, None, "empty: read-only");
         assert_eq!(Settings::parse("[board]\nwrites = 1").board_writes, None, "not words: read-only");
     }

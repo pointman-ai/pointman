@@ -70,7 +70,7 @@ pub fn open_board(url: &str, token: &str, writes: &Writes) -> LiveBoard {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use next_board::{Board, Outgoing, ShareTo};
+    use next_board::{Board, Outgoing};
     use serde_json::{Value, json};
 
     use super::*;
@@ -83,29 +83,26 @@ mod tests {
         }
     }
 
-    /// A stand-in core with one channel and two threads (thr_9 and thr_8), that takes any write; every request it
+    /// A stand-in core with one channel and two threads (ch_9 and ch_8), that takes any write; every request it
     /// gets is kept.
     fn core() -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core(|method, path, req| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => {
-                    (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]}))
-                }
-                ("GET", "/v1/workspaces/ws_1/threads") => (
+                ("GET", "/v1/workspaces/ws_1/channels") => (
                     200,
-                    json!({"threads": [{"id": "thr_9", "title": "Scratch", "channel": {"id": "ch_2"}, "unread": 2},
-                                       {"id": "thr_8", "title": "Planning", "channel": {"id": "ch_2"}, "unread": 1}]}),
+                    json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Scratch", "unread": 2},
+                                       {"id": "ch_8", "kind": "KIND_CHANNEL", "name": "Planning", "unread": 1}]}),
                 ),
                 ("GET", "/v1/workspaces/ws_1/posts") => (
                     200,
-                    json!({"posts": [{"id": "post_1", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"},
+                    json!({"posts": [{"id": "post_1", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"},
                                       "blocks": [{"text": {"markdown": "first"}}]}]}),
                 ),
                 ("POST", "/v1/workspaces/ws_1/posts") => (
                     201,
-                    json!({"post": {"id": "post_3", "thread": req["thread"], "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}}),
+                    json!({"post": {"id": "post_3", "channel": req["channel"], "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}}),
                 ),
                 _ => (200, json!({})),
             }
@@ -120,10 +117,9 @@ mod tests {
         let (url, seen) = core();
         let b = open_board(&url, "tok", writes_);
         until("the first load", || b.loaded());
-        b.threads("ch_2");
-        until("the channel's threads", || b.threads("ch_2").len() == 2);
-        b.posts("thr_9");
-        until("the thread's posts", || b.posts("thr_9").len() == 1);
+        until("your channels", || b.channels().len() == 2);
+        b.posts("ch_9");
+        until("the thread's posts", || b.posts("ch_9").len() == 1);
         (b, seen)
     }
 
@@ -134,19 +130,19 @@ mod tests {
     fn read_only_refuses_a_send_an_edit_and_a_delete_and_core_hears_none() {
         let (mut b, seen) = loaded(&writes(None));
         assert_eq!(b.writes(), &Writes::None);
-        let before = b.posts("thr_9");
-        let sent = b.send("thr_9", Outgoing { text: "hi".into(), ..Default::default() });
+        let before = b.posts("ch_9");
+        let sent = b.send("ch_9", Outgoing { text: "hi".into(), ..Default::default() });
         assert_eq!(sent.unwrap_err().0, "Not sent: Next is read-only (your post)");
-        assert!(b.reply("thr_9", "hi").is_none());
-        assert_eq!(b.posts("thr_9"), before, "nothing shown as sent");
+        assert!(b.reply("ch_9", "hi").is_none());
+        assert_eq!(b.posts("ch_9"), before, "nothing shown as sent");
         assert!(b.move_task("VEL-44", "Done").is_none(), "an edit");
         assert!(b.set_config(vec![("app.theme".into(), json!("night"))]).unwrap_err().contains("read-only"), "an edit");
         assert!(b.delete_file("file_7").unwrap_err().contains("read-only"), "a delete");
-        assert!(b.share_file("file_7", None, ShareTo::Thread("thr_9".into()), "look").is_err());
-        assert!(b.start_thread("ch_2", "New", "words").is_err());
-        assert!(b.run_command("spawn", "x claude", Some("thr_9")).is_err());
-        b.read("thr_9");
-        assert_eq!(b.threads("ch_2").iter().find(|t| t.id == "thr_9").unwrap().unread, 0, "read here");
+        assert!(b.share_file("file_7", None, "ch_9", "look").is_err());
+        assert!(b.create_channel_with("New", None, &Outgoing { text: "words".into(), ..Default::default() }, &[]).is_err());
+        assert!(b.run_command("spawn", "x claude", Some("ch_9")).is_err());
+        b.read("ch_9");
+        assert_eq!(b.channel("ch_9").unwrap().unread, 0, "read here");
         let said = b.take_refused();
         assert_eq!(said.len(), 8, "{said:?}");
         assert!(said.iter().all(|l| l.starts_with("Not sent: Next is read-only (")), "{said:?}");
@@ -168,14 +164,13 @@ mod tests {
                 _ => LiveBoard::with_client(pointman_client::Client::new(&url, "tok").with_writes(Writes::None)),
             };
             until("the first load", || b.loaded());
-            b.threads("ch_2");
-            until("the channel's threads", || b.threads("ch_2").len() == 2);
-            let _ = b.send("thr_9", Outgoing { text: "hi".into(), ..Default::default() });
+            until("your channels", || b.channels().len() == 2);
+            let _ = b.send("ch_9", Outgoing { text: "hi".into(), ..Default::default() });
             let _ = b.move_task("VEL-44", "Done");
             let _ = b.set_config(vec![("app.theme".into(), json!("night"))]);
             let _ = b.delete_file("file_7");
             let _ = b.pin_post("post_1", false);
-            b.read("thr_9");
+            b.read("ch_9");
             std::thread::sleep(Duration::from_millis(500));
             assert!(heard(&seen).is_empty(), "{which}'s lock alone: core heard {:?}", heard(&seen));
         }
@@ -185,22 +180,22 @@ mod tests {
     /// that isn't in a thread, is refused; a read mark goes only for that thread.
     #[test]
     fn a_writes_thread_lets_through_its_own_sends_and_nothing_else() {
-        let (mut b, seen) = loaded(&writes(Some("thr_9")));
-        assert!(b.send("thr_8", Outgoing { text: "hi".into(), ..Default::default() }).is_err(), "another thread");
+        let (mut b, seen) = loaded(&writes(Some("ch_9")));
+        assert!(b.send("ch_8", Outgoing { text: "hi".into(), ..Default::default() }).is_err(), "another thread");
         assert!(b.delete_file("file_7").is_err(), "not in a thread");
         assert!(b.move_task("VEL-44", "Done").is_none());
         let said = b.take_refused();
-        assert!(said.iter().all(|l| l.starts_with("Not sent: Next writes only in thr_9 (")) && said.len() == 3, "{said:?}");
-        b.read("thr_8");
-        let post = b.send("thr_9", Outgoing { text: "hello".into(), ..Default::default() }).expect("its own thread");
+        assert!(said.iter().all(|l| l.starts_with("Not sent: Next writes only in ch_9 (")) && said.len() == 3, "{said:?}");
+        b.read("ch_8");
+        let post = b.send("ch_9", Outgoing { text: "hello".into(), ..Default::default() }).expect("its own thread");
         assert_eq!(post.id, "post_3");
-        b.read("thr_9");
+        b.read("ch_9");
         until("the read mark", || heard(&seen).len() == 2);
         std::thread::sleep(Duration::from_millis(200));
         let w = heard(&seen);
         assert_eq!(w.len(), 2, "{w:?}");
-        assert_eq!((w[0].0.as_str(), w[0].1.as_str(), &w[0].2["thread"]["id"]), ("POST", "/v1/workspaces/ws_1/posts", &json!("thr_9")));
-        assert!(w[1].1.contains("thr_9"), "the read mark is thr_9's: {w:?}");
+        assert_eq!((w[0].0.as_str(), w[0].1.as_str(), &w[0].2["channel"]["id"]), ("POST", "/v1/workspaces/ws_1/posts", &json!("ch_9")));
+        assert!(w[1].1.contains("ch_9"), "the read mark is ch_9's: {w:?}");
     }
 
     /// The three modes side by side, the same writes tried in each: read-only lets none reach core, a writes thread only
@@ -209,35 +204,35 @@ mod tests {
     fn read_only_one_thread_and_all_let_through_exactly_their_writes() {
         let tried = |w: &Writes| {
             let (mut b, seen) = loaded(w);
-            let here = b.send("thr_9", Outgoing { text: "hello".into(), ..Default::default() }).is_ok();
-            let there = b.send("thr_8", Outgoing { text: "hi".into(), ..Default::default() }).is_ok();
-            b.read("thr_8");
-            b.read("thr_9");
+            let here = b.send("ch_9", Outgoing { text: "hello".into(), ..Default::default() }).is_ok();
+            let there = b.send("ch_8", Outgoing { text: "hi".into(), ..Default::default() }).is_ok();
+            b.read("ch_8");
+            b.read("ch_9");
             std::thread::sleep(Duration::from_millis(400));
             let mut heard: Vec<String> = heard(&seen)
                 .iter()
-                .map(|(m, p, r)| format!("{m} {}", r["thread"]["id"].as_str().map_or_else(|| p.clone(), |t| format!("post in {t}"))))
+                .map(|(m, p, r)| format!("{m} {}", r["channel"]["id"].as_str().map_or_else(|| p.clone(), |t| format!("post in {t}"))))
                 .collect();
             heard.sort();
             (here, there, heard)
         };
         let (here, there, heard) = tried(&writes(None));
         assert_eq!((here, there, heard.len()), (false, false, 0), "read-only: {heard:?}");
-        let (here, there, heard) = tried(&writes(Some("thr_9")));
+        let (here, there, heard) = tried(&writes(Some("ch_9")));
         assert_eq!((here, there), (true, false), "one thread");
-        assert!(heard.len() == 2 && heard.iter().any(|h| h == "POST post in thr_9") && heard.iter().all(|h| !h.contains("thr_8")), "{heard:?}");
+        assert!(heard.len() == 2 && heard.iter().any(|h| h == "POST post in ch_9") && heard.iter().all(|h| !h.contains("ch_8")), "{heard:?}");
         let (here, there, heard) = tried(&writes(Some("all")));
         assert_eq!((here, there), (true, true), "all");
-        assert!(heard.iter().any(|h| h == "POST post in thr_8") && heard.iter().any(|h| h.contains("thr_8") && !h.starts_with("POST post")), "every write, thr_8's read mark too: {heard:?}");
+        assert!(heard.iter().any(|h| h == "POST post in ch_8") && heard.iter().any(|h| h.contains("ch_8") && !h.starts_with("POST post")), "every write, ch_8's read mark too: {heard:?}");
     }
 
     #[test]
     fn writes_are_off_unless_a_thread_is_named() {
         assert_eq!(writes(None), Writes::None);
         assert_eq!(writes(Some("  ")), Writes::None);
-        assert_eq!(writes(Some(" thr_42 ")), Writes::Thread("thr_42".into()));
+        assert_eq!(writes(Some(" ch_42 ")), Writes::Thread("ch_42".into()));
         assert_eq!(writes(Some(" all ")), Writes::All, "every write");
         assert_eq!(status("https://james.pointman.network", &Writes::None), "Read-only: james.pointman.network");
-        assert_eq!(status("https://james.pointman.network/", &Writes::Thread("thr_42".into())), "Writes only in thr_42: james.pointman.network");
+        assert_eq!(status("https://james.pointman.network/", &Writes::Thread("ch_42".into())), "Writes only in ch_42: james.pointman.network");
     }
 }

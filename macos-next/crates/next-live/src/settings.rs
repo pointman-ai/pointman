@@ -92,13 +92,13 @@ pub(crate) fn secrets_of(shared: &Shared, client: &Client) -> Result<(), String>
     Ok(())
 }
 
-/// The thread a post is in (GetPost), for a link that names the post alone. A refusal or a post that's gone is kept
+/// The channel a post is in (GetPost), for a link that names the post alone. A refusal or a post that's gone is kept
 /// as none, not the board's problem: the link says so.
 pub(crate) fn post_thread_of(shared: &Shared, client: &Client, post: &str) -> Result<(), String> {
     let got: Result<pb::GetPostResponse, String> = call(client, "GetPost", json!({"post": {"id": post}}));
-    let side = got.as_ref().ok().and_then(|r| r.post.as_option()).and_then(|p| p.side_of.as_option().map(|s| s.id.clone()));
+    let side = got.as_ref().ok().and_then(|r| r.post.as_option()).and_then(|p| p.in_thread.as_option().map(|s| s.id.clone()));
     let thread = match got {
-        Ok(r) => r.post.as_option().map(|p| p.thread.id.clone()).filter(|t| !t.is_empty()),
+        Ok(r) => r.post.as_option().map(|p| p.channel.id.clone()).filter(|t| !t.is_empty()),
         Err(e) => {
             eprintln!("pointman-next: where {post} is: {e}");
             None
@@ -310,7 +310,7 @@ mod tests {
     }
 
     /// A stand-in core whose GetConfig says `open` for app.links.open (none: not set), and whose GetPost knows
-    /// post_77 (in thr_9) and nothing else.
+    /// post_77 (in ch_9) and nothing else.
     fn config_core(open: Option<&'static str>) -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core(move |method, path, _| {
             let route = path.split('?').next().unwrap();
@@ -324,7 +324,7 @@ mod tests {
                     }
                     (200, json!({"config": {"version": 3, "values": values}}))
                 }
-                ("GET", "/v1/workspaces/ws_1/posts/post_77") => (200, json!({"post": {"id": "post_77", "thread": {"id": "thr_9"}}})),
+                ("GET", "/v1/workspaces/ws_1/posts/post_77") => (200, json!({"post": {"id": "post_77", "channel": {"id": "ch_9"}}})),
                 ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/") => (404, json!({"code": "not_found", "message": "no such post"})),
                 _ => (200, json!({})),
             }
@@ -422,7 +422,8 @@ mod tests {
     /// that wait (a side thread's reply opened nothing: VEL-95). Here the 25th channel's threads take 3 s.
     #[test]
     fn where_a_post_is_comes_while_the_first_loads_other_channels_still_load() {
-        let (url, _seen) = next_device::stand_in::core_parallel(|method, path, _| {
+        let loads = std::sync::atomic::AtomicUsize::new(0);
+        let (url, _seen) = next_device::stand_in::core_parallel(move |method, path, _| {
             let route = path.split('?').next().unwrap();
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
@@ -431,26 +432,28 @@ mod tests {
                         (1..=25).map(|i| json!({"id": format!("ch_{i}"), "kind": "KIND_CHANNEL", "name": format!("c{i:02}")})).collect();
                     (200, json!({"channels": channels}))
                 }
-                ("GET", r) if r.ends_with("/threads") => {
-                    if path.contains("ch_25") {
+                // slow once the first load is in: the loader's lists, read again, are behind it
+                ("GET", "/v1/workspaces/ws_1/projects") => {
+                    if loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
                         std::thread::sleep(Duration::from_secs(3));
                     }
-                    (200, json!({"threads": []}))
+                    (200, json!({"projects": []}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts/post_77") => {
-                    (200, json!({"post": {"id": "post_77", "thread": {"id": "thr_9"}, "sideOf": {"id": "post_70"}}}))
+                    (200, json!({"post": {"id": "post_77", "channel": {"id": "ch_9"}, "inThread": {"id": "post_70"}}}))
                 }
                 _ => (200, json!({})),
             }
         });
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
+        b.shared.want(crate::Want::Lists);
         let asked = Instant::now();
-        assert_eq!(b.post_thread("post_77"), None, "not known yet: asked");
-        until("GetPost's answer", || b.post_thread("post_77").is_some());
-        assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}: behind the slow channel", asked.elapsed());
-        assert_eq!(b.post_thread("post_77").as_deref(), Some("thr_9"));
-        assert_eq!(b.post_side_of("post_77").as_deref(), Some("post_70"), "and the side thread it's in");
+        assert_eq!(b.post_channel("post_77"), None, "not known yet: asked");
+        until("GetPost's answer", || b.post_channel("post_77").is_some());
+        assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}: behind the slow lists", asked.elapsed());
+        assert_eq!(b.post_channel("post_77").as_deref(), Some("ch_9"));
+        assert_eq!(b.post_in_thread("post_77").as_deref(), Some("post_70"), "and the side thread it's in");
     }
 
     #[test]
@@ -461,15 +464,15 @@ mod tests {
         let gets = |s: &next_device::stand_in::Seen, post: &str| {
             asked(s).iter().filter(|(m, p)| m == "GET" && p.split('?').next() == Some(&format!("/v1/workspaces/ws_1/posts/{post}"))).count()
         };
-        assert_eq!(b.post_thread("post_77"), None, "not known yet: asked");
-        until("GetPost's answer", || b.post_thread("post_77").is_some());
-        assert_eq!(b.post_thread("post_77").as_deref(), Some("thr_9"));
+        assert_eq!(b.post_channel("post_77"), None, "not known yet: asked");
+        until("GetPost's answer", || b.post_channel("post_77").is_some());
+        assert_eq!(b.post_channel("post_77").as_deref(), Some("ch_9"));
         assert_eq!(gets(&seen, "post_77"), 1, "asked once");
         // one core hasn't (gone, or not yours): none, kept, and not the board's problem
-        assert_eq!(b.post_thread("post_5"), None);
+        assert_eq!(b.post_channel("post_5"), None);
         until("GetPost's refusal", || gets(&seen, "post_5") >= 1 && b.shared.state.lock().unwrap().post_threads.contains_key("post_5"));
         for _ in 0..3 {
-            assert_eq!(b.post_thread("post_5"), None);
+            assert_eq!(b.post_channel("post_5"), None);
         }
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(gets(&seen, "post_5"), 1, "not asked again");

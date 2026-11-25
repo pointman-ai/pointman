@@ -667,9 +667,6 @@ mod tests {
         fn groups(&self) -> Vec<next_board::Group> {
             vec![]
         }
-        fn threads(&self, _: &str) -> Vec<next_board::Thread> {
-            vec![]
-        }
         fn inbox(&self) -> Vec<next_board::Thread> {
             vec![]
         }

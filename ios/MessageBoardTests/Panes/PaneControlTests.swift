@@ -8,7 +8,7 @@ import UIKit
 @testable import MessageBoard
 #endif
 
-/// Remote control of a screen pane's Mac (EXT-60; Panes/PaneControl.swift, PaneControlView.swift; thread 649
+/// Remote control of a screen pane's Mac (EXT-60; Panes/PaneControl.swift, PaneControlView.swift; channel 649
 /// [18195], [18207]): the grant's signed bytes, each input as it goes on the wire, where a point falls on the
 /// picture, moves at most 30 a second, the switch following the node, the keys given back (⌃⌘R, Esc twice) with
 /// what's held let go first, the iPad's taps and keys, the Mac's mouse and keys, and the banner's grants. Nothing
@@ -29,11 +29,11 @@ final class PaneControlTests: XCTestCase {
         super.tearDown()
     }
 
-    /// a screen pane on air, live, its control held until `until` (nil: not controlled)
-    func screen(_ link: Sent, ext: String = "screen", until: Double? = nil) -> PaneSession {
+    /// a screen pane on air, live, its control held until `until` (nil: not controlled); its `opened` says `control`
+    func screen(_ link: Sent, ext: String = "screen", control: Bool = true, until: Double? = nil) -> PaneSession {
         let pane = PaneSession(PaneOpened(id: "pane_31", extension: ext, machine: "air", state: "opening",
                                           video: VideoKey(raw: Data(0..<32), machine: "air")), link: link)
-        pane.receive(PaneFrames.opened("pane_31", "video", ["title": "Screen"]))
+        pane.receive(PaneFrames.opened("pane_31", "video", control ? ["title": "Screen", "control": true] : ["title": "Screen"]))
         if let until { pane.receive(Self.controlled(until: until)) }
         return pane
     }
@@ -65,12 +65,17 @@ final class PaneControlTests: XCTestCase {
         XCTAssertEqual(PaneControl.hour, 3600, "an hour at most: until ≤ ts + 3600")
     }
 
-    /// Only the screen extension's video panes can control their Mac (v1)
-    func testOnlyAScreenPaneHasControl() {
+    /// A video pane offers Control when its extension's open says `control: true` (EXT-156 §4), whichever extension it is
+    func testAPaneWhoseOpenedSaysControlHasIt() {
         let link = Sent()
         XCTAssertNotNil(screen(link).control)
-        XCTAssertNil(screen(link, ext: "cam").control, "a camera has nothing to control")
+        XCTAssertNotNil(screen(link, ext: "browser").control, "any extension's video pane that says so")
+        XCTAssertNil(screen(link, control: false).control, "an open that doesn't say so has nothing to control")
+        let opening = PaneSession(PaneOpened(id: "pane_8", extension: "screen", machine: "air", state: "opening",
+                                             video: VideoKey(raw: Data(0..<32), machine: "air")), link: link)
+        XCTAssertNil(opening.control, "nothing until the node's opened says so")
         let plain = PaneSession(PaneOpened(id: "pane_9", extension: "screen", machine: "air", state: "open"), link: link)
+        plain.receive(PaneFrames.opened("pane_9", "video", ["title": "Screen", "control": true]))
         XCTAssertNil(plain.control, "a screen pane opened on another device has no picture here, and no control")
     }
 

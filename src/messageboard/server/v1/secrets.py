@@ -23,14 +23,14 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import (audit, board, devices, ext_commands, ext_vault, finishes, names, node_binding, oauth, secret_access,
-                secret_requests, sessions, sign_ins, terminals, vault)
+from .. import (approvals, audit, board, devices, ext_commands, ext_vault, extension_releases, finishes, names,
+                node_binding, oauth, person_config, secret_access, secret_requests, sessions, sign_ins, terminals, vault)
 from .. import db as core_db
 from ..names import JOBS
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
-from .conversations import actor, thread_row
+from .conversations import actor, channel_row
 from .health import node
-from .models import (NewSecret, NodeJournal, NodeSecret, NodeVaultSync, SealTarget, Seals, SecretLogOut, SecretMade,
+from .models import (NewSecret, NodeClientSignIn, NodeJournal, NodeSecret, NodeVaultSync, SealTarget, Seals, SecretLogOut, SecretMade,
                      SecretOut, SecretReveal, SecretRevealed, SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut)
 
 router = APIRouter()
@@ -102,7 +102,7 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
         except board.BoardError as e:
             raise ApiError(400, "invalid_request", str(e)) from None
     # where it was added (James, thread 649 [2978]): announced there once it's sealed, as an agent's share is
-    root = thread_row(c, w, p, body.thread) if body.thread and not request else None
+    ch = channel_row(c, w, p, body.channel) if body.channel and not request else None
     if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
         raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines, or "
                                         "`pointman machine approve`) so there's somewhere to seal it")
@@ -110,8 +110,8 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
         with core_db.transaction(c):
             sid = vault.store(c, name=body.name, member_id=p.member_id, machine=vault.APP, grant=grant,
                               hours=body.expires_hours, note=body.note,
-                              channel_id=root["channel_id"] if root else None, thread_id=root["id"] if root else None,
-                              title=None, text="")
+                              channel_id=ch["id"] if ch else None,
+                              text=body.note if request else "")    # what its answer says (MB-935)
             c.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (w.id, body.name))
             if request:     # the agent's request it answers (MB-67): an app's version has no announcement post
                 c.execute("UPDATE secrets SET message_id = ? WHERE id = ?", (request, sid))
@@ -171,7 +171,7 @@ def revoke_secret(name: str, w: Workspace = Depends(workspace), p=Depends(actor)
 def give_access(name: str, handle: str, w: Workspace = Depends(workspace), p=Depends(actor),
                 c: sqlite3.Connection = Depends(conn)):
     """Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
-    thread does this with a post that @mentions them)."""
+    channel does this with a post that @mentions them)."""
     row = item_row(c, w, p, name)
     may_manage(c, w, p, row)
     if board.member_by_handle(c, handle.lstrip("@").lower()) is None:
@@ -681,6 +681,84 @@ def node_store_secret(body: NodeSecret, p=Depends(node), c: sqlite3.Connection =
     keys = vault.machine_keys(c, vault.machines(c, v))
     return SecretMade(id=encode("secret", sid), item=v["item"], version=v["version"],
                       seal_to=[SealTarget(machine=m, key=k) for m, k in sorted(keys.items())])
+
+
+SIGNIN_ITEM = re.compile(r"^[a-z][a-z0-9_]{1,31}\.signin(\.[1-9][0-9]?)?$")     # antigravity.signin, a 2nd file's .signin.1
+
+
+def _signin_machine(c: sqlite3.Connection, p, machine: str) -> str:
+    """The machine this node's token speaks for, strictly: a node shares only its own machine's sign-in."""
+    machine = sessions.clean_machine(machine)
+    if not machine or node_binding.machine_of(c, p.token_id) != machine:
+        raise ApiError(403, "forbidden", f"this node's token doesn't speak for {machine or 'that machine'}")
+    return machine
+
+
+@router.post("/node/signins", response_model=SecretMade, status_code=201, include_in_schema=False)
+def node_store_signin(body: NodeClientSignIn, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
+    """A client's sign-in file, changed in its machine's home, as the next version of `<client>.signin` (AGC-93):
+    so a person signs in once, on any machine, and every node the client is on uses it. The name is made here, never
+    given: a node stores only a client's sign-in item, of a client its manifest says has that file, installed on the
+    node's own machine. It's the machine owner's item, as if they had stored it, sealed to this machine and every
+    other the client is on; the node seals it and sends the copies to PUT …/node/signins/{id}/seals."""
+    machine = _signin_machine(c, p, body.machine)
+    machine, ws = _for_extension(c, p, machine, body.client)
+    entry = extension_releases.catalogue(c, workspace_id=ws).get(body.client)
+    client = entry.manifest.client if entry is not None else None
+    if client is None or client.sign_in is None or body.file >= len(client.sign_in.files):
+        raise ApiError(403, "forbidden", f"{body.client} has no sign-in file {body.file} to share")
+    owner = person_config.owner_of(c, machine)
+    if owner is None or owner not in approvals.owners(c, ws):
+        raise ApiError(403, "forbidden", f"{machine} has no owner core knows, to store it as")
+    name = f"{body.client}.signin" + (f".{body.file}" if body.file else "")
+    it = vault.item(c, name)
+    if it is not None and it["revoked_at"] is not None and it["created_by"] == owner:
+        # their no holds: a node storing it again would undo the revoke. They share it again themselves:
+        raise ApiError(403, "forbidden", f"{name} was revoked by its owner: they share it again with "
+                       f"`pointman secrets add {name} --file <the file>`")
+    try:
+        with core_db.transaction(c):
+            sid = vault.store(c, name=name, member_id=owner, machine=machine, grant=[], hours=None,
+                              note=f"{body.client}'s sign-in, shared by its nodes", channel_id=None, text="")
+            c.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (ws, name))
+            v = vault.get(c, sid)
+            audit.record(c, owner, "secret.store", name, {"via": f"node {machine}", "client": body.client,
+                                                          "version": v["version"]}, workspace_id=ws)
+    except board.BoardError as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    keys = vault.machine_keys(c, vault.machines(c, v))
+    return SecretMade(id=encode("secret", sid), item=name, version=v["version"],
+                      seal_to=[SealTarget(machine=m, key=k) for m, k in sorted(keys.items())])
+
+
+def _signin_info(c: sqlite3.Connection, item: str) -> dict:
+    """What a sign-in item holds: its client's file, named as in its manifest (the node seals the whole file)."""
+    client, _, n = item.partition(".signin")
+    it = vault.item(c, item)
+    entry = extension_releases.catalogue(c, workspace_id=it["workspace_id"] if it else None).get(client)
+    sign_in = entry.manifest.client.sign_in if entry and entry.manifest.client else None
+    files = sign_in.files if sign_in else []
+    i = int(n[1:]) if n else 0
+    return {"kind": "file", "name": files[i].rsplit("/", 1)[-1] if i < len(files) else item}
+
+
+@router.put("/node/signins/{secret}/seals", include_in_schema=False)
+def node_store_signin_seals(secret: str, body: Seals, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """The sealed copies of a client's sign-in version, from the node that stored it: kept, and it goes live. Once."""
+    v = vault.get(c, decode("secret", secret))
+    if v is None or not v["item"] or not SIGNIN_ITEM.fullmatch(v["item"]):
+        raise not_found("secret")
+    machine = _signin_machine(c, p, v["machine"] or "")
+    if v["status"] != "reading":
+        raise ApiError(409, "conflict", "it's sealed already")
+    try:
+        with core_db.transaction(c):
+            vault.ready(c, v["id"], {x.machine: x.sealed for x in body.seals}, _signin_info(c, v["item"]))
+            vault.log(c, "stored", secret=vault.get(c, v["id"]), member_id=v["shared_by"], machine=machine,
+                      detail=f"{machine}'s sign-in, sealed by its node")
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return {"item": v["item"], "version": v["version"]}
 
 
 @router.put("/node/secrets/{secret}/seals", include_in_schema=False)

@@ -66,7 +66,7 @@ cargo run -p next-live --example core_check -- --stand-in --all     # the dry ru
 
 | # | Row | Kind | On the stand-in (8 Nov) |
 |---|---|---|---|
-| 1 | Reads the board (GetMe, ListChannels, ListThreads) | read | passes |
+| 1 | Reads the board (GetMe, ListChannels, ListPosts) | read | passes |
 | 2 | Settings' read-only rows | read | passes |
 | 3 | Opens web links as you set, Today's sections, terminal panes' settings | read | passes |
 | 4 | Lists your pins | read | passes |
@@ -74,7 +74,7 @@ cargo run -p next-live --example core_check -- --stand-in --all     # the dry ru
 | 6 | Lists terminals and machines | read | passes |
 | 7 | Says whether this Mac shares its panes | read | passes (not listed until James lets the device in) |
 | 8 | Edits a workflow: ListWorkflows, GetWorkflow, GetWorkflowSchema, ListWorkflowEvents | read | passes |
-| 9 | Starts a thread (the check's own) | write | passes |
+| 9 | Posts in the channel and replies in its thread (the check's own) | write | passes |
 | 10 | Pins and unpins | write | passes |
 | 11 | Follows a side thread | write | passes |
 | 12 | Changes your settings kept in core (written as they were) | write | passes |

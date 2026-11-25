@@ -2,7 +2,7 @@ import Foundation
 import OpenAPIRuntime
 
 // A person's layout, kept in core (docs/dev/panes.md, "Layouts"; windows and tabs from James and
-// shipwright, thread 5179 [5226]/[5227]): windows, each with tabs, each tab a tree of panes. It names
+// shipwright, channel 5179 [5226]/[5227]): windows, each with tabs, each tab a tree of panes. It names
 // how to open each pane, never a pane's id, so opening it opens fresh panes. Panes are addressed
 // by place: `w1:t2:p3` is window 1, tab 2, pane 3, panes counted in reading order (the tree's
 // order: left to right in a row, top to bottom in a column); `t2:p3` is the front window's, `p3` the
@@ -18,7 +18,7 @@ struct PaneLayout: Codable, Hashable {
     /// the device whose panes these are (read only; never sent): nil for a token with no device
     var device: Device?
 
-    /// This device, as core knows it (James, thread 7235 [7331]): its own panes, unless it shares
+    /// This device, as core knows it (James, channel 7235 [7331]): its own panes, unless it shares
     /// one layout with the other devices of yours that share.
     struct Device: Codable, Hashable {
         let id: String
@@ -94,7 +94,7 @@ struct PaneLayout: Codable, Hashable {
         }
 
         /// A window with no tabs has one, as a layout with no windows has one: core takes `"tabs": []`,
-        /// and the tab in front was tabs[-1], which crashed every device on that layout (iobugs, thread 7376).
+        /// and the tab in front was tabs[-1], which crashed every device on that layout (iobugs, channel 7376).
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             tabs = try c.decodeIfPresent([Tab].self, forKey: .tabs) ?? [Tab()]
@@ -105,7 +105,7 @@ struct PaneLayout: Codable, Hashable {
 
     struct Tab: Codable, Hashable {
         var title: String?
-        var root: Node = .pane(.thread(nil))
+        var root: Node = .pane(.channel(nil))
     }
 
     /// A split of two or more, or one pane.
@@ -172,7 +172,7 @@ struct PaneLayout: Codable, Hashable {
         }
     }
 
-    /// How to open one pane. Threads and projects are core's own (native); the rest are an extension's
+    /// How to open one pane. Channels and projects are core's own (native); the rest are an extension's
     /// pane or a terminal. Kept as core sends it, so a kind this app doesn't know survives a save.
     struct Spec: Codable, Hashable {
         var raw: [String: JSONValue]
@@ -184,9 +184,9 @@ struct PaneLayout: Codable, Hashable {
             try c.encode(raw)
         }
 
-        static func thread(_ id: String?) -> Spec {
-            var r: [String: JSONValue] = ["kind": .string("thread")]
-            if let id { r["thread"] = .string(id) }
+        static func channel(_ id: String?) -> Spec {
+            var r: [String: JSONValue] = ["kind": .string("channel")]
+            if let id { r["channel"] = .string(id) }
             return Spec(r)
         }
 
@@ -197,8 +197,11 @@ struct PaneLayout: Codable, Hashable {
             return Spec(r)
         }
 
-        static func ext(_ name: String, open: String, target: JSONValue) -> Spec {
-            Spec(["extension": .string(name), "open": .string(open), "target": target])
+        /// `machine`: the one it opens on (a sign-in's, EXT-156); nil: where the app picks
+        static func ext(_ name: String, open: String, target: JSONValue, machine: String? = nil) -> Spec {
+            var r: [String: JSONValue] = ["extension": .string(name), "open": .string(open), "target": target]
+            if let machine { r["machine"] = .string(machine) }
+            return Spec(r)
         }
 
         /// A call's panel (VOICE-16): the call, and the machine that hosts it.
@@ -206,7 +209,7 @@ struct PaneLayout: Codable, Hashable {
             Spec(["kind": .string("call"), "call": .string(c.id), "machine": .string(c.machine)])
         }
 
-        /// `thread`, `project`, `terminal`, or `extension` for an extension's pane
+        /// `channel`, `project`, `terminal`, or `extension` for an extension's pane
         var kind: String { raw["kind"]?.string ?? (raw["extension"] != nil ? "extension" : "unknown") }
 
         /// What to ask core for, for an extension's pane or a call's.

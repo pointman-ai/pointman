@@ -51,7 +51,7 @@ pub struct FileSpec {
     pub title: Option<String>,
 }
 
-/// `file_2610` → 2610, `ver_70` → 70, `thr_40` → 40: Swift keeps them as numbers.
+/// `file_2610` → 2610, `ver_70` → 70, `ch_40` → 40: Swift keeps them as numbers.
 fn number(id: &str) -> Option<i64> {
     id.rsplit('_').next().and_then(|n| n.parse().ok())
 }
@@ -94,7 +94,7 @@ impl FileSpec {
             file: id("asset", "file_")?,
             version: id("version", "ver_"),
             seek: c.get("seek").and_then(Value::as_f64).filter(|s| s.is_finite() && *s >= 0.),
-            thread: id("thread", "thr_"),
+            thread: id("thread", "ch_"),
             title: c.get("title").and_then(Value::as_str).map(str::to_string),
         })
     }
@@ -262,7 +262,7 @@ impl Root {
             CommentEvent::Post(next_posts::ctx::PostEvent::OpenFile { file, version }) => r.open_post_file(file, version.clone(), None, cx),
             CommentEvent::Post(next_posts::ctx::PostEvent::React { post, emoji }) => r.react(post, emoji, cx),
             CommentEvent::Post(next_posts::ctx::PostEvent::OpenSide(post)) => {
-                let thread = r.board.borrow().post_thread(post);
+                let thread = r.board.borrow().post_channel(post);
                 if let Some(thread) = thread {
                     r.side_wanted = Some((thread, post.clone(), None));
                     cx.notify();
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_file_panel_is_kept_as_swift_keeps_it_and_read_back() {
-        let spec = FileSpec { file: "file_2610".into(), version: Some("ver_70".into()), seek: Some(12.5), thread: Some("thr_40".into()), title: Some("cut.mov".into()) };
+        let spec = FileSpec { file: "file_2610".into(), version: Some("ver_70".into()), seek: Some(12.5), thread: Some("ch_40".into()), title: Some("cut.mov".into()) };
         let c = spec.content();
         assert_eq!(Value::Object(c.clone()), json!({"kind": "file", "asset": 2610, "version": 70, "seek": 12.5, "thread": 40, "title": "cut.mov"}));
         assert_eq!(FileSpec::of(&c), Some(spec));

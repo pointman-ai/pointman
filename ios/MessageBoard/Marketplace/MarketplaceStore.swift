@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-// What the extensions manager shows and does (James, thread 9921 [12540]): Browse's query and its pages of cards,
+// What the extensions manager shows and does (James, channel 9921 [12540]): Browse's query and its pages of cards,
 // the pages opened, and installs. Installing goes through the workspace's own routes: the repo into its catalogue
 // (POST …/extensions {repo}), then onto the nodes picked (every one by default), followed until the nodes say so,
 // as Settings › Extensions follows an Add. Update and Remove are core's calls too. Shared with the Mac.
@@ -21,7 +21,7 @@ final class MarketplaceStore {
     /// what the search asks for (its cursor unused: `more()` keeps its own)
     var query = Marketplace.Query()
     /// Browse: the marketplace's list without words, asked for (its chip, B on the Mac). Otherwise the manager lists
-    /// only what's installed until something's searched, as VS Code's does (James, thread 9921 [21896]).
+    /// only what's installed until something's searched, as VS Code's does (James, channel 9921 [21896]).
     var browsing = false
     private(set) var cards: [Marketplace.Card] = []
     /// the next page's cursor; nil: no more
@@ -117,7 +117,7 @@ final class MarketplaceStore {
     }
 
     /// Everything again, as the index has it now (the manager showing again, or the app back in front: a release out
-    /// since it last asked, James, thread 9921 [14478]): the list for the search in force (if any), as many cards as
+    /// since it last asked, James, channel 9921 [14478]): the list for the search in force (if any), as many cards as
     /// it showed, and the pages loaded, each read again when it shows (`round`), and installed ones' cards at the next
     /// `loadOwned`. What's shown stays until the answers come, and stays if the index doesn't answer.
     func refresh() {
@@ -242,7 +242,7 @@ final class MarketplaceStore {
 
     /// Update: the index's newest release into the catalogue (core may not have had its release event), then onto
     /// every machine it's on, at the newest. A community one isn't asked about again, nor sent with allow_unverified: core
-    /// takes other versions of a repo already in the catalogue (mktcore, thread 9921 [12672]).
+    /// takes other versions of a repo already in the catalogue (mktcore, channel 9921 [12672]).
     func update(_ card: Marketplace.Card, model: AppModel) async {
         guard let e = Marketplace.record(card, in: model.extensions) else { return }
         let on = ExtensionList.installedOn(e)

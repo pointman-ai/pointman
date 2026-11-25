@@ -17,13 +17,15 @@ message WaterfallView {
   Totals totals = 4;
   // The Live pane's (EXT-55): no stat tiles, a one-line header, folded to agents.
   bool compact = 5;
-  // The thread it's the trace of: ↩ on a compact one's header opens its full trace.
-  optional ThreadRef thread = 6;
+  reserved 6;
+  reserved "thread";
   // Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by
   // its id.
   repeated Span spans = 7 [(buf.validate.field).repeated.max_items = 10000];
   // Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
   optional MachineRef machine = 8;
+  // The channel it's the trace of: ↩ on a compact one's header opens its full trace.
+  optional ChannelRef channel = 9;
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -31,7 +33,7 @@ message WaterfallView {
     STATE_DONE = 2;
   }
 
-  // The numbers at the top of a waterfall, and of a traces block's row (summed over the thread's runs).
+  // The numbers at the top of a waterfall, and of a traces block's row (summed over the channel's runs).
   message Totals {
     int64 ms = 1 [(buf.validate.field).int64.gte = 0];
     double cost_usd = 2 [(buf.validate.field).double.gte = 0];

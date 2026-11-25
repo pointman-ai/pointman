@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// Remote control of a screen pane's Mac (EXT-60; James, thread 649 [18194]; the design, [18195], [18207]).
+// Remote control of a screen pane's Mac (EXT-60; James, channel 649 [18194]; the design, [18195], [18207]).
 // Control on, the app signs `{op: "pane.control", ws, machine, extension, pane, until, ts, nonce}` with this
 // device's key, as a video pane's open is signed (Support/TerminalSigning.swift), and posts it to
 // `POST …/panes/{pane}/control`; off posts `{signed: null}`. Core can't make a grant. The node checks it,
@@ -344,7 +344,7 @@ final class PaneControl {
 }
 
 extension TerminalSigning {
-    /// Control of a pane's machine (EXT-60; shipwright, thread 649 [18207]): which extension's pane, on which
+    /// Control of a pane's machine (EXT-60; shipwright, channel 649 [18207]): which extension's pane, on which
     /// machine, until when (unix seconds, at most an hour on). The node checks it as it checks a terminal's open.
     static func paneControlPayload(ext: String, pane: String, machine: String, ws: String, until: Int,
                                    now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {
@@ -355,8 +355,8 @@ extension TerminalSigning {
 }
 
 extension PaneSession {
-    /// a screen pane's Mac can be controlled from it (EXT-60, v1: the screen extension's live video pane)
-    static func controllable(ext: String, video: Bool) -> Bool { video && ext == "screen" }
+    /// its machine can be controlled from it: a video pane whose extension's open said `control: true` (EXT-156 §4)
+    static func controllable(_ opened: Components.Schemas.PaneCtlFrameOpened, video: Bool) -> Bool { video && opened.control == true }
 }
 
 extension AppModel {
@@ -398,7 +398,7 @@ extension AppModel {
 }
 
 /// Grants on this Mac, from core's `pane.controlled {machine, extension, pane, by: {person, device}, until}` to
-/// every app of the person (shipwright, thread 649 [18207]): the Mac it names, matched against this Mac's node,
+/// every app of the person (shipwright, channel 649 [18207]): the Mac it names, matched against this Mac's node,
 /// shows a banner while one holds (macos/…/ControlledBanner.swift). On the iPhone and iPad, never one.
 @MainActor @Observable
 final class ControlledHere {

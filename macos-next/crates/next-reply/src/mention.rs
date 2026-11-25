@@ -386,7 +386,7 @@ mod tests {
     fn candidates_come_from_the_board() {
         let board = next_board::FixtureBoard::new();
         let mut p = Picker::default();
-        p.load(&board, "thr_28818");
+        p.load(&board, "ch_28818");
         assert!(p.candidates.iter().all(|c| c.insert != "james"), "not you");
         assert!(p.candidates.iter().any(|c| c.insert == "velocity" && c.here));
         assert!(p.tasks.iter().any(|t| t.insert == "VEL-29"));
@@ -398,7 +398,7 @@ mod tests {
     fn a_commands_arguments_come_after_it() {
         let board = next_board::FixtureBoard::new();
         let mut p = Picker::default();
-        p.load(&board, "thr_28818");
+        p.load(&board, "ch_28818");
         let args = |c: &str, t: &str| board.command_args(c, t);
         let inserts = |s: &[Suggestion]| s.iter().map(|s| s.insert.clone()).collect::<Vec<_>>();
         let mut text = "/token ".to_string();
@@ -425,7 +425,7 @@ mod tests {
     fn slash_lists_the_boards_commands() {
         let board = next_board::FixtureBoard::new();
         let mut p = Picker::default();
-        p.load(&board, "thr_28818");
+        p.load(&board, "ch_28818");
         assert_eq!(query("/"), Some(Query::Command("".into())));
         assert_eq!(query("/SP"), Some(Query::Command("sp".into())));
         assert_eq!(query("/spawn "), Some(Query::Arg("spawn".into(), "".into())), "past the command word: its arguments");

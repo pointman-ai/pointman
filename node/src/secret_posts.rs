@@ -1,7 +1,7 @@
 //! An agent's `/secrets add NAME <value>` (James, thread 7431 [13773]: "we simply (node-side) strip those values
 //! out, replacing them with pointers to the actual vault data"; loupe, [13774]: the value is taken out where it's
-//! typed, before it leaves that machine). A create_post or create_thread call on its way through this node's socket
-//! (a new thread's first post too) whose first block starts with one has its value stored in the vault first, as
+//! typed, before it leaves that machine). A create_post or create_channel call on its way through this node's socket
+//! (a new channel's first post too) whose first block starts with one has its value stored in the vault first, as
 //! store_secret stores a file: the node writes it to a private file here, the agent's own store_secret (its token,
 //! its session) has core ask this machine to read and seal it, and the file goes. Then the post goes on with
 //! `pointman://secret/NAME` in the value's place, which the apps draw as a hidden secret. A value that can't be
@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::stream::Stream;
 
-/// A `/secrets add` with a value, found in a create_post or create_thread call.
+/// A `/secrets add` with a value, found in a create_post or create_channel call.
 pub struct Found {
     pub name: String,
     value: Zeroizing<String>,
@@ -59,7 +59,7 @@ pub fn pointer(name: &str) -> String {
     format!("pointman://secret/{name}")
 }
 
-/// What `body` (a session's JSON-RPC line to core's /mcp) is: a create_post or create_thread whose first block
+/// What `body` (a session's JSON-RPC line to core's /mcp) is: a create_post or create_channel whose first block
 /// starts with `/secrets add NAME <value>` is stored, unless its value is the pointer already, or none is given.
 pub fn plan(body: Option<&RawValue>) -> Plan {
     let Some(raw) = body.filter(|b| b.get().contains("/secrets")) else { return Plan::Untouched };
@@ -76,7 +76,7 @@ pub fn plan(body: Option<&RawValue>) -> Plan {
 }
 
 fn plan_one(call: Value) -> Plan {
-    let posts = matches!(call["params"]["name"].as_str(), Some("create_post" | "create_thread"));
+    let posts = matches!(call["params"]["name"].as_str(), Some("create_post" | "create_channel"));
     if call["method"] != "tools/call" || !posts {
         return Plan::Untouched;
     }
@@ -342,7 +342,7 @@ mod tests {
 
     fn call(text: &str) -> Box<RawValue> {
         to_raw_value(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-            "params": {"name": "create_post", "arguments": {"thread": 812, "blocks": [text]}}}))
+            "params": {"name": "create_post", "arguments": {"channel": "ch_812", "blocks": [text]}}}))
         .unwrap()
     }
 
@@ -375,7 +375,7 @@ mod tests {
         assert!(!sent.get().contains(VALUE));
         let mut asked: Value = serde_json::from_str(sent.get()).unwrap();
         asked["params"]["arguments"]["blocks"] = json!([]);
-        assert_eq!(asked["params"]["arguments"]["thread"], 812, "the rest of the call as it was");
+        assert_eq!(asked["params"]["arguments"]["channel"], "ch_812", "the rest of the call as it was");
         assert!(!format!("{f:?}").contains(VALUE), "never in a log line");
         // quoted, with flags as name=value, after leading space
         let f = found(&format!("  /secrets add K \"{VALUE} two\" --note=ci --access=@a --access @b"));
@@ -392,7 +392,7 @@ mod tests {
         let chart = json!({"chart": {"type": "stat"}});
         let blocks = json!([{"text": {"markdown": format!("/secrets add K {VALUE}")}}, chart]);
         let typed = to_raw_value(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-            "params": {"name": "create_post", "arguments": {"thread": 812, "blocks": blocks}}}))
+            "params": {"name": "create_post", "arguments": {"channel": "ch_812", "blocks": blocks}}}))
         .unwrap();
         let Plan::Store(f) = plan(Some(&typed)) else { panic!("a text block's command") };
         let sent: Value = serde_json::from_str(f.without_value().get()).unwrap();
@@ -400,18 +400,18 @@ mod tests {
             sent["params"]["arguments"]["blocks"],
             json!([{"text": {"markdown": "/secrets add K pointman://secret/K"}}, chart])
         );
-        // a new thread's first post: create_thread, with the same blocks
-        let thread = to_raw_value(&json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
-            "params": {"name": "create_thread", "arguments": {"channel": "#ops", "title": "Grafana",
-                                                               "blocks": [format!("/secrets add K {VALUE}")]}}}))
+        // a new channel's first post: create_channel, with the same blocks
+        let channel = to_raw_value(&json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            "params": {"name": "create_channel", "arguments": {"name": "Grafana",
+                                                                "blocks": [format!("/secrets add K {VALUE}")]}}}))
         .unwrap();
-        let Plan::Store(f) = plan(Some(&thread)) else { panic!("create_thread's command") };
+        let Plan::Store(f) = plan(Some(&channel)) else { panic!("create_channel's command") };
         let sent = f.without_value();
         assert!(!sent.get().contains(VALUE));
         let sent: Value = serde_json::from_str(sent.get()).unwrap();
-        assert_eq!(sent["params"]["name"], "create_thread");
+        assert_eq!(sent["params"]["name"], "create_channel");
         assert_eq!(sent["params"]["arguments"]["blocks"], json!(["/secrets add K pointman://secret/K"]));
-        assert_eq!(sent["params"]["arguments"]["title"], "Grafana", "the rest of the call as it was");
+        assert_eq!(sent["params"]["arguments"]["name"], "Grafana", "the rest of the call as it was");
     }
 
     #[test]

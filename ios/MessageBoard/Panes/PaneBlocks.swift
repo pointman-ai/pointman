@@ -404,7 +404,7 @@ private struct Reading {
             return .diff(files: files, lines: try f.may("lines", \.numbers, "[from, to]"))
         case "image":
             let width = try f.may("width", \.double, "a number")
-            // it sizes the picture fetched too: 5e18 trapped in Int() there (iobugs, thread 7376)
+            // it sizes the picture fetched too: 5e18 trapped in Int() there (iobugs, channel 7376)
             guard width.map({ $0 >= 1 && $0 <= 4096 }) ?? true else { throw Unfit(why: "width must be 1 to 4096") }
             return .image(file: try f.need("file", \.string, "an asset's id or a URL"), alt: try f.may("alt", \.string, "a string"),
                           width: width)
@@ -513,13 +513,13 @@ private struct Reading {
         return PaneTrace(title: try f.need("title", \.string, "a string"), state: traceState,
                          started: PaneTime.date(try f.may("started", \.string, "an ISO 8601 time")), totals: totals, spans: spans,
                          compact: try f.may("compact", \.bool, "true or false") ?? false,
-                         thread: try f.may("thread", { $0.string ?? $0.wholeInt.map(String.init) }, "a thread's id"),
+                         channel: try f.may("channel", { $0.string ?? $0.wholeInt.map(String.init) }, "a channel's id"),
                          machine: try f.may("machine", \.string, "a machine's name"))
     }
 }
 
 extension Reading {
-    /// A `traces` list (Trace 0.2.0; patchbay 17979 [19179]): each item a thread's trace on this machine, with its title,
+    /// A `traces` list (Trace 0.2.0; patchbay 17979 [19179]): each item a channel's trace on this machine, with its title,
     /// live or done, when it started and ended, its agents and machines, and its totals.
     fileprivate func traces(_ f: Fields) throws -> PaneTraceSummaries {
         var items: [PaneTraceSummaries.Item] = []
@@ -538,7 +538,7 @@ extension Reading {
             }
             let names: (JSONValue) -> [String]? = { v in v.list.map { $0.compactMap(\.string) } }
             items.append(.init(id: try t.need("id", \.string, "a string"),
-                               thread: try t.may("thread", { $0.wholeInt ?? $0.string.flatMap { Int($0.hasPrefix("thr_") ? String($0.dropFirst(4)) : $0) } }, "a thread's number"),
+                               channel: try t.may("channel", { $0.wholeInt ?? $0.string.flatMap { Int($0.hasPrefix("ch_") ? String($0.dropFirst(3)) : $0) } }, "a channel's number"),
                                title: try t.may("title", \.string, "a string") ?? "", state: state,
                                start: PaneTime.date(try t.may("start", \.string, "an ISO 8601 time")),
                                end: PaneTime.date(try t.may("end", \.string, "an ISO 8601 time")),

@@ -105,7 +105,7 @@ impl Root {
 
     pub(super) fn find(&self, thread: &str, post: &str) -> Option<next_board::Post> {
         let b = self.board.borrow();
-        b.posts(thread).into_iter().find(|p| p.id == post).or_else(|| b.side_posts(thread, b.post_side_of(post).as_deref().unwrap_or(post)).into_iter().find(|p| p.id == post))
+        b.posts(thread).into_iter().find(|p| p.id == post).or_else(|| b.side_posts(thread, b.post_in_thread(post).as_deref().unwrap_or(post)).into_iter().find(|p| p.id == post))
     }
 
     /// Your post's words in the reply box to change, the keys in it; someone else's says so.
@@ -183,10 +183,7 @@ pub(crate) mod tests {
         });
         let fixture: Fixture = Rc::new(RefCell::new(FixtureBoard::new()));
         let (thread, decision) = fixture.borrow().first_open_decision().expect("an open decision");
-        let channel = {
-            let b = fixture.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("its channel")
-        };
+        let channel = thread.clone();
         let board: SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");

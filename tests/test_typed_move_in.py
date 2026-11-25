@@ -20,7 +20,7 @@ from tests.test_charts import loss_spec
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally: a fixture)
 from tests.test_terminals import OPTIONS, core  # noqa: F401  (core: a fixture)
 from tests.test_terminals import ask as question
-from tests.test_typed_conversations import new_thread, ok
+from tests.test_typed_conversations import new_channel, ok
 from tests.test_typed_permissions import ask as permission
 from tests.test_server import make_token
 from tests.test_typed_post_blocks import a_file
@@ -154,29 +154,28 @@ def kept(data, post) -> dict:
         conn.close()
 
 
-def by_core(data, thr, handle, text, chart=None, **more) -> str:
-    """A post core makes in a thread, as its own writers make one: board.post, or with `chart` board.chart_post."""
+def by_core(data, ch, handle, text, chart=None, **more) -> str:
+    """A post core makes in a channel, as its own writers make one: board.post, or with `chart` board.chart_post."""
     conn = connect(data)
     try:
-        root = int(thr.split("_")[1])
-        channel = conn.execute("SELECT channel_id FROM messages WHERE id = ?", (root,)).fetchone()[0]
+        channel = int(ch.split("_")[1])
         who = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
         with db.transaction(conn):
             if chart is not None:
-                return f"post_{board.chart_post(conn, channel, who, chart, text='Loss so far', thread_id=root)[0]}"
-            return f"post_{board.post(conn, channel, who, text, thread_id=root, **more)}"
+                return f"post_{board.chart_post(conn, channel, who, chart, text='Loss so far')[0]}"
+            return f"post_{board.post(conn, channel, who, text, **more)}"
     finally:
         conn.close()
 
 
-def typed_post(c, who, thr, *blocks) -> dict:
-    """A post through the typed CreatePost: blocks as their JSON, a plain string as a text block."""
+def typed_post(c, who, ch, *blocks) -> dict:
+    """A post in channel `ch` through the typed CreatePost: blocks as their JSON, a plain string as a text block."""
     blocks = [{"text": {"markdown": b}} if isinstance(b, str) else b for b in blocks]
-    return ok(c.post(f"{NEXT}/posts", headers=who, json={"thread": {"id": thr}, "blocks": blocks}), 201)["post"]
+    return ok(c.post(f"{NEXT}/posts", headers=who, json={"channel": {"id": ch}, "blocks": blocks}), 201)["post"]
 
 
-def listed(c, who, thr) -> list[str]:
-    return [p["id"] for p in ok(c.get(f"{NEXT}/posts", headers=who, params={"thread": thr}))["posts"]]
+def listed(c, who, ch) -> list[str]:
+    return [p["id"] for p in ok(c.get(f"{NEXT}/posts", headers=who, params={"channel": ch}))["posts"]]
 
 
 def display(asset: str) -> list[dict]:
@@ -209,15 +208,15 @@ def display(asset: str) -> list[dict]:
 
 def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: F811
     c, james, data = env["client"], env["james"], env["data"]
-    thr = new_thread(c, james, "Moving in", "Hi")["id"]
+    ch = new_channel(c, james, "Moving in", "Hi")["id"]
     f, g = a_file(c, james, (200, 40, 40)), a_file(c, james, (40, 200, 40))
     fid, gid, gver = f["id"], g["id"], g["latest"]["id"]
-    words = typed_post(c, james, thr, "Plain words for @scene, about MB-1.")["id"]
-    both = typed_post(c, james, thr, "Two files", {"files": {"files": [                         # one pinned
+    words = typed_post(c, james, ch, "Plain words for @scene, about MB-1.")["id"]
+    both = typed_post(c, james, ch, "Two files", {"files": {"files": [                         # one pinned
         {"file": {"id": fid}}, {"file": {"id": gid}, "version": {"id": gver}}]}})["id"]
-    alone = typed_post(c, james, thr, {"files": {"files": [{"file": {"id": fid}}]}})["id"]
-    blocks = by_core(data, thr, "james", "Release 52 is live.", blocks=display("asset_" + fid.split("_")[1]))
-    chart = by_core(data, thr, "scene", None, chart=loss_spec())   # kind chart, its chart a block row
+    alone = typed_post(c, james, ch, {"files": {"files": [{"file": {"id": fid}}]}})["id"]
+    blocks = by_core(data, ch, "james", "Release 52 is live.", blocks=display("asset_" + fid.split("_")[1]))
+    chart = by_core(data, ch, "scene", None, chart=loss_spec())   # kind chart, its chart a block row
     assert kept(data, chart)["kind"] == "chart"
     posts = [words, both, alone, blocks, chart]
     now = {p: got(c, james, p) for p in posts}
@@ -243,15 +242,15 @@ def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: 
 
 def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # noqa: F811
     c, james, scene, data = env["client"], env["james"], env["scene"], env["data"]
-    thr = new_thread(c, james, "Which way", "@scene pick a way")["id"]
+    ch = new_channel(c, james, "Which way", "@scene pick a way")["id"]
     # a decision as core makes one: the post's words, its record in meta, its Ask a row (decisions.attach)
-    decision = by_core(data, thr, "scene", "@james which way?")
+    decision = by_core(data, ch, "scene", "@james which way?")
     conn = connect(data)
     try:
         with db.transaction(conn):
             decisions.attach(conn, int(decision.split("_")[1]), ["Left", "Right"], 1)
             asked = secret_requests.request(conn, _member(data, "scene"), "GRAFANA_API_KEY", "to read the dashboards",
-                                            int(thr.split("_")[1]))
+                                            int(ch.split("_")[1]))
             secret = f"post_{asked}"
     finally:
         conn.close()
@@ -330,13 +329,13 @@ def _machine(data, name) -> dict:
 def test_an_extensions_answer_moves_in_as_its_families(tally):  # noqa: F811
     c, james, data = tally["client"], tally["iphone"], tally["data"]
     installed(tally)
-    thr = new_thread(c, james, "Counts", "hi")["id"]
-    answer = typed_post(c, james, thr, "/tally bump 3")["id"]   # the command's post, the extension's answer
+    ch = new_channel(c, james, "Counts", "hi")["id"]
+    answer = typed_post(c, james, ch, "/tally bump 3")["id"]   # the command's post, the extension's answer
     claim_and_finish(tally, "tally.bump", status="done", result={"text": "Counted 3.", "blocks": [
         {"type": "text", "markdown": "**3** counted"}, {"type": "chart", "spec": loss_spec()},
         {"type": "actions", "buttons": [{"title": "Again", "command": "tally.bump", "params": {"by": 1}}]}]})
-    running = typed_post(c, james, thr, "/tally usage")["id"]
-    plain = typed_post(c, james, thr, "/tally bump 1")["id"]
+    running = typed_post(c, james, ch, "/tally usage")["id"]
+    plain = typed_post(c, james, ch, "/tally bump 1")["id"]
     claim_and_finish(tally, "tally.bump", status="done", result={"blocks": [{"type": "text", "markdown": "Just this"}]})
     before = {p: kept(data, p) for p in (answer, running, plain)}
     assert before[running]["meta"]["extension"]["status"] == "running" and before[plain]["text"] == "Just this"
@@ -375,7 +374,7 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
     asked = permission(core).json()["permission"]
     ok(c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [   # studio's node checks in
         {"session_id": "S1", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]}))
-    spawn = typed_post(c, james, core["thread"], "/spawn thumbs claude studio")["id"]   # its card
+    spawn = typed_post(c, james, core["channel"], "/spawn thumbs claude studio")["id"]   # its card
     conn = connect(data)
     try:
         perm = "post_{}".format(conn.execute("SELECT message_id FROM permission_requests WHERE id = ?",
@@ -426,13 +425,13 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
 
 def test_move_all_counts_then_moves_every_post_in_batches(env):  # noqa: F811
     c, james, scene, data = env["client"], env["james"], env["scene"], env["data"]
-    thr = new_thread(c, james, "All", "First")["id"]
+    ch = new_channel(c, james, "All", "First")["id"]
     web = {"type": "image", "id": "web", "file": "https://x.dev/a.png"}
-    typed_post(c, james, thr, "Second")
-    third = by_core(data, thr, "james", "Third", blocks=[web])
-    gone = typed_post(c, james, thr, "Gone")["id"]
+    typed_post(c, james, ch, "Second")
+    third = by_core(data, ch, "james", "Third", blocks=[web])
+    gone = typed_post(c, james, ch, "Gone")["id"]
     ok(c.delete(f"{NEXT}/posts/{gone}", headers=james))
-    made = typed_post(c, scene, thr, "Made here")["id"]
+    made = typed_post(c, scene, ch, "Made here")["id"]
     conn = connect(data)
     try:
         old = [f"post_{r[0]}" for r in conn.execute("SELECT id FROM messages WHERE deleted = 0 AND id <> ?",
@@ -492,8 +491,8 @@ def test_the_move_in_runs_with_core_stopped_and_can_run_again(tmp_path, monkeypa
     table = {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}
     with TestClient(create_app(tmp_path)) as c:
         james = make_token(tmp_path, "james", "member", "human")
-        thr = new_thread(c, james, "Old", "Old words")["id"]
-        typed_post(c, james, thr, "Counts", json_format.MessageToDict(block_pb(table)))
+        ch = new_channel(c, james, "Old", "Old words")["id"]
+        typed_post(c, james, ch, "Counts", json_format.MessageToDict(block_pb(table)))
         assert movein.main(["--db", url, "--dry-run"]) == 1
         assert "core is up (it's listening to the change feed" in capsys.readouterr().err
     conn = connect(tmp_path)
@@ -531,8 +530,8 @@ def test_a_database_from_before_the_switch_gets_its_schema_first(tmp_path, monke
     table = {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}
     with TestClient(create_app(tmp_path)) as c:
         james = make_token(tmp_path, "james", "member", "human")
-        thr = new_thread(c, james, "Old", "Old words")["id"]
-        typed_post(c, james, thr, "Counts", json_format.MessageToDict(block_pb(table)))
+        ch = new_channel(c, james, "Old", "Old words")["id"]
+        typed_post(c, james, ch, "Counts", json_format.MessageToDict(block_pb(table)))
     conn = connect(tmp_path)
     try:
         old = [f"post_{r[0]}" for r in conn.execute("SELECT id FROM messages WHERE deleted = 0 ORDER BY id")]

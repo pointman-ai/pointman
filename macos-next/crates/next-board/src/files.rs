@@ -14,7 +14,7 @@ use crate::pb::__buffa::oneof::block::Family as F;
 use crate::pb::__buffa::oneof::file::Kind as K;
 use crate::pb::{
     CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, Linked, ListPostsResponse,
-    ListThreadFilesResponse, Note, Post, Rendition, ThreadFile,
+    ChannelFile as ThreadFile, ListChannelFilesResponse as ListThreadFilesResponse, Note, Post, Rendition,
 };
 use crate::{FixtureBoard, from};
 
@@ -396,7 +396,7 @@ impl FixtureBoard {
             ids.push(id);
         }
         self.next_post += 1;
-        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
+        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "channel": {"id": thread},
             "author": {"id": "mem_30", "name": "vel29-files"}, "createdAt": "2026-11-08T00:00:00Z",
             "blocks": [{"id": format!("block_{}", self.next_post), "files": {"files": attached}}]}));
         match self.posts.iter_mut().find(|(t, _)| t == thread) {
@@ -429,7 +429,7 @@ impl FixtureBoard {
                 }
             }
         }
-        let mut r = ListThreadFilesResponse { thread_files: out, ..Default::default() };
+        let mut r = ListThreadFilesResponse { channel_files: out, ..Default::default() };
         r.linked = Linked { files: linked, ..Default::default() }.into();
         r
     }
@@ -437,10 +437,10 @@ impl FixtureBoard {
     pub(crate) fn fixture_file_posts(&self, file: &str) -> Vec<FilePost> {
         let mut out: Vec<(i64, FilePost)> = vec![];
         for (thread, ps) in &self.posts {
-            let Some((ch, t)) = self.threads.iter().find(|(_, t)| &t.id == thread) else { continue };
+            let Some(t) = self.channels.iter().find(|t| &t.id == thread) else { continue };
             for p in ps.iter().filter(|p| attached(p).any(|(f, _)| f == file)) {
                 let at = p.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
-                let mut fp: FilePost = from(json!({"thread": {"id": t.id, "title": t.title, "channel": {"id": ch}}}));
+                let mut fp: FilePost = from(json!({"channel": {"id": t.id, "kind": t.kind.to_i32(), "name": t.name}}));
                 fp.post = p.clone().into();
                 out.push((at, fp));
             }
@@ -459,16 +459,16 @@ mod tests {
     #[test]
     fn a_threads_files_come_from_its_posts() {
         let b = FixtureBoard::new();
-        let r = b.thread_files("thr_30002");
-        let ids: Vec<&str> = r.thread_files.iter().map(|f| f.file.as_option().unwrap().id.as_str()).collect();
+        let r = b.thread_files("ch_30002");
+        let ids: Vec<&str> = r.channel_files.iter().map(|f| f.file.as_option().unwrap().id.as_str()).collect();
         assert_eq!(ids, ["file_9001", "file_9002", "file_9003", "file_9004", "file_9001"]);
-        assert_eq!(r.thread_files[0].number, Some(2));
+        assert_eq!(r.channel_files[0].number, Some(2));
         let linked = r.linked.as_option().unwrap();
         assert_eq!(linked.files.len(), 4, "one summary per file and version");
-        let updates = b.thread_files("thr_17421");
-        assert_eq!(updates.thread_files.len(), 3);
+        let updates = b.thread_files("ch_17421");
+        assert_eq!(updates.channel_files.len(), 3);
         assert_eq!(updates.linked.as_option().unwrap().files[0].kind, "image");
-        assert!(b.thread_files("thr_nope").thread_files.is_empty());
+        assert!(b.thread_files("ch_nope").channel_files.is_empty());
     }
 
     #[test]
@@ -481,11 +481,11 @@ mod tests {
         }
         let mut b = FixtureBoard::new();
         let was = b.version();
-        let ids = b.post_images("thr_thumbs", &paths);
+        let ids = b.post_images("ch_thumbs", &paths);
         assert_eq!(ids, ["file_70000", "file_70001", "file_70002"]);
         assert!(b.version() > was, "the board moved");
-        let r = b.thread_files("thr_thumbs");
-        assert_eq!(r.thread_files.len(), 3);
+        let r = b.thread_files("ch_thumbs");
+        assert_eq!(r.channel_files.len(), 3);
         let linked = &r.linked.as_option().unwrap().files;
         assert!(linked.iter().all(|s| s.kind == "image" && s.version.as_option().is_some()));
         let log = b.log_media();
@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(ps.len(), 3);
         assert_eq!(ps[0].post.as_option().unwrap().id, "post_70008", "newest first");
         assert_eq!(ps[1].post.as_option().unwrap().id, "post_50402");
-        assert_eq!(ps[1].thread.as_option().unwrap().title, "Spike results");
+        assert_eq!(ps[1].channel.as_option().unwrap().name.as_deref(), Some("Spike results"));
         let root = b.folder("").unwrap();
         assert_eq!(root.root.as_deref(), Some("/Users/james/Pointman"));
         assert!(root.entries[0].dir);
@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn a_threads_files_are_in_its_linked_by_name() {
         let b = crate::fixture();
-        let linked = b.borrow().linked("thr_30002");
+        let linked = b.borrow().linked("ch_30002");
         let named: Vec<(String, String)> = linked.files.iter().map(|f| (f.name.clone(), f.kind.clone())).collect();
         assert!(named.contains(&("render.jpg".to_string(), "image".to_string())), "{named:?}");
         assert!(linked.files.iter().all(|f| !f.name.is_empty()));

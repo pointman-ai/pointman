@@ -69,10 +69,10 @@ fn your_pins_newest_first_each_a_row_with_its_author_words_and_where(cx: &mut Te
     assert!(rows.iter().all(|r| r.role() == Role::ListItem && r.bounds().is_some() && !r.is_selected().unwrap_or(false)));
     assert_eq!(
         rows[0].label(),
-        Some("@velocity please share as a spacesheep space, by James, in Planning · #pm-velocity · with its side thread, pinned 2 hr. ago")
+        Some("@velocity please share as a spacesheep space, by James, in Planning · with its thread, pinned 2 hr. ago")
     );
-    assert_eq!(rows[2].label(), Some("Can you look at the sidebar?, by James Briggs, in Direct · a DM, pinned 1 day ago"));
-    assert_eq!(rows[3].label(), Some("Deleted post, by Corequery, in Planning · #pm-velocity, pinned 4 days ago"));
+    assert_eq!(rows[2].label(), Some("Can you look at the sidebar?, by James Briggs, in a DM, pinned 1 day ago"));
+    assert_eq!(rows[3].label(), Some("Deleted post, by Corequery, in Planning, pinned 4 days ago"));
     assert!(rows[5].label().unwrap().contains(", by someone who's gone, in Planning"), "{:?}", rows[5].label());
     assert!(n.iter().all(|(id, _)| (A_ROOT..A_END).contains(id)), "its own ids only");
     assert!(n.iter().all(|(id, _)| *id != A_EMPTY));
@@ -121,9 +121,9 @@ fn return_or_l_opens_the_selected_pin_where_it_opens(cx: &mut TestAppContext) {
     assert_eq!(
         *opened.borrow(),
         [
-            open("thr_28818", "post_37436", true),  // a side pin: its side thread beside its thread
-            open("thr_28818", "post_30065", false), // a post: where it is
-            open("thr_28818", "post_28818", false), // deleted since: its thread, at its start
+            open("ch_28818", "post_37436", true),  // a side pin: its side thread beside its thread
+            open("ch_28818", "post_30065", false), // a post: where it is
+            open("ch_28818", "post_29600", false), // deleted since: its channel (its own post, which the channel no longer has)
         ]
     );
     // what run says it does, by keys.toml's ids
@@ -136,7 +136,7 @@ fn return_or_l_opens_the_selected_pin_where_it_opens(cx: &mut TestAppContext) {
         })
     });
     let got = opened.borrow();
-    assert_eq!(&got[got.len() - 2..], [open("thr_28818", "post_37436", true), PinnedEvent::Unpin { post: "post_37436".into() }]);
+    assert_eq!(&got[got.len() - 2..], [open("ch_28818", "post_37436", true), PinnedEvent::Unpin { post: "post_37436".into() }]);
 }
 
 /// ⌫ (or ⇧P) unpins the selected pin: the window does the write; once it has, Pinned reads the board again and the
@@ -164,11 +164,11 @@ fn a_click_on_a_row_selects_and_opens_it(cx: &mut TestAppContext) {
     let at = v.read_with(cx, |v, _| *v.rects.borrow().get(&(A_ROW0 + 4)).unwrap());
     cx.simulate_click(at.center(), gpui::Modifiers::default());
     assert_eq!(picked(&v, cx).as_deref(), Some("post_17425"));
-    assert_eq!(*opened.borrow(), [open("thr_17421", "post_17425", true)]);
+    assert_eq!(*opened.borrow(), [open("ch_17421", "post_17425", true)]);
     cx.update(|window, cx| assert!(v.read(cx).has_keys(window, cx), "the keys come with the click"));
     // VoiceOver's press on a row does the same
     v.update(cx, |v, cx| assert!(v.act(&accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_ROW0 + 2), data: None }, cx)));
-    assert_eq!(opened.borrow().last(), Some(&open("thr_35001", "post_50000", false)));
+    assert_eq!(opened.borrow().last(), Some(&open("ch_35001", "post_50000", false)));
 }
 
 #[gpui::test]
@@ -273,7 +273,7 @@ fn a_rows_menu_opens_or_unpins_it(cx: &mut TestAppContext) {
         .filter(|(id, n)| *id > menu::A_MENU && *id < menu::A_MENU + 10 && n.role() == Role::MenuItem)
         .map(|(_, n)| n.label().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(labels, ["Open Side Thread", "Unpin"], "a side pin's");
+    assert_eq!(labels, ["Open Thread", "Unpin"], "a pin with its thread's");
     v.update(cx, |v, cx| assert!(v.act(&accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(menu::A_MENU + 2), data: None }, cx)));
     assert_eq!(opened.borrow().last(), Some(&PinnedEvent::Unpin { post: "post_17425".into() }));
     assert!(v.read_with(cx, |v, _| v.menu.is_none()), "closed");

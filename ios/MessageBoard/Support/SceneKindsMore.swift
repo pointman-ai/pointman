@@ -11,7 +11,7 @@ import SwiftUI
 extension SceneKinds {
     static let more = [flow, grid, scanlines, waves, blobs, grain, pixels, marble]
 
-    /// Rings round a centre (often off the scene), glowing, coloured by angle (thread 5827 [6198]'s
+    /// Rings round a centre (often off the scene), glowing, coloured by angle (channel 5827 [6198]'s
     /// picture): `colors` spread over `sweep` degrees clockwise from `angle` (0 to the right, -90 straight
     /// up), then back to the first over the rest of the turn. Moving, they spread outward, `speed` rings a
     /// second, the first fading in and the last out.

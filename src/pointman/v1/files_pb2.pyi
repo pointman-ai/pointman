@@ -304,9 +304,9 @@ class Note(_message.Message):
     def __init__(self, id: _Optional[str] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., version: _Optional[_Union[_refs_pb2.FileVersionRef, _Mapping]] = ..., text: _Optional[str] = ..., timecode: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., x: _Optional[float] = ..., y: _Optional[float] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., resolved: _Optional[bool] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., synced_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sync_info: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class FilePost(_message.Message):
-    __slots__ = ("post", "thread")
+    __slots__ = ("post", "channel")
     POST_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     post: _conversations_pb2.Post
-    thread: _conversations_pb2.ThreadSummary
-    def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., thread: _Optional[_Union[_conversations_pb2.ThreadSummary, _Mapping]] = ...) -> None: ...
+    channel: _conversations_pb2.ChannelSummary
+    def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., channel: _Optional[_Union[_conversations_pb2.ChannelSummary, _Mapping]] = ...) -> None: ...

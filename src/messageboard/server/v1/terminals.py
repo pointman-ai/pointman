@@ -100,7 +100,7 @@ def one(c: sqlite3.Connection, qid: int) -> QuestionOut:
 @router.post("/node/questions", response_model=QuestionMade, include_in_schema=False)
 def ask_question(body: NewQuestion, request: Request, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
     """A resident agent's pane is blocked on this: a card by the agent, for an owner to answer, in the
-    thread of its running run (else its latest: the session is the agent's, in no thread of its own).
+    channel of its running run (else its latest: the session is the agent's, in no channel of its own).
     The same question again from the same pane is the card already there."""
     machine = sessions.clean_machine(body.machine or request.headers.get("x-mb-machine")
                                      or node_binding.machine_of(c, p.token_id))
@@ -115,24 +115,24 @@ def ask_question(body: NewQuestion, request: Request, p=Depends(node), c: sqlite
         raise not_found("agent")
     if not terminals.on_machine(c, agent, machine):
         raise ApiError(403, "forbidden", f"@{agent['handle']} doesn't run on {machine}")
-    root = terminals.run_thread(c, ws, agent)
-    if root is None:
-        raise ApiError(404, "not_found", f"@{agent['handle']} has had no run here, so no thread to ask in")
+    ch = terminals.run_channel(c, ws, agent)
+    if ch is None:
+        raise ApiError(404, "not_found", f"@{agent['handle']} has had no run here, so no channel to ask in")
     try:
         options = terminals.clean_options([o.model_dump() for o in body.options])
-        qid, new = terminals.ask(c, workspace_id=ws, machine=machine, agent=agent, root=root, pane=body.pane,
+        qid, new = terminals.ask(c, workspace_id=ws, machine=machine, agent=agent, channel=ch, pane=body.pane,
                                  kind=body.kind, text=terminals.clean_text(body.text), options=options)
     except terminals.Refused as e:
         raise refused(e) from None
     q = c.execute("SELECT * FROM questions WHERE id = ?", (qid,)).fetchone()
     if new:
-        # the words stay in the thread: a push goes through Apple, so it only says who's waiting
+        # the words stay in the channel: a push goes through Apple, so it only says who's waiting
         ctx = request.app.state.ctx
         title = f"@{agent['handle']} " + ("needs your permission" if body.kind == "permission" else "has a question")
         for member_id in terminals.owners(c, ws):
             ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=title,
-                                    body="Open the thread to answer", member_id=member_id,
-                                    data={"thread_id": root["id"], "message_id": q["message_id"]})
+                                    body="Open the channel to answer", member_id=member_id,
+                                    data={"channel_id": ch["id"], "message_id": q["message_id"]})
     return QuestionMade(id=encode("question", qid), post=encode("post", q["message_id"]), state=q["state"])
 
 
@@ -151,7 +151,7 @@ def get_question(question: str, w: Workspace = Depends(workspace), p=Depends(cal
                  c: sqlite3.Connection = Depends(conn)):
     """A question card as it is now (the same as its post's `question`)."""
     q = question_row(c, w.id, question)
-    if not c.execute("""SELECT 1 FROM channels WHERE id = ? AND deleted_at IS NULL AND (kind = 'channel'
+    if not c.execute("""SELECT 1 FROM channels WHERE id = ? AND (kind = 'channel'
                         OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
                      (q["channel_id"], p.member_id)).fetchone():
         raise not_found("question")
@@ -332,10 +332,12 @@ def a_device(c: sqlite3.Connection, p) -> None:
 @router.post("/me/devices", response_model=DeviceOut, tags=["you"])
 def add_device(body: NewDevice, request: Request, response: Response, p=Depends(person),
                c: sqlite3.Connection = Depends(conn)):
-    """This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
-    device that's in lets it in (POST …/join). The same key again is the same device. A new one that waits is
-    a push to your devices (James, thread 1018 [8594]), unless it's a key this sign-in already has a device
-    for (an app replacing its key, which its old key lets in at once). A device's app only; audited."""
+    """This app's own key, made in its Secure Enclave (only its public half comes here): it's in at once, on
+    every machine of every workspace you're in (VEL-100; James, thread 1018 [52585]). The same key again is the
+    same device; one you took out (…/leave) or removed (DELETE …) is in again only from a new sign-in, or once a
+    device that's in lets it in. A new one that's in is a push to your devices, so a device you don't know shows
+    (James, thread 1018 [8594]), unless it's a key this sign-in already has a device for (an app replacing its
+    key). A device's app only; audited."""
     a_device(c, p)
     try:
         with core_db.transaction(c):
@@ -347,11 +349,11 @@ def add_device(body: NewDevice, request: Request, response: Response, p=Depends(
     replacing = p.token_id is not None and c.execute(
         "SELECT 1 FROM devices WHERE member_id = ? AND token_id = ? AND id <> ?", (p.member_id, p.token_id, d["id"])
     ).fetchone() is not None
-    if new and not replacing:
+    if new and not replacing and d["left_at"] is None:
         # the name only: a push goes through Apple
         ctx = request.app.state.ctx
-        ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"Let {d['name']} in?",
-                                body="A new device wants to join. Let it in from one of yours (Settings › Devices).",
+        ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"{d['name']} is in",
+                                body="A new device signed in as you. Not yours? Remove it in Settings › Devices.",
                                 member_id=p.member_id, data={"device": encode("device", d["id"])})
     response.status_code = 201 if new else 200
     return device_out(d, p.token_id, devices.roots_of(c, p.member_id), app_tokens(c, p.member_id))
@@ -359,26 +361,25 @@ def add_device(body: NewDevice, request: Request, response: Response, p=Depends(
 
 @router.get("/me/devices", response_model=list[DeviceOut], tags=["you"])
 def list_devices(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
-    (let in by one that's in) or waiting. A change is a `device.updated` event."""
+    """Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined (in,
+    as every device you register is) or waiting (taken out, until it's let in or signed in again). A change is a
+    `device.updated` event."""
     roots, apps = devices.roots_of(c, p.member_id), app_tokens(c, p.member_id)
     return [device_out(d, p.token_id, roots, apps) for d in devices.of(c, [p.member_id])]
 
 
 @router.delete("/me/devices/{device}", status_code=204, tags=["you"])
 def remove_device(device: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Forget one of your devices' keys here. Whatever it let in leaves with it. Nodes that pinned it keep
-    it until it's unpinned there (`pointman devices remove`). A device's app only; audited."""
+    """Forget one of your devices' keys here: it's out at once on every machine that didn't pin it, and nothing
+    else leaves with it. Its app, while it's still signed in, registers it again, out (waiting), as a device you
+    took out is: in again only once one that's in lets it in, or it's signed in again (devices.forget). Nodes that
+    pinned it keep it until it's unpinned there (`pointman devices remove`). A device's app only; audited."""
     a_device(c, p)
     with core_db.transaction(c):
-        row = c.execute("DELETE FROM devices WHERE id = ? AND member_id = ? RETURNING name, fingerprint",
-                        (decode("device", device), p.member_id)).fetchone()
+        row = devices.forget(c, p.member_id, decode("device", device))
         if row is None:
             raise not_found("device")
-        gone = devices.hanging(c, p.member_id, row["fingerprint"])
-        devices.unjoin(c, [d["id"] for d in gone])
-        audit.by(c, p, "device.removed", device, {"name": row["name"], "fingerprint": row["fingerprint"],
-                                                  **({"left": [d["fingerprint"] for d in gone]} if gone else {})})
+        audit.by(c, p, "device.removed", device, {"name": row["name"], "fingerprint": row["fingerprint"]})
     return Response(status_code=204)
 
 
@@ -413,9 +414,10 @@ def register_machine(body: NewMachineKey, request: Request, response: Response, 
                      c: sqlite3.Connection = Depends(conn)) -> dict:
     """This machine's own key, made by `sudo pointman machine key` (only its public half comes here): one of the
     workspace owner's devices (the first owner's, when there are several), kind machine, named after the machine
-    this node's token speaks for (so a node can't ask to join under another device's name). It waits until a
-    device that's in lets it in, and a new one is a push to the owner's devices ("Let studio in?"). The same key
-    again is the same device (200). The device as GET /v1/node/devices lists it; audited."""
+    this node's token speaks for (so a node can't ask to join under another device's name). It's in at once, as
+    any device registered (VEL-100), unless it was removed on this token, and a new one that's in is a push to the
+    owner's devices ("studio is in"). The same
+    key again is the same device (200). The device as GET /v1/node/devices lists it; audited."""
     machine = sessions.clean_machine(body.name)
     if machine is None:
         raise ApiError(400, "invalid_request", "name: the machine's name")
@@ -432,11 +434,11 @@ def register_machine(body: NewMachineKey, request: Request, response: Response, 
                          {"name": machine, "fingerprint": d["fingerprint"], "kind": devices.MACHINE}, ws)
     except devices.Refused as e:
         raise refused_device(e) from None
-    if new:
+    if new and d["left_at"] is None:
         # the name only: a push goes through Apple
         ctx = request.app.state.ctx
-        ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"Let {machine} in?",
-                                body="A new machine wants to join. Let it in from one of your devices (Settings › Devices).",
+        ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"{machine} is in",
+                                body="A new machine joined your network. Not yours? Remove it in Settings › Devices.",
                                 member_id=owners[0], data={"device": encode("device", d["id"])})
     response.status_code = 201 if new else 200
     return listed(c, d, ws)
@@ -470,12 +472,12 @@ def refused_device(e: devices.Refused) -> ApiError:
 
 @router.post("/me/devices/{device}/join", response_model=DeviceOut, tags=["you"])
 def join_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Let one of your devices with no join yet in (waiting, or a root on some machines that was never let
-    in), from another that's in: `signed` is `device.join` with its `ws`,
+    """Let one of your devices with no join yet in (one you took out, back; or one that's in, to replace the
+    key that signs it), from another that's in: `signed` is `device.join` with its `ws`,
     `device` (the fingerprint), `key` and `name`, and no `machine`: it holds on every machine. Core checks
-    the signature and that the signer is one of your devices that's in (a root on one of the workspace's
-    machines, or joined), then keeps the join; each node checks the chain of joins back to one of its own
-    roots (GET /v1/node/devices/{fingerprint}/chain). 409 once it has a join. A join signed by the same
+    the signature and that the signer is one of your devices that's in, then keeps the join; nodes from before
+    VEL-100 check the chain of joins back to one of their own roots (GET /v1/node/devices/{fingerprint}/chain).
+    409 once it has a join. A join signed by the same
     sign-in's old key is a key replaced: the new device takes the old one's layouts, `share_panes`, kind and
     name in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;
     audited."""
@@ -521,10 +523,11 @@ def machine_lets_in(device: str, body: DeviceSigned, p=Depends(node), c: sqlite3
 @router.post("/me/devices/{device}/leave", response_model=DeviceOut, tags=["you"])
 def leave_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Take one of your devices out everywhere (a lost phone, say): `signed` is `device.leave` with its `ws`
-    and `device`, from any of your devices that's in, this one too. Its join goes, and every join that hangs
-    from it, so nothing it let in stays in; each one is a `device.updated`. A device pinned on a machine stays
-    a root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners
-    only, through a device's app; audited."""
+    and `device`, from any of your devices that's in, this one too. It's out (waiting) until one that's in lets
+    it in again or it's signed in again, and nothing else leaves with it; a `device.updated`. Its app stays
+    signed in until you sign it out (DELETE /v1/me/apps/{app}). A device pinned on a machine stays a root there
+    until it's unpinned (`pointman devices remove`). 409 when it's out already. Owners only, through a device's
+    app; audited."""
     a_device(c, p)
     target = own_device(c, p.member_id, device)
     try:
@@ -540,12 +543,25 @@ def leave_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.
                       app_tokens(c, p.member_id))
 
 
-@router.get("/node/devices/{fingerprint}/chain", include_in_schema=False)
+@router.get("/node/devices/{fingerprint}", include_in_schema=False)
+def node_device_key(fingerprint: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """A device a node hasn't pinned, as it trusts it (VEL-100): `{"device": {fingerprint, key, name}}` when it's
+    one of the node's workspace owners' (as the chain route has them) and isn't taken out, else 404. The node checks
+    that the key is the fingerprint's and that what it signed verifies under it, and asks again after a minute."""
+    d = devices.vouch(c, terminals.owners(c, audit.workspace_of(c, p.member_id)), fingerprint)
+    if d is None:
+        raise ApiError(404, "not_found", f"{fingerprint} isn't a device of this workspace's owners that's in")
+    return {"device": {"fingerprint": d["fingerprint"], "key": d["public_key"], "name": d["name"]}}
+
+
+@router.get("/node/devices/{fingerprint}/chain", include_in_schema=False, deprecated=True)
 def device_chain(fingerprint: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """A device's chain of joins for the calling node's machine: its join first, then its approver's, and so
-    on, ending at a join signed by one of the machine's roots (its heartbeat's `devices`). The node checks
-    every link itself. The workspace owners' devices only; 404 when the device isn't in, or no chain ends at
-    this machine (at most 8 links, no device twice)."""
+    """For nodes from before VEL-100 only, which ask for chains (nixos is upgraded by hand): remove once every
+    node asks GET /v1/node/devices/{fingerprint} instead. A device's chain of joins for the calling node's
+    machine: its join first, then its approver's, and so on, ending at a join signed by one of the machine's
+    roots (its heartbeat's `devices`). The node checks every link itself. The workspace owners' devices only;
+    404 when the device has no join (every device registered since VEL-100), or no chain ends at this machine
+    (at most 8 links, no device twice)."""
     machine = node_binding.machine_of(c, p.token_id)
     if machine is None:
         raise ApiError(403, "forbidden", "this node's token speaks for no machine yet")

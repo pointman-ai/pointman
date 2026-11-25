@@ -81,7 +81,7 @@ mod tests {
     use super::*;
 
     fn post(blocks: serde_json::Value) -> Post {
-        serde_json::from_value(serde_json::json!({"id": "post_1", "thread": {"id": "thr_1"}, "blocks": blocks})).unwrap()
+        serde_json::from_value(serde_json::json!({"id": "post_1", "channel": {"id": "ch_1"}, "blocks": blocks})).unwrap()
     }
 
     fn chart(palette: Option<&str>) -> serde_json::Value {

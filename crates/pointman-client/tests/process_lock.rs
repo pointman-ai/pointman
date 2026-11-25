@@ -11,7 +11,7 @@ fn the_process_lock_holds_every_client_and_never_loosens() {
     assert_eq!(lock_process(Writes::All), Err(Writes::None), "once only");
     let c = Client::new("http://127.0.0.1:9", "tok");
     assert_eq!(c.writes(), Writes::None);
-    let e = futures::executor::block_on(c.call::<Value, Value>("CreatePost", &json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_1"}})));
+    let e = futures::executor::block_on(c.call::<Value, Value>("CreatePost", &json!({"workspace": {"id": "ws_1"}, "channel": {"id": "ch_1"}})));
     assert!(matches!(e, Err(Error::Withheld(_))), "{e:?}");
-    assert_eq!(c.with_writes(Writes::Thread("thr_1".into())).writes(), Writes::None);
+    assert_eq!(c.with_writes(Writes::Thread("ch_1".into())).writes(), Writes::None);
 }

@@ -99,7 +99,7 @@ mod tests {
         let log = fixture.borrow_mut().log_media();
         fixture.borrow_mut().media_held.insert(V2.into());
         let board: next_board::SharedBoard = fixture.clone();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         let draw = |cx: &mut gpui::VisualTestContext| {
             view.update(cx, |_, cx| cx.notify());
             cx.update(|window, cx| window.draw(cx).clear());
@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn a_tile_draws_the_version_its_post_attached() {
         let board = next_board::fixture();
-        let ctx = PostCtx::new(board, "thr_30003");
+        let ctx = PostCtx::new(board, "ch_30003");
         let older = ctx.picture_rendition("file_9001", Some("ver_9101")).expect("v1's picture");
         let newest = ctx.picture_rendition("file_9001", None).expect("v2's picture");
         assert_eq!(newest.sha256, V2);

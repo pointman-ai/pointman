@@ -51,7 +51,7 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
     # what isn't yours to change here, and a handle that can't be one
     r = c.patch(ME, headers=james, json={"changes": {"kind": "KIND_AGENT"}})
     assert r.status_code == 422 and "kind" in r.text
-    r = c.patch(ME, headers=james, json={"changes": {"handle": "Not A Handle"}})
+    r = c.patch(ME, headers=james, json={"changes": {"handle": "Not  A Handle"}})     # (two spaces)
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "changes.handle"
     r = c.patch(ME, headers=james, json={"changes": {}, "updateMask": "name"})
     assert r.status_code == 422 and "changes.name" in r.text
@@ -94,8 +94,14 @@ def test_an_agent_names_and_describes_itself(core):  # noqa: F811
     sql(core, "UPDATE members SET renamed_at = NULL WHERE handle = 'loft-lighting'")
     r = c.patch(ME, headers=scene, json={"changes": {"handle": "editor"}})
     assert r.status_code == 400 and "@editor is taken" in r.json()["error"]["message"]
-    r = c.patch(ME, headers=scene, json={"changes": {"handle": "Not A Handle"}})
+    r = c.patch(ME, headers=scene, json={"changes": {"handle": "Not A Handle!"}})
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "changes.handle"
+    r = c.patch(ME, headers=scene, json={"changes": {"handle": "A Very Long Shown Name [With Brackets]"}})
+    assert r.status_code == 400 and "@a-very-long-shown-name-with-brackets as a handle, over 32" in r.text
+    # a handle as shown (MB-948): its display name, over its slug
+    r = c.patch(ME, headers=scene, json={"changes": {"handle": "Loft [Lights]"}})
+    assert r.status_code == 200, r.text
+    assert (r.json()["me"]["handle"], r.json()["me"]["name"]) == ("loft-lights", "Loft [Lights]")
 
 
 def test_an_agent_has_its_picture_drawn(core, openai, monkeypatch):  # noqa: F811
@@ -125,7 +131,7 @@ def test_progress_push_and_pairing(core):  # noqa: F811
     r = c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 60})
     assert r.status_code == 200, r.text
     got = r.json()["myProgress"]
-    assert got.get("posts", 0) == 1 and got.get("daysOnBoard", 0) == 1             # the Loft thread, today
+    assert got.get("posts", 0) == 1 and got.get("daysOnBoard", 0) == 1             # the post in Loft, today
     assert c.get(f"{ME}/progress", headers=scene).status_code == 200
     assert c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 900}).status_code == 422
 
@@ -201,7 +207,7 @@ def test_devices_join_and_leave(core):  # noqa: F811
         r = c.post(f"{ME}/devices", headers=headers, json={"device": {"label": name, "key": public, "kind": kind}})
         assert r.status_code == 201, r.text
         d = r.json()["device"]
-        assert (d["label"], d["kind"], d["state"], d["current"]) == (name, kind, "STATE_WAITING", True)
+        assert (d["label"], d["kind"], d["state"], d["current"]) == (name, kind, "STATE_JOINED", True)
         assert d["fingerprint"] and d["app"]["id"].startswith("app_") and "existed" not in r.json()
         made[name] = (k, public, d)
     # the same key again is the same device

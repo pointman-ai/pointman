@@ -26,15 +26,15 @@ def post_pb(q, about: dict[int, refs_pb2.ObjectRef] | None = None, rows: list | 
     """Today's PostOut as a Post: its ids, author, times, what it links (its own item too), and its blocks, its
     `rows`, the drawn ones filled in from its records (`by_handle`: members' ids by handle, for who asked, answered
     or tapped)."""
-    out = conversations_pb2.Post(id=q.id, thread=refs_pb2.ThreadRef(id=q.thread),
+    out = conversations_pb2.Post(id=q.id, channel=refs_pb2.ChannelRef(id=q.channel),
                                  author=refs_pb2.MemberRef(id=q.author.id), created_at=stamp(q.created_at))
     if q.edited_at:
         out.edited_at.CopyFrom(stamp(q.edited_at))
     if getattr(q, "reply_to", None):
         out.reply_to.id = q.reply_to
-    if getattr(q, "side_of", None):
-        out.side_of.id = q.side_of
-    out.also_in_thread = bool(getattr(q, "also_in_thread", False))
+    if getattr(q, "in_thread", None):
+        out.in_thread.id = q.in_thread
+    out.also_in_channel = bool(getattr(q, "also_in_channel", False))
     if q.machine:
         out.machine.name = q.machine
     for i in q.items if about else []:   # its own task first, then those it's given or its words name (MB-618)
@@ -44,7 +44,7 @@ def post_pb(q, about: dict[int, refs_pb2.ObjectRef] | None = None, rows: list | 
     out.links.extend(q.links or [])   # pages outside Pointman (EXT-83)
     if getattr(q, "call", None):         # a call's card, or what was shown in it (VOICE-16)
         out.call.id = q.call
-    if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its thread's
+    if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its channel's
         out.item.CopyFrom(about[convert.number(q.item.id)])
     out.blocks.extend(rows or [])
     blockrows.draw(out.blocks, q, by_handle or {})
@@ -172,15 +172,17 @@ def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_servi
         raise ApiError(422, "invalid_request", "an extension's post is words, never a slash command")
     then = extras(x, req)
     body = checked(NewPost, text=text, files=[f"file_{a}" for a, _ in attachments],
+                   in_thread=req.in_thread.id if req.HasField("in_thread") else None,
                    reply_to=req.reply_to.id if req.HasField("reply_to") else None,
-                   side_of=req.side_of.id if req.HasField("side_of") else None, side=req.side,
-                   also_in_thread=req.also_in_thread, item=item_key(req.task) if req.HasField("task") else None)
+                   also_in_channel=req.also_in_channel, item=item_key(req.task) if req.HasField("task") else None)
+    # in a channel, or in a post's thread (the channel that post is in)
+    where = req.channel.id if req.HasField("channel") else \
+        v1_conv.post_row(x.c, x.w, x.p, req.in_thread.id)["channel_id"]
     author = robots.extension_robot(x.c, x.w.id, ext) if ext else None   # its own robot (EXT-83)
     if ext:
         robots.face(x.c, getattr(x.ctx, "storage", None), x.w.id, ext)    # with its face (EXT-85)
-    q = v1_conv.post_reply(req.thread.id, body, x.request, req.request_id if req.HasField("request_id") else None,
-                           x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then,
-                           author=author)
+    q = v1_conv.post_in(where, body, x.request, req.request_id if req.HasField("request_id") else None,
+                        x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then, author=author)
     refused = q.pop("refused", None) if isinstance(q, dict) else None      # a command that didn't run (MB-718)
     q = PostOut.model_validate(q) if isinstance(q, dict) else q
     [post], _ = posts_pb(x.c, [q])
@@ -196,20 +198,21 @@ def ListPosts(req: posts_service_pb2.ListPostsRequest, x: Call) -> posts_service
     if not 1 <= limit <= 200:
         raise ApiError(422, "invalid_request", "page.limit: 1 to 200")
     if req.WhichOneof("where") == "task":
-        if req.HasField("order") or req.HasField("side_of"):
-            raise ApiError(422, "invalid_request", "a task's posts come newest first, outside side threads: "
-                                                   "order and side_of are a thread's")
+        if req.HasField("order"):
+            raise ApiError(422, "invalid_request", "a task's posts come newest first: order is a channel's or a "
+                                                   "thread's")
         from ..server.v1.items import item_posts
 
         page = item_posts(item_key(req.task), after, limit, req.elsewhere, w=x.w, p=x.p, c=x.c, x=x.ctx)
         qs = [i.post for i in page.items]
     else:
         if req.elsewhere:
-            raise ApiError(422, "invalid_request", "elsewhere: a task's posts, not a thread's")
+            raise ApiError(422, "invalid_request", "elsewhere: a task's posts, not a channel's")
         order = "newest" if req.order == posts_service_pb2.ListPostsRequest.ORDER_NEWEST else "oldest"
-        page = v1_conv.list_posts(req.thread.id, after, limit, order,
-                                  req.side_of.id if req.HasField("side_of") else None,
-                                  w=x.w, p=x.p, c=x.c, x=x.ctx)
+        if req.WhichOneof("where") == "in_thread":
+            page = v1_conv.list_replies(req.in_thread.id, after, limit, order, w=x.w, p=x.p, c=x.c, x=x.ctx)
+        else:
+            page = v1_conv.list_posts(req.channel.id, after, limit, order, w=x.w, p=x.p, c=x.c, x=x.ctx)
         qs = page.items
     posts, activity = posts_pb(x.c, qs)
     out = posts_service_pb2.ListPostsResponse(posts=posts, activity=activity)
