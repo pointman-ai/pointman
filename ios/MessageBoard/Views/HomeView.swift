@@ -41,7 +41,7 @@ struct HomeAddMenu: View {
 
     var body: some View {
         Menu {
-            Button { home.asking = .newChannel(group: nil) } label: { Label("New Channel", systemImage: "plus.bubble") }
+            Button { home.asking = .newChannel(group: nil) } label: { Label("New Channel", systemImage: Replies.channelSymbol) }
             Button { home.asking = .newMessage } label: { Label("New Message", systemImage: "square.and.pencil") }
             Button { home.asking = .newGroup(with: nil) } label: { Label("New Group", systemImage: "folder.badge.plus") }
             Button { home.asking = .browse } label: { Label("Browse Channels", systemImage: "magnifyingglass") }
@@ -394,7 +394,7 @@ private struct HomeGroupItems: View {
 
     var body: some View {
         let at = groups.firstIndex { $0.id == group.id } ?? 0
-        Button { home.asking = .newChannel(group: group.id) } label: { Label("New Channel…", systemImage: "plus.bubble") }
+        Button { home.asking = .newChannel(group: group.id) } label: { Label("New Channel…", systemImage: Replies.channelSymbol) }
         Button { home.asking = .renameGroup(group) } label: { Label("Rename Group…", systemImage: "pencil") }
         Button { home.change(.place(group.id, after: at > 1 ? groups[at - 2].id : nil), model) } label: {
             Label("Move Up", systemImage: "arrow.up")

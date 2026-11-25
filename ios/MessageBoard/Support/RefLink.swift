@@ -401,10 +401,10 @@ struct RefTarget: Hashable {
         return RefTarget(name.map { $0.isEmpty ? at : $0 } ?? at, Ref.member(handle), symbol: RefKind.member.glyph)
     }
 
-    /// a channel, by its title; a DM by its people's names
-    static func channel(_ id: Int, title: String?) -> RefTarget {
+    /// a channel, by its title; a DM by its people's names, with a message's bubble where the caller knows it's one
+    static func channel(_ id: Int, title: String?, dm: Bool = false) -> RefTarget {
         RefTarget(title.map { $0.isEmpty ? "channel \(id)" : "“\($0)”" } ?? "channel \(id)", Ref.channel(id),
-                  symbol: RefKind.channel.glyph)
+                  symbol: dm ? "bubble.left" : RefKind.channel.glyph)
     }
 }
 
