@@ -263,7 +263,7 @@ pub fn thread_number(id: &str) -> Option<i64> {
 pub fn title(c: &Map<String, Value>) -> String {
     let s = |k: &str| c.get(k).and_then(Value::as_str);
     if c.get("root").is_some_and(|r| !r.is_null()) {
-        return "Channel".into();
+        return "Thread".into();
     }
     if c.get("roadmap").and_then(Value::as_bool) == Some(true) {
         return "Roadmap".into();
@@ -277,7 +277,7 @@ pub fn title(c: &Map<String, Value>) -> String {
         ("inbox", Some("usage")) => "Telemetry".into(),
         ("inbox", Some("pinned")) => "Pinned".into(),
         (k, _) => match k {
-            "thread" => "Thread",
+            "thread" | "channel" => "Channel",
             "accounts" => "Rota",
             "terminal" => "Terminal",
             "file" => "File",
