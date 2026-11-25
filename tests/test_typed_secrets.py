@@ -264,11 +264,12 @@ def test_an_agent_asks_for_a_login_by_the_values_it_needs(env):  # noqa: F811
     fields = [{"name": "URL", "title": "Sign-in page", "plain": True}, {"name": "EMAIL", "plain": True},
               {"name": "PASSWORD"}, {"name": "OTP_SEED", "optional": True}]
     ask = {"why": "to sign in to the demo", "thread": {"id": f"thr_{root}"}, "fields": fields}
-    r = c.post(f"{NEXT}/secrets/browser.spark-prod-demo:ask", headers=scene, json=ask)
+    r = c.post(f"{NEXT}/secrets/browser.spark-prod-demo:ask", headers=scene, json={**ask, "title": "Spark demo login"})
     assert r.status_code == 200, r.text
     card = newest(c, james, f"thr_{root}")
     assert ask_of(card)["secret"] == {"name": "browser.spark-prod-demo", "why": "to sign in to the demo",
-                                      "fields": fields}, "hidden and required unless said (false is left out)"
+                                      "fields": fields, "title": "Spark demo login"}, \
+        "hidden and required unless said (false is left out)"
     assert text_of(card).startswith("@james I need **browser.spark-prod-demo** (URL, EMAIL, PASSWORD, OTP_SEED):")
     meta = db.loads(db.connect(env["data"] / "board.db").execute(
         "SELECT meta FROM messages WHERE id = ?", (int(card["id"].split("_")[1]),)).fetchone()[0], {})
@@ -284,14 +285,18 @@ def test_an_agent_asks_for_a_login_by_the_values_it_needs(env):  # noqa: F811
         r = c.post(f"{NEXT}/secrets/browser.other:ask", headers=scene, json={**ask, "fields": bad})
         assert r.status_code == status, (bad, r.text)
         assert said is None or said in r.json()["error"]["message"], r.text
-    # one without fields is as before: no fields on its card
+    # its title is 1 to 80 characters (MB-935)
+    for bad in ("", "x" * 81):
+        r = c.post(f"{NEXT}/secrets/browser.other:ask", headers=scene, json={**ask, "title": bad})
+        assert r.status_code == 422, r.text
+    # one without fields or a title is as before: neither on its card
     r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=scene, json={**ask, "fields": []})
-    assert r.status_code == 200 and "fields" not in ask_of(newest(c, james, f"thr_{root}"))["secret"], r.text
+    assert r.status_code == 200 and ask_of(newest(c, james, f"thr_{root}"))["secret"].keys() == {"name", "why"}, r.text
 
     # the person stores the record from the card: the asker's request is answered, as any other's
     app = app_token(env["data"], "james", "iphone")
     made = c.post(f"{NEXT}/secrets/browser.spark-prod-demo/versions", headers=app,
-                  json={"request": {"id": card["id"]}}).json()["secretVersion"]
+                  json={"request": {"id": card["id"]}, "note": "demo days only"}).json()["secretVersion"]
     r = c.post(f"{NEXT}/secrets/browser.spark-prod-demo/versions/{made['id']}:seal", headers=app,
                json={"seals": [{"machine": {"name": "studio"}, "sealed": "S"}, {"machine": {"name": "nixos"},
                                                                                 "sealed": "N"}]})
@@ -305,7 +310,7 @@ def test_an_agent_asks_for_a_login_by_the_values_it_needs(env):  # noqa: F811
                        (int(card["id"].split("_")[1]),)).fetchone()[0]
     assert said == ("@scene **browser.spark-prod-demo** is in the vault for its extension: use it by its label "
                     "(browser.run's login). It isn't shared with you; ask_secret it again if you need the values "
-                    "yourself."), said
+                    "yourself.\n\nWhen to use it: demo days only"), said
     # asking again is the person's explicit yes: "Let @scene use it"
     r = c.post(f"{NEXT}/secrets/browser.spark-prod-demo:ask", headers=scene, json={**ask, "fields": []})
     assert r.status_code == 200 and r.json()["stored"] is True, r.text

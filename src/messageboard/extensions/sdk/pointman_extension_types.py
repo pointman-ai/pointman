@@ -861,6 +861,8 @@ class Ask(Message):
         why: str = ""
         # The values it asked for by name (MB-926): the form's first rows.
         fields: list[SecretField] = _field(default_factory=list)
+        # What the form is called, in plain words (MB-935): Card for Zoom Pro; unset: its name.
+        title: str | None = None
 
     @dataclass(kw_only=True)
     class Question(Message):
@@ -2325,7 +2327,7 @@ Ask.Answer._SPEC = (('by', 'by', 'message', MemberRef, 'opt', None), ('choice', 
 Ask.Choice.SignIn._SPEC = (('extension', 'extension', 'message', ExtensionRef, 'opt', None), ('machine', 'machine', 'message', MachineRef, 'opt', None))
 Ask.Choice._SPEC = (('options', 'options', 'string', None, 'rep', None), ('pick', 'pick', 'int32', None, 'opt', None), ('sign_in', 'signIn', 'message', Ask.Choice.SignIn, 'opt', None))
 Ask.Permission._SPEC = (('rule', 'rule', 'string', None, 'one', None), ('list', 'list', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('why', 'why', 'string', None, 'one', None), ('result', 'result', 'string', None, 'opt', None), ('id', 'id', 'string', None, 'one', None), ('file', 'file', 'string', None, 'one', None), ('device', 'device', 'string', None, 'opt', None))
-Ask.Secret._SPEC = (('name', 'name', 'string', None, 'one', None), ('why', 'why', 'string', None, 'one', None), ('fields', 'fields', 'message', SecretField, 'rep', None))
+Ask.Secret._SPEC = (('name', 'name', 'string', None, 'one', None), ('why', 'why', 'string', None, 'one', None), ('fields', 'fields', 'message', SecretField, 'rep', None), ('title', 'title', 'string', None, 'opt', None))
 Ask.Question.Option._SPEC = (('key', 'key', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None))
 Ask.Question._SPEC = (('text', 'text', 'string', None, 'one', None), ('options', 'options', 'message', Ask.Question.Option, 'rep', None), ('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'enum', Ask.Question.Kind, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('pane', 'pane', 'string', None, 'opt', None))
 Ask._SPEC = (('state', 'state', 'enum', Ask.State, 'one', None), ('asker', 'asker', 'message', MemberRef, 'opt', None), ('decides', 'decides', 'message', MemberRef, 'rep', None), ('answer', 'answer', 'message', Ask.Answer, 'opt', None), ('choice', 'choice', 'message', Ask.Choice, 'opt', 'kind'), ('permission', 'permission', 'message', Ask.Permission, 'opt', 'kind'), ('secret', 'secret', 'message', Ask.Secret, 'opt', 'kind'), ('question', 'question', 'message', Ask.Question, 'opt', 'kind'))

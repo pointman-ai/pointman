@@ -611,6 +611,8 @@ def secret_ask(sr: dict, by_handle) -> blocks_pb2.Ask:
         field = out.secret.fields.add(name=f["name"], plain=f.get("plain") is True, optional=f.get("optional") is True)
         if f.get("title"):
             field.title = f["title"]
+    if sr.get("title"):
+        out.secret.title = sr["title"]
     if (m := member_of(by_handle, sr.get("by"))) is not None:
         out.asker.CopyFrom(m)
     if sr.get("stored_by"):
