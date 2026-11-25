@@ -128,7 +128,7 @@ final class BrandRenderTests: XCTestCase {
             decode(NeedsYouItem.self, ["kind": "decision",
                                        "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
                                                           ago: 600, decision: decision),
-                                       "thread": ["id": 649, "title": "UI/UX"],
+                                       "channel": ["id": 649, "title": "UI/UX"],
                                        "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
         ]
         let events = try [

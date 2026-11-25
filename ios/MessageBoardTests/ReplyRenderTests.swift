@@ -25,13 +25,13 @@ final class ReplyRenderTests: XCTestCase {
     /// What a post answers, by its id: its quote comes from the answered post's summary in Linked.
     private func quote(_ id: Int) -> [String: Any] { ["replyTo": Typed.id("post", id)] }
     private func thread(_ root: Int, _ extra: [String: Any] = [:]) -> [String: Any] {
-        extra.merging(["sideOf": Typed.id("post", root)]) { a, _ in a }
+        extra.merging(["inThread": Typed.id("post", root)]) { a, _ in a }
     }
 
     /// the posts the quotes name, as Linked summarizes them
     private var quoted: [[String: Any]] {
-        [Typed.postSummary(649, channel: 649, author: 1, preview: "Busy threads lose track"),
-         Typed.postSummary(901, channel: 649, author: 2, preview: "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads."),
+        [Typed.postSummary(649, channel: 649, author: 1, preview: "Busy channels lose track"),
+         Typed.postSummary(901, channel: 649, author: 2, preview: "Three ways to do it, from the research. My pick is a reply link on every post plus optional threads."),
          Typed.postSummary(906, channel: 649, author: 1, preview: "Keep docs in Spacesheep please.")]
     }
 
@@ -43,11 +43,11 @@ final class ReplyRenderTests: XCTestCase {
 
     /// the channel's main stream: a question with a thread under it, a quoted answer, and one shown from the thread
     private var stream: [[String: Any]] {
-        [post(649, james, "Busy threads lose track: can we get reply threads?", minute: 2),
-         post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10),
+        [post(649, james, "Busy channels lose track: can we get reply channels?", minute: 2),
+         post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional threads.", minute: 10),
          post(902, james, "Go with the recommended structure.", minute: 21, quote(901)),
          post(908, replycore, "Core's half is pushed: reply_to, side_of and the follows.", minute: 40,
-              thread(901, quote(901).merging(["alsoInThread": true]) { a, _ in a })),
+              thread(901, quote(901).merging(["alsoInChannel": true]) { a, _ in a })),
         ]
     }
 
@@ -59,7 +59,7 @@ final class ReplyRenderTests: XCTestCase {
 
     /// the thread under post 901: its root, then its replies, one answering another
     private var sidePosts: [[String: Any]] {
-        [post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10),
+        [post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional threads.", minute: 10),
          post(905, replycore, "Taking your schema names as they are.", minute: 30, thread(901, quote(901))),
          post(906, james, "Keep docs in Spacesheep please.", minute: 33, thread(901)),
          post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, thread(901, quote(906))),
@@ -82,11 +82,11 @@ final class ReplyRenderTests: XCTestCase {
         let me = #"{"me": {"id": "mem_5", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         var head = channelOut
         head["unread"] = unread
-        let channel: [String: Any] = ["thread": head, "posts": stream, "activity": streamActivity, "linked": linked()]
+        let channel: [String: Any] = ["channel": head, "posts": stream, "activity": streamActivity, "linked": linked()]
         let replied = reply.map { text in post(909, james, text, minute: 39, thread(901, quote(901))) }
         let posted = Locked(false)
         let sideAll = sidePosts + (0..<more).map {                 // more replies than a screen shows
-            post(920 + $0, $0 % 2 == 0 ? self.james : self.loupe, "Reply \($0 + 4) in the side thread, one line of it.", minute: 40, thread(901))
+            post(920 + $0, $0 % 2 == 0 ? self.james : self.loupe, "Reply \($0 + 4) in the thread, one line of it.", minute: 40, thread(901))
         }
         let sideLinked = linked()
         let follows: [String: Any] = [
@@ -96,7 +96,7 @@ final class ReplyRenderTests: XCTestCase {
                          "reason": "REASON_STARTED", "followedAt": at]],
             "linked": Typed.linked(members: people, channels: [Typed.channelSummary(649, title: "UI/UX")], posts: quoted + [
                 Typed.postSummary(907, channel: 649, author: 2, preview: "Done: the spec is a page of the same site."),
-                Typed.postSummary(870, channel: 649, author: 3, preview: "Should agents' answers default to the side thread that woke them?"),
+                Typed.postSummary(870, channel: 649, author: 3, preview: "Should agents' answers default to the thread that woke them?"),
                 Typed.postSummary(871, channel: 649, author: 1, preview: "Yes, unless they say otherwise.")])]
         let inbox: [String: Any] = ["unread": 2, "items": [
             inboxItem("reply", post(902, loupe, "Building the recommended structure, phase 1.", minute: 22, quote(649)), unread: true),
@@ -202,7 +202,7 @@ final class ReplyRenderTests: XCTestCase {
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
         } else {
-            try await shoot("thread", in: dir) {
+            try await shoot("channel", in: dir) {
                 let model = try self.model()
                 return AnyView(NavigationStack { ChannelView(channelId: 649) }.environment(model).environment(try self.tiles()).lookScheme())
             }
@@ -330,7 +330,7 @@ extension ReplyRenderTests {
 
         func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
         let scroll = try XCTUnwrap(all(window).compactMap { $0 as? UIScrollView }
-            .filter { $0.bounds.height > 300 }.max { $0.bounds.height < $1.bounds.height }, "the side thread's scroll view")
+            .filter { $0.bounds.height > 300 }.max { $0.bounds.height < $1.bounds.height }, "the thread's scroll view")
         func element(_ id: String, in object: NSObject) -> NSObject? {
             if (object as? UIAccessibilityIdentification)?.accessibilityIdentifier == id { return object }
             var children = (object.accessibilityElements as? [NSObject]) ?? []
@@ -398,7 +398,7 @@ extension ReplyRenderTests {
         try ([how] + lines + ["last: \(last.line)"]).joined(separator: "\n").write(to: dir.appendingPathComponent("side-long.txt"), atomically: true, encoding: .utf8)
         print("side-long (\(how)):", lines.prefix(30).joined(separator: "\n"), "\nlast:", last.line)
         XCTAssertNotNil(sentAt, "the reply was sent")
-        XCTAssertTrue(blank.isEmpty, "the side thread showed none of its posts: \(blank.prefix(3))")
+        XCTAssertTrue(blank.isEmpty, "the thread showed none of its posts: \(blank.prefix(3))")
         XCTAssertTrue(last.end && !last.empty, "your post out of sight at the end: \(last.line)")
     }
 
@@ -424,7 +424,7 @@ extension ReplyRenderTests {
             XCTAssertEqual(editing, typing, typing ? "Reply: the cursor in its box" : "its line: the keyboard stays down")
             XCTAssertNil(Threads.typingIn, "taken once, as it opened")
             let scroll = try XCTUnwrap(views.compactMap { $0 as? UIScrollView }.filter { $0.bounds.height > 300 }
-                .max { $0.bounds.height < $1.bounds.height }, "the side thread's scroll view")
+                .max { $0.bounds.height < $1.bounds.height }, "the thread's scroll view")
             let interactive: [UIScrollView.KeyboardDismissMode] = [.interactive, .interactiveWithAccessory]
             XCTAssertTrue(interactive.contains(scroll.keyboardDismissMode),
                           "dragging its posts down puts the keyboard away (\(scroll.keyboardDismissMode.rawValue))")
@@ -450,7 +450,7 @@ final class TaskRenderTests: XCTestCase {
 
     nonisolated private func post(_ id: Int, _ by: String, _ text: String, minute: Int, task: String? = nil, channel: Int = 880) -> String {
         let linked = task.map { #", "item": \#($0)"# } ?? ""
-        return #"{"id": "post_\#(id)", "thread": "ch_\#(channel)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
+        return #"{"id": "post_\#(id)", "channel": "ch_\#(channel)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
     }
 
     private func model(auto: Bool? = true) async throws -> AppModel {
@@ -476,7 +476,7 @@ final class TaskRenderTests: XCTestCase {
              #"{"id": "ch_850", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 12}"#),
             (post(842, autoproj, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: pfe12, channel: 840),
              #"{"id": "ch_840", "channel": "ch_3", "title": "Relay registry", "created_at": "2026-10-19T12:00:00Z", "replies": 5}"#),
-        ].map { #"{"post": \#($0.0), "thread": \#($0.1)}"# }
+        ].map { #"{"post": \#($0.0), "channel": \#($0.1)}"# }
         let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(auto.map { #", "auto": \#($0)"# } ?? "")}"#
         // a search for "PFE-12" (channel 9495): that task under Tasks, then the channels whose posts name it
         let tasks = [(12, "Ship the Singapore relay", "In progress", "active"), (13, "Relay costs on the dashboard", "Todo", "todo"),
@@ -497,7 +497,7 @@ final class TaskRenderTests: XCTestCase {
                       Typed.member(8, "autoproj", name: "Autoproj")]
         let channels = [Typed.channelSummary(880, title: "Relays"), Typed.channelSummary(850, title: "Terminals away from home")]
         let typedChannel: [String: Any] = [
-            "thread": Typed.channel(880, title: "Relays", replies: 4, startedBy: 1,
+            "channel": Typed.channel(880, title: "Relays", replies: 4, startedBy: 1,
                                    extra: ["createdAt": "2026-10-19T14:02:00Z", "lastPostAt": "2026-10-19T14:15:00Z"]),
             "posts": [typedPost(880, 1, "Relays for the editors' Macs: where are we?", minute: 2),
                       typedPost(881, 8, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: 12),
@@ -508,7 +508,7 @@ final class TaskRenderTests: XCTestCase {
         let found: [String: Any] = [
             "posts": [typedPost(886, 2, "PFE-12 is next: the relay in Singapore, then its costs.", minute: 20),
                       typedPost(861, 8, "Terminals over PFE-12's relay feel local from Bali.", minute: 3, channel: 850)],
-            "threads": [Typed.channel(880, title: "Relays", replies: 4, extra: ["lastPostAt": "2026-10-19T14:15:00Z"]),
+            "channels": [Typed.channel(880, title: "Relays", replies: 4, extra: ["lastPostAt": "2026-10-19T14:15:00Z"]),
                         Typed.channel(850, title: "Terminals away from home", replies: 12)],
             "items": [12, 13, 15].map { ["task": Typed.id("task", $0)] },
             "linked": Typed.linked(members: people, channels: channels, tasks: summaries)]
@@ -736,7 +736,7 @@ final class ComponentsRenderTests: XCTestCase {
         let me = #"{"me": {"id": "mem_5", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let ask = try PostFixture.typedPost(649, by: "james", "@shipwright where's release 18?", minute: 31)
         let channel: [String: Any] = [   // GetThread with its posts, as typed /v1 answers it
-            "thread": Typed.channel(649, replies: 2, startedBy: "james".count, extra: ["createdAt": "2026-10-21T02:00:00Z",
+            "channel": Typed.channel(649, replies: 2, startedBy: "james".count, extra: ["createdAt": "2026-10-21T02:00:00Z",
                                                                                      "lastPostAt": PostFixture.at]),
             "posts": [ask, answer],
             "linked": Typed.linked(members: [Typed.member("james".count, "james", name: "James", kind: "person"),

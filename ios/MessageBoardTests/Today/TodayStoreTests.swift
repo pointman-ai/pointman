@@ -122,7 +122,7 @@ final class TodayStoreTests: XCTestCase {
                          message: Message(id: 800 + i, channelId: 40 + i, author: nil, body: "@james which one, \(i)?",
                                           kind: "message", meta: [:], createdAt: 1_000 + Double(i), editedAt: nil, deleted: false,
                                           attachments: [], attachmentCount: 0, reactions: [], mentions: ["james"]),
-                         channel: ChannelRef(id: 40 + i, title: "Thread \(i)"), oldChannel: oldChannelBrief(id: 3, name: "board-eng", kind: "channel"))
+                         channel: ChannelRef(id: 40 + i, title: "Channel \(i)"), oldChannel: oldChannelBrief(id: 3, name: "board-eng", kind: "channel"))
         }
         let core = FakeTodayCore(page: TodayFake.page(TodayStateBefore(needs: needs)))
         let (store, model) = store(core)

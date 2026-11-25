@@ -27,7 +27,7 @@ final class AgentProfilesTests: XCTestCase {
     /// its last argument is the `--profile` flag, the workspace's profiles its choices.
     static let spawn = BoardCommand(
         name: "spawn", usage: "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]",
-        summary: "Start a new agent in this thread",
+        summary: "Start a new agent in this channel",
         args: [.init(name: "name", hint: "a new handle", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
                .init(name: "type", hint: nil, choices: ["claude", "codex", "claude:opus"],
                      optional: true, rest: nil, prefixes: nil, choicesBy: nil),

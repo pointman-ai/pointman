@@ -10,7 +10,7 @@ import XCTest
 final class PaneLayoutTests: XCTestCase {
     static let json = #"""
     {"layout": {"version": 3, "windows": [{"tabs": [{"title": "MB-286", "root": {"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
-      {"pane": {"kind": "thread", "thread": "ch_4159"}},
+      {"pane": {"kind": "channel", "channel": "ch_4159"}},
       {"split": {"axis": "AXIS_V", "children": [
         {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-286"}}},
         {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}}]}}},
@@ -38,10 +38,10 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(l.version, 3)
         XCTAssertEqual(l.windows.count, 2)
         let panes = l.windows[0].tabs[0].root.panes
-        XCTAssertEqual(panes.map(\.kind), ["thread", "extension", "terminal"])
+        XCTAssertEqual(panes.map(\.kind), ["channel", "extension", "terminal"])
         XCTAssertEqual(panes[1].request()?.ext, "github")
         XCTAssertEqual(panes[1].request()?.target, .object(["item": .string("MB-286")]))
-        XCTAssertNil(panes[0].request(), "a thread is core's own, not a node's")
+        XCTAssertNil(panes[0].request(), "a channel is core's own, not a node's")
         let (again, body) = try Self.saved(l)
         XCTAssertEqual(again, l, "a kind this app doesn't know survives a save")
         let root = ((body["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]])?.first?["root"] as? [String: Any]

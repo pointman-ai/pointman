@@ -17,7 +17,7 @@ final class PaneInstructionsTests: XCTestCase {
     /// an agent's
     static let json = #"""
     {"layout": {"version": 7, "windows": [{"tabs": [{"root": {"split": {"axis": "AXIS_H", "children": [
-      {"pane": {"kind": "thread", "thread": "ch_18010", "opened_by": "board",
+      {"pane": {"kind": "channel", "channel": "ch_18010", "opened_by": "board",
                 "instructions": "Check what's waiting to ship.\nShip what's green; ask me about anything red."}},
       {"split": {"axis": "AXIS_V", "children": [
         {"pane": {"kind": "project", "project": "FLOW", "opened_by": "board", "instructions": "Move FLOW-4 on when it's in."}},
@@ -25,7 +25,7 @@ final class PaneInstructionsTests: XCTestCase {
         {"pane": {"extension": "linear", "open": "board", "target": {}, "opened_by": "board", "instructions": "The sprint."}},
         {"pane": {"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/Documents"},
                   "opened_by": "loupe", "instructions": "Run the release script."}},
-        {"pane": {"kind": "thread", "thread": "ch_649"}}]}}]}}}]}]}}
+        {"pane": {"kind": "channel", "channel": "ch_649"}}]}}]}}}]}]}}
     """#
 
     private var defaults: UserDefaults!
@@ -85,7 +85,7 @@ final class PaneInstructionsTests: XCTestCase {
         XCTAssertEqual(got[4]?.text, "Run the release script.")
         XCTAssertEqual(got[4]?.by, "loupe")
         XCTAssertNil(got[5], "a pane without any has none")
-        XCTAssertEqual(panels[0].content?.channel, 18010, "the thread opens as ever")
+        XCTAssertEqual(panels[0].content?.channel, 18010, "the channel opens as ever")
         XCTAssertEqual(panels[1].content?.project, "FLOW")
         XCTAssertEqual(panels[2].content?.url, "https://example.com/release")
     }
@@ -139,7 +139,7 @@ final class PaneInstructionsTests: XCTestCase {
         let back = panes(try saved(t))
         XCTAssertTrue(back.allSatisfy { $0["instructions"] == nil }, "the save leaves them out")
         XCTAssertEqual(back.map { $0["opened_by"] as? String }, ["board", "board", "board", "board", "loupe", nil], "who opened it stays")
-        XCTAssertEqual(back[0]["thread"] as? String, "ch_18010")
+        XCTAssertEqual(back[0]["channel"] as? String, "ch_18010")
         XCTAssertEqual(back[1]["project"] as? String, "FLOW")
         XCTAssertEqual(back[2]["url"] as? String, "https://example.com/release")
         XCTAssertEqual(back[3]["extension"] as? String, "linear")
@@ -152,7 +152,7 @@ final class PaneInstructionsTests: XCTestCase {
         t.set(first.id, content: try XCTUnwrap(first.content).withoutInstructions)
         XCTAssertNil(t.tree.panel(first.id)?.content?.instructions)
         XCTAssertEqual(t.tree.leaves.compactMap { $0.content?.instructions }.count, 4)
-        XCTAssertEqual(t.tree.panel(first.id)?.content?.channel, 18010, "still the thread")
+        XCTAssertEqual(t.tree.panel(first.id)?.content?.channel, 18010, "still the channel")
     }
 
     func testNewInstructionsShowAgain() throws {
@@ -178,7 +178,7 @@ final class PaneInstructionsTests: XCTestCase {
         XCTAssertEqual(t.tree.panel(first.id)?.content?.instructions?.by, "board")
         XCTAssertEqual(t.tree.leaves.compactMap { $0.content?.instructions }.count, 5)
         XCTAssertTrue(try XCTUnwrap(first.content).isChannel(18010))
-        XCTAssertFalse(PanelContent.side(18010, root: 1).isChannel(18010), "a side thread's isn't its thread's")
+        XCTAssertFalse(PanelContent.side(18010, root: 1).isChannel(18010), "a thread's isn't its channel's")
     }
 
     // MARK: Hide
@@ -226,7 +226,7 @@ final class PaneInstructionsTests: XCTestCase {
 /// its cap, and the card put away. Without it, skipped.
 @MainActor
 final class PaneInstructionsRenderTests: XCTestCase {
-    static let text = "Check what's waiting to ship. Ship what's green; ask me in the thread about anything red."
+    static let text = "Check what's waiting to ship. Ship what's green; ask me in the channel about anything red."
     static let long = String((0..<60).map { "Step \($0 + 1): check the build, its notes and its screenshots before it ships." }
         .joined(separator: "\n").prefix(PaneInstructions.most))
 
@@ -235,7 +235,7 @@ final class PaneInstructionsRenderTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://instructions-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let channel: [String: Any] = [   // GetThread with its posts, as typed /v1 answers it
-            "thread": Typed.channel(649, title: "Releases", replies: 1, extra: ["lastPostAt": "2026-10-22T08:58:00Z"]),
+            "channel": Typed.channel(649, title: "Releases", replies: 1, extra: ["lastPostAt": "2026-10-22T08:58:00Z"]),
             "posts": [Typed.post(901, channel: 649, author: 6, text: "Build 412 is waiting for the App Store review.",
                                  at: "2026-10-22T08:58:00Z")],
             "linked": Typed.linked(members: [Typed.james, Typed.member(6, "loupe")], channels: [Typed.channelSummary(649, title: "Releases")])]
@@ -268,7 +268,7 @@ final class PaneInstructionsRenderTests: XCTestCase {
         let kept = try XCTUnwrap(UserDefaults(suiteName: "instructions-render"))
         kept.removePersistentDomain(forName: "instructions-render")
         let tiles = TouchTiles(defaults: kept, key: "tiles")
-        let spec = PaneLayout.Spec(["kind": .string("thread"), "thread": .string("ch_649"), "opened_by": .string("board"),
+        let spec = PaneLayout.Spec(["kind": .string("channel"), "channel": .string("ch_649"), "opened_by": .string("board"),
                                     "instructions": .string(words)])
         if UIDevice.current.userInterfaceIdiom == .pad {
             tiles.set(tiles.focused, content: PanelContent(kind: .inbox))

@@ -54,12 +54,12 @@ final class RenderTests: XCTestCase {
             decode(NeedsYouItem.self, ["kind": "decision",
                                        "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
                                                           ago: 600, decision: decision),
-                                       "thread": ["id": 649, "title": "UI/UX"],
+                                       "channel": ["id": 649, "title": "UI/UX"],
                                        "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
             decode(NeedsYouItem.self, ["kind": "question",
                                        "message": message(1202, by: shipwright, "@james should the badge count only what needs you?",
                                                           ago: 3600),
-                                       "thread": ["id": 868, "title": "Architecture PRD"],
+                                       "channel": ["id": 868, "title": "Architecture PRD"],
                                        "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
         ]
         let items = try [
@@ -81,7 +81,7 @@ final class RenderTests: XCTestCase {
         let decision: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1"], "pick": 1,
                                        "for": [9], "asker": "boardsmith", "status": "open"]
         let posts = try [
-            decode(Message.self, message(1, by: james, "Can we add a jump to latest button in threads?", ago: 3600)),
+            decode(Message.self, message(1, by: james, "Can we add a jump to latest button in channels?", ago: 3600)),
             decode(Message.self, message(2, by: shipwright, "✅ **Jump to latest is live on both apps.** @james tell me if it shows up too early.", ago: 3000)),
             decode(Message.self, message(3, by: boardsmith, "@james one call before avatars: which image generator?", ago: 600,
                                          decision: decision)),
@@ -136,7 +136,7 @@ final class RenderTests: XCTestCase {
         first["thread_id"] = 868
         let results = try decode(SearchResults.self, [
             "messages": [first, message(1210, by: shipwright, "Both apps are deployed: the Mac at 02:10, the iPhone when it's back on the network.", ago: 86400)],
-            "threads": [["id": 868, "title": "Architecture", "channel_id": 3, "post_ids": [1290, 1288, 1270]],
+            "channels": [["id": 868, "title": "Architecture", "channel_id": 3, "post_ids": [1290, 1288, 1270]],
                         ["id": 649, "title": "UI/UX: deploys overnight", "channel_id": 3, "post_ids": [1210]]],
             "assets": [],
         ])
@@ -187,7 +187,7 @@ final class RenderTests: XCTestCase {
         | | SQLite | Postgres |
         |---|---|---|
         | a page of `/v1` events | 2.3 ms | 7.9 ms |
-        | inbox / a thread / a reply | 0.2 / 0.55 / 0.1 ms | 0.3 / 0.5 / 0.4 ms |
+        | inbox / a channel / a reply | 0.2 / 0.55 / 0.1 ms | 0.3 / 0.5 / 0.4 ms |
         | **A commit waking the apps' long polls** | **62 ms** (polled) | **4.8 ms** (`NOTIFY`) |
         
         - **Everything stays in milliseconds,** next to about 250 ms of network to the phone.
@@ -217,7 +217,7 @@ final class RenderTests: XCTestCase {
             "\(repo)/pull/45": pr(45, "open", "passing", 64, 12, show: ["checks", "lines", "number", "title"]),
             "\(repo)/commit/9aaf82f": BoardV1.GitHubLink(additions: 410, checks: "failing", deletions: 96, kind: "commit",
                                                          repo: "jamescalam/message-board", sha: "9aaf82f",
-                                                         show: ["sha", "checks", "lines"], title: "API v1 for the thread screen"),
+                                                         show: ["sha", "checks", "lines"], title: "API v1 for the channel screen"),
         ]
         let body = """
         Open, CI passing: \(repo)/pull/42
@@ -264,12 +264,12 @@ final class RenderTests: XCTestCase {
             decode(NeedsYouItem.self, ["kind": "decision",
                                        "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
                                                           ago: 600, decision: decision),
-                                       "thread": ["id": 649, "title": "UI/UX"],
+                                       "channel": ["id": 649, "title": "UI/UX"],
                                        "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
             decode(NeedsYouItem.self, ["kind": "question",
                                        "message": message(1202, by: shipwright, "@james can the node graph store move into its own package?",
                                                           ago: 1320),
-                                       "thread": ["id": 868, "title": "Architecture"],
+                                       "channel": ["id": 868, "title": "Architecture"],
                                        "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
         ]
         let events = try [
@@ -347,7 +347,7 @@ final class RenderTests: XCTestCase {
         }
         let needs = try [decode(NeedsYouItem.self, ["kind": "question",
                                                    "message": message(1202, by: shipwright, "@james which accent?", ago: 600),
-                                                   "thread": ["id": 649, "title": "UI/UX"],
+                                                   "channel": ["id": 649, "title": "UI/UX"],
                                                    "channel": ["id": 3, "name": "board-eng", "kind": "channel"]])]
         let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
         let state = TodayStateBefore(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
@@ -378,7 +378,7 @@ final class RenderTests: XCTestCase {
         }
         let needs = try [decode(NeedsYouItem.self, ["kind": "question",
                                                    "message": message(1202, by: shipwright, "@james which accent?", ago: 600),
-                                                   "thread": ["id": 649, "title": "UI/UX"],
+                                                   "channel": ["id": 649, "title": "UI/UX"],
                                                    "channel": ["id": 3, "name": "board-eng", "kind": "channel"]])]
         let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
         let state = TodayStateBefore(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
@@ -608,7 +608,7 @@ final class RenderTests: XCTestCase {
         #endif
     }
 
-    func testRenderChannel() throws { try render("thread", try channel()) }
+    func testRenderChannel() throws { try render("channel", try channel()) }
 
     /// Files shared as they are (kind "other", one original: James, 1018 [10831]), each by what it is: a
     /// video's first frame with its play mark, an image, a sound, and a file's card; one each, then a grid, and
@@ -805,7 +805,7 @@ final class RenderTests: XCTestCase {
                                      "kind": "message", "last_post_at": now, "reply_count": 2, "unread": 0, "mentions": 0,
                                      "preview": "", "attachments": [], "attachment_count": 0]
         model.channelCache[649] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["thread": channel, "posts": posts]))
+            withJSONObject: ["channel": channel, "posts": posts]))
         let session = TerminalSession(.shell(on: "mac-m4", in: "~/Documents/message-board"))
         model.terminal = session
         model.terminals = [session]
@@ -952,7 +952,7 @@ final class RenderTests: XCTestCase {
             Typed.mePath: Typed.me(),
             Typed.path("/members/loupe/profile"): [
                 "member": loupe,
-                "profile": ["member": ["id": "mem_2", "name": "Loupe"], "posts": 412, "threads": 38, "firstPostAt": "2026-10-02T08:00:00Z",
+                "profile": ["member": ["id": "mem_2", "name": "Loupe"], "posts": 412, "channels": 38, "firstPostAt": "2026-10-02T08:00:00Z",
                             "lastPostAt": at, "channels": [["channel": ["id": "ch_3"], "posts": 390]]],
                 "posts": [Typed.post(30668, channel: 26805, text: "MB-737 and MB-736 are **clear to ship at 4f951ce2**.", at: at),
                           Typed.post(30663, channel: 26805, text: "22cf70b5 **approved**, with one small change for pin mode.",
@@ -1064,7 +1064,7 @@ final class RenderTests: XCTestCase {
         model.oldChannels = [try decode(oldChannel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400,
                                                     "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"])]
         func channel(_ id: Int, _ title: String, _ preview: String) -> [String: Any] {
-            ["id": id, "channel_id": 3, "title": title, "author": james, "created_at": now - 86400, "kind": "thread",
+            ["id": id, "channel_id": 3, "title": title, "author": james, "created_at": now - 86400, "kind": "channel",
              "last_post_at": now - Double(id), "reply_count": 4, "unread": 0, "mentions": 0, "preview": preview,
              "attachments": [], "attachment_count": 0]
         }
@@ -1078,9 +1078,9 @@ final class RenderTests: XCTestCase {
             message(3, by: boardsmith, "Only the background fades. Panels, cards and text stay as they are, so they float on black at the edges.", ago: 60),
         ]
         model.channelCache[649] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["thread": channels[0], "posts": posts]))
+            withJSONObject: ["channel": channels[0], "posts": posts]))
         model.channelCache[5827] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["thread": channels[1], "posts": [message(4, by: james, "can we also have an opacity config for each pane?", ago: 9000)]]))
+            withJSONObject: ["channel": channels[1], "posts": [message(4, by: james, "can we also have an opacity config for each pane?", ago: 9000)]]))
         model.columns = true
         model.sidebarPick = .oldChannel(3)
         let kept = try XCTUnwrap(UserDefaults(suiteName: "vignette-proof"))
@@ -1147,11 +1147,11 @@ final class ChannelKeyboardTests: XCTestCase {
              "kind": "message", "meta": [:], "created_at": now - Double(200 - i) * 60, "deleted": false,
              "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
         }
-        let channel: [String: Any] = ["id": 1, "channel_id": 1, "title": "A long thread", "created_at": now - 86400,
+        let channel: [String: Any] = ["id": 1, "channel_id": 1, "title": "A long channel", "created_at": now - 86400,
                                      "kind": "message", "last_post_at": now, "reply_count": 199, "unread": 0, "mentions": 0, "preview": "",
                                      "attachments": [], "attachment_count": 0]
         let detail = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["thread": channel, "posts": posts]))
+            withJSONObject: ["channel": channel, "posts": posts]))
         let model = AppModel()
         model.channelCache[1] = detail
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -1288,8 +1288,8 @@ final class ErrorWordsTests: XCTestCase {
     }
 
     func testCoresRefusalAsItSaidIt() {
-        let refusal = BoardV1.Failure(status: 409, code: "conflict", message: "That decision is settled. Its answer is in the thread.")
-        XCTAssertEqual(LoadFailure(refusal).message, "That decision is settled. Its answer is in the thread.", "every sentence of it")
+        let refusal = BoardV1.Failure(status: 409, code: "conflict", message: "That decision is settled. Its answer is in the channel.")
+        XCTAssertEqual(LoadFailure(refusal).message, "That decision is settled. Its answer is in the channel.", "every sentence of it")
         XCTAssertEqual(LoadFailure(APIError.http(422, "machine: a video pane's key is sealed to one machine: name it")).message,
                        "machine: a video pane's key is sealed to one machine: name it")
         XCTAssertEqual(LoadFailure(APIError.http(502, "<html><body>Bad gateway</body></html>")).message, "The board answered 502.")

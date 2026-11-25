@@ -531,7 +531,7 @@ final class RefCardsTests: XCTestCase {
     /// workspace's), under VOICE-1, owned by boardsmith and reviewed by shipwright, moved to Todo by james; VOICE-7
     /// shipwright's at work on; VOICE-8 waits on loupe's review.
     private static func voiceBoard() async throws -> AppModel {
-        let card = Typed.task(6, "Node: live agent sessions for the voice extension, shown as runs (\"in a call in #thread\")",
+        let card = Typed.task(6, "Node: live agent sessions for the voice extension, shown as runs (\"in a call in #channel\")",
                               ref: "VOICE-6", project: 10, kind: "feature", work: [
                                 "needs": [Typed.id("task", 69), Typed.id("task", 12), Typed.id("task", 999)],
                                 "owner": Typed.id("mem", 4), "reviewers": [Typed.id("mem", 5)],
@@ -542,7 +542,7 @@ final class RefCardsTests: XCTestCase {
         let others = [
             Typed.task(7, "Calls show who's speaking", "In progress", "active", ref: "VOICE-7", project: 10, kind: "feature",
                        work: ["owner": Typed.id("mem", 4), "reviewers": [Typed.id("mem", 5)], "working": [Typed.id("mem", 5)]]),
-            Typed.task(8, "The huddle's transcript in its thread", "In review", "review", ref: "VOICE-8", project: 10,
+            Typed.task(8, "The huddle's transcript in its channel", "In review", "review", ref: "VOICE-8", project: 10,
                        work: ["owner": Typed.id("mem", 3), "reviewers": [Typed.id("mem", 3)], "attention": ["ATTENTION_WAITING"]]),
         ]
         let epic = Typed.epic(40, "Voice calls with agents: a huddle where you talk naturally with one or more of them", "In progress",

@@ -168,7 +168,7 @@ final class ChannelArchiveTests: XCTestCase {
         XCTAssertNotNil(model.shown(t).archived)
         try await until("core's answer") { !model.archives.isGoing(1018) }
         XCTAssertNil(model.shown(t).archived, "open again")
-        XCTAssertEqual(model.notice, "Couldn't archive it: Guests can't archive threads.")
+        XCTAssertEqual(model.notice, "Couldn't archive it: Guests can't archive channels.")
     }
 
     // MARK: live
@@ -179,13 +179,13 @@ final class ChannelArchiveTests: XCTestCase {
         let model = makeModel(ChannelArchiveCore())
         let t = try channel(1018)
         let gone = Typed.channel(1018, extra: ["archivedAt": "2026-10-25T08:30:00Z", "archivedBy": Typed.id("mem", 2)])
-        model.apply([try Typed.boardEvent(Typed.event("evt_10", "thread.archived", ["thread": gone], oldChannel: 3, channel: 1018))])
+        model.apply([try Typed.boardEvent(Typed.event("evt_10", "channel.archived", ["channel": gone], oldChannel: 3, channel: 1018))])
         XCTAssertEqual(model.shown(t).archived?.by?.handle, "loupe")
-        XCTAssertEqual(model.archives.state(of: 1018)?.line(me: 9), "Archived by Loupe", "the thread's bar, by its number")
+        XCTAssertEqual(model.archives.state(of: 1018)?.line(me: 9), "Archived by Loupe", "the channel's bar, by its number")
         XCTAssertEqual(model.oldChannelRevs[3], "evt_10")
 
-        let back = try Typed.boardEvent(Typed.event("evt_11", "thread.restored", ["thread": Typed.channel(1018)]))
-        XCTAssertEqual(back.oldChannel, 3, "where, from the thread itself")
+        let back = try Typed.boardEvent(Typed.event("evt_11", "channel.restored", ["channel": Typed.channel(1018)]))
+        XCTAssertEqual(back.oldChannel, 3, "where, from the channel itself")
         XCTAssertEqual(back.channel, 1018)
         model.apply([back])
         XCTAssertNil(model.shown(t).archived)
@@ -203,7 +203,7 @@ final class ChannelArchiveTests: XCTestCase {
         let sent = await model.deliver(id, in: 1018)
         XCTAssertNil(sent)
         let post = try XCTUnwrap(model.outbox[1018]?.first)
-        XCTAssertTrue(post.archived, "the thread's view puts it back in the reply box")
+        XCTAssertTrue(post.archived, "the channel's view puts it back in the reply box")
         XCTAssertEqual(post.failed, "Archived by James on 25 Oct: nothing more can be posted in it until it's unarchived.")
         XCTAssertEqual(model.notice, post.failed, "core's words")
         XCTAssertEqual(model.archives.state(of: 1018)?.line(me: 9), "Archived by someone", "archived at once")
@@ -252,21 +252,21 @@ final class ChannelArchiveCore: ClientTransport, @unchecked Sendable {
         let (code, answer): (Int, Any) = switch path {
         case Typed.mePath: (200, Typed.me(9))
         case let p where p.hasPrefix(channels + "?") && p.contains("archived=true") && p.contains("after=next"):
-            (200, ["threads": [Typed.channel(7002, extra: Self.archivedBy.merging(["lastPostAt": "2026-10-01T00:00:00Z"]) { _, b in b })],
+            (200, ["channels": [Typed.channel(7002, extra: Self.archivedBy.merging(["lastPostAt": "2026-10-01T00:00:00Z"]) { _, b in b })],
                    "linked": Typed.linked()])
         case let p where p.hasPrefix(channels + "?") && p.contains("archived=true"):
-            (200, ["threads": [Typed.channel(7001, extra: Self.archivedBy.merging(["lastPostAt": "1970-01-01T00:05:00Z"]) { _, b in b })],
+            (200, ["channels": [Typed.channel(7001, extra: Self.archivedBy.merging(["lastPostAt": "1970-01-01T00:05:00Z"]) { _, b in b })],
                    "linked": Typed.linked(), "page": ["next": "next"]])
-        case let p where p.hasPrefix(channels + "?"): (200, ["threads": [Typed.channel(1018)], "linked": Typed.linked()])
+        case let p where p.hasPrefix(channels + "?"): (200, ["channels": [Typed.channel(1018)], "linked": Typed.linked()])
         case let p where p.hasSuffix(":archive") && refuse:
-            (403, ["error": ["code": "forbidden", "message": "Guests can't archive threads."]])
+            (403, ["error": ["code": "forbidden", "message": "Guests can't archive channels."]])
         case let p where p.hasSuffix(":archive"):
-            (200, ["thread": Typed.channel(Int(p.split(separator: "_").last!.split(separator: ":").first!)!, extra: Self.archivedBy),
+            (200, ["channel": Typed.channel(Int(p.split(separator: "_").last!.split(separator: ":").first!)!, extra: Self.archivedBy),
                    "linked": Typed.linked()])
         case let p where p.hasSuffix(":restore"):
-            (200, ["thread": Typed.channel(Int(p.split(separator: "_").last!.split(separator: ":").first!)!), "linked": Typed.linked()])
+            (200, ["channel": Typed.channel(Int(p.split(separator: "_").last!.split(separator: ":").first!)!), "linked": Typed.linked()])
         case Typed.path("/posts"):
-            (409, ["error": ["code": "conflict", "field": "thread",
+            (409, ["error": ["code": "conflict", "field": "channel",
                              "message": "Archived by James on 25 Oct: nothing more can be posted in it until it's unarchived."]])
         default: (404, ["error": ["code": "not_found", "message": "no such route"]])
         }
@@ -304,13 +304,13 @@ final class ChannelArchiveLiveTests: XCTestCase {
         XCTAssertTrue(archivedIDs.contains(t.id), "the fold's half: \(archivedIDs)")
         XCTAssertFalse(openIDs.contains(t.id), "the open half: \(openIDs)")
         let screen = try await api.channelScreen(t.id)
-        XCTAssertEqual(screen.detail.channel.archived?.by?.id, archive.by?.id, "the thread's screen reads it archived")
+        XCTAssertEqual(screen.detail.channel.archived?.by?.id, archive.by?.id, "the channel's screen reads it archived")
 
         let id = model.queue("one more thing", files: [], in: t.id)
         let refused = await model.deliver(id, in: t.id)
         XCTAssertNil(refused)
         let post = try XCTUnwrap(model.outbox[t.id]?.first)
-        XCTAssertTrue(post.archived, "core's 409 on `thread`: \(post.failed ?? "-")")
+        XCTAssertTrue(post.archived, "core's 409 on `channel`: \(post.failed ?? "-")")
         XCTAssertTrue(post.failed?.contains("archived by @") == true, post.failed ?? "-")
 
         model.archive(t.id, oldChannel: t.oldChannelId, false)
@@ -320,10 +320,10 @@ final class ChannelArchiveLiveTests: XCTestCase {
         XCTAssertEqual(sent?.body, "one more thing", "unarchived: the same post goes")
 
         let page = try await BoardV1(api).events(in: ws, after: start, wait: 0)
-        let mine = page.items.filter { $0.channel == t.id && $0.type.hasPrefix("thread.") && $0.type != "thread.created" }
-        XCTAssertEqual(mine.map(\.type).filter { $0 != "thread.read" }, ["thread.archived", "thread.restored"])
-        XCTAssertEqual(mine.first { $0.type == "thread.archived" }?.oldChannel, t.oldChannelId)
-        XCTAssertNotNil(mine.first { $0.type == "thread.archived" }?.channelInfo, "each carries the thread")
+        let mine = page.items.filter { $0.channel == t.id && $0.type.hasPrefix("channel.") && $0.type != "channel.created" }
+        XCTAssertEqual(mine.map(\.type).filter { $0 != "channel.read" }, ["channel.archived", "channel.restored"])
+        XCTAssertEqual(mine.first { $0.type == "channel.archived" }?.oldChannel, t.oldChannelId)
+        XCTAssertNotNil(mine.first { $0.type == "channel.archived" }?.channelInfo, "each carries the channel")
     }
 }
 
@@ -351,10 +351,10 @@ final class ChannelArchiveRenderTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://threadarch-renders.invalid")!, token: "mb_threadarch_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") { return (200, Typed.json(Typed.me(9))) }
-            if path.contains("/threads?"), path.contains("archived=true") { return (200, Typed.json(["threads": archived, "linked": Typed.linked()])) }
-            if path.contains("/threads?") { return (200, Typed.json(["threads": open, "linked": Typed.linked()])) }
+            if path.contains("/threads?"), path.contains("archived=true") { return (200, Typed.json(["channels": archived, "linked": Typed.linked()])) }
+            if path.contains("/threads?") { return (200, Typed.json(["channels": open, "linked": Typed.linked()])) }
             if path.contains("/channels/ch_2141") {
-                return (200, Typed.json(["thread": archived[0], "posts": posts, "linked": Typed.linked()]))
+                return (200, Typed.json(["channel": archived[0], "posts": posts, "linked": Typed.linked()]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -373,7 +373,7 @@ final class ChannelArchiveRenderTests: XCTestCase {
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         let screens: [(String, () -> AnyView)] = [
             ("list", { AnyView(NavigationStack { CategoryView(oldChannelId: 3) }) }),
-            ("thread", { AnyView(NavigationStack { ChannelView(channelId: 2141) }) }),
+            ("channel", { AnyView(NavigationStack { ChannelView(channelId: 2141) }) }),
         ]
         for style in [UIUserInterfaceStyle.light, .dark] {
             window.overrideUserInterfaceStyle = style
@@ -388,7 +388,7 @@ final class ChannelArchiveRenderTests: XCTestCase {
                 print("render:", url.path)
             }
         }
-        XCTAssertEqual(model.archives.state(of: 2141)?.by?.handle, "james", "the thread loaded archived")
+        XCTAssertEqual(model.archives.state(of: 2141)?.by?.handle, "james", "the channel loaded archived")
     }
 }
 #endif

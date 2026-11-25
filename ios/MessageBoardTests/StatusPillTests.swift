@@ -89,7 +89,7 @@ final class StatusPillTests: XCTestCase {
         XCTAssertFalse(pills.isOpen(649, james), "folded at first")
         pills.toggle(649, james)
         XCTAssertTrue(pills.isOpen(649, james), "a tap opens it")
-        XCTAssertFalse(pills.isOpen(2141, james), "that thread's, not another's")
+        XCTAssertFalse(pills.isOpen(2141, james), "that channel's, not another's")
         pills.toggle(649, james)
         XCTAssertFalse(pills.isOpen(649, james), "a tap on the pill folds it")
         pills.toggle(649, james)

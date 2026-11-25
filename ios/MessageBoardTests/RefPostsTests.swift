@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class RefPostsTests: XCTestCase {
     private func channel(_ id: Int, mentions: Int, readThrough: Int?, oldChannel: Int = 3) -> Channel {
-        Channel(id: id, oldChannelId: oldChannel, title: "Thread \(id)", author: nil, createdAt: 1, kind: "message", lastPostId: nil,
+        Channel(id: id, oldChannelId: oldChannel, title: "Channel \(id)", author: nil, createdAt: 1, kind: "message", lastPostId: nil,
                     lastPostAt: 1, replyCount: 0, unread: mentions, mentions: mentions, preview: "", lastPost: nil, attachments: [],
                     attachmentCount: 0, sync: nil, readThrough: readThrough)
     }
@@ -90,7 +90,7 @@ final class RefPostsTests: XCTestCase {
             if path.contains("/threads?"), path.contains("channel=ch_3") {
                 let first: [String: Any] = read.withLock { $0 } ? ["mentions": 0, "readThrough": Typed.id("post", 131)]
                                                                 : ["mentions": 2, "readThrough": Typed.id("post", 120)]
-                return (200, Typed.json(["threads": [Typed.channel(100, title: "Relay", replies: 40, extra: first),
+                return (200, Typed.json(["channels": [Typed.channel(100, title: "Relay", replies: 40, extra: first),
                                                      Typed.channel(200, title: "Ship", extra: ["mentions": 1])],
                                          "linked": Typed.linked()]))
             }
@@ -146,9 +146,9 @@ final class RefPostsTests: XCTestCase {
             }
             if path.contains("/channels/ch_3/mentions") {           // core's list, one channel's with channel= as core does
                 let items: [[String: Any]] = [["post": Typed.id("post", 1601), "channel": Typed.id("ch", 160)],
-                                              ["post": Typed.id("post", 1700), "channel": Typed.id("ch", 170), "sideOf": Typed.id("post", 1650)]]
+                                              ["post": Typed.id("post", 1700), "channel": Typed.id("ch", 170), "inThread": Typed.id("post", 1650)]]
                 return (200, Typed.json(["unreadMentions": items.filter {
-                    !path.contains("thread=ch_170") || ($0["thread"] as? [String: Any])?["id"] as? String == "ch_170"
+                    !path.contains("channel=ch_170") || ($0["channel"] as? [String: Any])?["id"] as? String == "ch_170"
                 }]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -156,12 +156,12 @@ final class RefPostsTests: XCTestCase {
         model.me = try API.decoder.decode(Member.self, from: Data(#"{"id": 1, "handle": "james", "name": "James", "kind": "person"}"#.utf8))
         let first = await model.nextMention(in: 3), second = await model.nextMention(in: 3)
         XCTAssertEqual(first?.absoluteString, "pointman://channel/160?post=1601")
-        XCTAssertEqual(second?.absoluteString, "pointman://channel/170?post=1700", "a side thread's post, which its link finds there")
+        XCTAssertEqual(second?.absoluteString, "pointman://channel/170?post=1700", "a thread's post, which its link finds there")
         let calls = asked.withLock { $0 }.filter { !$0.hasSuffix("/me") }
         XCTAssertTrue(calls.allSatisfy { $0.contains("/channels/ch_3/mentions") }, "\(calls)")
         let inChannel = await model.nextMention(in: 3, channel: 170)
         XCTAssertEqual(inChannel?.absoluteString, "pointman://channel/170?post=1700")
-        XCTAssertTrue(asked.withLock { $0 }.contains { $0.contains("/channels/ch_3/mentions") && $0.contains("thread=ch_170") })
+        XCTAssertTrue(asked.withLock { $0 }.contains { $0.contains("/channels/ch_3/mentions") && $0.contains("channel=ch_170") })
         XCTAssertNil(model.notice)
     }
 
@@ -326,9 +326,9 @@ final class RefPostsTests: XCTestCase {
     func testAReplyLeavesItsChannelsTaskOff() throws {
         let own = try post(item: 610, items: [])
         XCTAssertEqual(PostTask.chips(on: own, channelTask: nil).map(\.ref), ["MB-610"])
-        XCTAssertTrue(PostTask.chips(on: own, channelTask: "item_610").isEmpty, "a reply about its thread's own task")
+        XCTAssertTrue(PostTask.chips(on: own, channelTask: "item_610").isEmpty, "a reply about its channel's own task")
         let named = try post(item: 610, items: [610, 611])
-        XCTAssertEqual(PostTask.chips(on: named, channelTask: "item_610").map(\.ref), ["MB-611"], "its thread's task off, the named one on")
+        XCTAssertEqual(PostTask.chips(on: named, channelTask: "item_610").map(\.ref), ["MB-611"], "its channel's task off, the named one on")
     }
 
     // MARK: renders

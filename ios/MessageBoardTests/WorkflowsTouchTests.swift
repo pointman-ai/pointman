@@ -35,8 +35,8 @@ final class WorkflowsTouchTests: XCTestCase {
         model.openTile?(.workflows)
         XCTAssertEqual(tiles.focusedPanel?.content, .list(.workflows), "a Workflows tile, in front")
         XCTAssertEqual(tiles.focusedPanel?.content?.label, "Workflows", "its tile's title")
-        XCTAssertEqual(tiles.count, before + 1, "beside the thread")
-        XCTAssertTrue(tiles.tree.leaves.contains { $0.content?.isChannel(40) == true }, "the thread where it was")
+        XCTAssertEqual(tiles.count, before + 1, "beside the channel")
+        XCTAssertTrue(tiles.tree.leaves.contains { $0.content?.isChannel(40) == true }, "the channel where it was")
         XCTAssertEqual(model.sidebarPick, .oldChannel(3), "the middle column keeps the channel")
         model.openTile?(.inbox)
         model.openTile?(.workflows)
@@ -91,11 +91,11 @@ final class WorkflowsRenderTests: XCTestCase {
 
     [[step]]
     id = "say"
-    post = { channel = "#message-board", thread = "PR {{ event.number }}: {{ event.pull_request.title }}", text = "Opened by {{ event.pull_request.user.login }}" }
+    post = { channel = "#message-board", channel = "PR {{ event.number }}: {{ event.pull_request.title }}", text = "Opened by {{ event.pull_request.user.login }}" }
 
     [[step]]
     id = "review"
-    wake = { agent = "shipwright", thread = "{{ steps.say.post }}", instructions = "Review it: {{ event.pull_request.html_url }}, “{{ event.pull_request.title }}” by {{ event.pull_request.user.login }}." }
+    wake = { agent = "shipwright", channel = "{{ steps.say.post }}", instructions = "Review it: {{ event.pull_request.html_url }}, “{{ event.pull_request.title }}” by {{ event.pull_request.user.login }}." }
     """
 
     /// the revision that runs, then an agent's draft beside it: a reviewer of its own, and Needs you when it's big
@@ -184,7 +184,7 @@ final class WorkflowsRenderTests: XCTestCase {
                 #"{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "at": "\#(at(now - ago + 1))", "did": "Posted in #message-board › “PR 42: Add the canary webhook”"}"#
             }
             func woke(_ ago: TimeInterval) -> String {
-                #"{"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "\#(at(now - ago + 3))", "did": "Woke @shipwright in that thread"}"#
+                #"{"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "\#(at(now - ago + 3))", "did": "Woke @shipwright in that channel"}"#
             }
             func busy(_ ago: TimeInterval) -> String {
                 #"{"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "\#(at(now - ago + 182))", "error": "@shipwright was busy in another session; tried 3 times, gave up"}"#
@@ -248,14 +248,14 @@ final class WorkflowsRenderTests: XCTestCase {
             return decode(Message.self, m)
         }
         guard let channel = decode(Channel.self, ["id": channelID, "channel_id": 3, "title": "Workflow Builders", "author": james,
-                                                     "created_at": now - 7200, "kind": "thread", "last_post_at": now - 60, "reply_count": 2,
+                                                     "created_at": now - 7200, "kind": "channel", "last_post_at": now - 60, "reply_count": 2,
                                                      "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
         else { return }
         model.oldChannelCache[3] = [channel]
         model.channelCache[channelID] = ChannelDetail(channel: channel, posts: [
             post(channelID, james, "Development of the workflow builder interface", ago: 7200),
             post(21273, james, "workflows should exist as a panel type, and it be possible to add as a sidebar item", ago: 3600),
-            post(21276, loupe, "Workflows opens beside the thread now: a panel on the Mac, a tile on the iPad, a card on the iPhone.", ago: 60),
+            post(21276, loupe, "Workflows opens beside the channel now: a panel on the Mac, a tile on the iPad, a card on the iPhone.", ago: 60),
         ].compactMap { $0 })
     }
 

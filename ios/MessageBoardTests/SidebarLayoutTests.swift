@@ -315,7 +315,7 @@ final class TouchSidebarTests: XCTestCase {
         let lists = TileChooser.contents.compactMap(\.shownList)
         XCTAssertEqual(lists, [.inbox, .needsYou, .machines, .pinned, .workflows], "after one another, where the Inbox was")
         XCTAssertEqual(Set(TileChooser.contents.map(TileChooser.id)).count, TileChooser.contents.count, "each its own row")
-        XCTAssertEqual(TileChooser.contents.map(\.label), ["Thread", "Project", "Inbox", "Needs you", "Machines", "Pinned", "Workflows",
+        XCTAssertEqual(TileChooser.contents.map(\.label), ["Channel", "Project", "Inbox", "Needs you", "Machines", "Pinned", "Workflows",
                                                          "Terminal", PanelKind.accounts.title, "Extensions"])
     }
 
@@ -355,9 +355,9 @@ final class TouchSidebarTests: XCTestCase {
         let needs = try [
             decode(NeedsYouItem.self, ["kind": "decision", "message": message(12942, by: loupe, "@james a list with no tab: where should its ring go?",
                                                                              ago: 600, decision: decision),
-                                       "thread": ["id": 9921, "title": "Ext Pages"], "channel": ["id": 2, "name": "extensions", "kind": "channel"]]),
+                                       "channel": ["id": 9921, "title": "Ext Pages"], "channel": ["id": 2, "name": "extensions", "kind": "channel"]]),
             decode(NeedsYouItem.self, ["kind": "question", "message": message(12950, by: patchbay, "@james should the 4 repos go public now?", ago: 3600),
-                                       "thread": ["id": 9921, "title": "Ext Pages"], "channel": ["id": 2, "name": "extensions", "kind": "channel"]]),
+                                       "channel": ["id": 9921, "title": "Ext Pages"], "channel": ["id": 2, "name": "extensions", "kind": "channel"]]),
         ]
         model.needsYouCache = needs
         model.needsYou = 2
@@ -410,7 +410,7 @@ final class TouchSidebarTests: XCTestCase {
             window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .seconds(2))
-            XCTAssertEqual(Self.navigationBars(in: window), 1, path.isEmpty ? "the Board's list" : "a thread in it")
+            XCTAssertEqual(Self.navigationBars(in: window), 1, path.isEmpty ? "the Board's list" : "a channel in it")
             window.isHidden = true
         }
     }
@@ -448,7 +448,7 @@ final class TouchSidebarTests: XCTestCase {
         nav.shown(.today, more: more)
         nav.shown(.board, more: more)
         nav.opened([.channel(9921)])
-        XCTAssertFalse(nav.showsList(.board, more: more), "a thread opened there")
+        XCTAssertFalse(nav.showsList(.board, more: more), "a channel opened there")
         nav.back(from: .board)                                           // or another of More's tabs
         nav.shown(.workflows, more: more)
         XCTAssertFalse(nav.showsList(.workflows, more: more), "Workflows opened by a link")
