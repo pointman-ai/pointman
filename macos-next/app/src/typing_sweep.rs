@@ -833,11 +833,44 @@ fn shown_inputs(vcx: &mut VisualTestContext, before: &HashSet<EntityId>) -> Vec<
 /// How many inputs each layout shows, so a field that stops being drawn fails here by its layout's name (VEL-193: ten
 /// layouts lost the ⌘K bar and the sweep only typed less). Several panels on a channel have the bar's button, not its
 /// field. A layout that gains or loses an input changes its number here.
-const SHOWS: [(&str, usize); 0] = [];
+const SHOWS: [(&str, usize); 32] = [
+    ("a thread alone", 2),
+    ("a thread with a side thread open in it", 3),
+    ("a thread beside a thread", 2),
+    ("editing your last post", 2),
+    ("an agent's form", 4),
+    ("an extension's credential form", 5),
+    ("New Channel", 4),
+    ("New Direct Message", 3),
+    ("editing a todo", 4),
+    ("a file's Share sheet", 2),
+    ("the ⌘K bar", 2),
+    ("New Channel", 4),
+    ("Rename", 3),
+    ("Save Layout", 3),
+    ("Today", 3),
+    ("a file beside the thread (a video)", 1),
+    ("a thread in a call", 1),
+    ("Workflows", 2),
+    ("a workflow's editor", 3),
+    ("a workflow's editor on its file", 4),
+    ("a workflow's editor on its step cards", 12),
+    ("an extension's pane (a form and a checklist)", 3),
+    ("an extension's pane, a checklist row being changed", 4),
+    ("a thread beside an extension's video pane", 1),
+    ("a board pane with a card open", 4),
+    ("Traces", 2),
+    ("a trace", 3),
+    ("Files", 2),
+    ("Settings as it opens", 1),
+    ("Settings: Add MCP Server", 1),
+    ("Settings: Add MCP Server, typing its Name", 2),
+    ("Settings: Add MCP Server, New Secret… for its header", 2),
+];
 
 /// A terminal panel runs a shell: the Mac's (`cases`).
 #[cfg(target_os = "macos")]
-const SHOWS_MAC: [(&str, usize); 0] = [];
+const SHOWS_MAC: [(&str, usize); 1] = [("a thread beside a terminal", 2)];
 #[cfg(not(target_os = "macos"))]
 const SHOWS_MAC: [(&str, usize); 0] = [];
 
@@ -848,8 +881,14 @@ fn each_layout_shows_its_inputs(cx: &mut TestAppContext) {
         next_ui::text_input::bind_keys(cx);
     });
     let mut shown: Vec<(&str, Vec<String>)> = vec![];
+    let mut no_bar: Vec<&str> = vec![];
     for case in cases() {
-        let (_, vcx, monitor, inputs) = window(cx, &case);
+        let (root, vcx, monitor, inputs) = window(cx, &case);
+        // the ⌘K bar's field, or its button: never neither, never both (VEL-193)
+        let field = root.read_with(vcx, |r, _| inputs.contains(&r.search.field));
+        if field == root.read_with(vcx, |r, _| r.bar_folded) {
+            no_bar.push(case.name);
+        }
         shown.push((case.name, inputs.iter().map(|i| vcx.update(|_, cx| name(i.read(cx)))).collect()));
         drop(monitor);
         close(vcx);
@@ -865,6 +904,7 @@ fn each_layout_shows_its_inputs(cx: &mut TestAppContext) {
     let mut got: Vec<(&str, usize)> = shown.iter().map(|(n, i)| (*n, i.len())).collect();
     got.sort();
     let report: String = shown.iter().map(|(n, i)| format!("  {n}: {} {i:?}\n", i.len())).collect();
+    assert!(no_bar.is_empty(), "layouts that don't show one of the ⌘K bar and its button: {no_bar:?}");
     assert_eq!(got, sorted, "what each layout shows:\n{report}");
 }
 
