@@ -19,18 +19,18 @@ final class NotificationTests: XCTestCase {
                                            "pick": 1, "for": [9], "asker": "boardsmith", "status": "open"]
 
     func testReplyStartsWithTheAuthor() {
-        let info: [AnyHashable: Any] = ["thread_id": 649, "message_id": 1201, "author": "boardsmith", "me": "james"]
+        let info: [AnyHashable: Any] = ["channel_id": 649, "message_id": 1201, "author": "boardsmith", "me": "james"]
         XCTAssertEqual(NotificationActions.act(action: "reply", text: " FLUX please ", info: info),
                        .reply(channel: 649, body: "@boardsmith FLUX please"))
         XCTAssertEqual(NotificationActions.act(action: "reply", text: "@boardsmith yes", info: info),
                        .reply(channel: 649, body: "@boardsmith yes"))
         XCTAssertNil(NotificationActions.act(action: "reply", text: "  ", info: info))
-        let mine: [AnyHashable: Any] = ["thread_id": 649, "author": "james", "me": "james"]
+        let mine: [AnyHashable: Any] = ["channel_id": 649, "author": "james", "me": "james"]
         XCTAssertEqual(NotificationActions.act(action: "reply", text: "and", info: mine), .reply(channel: 649, body: "and"))
     }
 
     func testOptionsAnswerAndOtherOpensTheCard() {
-        let info: [AnyHashable: Any] = ["thread_id": 649, "message_id": 1201]
+        let info: [AnyHashable: Any] = ["channel_id": 649, "message_id": 1201]
         XCTAssertEqual(NotificationActions.act(action: "choice-2", text: nil, info: info), .answer(message: 1201, choice: 2))
         XCTAssertEqual(NotificationActions.act(action: "other", text: nil, info: info), .open(channel: 649, focus: 1201))
         XCTAssertNil(NotificationActions.act(action: "choice-x", text: nil, info: info))
@@ -73,7 +73,7 @@ final class NotificationTests: XCTestCase {
     /// post in a thread you follow, and nothing from a core that doesn't say; read or already notified, nothing.
     func testOnlyWhatCoreMarksAlertGetsABanner() throws {
         let page = [try item(20, why: "mention", alert: true), try item(19, why: "reply", alert: false),
-                    try item(18, why: "side", alert: false), try item(17, why: "dm", alert: true),
+                    try item(18, why: "follow", alert: false), try item(17, why: "dm", alert: true),
                     try item(16, why: "needs", alert: true), try item(15, why: "mention", alert: true, unread: false),
                     try item(14, why: "reply", alert: nil), try item(9, why: "mention", alert: true)]
         XCTAssertEqual(Banners.posts(page, since: 10).map(\.id), [20, 17, 16])
