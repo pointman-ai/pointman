@@ -329,7 +329,7 @@ type OnOpen = Rc<dyn Fn(&str, &mut App)>;
 /// The screen: the workspace's workflows, the first one open beside them.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
     cx.new(|cx| {
-        let search = cx.new(|cx| TextInput::new(cx, "Search workflows").plain());
+        let search = cx.new(|cx| TextInput::new(cx, "Search").plain());
         cx.observe(&search, |v: &mut WorkflowsView, _, cx| v.searched(cx)).detach();
         cx.subscribe(&search, |v: &mut WorkflowsView, _, e: &next_ui::Submitted, cx| {
             // Return in the search: back to the rows, with what was typed
