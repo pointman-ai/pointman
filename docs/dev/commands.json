@@ -472,7 +472,7 @@
     },
     {
       "name": "groups",
-      "usage": "/groups list · /groups create [flags] · /groups update <group> [flags] · /groups delete <group>",
+      "usage": "/groups list · /groups create <name> · /groups update <group> [flags] · /groups delete <group>",
       "summary": "Your own groups of channels, seen by nobody else",
       "verbs": [
         "list",
