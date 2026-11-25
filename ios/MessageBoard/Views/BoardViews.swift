@@ -238,6 +238,8 @@ private struct ChannelPostRow: View, Equatable {
     let pulse: Bool
     /// the task the channel is about: its replies about it leave their chip off
     let channelTask: String?
+    /// a reply shown in the channel: its thread's first post's words, "" when that isn't loaded; nil for a post of the channel's own
+    let threadWords: String?
     let onQuote: (Int) -> Void
     let onThread: () -> Void
     let onReply: () -> Void
@@ -251,6 +253,7 @@ private struct ChannelPostRow: View, Equatable {
         a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
             && a.expanded == b.expanded && a.landed == b.landed && a.pulse == b.pulse && a.channelTask == b.channelTask
+            && a.threadWords == b.threadWords
             && a.happened.map(\.id) == b.happened.map(\.id)
     }
 
@@ -261,9 +264,9 @@ private struct ChannelPostRow: View, Equatable {
             if row.firstUnread { NewPostsDivider(count: newCount) }
             if !happened.isEmpty { ChannelEventRows(happened: happened) }
             MessageRow(message: m, showHeader: row.showHeader, inChannel: true, highlighted: highlighted, expanded: expanded,
-                       quote: m.replyQuote, onQuote: onQuote, onThread: onThread, onReply: onReply,
+                       quote: m.inThread != nil && m.replyTo == m.inThread ? nil : m.replyQuote, onQuote: onQuote, onThread: onThread, onReply: onReply,
                        onQuoteInChannel: m.inThread == nil ? onQuoteInChannel : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask)
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, channelTask: channelTask, threadWords: threadWords)
                 .landedMark(landed, pulse: pulse)
         }
     }
@@ -451,7 +454,7 @@ struct ChannelView: View {
                         if answer != nil {
                             AnswerBar(answer: $answer).padding(.horizontal, 12).padding(.top, 8).background(.bar)
                         }
-                        Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
+                        Composer(text: $text, pending: $pending, placeholder: lead == nil ? Replies.boxWords(channel) : "Comment",
                                  mentions: MentionContext(channel: channelId), sending: false,
                                  focusTrigger: replyFocus,
                                  onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { StatusPills.shared.fold(channelId) } },
@@ -694,6 +697,7 @@ struct ChannelView: View {
         return ChannelPostRow(row: row, happened: happened, newCount: newCount,
                              highlighted: m.id == landed || arrived.contains(m.id), expanded: m.id == landed,
                              landed: m.id == landed, pulse: pulse && m.id == landed, channelTask: channel?.task?.id,
+                             threadWords: m.inThread.map { root in posts.first { $0.id == root }?.body ?? "" },
                              onQuote: { id in go(to: id) },
                              onThread: { openThread(m, typing: false) },
                              onReply: { openThread(m, typing: true) },
