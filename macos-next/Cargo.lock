@@ -3733,6 +3733,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-extensions"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "next-actions",
+ "next-board",
+ "next-panes",
+ "next-theme",
+ "next-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "next-files"
 version = "0.0.0"
 dependencies = [
@@ -5112,6 +5125,7 @@ dependencies = [
  "next-board",
  "next-call",
  "next-example",
+ "next-extensions",
  "next-files",
  "next-live",
  "next-machines",

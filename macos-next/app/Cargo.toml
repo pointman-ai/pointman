@@ -27,6 +27,7 @@ next-terminal.workspace = true
 next-updates.workspace = true
 next-pinned.workspace = true
 next-machines.workspace = true
+next-extensions.workspace = true
 next-call.workspace = true
 jiff = "0.2"
 serde_json.workspace = true

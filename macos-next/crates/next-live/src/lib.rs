@@ -21,6 +21,7 @@ mod locks;
 #[cfg(test)]
 mod stable_tests;
 mod mcp_writes;
+mod market;
 mod media;
 /// the Inbox, Needs you, Asked of you and records item by item (VEL-82)
 mod notify;
@@ -322,6 +323,8 @@ struct State {
     epics: HashMap<String, Vec<Epic>>,
     /// everything added to the workspace (ListExtensions), MCP servers' saves shown at once; None until core has said
     extensions: Option<Vec<pb::Extension>>,
+    /// VEL-189: how the last ListExtensions went (None: no answer yet, Loading)
+    extensions_load: Option<ListLoad>,
     /// thread id -> its files, as ListChannelFiles gave them (files.rs)
     thread_files: HashMap<String, pb::ListChannelFilesResponse>,
     /// file id -> it, its notes and the posts it's on, as last read (files.rs)
@@ -409,6 +412,8 @@ struct Shared {
     panic_once: AtomicBool,
     /// files' bytes fetched to this Mac (media.rs)
     media: media::Media,
+    /// VEL-189: what the extensions marketplace said (market.rs)
+    market: market::Market,
     /// the video panes opened from here, and their pictures (video.rs)
     videos: Mutex<video::Videos>,
     /// the calls this app knows, and this device's call's pane (calls.rs)
@@ -542,6 +547,7 @@ impl LiveBoard {
             local_node: Mutex::new(None),
             writer: Mutex::new(None),
             media: media::Media::default(),
+            market: Default::default(),
             videos: Mutex::default(),
             calls: Default::default(),
             reveals: Default::default(),
@@ -652,6 +658,12 @@ impl LiveBoard {
     /// Keeps files' bytes in `dir` in place of `~/Library/Application Support/Pointman Next/offline` (tests).
     pub fn with_media_dir(self, dir: std::path::PathBuf) -> LiveBoard {
         self.shared.media.set_dir(dir);
+        self
+    }
+
+    /// Asks the extensions marketplace at `base` in place of api.pointman.ai (tests).
+    pub fn with_market(self, base: &str) -> LiveBoard {
+        self.shared.market.set_base(base);
         self
     }
 
@@ -2434,6 +2446,48 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().extensions.clone().unwrap_or_default()
     }
 
+    fn extensions_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().extensions_load.clone().unwrap_or(ListLoad::Loading)
+    }
+
+    /// Retry after a failure with nothing here says Loading until the answer; otherwise the list stays while it's read
+    fn reload_extensions(&mut self) {
+        let mut st = self.shared.state.lock().unwrap();
+        if matches!(st.extensions_load, Some(ListLoad::Failed { .. })) && st.extensions.is_none() {
+            st.extensions_load = Some(ListLoad::Loading);
+        }
+        drop(st);
+        self.shared.want(Want::Extensions);
+    }
+
+    fn extension_change(&self, id: &str) -> Option<next_board::extensions::Changing> {
+        self.shared.state.lock().unwrap().approvals.changing.get(id).cloned()
+    }
+
+    fn market(&self, query: &next_board::marketplace::Query) -> next_board::marketplace::Answer {
+        market::list(&self.shared, query)
+    }
+
+    fn market_more(&mut self, query: &next_board::marketplace::Query) {
+        market::more(&self.shared, query);
+    }
+
+    fn market_retry(&mut self, query: &next_board::marketplace::Query) {
+        market::retry(&self.shared, query);
+    }
+
+    fn market_page(&self, path: &str) -> (Option<next_board::marketplace::Detail>, ListLoad) {
+        market::detail(&self.shared, path)
+    }
+
+    fn market_of(&self, publisher: &str) -> Vec<next_board::marketplace::Card> {
+        market::publisher(&self.shared, publisher)
+    }
+
+    fn market_icon(&self, url: &str) -> Option<std::path::PathBuf> {
+        market::icon(&self.shared, url)
+    }
+
     fn save_mcp_server(&mut self, draft: next_board::McpDraft, adding: bool) -> Result<(), String> {
         if let Some(why) = self.withheld("an MCP server", None) {
             return Err(why);
@@ -3562,6 +3616,14 @@ impl Board for LiveBoard {
             return Err(why);
         }
         approvals::change_extension(&self.shared, &self.client, id, change);
+        Ok(())
+    }
+
+    fn install_from_market(&mut self, card: &next_board::marketplace::Card, machines: Option<Vec<String>>, allow_unverified: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("installing an extension", None) {
+            return Err(why);
+        }
+        market::install(&self.shared, &self.client, card, machines, allow_unverified);
         Ok(())
     }
 

@@ -1011,14 +1011,14 @@ on = ["mac"]
 id = "extensions.next"
 name = "Next Extension"
 keys = ["j", "down"]
-doc = "The next row, or on a page its next part"
+doc = "The card below, or on a page its next part"
 on = ["mac"]
 
 [[action]]
 id = "extensions.previous"
 name = "Previous Extension"
 keys = ["k", "up"]
-doc = "The row before, or on a page its part before"
+doc = "The card above, or on a page its part before"
 on = ["mac"]
 
 [[action]]
@@ -1038,7 +1038,7 @@ on = ["mac"]
 [[action]]
 id = "extensions.open"
 name = "Open Its Page"
-keys = ["l", "enter"]
+keys = ["enter"]
 doc = "Its page: what it does and can do, its README and versions"
 on = ["mac"]
 
@@ -1046,7 +1046,14 @@ on = ["mac"]
 id = "extensions.back"
 name = "Back to the Extensions"
 keys = ["h", "left"]
-doc = "From its page back to the list"
+doc = "The card to the left, or from a page back to the cards"
+on = ["mac"]
+
+[[action]]
+id = "extensions.right"
+name = "Extension to the Right"
+keys = ["l", "right"]
+doc = "The card to the right"
 on = ["mac"]
 
 [[action]]

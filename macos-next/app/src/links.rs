@@ -18,6 +18,9 @@ pub enum Link {
     Task(String),
     /// a file (`pointman://asset/2610?v=70&t=12.5`, VEL-84): at a version and a moment if the link names them
     File { file: String, version: Option<String>, seek: Option<f64> },
+    /// the extensions manager (`pointman://extensions`), at an extension's page if it names one: the index's
+    /// `pointman://extensions/{publisher}/{id}`, or `pointman://extension/{id}` (VEL-189)
+    Extension(Option<String>),
     /// something Next has no screen for yet: its kind (member, file, run…) and id
     NotHere { kind: String, id: String },
     /// not a link Next can follow
@@ -45,6 +48,10 @@ pub fn parse(link: &str) -> Link {
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let path = path.split('#').next().unwrap_or("");
     let mut parts = path.split('/').filter(|p| !p.is_empty());
+    if parts.clone().next() == Some("extensions") {
+        let (publisher, id) = (parts.nth(1), parts.next());
+        return Link::Extension(publisher.zip(id).map(|(p, id)| format!("{p}/{}", id.to_lowercase())));
+    }
     let (Some(host), Some(one)) = (parts.next(), parts.last()) else { return Link::Unknown(link.into()) };
     let q = |name: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
     match host {
@@ -88,6 +95,7 @@ fn of_kind(kind: &str, id: &str, url: Option<&str>) -> Link {
         "post" => Link::Post(prefixed("post", id)),
         "task" => Link::Task(id.into()),
         "channel" => Link::Channel { channel: prefixed("ch", id), thread: None, post: None },
+        "extension" => Link::Extension(Some(id.into())),
         "file" | "asset" => file_link(id, None, None).unwrap_or_else(|| Link::Unknown(url.unwrap_or(kind).into())),
         _ => Link::NotHere { kind: kind.into(), id: id.into() },
     }
@@ -166,6 +174,9 @@ mod tests {
         assert_eq!(parse("pm:task:task_1898"), Link::Task("task_1898".into()));
         assert_eq!(parse("pm:thread:thr_28818"), Link::Unknown("thread".into()), "a thread has no id of its own");
         assert_eq!(parse("pm:file:file_2610"), Link::File { file: "file_2610".into(), version: None, seek: None });
+        assert_eq!(parse("pointman://extensions"), Link::Extension(None));
+        assert_eq!(parse("pointman://extensions/pointman-ai/Cam"), Link::Extension(Some("pointman-ai/cam".into())));
+        assert_eq!(parse("pointman://extension/cam"), Link::Extension(Some("cam".into())));
         assert_eq!(parse("pm:member:velocity"), Link::NotHere { kind: "member".into(), id: "velocity".into() });
         assert_eq!(parse("pm:task:"), Link::Unknown("task".into()));
     }

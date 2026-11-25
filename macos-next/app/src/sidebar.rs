@@ -39,7 +39,7 @@ pub enum SidePanel {
     Pinned,
     /// your machines, red while something's wrong with one
     Machines,
-    /// your extensions' panes (the Mac app's Extensions panel)
+    /// the extensions manager
     Extensions,
     /// the workflows (next-workflows; the Mac app's `.list(.workflows)`)
     Workflows,
@@ -142,7 +142,7 @@ pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>
             // their lists in panels, with their counts (MainWindow.swift:733-744's panelRows)
             "needs_you" => out.push(panel(SidePanel::NeedsYou, "Needs you", badge(crate::root::notify::needs_badge(board)), Tone::NeedsYou, "hand.point.up.left")),
             "inbox" => out.push(panel(SidePanel::Inbox, "Inbox", badge(counts.inbox_unread), Tone::Plain, "tray")),
-            // your extensions' panes, in a panel (PanelKind.extensions)
+            // the extensions manager, in a panel (PanelKind.extensions)
             "extensions" => out.push(panel(SidePanel::Extensions, "Extensions", None, Tone::Plain, "puzzlepiece.extension")),
             "pinned" => out.push(panel(SidePanel::Pinned, "Pinned", None, Tone::Plain, "pin")),
             "workflows" => out.push(panel(SidePanel::Workflows, "Workflows", None, Tone::Plain, "arrow.triangle.branch")),

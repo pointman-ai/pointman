@@ -805,11 +805,12 @@ impl Root {
             self.keys_kept = Some(mine);
         }
         self.today.update(cx, |t, cx| t.reload(cx));
-        // Pinned and Machines panels read the board again
+        // Pinned, Machines and Extensions panels read the board again
         for p in self.panels.held.values() {
             match p {
                 panels::Panel::Pinned(v) => v.update(cx, |v, cx| v.reload(cx)),
                 panels::Panel::Machines(v) => v.update(cx, |v, cx| v.reload(cx)),
+                panels::Panel::Extensions(v) => v.update(cx, |v, cx| v.reload(cx)),
                 _ => {}
             }
         }
@@ -1144,6 +1145,10 @@ impl Root {
             Link::NotHere { kind, id } if kind == "machine" => {
                 self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Machine(id) });
             }
+            // the extensions manager, at one's page if it names one, as the frame draws (VEL-189)
+            Link::Extension(id) => {
+                self.refs_deferred = Some(refs::Ref { title: id.clone().unwrap_or_default(), target: refs::Target::Extension(id) });
+            }
             Link::File { file, version, seek } => self.open_asset(&file, version, seek, cx),
             // dd-tasks: someone's profile, in a panel beside the thread, as the frame draws (task_panels.rs)
             Link::NotHere { kind, id } if kind == "member" => {
@@ -1451,14 +1456,14 @@ impl Root {
     /// The panes whose screen pane has the keys now, if one does (its Mac takes every key then).
     fn controlling_panes(&self, window: &Window, cx: &App) -> Option<Entity<next_panes::PanesView>> {
         match self.panels.focused_panel() {
-            Some(panels::Panel::Panes(v) | panels::Panel::Pane(v, _)) if v.read(cx).controlling(window, cx) => Some(v.clone()),
+            Some(panels::Panel::Pane(v, _)) if v.read(cx).controlling(window, cx) => Some(v.clone()),
             _ => None,
         }
     }
 
     /// Control the Screen: the focused panel's screen pane asks for its Mac, or gives it back. False: there's none.
     fn toggle_screen_control(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(panels::Panel::Panes(v) | panels::Panel::Pane(v, _)) = self.panels.focused_panel() else { return false };
+        let Some(panels::Panel::Pane(v, _)) = self.panels.focused_panel() else { return false };
         let v = v.clone();
         v.update(cx, |v, cx| v.toggle_control(window, cx))
     }
@@ -1544,7 +1549,7 @@ impl Root {
         }
         // VEL-103: an extension's pane has the keys on a checklist's row: ⌘⌫ and ⌥⌘↑↓ are its own (Swift's PaneChecklist),
         // not the window's (⌥⌘↑ selects a post)
-        if let Some(panels::Panel::Panes(v) | panels::Panel::Pane(v, _)) = self.panels.focused_panel()
+        if let Some(panels::Panel::Pane(v, _)) = self.panels.focused_panel()
             && v.focus_handle(cx).contains_focused(window, cx)
             && v.read(cx).takes_key(ks)
         {
@@ -1789,6 +1794,16 @@ impl Root {
             "go.inbox" => {
                 self.cursor = 1;
                 self.open_place(Place::Inbox);
+                true
+            }
+            // ⇧⌘X: the extensions manager in a panel, the one open if there is one, whether or not the sidebar shows its row
+            "go.extensions" => {
+                self.open_side_panel(sidebar::SidePanel::Extensions, window, cx);
+                // typing into its search (keys.toml)
+                if let Some(panels::Panel::Extensions(v)) = self.panels.focused_panel() {
+                    let v = v.clone();
+                    v.update(cx, |v, cx| v.search(window, cx));
+                }
                 true
             }
             // ⇧⌘E: to the Workflows panel if one is open, else one opened beside what's there, with the keys either way

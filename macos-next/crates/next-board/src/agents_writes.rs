@@ -10,13 +10,16 @@
 //! - **Signing in** to an extension or an MCP server: CreateSignIn, whose link opens in the browser; a machine that
 //!   hasn't made one yet, or failed to, says so in Swift's words.
 
+use crate::extensions::Changing;
 use crate::{Extension, pb};
 
-/// What a choice of the row's menu does: to every machine (None), or only these.
+/// What a choice of the row's menu does: to every machine (None), or only these. Update: these machines' nodes to the
+/// newest, whatever version they kept to before (VEL-189, the extensions manager's).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     Add(Option<Vec<String>>),
     Remove(Option<Vec<String>>),
+    Update(Vec<String>),
 }
 
 /// One choice of an extension's menu: its words and what it does.
@@ -93,6 +96,7 @@ pub const REMOVE_YES: &str = "Remove";
 /// The start of the line when core turns an add or a remove down.
 pub const ADD_REFUSED: &str = "Couldn't add it";
 pub const REMOVE_REFUSED: &str = "Couldn't remove it";
+pub const UPDATE_REFUSED: &str = "Couldn't update it";
 
 /// InstallExtension's and UninstallExtension's request: the extension, and its machines unless it's every one.
 pub fn change_request(id: &str, machines: &Option<Vec<String>>) -> serde_json::Value {
@@ -101,6 +105,20 @@ pub fn change_request(id: &str, machines: &Option<Vec<String>>) -> serde_json::V
         req["nodes"] = serde_json::Value::Array(list.iter().map(|m| serde_json::json!({"name": m})).collect());
     }
     req
+}
+
+/// A change's call: its method, its request, and how its refusal's line starts. Update is InstallExtension with `want`
+/// empty, the newest (Swift's MarketplaceStore.update).
+pub fn change_call(id: &str, change: &Change) -> (&'static str, serde_json::Value, &'static str) {
+    match change {
+        Change::Add(m) => ("InstallExtension", change_request(id, m), ADD_REFUSED),
+        Change::Remove(m) => ("UninstallExtension", change_request(id, m), REMOVE_REFUSED),
+        Change::Update(m) => {
+            let mut req = change_request(id, &Some(m.clone()));
+            req["want"] = serde_json::Value::from("");
+            ("InstallExtension", req, UPDATE_REFUSED)
+        }
+    }
 }
 
 // ---------------------------------------------------------------- signing in
@@ -165,6 +183,8 @@ pub const PANES_FOOTER: &str = "Agents you work with open, move and close panes 
 #[derive(Clone, Debug, Default)]
 pub struct FixtureAgents {
     pub changes: Vec<(String, Change)>,
+    /// each extension's last change and where it's got to (`Board::extension_change`)
+    pub changing: std::collections::HashMap<String, Changing>,
     pub sign_ins: Vec<String>,
     pub sign_in: Option<(String, Result<SignIn, String>)>,
     pub sign_in_as: Option<SignIn>,
@@ -174,9 +194,9 @@ pub struct FixtureAgents {
 impl FixtureAgents {
     pub fn change(&mut self, id: &str, change: Change) -> Result<(), String> {
         if let Some(why) = self.refuse.take() {
-            let start = if matches!(change, Change::Add(_)) { ADD_REFUSED } else { REMOVE_REFUSED };
-            return Err(format!("{start}: {why}"));
+            return Err(format!("{}: {why}", change_call(id, &change).2));
         }
+        self.changing.insert(id.to_string(), Changing { change: change.clone(), since: crate::unix_now(), taken: true, refused: None });
         self.changes.push((id.to_string(), change));
         Ok(())
     }

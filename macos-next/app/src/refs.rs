@@ -35,6 +35,8 @@ pub enum Target {
     Member(String),
     /// a task, by its key: its card, in a panel beside the thread
     Task(String),
+    /// the extensions manager, at this one's page (its id) if it names one
+    Extension(Option<String>),
 }
 
 /// The SF Symbol a reference's kind shows (RefTarget's symbols)
@@ -44,6 +46,7 @@ fn symbol_of(t: &Target) -> &'static str {
         Target::Machine(_) => "desktopcomputer",
         Target::Member(_) => "person",
         Target::Task(_) => "checklist",
+        Target::Extension(_) => "puzzlepiece.extension",
     }
 }
 
@@ -61,6 +64,7 @@ impl Ref {
             Target::Machine(_) => "Machine",
             Target::Member(_) => "Profile",
             Target::Task(_) => "Task",
+            Target::Extension(_) => "Extension",
         }
     }
 
@@ -245,6 +249,17 @@ impl Root {
                 if let Some(super::panels::Panel::Machines(v)) = self.panels.focused_panel() {
                     let v = v.clone();
                     v.update(cx, |v, cx| v.point_at(name, cx));
+                }
+                cx.notify();
+                return;
+            }
+            Target::Extension(id) => {
+                self.open_side_panel(super::sidebar::SidePanel::Extensions, window, cx);
+                if let (Some(super::panels::Panel::Extensions(v)), Some(id)) = (self.panels.focused_panel(), id) {
+                    let v = v.clone();
+                    if !v.update(cx, |v, cx| v.point_at(id, cx)) {
+                        self.status = format!("{id} isn't in this workspace");
+                    }
                 }
                 cx.notify();
                 return;

@@ -622,7 +622,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Workflows(_)) => "workflows",
         Some(Panel::Traces(_)) => "traces",
         Some(Panel::Trace(_, _)) => "trace",
-        Some(Panel::Panes(_)) => "panes",
+        Some(Panel::Extensions(_)) => "extensions",
         Some(Panel::Pane(..)) => "pane",
         Some(Panel::Terminal(..)) => "terminal",
         Some(Panel::Pinned(_)) => "pinned",
@@ -4556,7 +4556,7 @@ fn g_sidelong_side_thread_paste(cx: &mut TestAppContext) {
     assert!(mine.y0 < bounds.y1 && mine.y1 > bounds.y0, "and your post still in sight ({mine:?} in {bounds:?})");
 }
 
-// ---- extension panes: the Extensions panel (next-panes) on the fixture's Release 18, its controls found by their
+// ---- extension panes: a pane panel (next-panes) on the fixture's Release 18, its controls found by their
 // identifiers (AXIdentifier: Swift's pane-button-<block>-<button>, pane-submit-<block>, pane-credential-<block>), as
 // keys-smoke-ax.sh finds them with agent-desktop's `find --native-id`
 
@@ -4584,7 +4584,6 @@ fn click_named(s: &mut harness::Smoke, ident: &str) {
     s.draw();
 }
 
-/// ⌃W v, "ext" ↩ in its picker: the Extensions panel; then Release 18 opened by a click on its button.
 /// control (the Mac app's keys-smoke Control.swift:77; VEL-103): the fixture's screen pane (mac-m4's) in a panel, its
 /// Control switch shown (off by default: forced on here), ⌃⌘R takes control of its Mac (the fixture grants at once);
 /// a key goes to the Mac as its code and none to the window; Esc Esc gives it back, the first Esc still the Mac's; ⌃⌘R
@@ -4597,8 +4596,7 @@ fn g_control_screen_pane(cx: &mut TestAppContext) {
     s.fixture.borrow_mut().screen.shown = true;
     in_the_posts(&mut s, 1);
     s.press("ctrl+w>v");
-    s.press("e x t enter");
-    click_named(&mut s, "pane-open-pane_8");
+    s.press("s c r e e n enter");
     s.draw();
     let switch = |s: &mut harness::Smoke| {
         s.nodes().into_iter().find(|(_, n)| n.author_id() == Some("pane-control")).map(|(_, n)| (n.label().map(str::to_string), n.value().map(str::to_string)))
@@ -4633,13 +4631,13 @@ fn g_control_screen_pane(cx: &mut TestAppContext) {
     next_panes::control::force(None);
 }
 
+/// ⌃W v, "release" ↩ in its picker: Release 18, in a panel of its own.
 fn to_release_18(s: &mut harness::Smoke) {
     in_the_posts(s, 1);
     s.press("ctrl+w>v");
-    s.press("e x t enter");
+    s.press("r e l e a s e enter");
     let tile = s.focused_panel();
-    assert_eq!(panel_kind(s, tile), "panes", "Extensions, in the new panel");
-    click_named(s, "pane-open-pane_6");
+    assert_eq!(panel_kind(s, tile), "pane", "Release 18, in the new panel");
     assert!(node_named(s, "pane-button-go-ship").is_some(), "Release 18's controls are in the tree");
 }
 

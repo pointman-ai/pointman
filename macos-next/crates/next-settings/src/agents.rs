@@ -219,7 +219,7 @@ impl SettingsView {
     /// The first extension the page lists (its section's stop), as rows.rs orders them.
     fn first_extension(&self) -> Option<String> {
         let rest: Vec<Extension> = self.data.extensions.iter().filter(|e| e.kind != pb::extension::Kind::KIND_PROFILE).cloned().collect();
-        crate::rows::ordered(&rest).first().map(|e| e.id.clone())
+        next_board::extensions::ordered(&rest).first().map(|e| e.id.clone())
     }
 
     /// A held-back agent allowed again: off the list.
@@ -245,8 +245,8 @@ impl SettingsView {
                 let r = self.board.borrow_mut().start_sign_in(&menu.id);
                 self.agents_done(r, cx);
             }
-            Item::Change(Choice { change: Change::Add(to), .. }) => {
-                let r = self.board.borrow_mut().change_extension(&menu.id, Change::Add(to));
+            Item::Change(Choice { change: change @ (Change::Add(_) | Change::Update(_)), .. }) => {
+                let r = self.board.borrow_mut().change_extension(&menu.id, change);
                 self.agents_done(r, cx);
             }
             Item::Change(Choice { change: Change::Remove(from), .. }) => {

@@ -802,7 +802,7 @@ impl PanesView {
                 main = main.child(note_text(&p, "No panes to open: none of your machines offers one right now.".into()));
             }
             None => {
-                main = main.child(note_text(&p, "Empty: open a pane from the bar above.".into()));
+                main = main.child(note_text(&p, "Nothing open. An extension's page in Extensions opens its panes.".into()));
             }
             Some((key, Body::Board(b), away)) => {
                 main = main.when(away, |d| d.opacity(0.55)).child(self.board(id, &b, cx));
