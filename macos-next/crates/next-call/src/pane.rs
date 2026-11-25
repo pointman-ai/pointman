@@ -107,8 +107,8 @@ pub const NOT_JOINED_NOTE: &str = "A call opens only when you start or join it o
 pub const NO_CAPTIONS: &str = "Captions show here as people talk.";
 pub const NOBODY_TO_INVITE: &str = "Every agent here is in the call or asked already.";
 pub const INVITE_TITLE: &str = "Invite an agent";
-pub const FORCE_NOTE: &str = "Its run stops as your Stop would, and its thread says why. It joins as soon as the run has ended.";
-pub const TRANSCRIBED_HELP: &str = "Its words are kept in the thread when it ends. No sound is kept.";
+pub const FORCE_NOTE: &str = "Its run stops as your Stop would, and its channel says why. It joins as soon as the run has ended.";
+pub const TRANSCRIBED_HELP: &str = "Its words are kept in the channel when it ends. No sound is kept.";
 
 pub const SHARE_TITLE: &str = "Share in the call";
 pub const SHARE_SCREEN: &str = "Screen or Window…";

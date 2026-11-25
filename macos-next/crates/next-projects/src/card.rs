@@ -590,7 +590,7 @@ mod tests {
         let post = {
             let mut p = fixture.posts("ch_30002")[0].clone();
             p.id = "post_77001".into();
-            p.thread = next_board::pb::ThreadRef { id: "ch_30002".into(), ..Default::default() }.into();
+            p.channel = next_board::pb::ChannelRef { id: "ch_30002".into(), ..Default::default() }.into();
             p.tasks = vec![next_board::pb::TaskRef { id: "task_1840".into(), name: "VEL-40".into(), ..Default::default() }];
             p
         };

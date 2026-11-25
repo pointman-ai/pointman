@@ -222,7 +222,7 @@ pub fn trace_spec(ext: &str, thread: &str) -> Option<Map<String, Value>> {
     let mut s = Map::new();
     s.insert("extension".into(), json!(ext));
     s.insert("open".into(), json!("trace"));
-    s.insert("target".into(), json!({"thread": n}));
+    s.insert("target".into(), json!({"channel": n}));
     Some(s)
 }
 

@@ -2,7 +2,7 @@
 //! VEL-109.
 //!
 //! Under the thread's Call button, or over the window when asked from a row's menu or by ⇧⌘H with no button on screen:
-//! "Start a call in “<title>”", "Anyone who can see this thread can join.", then the agents: the thread's own first
+//! "Start a call in “<title>”", "Anyone who can see this channel can join.", then the agents: the thread's own first
 //! (who posted in it, newest first, each "posted 4 min. ago"), then every other agent by name, each "@loupe · mac-m4".
 //! The thread's newest three are ticked as it opens; a call takes at most 8. Under them what's kept ("Transcribed into
 //! this thread. No sound is kept."), Start Call ↩ and Just Me ⌥↩, and the key line. j k (↓ ↑) move, space ticks, ↩
@@ -26,8 +26,8 @@ pub const MOST: usize = 8;
 /// the thread's newest agents ticked as the picker opens (VOICE-10's "Call @a, @b, @c")
 pub const TICKED: usize = 3;
 
-pub const WHO_CAN_JOIN: &str = "Anyone who can see this thread can join.";
-pub const KEPT: &str = "Transcribed into this thread. No sound is kept.";
+pub const WHO_CAN_JOIN: &str = "Anyone who can see this channel can join.";
+pub const KEPT: &str = "Transcribed into this channel. No sound is kept.";
 pub const KEY_LINE: &str = "j k move · space pick · ↩ start · ⌥↩ just you · esc cancel";
 /// a start on a board with no calls (the picker's own words, with Swift's full stop)
 pub const NOT_ON_BOARD: &str = "Calls aren't on this board yet.";
@@ -366,7 +366,7 @@ pub fn nodes(k: &Picker, rects: &Rects, nodes: &mut Vec<(NodeId, Node)>) -> (Nod
         let id = A_START_ROW0 + i as u64;
         let mut n = Node::new(Role::CheckBox);
         n.set_label(match r.here {
-            Some(_) => format!("{}, {}, in this thread", r.name, r.subtitle()),
+            Some(_) => format!("{}, {}, in this channel", r.name, r.subtitle()),
             None => format!("{}, {}", r.name, r.subtitle()),
         });
         n.set_author_id(format!("call-start-{}", r.handle));

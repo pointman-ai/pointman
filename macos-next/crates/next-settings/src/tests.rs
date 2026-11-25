@@ -424,7 +424,7 @@ fn open_web_links_in_changes_by_keys_and_goes_to_the_board(cx: &mut TestAppConte
     let (v, cx) = windowed(cx, "links", board.clone());
     let (role, label) = row_node(&v, cx, Page::General, "general.links");
     assert_eq!((role, label.as_str()), (Role::RadioGroup, "Open web links in"), "a choice, as the Mac's picker");
-    assert_eq!(options(&v, cx), [("A pane beside the thread".into(), true), ("Your browser".into(), false)], "app.toml's default");
+    assert_eq!(options(&v, cx), [("A pane beside the channel".into(), true), ("Your browser".into(), false)], "app.toml's default");
     // → your browser, at once; → again goes round, as the Mac's stop
     press(cx, "right");
     assert_eq!(board.borrow().links_open(), next_board::LinksOpen::Browser);
@@ -466,7 +466,7 @@ fn a_setting_core_turns_down_goes_back_and_says_why(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(status(&v, cx), Some(lines[0].clone()), "said under the page");
     cx.update(|window, cx| window.draw(cx).clear());
-    assert_eq!(options(&v, cx)[0], ("A pane beside the thread".into(), true), "back as it was");
+    assert_eq!(options(&v, cx)[0], ("A pane beside the channel".into(), true), "back as it was");
 }
 
 #[test]
@@ -505,7 +505,7 @@ fn todays_sections_shows_your_order_and_return_edits_it(cx: &mut TestAppContext)
         "Waiting on you, Decisions, and runs that are stuck, shown, 2",
         "Todos, Yours, ticked off through the day, shown, 3",
         "Done today, Results and tasks closed, shown, 4",
-        "Pinned, Your pinned posts and side threads, not shown",
+        "Pinned, Your pinned posts and threads, not shown",
     ], "shown in your order, then the rest");
     assert_eq!(focus.as_deref(), Some("Summary, Needs you, asked, agents, nodes, shown, 1"), "the first picked");
     // modal: ↓ picks in the editor, not the page's rows

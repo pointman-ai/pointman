@@ -290,7 +290,7 @@ mod tests {
         let names: Vec<&str> = g.iter().map(|(n, _)| n.as_str()).collect();
         let post = names.iter().position(|n| *n == "On a Selected Post").expect("the posts' keys");
         assert_eq!(names[post + 1], "Writing");
-        let list = g.iter().find(|(n, _)| n == "In the Thread List").unwrap();
+        let list = g.iter().find(|(n, _)| n == "In the List").unwrap();
         assert_eq!(list.1[0], line("list.arrows", &["↑↓"], "Move through the list"), "the fixed keys first");
         let go = g.iter().find(|(n, _)| n == "Go").unwrap();
         let jump = go.1.iter().find(|l| l.id == "go.jump").unwrap();
