@@ -1,5 +1,6 @@
 //! Searching the board (VEL-67): SearchPosts `{query, limit: 60}`, as the Swift Mac app asks it, read as its
-//! V1Models.search reads the answer. Asked on the posts' loader, as a person waits on it. The last few searches are
+//! V1Models.search reads the answer. One channel's posts are asked for with `channel`, its id: the words' `in:#name`
+//! is Next's own way to write it (core reads no `in:`, since names repeat), taken out of what's sent ([`placed`]). Asked on the posts' loader, as a person waits on it. The last few searches are
 //! kept by their words, so going back to earlier words shows their answer at once while it's asked again; a search
 //! that fails keeps the answer it had. SearchPosts is one of the reads a read-only Next makes (pointman-client's
 //! READS: it notes which tasks it showed you, for search's ranking, and changes nothing anyone sees).
@@ -9,7 +10,7 @@ use std::collections::VecDeque;
 use pointman_client::Client;
 use serde_json::json;
 
-use next_board::{ListLoad, SEARCH_LIMIT, SearchFile, SearchPost, SearchResults, SearchTask, SearchThread, pb, post_text};
+use next_board::{Channel, ListLoad, SEARCH_LIMIT, SearchFile, SearchPost, SearchResults, SearchTask, SearchThread, pb, post_text};
 
 use crate::{Shared, call_as, failed};
 
@@ -63,24 +64,82 @@ pub(crate) fn sent(query: &str) -> Option<String> {
     (!q.trim().is_empty()).then(|| q.trim_end().to_string())
 }
 
+/// Where a query's `in:` says to look: one of your channels, a name none of them has, or everywhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum In {
+    Everywhere,
+    Channel(String),
+    Unknown,
+}
+
+/// A query's words without its `in:` filters, and the channel the last of them names (`in:#ops`, `in:"Release 18"`,
+/// `in:ch_40`), as the app's search bar writes one. A name several of your channels have is the first of them in
+/// `channels` (the one with the newest post: the list comes newest first).
+pub(crate) fn placed(query: &str, channels: &[Channel]) -> (String, In) {
+    let mut words = String::new();
+    let mut named: Option<String> = None;
+    let mut at = 0;
+    let mut word_start = true;
+    while let Some(c) = query[at..].chars().next() {
+        if word_start && query[at..].get(..3).is_some_and(|k| k.eq_ignore_ascii_case("in:")) {
+            let rest = &query[at + 3..];
+            let len = match rest.strip_prefix('"').and_then(|r| r.find('"')) {
+                Some(close) => close + 2,
+                None => rest.find(char::is_whitespace).unwrap_or(rest.len()),
+            };
+            if len > 0 {
+                named = Some(rest[..len].trim_matches('"').trim_start_matches('#').to_string());
+                at += 3 + len;
+                word_start = false;
+                continue;
+            }
+        }
+        word_start = c.is_whitespace();
+        words.push(c);
+        at += c.len_utf8();
+    }
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let place = match named {
+        None => In::Everywhere,
+        Some(n) => channels
+            .iter()
+            .find(|c| c.id == n || c.name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&n)))
+            .map_or(In::Unknown, |c| In::Channel(c.id.clone())),
+    };
+    (words, place)
+}
+
 /// Asks core, and keeps the answer under the words as they were asked. A failure is the search's own (shown on its
-/// screen), not the board's: it's said in the log and in the search's load.
+/// screen), not the board's: it's said in the log and in the search's load. A channel none of yours is named for
+/// finds nothing, without asking.
 pub(crate) fn search_of(shared: &Shared, client: &Client, query: &str) -> Result<(), String> {
-    let Some(q) = sent(query) else { return Ok(()) };
-    let got = match call_as::<pb::SearchPostsResponse>(client, "SearchPosts", json!({"query": q, "limit": SEARCH_LIMIT})) {
-        Ok(got) => Ok(results_of(&got)),
-        Err(e) => {
-            eprintln!("pointman-next: searching for {q:?}: {e}");
-            Err(failed(&e))
+    let channels = shared.state.lock().unwrap().channels.clone();
+    let (words, place) = placed(query, &channels);
+    let Some(q) = sent(&words) else { return Ok(()) };
+    let mut ask = json!({"query": q, "limit": SEARCH_LIMIT});
+    let got = match &place {
+        In::Unknown => Ok(SearchResults::default()),
+        place => {
+            if let In::Channel(id) = place {
+                ask["channel"] = json!({"id": id});
+            }
+            match call_as::<pb::SearchPostsResponse>(client, "SearchPosts", ask) {
+                Ok(got) => Ok(results_of(&got)),
+                Err(e) => {
+                    eprintln!("pointman-next: searching for {q:?}: {e}");
+                    Err(failed(&e))
+                }
+            }
         }
     };
     shared.state.lock().unwrap().searches.answered(query, got);
     Ok(())
 }
 
-/// Core's answer as V1Models.search reads it: posts best first, each by its author in `linked.members`; threads with
-/// their matching posts (one without a channel is dropped, as Swift's); files and tasks by their summaries in `linked`
-/// (an item that isn't a task, an epic, is dropped, as Swift's `linked.task`).
+/// Core's answer as V1Models.search reads it: posts best first, each by its author in `linked.members`; the channels
+/// they're in, each with its matching posts (a [`SearchThread`] holds a channel: its `title` is the channel's name, a
+/// DM's its people, and its `channel` is empty, there being nothing above a channel); files and tasks by their
+/// summaries in `linked` (an item that isn't a task, an epic, is dropped, as Swift's `linked.task`).
 pub(crate) fn results_of(got: &pb::SearchPostsResponse) -> SearchResults {
     let linked = got.linked.as_option();
     let members = linked.map_or(&[][..], |l| l.members.as_slice());
@@ -94,7 +153,7 @@ pub(crate) fn results_of(got: &pb::SearchPostsResponse) -> SearchResults {
             let author_name = m.map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| author.clone());
             SearchPost {
                 id: p.id.clone(),
-                thread: p.thread.as_option().map(|t| t.id.clone()).unwrap_or_default(),
+                thread: p.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(),
                 author,
                 author_name,
                 agent: m.is_some_and(|m| m.kind.to_i32() == 2),
@@ -104,12 +163,11 @@ pub(crate) fn results_of(got: &pb::SearchPostsResponse) -> SearchResults {
         })
         .collect();
     let threads = got
-        .threads
+        .channels
         .iter()
-        .filter_map(|t| {
-            let channel = t.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty())?;
-            let post_ids = posts.iter().filter(|p| p.thread == t.id).map(|p| p.id.clone()).collect();
-            Some(SearchThread { id: t.id.clone(), title: t.title.clone(), channel, post_ids })
+        .map(|c| {
+            let post_ids = posts.iter().filter(|p| p.thread == c.id).map(|p| p.id.clone()).collect();
+            SearchThread { id: c.id.clone(), title: next_board::title(c), channel: String::new(), post_ids }
         })
         .collect();
     let summaries = linked.map_or(&[][..], |l| l.files.as_slice());
@@ -147,8 +205,8 @@ mod tests {
     use super::*;
     use crate::LiveBoard;
 
-    /// Core's answer for "release": two posts in one thread (one by an agent), a thread with no channel, a file, a
-    /// task and an epic.
+    /// Core's answer for "release": two posts in one channel (one by an agent), a post in a DM, a file, a task and an
+    /// epic.
     fn release() -> Value {
         json!({
             "posts": [
@@ -159,7 +217,8 @@ mod tests {
                 {"id": "post_9", "channel": {"id": "ch_9"}, "author": {"id": "mem_3", "name": "ghost"},
                  "createdAt": "2026-11-07T07:00:00Z", "blocks": [{"text": {"markdown": "release notes"}}]}
             ],
-            "threads": [{"id": "ch_1", "channel": {"id": "grp_1"}, "title": "Release 18"}, {"id": "ch_9", "title": "No channel"}],
+            "channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "Release 18"},
+                         {"id": "ch_9", "kind": "KIND_DM", "members": [{"id": "mem_3", "name": "ghost"}, {"id": "mem_1", "name": "james"}]}],
             "files": [{"id": "file_1"}],
             "items": [{"id": "task_7"}, {"id": "epic_2"}],
             "linked": {
@@ -182,11 +241,30 @@ mod tests {
                            ("post_9", "ghost", "ghost", false, "ch_9")], "best first, by their linked members, else the ref's name");
         assert_eq!(r.posts[0].text, "Release 18 is **out**");
         assert!(r.posts[0].at > r.posts[1].at);
-        assert_eq!(r.threads, [SearchThread { id: "ch_1".into(), title: "Release 18".into(), channel: "grp_1".into(),
-                                              post_ids: vec!["post_2".into(), "post_1".into()] }], "one without a channel is dropped");
+        assert_eq!(r.threads, [SearchThread { id: "ch_1".into(), title: "Release 18".into(), channel: String::new(),
+                                              post_ids: vec!["post_2".into(), "post_1".into()] },
+                               SearchThread { id: "ch_9".into(), title: "ghost, james".into(), channel: String::new(), post_ids: vec!["post_9".into()] }],
+                   "each channel with its posts; a DM by its people");
         assert_eq!(r.files, [SearchFile { id: "file_1".into(), name: "release-notes.pdf".into(), kind: "document".into(), thumb_url: None }]);
         assert_eq!(r.tasks, [SearchTask { id: "task_7".into(), task_ref: "VEL-18".into(), title: "Release 18".into(), state: "Done".into() }],
                    "tasks only, as Swift's linked.task");
+    }
+
+    #[test]
+    fn in_names_one_of_your_channels_and_leaves_the_words() {
+        let channels: Vec<Channel> = serde_json::from_value(json!([
+            {"id": "ch_7", "kind": "KIND_CHANNEL", "name": "ops"},
+            {"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Release 18"},
+            {"id": "ch_2", "kind": "KIND_CHANNEL", "name": "ops"}
+        ]))
+        .unwrap();
+        assert_eq!(placed("deploy from:@james", &channels), ("deploy from:@james".into(), In::Everywhere));
+        assert_eq!(placed("deploy in:#ops has:file", &channels), ("deploy has:file".into(), In::Channel("ch_7".into())), "the first so named");
+        assert_eq!(placed(r#"IN:"release 18" notes"#, &channels), ("notes".into(), In::Channel("ch_3".into())));
+        assert_eq!(placed("notes in:ch_2", &channels), ("notes".into(), In::Channel("ch_2".into())), "by its id");
+        assert_eq!(placed("in:#a x in:#ops", &channels), ("x".into(), In::Channel("ch_7".into())), "written twice: the last");
+        assert_eq!(placed("x in:#nowhere", &channels), ("x".into(), In::Unknown));
+        assert_eq!(placed("login: xin:#ops in:", &channels), ("login: xin:#ops in:".into(), In::Everywhere), "not a filter");
     }
 
     #[test]
@@ -246,7 +324,7 @@ mod tests {
         assert_eq!(b.search_load("release"), ListLoad::Loading);
         wait("release never came", || b.search_load("release") == ListLoad::Loaded);
         let r = b.search_results("release").unwrap();
-        assert_eq!((r.posts.len(), r.threads.len(), r.files.len(), r.tasks.len()), (3, 1, 1, 1));
+        assert_eq!((r.posts.len(), r.threads.len(), r.files.len(), r.tasks.len()), (3, 2, 1, 1));
         b.search("deploy");
         wait("deploy never came", || b.search_load("deploy") == ListLoad::Loaded);
         assert_eq!(b.search_results("deploy"), Some(SearchResults::default()));

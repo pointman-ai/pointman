@@ -295,14 +295,14 @@ mod tests {
     }
 
     fn page(url: &str) -> Value {
-        json!({"kind": "page", "url": url, "thread": "ch_28818", "opened_by": "velocity"})
+        json!({"kind": "page", "url": url, "channel": "ch_28818", "opened_by": "velocity"})
     }
 
     /// One window: the thread beside a split of a page and a shell; a second tab with Linear's board.
     fn layout(version: i64) -> Value {
         json!({"version": version, "updatedBy": {"id": "mem_20805"}, "windows": [{"tab": 0, "tabs": [
             {"title": "Panes", "root": {"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
-                {"pane": {"kind": "thread", "thread": "ch_28818"}},
+                {"pane": {"kind": "channel", "channel": "ch_28818"}},
                 {"split": {"axis": "AXIS_V", "children": [
                     {"pane": page("https://github.com/pointman-ai/pointman/pull/42")},
                     {"pane": {"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/vel29", "driver": "velocity"}, "ref": "r1", "opened_by": "velocity"}}]}}]}}},
@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn the_panes_come_in_reading_order_through_every_split_and_tab() {
         let kinds: Vec<String> = panes(&layout(3)).iter().map(|p| p["kind"].as_str().unwrap().to_string()).collect();
-        assert_eq!(kinds, ["thread", "page", "terminal", "extension"]);
+        assert_eq!(kinds, ["channel", "page", "terminal", "extension"]);
         assert_eq!(version(&layout(3)), 3);
         assert_eq!(version(&json!({"version": "7"})), 7, "a string, as protobuf's JSON may send a number");
         assert_eq!(updated_by(&layout(3)), Some("mem_20805"));

@@ -503,7 +503,7 @@ mod tests {
     #[test]
     fn a_panes_instructions_are_its_specs_text_and_who_opened_it() {
         let spec = |v: Value| v.as_object().cloned().unwrap();
-        let i = instructions(&spec(json!({"kind": "thread", "thread": "ch_120", "opened_by": "board", "instructions": "Ship what's green."})));
+        let i = instructions(&spec(json!({"kind": "channel", "channel": "ch_120", "opened_by": "board", "instructions": "Ship what's green."})));
         assert_eq!(i, Some(Instructions { text: "Ship what's green.".into(), by: Some("board".into()) }));
         assert_eq!(instructions(&spec(json!({"instructions": " \n "}))), None, "only spaces: none");
         assert_eq!(instructions(&spec(json!({"opened_by": "board"}))), None);

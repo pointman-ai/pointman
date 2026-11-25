@@ -315,7 +315,7 @@ start_app() {
     # @board (panels.json beside its settings, in the Mac app's shape)
     if [[ "${current:-}" == g_instructions_pane_card ]]; then
         cat > "$work/state/panels.json" <<'JSON'
-{"tree":{"leaf":{"_0":{"id":"A1111111-1111-4111-8111-111111111111","content":{"kind":"thread","thread":28818,"pane":{"kind":"thread","thread":"ch_28818","opened_by":"board","instructions":"Check what's waiting to ship. Ship what's green; ask me in the thread about anything red."}}}}},"focused":"A1111111-1111-4111-8111-111111111111","layouts":[{"id":"C3333333-3333-4333-8333-333333333333","name":"Chat","tree":{"leaf":{"_0":{"id":"D4444444-4444-4444-8444-444444444444"}}}}],"current":0}
+{"tree":{"leaf":{"_0":{"id":"A1111111-1111-4111-8111-111111111111","content":{"kind":"thread","thread":28818,"pane":{"kind":"channel","channel":"ch_28818","opened_by":"board","instructions":"Check what's waiting to ship. Ship what's green; ask me in the thread about anything red."}}}}},"focused":"A1111111-1111-4111-8111-111111111111","layouts":[{"id":"C3333333-3333-4333-8333-333333333333","name":"Chat","tree":{"leaf":{"_0":{"id":"D4444444-4444-4444-8444-444444444444"}}}}],"current":0}
 JSON
     fi
     # the updates' list is the built-in fixture's; only g_updates_prompt runs as a numbered build (POINTMAN_NEXT_BUILD),

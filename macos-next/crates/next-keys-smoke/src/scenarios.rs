@@ -3977,7 +3977,7 @@ fn g_instructions_pane_card(cx: &mut TestAppContext) {
     let number = thread.trim_start_matches("ch_").parse::<i64>().expect("a thread number");
     let spec = |words: &str| {
         serde_json::json!({"kind": "thread", "thread": number,
-            "pane": {"kind": "thread", "thread": thread, "opened_by": "board", "instructions": words}})
+            "pane": {"kind": "channel", "channel": thread, "opened_by": "board", "instructions": words}})
         .as_object()
         .cloned()
     };
