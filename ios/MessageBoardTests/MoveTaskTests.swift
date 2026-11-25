@@ -4,9 +4,9 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Moving a task to another project (MB-627; James, thread 5918 [19407]; core's MB-625): the MoveTask each pick sends,
+/// Moving a task to another project (MB-627; James, channel 5918 [19407]; core's MB-625): the MoveTask each pick sends,
 /// with its revision; a stale one's 409 and core's refusals in its words; the card's new ref at once, both boards following `item.moved`; the old ref still
-/// opening it; its own thread kept; and the picker's rows and words.
+/// opening it; its own channel kept; and the picker's rows and words.
 @MainActor
 final class MoveTaskTests: XCTestCase {
     // MARK: the move
@@ -109,14 +109,14 @@ final class MoveTaskTests: XCTestCase {
         XCTAssertTrue(projects.boards["MB"]?.contains("item_1") ?? false)
     }
 
-    // MARK: the old ref, and its own thread
+    // MARK: the old ref, and its own channel
 
     /// A link to the old ref (pointman://item/MB-1) opens the card, which core answers with VOICE-7: the card learns MB-1
     /// is it, and opens its own thread, still thr_868 in MB's channel (cairn, thread 5918), not one found by project.
-    func testTheOldRefOpensItsCardOnItsOwnThread() async throws {
+    func testTheOldRefOpensItsCardOnItsOwnChannel() async throws {
         let (model, _) = try await board("oldref")
         await model.moveTask("item_1", to: "VOICE", under: nil)
-        XCTAssertEqual(model.projects.items["item_1"]?.threadKey, "thr_868")
+        XCTAssertEqual(model.projects.items["item_1"]?.channelKey, "thr_868")
         XCTAssertEqual(AppModel.route(for: try XCTUnwrap(URL(string: "pointman://item/MB-1"))), .item("MB-1"))
 
         // a fresh app, as after a relaunch: nothing known, the link names MB-1
@@ -131,7 +131,7 @@ final class MoveTaskTests: XCTestCase {
         window.isHidden = true
         let it = try XCTUnwrap(fresh.projects.item("MB-1"))
         XCTAssertEqual(it.ref, "VOICE-7")
-        XCTAssertEqual(ProjectItemView.number(it.threadKey), 868)
+        XCTAssertEqual(ProjectItemView.number(it.channelKey), 868)
 
         // and a task that needs MB-1 finds it there too (lookUp, by the ref it names)
         let (needs, _) = try await board("oldref-needs", moved: true)
@@ -208,7 +208,7 @@ final class MoveTaskTests: XCTestCase {
     }
 
     /// The Roadmap's initiative heading opens its initiative from its menu, by core's id as a post's link to it has it;
-    /// Other projects isn't one, so it has none (loupe, thread 22629 [23054]).
+    /// Other projects isn't one, so it has none (loupe, channel 22629 [23054]).
     func testTheRoadmapsInitiativeHeadingHasItsLink() {
         let growth = GanttRow(id: "initiative:item_7", kind: .initiative, title: "Growth")
         XCTAssertEqual(GanttNameRow.initiative(growth), "init_7")
@@ -291,7 +291,7 @@ final class MoveTaskTests: XCTestCase {
 
     // MARK: a stand-in core
 
-    /// MB's board: MB-1 In progress (revision 3, in a sprint and a milestone, its own thread thr_868) with MB-5 under it
+    /// MB's board: MB-1 In progress (revision 3, in a sprint and a milestone, its own channel thr_868) with MB-5 under it
     /// and MB-6 under that; MB-2 Todo. VOICE's: the epic VOICE-3 (open), VOICE-4 (done), the task VOICE-5; its next ref
     /// VOICE-7. GTM's refuses moves (archived meanwhile); a guest's moves are refused. `moved`: MB-1 is VOICE-7 already.
     private func board(_ name: String, role: String = "owner", moved: Bool = false) async throws -> (AppModel, MoveCore) {
@@ -321,13 +321,13 @@ final class MoveTaskTests: XCTestCase {
 
     /// A task or an epic as GetTask, ListTasks and MoveTask answer it (a level's own message, its shared fields in its
     /// Work): `parent` an item it's under (a task's `parentTask`, else an epic), its sprint and milestone by their ids,
-    /// its own thread, and the refs it had (`pastRefs`).
+    /// its own channel, and the refs it had (`pastRefs`).
     nonisolated static func item(_ n: Int, ref: String, title: String, project: String, level: String = "task", state: String = "In progress",
                                  category: String = "active", parent: String? = nil, parentLevel: String = "task", sprint: Int? = nil,
-                                 milestone: Int? = nil, thread: Int? = nil, rank: String = "a", revision: Int = 1,
+                                 milestone: Int? = nil, channel: Int? = nil, rank: String = "a", revision: Int = 1,
                                  former: [String] = []) -> [String: Any] {
         var work: [String: Any] = [:]
-        if let thread { work["thread"] = Typed.id("thr", thread) }
+        if let channel { work["thread"] = Typed.id("thr", channel) }
         var extra: [String: Any] = [:]
         if let parent, let p = BoardV1.idNumber(parent) { extra[parentLevel == "epic" ? "epic" : "parentTask"] = Typed.id(parentLevel, p) }
         if let sprint { extra["sprint"] = Typed.id("sprint", sprint) }
@@ -362,7 +362,7 @@ private struct MyWorkSheetBackdrop: View {
 final class MoveCore: @unchecked Sendable {
     struct Item { var n: Int; var ref: String; var title: String; var project: String; var level = "task"; var state = "In progress"
         var category = "active"; var parent: String? = nil; var sprint: Int? = nil; var milestone: Int? = nil
-        var thread: Int? = nil; var rank = "a"; var revision = 1; var former: [String] = [] }
+        var channel: Int? = nil; var rank = "a"; var revision = 1; var former: [String] = [] }
 
     private let state = Locked<(items: [Item], next: [String: Int], moves: [String])>(([], [:], []))
     let role: String
@@ -371,7 +371,7 @@ final class MoveCore: @unchecked Sendable {
         self.role = role
         state.withLock {
             $0.items = [
-                Item(n: 1, ref: "MB-1", title: "Ship the relay", project: "MB", sprint: 4, milestone: 2, thread: 868, rank: "a", revision: 3),
+                Item(n: 1, ref: "MB-1", title: "Ship the relay", project: "MB", sprint: 4, milestone: 2, channel: 868, rank: "a", revision: 3),
                 Item(n: 2, ref: "MB-2", title: "Watch the relay", project: "MB", state: "Todo", category: "todo", rank: "b"),
                 Item(n: 5, ref: "MB-5", title: "Relay logs", project: "MB", state: "Todo", category: "todo", parent: "item_1", rank: "c"),
                 Item(n: 6, ref: "MB-6", title: "Relay alerts", project: "MB", state: "Backlog", category: "backlog", parent: "item_5", rank: "d"),
@@ -414,7 +414,7 @@ final class MoveCore: @unchecked Sendable {
     private func json(_ i: Item) -> [String: Any] {
         let parentLevel = state.withLock { s in s.items.first { "item_\($0.n)" == i.parent }?.level } ?? "task"
         return MoveTaskTests.item(i.n, ref: i.ref, title: i.title, project: i.project, level: i.level, state: i.state, category: i.category,
-                                  parent: i.parent, parentLevel: parentLevel, sprint: i.sprint, milestone: i.milestone, thread: i.thread,
+                                  parent: i.parent, parentLevel: parentLevel, sprint: i.sprint, milestone: i.milestone, channel: i.channel,
                                   rank: i.rank, revision: i.revision, former: i.former)
     }
 

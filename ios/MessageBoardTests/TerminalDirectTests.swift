@@ -9,7 +9,7 @@ import XCTest
 #endif
 
 /// Direct paths and resume (Support/TerminalDirect.swift; docs/dev/terminals.md, "Direct paths" and
-/// "Resume"; thread 6653): the attach as the node checks it (vectors from Python's hmac and hashlib), the
+/// "Resume"; channel 6653): the attach as the node checks it (vectors from Python's hmac and hashlib), the
 /// race, a bad proof, frames in seq order across paths, acks, falling back to core and attaching again, a
 /// resume's epochs, all against fake listeners; and attaches over a real WebSocket on 127.0.0.1. Nothing
 /// here reaches the board, the Keychain or ~/.config. Compiled into the Mac's tests too.
@@ -67,7 +67,7 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertNil(DirectInfo(.init(addrs: ["10.0.0.2"], port: 70000)))
         let many = try XCTUnwrap(DirectInfo(.init(addrs: (1...12).map { "10.0.0.\($0)" }, port: 7744)))
         XCTAssertEqual(many.addrs.count, 8)
-        // iroh alone, with the listener off or its port taken (thread 6653 [7003]): no 127.0.0.1, no home address
+        // iroh alone, with the listener off or its port taken (channel 6653 [7003]): no 127.0.0.1, no home address
         let irohOnly = try XCTUnwrap(DirectInfo(.init(iroh: "1c37f66e", relay: "https://relay.example/")))
         XCTAssertNil(irohOnly.port)
         XCTAssertEqual(irohOnly.iroh, "1c37f66e")
@@ -693,7 +693,7 @@ final class TerminalDirectTests: XCTestCase {
         }
         let node: Endpoint
         do { node = try await endpoint([IrohPaths.alpn]) } catch where "\(error)".contains("Operation not permitted") {
-            // the Mac app's sandbox, without network.server, can't bind iroh's UDP socket (thread 6653): the iOS run covers this
+            // the Mac app's sandbox, without network.server, can't bind iroh's UDP socket (channel 6653): the iOS run covers this
             throw XCTSkip("This test host can't bind a UDP socket.")
         }
         let app = try await endpoint([])
@@ -900,7 +900,7 @@ final class TerminalDirectTests: XCTestCase {
     // MARK: - resume (docs/dev/terminals.md, "Resume")
 
     /// Epoch n's key is HKDF-SHA256(terminal key, no salt, "pointman-term-epoch-v1" ‖ n as BE u32), and a
-    /// path's attach key comes from the epoch's: the node's vectors (ttydirect, thread 6653 [6739]).
+    /// path's attach key comes from the epoch's: the node's vectors (ttydirect, channel 6653 [6739]).
     func testEpochKeys() {
         let base = TermCipher(key: SymmetricKey(data: Data(repeating: 9, count: 32)))
         func hex(_ c: TermCipher) -> String { c.raw.map { String(format: "%02x", $0) }.joined() }

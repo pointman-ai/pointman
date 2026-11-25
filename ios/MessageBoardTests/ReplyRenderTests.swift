@@ -2,8 +2,8 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Renders of replies and side threads (docs/dev/replies.md), as the screens draw them from a stand-in core: a thread
-/// whose posts have quotes and a side thread's line, the side thread open (beside the thread in the iPad's tiles,
+/// Renders of replies and threads (docs/dev/replies.md), as the screens draw them from a stand-in core: a channel
+/// whose posts have quotes and a thread's line, the thread open (beside the channel in the iPad's tiles,
 /// pushed in on the iPhone), and the inbox's For you, light and dark (its Pinned tab: PostPinsTests). PNGs go to REPLY_RENDER_DIR
 /// (TEST_RUNNER_REPLY_RENDER_DIR); without it, skipped.
 @MainActor
@@ -17,76 +17,76 @@ final class ReplyRenderTests: XCTestCase {
          Typed.member(3, "replycore", name: "Replycore")]
     }
 
-    /// A typed post in thread 649 (or `thread`), with what it answers (`extra`: replyTo, sideOf, alsoInThread).
-    private func post(_ id: Int, _ by: Int, _ text: String, minute: Int, _ extra: [String: Any] = [:], thread: Int = 649) -> [String: Any] {
-        Typed.post(id, thread: thread, author: by, text: text, at: "2026-10-18T04:\(String(format: "%02d", minute)):00Z", extra: extra)
+    /// A typed post in channel 649 (or `channel`), with what it answers (`extra`: replyTo, sideOf, alsoInThread).
+    private func post(_ id: Int, _ by: Int, _ text: String, minute: Int, _ extra: [String: Any] = [:], channel: Int = 649) -> [String: Any] {
+        Typed.post(id, channel: channel, author: by, text: text, at: "2026-10-18T04:\(String(format: "%02d", minute)):00Z", extra: extra)
     }
 
     /// What a post answers, by its id: its quote comes from the answered post's summary in Linked.
     private func quote(_ id: Int) -> [String: Any] { ["replyTo": Typed.id("post", id)] }
-    private func side(_ root: Int, _ extra: [String: Any] = [:]) -> [String: Any] {
+    private func thread(_ root: Int, _ extra: [String: Any] = [:]) -> [String: Any] {
         extra.merging(["sideOf": Typed.id("post", root)]) { a, _ in a }
     }
 
     /// the posts the quotes name, as Linked summarizes them
     private var quoted: [[String: Any]] {
-        [Typed.postSummary(649, thread: 649, author: 1, preview: "Busy threads lose track"),
-         Typed.postSummary(901, thread: 649, author: 2, preview: "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads."),
-         Typed.postSummary(906, thread: 649, author: 1, preview: "Keep docs in Spacesheep please.")]
+        [Typed.postSummary(649, channel: 649, author: 1, preview: "Busy threads lose track"),
+         Typed.postSummary(901, channel: 649, author: 2, preview: "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads."),
+         Typed.postSummary(906, channel: 649, author: 1, preview: "Keep docs in Spacesheep please.")]
     }
 
-    private func linked(threads: [[String: Any]] = []) -> [String: Any] {
-        Typed.linked(members: people, threads: [Typed.threadSummary(649, title: "UI/UX")] + threads,
-                     channels: [Typed.channelSummary(3, name: "board-eng"), Typed.channelSummary(9, name: "replycore", kind: "dm")],
+    private func linked(channels: [[String: Any]] = []) -> [String: Any] {
+        Typed.linked(members: people, channels: [Typed.channelSummary(649, title: "UI/UX")] + channels,
+                     oldChannels: [Typed.oldChannelSummary(3, name: "board-eng"), Typed.oldChannelSummary(9, name: "replycore", kind: "dm")],
                      posts: quoted)
     }
 
-    /// the thread's main stream: a question with a side thread under it, a quoted answer, and one shown from the side thread
+    /// the channel's main stream: a question with a thread under it, a quoted answer, and one shown from the thread
     private var stream: [[String: Any]] {
         [post(649, james, "Busy threads lose track: can we get reply threads?", minute: 2),
          post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10),
          post(902, james, "Go with the recommended structure.", minute: 21, quote(901)),
          post(908, replycore, "Core's half is pushed: reply_to, side_of and the follows.", minute: 40,
-              side(901, quote(901).merging(["alsoInThread": true]) { a, _ in a })),
+              thread(901, quote(901).merging(["alsoInThread": true]) { a, _ in a })),
         ]
     }
 
-    /// what's around the stream's posts: 901's side thread
+    /// what's around the stream's posts: 901's thread
     private var streamActivity: [[String: Any]] {
         [["post": Typed.id("post", 901),
           "side": ["count": 3, "lastAt": at, "last": Typed.id("post", 907), "people": [Typed.id("mem", 3), Typed.id("mem", 1)], "unread": 1]]]
     }
 
-    /// the side thread under post 901: its root, then its replies, one answering another
+    /// the thread under post 901: its root, then its replies, one answering another
     private var sidePosts: [[String: Any]] {
         [post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10),
-         post(905, replycore, "Taking your schema names as they are.", minute: 30, side(901, quote(901))),
-         post(906, james, "Keep docs in Spacesheep please.", minute: 33, side(901)),
-         post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, side(901, quote(906))),
+         post(905, replycore, "Taking your schema names as they are.", minute: 30, thread(901, quote(901))),
+         post(906, james, "Keep docs in Spacesheep please.", minute: 33, thread(901)),
+         post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, thread(901, quote(906))),
         ]
     }
 
-    private var threadOut: [String: Any] {
-        Typed.thread(649, title: "UI/UX", replies: 3, extra: ["createdAt": "2026-10-18T04:02:00Z", "lastPostAt": at])
+    private var channelOut: [String: Any] {
+        Typed.channel(649, title: "UI/UX", replies: 3, extra: ["createdAt": "2026-10-18T04:02:00Z", "lastPostAt": at])
     }
 
     private func inboxItem(_ why: String, _ p: [String: Any], unread: Bool) -> [String: Any] {
         ["post": p, "why": "WHY_\(why.uppercased())", "unread": unread]
     }
 
-    /// A model on a stand-in core that answers the typed calls; `unread`: the thread's posts you haven't read. `reply`: a
-    /// reply posted is answered after 400 ms as core answers one, with these words, in the side thread from then on.
+    /// A model on a stand-in core that answers the typed calls; `unread`: the channel's posts you haven't read. `reply`: a
+    /// reply posted is answered after 400 ms as core answers one, with these words, in the thread from then on.
     private func model(unread: Int = 0, reply: String? = nil, more: Int = 0) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://replies-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"me": {"id": "mem_5", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
-        var head = threadOut
+        var head = channelOut
         head["unread"] = unread
-        let thread: [String: Any] = ["thread": head, "posts": stream, "activity": streamActivity, "linked": linked()]
-        let replied = reply.map { text in post(909, james, text, minute: 39, side(901, quote(901))) }
+        let channel: [String: Any] = ["thread": head, "posts": stream, "activity": streamActivity, "linked": linked()]
+        let replied = reply.map { text in post(909, james, text, minute: 39, thread(901, quote(901))) }
         let posted = Locked(false)
         let sideAll = sidePosts + (0..<more).map {                 // more replies than a screen shows
-            post(920 + $0, $0 % 2 == 0 ? self.james : self.loupe, "Reply \($0 + 4) in the side thread, one line of it.", minute: 40, side(901))
+            post(920 + $0, $0 % 2 == 0 ? self.james : self.loupe, "Reply \($0 + 4) in the side thread, one line of it.", minute: 40, thread(901))
         }
         let sideLinked = linked()
         let follows: [String: Any] = [
@@ -94,17 +94,17 @@ final class ReplyRenderTests: XCTestCase {
                          "reason": "REASON_REPLIED", "followedAt": at],
                         ["post": Typed.id("post", 870), "thread": Typed.id("thr", 649), "latest": Typed.id("post", 871), "done": true,
                          "reason": "REASON_STARTED", "followedAt": at]],
-            "linked": Typed.linked(members: people, threads: [Typed.threadSummary(649, title: "UI/UX")], posts: quoted + [
-                Typed.postSummary(907, thread: 649, author: 2, preview: "Done: the spec is a page of the same site."),
-                Typed.postSummary(870, thread: 649, author: 3, preview: "Should agents' answers default to the side thread that woke them?"),
-                Typed.postSummary(871, thread: 649, author: 1, preview: "Yes, unless they say otherwise.")])]
+            "linked": Typed.linked(members: people, channels: [Typed.channelSummary(649, title: "UI/UX")], posts: quoted + [
+                Typed.postSummary(907, channel: 649, author: 2, preview: "Done: the spec is a page of the same site."),
+                Typed.postSummary(870, channel: 649, author: 3, preview: "Should agents' answers default to the side thread that woke them?"),
+                Typed.postSummary(871, channel: 649, author: 1, preview: "Yes, unless they say otherwise.")])]
         let inbox: [String: Any] = ["unread": 2, "items": [
             inboxItem("reply", post(902, loupe, "Building the recommended structure, phase 1.", minute: 22, quote(649)), unread: true),
-            inboxItem("side", post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, side(901)), unread: true),
+            inboxItem("side", post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, thread(901)), unread: true),
             inboxItem("mention", post(910, replycore, "@james first cut is pushed.", minute: 41), unread: false),
             inboxItem("needs", post(911, loupe, "@james a key clash: which way?", minute: 44), unread: false),
-            inboxItem("dm", post(912, replycore, "Tests and docs come next.", minute: 45, thread: 912), unread: false),   // a DM's: its own thread
-        ], "linked": linked(threads: [Typed.threadSummary(912, channel: 9, title: "Core's tests")])]
+            inboxItem("dm", post(912, replycore, "Tests and docs come next.", minute: 45, channel: 912), unread: false),   // a DM's: its own channel
+        ], "linked": linked(channels: [Typed.channelSummary(912, oldChannel: 9, title: "Core's tests")])]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.contains("/posts?"), path.contains("side_of=") {
@@ -116,7 +116,7 @@ final class ReplyRenderTests: XCTestCase {
                 posted.withLock { $0 = true }
                 return (201, Typed.json(["post": replied, "linked": sideLinked]))
             }
-            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(thread)) }
+            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(channel)) }
             if method == "GET", path.contains("/follows") { return (200, Typed.json(follows)) }
             if method == "GET", path.contains("/inbox") { return (200, Typed.json(inbox)) }
             if method == "GET", path.contains("/needsYou") { return (200, Data("{}".utf8)) }
@@ -129,9 +129,9 @@ final class ReplyRenderTests: XCTestCase {
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        model.threadCache[649] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Typed.json(thread)))
-        model.channels = try [(3, "board-eng", "channel"), (9, "replycore", "dm")].map { id, name, kind in
-            try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+        model.channelCache[649] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetChannelResponse.self, from: Typed.json(channel)))
+        model.oldChannels = try [(3, "board-eng", "channel"), (9, "replycore", "dm")].map { id, name, kind in
+            try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
                 "id": id, "name": name, "kind": kind, "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": name]))
         }
         return model
@@ -172,69 +172,69 @@ final class ReplyRenderTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         if pad {
-            // the thread, and its side thread in a tile beside it
+            // the channel, and its thread in a tile beside it
             try await shoot("thread-side", in: dir) {
                 let model = try self.model()
                 model.columns = true
                 let tiles = try self.tiles()
-                tiles.set(tiles.focused, content: .thread(649))
-                tiles.split(.h, content: .side(649, root: 901))
+                tiles.set(tiles.focused, content: .channel(649))
+                tiles.split(.h, content: .thread(649, root: 901))
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
-            // its side thread inside the thread's own tile, beside it (James, thread 649 [18017]; MB-592): a tile with room
+            // its thread inside the channel's own tile, beside it (James, channel 649 [18017]; MB-592): a tile with room
             // for two side by side, then a narrow one in a split, which stacks them
             try await shoot("side-inside", in: dir, wait: 3) {
                 let model = try self.model()
                 model.columns = true
                 let tiles = try self.tiles()
-                tiles.set(tiles.focused, content: .thread(649))
-                tiles.openSide(SideRef(thread: 649, root: 901))
+                tiles.set(tiles.focused, content: .channel(649))
+                tiles.openThread(ThreadRef(channel: 649, root: 901))
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
             try await shoot("side-inside-stacked", in: dir, wait: 3) {
                 let model = try self.model()
                 model.columns = true
                 let tiles = try self.tiles()
-                tiles.set(tiles.focused, content: .thread(649))
+                tiles.set(tiles.focused, content: .channel(649))
                 tiles.split(.h, content: PanelContent(kind: .inbox))
                 tiles.focus(tiles.tree.leaves[0].id)
-                tiles.openSide(SideRef(thread: 649, root: 901))
+                tiles.openThread(ThreadRef(channel: 649, root: 901))
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
         } else {
             try await shoot("thread", in: dir) {
                 let model = try self.model()
-                return AnyView(NavigationStack { ThreadView(threadId: 649) }.environment(model).environment(try self.tiles()).lookScheme())
+                return AnyView(NavigationStack { ChannelView(channelId: 649) }.environment(model).environment(try self.tiles()).lookScheme())
             }
             try await shoot("side", in: dir) {
                 let model = try self.model()
-                return AnyView(NavigationStack { SideThreadView(thread: 649, root: 901) }.environment(model).environment(try self.tiles()).lookScheme())
+                return AnyView(NavigationStack { ThreadView(channel: 649, root: 901) }.environment(model).environment(try self.tiles()).lookScheme())
             }
         }
-        // a side thread longer than the screen, at its newest reply: its header pinned over the replies (James, thread 649
+        // a thread longer than the screen, at its newest reply: its header pinned over the replies (James, channel 649
         // [17184]; MB-573)
         try await shoot("side-pinned", in: dir, wait: 3) {
             let model = try self.model(more: 16)
             if pad {
                 model.columns = true
                 let tiles = try self.tiles()
-                tiles.set(tiles.focused, content: .thread(649))
-                tiles.split(.h, content: .side(649, root: 901))
+                tiles.set(tiles.focused, content: .channel(649))
+                tiles.split(.h, content: .thread(649, root: 901))
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
-            return AnyView(NavigationStack { SideThreadView(thread: 649, root: 901) }.environment(model).environment(try self.tiles()).lookScheme())
+            return AnyView(NavigationStack { ThreadView(channel: 649, root: 901) }.environment(model).environment(try self.tiles()).lookScheme())
         }
-        // a post a jump landed on (James, thread 649 [14218]): the highlight, and its bar on the leading edge
+        // a post a jump landed on (James, channel 649 [14218]): the highlight, and its bar on the leading edge
         try await shoot("landed", in: dir, wait: 3) {
             let model = try self.model()
             if pad {
                 model.columns = true
-                model.detailRoot = .thread(649, focus: 902)
+                model.detailRoot = .channel(649, focus: 902)
                 let tiles = try self.tiles()
-                tiles.set(tiles.focused, content: .thread(649))
+                tiles.set(tiles.focused, content: .channel(649))
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
-            return AnyView(NavigationStack { ThreadView(threadId: 649, focus: 902) }.environment(model).environment(try self.tiles()).lookScheme())
+            return AnyView(NavigationStack { ChannelView(channelId: 649, focus: 902) }.environment(model).environment(try self.tiles()).lookScheme())
         }
         try await shoot("inbox", in: dir) {
             let model = try self.model()
@@ -242,9 +242,9 @@ final class ReplyRenderTests: XCTestCase {
         }
     }
 
-    /// Where opening a thread lands (MB-572; James, thread 649 [17099]), marked as a jump's post is: on the iPhone a thread
-    /// pushed in at its newest post, one with posts you hadn't read at the first of them, and a side thread at its newest
-    /// reply; on the iPad a thread picked in the list at its newest post in its tile, and its side thread beside it. PNGs go
+    /// Where opening a channel lands (MB-572; James, channel 649 [17099]), marked as a jump's post is: on the iPhone a channel
+    /// pushed in at its newest post, one with posts you hadn't read at the first of them, and a thread at its newest
+    /// reply; on the iPad a channel picked in the list at its newest post in its tile, and its thread beside it. PNGs go
     /// to OPEN_RENDER_DIR (TEST_RUNNER_OPEN_RENDER_DIR); without it, skipped.
     func testRenderOpenMarks() async throws {
         guard let dir = ProcessInfo.processInfo.environment["OPEN_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
@@ -255,40 +255,40 @@ final class ReplyRenderTests: XCTestCase {
             try await shoot("open-newest", in: dir, wait: 3) {
                 let model = try self.model()
                 model.columns = true
-                model.show(.thread(649))                    // its row in the list
+                model.show(.channel(649))                    // its row in the list
                 let tiles = try self.tiles()
-                tiles.set(tiles.focused, content: .thread(649))
+                tiles.set(tiles.focused, content: .channel(649))
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
             try await shoot("open-side", in: dir, wait: 3) {
                 let model = try self.model()
                 model.columns = true
-                model.show(.thread(649))
+                model.show(.channel(649))
                 let tiles = try self.tiles()
-                tiles.set(tiles.focused, content: .thread(649))
-                tiles.split(.h, content: .side(649, root: 901))
+                tiles.set(tiles.focused, content: .channel(649))
+                tiles.split(.h, content: .thread(649, root: 901))
                 return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
             }
         } else {
             try await shoot("open-newest", in: dir, wait: 3) {
-                AnyView(NavigationStack { ThreadView(threadId: 649) }.environment(try self.model()).environment(try self.tiles()).lookScheme())
+                AnyView(NavigationStack { ChannelView(channelId: 649) }.environment(try self.model()).environment(try self.tiles()).lookScheme())
             }
             try await shoot("open-unread", in: dir, wait: 3) {
-                AnyView(NavigationStack { ThreadView(threadId: 649) }.environment(try self.model(unread: 2)).environment(try self.tiles())
+                AnyView(NavigationStack { ChannelView(channelId: 649) }.environment(try self.model(unread: 2)).environment(try self.tiles())
                     .lookScheme())
             }
             try await shoot("open-side", in: dir, wait: 3) {
-                AnyView(NavigationStack { SideThreadView(thread: 649, root: 901) }.environment(try self.model())
+                AnyView(NavigationStack { ThreadView(channel: 649, root: 901) }.environment(try self.model())
                     .environment(try self.tiles()).lookScheme())
             }
         }
     }
 }
 
-/// A long reply sent in a side thread (James, thread 1018 [16905]: "pasting and sending this message caused the thread to
-/// scroll down a lot and (I guess due to auto collapse behind show more) the thread disappeared"): 40 lines of Terminal
+/// A long reply sent in a thread (James, channel 1018 [16905]: "pasting and sending this message caused the channel to
+/// scroll down a lot and (I guess due to auto collapse behind show more) the channel disappeared"): 40 lines of Terminal
 /// output in a code block, as in [16899], sent with the reply box's Send, core answering after 400 ms. From Send on, the
-/// side thread's scroll view is read every 50 ms; the screen as it goes goes to REPLY_RENDER_DIR as
+/// thread's scroll view is read every 50 ms; the screen as it goes goes to REPLY_RENDER_DIR as
 /// iphone-side-long-<ms>.png, the readings as side-long.txt. Fails when the panel shows none of its posts, or ends
 /// without your post in sight.
 extension ReplyRenderTests {
@@ -322,7 +322,7 @@ extension ReplyRenderTests {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
-        window.rootViewController = UIHostingController(rootView: NavigationStack { SideThreadView(thread: 649, root: 901) }
+        window.rootViewController = UIHostingController(rootView: NavigationStack { ThreadView(channel: 649, root: 901) }
             .environment(model).environment(try self.tiles()).lookScheme())
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -359,13 +359,13 @@ extension ReplyRenderTests {
         }
         try shoot("0-typed")
         // Send, pressed; where a unit test's host has no accessibility elements to press it by, what it does: the post
-        // queued, the side thread to its bottom 50 ms later, then delivered by core and in the side thread
+        // queued, the thread to its bottom 50 ms later, then delivered by core and in the thread
         var how = "Send pressed"
         if let send = element("send", in: window), send.accessibilityActivate() {
         } else {
             how = "Send's steps"
             Drafts.save("", "side-901")
-            let id = model.queue(Self.paste, files: [], answer: PostAnswer(replyTo: 901, sideOf: 901, alsoInThread: false, quote: nil), in: 649)
+            let id = model.queue(Self.paste, files: [], answer: PostAnswer(replyTo: 901, inThread: 901, alsoInChannel: false, quote: nil), in: 649)
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(50))
                 let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
@@ -373,7 +373,7 @@ extension ReplyRenderTests {
                 guard let m = await model.deliver(id, in: 649) else { return }
                 withAnimation(.easeOut(duration: 0.2)) {
                     _ = model.unqueue(id, in: 649)
-                    model.sideArrived[901] = [m]
+                    model.threadArrived[901] = [m]
                 }
             }
         }
@@ -402,27 +402,27 @@ extension ReplyRenderTests {
         XCTAssertTrue(last.end && !last.empty, "your post out of sight at the end: \(last.line)")
     }
 
-    /// The keyboard in a side thread (MB-630; James, thread 649 [20276]): opened to read, its reply box doesn't take the
-    /// keys; opened to reply, it does; and dragging its posts down puts the keyboard away, as in the thread. Needs no
+    /// The keyboard in a thread (MB-630; James, channel 649 [20276]): opened to read, its reply box doesn't take the
+    /// keys; opened to reply, it does; and dragging its posts down puts the keyboard away, as in the channel. Needs no
     /// REPLY_RENDER_DIR. (A tap on the posts, and the drag itself: MessageBoardUITests.testSideThreadPutsTheKeyboardAway.)
-    func testTheSideThreadsReplyBoxTakesTheKeysOnlyToReply() async throws {
+    func testTheSideChannelsReplyBoxTakesTheKeysOnlyToReply() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
-        defer { SideThreads.typingIn = nil }
+        defer { Threads.typingIn = nil }
         for typing in [false, true] {
-            SideThreads.ready(SideRef(thread: 649, root: 901), typing: typing)
+            Threads.ready(ThreadRef(channel: 649, root: 901), typing: typing)
             let model = try self.model()
             model.columns = false
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 1
-            window.rootViewController = UIHostingController(rootView: NavigationStack { SideThreadView(thread: 649, root: 901) }
+            window.rootViewController = UIHostingController(rootView: NavigationStack { ThreadView(channel: 649, root: 901) }
                 .environment(model).environment(try self.tiles()).lookScheme())
             window.makeKeyAndVisible()
             try await Task.sleep(for: .seconds(2))
             let views = all(window)
             let editing = views.contains { $0.isFirstResponder && $0 is UITextInput }
             XCTAssertEqual(editing, typing, typing ? "Reply: the cursor in its box" : "its line: the keyboard stays down")
-            XCTAssertNil(SideThreads.typingIn, "taken once, as it opened")
+            XCTAssertNil(Threads.typingIn, "taken once, as it opened")
             let scroll = try XCTUnwrap(views.compactMap { $0 as? UIScrollView }.filter { $0.bounds.height > 300 }
                 .max { $0.bounds.height < $1.bounds.height }, "the side thread's scroll view")
             let interactive: [UIScrollView.KeyboardDismissMode] = [.interactive, .interactiveWithAccessory]
@@ -434,8 +434,8 @@ extension ReplyRenderTests {
     }
 }
 
-/// Renders of posts linked to tasks (MB-527, thread 14876): a thread whose posts carry task chips (one in its header, one
-/// under a post by the same person), a task's card with its Posts from other threads, and a project's settings with Auto
+/// Renders of posts linked to tasks (MB-527, channel 14876): a channel whose posts carry task chips (one in its header, one
+/// under a post by the same person), a task's card with its Posts from other channels, and a project's settings with Auto
 /// mode, light and dark, from a stand-in core in autoproj/core's shape. PNGs go to TASK_RENDER_DIR
 /// (TEST_RUNNER_TASK_RENDER_DIR); without it, skipped.
 @MainActor
@@ -448,9 +448,9 @@ final class TaskRenderTests: XCTestCase {
         #"{"id": "item_\#(ref.split(separator: "-").last ?? "1")", "ref": "\#(ref)", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)"}"#
     }
 
-    nonisolated private func post(_ id: Int, _ by: String, _ text: String, minute: Int, task: String? = nil, thread: Int = 880) -> String {
+    nonisolated private func post(_ id: Int, _ by: String, _ text: String, minute: Int, task: String? = nil, channel: Int = 880) -> String {
         let linked = task.map { #", "item": \#($0)"# } ?? ""
-        return #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
+        return #"{"id": "post_\#(id)", "thread": "thr_\#(channel)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
     }
 
     private func model(auto: Bool? = true) async throws -> AppModel {
@@ -467,52 +467,52 @@ final class TaskRenderTests: XCTestCase {
             post(883, loupe, "The apps show the relay a terminal is on, under its title.", minute: 12),
             post(884, james, "Good. Ship it once the guard's in.", minute: 15),
         ]
-        let threadOut = #"{"id": "thr_880", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:02:00Z", "replies": 4, "last_post_at": "2026-10-19T14:15:00Z""#
-        let thread = threadOut + #", "posts": [\#(stream.joined(separator: ", "))]}"#
+        let channelOut = #"{"id": "thr_880", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:02:00Z", "replies": 4, "last_post_at": "2026-10-19T14:15:00Z""#
+        let channel = channelOut + #", "posts": [\#(stream.joined(separator: ", "))]}"#
         let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "body": "An iroh relay in Singapore, for the editors in Bali and Manila.", "state": "In progress", "category": "active", "owner": "autoproj", "doers": ["autoproj"], "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 3}"#
         let elsewhere = [
-            (post(881, autoproj, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: pfe12), threadOut + "}"),
-            (post(860, loupe, "Terminals over the Singapore relay feel local from Bali: typing echoes in under 50 ms.", minute: 1, task: pfe12, thread: 850),
+            (post(881, autoproj, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: pfe12), channelOut + "}"),
+            (post(860, loupe, "Terminals over the Singapore relay feel local from Bali: typing echoes in under 50 ms.", minute: 1, task: pfe12, channel: 850),
              #"{"id": "thr_850", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 12}"#),
-            (post(842, autoproj, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: pfe12, thread: 840),
+            (post(842, autoproj, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: pfe12, channel: 840),
              #"{"id": "thr_840", "channel": "ch_3", "title": "Relay registry", "created_at": "2026-10-19T12:00:00Z", "replies": 5}"#),
         ].map { #"{"post": \#($0.0), "thread": \#($0.1)}"# }
         let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(auto.map { #", "auto": \#($0)"# } ?? "")}"#
-        // a search for "PFE-12" (thread 9495): that task under Tasks, then the threads whose posts name it
+        // a search for "PFE-12" (channel 9495): that task under Tasks, then the channels whose posts name it
         let tasks = [(12, "Ship the Singapore relay", "In progress", "active"), (13, "Relay costs on the dashboard", "Todo", "todo"),
                      (15, "Relay registry picks by latency", "In review", "review")].map { n, title, state, category in
             #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "task", "kind": "feature", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "project": "PFE", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z"}"#
         }
-        // the thread and the search, as the typed calls answer them: each post's task in `about`, its summary in Linked
+        // the channel and the search, as the typed calls answer them: each post's task in `about`, its summary in Linked
         func summary(_ n: Int, _ title: String, _ state: String, _ category: String) -> [String: Any] {
             ["id": "task_\(n)", "ref": "PFE-\(n)", "title": title, "state": ["name": state, "category": "CATEGORY_\(category.uppercased())"]]
         }
         let summaries = [summary(12, "Ship the Singapore relay", "In progress", "active"), summary(13, "Relay costs on the dashboard", "Todo", "todo"),
                          summary(15, "Relay registry picks by latency", "In review", "review")]
-        func typedPost(_ id: Int, _ by: Int, _ text: String, minute: Int, task: Int? = nil, thread: Int = 880) -> [String: Any] {
-            Typed.post(id, thread: thread, author: by, text: text, at: "2026-10-19T14:\(String(format: "%02d", minute)):00Z",
+        func typedPost(_ id: Int, _ by: Int, _ text: String, minute: Int, task: Int? = nil, channel: Int = 880) -> [String: Any] {
+            Typed.post(id, channel: channel, author: by, text: text, at: "2026-10-19T14:\(String(format: "%02d", minute)):00Z",
                        extra: task.map { ["tasks": [Typed.id("task", $0)]] } ?? [:])
         }
         let people = [Typed.member(1, "james", name: "James", kind: "person"), Typed.member(2, "loupe", name: "Loupe"),
                       Typed.member(8, "autoproj", name: "Autoproj")]
-        let threads = [Typed.threadSummary(880, title: "Relays"), Typed.threadSummary(850, title: "Terminals away from home")]
-        let typedThread: [String: Any] = [
-            "thread": Typed.thread(880, title: "Relays", replies: 4, startedBy: 1,
+        let channels = [Typed.channelSummary(880, title: "Relays"), Typed.channelSummary(850, title: "Terminals away from home")]
+        let typedChannel: [String: Any] = [
+            "thread": Typed.channel(880, title: "Relays", replies: 4, startedBy: 1,
                                    extra: ["createdAt": "2026-10-19T14:02:00Z", "lastPostAt": "2026-10-19T14:15:00Z"]),
             "posts": [typedPost(880, 1, "Relays for the editors' Macs: where are we?", minute: 2),
                       typedPost(881, 8, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: 12),
                       typedPost(882, 8, "Next: the cost guard, so a stuck stream can't run up the bill.", minute: 7, task: 13),
                       typedPost(883, 2, "The apps show the relay a terminal is on, under its title.", minute: 12),
                       typedPost(884, 1, "Good. Ship it once the guard's in.", minute: 15)],
-            "linked": Typed.linked(members: people, threads: threads, tasks: summaries)]
+            "linked": Typed.linked(members: people, channels: channels, tasks: summaries)]
         let found: [String: Any] = [
             "posts": [typedPost(886, 2, "PFE-12 is next: the relay in Singapore, then its costs.", minute: 20),
-                      typedPost(861, 8, "Terminals over PFE-12's relay feel local from Bali.", minute: 3, thread: 850)],
-            "threads": [Typed.thread(880, title: "Relays", replies: 4, extra: ["lastPostAt": "2026-10-19T14:15:00Z"]),
-                        Typed.thread(850, title: "Terminals away from home", replies: 12)],
+                      typedPost(861, 8, "Terminals over PFE-12's relay feel local from Bali.", minute: 3, channel: 850)],
+            "threads": [Typed.channel(880, title: "Relays", replies: 4, extra: ["lastPostAt": "2026-10-19T14:15:00Z"]),
+                        Typed.channel(850, title: "Terminals away from home", replies: 12)],
             "items": [12, 13, 15].map { ["task": Typed.id("task", $0)] },
-            "linked": Typed.linked(members: people, threads: threads, tasks: summaries)]
-        // PFE-12's card, its posts in other threads, and the projects, as the typed calls answer them
+            "linked": Typed.linked(members: people, channels: channels, tasks: summaries)]
+        // PFE-12's card, its posts in other channels, and the projects, as the typed calls answer them
         let pfe = Typed.projectSummary(1, key: "PFE", title: "Pointman for Editors")
         let typedCard: [String: Any] = [
             "task": Typed.task(12, "Ship the Singapore relay", "In progress", "active", ref: "PFE-12", kind: "feature", revision: 4,
@@ -523,15 +523,15 @@ final class TaskRenderTests: XCTestCase {
         let typedElsewhere: [String: Any] = [
             "posts": [typedPost(881, 8, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: 12),
                       typedPost(860, 2, "Terminals over the Singapore relay feel local from Bali: typing echoes in under 50 ms.", minute: 1,
-                                task: 12, thread: 850),
-                      typedPost(842, 8, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: 12, thread: 840)],
-            "linked": Typed.linked(members: people, threads: threads + [Typed.threadSummary(840, title: "Relay registry")], tasks: summaries)]
+                                task: 12, channel: 850),
+                      typedPost(842, 8, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: 12, channel: 840)],
+            "linked": Typed.linked(members: people, channels: channels + [Typed.channelSummary(840, title: "Relay registry")], tasks: summaries)]
         let typedProjects: [String: Any] = ["projects": [Typed.project(1, key: "PFE", title: "Pointman for Editors",
                                                                        extra: auto == true ? ["auto": true] : [:])]]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "POST", path.hasSuffix("/posts:search") { return (200, Typed.json(found)) }
-            if method == "GET", path.contains("/threads/thr_880") { return (200, Typed.json(typedThread)) }
+            if method == "GET", path.contains("/threads/thr_880") { return (200, Typed.json(typedChannel)) }
             if method == "GET", path.hasPrefix(Typed.path("/posts") + "?"), path.contains("task=task_12") { return (200, Typed.json(typedElsewhere)) }
             if method == "GET", path.hasPrefix(Typed.path("/moves") + "?") { return (200, Data("{}".utf8)) }
             if method == "GET", path == Typed.path("/tasks/PFE-12") || path == Typed.path("/tasks/task_12") { return (200, Typed.json(typedCard)) }
@@ -547,8 +547,8 @@ final class TaskRenderTests: XCTestCase {
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        model.threadCache[880] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Typed.json(typedThread)))
-        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+        model.channelCache[880] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetChannelResponse.self, from: Typed.json(typedChannel)))
+        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 3, "name": "pfe", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pfe"]))]
         await model.projects.loadProjects(api, ws: "ws_1")
         return model
@@ -587,7 +587,7 @@ final class TaskRenderTests: XCTestCase {
         try await shoot("thread-chips", in: dir) {
             let model = try await self.model()
             model.columns = false
-            return AnyView(NavigationStack { ThreadView(threadId: 880) }.environment(model).environment(try tiles()).lookScheme())
+            return AnyView(NavigationStack { ChannelView(channelId: 880) }.environment(model).environment(try tiles()).lookScheme())
         }
         try await shoot("card-posts", in: dir, wait: 3) {
             let model = try await self.model()
@@ -604,7 +604,7 @@ final class TaskRenderTests: XCTestCase {
         }
     }
 
-    /// A task's ref typed into the board's search (James, thread 9495 [16508]): Tasks above the threads, each its chip and
+    /// A task's ref typed into the board's search (James, channel 9495 [16508]): Tasks above the channels, each its chip and
     /// title, three from core here (the ref's own first, as core puts it).
     func testRenderSearchTasks() async throws {
         guard let dir = ProcessInfo.processInfo.environment["TASK_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
@@ -620,7 +620,7 @@ final class TaskRenderTests: XCTestCase {
     }
 }
 
-/// Renders of a project picked in the iPad's Projects (James, thread 2141 [15646]: "the loading screen for projects
+/// Renders of a project picked in the iPad's Projects (James, channel 2141 [15646]: "the loading screen for projects
 /// always goes grey"), loading and loaded, light and dark, from a stand-in core that holds the board back while asked.
 /// The same code draws main's screen pushed over the tiles and the Project tile, for before and after. PNGs go to
 /// PROJECT_RENDER_DIR (TEST_RUNNER_PROJECT_RENDER_DIR); without it, skipped.
@@ -671,7 +671,7 @@ final class ProjectTileRenderTests: XCTestCase {
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         model.me = try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: ["id": 1, "handle": "james", "name": "James", "kind": "person"]))
-        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 3, "name": "pfe", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pfe"]))]
         await model.projects.loadProjects(api, ws: "ws_1")
         return model
@@ -724,28 +724,28 @@ final class ProjectTileRenderTests: XCTestCase {
     }
 }
 
-/// Renders of posts with components (James, thread 649 [16405]): an agent's status report (a heading, three stats, a
-/// table and a chart) under its summary in a thread, and every display block in one post, light and dark, from a
+/// Renders of posts with components (James, channel 649 [16405]): an agent's status report (a heading, three stats, a
+/// table and a chart) under its summary in a channel, and every display block in one post, light and dark, from a
 /// stand-in core. PNGs go to COMPONENTS_RENDER_DIR (TEST_RUNNER_COMPONENTS_RENDER_DIR); without it, skipped.
 @MainActor
 final class ComponentsRenderTests: XCTestCase {
-    /// A model on a stand-in core holding thread 649: James's question, then `answer` from shipwright.
+    /// A model on a stand-in core holding channel 649: James's question, then `answer` from shipwright.
     private func model(_ answer: [String: Any]) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://components-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"me": {"id": "mem_5", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let ask = try PostFixture.typedPost(649, by: "james", "@shipwright where's release 18?", minute: 31)
-        let thread: [String: Any] = [   // GetThread with its posts, as typed /v1 answers it
-            "thread": Typed.thread(649, replies: 2, startedBy: "james".count, extra: ["createdAt": "2026-10-21T02:00:00Z",
+        let channel: [String: Any] = [   // GetThread with its posts, as typed /v1 answers it
+            "thread": Typed.channel(649, replies: 2, startedBy: "james".count, extra: ["createdAt": "2026-10-21T02:00:00Z",
                                                                                      "lastPostAt": PostFixture.at]),
             "posts": [ask, answer],
             "linked": Typed.linked(members: [Typed.member("james".count, "james", name: "James", kind: "person"),
                                              Typed.member("shipwright".count, "shipwright", name: "Shipwright")],
-                                   threads: [Typed.threadSummary(649)])]
+                                   channels: [Typed.channelSummary(649)])]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.contains("/posts?") { return (200, Data("{}".utf8)) }
-            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(thread)) }
+            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(channel)) }
             if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
             if method == "POST" || method == "PATCH" { return (200, Data("{}".utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -756,8 +756,8 @@ final class ComponentsRenderTests: XCTestCase {
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        model.threadCache[649] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Typed.json(thread)))
-        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+        model.channelCache[649] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetChannelResponse.self, from: Typed.json(channel)))
+        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"]))]
         return model
     }
@@ -783,21 +783,21 @@ final class ComponentsRenderTests: XCTestCase {
         }
     }
 
-    /// Thread 649 as its screen draws it, ending with `answer`.
-    private func thread(_ answer: [String: Any]) throws -> AnyView {
+    /// Channel 649 as its screen draws it, ending with `answer`.
+    private func channel(_ answer: [String: Any]) throws -> AnyView {
         let kept = try XCTUnwrap(UserDefaults(suiteName: "components-render"))
         kept.removePersistentDomain(forName: "components-render")
-        return AnyView(NavigationStack { ThreadView(threadId: 649) }
+        return AnyView(NavigationStack { ChannelView(channelId: 649) }
             .environment(try model(answer)).environment(TouchTiles(defaults: kept, key: "tiles")).lookScheme())
     }
 
-    /// One post as a thread draws it, from `page` screens down (a long post doesn't fit one screen, and a window taller
+    /// One post as a channel draws it, from `page` screens down (a long post doesn't fit one screen, and a window taller
     /// than the screen draws nothing).
     private func post(_ answer: [String: Any], page: Int) throws -> AnyView {
         let model = try model(answer)
-        let m = try XCTUnwrap(model.threadCache[649]?.posts.last)
+        let m = try XCTUnwrap(model.channelCache[649]?.posts.last)
         return AnyView(GeometryReader { g in
-            MessageRow(message: m, inThread: true)
+            MessageRow(message: m, inChannel: true)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: g.size.width)
                 .offset(y: -CGFloat(page) * (g.size.height - 60))
@@ -813,7 +813,7 @@ final class ComponentsRenderTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let report = try PostFixture.typedPost(650, by: "shipwright", PostFixture.reportText, minute: 40, blocks: PostFixture.typedReport)
-        try await shoot("components-report", in: dir) { try self.thread(report) }
+        try await shoot("components-report", in: dir) { try self.channel(report) }
         let every = try PostFixture.typedPost(650, by: "shipwright", "Every component, under its summary.", minute: 40,
                                               blocks: PostFixture.typedEvery)
         for page in 0..<3 {

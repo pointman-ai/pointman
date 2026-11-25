@@ -1,7 +1,7 @@
 import XCTest
 
 /// The iPad's tiles and the iPhone's stack (MB-290, MB-342) in the real app, against a throwaway board
-/// whose layout the test sets: screenshots of each step, for review. The board needs threads thr_1 and
+/// whose layout the test sets: screenshots of each step, for review. The board needs channels thr_1 and
 /// thr_2 (any titles):
 ///   TEST_RUNNER_DAILIES_SERVER=http://127.0.0.1:8871 TEST_RUNNER_DAILIES_TOKEN=mb_… \
 ///   xcodebuild test … -only-testing:MessageBoardUITests/PanesUITests
@@ -84,18 +84,18 @@ final class PanesUITests: XCTestCase {
         return lit == 0 ? nil : lit
     }
 
-    private static let thread1 = #"{"pane": {"kind": "thread", "thread": "thr_1"}}"#
-    private static let thread2 = #"{"pane": {"kind": "thread", "thread": "thr_2"}}"#
+    private static let channel1 = #"{"pane": {"kind": "thread", "thread": "thr_1"}}"#
+    private static let channel2 = #"{"pane": {"kind": "thread", "thread": "thr_2"}}"#
     private static let terminal = #"{"pane": {"kind": "terminal", "opened_by": "cairn", "terminal": {"kind": "session", "handle": "cairn", "machine": "mac-m4"}}}"#
 
     /// At accessibility text sizes the iPad's sidebar steps aside while two tiles are open (four columns of
     /// ~130 pt broke words mid-way), comes back by itself with one, and its button brings it back meanwhile
-    /// (loupe, thread 7376 [7588]). Upright, at AX-XL.
+    /// (loupe, channel 7376 [7588]). Upright, at AX-XL.
     @MainActor
     func testIPadSidebarStepsAsideAtLargeText() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
         let (server, token) = try board()
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(Self.thread2)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
         let app = XCUIApplication()
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token,
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
@@ -108,12 +108,12 @@ final class PanesUITests: XCTestCase {
         shot(app, "ax-1-aside")
         XCTAssertFalse(sidebar(), "two tiles at AX-XL: the sidebar steps aside")
 
-        try setLayout(Self.thread1)                                       // one tile: back by itself
+        try setLayout(Self.channel1)                                       // one tile: back by itself
         for _ in 0..<20 where !sidebar() { sleep(1) }
         shot(app, "ax-2-one-tile")
         XCTAssertTrue(sidebar(), "one tile: the sidebar is back")
 
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(Self.thread2)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
         for _ in 0..<20 where sidebar() { sleep(1) }
         XCTAssertFalse(sidebar(), "two again: aside again")
         let show = app.buttons["Show Sidebar"].firstMatch                 // its button brings it back
@@ -132,7 +132,7 @@ final class PanesUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
         let (server, token) = try board()
         let inbox = #"{"pane": {"kind": "inbox"}}"#
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(inbox), \#(Self.thread2), \#(inbox)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(inbox), \#(Self.channel2), \#(inbox)]}}"#)
         let app = XCUIApplication()
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token,
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
@@ -144,7 +144,7 @@ final class PanesUITests: XCTestCase {
         sleep(2)
         shot(app, "ax-deck-1-upright")
 
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(Self.thread2)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.descendants(matching: .any)["tile-2"].waitForExistence(timeout: 20), "two on its side: tiles")
         XCTAssertFalse(strip.exists, "the columns again")
@@ -156,7 +156,7 @@ final class PanesUITests: XCTestCase {
     func testIPadTiles() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
         XCUIDevice.shared.orientation = .landscapeLeft
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), {"split": {"axis": "AXIS_V", "children": [\#(Self.thread2), \#(Self.terminal)]}}], "ratio": 0.55}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"split": {"axis": "AXIS_V", "children": [\#(Self.channel2), \#(Self.terminal)]}}], "ratio": 0.55}}"#)
         let app = try launch()
         let tiles = app.descendants(matching: .any)["tiles"].firstMatch
         XCTAssertTrue(tiles.waitForExistence(timeout: 15))
@@ -199,12 +199,12 @@ final class PanesUITests: XCTestCase {
     /// A tile's gestures (James, 12433 [12440]), side by side in landscape: a hold and a drag opens the ring and a tile of
     /// the kind let go on, beside the held one; a hold still is a post's own menu on a post and the tile's on blank
     /// space (Full Screen and back); a small pinch springs back and one past two thirds closes the tile; two fingers
-    /// together move a tile onto another. The board's thr_1 is "First thread", with a post "Hold me for my menu".
+    /// together move a tile onto another. The board's thr_1 is "First channel", with a post "Hold me for my menu".
     @MainActor
     func testIPadPaneGestures() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
         XCUIDevice.shared.orientation = .landscapeLeft
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(Self.thread2)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
         let app = try launch()
         let any = app.descendants(matching: .any)
         XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "two tiles")
@@ -287,7 +287,7 @@ final class PanesUITests: XCTestCase {
     func testIPadTapInAPageFocusesItsTile() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
         XCUIDevice.shared.orientation = .landscapeLeft
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), {"pane": {"kind": "page", "url": "https://example.com/"}}]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "page", "url": "https://example.com/"}}]}}"#)
         let app = try launch()
         let any = app.descendants(matching: .any)
         XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "the thread and the page")
@@ -316,7 +316,7 @@ final class PanesUITests: XCTestCase {
     func testIPadPinchAnUnfocusedPageClosed() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
         XCUIDevice.shared.orientation = .landscapeLeft
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), {"pane": {"kind": "page", "url": "https://example.com/"}}]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "page", "url": "https://example.com/"}}]}}"#)
         let app = try launch()
         let any = app.descendants(matching: .any)
         XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "the thread and the page")
@@ -336,7 +336,7 @@ final class PanesUITests: XCTestCase {
     func testIPadTapInATilesReplyBoxFocusesIt() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
         XCUIDevice.shared.orientation = .landscapeLeft
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(Self.thread2)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
         let app = try launch()
         let any = app.descendants(matching: .any)
         XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20))
@@ -411,7 +411,7 @@ final class PanesUITests: XCTestCase {
     @MainActor
     func testIPhoneStack() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(Self.thread2)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
         let app = try launch()
         let pill = app.buttons["pane-chip-1"]
         XCTAssertTrue(pill.waitForExistence(timeout: 15), "the strip's pills, the Board's first")
@@ -427,7 +427,7 @@ final class PanesUITests: XCTestCase {
         sleep(1)
 
         // cairn opens its session beside thr_2 while you're on Today: it waits behind a dot on its pill
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(Self.thread2), \#(Self.terminal)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2), \#(Self.terminal)]}}"#)
         let waiting = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "opened by @cairn")).firstMatch
         XCTAssertTrue(waiting.waitForExistence(timeout: 15), "the agent's pane waits behind a dot")
         XCTAssertNil(front(app, of: 3), "and doesn't come up")
@@ -439,14 +439,14 @@ final class PanesUITests: XCTestCase {
         shot(app, "iphone-5-agent-pane")
     }
 
-    /// "+" › New pane (James, thread 7235 [7239]): the Board's "+" lists what a pane can be, and picking one
+    /// "+" › New pane (James, channel 7235 [7239]): the Board's "+" lists what a pane can be, and picking one
     /// brings the stack up on it, beside the panes there were.
     /// The iPhone's stack (James, 12433 [12440]): a hold and a drag on the pane in front opens the ring, and a kind let go
     /// on opens a pane of it, in front; two fingers pinching in close it.
     @MainActor
     func testIPhonePaneGestures() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), \#(Self.thread2)]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
         let app = try launch()
         let pill = app.buttons["pane-chip-1"]
         XCTAssertTrue(pill.waitForExistence(timeout: 15))
@@ -454,7 +454,7 @@ final class PanesUITests: XCTestCase {
         let stack = app.descendants(matching: .any)["pane-stack"].firstMatch
         XCTAssertTrue(stack.waitForExistence(timeout: 5))
         sleep(2)
-        // the ring's four (no Thread on the iPhone): Project, Inbox, Terminal, Rota; right is Inbox
+        // the ring's four (no Channel on the iPhone): Project, Inbox, Terminal, Rota; right is Inbox
         let start = stack.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
         start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: 85, dy: 0)),
                     withVelocity: XCUIGestureVelocity(250), thenHoldForDuration: 0.6)
@@ -474,7 +474,7 @@ final class PanesUITests: XCTestCase {
     @MainActor
     func testIPhoneNewPaneFromPlus() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
-        try setLayout(Self.thread1)
+        try setLayout(Self.channel1)
         let app = try launch()
         let board = app.tabBars.buttons["Board"]
         XCTAssertTrue(board.waitForExistence(timeout: 15))
@@ -497,14 +497,14 @@ final class PanesUITests: XCTestCase {
         shot(app, "new-pane-3-stack")
     }
 
-    /// The Board and the panes as cards (James, thread 7235 [7239]): a right-edge swipe from the tabs pulls
+    /// The Board and the panes as cards (James, channel 7235 [7239]): a right-edge swipe from the tabs pulls
     /// the focused pane in, then the next; one that's let go early springs back; the last pane stretches;
     /// left-edge swipes go back to the first pane and the tabs; a flick goes on; a chip jumps. Paced for a
-    /// screen recording. The board needs threads thr_1 and thr_2.
+    /// screen recording. The board needs channels thr_1 and thr_2.
     @MainActor
     func testIPhoneCards() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), {"pane": {"kind": "thread", "thread": "thr_2"}}, {"pane": {"kind": "inbox"}}]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "thread", "thread": "thr_2"}}, {"pane": {"kind": "inbox"}}]}}"#)
         let app = try launch()
         let board = app.tabBars.buttons["Board"]
         XCTAssertTrue(board.waitForExistence(timeout: 15))
@@ -573,7 +573,7 @@ final class PanesUITests: XCTestCase {
     @MainActor
     func testIPhoneCardsLeaveSwipesAndBackToPanes() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.thread1), {"pane": {"kind": "thread", "thread": "thr_2"}}]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "thread", "thread": "thr_2"}}]}}"#)
         let app = try launch()
         XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 15))
         sleep(1)

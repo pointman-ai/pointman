@@ -6,7 +6,7 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// James's rule (thread 7945 [7955]): Today keeps its look now that it's made of sections of blocks. The same
+/// James's rule (channel 7945 [7955]): Today keeps its look now that it's made of sections of blocks. The same
 /// day drawn as Today drew it before (TodayBefore.swift, main 01a9c587) and as it draws core's sections now
 /// must match pixel for pixel: light and dark, an iPhone's width and an iPad's (on the Mac, its window's),
 /// and the default and largest text sizes. Each pair is written as PNGs ("look: …" names the folder), with
@@ -23,9 +23,9 @@ final class TodayLookTests: XCTestCase {
         ["id": id, "handle": handle, "name": name, "kind": kind]
     }
 
-    private func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double, thread: Int = 649,
+    private func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double, channel: Int = 649,
                          decision: [String: Any]? = nil) -> [String: Any] {
-        var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": thread, "author": author, "body": body,
+        var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": channel, "author": author, "body": body,
                                 "kind": "message", "meta": [:], "created_at": now - ago, "deleted": false,
                                 "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
                                 "mentions": []]
@@ -43,7 +43,7 @@ final class TodayLookTests: XCTestCase {
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith, loupe].map { try decode(Member.self, $0) }
         Directory.shared.learn(members: model.members)
-        model.channels = []
+        model.oldChannels = []
         return model
     }
 
@@ -53,10 +53,10 @@ final class TodayLookTests: XCTestCase {
         func run(_ id: Int, _ handle: String, _ status: String, ago: Double) throws -> AgentRun {
             try decode(AgentRun.self, ["id": id, "handle": handle, "name": handle.capitalized, "status": status, "started_at": now - ago])
         }
-        func need(_ kind: String, _ id: Int, by: [String: Any], _ body: String, ago: Double, thread: (Int, String),
-                  channel: [String: Any] = ["id": 3, "name": "board-eng", "kind": "channel"], decision: [String: Any]? = nil) throws -> NeedsYouItem {
-            try decode(NeedsYouItem.self, ["kind": kind, "message": message(id, by: by, body, ago: ago, thread: thread.0, decision: decision),
-                                           "thread": ["id": thread.0, "title": thread.1], "channel": channel])
+        func need(_ kind: String, _ id: Int, by: [String: Any], _ body: String, ago: Double, channel: (Int, String),
+                  oldChannel: [String: Any] = ["id": 3, "name": "board-eng", "kind": "channel"], decision: [String: Any]? = nil) throws -> NeedsYouItem {
+            try decode(NeedsYouItem.self, ["kind": kind, "message": message(id, by: by, body, ago: ago, channel: channel.0, decision: decision),
+                                           "thread": ["id": channel.0, "title": channel.1], "channel": oldChannel])
         }
         func task(_ ref: String, _ title: String, owner: String?, ago: Double) throws -> BoardV1.Item {
             BoardV1.Item(id: "item_\(ref)", level: "task", kind: "task", title: title, state: "Done", category: "done", ref: ref,
@@ -65,11 +65,11 @@ final class TodayLookTests: XCTestCase {
         let decision: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1", "Gemini image"], "pick": 1,
                                        "for": [9], "asker": "boardsmith", "status": "open"]
         let needs = try [
-            need("decision", 1201, by: boardsmith, "@james which image generator for avatars?", ago: 600, thread: (649, "UI/UX"), decision: decision),
-            need("request", 1202, by: shipwright, "@james please restart the node on **mac-m4** when you can", ago: 1320, thread: (868, "Architecture")),
-            need("question", 1203, by: loupe, "Should Today's todos carry over to tomorrow?", ago: 3000, thread: (7945, "Todos"),
-                 channel: ["id": 12, "name": NSNull(), "kind": "dm"]),
-            need("question", 1204, by: shipwright, "@james one more thing", ago: 4000, thread: (868, "Architecture")),
+            need("decision", 1201, by: boardsmith, "@james which image generator for avatars?", ago: 600, channel: (649, "UI/UX"), decision: decision),
+            need("request", 1202, by: shipwright, "@james please restart the node on **mac-m4** when you can", ago: 1320, channel: (868, "Architecture")),
+            need("question", 1203, by: loupe, "Should Today's todos carry over to tomorrow?", ago: 3000, channel: (7945, "Todos"),
+                 oldChannel: ["id": 12, "name": NSNull(), "kind": "dm"]),
+            need("question", 1204, by: shipwright, "@james one more thing", ago: 4000, channel: (868, "Architecture")),
         ]
         func result(_ id: Int, by: [String: Any], _ body: String, ago: Double) throws -> InboxItem {
             try decode(InboxItem.self, ["message": message(id, by: by, body, ago: ago), "why": "mention", "unread": true,
@@ -209,7 +209,7 @@ final class TodayLookTests: XCTestCase {
 
     #if os(iOS)
     /// Today as the screen draws it, in a window (ImageRenderer can't draw the todos' add field): its title,
-    /// its menu, the page read from a core, light and dark, on the simulator it runs on. For the thread.
+    /// its menu, the page read from a core, light and dark, on the simulator it runs on. For the channel.
     func testTodayOnScreen() async throws {
         let model = try model()
         let todos = [TodayFake.todo(1, "Reply to Patchbay about the GitHub pane"), TodayFake.todo(2, "Book the dentist"),
@@ -240,7 +240,7 @@ final class TodayLookTests: XCTestCase {
     }
     #endif
 
-    /// Today with todos (new, so there's no before): drawn for the thread.
+    /// Today with todos (new, so there's no before): drawn for the channel.
     func testTodayWithTodos() throws {
         let model = try model()
         let todos = [TodayFake.todo(1, "Reply to Patchbay about the GitHub pane"), TodayFake.todo(2, "Book the dentist"),

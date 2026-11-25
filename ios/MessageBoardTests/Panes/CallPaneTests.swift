@@ -420,7 +420,7 @@ final class CallPaneTests: XCTestCase {
                 return opened
             }, mayOpen: { joined.contains($0) })
         }, close: { _ in })
-        let spec = PaneLayout.Spec.call(CallState(id: "call_1", thread: 7, machine: "mac-m4"))
+        let spec = PaneLayout.Spec.call(CallState(id: "call_1", channel: 7, machine: "mac-m4"))
         XCTAssertEqual(spec.kind, "call")
         let restored = try XCTUnwrap(spec.request())
         XCTAssertEqual(restored, .call("call_1", machine: "mac-m4"), "a layout's call panel asks for its call's pane")
@@ -1229,7 +1229,7 @@ final class CallRenderTests: XCTestCase {
         model.members = [member(9, "james", "James", "human"), member(16, "loupe", "Loupe", "agent"), member(17, "cairn", "Cairn", "agent")]
         // the call as core has it, joined here (VOICE-16): its view offers Invite and End for All, and says it's transcribed
         let core = StandInCalls()
-        await core.has(CallState(id: "call_7", thread: 7, machine: "mac-m4", agents: ["mem_16", "mem_17"], post: 812))
+        await core.has(CallState(id: "call_7", channel: 7, machine: "mac-m4", agents: ["mem_16", "mem_17"], post: 812))
         model.calls.reset(api: core, me: "mem_9")
         try await model.calls.join("call_7")
         let events: [[String: Any]] = [

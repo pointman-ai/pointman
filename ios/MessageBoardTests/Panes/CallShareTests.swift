@@ -514,10 +514,10 @@ actor ShareStandIn: CallsAPI {
     struct Refused: Error {}
 
     private(set) var log: [String] = []
-    private var call = CallState(id: "call_1", thread: 40, machine: "mac-m4", state: .live)
+    private var call = CallState(id: "call_1", channel: 40, machine: "mac-m4", state: .live)
     private var shares: [CallShare] = []
 
-    func start(thread: Int, agents: [String], machine: String?) async throws -> CallState { call }
+    func start(channel: Int, agents: [String], machine: String?) async throws -> CallState { call }
     func join(_ call: String) async throws -> CallState { self.call }
     func leave(_ call: String) async throws -> CallState {
         log.append("leave \(call)")
@@ -528,7 +528,7 @@ actor ShareStandIn: CallsAPI {
     func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int { 501 }
     func end(_ call: String) async throws -> CallState { self.call }
     func get(_ call: String) async throws -> CallState { self.call }
-    func list(thread: Int?, live: Bool?) async throws -> [CallState] { [self.call] }
+    func list(channel: Int?, live: Bool?) async throws -> [CallState] { [self.call] }
 
     func startShare(_ call: String, kind: CallShare.Kind, title: String, pane: String?) async throws -> CallShare {
         log.append("start \(call) \(kind.rawValue) \(title)")

@@ -6,7 +6,7 @@ import XCTest
 #endif
 
 /// A pane draws at once from what its view showed last on this device, while core answers the open
-/// (optimisation sprint, thread 6216: the rota pane showed a spinner ~2 s after each launch).
+/// (optimisation sprint, channel 6216: the rota pane showed a spinner ~2 s after each launch).
 @MainActor
 final class PaneMemoryTests: XCTestCase {
     final class Socket: CoreSocket {
@@ -69,7 +69,7 @@ final class PaneMemoryTests: XCTestCase {
 
     func testAViewIsTheSameWhateverThePersonLooksAt() {
         var looking = Self.accounts
-        looking.context = PaneContext(thread: "thr_6216")
+        looking.context = PaneContext(channel: "thr_6216")
         XCTAssertEqual(PaneMemory.key(looking), PaneMemory.key(Self.accounts))
         var elsewhere = Self.accounts
         elsewhere.machine = "nixos"

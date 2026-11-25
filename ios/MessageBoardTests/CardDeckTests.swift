@@ -1,7 +1,7 @@
 import XCTest
 @testable import MessageBoard
 
-/// The iPhone's panes as pages (James, thread 7235 [7239], [7392]): the order, where each edge goes, when a
+/// The iPhone's panes as pages (James, channel 7235 [7239], [7392]): the order, where each edge goes, when a
 /// let-go swipe goes on or springs back, the stretch past the last pane, how the content pages, and the lit
 /// pill gliding with it.
 final class CardDeckTests: XCTestCase {

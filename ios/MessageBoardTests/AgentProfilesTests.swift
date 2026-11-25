@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Agent profiles in the apps (MB-403, AP5; thread 7431): a profile among the workspace's extensions (kind `profile`,
+/// Agent profiles in the apps (MB-403, AP5; channel 7431): a profile among the workspace's extensions (kind `profile`,
 /// its `[agent]` table in `profile`), the agents spawned from it, the profile an agent is from, the marketplace's
 /// card for an installed one, and /spawn offering `--profile` after the name, then the profiles with their descriptions.
 @MainActor
@@ -23,7 +23,7 @@ final class AgentProfilesTests: XCTestCase {
     /// A ListExtensions answer as the app keeps its extensions.
     nonisolated static func extensions(_ json: String = list) throws -> [BoardV1.Extension] { try Typed.extensions(json) }
 
-    /// /spawn as core lists it (flagcore, thread 7431 [13561]): its type's choices are the clients and their models, and
+    /// /spawn as core lists it (flagcore, channel 7431 [13561]): its type's choices are the clients and their models, and
     /// its last argument is the `--profile` flag, the workspace's profiles its choices.
     static let spawn = BoardCommand(
         name: "spawn", usage: "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]",
@@ -266,7 +266,7 @@ final class AgentProfilesTests: XCTestCase {
     }
 
     /// Once `--profile` names a profile this app knows, the type chips are only its clients and their models: core
-    /// refuses another (loupe, thread 7431 [13668]). An id it doesn't know, or a profile with no clients listed, leaves them all.
+    /// refuses another (loupe, channel 7431 [13668]). An id it doesn't know, or a profile with no clients listed, leaves them all.
     func testANamedProfileNarrowsTheType() throws {
         let profiles = ExtensionList.profiles(try extensions())
         let cmd = Self.spawn
@@ -377,7 +377,7 @@ final class AgentProfilesTests: XCTestCase {
         }
     }
 
-    /// The reply box's suggestions over an empty thread, as /spawn is typed.
+    /// The reply box's suggestions over an empty channel, as /spawn is typed.
     private static func composer(_ text: String) -> some View {
         VStack {
             Spacer()
@@ -420,7 +420,7 @@ final class AgentProfilesTests: XCTestCase {
     }
 }
 
-/// The setup card (AP4's shape: patchbay, thread 7431 [13370]; depcore [13387]): a /spawn from a profile that needs
+/// The setup card (AP4's shape: patchbay, channel 7431 [13370]; depcore [13387]): a /spawn from a profile that needs
 /// something first. Its `setup` is signed with the rest, written as core writes it (a need's keys with no value left
 /// out, `required` a JSON boolean), and its needs are said in words: where each stands on the machine and what Approve
 /// does about it.
@@ -473,7 +473,7 @@ final class SetupCardTests: XCTestCase {
         changed.setup = Approval.Setup(profile: "loupe", version: "0.3.0", agent: "ux2", machine: "studio",
                                        needs: Array(a.setup!.needs.dropLast()), rules: a.setup!.rules, capabilities: [])
         XCTAssertFalse(changed.matchesCard)
-        // so is a call whose body changed (patchbay, thread 7431 [13452]: what's signed is what runs)
+        // so is a call whose body changed (patchbay, channel 7431 [13452]: what's signed is what runs)
         var body = a
         body.plan?[1].body = .object(["nodes": .array([.string("mac-m4")]), "tries": .number(2)])
         XCTAssertFalse(body.matchesCard)
@@ -518,7 +518,7 @@ final class SetupCardTests: XCTestCase {
                        "Open Design is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them.")
     }
 
-    /// Through the generated client, as core serves it: depcore's sample from ap4/hash's test run (thread 7431 [13463]):
+    /// Through the generated client, as core serves it: depcore's sample from ap4/hash's test run (channel 7431 [13463]):
     /// the profile as its first need, a plan with a body and a call without one. Its hash is what this app works out.
     func testCoresSampleThroughTheClient() async throws {
         let sample = #"{"approval": {"id": "apr_1", "kind": "KIND_SETUP", "person": {"id": "mem_9"}, "machines": [{"name": "studio"}], "askedBy": "james", "command": "/spawn ux2 loupe studio ~/agents/ux2", "summary": "Set up @ux2 from loupe 0.4.0 on studio: install opendesign, give it linear", "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"}, {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/ux2"}], "limit": 2, "requestSha256": "33eae079edc42949a93344cb24e03d438f26ee66717114df423824ec20ee3c2f", "state": "STATE_PENDING", "createdAt": "2026-10-18T14:20:46.690Z", "expiresAt": "2026-10-19T14:20:46.690Z", "setup": {"profile": {"id": "loupe"}, "version": "0.4.0", "agent": {"name": "ux2"}, "machine": {"name": "studio"}, "needs": [{"id": "loupe", "kind": "NEED_KIND_NODE", "required": true, "state": "NEED_STATE_OK", "why": "the profile @ux2 is made from", "name": "Loupe"}, {"id": "opendesign", "kind": "NEED_KIND_NODE", "required": true, "state": "NEED_STATE_MISSING", "why": "Makes the designs.", "version": ">=0.1,<1", "action": "NEED_ACTION_INSTALL", "name": "Open Design"}, {"id": "karpathy", "kind": "NEED_KIND_NODE", "state": "NEED_STATE_NOT_IN_CATALOGUE", "version": ">=0.3", "action": "NEED_ACTION_ADD"}, {"id": "linear", "kind": "NEED_KIND_MCP", "required": true, "state": "NEED_STATE_OK", "why": "Projects.", "action": "NEED_ACTION_GRANT", "name": "linear"}], "rules": ["Bash(xcodebuild:*)"]}, "plan": [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install", "body": {"nodes": ["studio"]}}, {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/ux2"}]}, "linked": {"members": [{"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#
@@ -569,7 +569,7 @@ final class SetupCardTests: XCTestCase {
     }
 }
 
-/// The upgrade card (AP6, MB-404; patchbay, thread 7431 [13456]): a profile's release that asks for more than the version
+/// The upgrade card (AP6, MB-404; patchbay, channel 7431 [13456]): a profile's release that asks for more than the version
 /// the workspace approved waits for an owner's OK. Its `upgrade` and plan are signed with the rest (core's CORE_KINDS),
 /// written as core writes them; what it adds is said in rows, and a community publisher's persona diff is shown.
 @MainActor
@@ -645,7 +645,7 @@ final class UpgradeCardTests: XCTestCase {
     }
 
     /// A new dependency the plan adds with `allow_unverified` is a community publisher's: its row is badged Community and
-    /// the card warns, as a setup card does (loupe, thread 7431 [13530]). The plan is signed; `added` carries no tier.
+    /// the card warns, as a setup card does (loupe, channel 7431 [13530]). The plan is signed; `added` carries no tier.
     func testACommunityDependencyIsWarnedOf() async throws {
         let d = try await served(Self.dependency)
         XCTAssertTrue(UpgradeWords.unverified("karpathy", plan: d.plan))

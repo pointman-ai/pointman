@@ -11,7 +11,7 @@ import XCTest
 /// all in memory: no network, no Keychain (the session is kept in a MemoryAccountStore). Compiled into the Mac's tests too.
 @MainActor
 final class SignInTests: XCTestCase {
-    /// AuthKit, api.pointman.ai and the cores, as shipwright's shape has them (thread 9927 [10443], [10452]).
+    /// AuthKit, api.pointman.ai and the cores, as shipwright's shape has them (channel 9927 [10443], [10452]).
     final class StandIn: @unchecked Sendable {
         let config = AccountsConfig(clientID: "client_apps", accounts: URL(string: "https://api.accounts.test")!,
                                     auth: URL(string: "https://auth.accounts.test")!)
@@ -243,7 +243,7 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(flow.step, .picking(all), "the picker stays up to try again or pick another")
     }
 
-    /// Sign-up is open (James, thread 9927 [11582]): in no workspace with every place taken, the console's waitlist.
+    /// Sign-up is open (James, channel 9927 [11582]): in no workspace with every place taken, the console's waitlist.
     func testFullPointsToTheWaitlist() async throws {
         let standIn = StandIn(workspaces: [])
         standIn.full = true
@@ -540,7 +540,7 @@ final class SignInTests: XCTestCase {
         }
     }
 
-    /// The console's Open on the workspace this app's signed in to (James signed in twice, thread 9927 [10914]):
+    /// The console's Open on the workspace this app's signed in to (James signed in twice, channel 9927 [10914]):
     /// "You're in james", and no workspaceLink for the first screen or Switch Workspace to take, so no SignInFlow is
     /// made at all: no web page, no call to api.pointman.ai, no grant.
     func testALinkToTheCoreThisAppIsOnAsksNothing() {
@@ -800,7 +800,7 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(launched.clientID, "client_2", "launch arguments first, for the stand-in")
     }
 
-    /// The console opens in the browser, never a page pane (James, thread 9793 [12814]: on the sign-in screen the pane
+    /// The console opens in the browser, never a page pane (James, channel 9793 [12814]: on the sign-in screen the pane
     /// was behind it, so its button did nothing); other pages are the app's to open.
     func testTheConsoleOpensInTheBrowser() throws {
         XCTAssertTrue(AccountsConfig.browserOnly(AccountsConfig.console))

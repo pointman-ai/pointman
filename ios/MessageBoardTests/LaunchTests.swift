@@ -31,7 +31,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertEqual(got.me?.role, "admin")
         XCTAssertEqual(got.me?.member.handle, "james")
         XCTAssertEqual(got.members?.map(\.handle), ["james", "loupe"])
-        XCTAssertEqual(got.channels?.map(\.name), ["board-eng"])
+        XCTAssertEqual(got.oldChannels?.map(\.name), ["board-eng"])
         XCTAssertEqual(got.inbox?.unread, 1)
         XCTAssertEqual(got.inbox?.items.map(\.message.id), [901])
         XCTAssertEqual(got.themes, 4)

@@ -112,17 +112,17 @@ final class TodayStoreTests: XCTestCase {
         XCTAssertEqual(ring.detail, "1 stuck run", "every one left is in the list: its line says what")
     }
 
-    /// Today's badge (MB-575; James, thread 649 [17188]): how many things its Waiting on you has, from the list core
+    /// Today's badge (MB-575; James, channel 649 [17188]): how many things its Waiting on you has, from the list core
     /// makes that section and its ring of. Four waiting are three cards, a ring of 4 and a badge of 4; Done on a card
     /// takes the badge down with the card and the ring; core's list moves it; none at 0, and none while your Today
     /// leaves Waiting on you out.
     func testTodaysBadgeCountsWhatsWaitingOnYou() async throws {
         let needs = (1...4).map { i in
             NeedsYouItem(kind: i == 1 ? "decision" : "question",
-                         message: Message(id: 800 + i, channelId: 3, threadId: 40 + i, author: nil, body: "@james which one, \(i)?",
+                         message: Message(id: 800 + i, oldChannelId: 3, channelId: 40 + i, author: nil, body: "@james which one, \(i)?",
                                           kind: "message", meta: [:], createdAt: 1_000 + Double(i), editedAt: nil, deleted: false,
                                           replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: ["james"]),
-                         thread: ThreadRef(id: 40 + i, title: "Thread \(i)"), channel: ChannelBrief(id: 3, name: "board-eng", kind: "channel"))
+                         channel: ChannelRef(id: 40 + i, title: "Thread \(i)"), oldChannel: oldChannelBrief(id: 3, name: "board-eng", kind: "channel"))
         }
         let core = FakeTodayCore(page: TodayFake.page(TodayStateBefore(needs: needs)))
         let (store, model) = store(core)

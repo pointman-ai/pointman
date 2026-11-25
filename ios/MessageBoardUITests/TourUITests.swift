@@ -1,17 +1,17 @@
 import XCTest
 
-/// Every main screen of the iPhone and iPad app, for checking by eye (iobugs, thread 7376): Today, the Board
+/// Every main screen of the iPhone and iPad app, for checking by eye (iobugs, channel 7376): Today, the Board
 /// and a channel, a thread with images and its long one, the composer's @ and / suggestions, Inbox,
 /// Projects, Machines and Settings, upright and on its side. Screenshots are the test's attachments.
 /// `TEST_RUNNER_TOUR_TEXT` sets the text size (a UIContentSizeCategory name, e.g.
 /// UICTContentSizeCategoryAccessibilityXL); the scheme (light or dark) is the simulator's, and `TEST_RUNNER_TOUR_LOOK`
 /// a theme to show instead of Automatic's (an id: `dusk`, for MB-803's proof that another theme keeps its chrome). The board
-/// needs #general's "general topic 1" (with images), #pm-ios's "Long thread: 150 posts" and a member @bob.
+/// needs #general's "general topic 1" (with images), #pm-ios's "Long channel: 150 posts" and a member @bob.
 final class TourUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
-    /// Each test from an empty saved layout, not another's tiles (loupe, thread 9921 [13138]).
+    /// Each test from an empty saved layout, not another's tiles (loupe, channel 9921 [13138]).
     override func setUp() {
         super.setUp()
         if let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] { resetLayout(server: server, token: token) }
@@ -60,7 +60,7 @@ final class TourUITests: XCTestCase {
     }
 
     /// A channel's number on the board, by its name.
-    private func channel(_ name: String) throws -> Int {
+    private func oldChannel(_ name: String) throws -> Int {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
         var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/channels?limit=200")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -98,7 +98,7 @@ final class TourUITests: XCTestCase {
         _ = call("PATCH", Data(#"{"version": \#(version), "windows": [{"tab": 0, "tabs": [{"title": "Panes", "root": \#(root)}]}]}"#.utf8))
     }
 
-    /// The iPad's tiles: with two up, the long thread in the first still scrolls under a finger (each tile
+    /// The iPad's tiles: with two up, the long channel in the first still scrolls under a finger (each tile
     /// takes a touch to focus it), and the second's Inbox too.
     @MainActor
     func testIPadTilesScroll() throws {
@@ -151,11 +151,11 @@ final class TourUITests: XCTestCase {
     }
 
     /// A file's ⋯ › Share link (24 h) brings up the share sheet, and with app.links.open = browser a web
-    /// link in a post opens in Safari, not over the thread. `TEST_RUNNER_TOUR_LINKS_THREAD`: a thread with
+    /// link in a post opens in Safari, not over the channel. `TEST_RUNNER_TOUR_LINKS_THREAD`: a channel with
     /// https://pointman.ai/docs in it; `TEST_RUNNER_DAILIES_IMAGE`: an image's number.
     @MainActor
     func testShareSheetAndLinksInTheBrowser() throws {
-        guard let thread = env["TOUR_LINKS_THREAD"], let image = env["DAILIES_IMAGE"] else {
+        guard let channel = env["TOUR_LINKS_THREAD"], let image = env["DAILIES_IMAGE"] else {
             throw XCTSkip("set TEST_RUNNER_TOUR_LINKS_THREAD and TEST_RUNNER_DAILIES_IMAGE")
         }
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
@@ -176,7 +176,7 @@ final class TourUITests: XCTestCase {
 
         try setConfig("app.links.open", "browser")
         defer { try? setConfig("app.links.open", nil) }
-        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", thread]
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", channel]
         app.launch()
         let link = app.links.matching(NSPredicate(format: "identifier == 'https://pointman.ai/docs'")).firstMatch
         _ = link.waitForExistence(timeout: 15)
@@ -194,10 +194,10 @@ final class TourUITests: XCTestCase {
     /// Needs a photo in the simulator's library (`xcrun simctl addmedia`) and TEST_RUNNER_TOUR_LINKS_THREAD.
     @MainActor
     func testAReplyWithAPhoto() throws {
-        guard let thread = env["TOUR_LINKS_THREAD"] else { throw XCTSkip("set TEST_RUNNER_TOUR_LINKS_THREAD") }
+        guard let channel = env["TOUR_LINKS_THREAD"] else { throw XCTSkip("set TEST_RUNNER_TOUR_LINKS_THREAD") }
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
         let app = XCUIApplication()
-        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", thread]
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", channel]
         app.launch()
         let attach = app.buttons["Attach photos or videos"].firstMatch
         XCTAssertTrue(attach.waitForExistence(timeout: 15))
@@ -313,7 +313,7 @@ final class TourUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         sleep(2)
 
-        app.open(URL(string: "pointman://channel/\(try channel("pm-ios"))")!)       // straight there: the bar has the panes' strip
+        app.open(URL(string: "pointman://channel/\(try oldChannel("pm-ios"))")!)       // straight there: the bar has the panes' strip
         open(app, "Long thread: 150 posts")
         sleep(3)
         shot(app, "10-long-thread")

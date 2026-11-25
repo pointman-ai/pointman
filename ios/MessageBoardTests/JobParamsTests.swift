@@ -9,8 +9,8 @@ final class JobParamsTests: XCTestCase {
         let publish = try BoardV1.jobParams("publish", ["path": .string("renders/a.mp4"), "channel_id": .number(3),
                                                         "thread_id": .number(649), "text": .string("Cut 2")])
         XCTAssertEqual(publish.publish?.path, "renders/a.mp4")
-        XCTAssertEqual(publish.publish?.channel?.id, "ch_3")
-        XCTAssertEqual(publish.publish?.thread?.id, "thr_649")
+        XCTAssertEqual(publish.publish?.oldChannel?.id, "ch_3")
+        XCTAssertEqual(publish.publish?.channel?.id, "thr_649")
         XCTAssertEqual(publish.publish?.text, "Cut 2")
         XCTAssertNil(publish._extension)
 

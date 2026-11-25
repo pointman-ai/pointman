@@ -68,14 +68,14 @@ final class TodayTests: XCTestCase {
         let all = try BoardV1.decode(Components.Schemas.ListTelemetryEventsResponse.self, from: Data(json.utf8))
             .telemetryEvents?.map(TelemetryEvent.init) ?? []
         XCTAssertEqual(all.map(\.what), ["renamed", "spawned", "joined", "despawned"])
-        XCTAssertEqual(all[1].thread, "thr_2850")
+        XCTAssertEqual(all[1].channel, "thr_2850")
         let new = NewAgentsSection.arrivals(all)
         XCTAssertEqual(new.map(\.agent), ["docs-oct5", "youtube-22"])
         XCTAssertEqual(AgentEventRow.headline(new[0]), "@docs-oct5 was spawned")
         XCTAssertEqual(AgentEventRow.headline(new[1]), "@youtube-22 joined on its own")
         XCTAssertEqual(AgentEventRow.detail(new[0]), "by @gtm · /spawn · M4 Max")
         XCTAssertEqual(AgentEventRow.detail(new[1]), "~/Documents/youtube")
-        // one added with /member add: the command as it's typed (core says "member add"; macaudit, thread 9175)
+        // one added with /member add: the command as it's typed (core says "member add"; macaudit, channel 9175)
         let added = TelemetryEvent(try BoardV1.decode(Components.Schemas.TelemetryEvent.self, from: Data(
             #"{"at": "2026-10-05T13:00:00Z", "what": "WHAT_JOINED", "agent": "scout", "by": "james", "how": "member add"}"#.utf8)))
         XCTAssertEqual(AgentEventRow.detail(added), "by @james · /member add")
