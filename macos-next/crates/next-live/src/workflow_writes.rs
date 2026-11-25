@@ -19,25 +19,31 @@
 //! A refused save, rejection or dry run keeps what core sent (Swift's `WorkflowCalls.refused`): its status and words, a
 //! 422's problems and a 409's revision, read from the client's error before it's made words (these writes only).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::locks::Mutex;
 
 use next_board::pb::{GetWorkflowLayoutResponse, GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowEventsResponse, ListWorkflowsResponse, Workflow, WorkflowEvent, WorkflowLayout, WorkflowSchema};
+use next_board::ListLoad;
 use next_board::workflow_writes::{self, DELETE_REFUSED, DryRun, Refused, SWITCH_REFUSED, title_of};
 use pointman_client::{Client, Error};
 use serde_json::{Value, json};
 
 use crate::awake::{message, status};
 use crate::writes::{Job, Work, send, send_work};
-use crate::{Shared, State, call};
+use crate::{Shared, State, Want, call};
 
 /// The workflows as core has them, with the writes made here.
 #[derive(Default)]
 pub(crate) struct FlowsState {
     /// None until it's been read
     pub(crate) list: Option<Vec<Workflow>>,
+    /// how its last read went; None: not read yet
+    pub(crate) load: Option<ListLoad>,
+    /// what core wouldn't give, or wasn't there to: not asked for again until it's told to (`again`). A failure moves the
+    /// board's version, and a view reads what it shows again as that moves: asked for at every read, it would go round
+    pub(crate) failed: BTreeSet<Want>,
     pub(crate) details: HashMap<String, GetWorkflowResponse>,
     /// dry runs' answers, by ticket (from 1): None while on their way
     pub(crate) tests: Vec<Option<Result<DryRun, Refused>>>,
@@ -95,9 +101,51 @@ fn flow(name: &str) -> Value {
 
 /// The workspace's workflows (ListWorkflows), not archived ones.
 pub(crate) fn workflows_of(shared: &Shared, client: &Client) -> Result<(), String> {
-    let got: ListWorkflowsResponse = call(client, "ListWorkflows", json!({}))?;
-    shared.state.lock().unwrap().flows.list = Some(got.workflows);
-    Ok(())
+    let got = crate::call_as::<ListWorkflowsResponse>(client, "ListWorkflows", json!({}));
+    let mut st = shared.state.lock().unwrap();
+    match got {
+        Ok(got) => {
+            st.flows.list = Some(got.workflows);
+            st.flows.load = Some(ListLoad::Loaded);
+            Ok(())
+        }
+        Err(e) => {
+            st.flows.load = Some(crate::failed(&e));
+            Err(e.to_string())
+        }
+    }
+}
+
+/// One of the workflows' reads, as it went: one that failed is kept (`FlowsState::failed`).
+pub(crate) fn kept(shared: &Shared, want: &Want, got: Result<(), String>) -> Result<(), String> {
+    let mut st = shared.state.lock().unwrap();
+    if got.is_ok() {
+        st.flows.failed.remove(want);
+    } else {
+        st.flows.failed.insert(want.clone());
+    }
+    got
+}
+
+/// A read of the workflows a view asked for, unless core wouldn't give it last time.
+pub(crate) fn ask(shared: &Shared, want: Want) {
+    if !shared.state.lock().unwrap().flows.failed.contains(&want) {
+        shared.want_once(want);
+    }
+}
+
+/// The list again, and what failed of the rest (Try Again, Reload, and a full load once they've been asked for).
+pub(crate) fn again(shared: &Shared) {
+    let failed = {
+        let mut st = shared.state.lock().unwrap();
+        if st.flows.list.is_none() {
+            st.flows.load = None; // coming, not failed, till core answers
+        }
+        std::mem::take(&mut st.flows.failed)
+    };
+    for want in failed.into_iter().chain([Want::Workflows]) {
+        shared.want_once(want);
+    }
 }
 
 /// What a workflow can say (GetWorkflowSchema): each trigger's and step's fields and what they give, the board's events
@@ -361,6 +409,15 @@ mod tests {
 
     /// `core`, whose GetWorkflowLayout answers 503 while `fails` is set.
     fn core_failing(deletes: bool, fails: std::sync::Arc<std::sync::atomic::AtomicBool>) -> (String, next_device::stand_in::Seen) {
+        core_like(deletes, fails, Default::default())
+    }
+
+    /// `core_failing`, whose ListWorkflows answers 403 while `refuses` is set.
+    fn core_like(
+        deletes: bool,
+        fails: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        refuses: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> (String, next_device::stand_in::Seen) {
         let on = std::sync::Arc::new(Mutex::new(true));
         let text = |on: bool| format!("name = \"canary\"\ntitle = \"Canary fired\"\non = {on}\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nkind = \"post\"");
         next_device::stand_in::core(move |method, path, body| {
@@ -368,6 +425,9 @@ mod tests {
             let canary = |on: bool, rev: i32| json!({"id": "flow_1", "name": "canary", "title": "Canary fired", "on": on, "revision": rev});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/workflows") if refuses.load(std::sync::atomic::Ordering::SeqCst) => {
+                    (403, json!({"error": {"code": "forbidden", "message": "You can't see this workspace's workflows"}}))
+                }
                 ("GET", "/v1/workspaces/ws_1/workflows") => (200, json!({"workflows": [canary(*on.lock().unwrap(), 12),
                     {"id": "flow_2", "name": "release-core", "title": "Release core", "on": true, "revision": 3}]})),
                 ("GET", r) if r.ends_with("/workflows:get") && path.contains("workflow=canary") => {
@@ -415,6 +475,34 @@ mod tests {
 
     fn on(b: &LiveBoard, name: &str) -> Option<bool> {
         b.workflows().iter().find(|w| w.name == name).map(|w| w.on)
+    }
+
+    /// VEL-191: a list core turns down is asked for once, however often a view reads it (each change of the board's, and a
+    /// failure is one), and once more when it's told to (`reload_workflows`): it comes then. Before, every read asked again.
+    #[test]
+    fn a_list_core_turns_down_is_asked_for_again_only_when_told_to() {
+        let refuses = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (url, seen) = core_like(true, Default::default(), refuses.clone());
+        let mut b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        assert_eq!(b.workflows_load(), next_board::ListLoad::Loading, "not read yet");
+        let asked = || seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.split('?').next().unwrap().ends_with("/workflows")).count();
+        assert!(b.workflows().is_empty(), "asked for, not here yet");
+        until("the refusal", || asked() == 1);
+        for _ in 0..20 {
+            assert!(b.workflows().is_empty());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(asked(), 1, "read 20 times since, and asked for no more");
+        assert_eq!(
+            b.workflows_load(),
+            next_board::ListLoad::Failed { why: "You can't see this workspace's workflows".into(), offline: false },
+            "why, in core's words"
+        );
+        refuses.store(false, std::sync::atomic::Ordering::SeqCst);
+        b.reload_workflows();
+        until("the workflows", || b.workflows().len() == 2);
+        assert_eq!((asked(), b.workflows_load()), (2, next_board::ListLoad::Loaded), "asked once more");
     }
 
     /// Where a workflow's nodes sit comes with its file, as Swift's editor reads both: canary's saved place, by its name

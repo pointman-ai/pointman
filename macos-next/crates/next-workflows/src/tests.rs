@@ -971,3 +971,393 @@ fn a_draft_and_cores_problems_are_marked_on_makes_graph(cx: &mut TestAppContext)
     assert!(m.iter().any(|l| l.starts_with("say: ") && l.ends_with(", has a problem")), "{m:?}");
     assert!(m.iter().filter(|l| l.contains("problem")).count() == 1, "only the node it names: {m:?}");
 }
+
+/// VEL-191: a board like a live one: its workflows come after they're first asked for (`ready`; till then `load`), each
+/// file after that (`files`); `version` goes up as they do. `again`: how often it was asked for them again. `rows`: the
+/// list when it isn't the fixture's.
+pub struct Later {
+    fixture: next_board::FixtureBoard,
+    rows: Option<Vec<Workflow>>,
+    ready: bool,
+    files: bool,
+    load: ListLoad,
+    again: usize,
+    version: u64,
+}
+
+impl next_board::Board for Later {
+    fn me(&self) -> String { self.fixture.me() }
+    fn counts(&self) -> next_board::Counts { self.fixture.counts() }
+    fn projects(&self) -> Vec<next_board::Project> { self.fixture.projects() }
+    fn channels(&self) -> Vec<next_board::Channel> { self.fixture.channels() }
+    fn groups(&self) -> Vec<next_board::Group> { self.fixture.groups() }
+    fn inbox(&self) -> Vec<next_board::Channel> { self.fixture.inbox() }
+    fn needs_you(&self) -> Vec<next_board::Channel> { self.fixture.needs_you() }
+    fn tasks(&self, p: &str) -> Vec<next_board::Task> { self.fixture.tasks(p) }
+    fn panes(&self) -> Vec<next_board::Pane> { self.fixture.panes() }
+    fn posts(&self, t: &str) -> Vec<next_board::Post> { self.fixture.posts(t) }
+    fn reply(&mut self, t: &str, text: &str) -> Option<next_board::Post> { self.fixture.reply(t, text) }
+    fn read(&mut self, t: &str) { self.fixture.read(t) }
+    fn version(&self) -> u64 { self.version }
+    fn workflows(&self) -> Vec<Workflow> { if self.ready { self.rows.clone().unwrap_or_else(|| self.fixture.workflows()) } else { vec![] } }
+    fn workflows_load(&self) -> ListLoad { self.load.clone() }
+    fn reload_workflows(&mut self) { self.again += 1 }
+    fn workflow(&self, n: &str) -> Option<next_board::pb::GetWorkflowResponse> { if self.files { self.fixture.workflow(n) } else { None } }
+    fn workflow_schema(&self) -> next_board::WorkflowSchema { if self.files { self.fixture.workflow_schema() } else { Default::default() } }
+    fn workflow_layout(&self, n: &str) -> Option<next_board::WorkflowLayout> { if self.files { self.fixture.workflow_layout(n) } else { None } }
+}
+
+fn on_later(cx: &mut TestAppContext) -> (Entity<WorkflowsView>, Rc<std::cell::RefCell<Later>>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let later = Rc::new(std::cell::RefCell::new(Later { fixture: next_board::FixtureBoard::new(), rows: None, ready: false, files: false, load: ListLoad::Loading, again: 0, version: 1 }));
+    let board: SharedBoard = later.clone();
+    let (host, cx) = cx.add_window_view(|_, cx| WorkflowsHost(view(board, cx)));
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    (v, later, cx)
+}
+
+/// The window drawn again as the app draws it when its board moved: from its root.
+fn moved(later: &Rc<std::cell::RefCell<Later>>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Later)) {
+    {
+        let mut b = later.borrow_mut();
+        change(&mut b);
+        b.version += 1;
+    }
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear();
+    });
+    cx.run_until_parked();
+}
+
+/// VEL-191: the workflows that come after the list opened are listed, the first opened beside them, and its graph drawn
+/// once its file comes, the page it was on kept. Before, the list read the board as it was made and never again, so on a
+/// live board it said "No workflows yet".
+#[gpui::test]
+fn workflows_that_come_after_it_opened_are_listed(cx: &mut TestAppContext) {
+    let (v, later, cx) = on_later(cx);
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.open.is_some()), (0, false), "none yet"));
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
+    v.read_with(cx, |v, _| {
+        assert_eq!((v.rows.len(), v.shown.len()), (14, 14), "they came: listed");
+        let o = v.open.as_ref().expect("the first opened beside the list");
+        assert_eq!((o.name.as_str(), o.graph.is_some()), (v.rows[0].name.as_str(), false), "its file hasn't come");
+    });
+    let name = v.read_with(cx, |v, _| v.rows.iter().position(|w| w.name == "canary").expect("canary"));
+    v.update(cx, |v, cx| {
+        v.open_row(name, cx);
+        v.set_page(Page::Runs, cx);
+    });
+    moved(&later, cx, |b| b.files = true);
+    v.read_with(cx, |v, _| {
+        let o = v.open.as_ref().expect("still open");
+        assert_eq!((o.name.as_str(), o.page), ("canary", Page::Runs), "the same one, on the same page");
+        assert!(o.graph.is_some() && o.layout.is_some(), "its graph, now that its file's here");
+    });
+}
+
+/// What the list says in its place, for the tree: A_LOAD's words, and whether there's a Try Again.
+fn load_said(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> (Option<String>, bool) {
+    v.read_with(cx, |v, cx| {
+        let nodes = Screen::fragment(v, cx).nodes;
+        let label = |id: u64| nodes.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string));
+        (label(A_LOAD), label(A_RETRY).is_some())
+    })
+}
+
+/// VEL-191: while core hasn't said, the list says Loading…; one that didn't come says why, in core's words or that you're
+/// offline, with Try Again, which Return presses; only once core has said there's none is it "No workflows yet". What was
+/// listed stays while a later read fails.
+#[gpui::test]
+fn a_list_still_coming_or_that_failed_says_so(cx: &mut TestAppContext) {
+    let (v, later, cx) = on_later(cx);
+    cx.update(|window, cx| window.focus(&v.focus_handle(cx)));
+    moved(&later, cx, |_| {});
+    assert_eq!(load_said(&v, cx), (Some("Loading…".into()), false));
+    moved(&later, cx, |b| b.load = ListLoad::Failed { why: "You can't see this workspace's workflows".into(), offline: false });
+    assert_eq!(load_said(&v, cx), (Some("Can't load. You can't see this workspace's workflows".into()), true));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(later.borrow().again, 1, "Return: asked again");
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(load_said(&v, cx), (Some("Loading…".into()), false), "till core answers");
+    moved(&later, cx, |b| b.load = ListLoad::Failed { why: "connection refused".into(), offline: true });
+    let offline = "You're offline. The board isn't answering. It tries again by itself when you're back.";
+    assert_eq!(load_said(&v, cx), (Some(offline.into()), true));
+    moved(&later, cx, |b| b.load = ListLoad::Loaded);
+    assert_eq!(load_said(&v, cx), (None, false), "core says there's none: No workflows yet");
+    moved(&later, cx, |b| b.ready = true);
+    assert_eq!(v.read_with(cx, |v, _| v.rows.len()), 14);
+    moved(&later, cx, |b| b.load = ListLoad::Failed { why: "connection refused".into(), offline: true });
+    assert_eq!((v.read_with(cx, |v, _| v.rows.len()), load_said(&v, cx)), (14, (None, false)), "what it had stays");
+}
+
+/// VEL-191: the last row deleted, with the keys on it: they go to the one that's last now. Before, its old place was
+/// looked up among the rows left, past their end.
+#[gpui::test]
+fn the_last_row_deleted_the_keys_go_to_the_one_that_is_last_now(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    press(cx, "shift-g");
+    let last = v.read_with(cx, |v, _| v.selected().unwrap().name.clone());
+    press(cx, "d d");
+    press(cx, "enter");
+    assert_eq!(on(&f, &last), None, "gone");
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.shown.len(), v.cursor), (13, 13, 12)));
+}
+
+/// VEL-191: the same when someone else deleted it, and the list came again without it.
+#[gpui::test]
+fn the_last_row_gone_from_the_board_the_keys_go_to_the_one_that_is_last_now(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    let (v, later, cx) = on_later(cx);
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
+    v.update(cx, |v, cx| v.select(13, cx));
+    moved(&later, cx, |b| {
+        let mut rows = b.workflows();
+        rows.pop();
+        b.rows = Some(rows);
+    });
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.shown.len(), v.cursor), (13, 13, 12)));
+}
+
+/// VEL-191: a workflow made above the one with the keys: they stay on that one, a row further down.
+#[gpui::test]
+fn a_row_added_above_leaves_the_keys_on_the_same_workflow(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    let (v, later, cx) = on_later(cx);
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
+    v.update(cx, |v, cx| v.select(5, cx));
+    let name = v.read_with(cx, |v, _| v.selected().unwrap().name.clone());
+    moved(&later, cx, |b| {
+        let mut rows = b.workflows();
+        let mut made = rows[0].clone();
+        made.name = "made-just-now".into();
+        rows.insert(0, made);
+        b.rows = Some(rows);
+    });
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.selected().map(|w| w.name.clone()), v.cursor), (15, Some(name), 6)));
+}
+
+/// VEL-191: Reload on a list that's shorter now, the last row open and with the keys: they go to the one that's last now,
+/// and what's gone isn't open beside it.
+#[gpui::test]
+fn reload_on_a_shorter_list_keeps_the_keys_in_it(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    let (v, later, cx) = on_later(cx);
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
+    v.update(cx, |v, cx| v.open_row(13, cx));
+    {
+        let mut b = later.borrow_mut();
+        let mut rows = b.workflows();
+        rows.pop();
+        b.rows = Some(rows);
+    }
+    v.update(cx, |v, cx| v.reload(cx));
+    cx.run_until_parked();
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.shown.len(), v.cursor, v.open.is_some()), (13, 13, 12, false)));
+}
+
+/// The panel `width` points wide, drawn.
+fn wide(cx: &mut VisualTestContext, width: f32) {
+    cx.simulate_resize(gpui::size(px(width), px(800.)));
+    frame(cx);
+}
+
+/// Where a node was drawn in the last frame, if it was.
+fn at(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext, id: u64) -> Option<Bounds<Pixels>> {
+    v.read_with(cx, |v, _| v.rects.borrow().get(&id).copied())
+}
+
+/// Whether the list and the workflow were drawn in the last frame.
+fn columns(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> (bool, bool) {
+    (at(v, cx, A_LIST).is_some(), at(v, cx, A_DETAIL).is_some())
+}
+
+/// What was drawn past the panel's sides, by its node (a graph's own nodes are scrolled to, so not those).
+fn cut(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> Vec<u64> {
+    v.read_with(cx, |v, _| {
+        let rects = v.rects.borrow();
+        let all = rects[&A_ROOT];
+        let past = |b: &Bounds<Pixels>| b.left() < all.left() - px(0.5) || b.right() > all.right() + px(0.5);
+        let mut out: Vec<u64> = rects.iter().filter(|(id, b)| !(A_NODE..A_NODE + 1000).contains(*id) && past(b)).map(|(id, _)| *id).collect();
+        out.sort();
+        out
+    })
+}
+
+fn open_name(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> Option<String> {
+    v.read_with(cx, |v, _| v.open.as_ref().map(|o| o.name.clone()))
+}
+
+fn picked_row(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> Option<String> {
+    v.read_with(cx, |v, _| v.selected().map(|w| w.name.clone()))
+}
+
+/// VEL-191: with less than 360 points left for the workflow beside the list, the list alone, as wide as the panel.
+#[gpui::test]
+fn the_list_is_alone_when_theres_no_room_beside_it(cx: &mut TestAppContext) {
+    let (v, cx) = open(cx);
+    for (width, both) in [(150., false), (460., false), (695., false), (696., true), (900., true)] {
+        wide(cx, width);
+        assert_eq!(columns(&v, cx), (true, both), "at {width}");
+        let list = at(&v, cx, A_LIST).unwrap().size.width;
+        // beside the workflow it's 336 wide, the last point its border: what's drawn inside it has the other 335
+        assert!((list - px(if both { 335. } else { width })).abs() < px(0.5), "at {width}: the list is {list:?}");
+        if both {
+            let beside = at(&v, cx, A_DETAIL).unwrap().size.width;
+            assert!((beside - px(width - 336.)).abs() < px(0.5), "at {width}: the workflow beside it is {beside:?}");
+        }
+        assert_eq!(open_name(&v, cx).as_deref(), Some("canary"), "what's open is kept at {width}");
+    }
+}
+
+/// VEL-191: in one column, l, Return, a click and a link show the workflow in the list's place; Esc, h and its chevron go
+/// back, the keys on its row. h on the graph is the node before while there's one; Return with none picked its editor.
+#[gpui::test]
+fn in_one_column_the_workflow_takes_the_lists_place_and_goes_back(cx: &mut TestAppContext) {
+    let (v, cx) = open(cx);
+    for width in [150., 460.] {
+        wide(cx, width);
+        press(cx, "g g j l");
+        assert_eq!((columns(&v, cx), open_name(&v, cx).as_deref()), ((false, true), Some("cve-scan-fix")), "l at {width}");
+        assert!(v.read_with(cx, |v, _| v.editor.is_none()), "not its editor");
+        assert_eq!(focused(&v, cx), Some(A_DETAIL), "with the keys");
+        assert!(at(&v, cx, A_BACK).is_some(), "its chevron");
+        assert!(node_of(&v, cx, A_LIST).is_none() && node_of(&v, cx, A_SEARCH).is_none(), "the list isn't in the tree");
+        press(cx, "escape");
+        assert_eq!((columns(&v, cx), picked_row(&v, cx).as_deref()), ((true, false), Some("cve-scan-fix")), "Esc at {width}");
+        assert!(node_of(&v, cx, A_DETAIL).is_none(), "the workflow isn't in the tree");
+
+        press(cx, "j enter");
+        assert_eq!((columns(&v, cx), open_name(&v, cx).as_deref()), ((false, true), Some("daily-dead-code-cleanup")), "Return at {width}");
+        press(cx, "h");
+        assert_eq!((columns(&v, cx), picked_row(&v, cx).as_deref()), ((true, false), Some("daily-dead-code-cleanup")), "h at {width}");
+
+        // on its graph: l l picks its second step, h the first, and h again goes back
+        press(cx, "k l");
+        press(cx, "l l h");
+        assert_eq!(columns(&v, cx), (false, true), "h: the step before");
+        press(cx, "h");
+        assert_eq!((columns(&v, cx), picked_row(&v, cx).as_deref()), ((true, false), Some("cve-scan-fix")), "then back");
+
+        // a click on a row, and on the chevron
+        let row = at(&v, cx, A_ROW).expect("the first row");
+        cx.simulate_click(gpui::point(row.left() + px(20.), row.center().y), gpui::Modifiers::default());
+        frame(cx);
+        assert_eq!((columns(&v, cx), open_name(&v, cx).as_deref()), ((false, true), Some("canary")), "a click at {width}");
+        let back = at(&v, cx, A_BACK).expect("its chevron");
+        cx.simulate_click(back.center(), gpui::Modifiers::default());
+        frame(cx);
+        assert_eq!((columns(&v, cx), picked_row(&v, cx).as_deref()), ((true, false), Some("canary")), "the chevron at {width}");
+
+        // Return on the workflow, no step picked: its editor, and Esc leaves it on the workflow
+        press(cx, "enter");
+        press(cx, "enter");
+        assert_eq!(v.read_with(cx, |v, _| v.editor.as_ref().map(|e| e.name.clone())).as_deref(), Some("canary"), "Return again at {width}");
+        press(cx, "escape");
+        assert!(v.read_with(cx, |v, _| v.editor.is_none()));
+        assert_eq!(columns(&v, cx), (false, true), "back on the workflow");
+        // ctrl-tab ctrl-tab: Events, where h goes back too
+        press(cx, "ctrl-tab ctrl-tab h");
+        assert_eq!(columns(&v, cx), (true, false), "h on Events");
+
+        // a link
+        assert!(v.update(cx, |v, cx| v.open_by_name("release-push-checks", cx)));
+        frame(cx);
+        assert_eq!((columns(&v, cx), open_name(&v, cx).as_deref()), ((false, true), Some("release-push-checks")), "a link at {width}");
+        press(cx, "escape");
+        assert_eq!(picked_row(&v, cx).as_deref(), Some("release-push-checks"));
+        v.update(cx, |v, cx| v.set_page(Page::Steps, cx));
+    }
+    // beside the list, as before: Return is the editor
+    wide(cx, 900.);
+    press(cx, "enter");
+    assert!(v.read_with(cx, |v, _| v.editor.is_some()) && columns(&v, cx) == (true, true));
+}
+
+/// VEL-191: from two columns to one and back keeps what's open and its page, and what has the keys is what's shown.
+#[gpui::test]
+fn from_two_columns_to_one_and_back_keeps_whats_open(cx: &mut TestAppContext) {
+    let (v, cx) = open(cx);
+    wide(cx, 900.);
+    v.update(cx, |v, cx| v.open_row(1, cx));
+    press(cx, "ctrl-tab");
+    let is = |v: &Entity<WorkflowsView>, cx: &mut VisualTestContext| (open_name(v, cx), v.read_with(cx, |v, _| v.open.as_ref().map(|o| o.page)));
+    let runs = (Some("cve-scan-fix".to_string()), Some(Page::Runs));
+    assert_eq!((columns(&v, cx), is(&v, cx)), ((true, true), runs.clone()));
+    wide(cx, 460.);
+    assert_eq!((columns(&v, cx), is(&v, cx)), ((false, true), runs.clone()), "its page has the keys: it's what's shown");
+    wide(cx, 900.);
+    assert_eq!((columns(&v, cx), is(&v, cx)), ((true, true), runs.clone()));
+    press(cx, "escape");
+    wide(cx, 460.);
+    assert_eq!((columns(&v, cx), is(&v, cx)), ((true, false), runs.clone()), "the list has the keys: the list");
+    wide(cx, 900.);
+    assert_eq!((columns(&v, cx), is(&v, cx)), ((true, true), runs));
+}
+
+/// VEL-191: nothing runs past the panel's sides, as narrow as a panel gets (about 150): the list, its button, search,
+/// switches (whole) and foot; a workflow and its pages; a question; and the editor's own buttons.
+#[gpui::test]
+fn nothing_is_cut_at_the_panels_sides(cx: &mut TestAppContext) {
+    let (v, cx) = open(cx);
+    for width in [150., 250., 330., 460., 900.] {
+        wide(cx, width);
+        for id in [A_MAKE, A_SEARCH, A_FOOT, A_ROW, A_SWITCH] {
+            assert!(at(&v, cx, id).is_some(), "{id} at {width}");
+        }
+        assert_eq!(cut(&v, cx), Vec::<u64>::new(), "the list at {width}");
+        assert_eq!(at(&v, cx, A_SWITCH).unwrap().size.width, px(54.), "a switch is whole at {width}");
+        let (make, search) = (at(&v, cx, A_MAKE).unwrap(), at(&v, cx, A_SEARCH).unwrap());
+        assert_eq!(search.top() >= make.bottom(), width < 330., "the search is under the button at {width}: {make:?} {search:?}");
+        assert!(search.size.width >= px(90.), "room to type in at {width}: {search:?}");
+        assert_eq!(make.size.width < px(60.), width < 240., "the button is its + alone at {width}: {make:?}");
+        press(cx, "d d");
+        assert!(at(&v, cx, A_ASK).is_some(), "a question at {width}");
+        assert_eq!(cut(&v, cx), Vec::<u64>::new(), "a question at {width}");
+        press(cx, "escape");
+        press(cx, "ctrl-tab");
+        for page in Page::ALL {
+            v.update(cx, |v, cx| v.set_page(page, cx));
+            frame(cx);
+            assert!(at(&v, cx, A_TAB).is_some(), "its pages at {width}");
+            assert_eq!(cut(&v, cx), Vec::<u64>::new(), "{page:?} at {width}");
+        }
+        v.update(cx, |v, cx| v.set_page(Page::Steps, cx));
+        press(cx, "escape");
+        press(cx, "n");
+        let past = cut(&v, cx);
+        for id in [editor::A_SHEET, editor::A_CANCEL, editor::A_TEST, editor::A_SAVE] {
+            assert!(at(&v, cx, id).is_some() && !past.contains(&id), "the editor's {id} at {width}: {past:?}");
+        }
+        press(cx, "escape");
+    }
+}
+
+/// VEL-191: while there's nothing to open (still coming, failed, offline, none) the list has the whole panel, and nothing
+/// waits above its button for a count that isn't known.
+#[gpui::test]
+fn with_nothing_to_open_the_list_has_the_whole_panel(cx: &mut TestAppContext) {
+    let (v, later, cx) = on_later(cx);
+    let failed = |why: &str, offline| ListLoad::Failed { why: why.into(), offline };
+    let loads = [ListLoad::Loading, failed("You can't see this workspace's workflows", false), failed("connection refused", true), ListLoad::Loaded];
+    for load in loads {
+        moved(&later, cx, |b| b.load = load.clone());
+        for width in [150., 460., 900.] {
+            wide(cx, width);
+            assert_eq!(columns(&v, cx), (true, false), "{load:?} at {width}");
+            let list = at(&v, cx, A_LIST).unwrap();
+            assert!((list.size.width - px(width)).abs() < px(0.5), "{load:?} at {width}: {list:?}");
+            assert_eq!(cut(&v, cx), Vec::<u64>::new(), "{load:?} at {width}");
+            assert_eq!(at(&v, cx, A_RETRY).is_some(), matches!(load, ListLoad::Failed { .. }), "Try Again: {load:?} at {width}");
+            if load != ListLoad::Loaded {
+                let gap = at(&v, cx, A_MAKE).unwrap().top() - list.top();
+                assert!(gap <= px(20.), "{load:?} at {width}: the button is {gap:?} down");
+            }
+        }
+    }
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
+    assert_eq!(columns(&v, cx), (true, true), "they came: the first beside them");
+}

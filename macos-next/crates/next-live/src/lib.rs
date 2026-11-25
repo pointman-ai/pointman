@@ -1080,6 +1080,10 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                     });
                 }
             });
+            // the workflows again, once they've been asked for (they have no event of their own, and may have failed)
+            if shared.state.lock().unwrap().flows.load.is_some() {
+                workflow_writes::again(shared);
+            }
             // Today again, once it's been read (reconnected: what changed meanwhile came with no today.updated)
             if shared.state.lock().unwrap().today.is_some() {
                 shared.want(Want::Today);
@@ -1111,11 +1115,11 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Side(t, root) => sides::in_thread(shared, client, t, root),
         Want::Members => create::members_of(shared, client),
         Want::Extensions => mcp_writes::extensions_of(shared, client),
-        Want::Workflows => workflow_writes::workflows_of(shared, client),
-        Want::Workflow(n) => workflow_writes::workflow_of(shared, client, n),
+        Want::Workflows => workflow_writes::kept(shared, want, workflow_writes::workflows_of(shared, client)),
+        Want::Workflow(n) => workflow_writes::kept(shared, want, workflow_writes::workflow_of(shared, client, n)),
         Want::WorkflowRevision(n, r) => workflow_writes::revision_of(shared, client, n, *r),
-        Want::WorkflowSchema => workflow_writes::schema_of(shared, client),
-        Want::WorkflowEvents(n) => workflow_writes::events_of(shared, client, n),
+        Want::WorkflowSchema => workflow_writes::kept(shared, want, workflow_writes::schema_of(shared, client)),
+        Want::WorkflowEvents(n) => workflow_writes::kept(shared, want, workflow_writes::events_of(shared, client, n)),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Task(t) => task_of(shared, client, t),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
@@ -1774,16 +1778,24 @@ impl Board for LiveBoard {
             Some(l) => l.clone(),
             None => {
                 drop(st);
-                self.shared.want_once(Want::Workflows);
+                workflow_writes::ask(&self.shared, Want::Workflows);
                 vec![]
             }
         }
     }
 
+    fn workflows_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().flows.load.clone().unwrap_or(ListLoad::Loading)
+    }
+
+    fn reload_workflows(&mut self) {
+        workflow_writes::again(&self.shared);
+    }
+
     fn workflow_schema(&self) -> next_board::WorkflowSchema {
         let got = self.shared.state.lock().unwrap().flows.schema.clone();
         got.unwrap_or_else(|| {
-            self.shared.want_once(Want::WorkflowSchema);
+            workflow_writes::ask(&self.shared, Want::WorkflowSchema);
             Default::default()
         })
     }
@@ -1791,7 +1803,7 @@ impl Board for LiveBoard {
     fn workflow_events(&self, name: &str) -> Vec<next_board::WorkflowEvent> {
         let got = self.shared.state.lock().unwrap().flows.events.get(name).cloned();
         got.unwrap_or_else(|| {
-            self.shared.want_once(Want::WorkflowEvents(name.to_string()));
+            workflow_writes::ask(&self.shared, Want::WorkflowEvents(name.to_string()));
             vec![]
         })
     }
@@ -1799,7 +1811,7 @@ impl Board for LiveBoard {
     fn workflow(&self, name: &str) -> Option<next_board::pb::GetWorkflowResponse> {
         let got = self.shared.state.lock().unwrap().flows.details.get(name).cloned();
         if got.is_none() {
-            self.shared.want_once(Want::Workflow(name.to_string()));
+            workflow_writes::ask(&self.shared, Want::Workflow(name.to_string()));
         }
         got
     }

@@ -187,13 +187,9 @@ impl Root {
 
     /// ⌥⌘L: the picker for what has the keys, its field with them; else the status says why not.
     pub(super) fn open_references(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // the Workflows editor's Filter, in a panel or the window's place: the menu of the field its cursor's on, over the
-        // editor (each says no unless its Filter has the keys)
-        let panel = match self.panels.focused_panel() {
-            Some(super::panels::Panel::Workflows(v)) => Some(v.clone()),
-            _ => None,
-        };
-        for v in panel.into_iter().chain(self.workflows.clone()) {
+        // the Workflows editor's Filter: the menu of the field its cursor's on, over the editor (each says no unless its
+        // Filter has the keys)
+        for v in self.workflows_views() {
             if v.update(cx, |v, cx| v.open_references(window, cx)) {
                 self.status.clear();
                 return true;

@@ -597,6 +597,22 @@ fn close_focused_panel(s: &mut harness::Smoke) {
     s.draw();
 }
 
+/// The Workflows panel is the focused one, with the keys (VEL-191).
+fn on_workflows(s: &mut harness::Smoke) {
+    let tile = s.focused_panel();
+    assert_eq!((panel_kind(s, tile), s.area()), ("workflows", Area::Thread), "the Workflows panel has the keys");
+}
+
+/// The Workflows panel has the keys, in a window wide enough for a workflow beside its list (VEL-191: one column under
+/// 696 points; half a 1920 window beside a thread is less).
+fn on_wide_workflows(s: &mut harness::Smoke) {
+    s.cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(1080.)));
+    s.draw();
+    on_workflows(s);
+    let drawn = |s: &mut harness::Smoke, id: u64| s.nodes().iter().any(|(i, _)| *i == id);
+    assert!(drawn(s, 170_001) && drawn(s, 170_003), "two columns: the list, a workflow beside it");
+}
+
 /// The kind of what a panel holds: "picker" for What goes here?, else its panel's.
 fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
     s.read(|r| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
@@ -1737,7 +1753,8 @@ fn g_trace_keys(cx: &mut TestAppContext) {
 fn g_workflows_list_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     s.sidebar_to("Workflows");
-    s.press("l");
+    s.press("enter");
+    on_wide_workflows(&mut s);
     let rows = 170_100..171_000;
     let first = s.selected_in(rows.clone());
     assert!(first.is_some(), "a workflow is selected");
@@ -1790,13 +1807,13 @@ fn g_newest_post_in_sight(cx: &mut TestAppContext) {
     assert!(mine, "your new post is drawn, in sight");
 }
 
-/// workflows (⇧⌘E). Go to Workflows from the posts: the Workflows screen with its keys; j moves its list
+/// workflows (⇧⌘E). Go to Workflows from the posts: the Workflows panel with its keys; j moves its list
 #[gpui::test]
 fn g_workflows_go_workflows_by_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    assert_eq!(s.place(), Place::Workflows, "⇧⌘E: Workflows");
+    on_workflows(&mut s);
     assert_eq!(s.sidebar_row(), "Workflows", "the sidebar on its row");
     let rows = 170_100..171_000;
     let first = s.selected_in(rows.clone());
@@ -1816,7 +1833,7 @@ fn g_workflows_space_and_d_d_from_the_list(cx: &mut TestAppContext) {
     next_board::Board::switch_workflow(&mut *s.fixture.borrow_mut(), "canary", false).unwrap();
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    assert_eq!(s.place(), Place::Workflows);
+    on_workflows(&mut s);
     let rows = 170_100..171_000;
     assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("Canary fired") && l.contains(", off")), "{:?}", s.selected_in(rows.clone()));
     let acts = |s: &harness::Smoke| s.fixture.borrow().wf.acts.clone();
@@ -1848,7 +1865,7 @@ fn g_workflows_switch_test_and_refusals_by_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    assert_eq!(s.place(), Place::Workflows);
+    on_workflows(&mut s);
     let rows = 170_100..171_000;
     let row = |s: &mut harness::Smoke| s.selected_in(170_100..171_000).unwrap_or_default();
     let acts = |s: &harness::Smoke| s.fixture.borrow().wf.acts.clone();
@@ -1923,7 +1940,7 @@ fn g_workflows_editor_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    assert_eq!(s.place(), Place::Workflows);
+    on_wide_workflows(&mut s);
     let rows = 170_100..171_000;
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     let saves = |s: &harness::Smoke| s.fixture.borrow().wf.saves.clone();
@@ -1986,7 +2003,7 @@ fn g_workflows_step_cards_and_pickers(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    assert_eq!(s.place(), Place::Workflows);
+    on_wide_workflows(&mut s);
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     s.press("enter");
     assert_eq!(label(&mut s, 178_000).as_deref(), Some("Canary fired"), "↩ opens the canary's editor");
@@ -2036,7 +2053,7 @@ fn g_workflows_make_graph_filter_and_menus(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    assert_eq!(s.place(), Place::Workflows);
+    on_wide_workflows(&mut s);
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     let file = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(i, _)| *i == 178_011).and_then(|(_, n)| n.value().map(String::from));
     let rows = 170_100..171_000;
@@ -2096,7 +2113,7 @@ fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("shift+cmd+e");
-    assert_eq!(s.place(), Place::Workflows);
+    on_wide_workflows(&mut s);
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     let rows = 170_100..171_000;
     let go = |s: &mut harness::Smoke, words: &str| {
@@ -2123,7 +2140,7 @@ fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
     // a field naming a channel: ⌥⌘L, ↩
     go(&mut s, "push");
     s.press("enter");
-    let flows = s.read(|r| r.workflows_view()).expect("the Workflows screen");
+    let flows = s.read(|r| r.workflows_view()).expect("the Workflows panel");
     s.update(|_, cx| {
         flows.update(cx, |v, cx| {
             let e = v.editor.as_mut().expect("its editor");
@@ -2159,6 +2176,68 @@ fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
     assert_eq!(at, Some(Some(next_machines::Stop::Machine("mac-m4".into()))), "the Machines panel has the keys, at mac-m4");
 }
 
+/// workflows, one column (VEL-191): in a panel with no room for two, ↩ on a row shows the workflow in the list's place,
+/// with the keys, ↩ again its editor (Make, its menu saying what shows), Esc goes back to the workflow and h to the list,
+/// on its row. gtm-traffic-refresh: the revision that runs, and in its editor the draft, marked, as in two columns.
+#[gpui::test]
+fn g_workflows_one_column_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+    s.draw();
+    on_workflows(&mut s);
+    let rows = 170_100..171_000;
+    let drawn = |s: &mut harness::Smoke, id: u64| s.nodes().iter().any(|(i, _)| *i == id);
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
+    // the list, the workflow, its editor: what the tree has of them
+    let shown = |s: &mut harness::Smoke| (drawn(s, 170_001), drawn(s, 170_003), label(s, 178_000));
+    let list: (bool, bool, Option<String>) = (true, false, None);
+    let flow: (bool, bool, Option<String>) = (false, true, None);
+    assert_eq!(shown(&mut s), list, "the list alone");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("Canary fired")), "{:?}", s.selected_in(rows.clone()));
+
+    s.press("enter");
+    assert_eq!(shown(&mut s), flow, "↩: the workflow in its place");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(170_003), "with the keys");
+    assert!(drawn(&mut s, 170_008), "the chevron back");
+    s.press("enter");
+    assert_eq!(label(&mut s, 178_000).as_deref(), Some("Canary fired"), "↩ again: its editor");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_010), "the Name has the keys");
+    assert_eq!(label(&mut s, 178_990).as_deref(), Some("Show the graph"));
+    assert!(label(&mut s, 170_004).is_some_and(|l| l.starts_with("Graph: ")), "Make shows the graph: {:?}", label(&mut s, 170_004));
+    s.press("escape");
+    assert_eq!(shown(&mut s), flow, "Esc: the workflow again");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(170_003), "with the keys");
+    s.press("h");
+    assert_eq!(shown(&mut s), list, "h: the list");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("Canary fired")), "on its row: {:?}", s.selected_in(rows.clone()));
+
+    // a draft: what runs, then in its editor the draft's own graph, marked
+    s.press("g>g");
+    for _ in 0..14 {
+        if s.selected_in(rows.clone()).is_some_and(|l| l.contains("draft waiting")) {
+            break;
+        }
+        s.press("j");
+    }
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.contains("draft waiting")), "{:?}", s.selected_in(rows.clone()));
+    s.press("enter");
+    assert_eq!(shown(&mut s), flow);
+    assert_eq!(label(&mut s, 170_004).as_deref(), Some("Graph: 3 nodes, 2 wires"), "the revision that runs");
+    assert_eq!(label(&mut s, 178_995), None, "no marks on it");
+    s.press("enter");
+    assert_eq!(label(&mut s, 170_004).as_deref(), Some("Graph: 4 nodes, 3 wires"), "the draft's, and the step it removed");
+    assert_eq!(
+        label(&mut s, 178_995).as_deref(),
+        Some("The draft against revision 13: 1 node added, 1 changed, 1 removed · 1 wire added, 1 removed")
+    );
+    s.press("escape");
+    s.press("h");
+    assert_eq!(shown(&mut s), list);
+    assert!(s.selected_in(rows).is_some_and(|l| l.contains("draft waiting")), "back on its row");
+}
+
 /// workflows (⇧⌘E with a Workflows panel). the keys go to that panel
 #[gpui::test]
 fn g_workflows_go_workflows_to_its_panel(cx: &mut TestAppContext) {
@@ -2173,7 +2252,6 @@ fn g_workflows_go_workflows_to_its_panel(cx: &mut TestAppContext) {
     assert_ne!(s.focused_panel(), flows);
     s.press("shift+cmd+e");
     assert_eq!((s.focused_panel(), s.area()), (flows, Area::Thread), "⇧⌘E: the Workflows panel has the keys");
-    assert_ne!(s.place(), Place::Workflows, "the window stays on its place");
 }
 
 /// graph (from the sidebar, GraphKeys.swift's ⌥⌘G): the workflow's graph takes the keys; l and h step through its steps; Esc gives the list its keys
@@ -2181,7 +2259,8 @@ fn g_workflows_go_workflows_to_its_panel(cx: &mut TestAppContext) {
 fn g_graph_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     s.sidebar_to("Workflows");
-    s.press("l");
+    s.press("enter");
+    on_workflows(&mut s);
     s.press("opt+cmd+g");
     let nodes = 171_000..172_000;
     assert!(s.nodes().iter().any(|(id, _)| nodes.contains(id)), "⌥⌘G: the workflow's graph, with the keys");
@@ -5017,7 +5096,7 @@ fn g_search_bar_leaves_a_narrow_band(cx: &mut TestAppContext) {
     resize(&mut s, 1920., 1080.);
     in_band(&mut s, "wide again, at 100%");
 
-    // a screen in the middle (Workflows) with nobody searching: no list column. The bar is centred on the band, clear
+    // a screen in the middle (Telemetry) with nobody searching: no list column. The bar is centred on the band, clear
     // of the screen's title; a band that can't give it its floor clear of the title folds it to its button at its right
     // end, until ⌘K or a press on it (VoiceOver's too) gives it the keys at the top of the list column that comes then
     use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
@@ -5047,17 +5126,18 @@ fn g_search_bar_leaves_a_narrow_band(cx: &mut TestAppContext) {
         let floor = floor(s);
         assert!(bar.size.width >= floor, "{why}: at least its floor wide ({floor:?}): {bar:?}");
     };
-    s.press("shift+cmd+e");
-    assert_eq!(s.place(), Place::Workflows, "⇧⌘E: Workflows");
+    s.sidebar_to("Telemetry");
+    s.draw();
+    assert_eq!(s.place(), Place::Telemetry);
     resize(&mut s, 1920., 1080.);
-    clear_of_title(&mut s, "Workflows, 1920 pt at 100%");
-    // 200% in the Air's window: "Workflows" ends past the 72 pt room, so the room grows on both sides
+    clear_of_title(&mut s, "Telemetry, 1920 pt at 100%");
+    // 200% in the Air's window: "Telemetry" ends past the 72 pt room, so the room grows on both sides
     s.settings("zoom = 2.0\n");
     resize(&mut s, 1470., 900.);
-    clear_of_title(&mut s, "Workflows in the Air's 1470 pt at 200%");
+    clear_of_title(&mut s, "Telemetry in the Air's 1470 pt at 200%");
     // an 820 pt window at 200%: a 364 px band, folded
     resize(&mut s, 820., 900.);
-    folded(&mut s, "Workflows, 820 pt at 200%");
+    folded(&mut s, "Telemetry, 820 pt at 200%");
     s.press("cmd+k");
     s.draw();
     s.draw();
@@ -5066,11 +5146,11 @@ fn g_search_bar_leaves_a_narrow_band(cx: &mut TestAppContext) {
     s.cx.executor().advance_clock(PAUSE * 2);
     s.draw();
     assert!(s.read(|r| r.searching()), "what's typed is in it");
-    in_list(&mut s, "searching beside Workflows at 200%");
+    in_list(&mut s, "searching beside Telemetry at 200%");
     s.press("escape escape");
     s.draw();
     s.draw();
-    assert_eq!(s.place(), Place::Workflows, "Esc: still on Workflows");
+    assert_eq!(s.place(), Place::Telemetry, "Esc: still on Telemetry");
     folded(&mut s, "Esc twice: folded again");
     // VoiceOver presses the button
     let press = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(A_SEARCH_FIELD), data: None };

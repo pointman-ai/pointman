@@ -5,9 +5,12 @@
 //! not, and the run each started). Read-only: making, testing, switching on or off and deleting are the editor's,
 //! which isn't here yet.
 //!
+//! In a panel with no room for a workflow beside the list (VEL-191) there's one column: the list, or the workflow opened
+//! (l, Return, a click, a link) in its place, with a chevron back to it.
+//!
 //! Keys are keys.toml's: workflows.* while the list or a page has them, graph.* while the graph has them; Esc goes
-//! back to the list. Data comes from the `Board`; sizes are rems; colours are `palette(cx)`; the accessibility tree's
-//! node ids are 170,000 to 179,999.
+//! back to the list (h too, in one column). Data comes from the `Board`; sizes are rems; colours are `palette(cx)`; the
+//! accessibility tree's node ids are 170,000 to 179,999.
 
 pub mod ask;
 mod canvas;
@@ -27,7 +30,7 @@ use gpui::{
 };
 use next_actions::{Action, Keys, Outcome, Stroke};
 use next_board::pb::workflow_run::State;
-use next_board::{SharedBoard, Workflow, WorkflowEvent, WorkflowRun};
+use next_board::{ListLoad, SharedBoard, Workflow, WorkflowEvent, WorkflowRun};
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pill_color, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
@@ -43,6 +46,11 @@ pub const A_LIST: u64 = 170_001;
 pub const A_SEARCH: u64 = 170_002;
 pub const A_DETAIL: u64 = 170_003;
 pub const A_CANVAS: u64 = 170_004;
+pub const A_LOAD: u64 = 170_005; // the list still coming, or why it didn't
+pub const A_RETRY: u64 = 170_006; // its Try Again
+pub const A_MAKE: u64 = 170_007; // Make a workflow
+pub const A_BACK: u64 = 170_008; // one column: back to the list
+pub const A_FOOT: u64 = 170_009; // the list's keys, at its foot
 pub const A_TAB: u64 = 170_010; // + page
 pub const A_ROW: u64 = 170_100; // + row, up to 900
 pub const A_NODE: u64 = 171_000; // + node, up to 1000
@@ -50,6 +58,7 @@ pub const A_STEP: u64 = 172_000; // + step card
 pub const A_RUN: u64 = 173_000; // + run
 pub const A_RUN_EVENT: u64 = 174_000; // + run: its event's fold
 pub const A_EVENT: u64 = 175_000; // + event
+pub const A_SWITCH: u64 = 176_000; // + row: its switch
 pub const A_ASK: u64 = 177_000; // the question or dry run over the list
 pub const A_ASK_YES: u64 = 177_001;
 pub const A_ASK_NO: u64 = 177_002;
@@ -74,7 +83,13 @@ impl Page {
     }
 }
 
-/// Where the keys go.
+/// The list beside a workflow, the least a workflow beside it has (else one column: the list, or the workflow in its
+/// place), and a list narrower than which stacks its rows and has only the + on its button, in rems (16 points each).
+const LIST: f32 = 21.;
+const BESIDE: f32 = 22.5;
+const TIGHT: f32 = 15.;
+
+/// Where the keys go. In one column, what's shown: the list, or (Detail) the workflow in its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Area {
     List,
@@ -103,8 +118,35 @@ pub struct Open {
     pub event: usize,
     pub events_open: HashSet<usize>,
     pub state: GraphState,
+    /// what of it the board had as it was read (`Stamp`)
+    stamp: Stamp,
     /// an agent's draft waiting beside the revision that runs: Make's graph marks what it changes
     pub draft: Option<Draft>,
+}
+
+/// What the board had of a workflow as it was read: a live board's file, kinds, places, runs and events come after they're
+/// asked for, and a newer revision later, so one that differs now is read again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Stamp {
+    /// its revision, once its file is here
+    file: Option<i32>,
+    kinds: usize,
+    places: usize,
+    runs: usize,
+    events: usize,
+}
+
+impl Stamp {
+    fn of(board: &SharedBoard, name: &str) -> Stamp {
+        let b = board.borrow();
+        Stamp {
+            file: b.workflow(name).map(|g| g.workflow.as_option().map_or(0, |w| w.revision)),
+            kinds: b.workflow_schema().nodes.len(),
+            places: b.workflow_layout(name).map_or(0, |l| l.nodes.len()),
+            runs: b.workflow_runs(name).len(),
+            events: b.workflow_events(name).len(),
+        }
+    }
 }
 
 /// An agent's draft as Make's graph marks it (Swift's `graphDiff` and `drawn(over:)`): core's diff, the draft's graph
@@ -137,7 +179,23 @@ pub fn node_flag(problems: &[next_board::workflow_writes::Problem], id: &str) ->
 }
 
 impl Open {
+    /// The same one read again, where it was: its page, its graph's place and pick, its run and folds kept.
+    fn again(self, board: &SharedBoard, w: &Workflow) -> Open {
+        let new = Open::load(board, w);
+        Open {
+            page: self.page,
+            cards: self.cards,
+            run: self.run.min(new.runs.len().saturating_sub(1)),
+            run_events: self.run_events,
+            event: self.event.min(new.events.len().saturating_sub(1)),
+            events_open: self.events_open,
+            state: self.state,
+            ..new
+        }
+    }
+
     fn load(board: &SharedBoard, w: &Workflow) -> Open {
+        let stamp = Stamp::of(board, &w.name);
         let b = board.borrow();
         let got = b.workflow(&w.name);
         let graph = got.as_ref().and_then(|g| g.graph.as_option()).map(Graph::of).filter(|g| !g.nodes.is_empty());
@@ -171,6 +229,7 @@ impl Open {
             event: 0,
             events_open: HashSet::new(),
             state: GraphState::default(),
+            stamp,
             draft,
         }
     }
@@ -221,6 +280,10 @@ impl Open {
 
 pub struct WorkflowsView {
     board: SharedBoard,
+    /// the board's version as the rows and the open one were last read at (`follow_board`)
+    board_seen: u64,
+    /// how far the list has got
+    load: ListLoad,
     pub keys: Keys,
     pub rows: Vec<Workflow>,
     /// the rows the search finds, by their place in `rows`
@@ -232,11 +295,13 @@ pub struct WorkflowsView {
     searched: String,
     pub open: Option<Open>,
     pub area: Area,
+    /// no room for a workflow beside the list, and a narrow list, as the panel's width is this frame (`columns`)
+    one: bool,
+    tight: bool,
+    /// opened by a link: in one column, it's what's shown (known once the panel's laid out)
+    linked: bool,
     /// the rows take the keys at the next frame (Esc in an empty search)
     focus_rows: bool,
-    /// whether the list's top says "Workflows" (WorkflowsList.swift's header): not under a band that already does, as
-    /// the window's own screen has it
-    heading: bool,
     /// a line at the foot: a sequence's keys so far, or what isn't built yet
     pub status: String,
     /// a question or a dry run over the list (ask.rs): Return says yes, Esc cancels
@@ -264,7 +329,7 @@ type OnOpen = Rc<dyn Fn(&str, &mut App)>;
 /// The screen: the workspace's workflows, the first one open beside them.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
     cx.new(|cx| {
-        let search = cx.new(|cx| TextInput::new(cx, "Search workflows").plain());
+        let search = cx.new(|cx| TextInput::new(cx, "Search").plain());
         cx.observe(&search, |v: &mut WorkflowsView, _, cx| v.searched(cx)).detach();
         cx.subscribe(&search, |v: &mut WorkflowsView, _, e: &next_ui::Submitted, cx| {
             // Return in the search: back to the rows, with what was typed
@@ -289,8 +354,11 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
         .detach();
         let rows = board.borrow().workflows();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let (board_seen, load) = (board.borrow().version(), board.borrow().workflows_load());
         let mut v = WorkflowsView {
             board,
+            board_seen,
+            load,
             keys: Keys::builtin(),
             shown: (0..rows.len()).collect(),
             list: ListState::new(rows.len(), ListAlignment::Top, px(300.)),
@@ -300,8 +368,10 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
             searched: String::new(),
             open: None,
             area: Area::List,
+            one: false,
+            tight: false,
+            linked: false,
             focus_rows: false,
-            heading: true,
             status: String::new(),
             ask: None,
             editor: None,
@@ -337,12 +407,48 @@ impl WorkflowsView {
         self.shown.get(self.cursor).map(|i| &self.rows[*i])
     }
 
+    /// What the board says now, when it's moved on since it was last read (a live board's answers come after it's asked,
+    /// and others' changes later): the rows, the first opened beside them when they've only now come, and the open one
+    /// again when there's more of it.
+    fn follow_board(&mut self) {
+        let now = self.board.borrow().version();
+        if now == self.board_seen {
+            return;
+        }
+        self.board_seen = now;
+        let (rows, load) = (self.board.borrow().workflows(), self.board.borrow().workflows_load());
+        self.load = load;
+        let came = self.rows.is_empty() && !rows.is_empty();
+        if rows != self.rows {
+            self.read_rows();
+        }
+        if came && self.open.is_none() {
+            self.cursor = 0;
+            self.open = self.selected().cloned().map(|w| Open::load(&self.board, &w));
+        }
+        let Some(o) = &self.open else { return };
+        let stamp = Stamp::of(&self.board, &o.name);
+        // (its file gone for a moment, as a save has it read again: what's here stays till it comes)
+        if stamp == o.stamp || stamp.file.is_none() {
+            return;
+        }
+        if let Some(w) = self.rows.iter().find(|w| w.name == o.name).cloned() {
+            self.open = self.open.take().map(|o| o.again(&self.board, &w));
+        }
+    }
+
+    /// Try Again: the board is asked for the list again, saying so till it answers.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        self.load = ListLoad::Loading;
+        self.reload(cx);
+    }
+
     /// what `workflows.reload` does: asks the board again, the open one too
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.board.borrow_mut().refresh();
-        self.rows = self.board.borrow().workflows();
+        self.board.borrow_mut().reload_workflows();
         let open = self.open.as_ref().map(|o| (o.name.clone(), o.page));
-        self.refilter();
+        self.read_rows();
         if let Some((name, page)) = open
             && let Some(w) = self.rows.iter().find(|w| w.name == name).cloned()
         {
@@ -359,7 +465,7 @@ impl WorkflowsView {
         let at = self.cursor;
         let keep = self.selected().map(|w| w.name.clone());
         self.rows = self.board.borrow().workflows();
-        self.refilter();
+        self.refilter(keep.clone());
         if keep.is_some() && self.selected().map(|w| &w.name) != keep.as_ref() {
             self.cursor = at.min(self.shown.len().saturating_sub(1));
         }
@@ -426,13 +532,15 @@ impl WorkflowsView {
         let text = self.search.read(cx).value().to_string();
         if text != self.searched {
             self.searched = text;
-            self.refilter();
+            let keep = self.selected().map(|w| w.name.clone());
+            self.refilter(keep);
             cx.notify();
         }
     }
 
-    fn refilter(&mut self) {
-        let keep = self.selected().map(|w| w.name.clone());
+    /// The rows the search finds, the keys on `keep` (read before the rows changed: till here, `shown` is the old ones'
+    /// places), else on the first.
+    fn refilter(&mut self, keep: Option<String>) {
         self.shown = (0..self.rows.len()).filter(|i| w::found(&self.rows[*i], &self.searched)).collect();
         self.cursor = keep.and_then(|n| self.shown.iter().position(|i| self.rows[*i].name == n)).unwrap_or(0);
         // the same number of rows (a write shown or put back): kept where it was, its rows measured, so the one with the
@@ -442,13 +550,9 @@ impl WorkflowsView {
         }
     }
 
-    /// Whether the list's top says "Workflows": off where a band over it names the screen already.
-    pub fn set_heading(&mut self, on: bool) {
-        self.heading = on;
-    }
-
-    pub fn heading(&self) -> bool {
-        self.heading
+    /// The list hasn't come (it's still asked for, or it failed): what it'd have isn't known.
+    pub fn waiting(&self) -> bool {
+        self.rows.is_empty() && self.load != ListLoad::Loaded
     }
 
     pub fn set_search(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -470,7 +574,59 @@ impl WorkflowsView {
         let Some(ix) = self.shown.iter().position(|i| self.rows[*i].name == name) else { return false };
         self.open_row(ix, cx);
         self.list.scroll_to_reveal_item(ix);
+        self.linked = true;
         true
+    }
+
+    /// A row's workflow opened to be looked at: beside the list, or in one column in its place, with the keys.
+    fn show_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.open_row(ix, cx);
+        if self.one && ix < self.shown.len() {
+            self.area = Area::Detail;
+        }
+    }
+
+    /// Back to the list: in one column, on the row of the workflow that was in its place.
+    fn back(&mut self, cx: &mut Context<Self>) {
+        self.area = Area::List;
+        if self.one
+            && let Some(ix) = self.open.as_ref().and_then(|o| self.shown.iter().position(|i| self.rows[*i].name == o.name))
+        {
+            self.cursor = ix;
+            self.list.scroll_to_reveal_item(ix);
+        }
+        cx.notify();
+    }
+
+    /// The open workflow's editor, over it (in one column, where Return on its row shows it first).
+    fn edit_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(w) = self.open.as_ref().and_then(|o| self.rows.iter().find(|w| w.name == o.name)).cloned() else { return false };
+        let e = editor::Editor::open(&*self.board.borrow(), &w);
+        self.open_editor(e, window, cx);
+        true
+    }
+
+    /// Whether the workflow shows: beside the list unless there's nothing to open, or in one column in the list's place.
+    fn detail_shown(&self) -> bool {
+        if self.one { self.area == Area::Detail && self.open.is_some() } else { self.open.is_some() || !self.rows.is_empty() }
+    }
+
+    fn list_shown(&self) -> bool {
+        !(self.one && self.detail_shown())
+    }
+
+    /// The list and the workflow open beside it, in a panel `width` wide; with no room for both, the one `area` says.
+    fn columns(&mut self, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let width = f32::from(width) / self.rem_px.get();
+        self.one = width < LIST + BESIDE;
+        if std::mem::take(&mut self.linked) && self.one && self.open.is_some() {
+            self.area = Area::Detail;
+        }
+        let beside = self.detail_shown();
+        self.tight = (if beside { LIST } else { width }) < TIGHT;
+        let list = self.list_shown().then(|| self.list_pane(beside, cx).into_any_element());
+        let detail = beside.then(|| self.detail_pane(cx));
+        div().flex().size_full().children(list).children(detail).into_any_element()
     }
 
     /// Opens a row's workflow beside the list, on Steps.
@@ -633,8 +789,7 @@ impl WorkflowsView {
             && self.open.as_ref().is_some_and(|o| o.graph.is_some() && (o.page == Page::Runs || (o.page == Page::Steps && !o.cards)));
         if stroke.key == "escape" && stroke.mods == 0 && !self.keys.waiting("graph", now) && !self.keys.waiting("workflows", now) {
             if self.area == Area::Detail {
-                self.area = Area::List;
-                cx.notify();
+                self.back(cx);
                 return true;
             }
             if !self.searched.is_empty() {
@@ -662,6 +817,22 @@ impl WorkflowsView {
                     outcome = Outcome::Act(r.to_string());
                 }
             }
+            // in one column, h with no step before the picked one goes back to the list, and Return on Steps with none
+            // picked is its editor (beside the list, Return on its row is)
+            if self.one
+                && let Outcome::Act(id) = &outcome
+            {
+                let picked = self.open.as_ref().and_then(|o| o.state.selected.clone());
+                let first = self.drawn().and_then(|(_, l)| l.order().first().cloned());
+                let instead = match id.as_str() {
+                    "graph.previous" if picked.is_none() || picked == first => Some("workflows.back"),
+                    "graph.details" if picked.is_none() => Some("workflows.open"),
+                    _ => None,
+                };
+                if let Some(i) = instead {
+                    outcome = Outcome::Act(i.to_string());
+                }
+            }
         }
         if outcome == Outcome::Pass {
             outcome = self.keys.feed(&stroke, "workflows", false, false, now);
@@ -679,6 +850,11 @@ impl WorkflowsView {
                 true
             }
             Outcome::Pass => {
+                // in one column, h on a page with no graph: back to the list
+                if self.one && self.area == Area::Detail && stroke.key == "h" && stroke.mods == 0 {
+                    self.back(cx);
+                    return true;
+                }
                 // a letter in the list: into the search
                 let typed = ks.key_char.clone().unwrap_or_default();
                 if self.area == Area::List && stroke.mods & !next_actions::SHIFT == 0 && typed.chars().count() == 1 && typed.chars().all(char::is_alphanumeric) {
@@ -695,8 +871,15 @@ impl WorkflowsView {
 
     /// Does one of keys.toml's actions here. False: nothing to do (or not built yet, which the status line says).
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let page = self.open.as_ref().map(|o| o.page);
         let in_detail = self.area == Area::Detail;
+        // in one column what's open isn't beside the list: its graph, pages and runs are the row's with the keys
+        if self.one && !in_detail && matches!(id, "workflows.next_page" | "workflows.graph" | "workflows.log") {
+            if self.selected().is_none() {
+                return false;
+            }
+            self.open_row(self.cursor, cx);
+        }
+        let page = self.open.as_ref().map(|o| o.page);
         let not_yet = |v: &mut Self, what: &str| {
             v.status = format!("{what} comes with the editor, which isn't built yet");
             false
@@ -707,7 +890,7 @@ impl WorkflowsView {
                 true
             }
             "workflows.back" => {
-                self.area = Area::List;
+                self.back(cx);
                 true
             }
             "workflows.search" => {
@@ -734,6 +917,7 @@ impl WorkflowsView {
                 true
             }
             "workflows.next" | "workflows.previous" | "workflows.first" | "workflows.last" if in_detail => self.move_in_page(id, cx),
+            "workflows.open" if in_detail && self.one && page == Some(Page::Steps) => self.edit_open(window, cx),
             "workflows.open" | "workflows.toggle" if in_detail => self.act_in_page(id == "workflows.open", cx),
             "workflows.log" if in_detail && page == Some(Page::Events) => {
                 let at = self.open.as_ref().map(|o| o.event).unwrap_or(0);
@@ -755,6 +939,16 @@ impl WorkflowsView {
             "workflows.last" => {
                 self.select(self.shown.len().saturating_sub(1), cx);
                 true
+            }
+            // the list's Try Again, the only thing there to press
+            "workflows.open" if self.failed().is_some() => {
+                self.retry(cx);
+                true
+            }
+            // in one column: the workflow, in the list's place
+            "workflows.open" if self.one => {
+                self.show_row(self.cursor, cx);
+                self.area == Area::Detail
             }
             "workflows.open" => {
                 // Swift's: Return on a row opens its editor, a sheet over the list (its graph stays beside it here)
@@ -912,7 +1106,9 @@ impl WorkflowsView {
         let Some(wf) = self.shown.get(ix).map(|i| &self.rows[*i]) else { return div().into_any_element() };
         let p = palette(cx).clone();
         let on = ix == self.cursor;
-        let open = self.open.as_ref().is_some_and(|o| o.name == wf.name);
+        // the one open beside the list; in one column none is, so the one with the keys
+        let open = if self.one { on } else { self.open.as_ref().is_some_and(|o| o.name == wf.name) };
+        let tight = self.tight;
         let kind = w::trigger(wf);
         let last = w::last_state(wf);
         // WorkflowChip (RefLink.swift:342-361, WorkflowLinks.swift:30-65): the workflow's glyph, title and state word
@@ -946,6 +1142,72 @@ impl WorkflowsView {
                 d.child(icon("pencil").size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color("pending", &p)))
             })
             .children(run_mark.map(|(m, t)| icon(m).size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color(t, &p))));
+        let chip = div().flex().min_w_0().child(chip);
+        let about = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(pt(2.));
+        // a narrow list's chip has a line of its own, over the rest
+        let (over, about) = if tight { (Some(chip.w_full()), about) } else { (None, about.child(chip)) };
+        let about = about
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .gap(pt(Space::XS))
+                    .typed(TypeStyle::Callout, &p)
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(p.dim)
+                    .child(div().min_w_0().truncate().child(w::trigger_name(kind)))
+                    .when(w::draft_waiting(wf), |d| {
+                        d.child(div().flex_none().child("·")).child(div().min_w_0().truncate().text_color(p.warm).font_weight(FontWeight::MEDIUM).child("draft waiting"))
+                    }),
+            )
+            .child(
+                div()
+                    .typed(TypeStyle::Callout, &p)
+                    .font_weight(FontWeight::NORMAL)
+                    .truncate()
+                    .text_color(if last == Some(State::STATE_FAILED) { p.alert } else { p.dim })
+                    .child(w::last_run(wf, self.now)),
+            );
+        let trigger = (!tight).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(pt(28.))
+                .rounded(pt(Radius::CONTROL))
+                .bg(alpha(p.quaternary, 0.5))
+                .child(icon(w::trigger_symbol(kind)).color(if wf.on { p.accent } else { p.dim }))
+        });
+        // the system's switch in the accent, On or Off under it in caption medium (WorkflowsList.swift:205-218): whole,
+        // however narrow the list
+        let switch = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .items_center()
+            .gap(pt(2.))
+            // the Mac's switch as it draws in a list row: 54 by 24, its knob a 31 by 19 capsule
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .w(pt(54.))
+                    .h(pt(24.))
+                    .px(pt(2.5))
+                    .rounded_full()
+                    .bg(if wf.on { p.accent } else { alpha(p.quaternary, 2.) })
+                    .when(wf.on, |d| d.justify_end())
+                    .child(track(&self.rects, A_SWITCH + ix as u64))
+                    .child(div().w(pt(31.)).h(pt(19.)).rounded_full().bg(gpui::white())),
+            )
+            .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(if wf.on { "On" } else { "Off" }));
         // a row: 16 across, 12 up and down; the one picked in the accent's tint with a 3 pt bar of it at its start
         // (WorkflowsList.swift:154-166)
         div()
@@ -953,9 +1215,9 @@ impl WorkflowsView {
             .relative()
             .w_full()
             .flex()
-            .gap(pt(Space::M))
-            .items_center()
-            .px(pt(Space::L))
+            .flex_col()
+            .gap(pt(Space::XS))
+            .px(pt(if tight { Space::M } else { Space::L }))
             .py(pt(Space::M))
             .border_b_1()
             .border_color(p.edge)
@@ -965,77 +1227,20 @@ impl WorkflowsView {
                 d.child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.accent))
             })
             .child(track(&self.rects, A_ROW + ix as u64))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(pt(28.))
-                    .rounded(pt(Radius::CONTROL))
-                    .bg(alpha(p.quaternary, 0.5))
-                    .child(icon(w::trigger_symbol(kind)).color(if wf.on { p.accent } else { p.dim })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(pt(2.))
-                    .child(div().flex().min_w_0().child(chip))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(pt(Space::XS))
-                            .typed(TypeStyle::Callout, &p)
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(p.dim)
-                            .child(w::trigger_name(kind))
-                            .when(w::draft_waiting(wf), |d| d.child("·").child(div().text_color(p.warm).font_weight(FontWeight::MEDIUM).child("draft waiting"))),
-                    )
-                    .child(
-                        div()
-                            .typed(TypeStyle::Callout, &p)
-                            .font_weight(FontWeight::NORMAL)
-                            .truncate()
-                            .text_color(if last == Some(State::STATE_FAILED) { p.alert } else { p.dim })
-                            .child(w::last_run(wf, self.now)),
-                    ),
-            )
-            // the system's switch in the accent, On or Off under it in caption medium (WorkflowsList.swift:205-218)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .flex_col()
-                    .items_center()
-                    .gap(pt(2.))
-                    // the Mac's switch as it draws in a list row: 54 by 24, its knob a 31 by 19 capsule
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .w(pt(54.))
-                            .h(pt(24.))
-                            .px(pt(2.5))
-                            .rounded_full()
-                            .bg(if wf.on { p.accent } else { alpha(p.quaternary, 2.) })
-                            .when(wf.on, |d| d.justify_end())
-                            .child(div().w(pt(31.)).h(pt(19.)).rounded_full().bg(gpui::white())),
-                    )
-                    .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(if wf.on { "On" } else { "Off" })),
-            )
+            .children(over)
+            .child(div().w_full().flex().gap(pt(if tight { Space::S } else { Space::M })).items_center().children(trigger).child(about).child(switch))
             .on_click(cx.listener(move |v, _, window, cx| {
                 v.area = Area::List;
                 window.focus(&v.focus);
-                v.open_row(ix, cx);
+                v.show_row(ix, cx);
             }))
             .into_any_element()
     }
 
-    fn list_pane(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The list: beside the workflow at its own width, else as wide as the panel.
+    fn list_pane(&mut self, beside: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx).clone();
+        let tight = self.tight;
         let me = cx.entity();
         // WorkflowsList.swift:274-278's line, a bare letter as typed ("j", "d d"): r opens what Next calls Runs (Swift's Log)
         let hints = {
@@ -1059,20 +1264,30 @@ impl WorkflowsView {
                 k("workflows.delete"),
             )
         };
-        let summary = w::summary(&self.rows);
+        // how many there are, once core has said (not "0 workflows" while it hasn't)
+        let known = !self.rows.is_empty() || self.load == ListLoad::Loaded;
+        let summary = known.then(|| div().w_full().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(w::summary(&self.rows)));
         let empty = self.shown.is_empty();
+        let stale = match &self.load {
+            ListLoad::Failed { why, offline } if !self.rows.is_empty() => {
+                let on_retry = cx.listener(|v, _, _, cx| v.retry(cx));
+                Some(next_ui::load::stale_banner("workflows-stale-retry", why, *offline, &p, on_retry))
+            }
+            _ => None,
+        };
+        let unread = self.unread(&p, cx);
         div()
             .relative()
             .flex()
             .flex_col()
-            .w(rems(21.))
-            .flex_none()
+            .min_w_0()
+            .when(beside, |d| d.w(rems(LIST)).flex_none().border_r_1().border_color(p.edge))
+            .when(!beside, |d| d.flex_1())
             .h_full()
-            .border_r_1()
-            .border_color(p.edge)
             .child(track(&self.rects, A_LIST))
             .child(
-                // the page's top (WorkflowsList.swift:70-112): title2 bold, the summary in callout, the search, 16 round
+                // the page's top (WorkflowsList.swift:70-112), its title the panel's bar's: the summary in callout, the
+                // search, 16 round
                 div()
                     .flex()
                     .flex_col()
@@ -1080,18 +1295,23 @@ impl WorkflowsView {
                     .p(pt(Space::L))
                     .border_b_1()
                     .border_color(p.edge)
-                    .when(self.heading, |d| d.child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child("Workflows")))
-                    .child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(summary))
-                    // "Make a workflow" (the ink button: the highlight, the sky's colour on it) beside the search, a
-                    // field filled with the quaternary, the accent's edge while you type (WorkflowsList.swift:77-106)
+                    .flex_none()
+                    .w_full()
+                    .children(summary)
+                    // "Make a workflow" (the ink button: the highlight, the sky's colour on it), its + alone in a narrow
+                    // list, and the search beside it, or under it when there's no room: a field filled with the
+                    // quaternary, the accent's edge while you type (WorkflowsList.swift:77-106)
                     .child(
                         div()
+                            .w_full()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap(pt(Space::S))
                             .child(
                                 div()
                                     .id("workflows-make")
+                                    .relative()
                                     .flex()
                                     .flex_none()
                                     .items_center()
@@ -1104,8 +1324,9 @@ impl WorkflowsView {
                                     .typed(TypeStyle::Body, &p)
                                     .font_weight(FontWeight::MEDIUM)
                                     .cursor_pointer()
+                                    .child(track(&self.rects, A_MAKE))
                                     .child(icon("plus").size(TypeStyle::Body.size()).weight(FontWeight::MEDIUM).color(p.top))
-                                    .child("Make a workflow")
+                                    .when(!tight, |d| d.child("Make a workflow"))
                                     .on_click(cx.listener(|v, _, window, cx| {
                                         v.run("workflows.new", window, cx);
                                         cx.notify();
@@ -1115,7 +1336,7 @@ impl WorkflowsView {
                                 div()
                                     .relative()
                                     .flex_1()
-                                    .min_w_0()
+                                    .min_w(rems(6.5))
                                     .px(pt(6.))
                                     .py(pt(3.))
                                     .rounded(pt(Radius::CHIP))
@@ -1127,20 +1348,23 @@ impl WorkflowsView {
                             ),
                     ),
             )
+            .children(stale)
+            // still coming, or why it didn't
+            .children(unread)
             // none yet: the glyph in largeTitle, the words in headline, what a workflow is in callout, centred, 24 round
-            .when(empty && self.rows.is_empty(), |d| {
+            .when(known && self.rows.is_empty(), |d| {
                 d.child(
                     div()
                         .flex()
                         .flex_col()
                         .items_center()
                         .gap(pt(Space::S))
-                        .p(pt(Space::XL))
+                        .p(pt(if tight { Space::M } else { Space::XL }))
                         .text_center()
                         .child(icon("arrow.triangle.branch").size(TypeStyle::LargeTitle.size()).color(p.faint))
-                        .child(div().typed(TypeStyle::Headline, &p).child("No workflows yet"))
+                        .child(div().w_full().typed(TypeStyle::Headline, &p).child("No workflows yet"))
                         .child(
-                            div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(
+                            div().w_full().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(
                                 "A workflow is a trigger, then saved steps: a webhook, a canary, a schedule or a board event, then posts, wakes, panels and asks.",
                             ),
                         ),
@@ -1150,7 +1374,64 @@ impl WorkflowsView {
                 d.child(div().p(pt(Space::L)).typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("None found"))
             })
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
-            .child(div().px(pt(Space::L)).py(pt(6.)).border_t_1().border_color(p.edge).typed(TypeStyle::Caption, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(hints))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w_full()
+                    .px(pt(if tight { Space::M } else { Space::L }))
+                    .py(pt(6.))
+                    .border_t_1()
+                    .border_color(p.edge)
+                    .typed(TypeStyle::Caption, &p)
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(p.dim)
+                    .child(track(&self.rects, A_FOOT))
+                    .child(hints),
+            )
+    }
+
+    /// Why there's nothing to list: the load that failed, when none is here from before.
+    fn failed(&self) -> Option<next_ui::load::LoadFailure> {
+        match &self.load {
+            ListLoad::Failed { why, offline } if self.rows.is_empty() => Some(next_ui::load::LoadFailure::of(why, *offline)),
+            _ => None,
+        }
+    }
+
+    /// In the list's place while there's nothing to list and core hasn't said there's none: "Loading…", or LoadFailedView's
+    /// symbol, title and words (LoadStates.swift:173) and Try Again.
+    fn unread(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.rows.is_empty() || self.load == ListLoad::Loaded {
+            return None;
+        }
+        let pad = if self.tight { Space::M } else { Space::XL };
+        let col = div().relative().w_full().flex().flex_col().items_center().gap(pt(Space::S)).p(pt(pad)).text_center().child(track(&self.rects, A_LOAD));
+        let Some(f) = self.failed() else {
+            return Some(col.typed(TypeStyle::Callout, p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("Loading…").into_any_element());
+        };
+        Some(
+            col.child(icon(f.icon()).size(TypeStyle::LargeTitle.size()).color(p.faint))
+                .child(div().w_full().typed(TypeStyle::Headline, p).child(f.title()))
+                .child(div().w_full().typed(TypeStyle::Callout, p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(load_words(&f)))
+                .child(
+                    div()
+                        .id("workflows-retry")
+                        .relative()
+                        .mt(pt(Space::XS))
+                        .px(pt(Space::M))
+                        .py(pt(3.))
+                        .rounded(pt(Radius::CHIP))
+                        .bg(p.highlight)
+                        .typed(TypeStyle::Body, p)
+                        .text_color(p.top)
+                        .cursor_pointer()
+                        .child(track(&self.rects, A_RETRY))
+                        .child(next_board::agent_profiles::TRY_AGAIN)
+                        .on_click(cx.listener(|v, _, _, cx| v.retry(cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     fn detail_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1172,7 +1453,7 @@ impl WorkflowsView {
         let subtitle = o.subtitle();
         let counts = [None, Some(o.runs.len()), Some(o.events.len())];
         // the pages as a segmented control (WorkflowSheet.swift:105-110): the picked segment raised on the track
-        let tabs = div().flex().gap(pt(2.)).p(pt(2.)).rounded(pt(Radius::CONTROL)).bg(alpha(p.quaternary, 0.6)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
+        let tabs = div().flex().flex_wrap().max_w_full().gap(pt(2.)).p(pt(2.)).rounded(pt(Radius::CONTROL)).bg(alpha(p.quaternary, 0.6)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
             let on = *pg == page;
             let pg = *pg;
             let label = match counts[i] {
@@ -1196,8 +1477,37 @@ impl WorkflowsView {
                     v.set_page(pg, cx);
                 }))
         }));
-        let header = div()
+        // one column: back to the list, before its name (the Files panel's Up)
+        let back = self.one.then(|| {
+            div()
+                .id("workflow-back")
+                .relative()
+                .flex_none()
+                .px(pt(Space::XS))
+                .py(pt(2.))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .child(track(&self.rects, A_BACK))
+                .child(icon("chevron.left").size(TypeStyle::Title3.size()).weight(FontWeight::MEDIUM).color(p.chrome))
+                .on_click(cx.listener(|v, _, window, cx| {
+                    window.focus(&v.focus);
+                    v.back(cx);
+                }))
+        });
+        let name = div()
             .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(pt(2.))
+            .child(div().typed(TypeStyle::Title3, &p).truncate().child(title))
+            .child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).truncate().child(subtitle));
+        let header = div()
+            .flex_none()
+            .w_full()
+            .flex()
+            // its pages under its name when there's no room beside it
+            .flex_wrap()
             .items_center()
             .gap(pt(Space::M))
             .px(pt(Space::L))
@@ -1205,16 +1515,7 @@ impl WorkflowsView {
             .border_b_1()
             .border_color(p.edge)
             // the sheet's top (WorkflowSheet.swift:87-104): its title in title3 semibold, what it is in callout
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(pt(2.))
-                    .child(div().typed(TypeStyle::Title3, &p).truncate().child(title))
-                    .child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).truncate().child(subtitle)),
-            )
+            .child(div().flex().flex_1().min_w(rems(6.5)).items_center().gap(pt(Space::XS)).children(back).child(name))
             .child(tabs);
         let body = match page {
             Page::Steps => self.steps_page(cx),
@@ -1228,7 +1529,7 @@ impl WorkflowsView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .when(self.area == Area::Detail, |d| d.border_t_2().border_color(p.accent))
+            .when(self.area == Area::Detail && !self.one, |d| d.border_t_2().border_color(p.accent))
             .child(track(&self.rects, A_DETAIL))
             .child(header)
             .child(body)
@@ -1300,7 +1601,7 @@ impl WorkflowsView {
                             serde_json::Value::String(s) => w::step_line(s),
                             other => w::value(other, w::STEP_SHOWN),
                         };
-                        div().flex().gap(rems(0.5)).typed(TypeStyle::Subheadline, &p).child(div().flex_none().w(rems(7.)).text_color(p.dim).truncate().child(k.clone())).child(div().flex_1().min_w_0().child(text))
+                        div().flex().flex_wrap().gap(rems(0.5)).typed(TypeStyle::Subheadline, &p).child(div().flex_none().w(rems(7.)).max_w_full().text_color(p.dim).truncate().child(k.clone())).child(div().flex_1().min_w(rems(5.)).child(text))
                     }))
                     .on_click(cx.listener(move |v, _, _, cx| v.pick_node(&id, cx)))
                     .into_any_element()
@@ -1349,7 +1650,7 @@ impl WorkflowsView {
             .child(chip("graph-fit", if s.zoomed { format!("Fit {}", k("graph.fit")) } else { format!("Full size {}", k("graph.fit")) }, false, "graph.fit"))
             .when(passes > 1, |d| d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(format!("time {} of {passes} · [ ]", s.pass.unwrap_or(passes)))))
             .child(div().flex_1())
-            .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child("solid: what runs next · dashed: where a value comes from"))
+            .child(div().min_w_0().typed(TypeStyle::Caption, &p).text_color(p.dim).child("solid: what runs next · dashed: where a value comes from"))
             .into_any_element()
     }
 
@@ -1409,12 +1710,13 @@ impl WorkflowsView {
                 };
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(rems(0.5))
                     .typed(TypeStyle::Caption, &p)
                     .child(div().flex_none().w(rems(1.)).text_color(p.dim).child(if port.out { "→" } else { "←" }))
                     .child(div().flex_none().w(rems(7.)).truncate().text_color(if port.unknown { p.alert } else { p.text }).child(port.name.clone()))
                     .child(div().flex_none().w(rems(4.)).text_color(p.dim).child(if port.order { "run order".to_string() } else { port.ty.clone() }))
-                    .child(div().flex_1().min_w_0().truncate().child(fill))
+                    .child(div().flex_1().min_w(rems(5.)).truncate().child(fill))
                     .into_any_element()
             })
             .collect();
@@ -1513,12 +1815,13 @@ impl WorkflowsView {
                 let skipped = !bad && what.starts_with("skipped");
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(rems(0.5))
                     .typed(TypeStyle::Subheadline, &p)
                     .when(skipped, |d| d.text_color(p.dim))
                     .child(div().flex_none().w(rems(0.75)).text_color(if bad { p.alert } else if skipped { p.dim } else { p.done }).child(if bad { "✗" } else if skipped { "–" } else { "✓" }))
-                    .child(div().flex_none().w(rems(7.)).truncate().mono(TypeStyle::Caption).text_color(p.dim).child(l.step.clone()))
-                    .child(div().flex_1().min_w_0().when(bad, |d| d.text_color(p.alert)).child(w::step_line(&what)))
+                    .child(div().flex_none().w(rems(7.)).max_w_full().truncate().mono(TypeStyle::Caption).text_color(p.dim).child(l.step.clone()))
+                    .child(div().flex_1().min_w(rems(5.)).when(bad, |d| d.text_color(p.alert)).child(w::step_line(&what)))
                     .child(div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(l.at.as_option().map(|t| w::clock(t.seconds)).unwrap_or_default()))
                     .into_any_element()
             })
@@ -1541,6 +1844,7 @@ impl WorkflowsView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(rems(0.5))
                     .items_baseline()
                     .child(icon(state_symbol(st)).size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(tone(&p, st)))
@@ -1630,6 +1934,7 @@ impl WorkflowsView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(rems(0.5))
                     .items_baseline()
                     .child(div().text_color(if e.matched { p.done } else { p.dim }).child(if e.matched { "●" } else { "○" }))
@@ -1685,8 +1990,14 @@ fn json_lines(v: &serde_json::Value, p: &Palette) -> AnyElement {
         .into_any_element()
 }
 
+/// What a list that didn't load says under its title: why, and offline, that it comes back by itself.
+fn load_words(f: &next_ui::load::LoadFailure) -> String {
+    if f.offline { format!("{} It tries again by itself when you're back.", f.message) } else { f.message.clone() }
+}
+
 impl Render for WorkflowsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_board();
         if std::mem::take(&mut self.focus_rows) {
             window.focus(&self.focus);
         }
@@ -1708,8 +2019,19 @@ impl Render for WorkflowsView {
         a11y::request(window, cx);
         let p = palette(cx).clone();
         let status = self.status.clone();
-        let list = self.list_pane(cx);
-        let detail = self.detail_pane(cx);
+        // one column or two is the panel's width's, known once it's laid out: so it's right from the first frame
+        let me = cx.entity();
+        let columns = gpui::canvas(
+            move |b, window, cx| {
+                let mut el = me.update(cx, |v, cx| v.columns(b.size.width, cx));
+                el.prepaint_as_root(b.origin, b.size.into(), window, cx);
+                el
+            },
+            |_, mut el, window, cx| el.paint(window, cx),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full();
         div()
             .relative()
             .key_context("Workflows")
@@ -1723,7 +2045,7 @@ impl Render for WorkflowsView {
             .flex_col()
             .size_full()
             .child(track(&self.rects, A_ROOT))
-            .child(div().flex().flex_1().min_h_0().child(list).child(detail))
+            .child(columns)
             .when(!status.is_empty(), |d| d.child(div().px(rems(0.75)).py(rems(0.25)).border_t_1().border_color(p.edge).typed(TypeStyle::Caption, &p).text_color(p.warm).child(status)))
             .children(self.ask_el(&p, cx))
             .children(self.editor_el(&p, cx))
@@ -1749,10 +2071,12 @@ impl WorkflowsView {
                 .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .bg(if default { if danger { p.alert } else { p.accent } } else { p.edge })
                 .text_color(if default { if danger { p.alert_ink } else { p.ink } } else { p.text })
+                .max_w_full()
+                .truncate()
                 .child(track(&self.rects, n))
                 .child(words)
         };
-        let mut row = div().flex().justify_end().gap(rems(0.5)).pt(rems(0.5)).child(
+        let mut row = div().flex().flex_wrap().justify_end().gap(rems(0.5)).pt(rems(0.5)).child(
             button("workflow-ask-no", A_ASK_NO, shown.no, shown.yes.is_none()).on_click(cx.listener(|v, _, _, cx| v.ask_no(cx))),
         );
         if let Some(yes) = shown.yes {
@@ -1761,6 +2085,7 @@ impl WorkflowsView {
         let card = div()
             .relative()
             .w(rems(30.))
+            .max_w_full()
             .max_h(rems(30.))
             .p(rems(1.))
             .flex()
@@ -1873,7 +2198,8 @@ impl Screen for WorkflowsView {
         };
         let mut nodes = vec![];
 
-        // the list
+        // the list, unless the workflow's in its place
+        let mut root_kids = vec![];
         let mut kids = vec![NodeId(A_SEARCH)];
         for id in seen(A_ROW, A_ROW + 900) {
             let ix = (id - A_ROW) as usize;
@@ -1896,23 +2222,48 @@ impl Screen for WorkflowsView {
             nodes.push((NodeId(id), n));
             kids.push(NodeId(id));
         }
-        let mut search = Node::new(Role::TextInput);
-        search.set_label("Search workflows");
-        search.set_value(self.search.read(cx).value().to_string());
-        search.add_action(A11yAction::SetValue);
-        search.add_action(A11yAction::Focus);
-        bounds(A_SEARCH, &mut search);
-        nodes.push((NodeId(A_SEARCH), search));
-        let mut list = Node::new(Role::List);
-        list.set_label(format!("Workflows: {}", w::summary(&self.rows)));
-        list.set_children(kids);
-        bounds(A_LIST, &mut list);
-        nodes.push((NodeId(A_LIST), list));
+        if rects.contains_key(&A_LOAD) {
+            let mut n = Node::new(Role::Group);
+            n.set_label(self.failed().map_or("Loading…".to_string(), |f| format!("{}. {}", f.title(), load_words(&f))));
+            bounds(A_LOAD, &mut n);
+            nodes.push((NodeId(A_LOAD), n));
+            kids.push(NodeId(A_LOAD));
+        }
+        if rects.contains_key(&A_RETRY) {
+            let mut n = Node::new(Role::Button);
+            n.set_label(next_board::agent_profiles::TRY_AGAIN);
+            n.add_action(A11yAction::Click);
+            bounds(A_RETRY, &mut n);
+            nodes.push((NodeId(A_RETRY), n));
+            kids.push(NodeId(A_RETRY));
+        }
+        if self.list_shown() {
+            let mut search = Node::new(Role::TextInput);
+            search.set_label("Search workflows");
+            search.set_value(self.search.read(cx).value().to_string());
+            search.add_action(A11yAction::SetValue);
+            search.add_action(A11yAction::Focus);
+            bounds(A_SEARCH, &mut search);
+            nodes.push((NodeId(A_SEARCH), search));
+            let mut list = Node::new(Role::List);
+            list.set_label(format!("Workflows: {}", w::summary(&self.rows)));
+            list.set_children(kids);
+            bounds(A_LIST, &mut list);
+            nodes.push((NodeId(A_LIST), list));
+            root_kids.push(NodeId(A_LIST));
+        }
 
         // the open one
-        let mut root_kids = vec![NodeId(A_LIST)];
-        if let Some(o) = &self.open {
+        if let Some(o) = self.open.as_ref().filter(|_| self.detail_shown()) {
             let mut kids = vec![];
+            if rects.contains_key(&A_BACK) {
+                let mut n = Node::new(Role::Button);
+                n.set_label("Back to the Workflows");
+                n.add_action(A11yAction::Click);
+                bounds(A_BACK, &mut n);
+                nodes.push((NodeId(A_BACK), n));
+                kids.push(NodeId(A_BACK));
+            }
             for (i, pg) in Page::ALL.iter().enumerate() {
                 let id = A_TAB + i as u64;
                 let mut n = Node::new(Role::Tab);
@@ -2044,6 +2395,8 @@ impl Screen for WorkflowsView {
             return req.action == A11yAction::Click && self.editor_act(id, None, cx);
         }
         match (req.action, id) {
+            (A11yAction::Click, A_RETRY) => self.retry(cx),
+            (A11yAction::Click, A_BACK) if self.ask.is_none() => self.back(cx),
             (A11yAction::Click, A_ASK_YES) if self.ask.is_some() => self.ask_yes(cx),
             (A11yAction::Click, A_ASK_NO) if self.ask.is_some() => self.ask_no(cx),
             // while it's up, nothing under it
@@ -2057,7 +2410,7 @@ impl Screen for WorkflowsView {
             (A11yAction::Focus, A_SEARCH) => self.area = Area::Search,
             (A11yAction::Click, id) if (A_ROW..A_ROW + 900).contains(&id) => {
                 self.area = Area::List;
-                self.open_row((id - A_ROW) as usize, cx);
+                self.show_row((id - A_ROW) as usize, cx);
             }
             (A11yAction::Click, id) if (A_TAB..A_TAB + 3).contains(&id) => {
                 self.area = Area::Detail;

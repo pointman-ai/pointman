@@ -24,8 +24,6 @@ pub enum Place {
     Threads,
     /// the files screens (next-files): a thread's files, the Mac's folder, a file's page
     Files,
-    /// the workflows screens (next-workflows)
-    Workflows,
     /// the terminals open on your machines (next-terminal)
     Terminals,
     /// a project's key
@@ -43,6 +41,8 @@ pub enum SidePanel {
     Machines,
     /// your extensions' panes (the Mac app's Extensions panel)
     Extensions,
+    /// the workflows (next-workflows; the Mac app's `.list(.workflows)`)
+    Workflows,
     /// the Inbox's list, in a panel (the Mac app's `.list(.inbox)`)
     Inbox,
     /// Needs you's list, in a panel (`.list(.needsYou)`), red while something waits on you
@@ -145,7 +145,7 @@ pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>
             // your extensions' panes, in a panel (PanelKind.extensions)
             "extensions" => out.push(panel(SidePanel::Extensions, "Extensions", None, Tone::Plain, "puzzlepiece.extension")),
             "pinned" => out.push(panel(SidePanel::Pinned, "Pinned", None, Tone::Plain, "pin")),
-            "workflows" => out.push(item(Place::Workflows, "Workflows", None, Tone::Plain, "arrow.triangle.branch")),
+            "workflows" => out.push(panel(SidePanel::Workflows, "Workflows", None, Tone::Plain, "arrow.triangle.branch")),
             "machines" => out.push(panel(SidePanel::Machines, "Machines", badge(machines), Tone::NeedsYou, "desktopcomputer")),
             "usage" => out.push(item(Place::Telemetry, "Telemetry", None, Tone::Plain, "chart.bar.xaxis")),
             "projects" => projects_part(board, folded, &mut out),

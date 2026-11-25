@@ -191,8 +191,10 @@ impl Root {
                 }
             }
             // a workflow's switch or delete put back: Workflows says why at its foot, its rows as they are again
-            if let (Some(w), Some(line)) = (self.workflows.clone(), refused.iter().rev().find(|l| workflow_line(l))) {
-                w.update(cx, |v, cx| v.refused(line.clone(), cx));
+            if let Some(line) = refused.iter().rev().find(|l| workflow_line(l)) {
+                for w in self.workflows_views() {
+                    w.update(cx, |v, cx| v.refused(line.clone(), cx));
+                }
             }
             // a file's share or deletion put back: Files says why and reads its list and the file again
             if let Some(f) = self.files.clone() {

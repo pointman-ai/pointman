@@ -41,7 +41,7 @@ pub fn react_hint() -> String {
 pub struct PostKeys {
     /// r is waiting for a number, on this post: its thread and id
     pub reacting: Option<(String, String)>,
-    /// w opened Workflows before its view was made: the workflow to show once it is
+    /// w opened the Workflows panel before its list came: the workflow to show once it has
     pub workflow: Option<String>,
     /// Link to Task…'s picker, while it's up (link_task.rs)
     pub link: Option<super::link_task::LinkTask>,
@@ -195,7 +195,7 @@ impl Root {
         self.open_link(&format!("pm:post:{to}"), cx);
     }
 
-    /// w: Workflows (its panel, if one is open, else its screen) with the post's workflow open beside the list.
+    /// w: the Workflows panel with the post's workflow open beside the list.
     fn show_workflow(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.run("go.workflows", window, cx);
         self.post_keys.workflow = Some(name);
@@ -230,17 +230,20 @@ impl Root {
         });
     }
 
-    /// Each frame: a decision's Other…, and a workflow w asked for, shown once its Workflows view is there.
+    /// Each frame: a decision's Other…, and a workflow w asked for, shown once the Workflows panel's list has come; its
+    /// panel closed meanwhile, it's let go.
     pub(super) fn post_keys_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((thread, post, side)) = self.post_keys.answer.take() {
             self.answer_in_words(&thread, &post, side.as_deref(), window, cx);
         }
         let Some(name) = self.post_keys.workflow.clone() else { return };
-        let panel = self.panels.focused_key().and_then(|k| match self.panels.held.get(&k) {
-            Some(super::panels::Panel::Workflows(v)) => Some(v.clone()),
-            _ => None,
-        });
-        let Some(v) = panel.or_else(|| self.workflows.clone()) else { return };
+        let Some(v) = self.workflows_view() else {
+            self.post_keys.workflow = None;
+            return;
+        };
+        if v.read(cx).waiting() {
+            return;
+        }
         self.post_keys.workflow = None;
         v.update(cx, |v, cx| {
             v.set_search(&name, cx);
