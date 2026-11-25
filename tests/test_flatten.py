@@ -208,6 +208,29 @@ def test_follows_move_with_their_threads(moved):
     assert (1, 140, 140, "started") in got and (3, 140, None, "replied") in got
 
 
+def test_merged_dm_threads_with_the_same_pin_or_a_follow_still_open(tmp_path):
+    url = _database(tmp_path, "dups")
+    try:
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute(OLD_SCHEMA.replace("EVENTS_LOCK", str(pg.EVENTS_LOCK)))
+            c.execute(OLD_BOARD)
+            # a third thread in the DM, with the same page pinned as in the second: neither is the oldest (130)
+            c.execute(f"""INSERT INTO messages (id, channel_id, author_id, thread_id, title, body, created_at, reply_count,
+                                                last_post_id)
+                          VALUES (150, 8, 1, NULL, 'Third topic', 'x', {NOW - DAY}, 0, 150);
+                          INSERT INTO thread_pins (thread_id, url, title, pinned_by, created_at)
+                          VALUES (140, 'https://a', 'first', 1, 1), (150, 'https://a', 'second', 1, 2);
+                          UPDATE side_follows SET done_at = 5 WHERE root_id = 131;
+                          SELECT setval(pg_get_serial_sequence('messages', 'id'), 1000)""")
+        flatten.rehearse(url, log=lambda _: None)
+        with psycopg.connect(url, autocommit=True) as c:
+            assert rows(c, "SELECT channel_id, title FROM channel_pins") == [(130, "first")]
+            # done with one side thread (131) and not the other (132): the thread they're both in isn't done
+            assert rows(c, "SELECT done_at FROM thread_follows WHERE member_id = 1 AND post_id = 130") == [(None,)]
+    finally:
+        _drop(url)
+
+
 def test_rows_keyed_by_threads_follow_their_channels(moved):
     c, _ = moved
     assert rows(c, "SELECT id, channel_id FROM agent_runs ORDER BY id") == [(1, 130), (2, 100)]
