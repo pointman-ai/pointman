@@ -378,7 +378,6 @@ impl Board for Later {
     fn projects(&self) -> Vec<Project> { self.fixture.projects() }
     fn channels(&self) -> Vec<Channel> { self.fixture.channels() }
     fn groups(&self) -> Vec<Group> { self.fixture.groups() }
-    fn threads(&self, c: &str) -> Vec<Thread> { self.fixture.threads(c) }
     fn inbox(&self) -> Vec<Thread> { self.fixture.inbox() }
     fn needs_you(&self) -> Vec<Thread> { self.fixture.needs_you() }
     fn tasks(&self, p: &str) -> Vec<Task> { self.fixture.tasks(p) }

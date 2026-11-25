@@ -529,10 +529,10 @@ mod tests {
     }
 
     #[test]
-    fn a_compact_traces_thread_is_a_number() {
+    fn a_compact_traces_channel_is_a_number() {
         let mut w = pb::WaterfallView::default();
         assert_eq!(thread_number(&w), None);
-        w.thread = next_board::pb::ThreadRef { id: "ch_17979".into(), ..Default::default() }.into();
+        w.channel = next_board::pb::ChannelRef { id: "ch_17979".into(), ..Default::default() }.into();
         assert_eq!(thread_number(&w), Some(17979));
     }
 }

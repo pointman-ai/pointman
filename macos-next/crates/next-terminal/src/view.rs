@@ -480,7 +480,6 @@ pub(crate) mod tests {
         fn projects(&self) -> Vec<Project> { self.fx.projects() }
         fn channels(&self) -> Vec<Channel> { self.fx.channels() }
         fn groups(&self) -> Vec<Group> { self.fx.groups() }
-        fn threads(&self, c: &str) -> Vec<Thread> { self.fx.threads(c) }
         fn inbox(&self) -> Vec<Thread> { self.fx.inbox() }
         fn needs_you(&self) -> Vec<Thread> { self.fx.needs_you() }
         fn tasks(&self, p: &str) -> Vec<Task> { self.fx.tasks(p) }

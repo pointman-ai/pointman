@@ -468,9 +468,6 @@ impl Board for AllFine {
     fn groups(&self) -> Vec<Group> {
         vec![]
     }
-    fn threads(&self, _: &str) -> Vec<Thread> {
-        vec![]
-    }
     fn inbox(&self) -> Vec<Thread> {
         vec![]
     }
@@ -543,9 +540,6 @@ impl Board for Fresh {
         vec![]
     }
     fn groups(&self) -> Vec<Group> {
-        vec![]
-    }
-    fn threads(&self, _: &str) -> Vec<Thread> {
         vec![]
     }
     fn inbox(&self) -> Vec<Thread> {

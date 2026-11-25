@@ -2033,7 +2033,7 @@ mod tests {
         });
         cx.simulate_input("plan");
         cx.run_until_parked();
-        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Thread("ch_28818".into()))));
+        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Channel("ch_28818".into()))));
         root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
         cx.run_until_parked();
         root.read_with(cx, |r, _| assert!(!r.searching() && r.search.browsing, "the words gone, the keys still in the bar: Go to alone again"));
@@ -2048,7 +2048,7 @@ mod tests {
         use super::super::jump::Target;
         let b = next_board::fixture();
         let b = b.borrow();
-        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Thread("ch_28818".into())));
+        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Channel("ch_28818".into())));
         assert_eq!(go_rows(&*b, "vel-44 from:@james").first().map(|i| i.target.clone()), Some(Target::Task("VEL-44".into())));
         assert!(go_rows(&*b, "release").len() <= GO_TO && !go_rows(&*b, "release").is_empty());
         assert!(go_rows(&*b, "from:@james has:file").is_empty(), "filters alone: nowhere to go");

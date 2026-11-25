@@ -4366,7 +4366,7 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Channel("ch_32002".into())));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()), None, "not here yet");
         fixture.borrow_mut().threads_later.clear();
-        fixture.borrow_mut().changes += 1;
+        fixture.borrow_mut().create_channel("another", None).unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_32002"));
     }
@@ -6139,11 +6139,11 @@ mod tests {
     #[gpui::test]
     fn a_thread_link_in_a_post_opens_that_thread_in_next(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
-        // core's reference (pm:thread:…)
-        tap(&root, vcx, "pm:thread:ch_17421");
+        // core's reference (pm:channel:…)
+        tap(&root, vcx, "pm:channel:ch_17421");
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"));
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");
-        let shown = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap().read_with(vcx, |v, _| v.posts().first().map(|p| p.thread.id.clone()));
+        let shown = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap().read_with(vcx, |v, _| v.posts().first().map(|p| p.channel.id.clone()));
         assert_eq!(shown.as_deref(), Some("ch_17421"), "its posts are drawn");
         // the board's own URL, as written in a post
         tap(&root, vcx, "pointman://channel/28818");
