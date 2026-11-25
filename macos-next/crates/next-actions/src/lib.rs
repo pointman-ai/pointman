@@ -522,7 +522,11 @@ mod tests {
         for (a, r) in actions.iter().zip(raw["action"].as_array().unwrap()) {
             assert_eq!(a.defaults.len(), r["keys"].as_array().unwrap().len(), "{}: a default isn't a key", a.id);
         }
-        assert!(Keys::builtin().clash(&HashMap::new()).is_none());
+        let k = Keys::builtin();
+        assert!(k.clash(&HashMap::new()).is_none(), "{:?}", k.clash(&HashMap::new()));
+        // a credential form's keys are its own place's (MB-926): ⌥⌘A is the workflow editor's too
+        assert!(k.actions.iter().any(|a| a.id.starts_with("form.")));
+        assert!(k.actions.iter().filter(|a| a.id.starts_with("form.")).all(|a| a.place() == Some("form")));
     }
 
     #[test]
