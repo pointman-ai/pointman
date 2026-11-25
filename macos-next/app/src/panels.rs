@@ -6663,7 +6663,7 @@ mod tests {
         let before = root.read_with(cx, |r, _| r.panels.count());
         act(&root, cx, "go.extensions");
         let v = manager(cx);
-        cx.update(|window, cx| assert!(v.focus_handle(cx).is_focused(window), "with the keys"));
+        cx.update(|window, cx| assert!(v.read(cx).field.focus_handle(cx).is_focused(window), "typing into its search"));
         let window = root.read_with(cx, |r, _| r.window_id);
         let has = |cx: &mut VisualTestContext, id: &str| cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.author_id() == Some(id)));
         assert!(has(cx, "extension-resolve"), "its rows are in the window's tree");
@@ -6674,7 +6674,7 @@ mod tests {
         draw(cx);
         draw(cx);
         let v = manager(cx);
-        assert!(v.read_with(cx, |v, _| v.on_page && v.at.as_deref() == Some("desktop")));
+        assert!(v.read_with(cx, |v, _| v.zone == next_extensions::Zone::Page && v.at.as_deref() == Some("desktop")));
         let kept = root.update(cx, |r, cx| r.saved_panels(cx).tree.leaves()[1].content.clone().map(serde_json::Value::Object));
         assert_eq!(kept, Some(serde_json::json!({"kind": "extensions", "listing": "pointman-ai/desktop"})), "as Swift keeps it");
         root.update(cx, |r, cx| assert!(r.open_link("pm:extension:not-here", cx)));

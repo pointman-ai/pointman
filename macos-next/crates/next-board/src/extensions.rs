@@ -6,14 +6,14 @@ use crate::agents_writes::{Change, installed_on, machines_words, runs_in_core};
 use crate::{Extension, Node, pb};
 
 /// The word for the programs agents run on (Claude Code, Codex CLI), said here alone: AGC-94 renames it.
-pub const CLIENT: &str = "Client";
+pub const CLIENT: (&str, &str) = ("Client", "Clients");
 
 /// What kind of thing it is, in a word or two.
 pub fn kind_word(e: &Extension) -> &'static str {
     use pb::extension::Kind::*;
     match e.kind.as_known() {
         Some(KIND_MCP) => "MCP server",
-        Some(KIND_CLIENT) => CLIENT,
+        Some(KIND_CLIENT) => CLIENT.0,
         Some(KIND_BEHAVIOUR) => "Behaviour",
         Some(KIND_PROFILE) => "Agent profile",
         _ => "Extension",
@@ -114,6 +114,89 @@ pub fn ordered(list: &[Extension]) -> Vec<Extension> {
 /// or not.
 pub fn installed(e: &Extension) -> bool {
     crate::mcp_writes::is_server(e) || !installed_on(e).is_empty() || runs_in_core(e) || e.state == pb::extension::State::STATE_READY
+}
+
+/// The kinds the manager filters by, with their words (Marketplace.kinds): what an extension is, then what it offers.
+pub const KINDS: [(&str, &str); 9] = [
+    ("pane", "Panes"),
+    ("mcp", "MCP servers"),
+    ("behavior", "Behaviours"),
+    ("client", CLIENT.1),
+    ("commands", "Commands"),
+    ("video", "Video"),
+    ("board", "Boards"),
+    ("links", "Links"),
+    ("profile", "Profiles"),
+];
+
+/// Whether it's one of kind `kind` (`KINDS`).
+pub fn is_kind(e: &Extension, kind: &str) -> bool {
+    use pb::extension::Kind::*;
+    use pb::package::pane::Format::*;
+    let format = |f| e.panes.iter().any(|p| p.format.as_known() == Some(f));
+    match kind {
+        "pane" => !e.panes.is_empty(),
+        "mcp" => e.kind == KIND_MCP || e.mcp_server.is_set(),
+        "behavior" => e.kind == KIND_BEHAVIOUR,
+        "client" => e.kind == KIND_CLIENT,
+        "commands" => !e.commands.is_empty(),
+        "video" => format(FORMAT_VIDEO),
+        "board" => format(FORMAT_BOARD),
+        "links" => !e.links.is_empty(),
+        "profile" => e.kind == KIND_PROFILE,
+        _ => false,
+    }
+}
+
+/// How long one is Just added, from when its release came into the catalogue: 14 days.
+pub const JUST_ADDED: i64 = 14 * 24 * 3600;
+
+/// When its release came into the workspace's catalogue, in unix seconds; None for one of core's own or an MCP server.
+pub fn added_at(e: &Extension) -> Option<i64> {
+    e.source.as_option()?.added_at.as_option().map(|t| t.seconds)
+}
+
+/// An installed one's state, as its card says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    Working,
+    NeedsYou,
+    Update,
+    Offline,
+    Installed,
+}
+
+impl Badge {
+    pub fn words(self) -> &'static str {
+        match self {
+            Badge::Working => "Working\u{2026}",
+            Badge::NeedsYou => "Needs you",
+            Badge::Update => "Update",
+            Badge::Offline => "Offline",
+            Badge::Installed => "Installed",
+        }
+    }
+}
+
+/// What most wants saying of it: a change on its way, what needs you, an update, every machine it's on off; None for one
+/// that isn't installed.
+pub fn badge(e: &Extension, online: &[String], working: bool) -> Option<Badge> {
+    if working {
+        return Some(Badge::Working);
+    }
+    if !installed(e) {
+        return None;
+    }
+    let on = installed_on(e);
+    Some(if problem(e).is_some() {
+        Badge::NeedsYou
+    } else if update_to(e).is_some() {
+        Badge::Update
+    } else if !on.is_empty() && !on.iter().any(|m| online.contains(m)) {
+        Badge::Offline
+    } else {
+        Badge::Installed
+    })
 }
 
 /// The online machines, once each, by name: where one can be added.
@@ -338,6 +421,6 @@ mod tests {
     #[test]
     fn the_word_for_a_client_is_said_once() {
         let e = ext(json!({"id": "demo", "kind": "KIND_CLIENT"}));
-        assert_eq!(kind_word(&e), CLIENT);
+        assert_eq!(kind_word(&e), CLIENT.0);
     }
 }

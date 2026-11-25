@@ -1743,6 +1743,11 @@ impl Root {
             // ⇧⌘X: the extensions manager in a panel, the one open if there is one, whether or not the sidebar shows its row
             "go.extensions" => {
                 self.open_side_panel(sidebar::SidePanel::Extensions, window, cx);
+                // typing into its search (keys.toml)
+                if let Some(panels::Panel::Extensions(v)) = self.panels.focused_panel() {
+                    let v = v.clone();
+                    v.update(cx, |v, cx| v.search(window, cx));
+                }
                 true
             }
             // ⇧⌘E: to a Workflows panel if one is open, else the Workflows screen, with the keys either way

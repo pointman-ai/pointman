@@ -5,6 +5,7 @@ use next_board::FixtureBoard;
 use serde_json::json;
 
 use super::*;
+use gpui::{IntoElement, Render, div};
 
 struct Host(Entity<ManagerView>);
 
@@ -29,7 +30,10 @@ fn demo() -> Extension {
 
 /// The manager `w` points wide on the fixture (changed by `f`), drawn, with the keys, and what it asked the window.
 fn shown(cx: &mut TestAppContext, w: f32, f: impl FnOnce(&mut FixtureBoard)) -> (Entity<ManagerView>, Rc<RefCell<FixtureBoard>>, Said, &mut VisualTestContext) {
-    cx.update(|cx| next_theme::install(cx, "night"));
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
     let mut fixture = FixtureBoard::new();
     f(&mut fixture);
     let fb = Rc::new(RefCell::new(fixture));
@@ -63,61 +67,127 @@ fn point_at(v: &Entity<ManagerView>, cx: &mut VisualTestContext, id: &str) {
     cx.run_until_parked();
 }
 
+fn card_words(v: &Entity<ManagerView>, cx: &mut VisualTestContext) -> Vec<String> {
+    nodes(v, cx).iter().filter(|(id, _)| (A_CARD0..A_LINE0).contains(id)).map(|(_, x)| x.label().unwrap_or_default().to_string()).collect()
+}
+
 fn button_words(v: &Entity<ManagerView>, cx: &mut VisualTestContext) -> Vec<String> {
-    v.read_with(cx, |v, _| v.buttons().into_iter().map(|b| b.words).collect())
+    v.read_with(cx, |v, cx| v.buttons(cx).into_iter().map(|b| b.words).collect())
 }
 
 #[gpui::test]
-fn whats_installed_what_needs_you_first_then_whats_not_added(cx: &mut TestAppContext) {
-    let (v, _, _, cx) = shown(cx, 500., with_demo);
+fn a_card_each_what_needs_you_first_with_its_state(cx: &mut TestAppContext) {
+    let (v, _, _, cx) = shown(cx, 900., with_demo);
+    let cards = card_words(&v, cx);
+    assert!(cards[0].starts_with("DaVinci Resolve, Extension · 0.12.0, Needs you, Not working on mac-m4"), "{cards:?}");
+    assert!(cards[1].starts_with("Demo Deck, Extension · 0.9.0, Needs you"), "the oldest machine's version: {cards:?}");
+    assert!(cards.iter().any(|c| c.starts_with("Desktop, Extension · 0.9.1, Installed")), "{cards:?}");
+    assert!(cards.last().unwrap().starts_with("ElevenLabs, Extension · 0.3.0, Voices"), "not added: last, no state: {cards:?}");
     let n = nodes(&v, cx);
-    let rows: Vec<String> = n.iter().filter(|(id, _)| (A_ROW0..A_LINE0).contains(id)).map(|(_, x)| x.label().unwrap_or_default().to_string()).collect();
-    assert!(rows[0].starts_with("DaVinci Resolve, 0.12.0, Not working on mac-m4"), "{rows:?}");
-    assert!(rows[1].starts_with("Demo Deck, 0.9.0, Not working on jamess-macbook-air, update to 0.10.0"), "the oldest machine's version: {rows:?}");
-    assert!(rows.last().unwrap().starts_with("ElevenLabs"), "not added, last: {rows:?}");
     assert!(n.iter().all(|(id, _)| (A_ROOT..A_END).contains(id)), "its own ids only");
-    assert!(!n.iter().any(|(id, _)| *id == A_PAGE), "narrow: the list alone");
+    assert!(!n.iter().any(|(id, _)| *id == A_PAGE), "the grid alone");
+}
+
+/// 3 columns from 760 points with a rail, 2 under it and 1 under 460 with chips over the grid; a row's cards as high.
+#[gpui::test]
+fn the_columns_follow_the_width(cx: &mut TestAppContext) {
+    for (w, cols) in [(900., 3), (700., 2), (400., 1)] {
+        let (v, _, _, cx) = shown(cx, w, with_demo);
+        nodes(&v, cx);
+        let (a, b, c, f, f2) = v.read_with(cx, |v, _| {
+            let r = v.rects.borrow();
+            let at = |id: u64| r.get(&id).copied();
+            (at(A_CARD0).unwrap(), at(A_CARD0 + cols - 1).unwrap(), at(A_CARD0 + cols).unwrap(), at(A_FILTER0).unwrap(), at(A_FILTER0 + 1).unwrap())
+        });
+        assert!((a.top() - b.top()).abs() < px(0.5) && (a.size.height - b.size.height).abs() < px(0.5), "{w}: one row, one height: {a:?} {b:?}");
+        assert!(c.top() > a.top(), "{w}: the next row starts after {cols}");
+        if w >= WIDE {
+            assert!(f.right() <= a.left() && f2.top() > f.top(), "{w}: a rail left of the grid");
+        } else {
+            assert!(f.bottom() <= a.top() && f2.left() > f.left(), "{w}: chips over it");
+        }
+    }
 }
 
 #[gpui::test]
-fn keys_move_through_the_list_and_into_a_page_and_back(cx: &mut TestAppContext) {
-    let (v, _, said, cx) = shown(cx, 500., with_demo);
-    assert_eq!(at(&v, cx).as_deref(), Some("resolve"), "on the first");
-    cx.simulate_keystrokes("j");
-    assert_eq!(at(&v, cx).as_deref(), Some("demo"));
-    cx.simulate_keystrokes("k k");
-    assert_eq!(at(&v, cx).as_deref(), Some("resolve"), "stays at the top");
-    cx.simulate_keystrokes("shift-g g g j enter");
-    assert!(v.read_with(cx, |v, _| v.on_page), "its page");
+fn keys_move_in_the_grid_out_to_the_filters_and_into_a_page(cx: &mut TestAppContext) {
+    let (v, _, said, cx) = shown(cx, 900., with_demo);
+    let order: Vec<String> = cx.update(|_, cx| v.read(cx).cards(cx).into_iter().map(|e| e.id).collect());
+    let is = |v: &Entity<ManagerView>, cx: &mut VisualTestContext, i: usize, after: &str| assert_eq!(at(v, cx).as_deref(), Some(order[i].as_str()), "after {after}");
+    for (keys, i) in [("l", 1), ("right", 2), ("l", 2), ("j", 5), ("h", 4), ("up", 1), ("down", 4), ("g g", 0), ("shift-g", order.len() - 1), ("down", order.len() - 1), ("home", 0)] {
+        cx.simulate_keystrokes(keys);
+        is(&v, cx, i, keys);
+    }
+    cx.simulate_keystrokes("l enter");
+    assert_eq!(v.read_with(cx, |v, _| v.zone), Zone::Page, "its page, over the grid");
     let n = nodes(&v, cx);
     assert!(n.iter().any(|(id, x)| *id == A_NAME && x.label().is_some_and(|l| l.starts_with("Demo Deck, Extension · 0.9.0, Shows things"))), "{n:?}");
-    assert!(!n.iter().any(|(id, _)| *id == A_LIST), "narrow: in the list's place");
+    assert!(!n.iter().any(|(id, _)| *id == A_GRID), "in the grid's place");
     cx.simulate_keystrokes("j j");
     assert_eq!(v.read_with(cx, |v, _| v.button), 2, "through its buttons");
     cx.simulate_keystrokes("escape");
-    assert!(!v.read_with(cx, |v, _| v.on_page), "back to the list");
-    assert_eq!(at(&v, cx).as_deref(), Some("demo"), "on its row");
-    cx.simulate_keystrokes("h");
-    assert_eq!(*said.borrow(), [ManagerEvent::Left], "from the list, to the sidebar");
+    assert_eq!(v.read_with(cx, |v, _| v.zone), Zone::Grid);
+    is(&v, cx, 1, "Esc: back on its card");
+    // past the left edge: the filters, each taken as the keys move; right, back in the grid
+    cx.simulate_keystrokes("h h");
+    assert_eq!(v.read_with(cx, |v, _| v.zone), Zone::Filters);
+    cx.simulate_keystrokes("j j");
+    assert_eq!(v.read_with(cx, |v, _| v.filter), Filter::NeedsYou);
+    assert!(card_words(&v, cx).iter().all(|c| c.contains("Needs you")));
+    cx.simulate_keystrokes("l");
+    assert_eq!(v.read_with(cx, |v, _| v.zone), Zone::Grid);
+    cx.simulate_keystrokes("h left");
+    assert_eq!(*said.borrow(), [ManagerEvent::Left], "left of the filters: the sidebar");
 }
 
 #[gpui::test]
-fn wide_the_page_of_the_row_shows_beside_the_list(cx: &mut TestAppContext) {
-    let (v, _, _, cx) = shown(cx, 1000., with_demo);
+fn filters_and_search_narrow_the_grid(cx: &mut TestAppContext) {
+    let (v, _, _, cx) = shown(cx, 900., |b| {
+        let mut e = demo();
+        e.source = serde_json::from_value::<Extension>(json!({"id": "x", "source": {"repo": "someone/pointman-demo", "tag": "v1", "addedAt": "2099-01-01T00:00:00Z"}})).unwrap().source;
+        b.extensions.push(e);
+    });
+    let filters: Vec<&str> = v.read_with(cx, |v, _| v.filters().into_iter().map(Filter::words).collect());
+    assert_eq!(filters[..4], ["All", "Installed", "Needs you", "Just added"]);
+    assert!(filters.contains(&"Panes") && filters.contains(&words::CLIENT.1) && !filters.contains(&"Video"), "the kinds there are: {filters:?}");
+    let pick = |v: &Entity<ManagerView>, cx: &mut VisualTestContext, f: Filter| cx.update(|_, cx| v.update(cx, |v, cx| v.set_filter(f, cx)));
+    pick(&v, cx, Filter::JustAdded);
+    assert_eq!(card_words(&v, cx).len(), 1, "the one whose release came in now");
+    pick(&v, cx, Filter::Installed);
+    assert!(card_words(&v, cx).iter().all(|c| !c.starts_with("ElevenLabs")));
+    cx.simulate_keystrokes("c");
+    assert_eq!(v.read_with(cx, |v, _| v.filter), Filter::Kind(0), "c: the first kind");
+    cx.simulate_keystrokes("b");
+    assert_eq!(v.read_with(cx, |v, _| v.filter), Filter::All, "b: all");
+    // / then words; Esc clears them, again gives the grid the keys
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("voices");
+    assert_eq!(card_words(&v, cx).len(), 1, "its summary matches");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((at(&v, cx).as_deref(), v.read_with(cx, |v, _| v.zone)), (Some("elevenlabs"), Zone::Page), "Return opens the first");
+    cx.simulate_keystrokes("escape escape");
+    assert!(card_words(&v, cx).len() > 5, "cleared");
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("zzz");
     let n = nodes(&v, cx);
-    assert!(n.iter().any(|(id, _)| *id == A_LIST) && n.iter().any(|(id, _)| *id == A_PAGE), "both");
-    assert!(!n.iter().any(|(id, _)| *id == A_BACK), "nothing to go back from");
-    cx.simulate_keystrokes("j");
+    assert!(n.iter().any(|(id, x)| *id == A_STATE && x.label() == Some("Nothing here. No extension matches All.")));
+}
+
+#[gpui::test]
+fn very_wide_the_page_stands_beside_the_grid(cx: &mut TestAppContext) {
+    let (v, _, _, cx) = shown(cx, 1400., with_demo);
+    point_at(&v, cx, "demo");
     let n = nodes(&v, cx);
-    assert!(n.iter().any(|(id, x)| *id == A_PAGE && x.label() == Some("Demo Deck")), "follows the row");
+    assert!(n.iter().any(|(id, _)| *id == A_GRID) && n.iter().any(|(id, x)| *id == A_PAGE && x.label() == Some("Demo Deck")), "both");
 }
 
 #[gpui::test]
 fn the_page_says_each_machine_and_opens_its_panes(cx: &mut TestAppContext) {
-    let (v, _, said, cx) = shown(cx, 500., with_demo);
+    let (v, _, said, cx) = shown(cx, 900., with_demo);
     point_at(&v, cx, "demo");
-    let rows: Vec<(String, String, bool)> = v.read_with(cx, |v, _| {
-        v.lines().into_iter().filter_map(|l| if let Line::Row { title, detail, alert, .. } = l { Some((title, detail, alert)) } else { None }).collect()
+    let rows: Vec<(String, String, bool)> = v.read_with(cx, |v, cx| {
+        v.lines(cx).into_iter().filter_map(|l| if let Line::Row { title, detail, alert, .. } = l { Some((title, detail, alert)) } else { None }).collect()
     });
     let row = |t: &str| rows.iter().find(|r| r.0 == t).map(|r| (r.1.as_str(), r.2));
     assert_eq!(row("mac-m4"), Some(("0.10.0 · running", false)));
@@ -135,7 +205,7 @@ fn the_page_says_each_machine_and_opens_its_panes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn update_goes_at_once_and_its_buttons_wait(cx: &mut TestAppContext) {
-    let (v, fb, _, cx) = shown(cx, 500., with_demo);
+    let (v, fb, _, cx) = shown(cx, 900., with_demo);
     point_at(&v, cx, "demo");
     cx.simulate_keystrokes("u");
     assert_eq!(fb.borrow().agents.changes, [("demo".to_string(), Change::Update(vec!["jamess-macbook-air".into()]))], "the machine with the older one");
@@ -158,13 +228,13 @@ fn update_goes_at_once_and_its_buttons_wait(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn remove_is_asked_on_the_page(cx: &mut TestAppContext) {
-    let (v, fb, _, cx) = shown(cx, 500., with_demo);
-    cx.simulate_keystrokes("j backspace");
-    assert!(v.read_with(cx, |v, _| v.on_page && v.asking == Some(None)), "on its page, from every machine");
+    let (v, fb, _, cx) = shown(cx, 900., with_demo);
+    cx.simulate_keystrokes("l backspace");
+    assert!(v.read_with(cx, |v, _| v.zone == Zone::Page && v.asking == Some(None)), "on its page, from every machine");
     let n = nodes(&v, cx);
     assert!(n.iter().any(|(id, x)| *id == A_ASK && x.label().is_some_and(|l| l.starts_with("Remove Demo Deck from every machine?"))));
     cx.simulate_keystrokes("u escape");
-    assert!(v.read_with(cx, |v, _| v.asking.is_none() && v.on_page), "Esc: no, and still on its page");
+    assert!(v.read_with(cx, |v, _| v.asking.is_none() && v.zone == Zone::Page), "Esc: no, and still on its page");
     assert!(fb.borrow().agents.changes.is_empty(), "nothing sent, nor by a key under the question");
     cx.simulate_keystrokes("d d enter");
     assert_eq!(fb.borrow().agents.changes, [("demo".to_string(), Change::Remove(None))]);
@@ -172,7 +242,7 @@ fn remove_is_asked_on_the_page(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn add_goes_where_m_says(cx: &mut TestAppContext) {
-    let (v, fb, _, cx) = shown(cx, 500., |_| {});
+    let (v, fb, _, cx) = shown(cx, 900., |_| {});
     let first = v.read_with(cx, |v, _| v.shown.online[0].clone());
     point_at(&v, cx, "elevenlabs");
     cx.simulate_keystrokes("m i");
@@ -181,13 +251,13 @@ fn add_goes_where_m_says(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_member_changes_nothing_and_is_told_why(cx: &mut TestAppContext) {
-    let (v, fb, said, cx) = shown(cx, 500., |b| {
+    let (v, fb, said, cx) = shown(cx, 900., |b| {
         with_demo(b);
         b.workspace.role = next_board::pb::member::Role::ROLE_MEMBER;
     });
     point_at(&v, cx, "demo");
     assert!(button_words(&v, cx).iter().all(|w| w == "Open"), "only its pane");
-    assert!(v.read_with(cx, |v, _| v.lines().contains(&Line::Note(page::MEMBERS))));
+    assert!(v.read_with(cx, |v, cx| v.lines(cx).contains(&Line::Note(page::MEMBERS))));
     cx.simulate_keystrokes("u");
     assert_eq!(*said.borrow(), [ManagerEvent::Notice(page::MEMBERS.into())]);
     assert!(fb.borrow().agents.changes.is_empty());
@@ -195,7 +265,7 @@ fn a_member_changes_nothing_and_is_told_why(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_refused_change_says_so_in_the_window(cx: &mut TestAppContext) {
-    let (v, fb, said, cx) = shown(cx, 500., with_demo);
+    let (v, fb, said, cx) = shown(cx, 900., with_demo);
     fb.borrow_mut().agents.refuse = Some("not now".into());
     point_at(&v, cx, "demo");
     cx.simulate_keystrokes("u");
@@ -205,7 +275,7 @@ fn a_refused_change_says_so_in_the_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn loading_failed_empty_and_offline_each_say_so(cx: &mut TestAppContext) {
     let label = |v: &Entity<ManagerView>, cx: &mut VisualTestContext| nodes(v, cx).iter().find(|(id, _)| *id == A_STATE).and_then(|(_, x)| x.label().map(str::to_string));
-    let (v, fb, _, cx) = shown(cx, 500., |b| {
+    let (v, fb, _, cx) = shown(cx, 900., |b| {
         b.extensions.clear();
         b.loads.insert("extensions".into(), ListLoad::Loading);
     });
@@ -222,19 +292,19 @@ fn loading_failed_empty_and_offline_each_say_so(cx: &mut TestAppContext) {
     fb.borrow_mut().loads.insert("extensions".into(), ListLoad::Failed { why: "connection refused".into(), offline: true });
     cx.update(|_, cx| v.update(cx, |v, cx| v.reload(cx)));
     let n = nodes(&v, cx);
-    assert!(n.iter().any(|(id, _)| *id == A_LIST) && n.iter().any(|(id, _)| *id == A_RETRY), "the list, and Retry over it");
+    assert!(n.iter().any(|(id, _)| *id == A_GRID) && n.iter().any(|(id, _)| *id == A_RETRY), "the grid, and Retry over it");
 }
 
 #[gpui::test]
 fn an_mcp_server_made_here_opens_settings(cx: &mut TestAppContext) {
-    let (v, _, said, cx) = shown(cx, 500., |b| {
+    let (v, _, said, cx) = shown(cx, 900., |b| {
         b.extensions = vec![serde_json::from_value(json!({"id": "notes", "name": "notes", "kind": "KIND_MCP", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
             "mcpServer": {"name": {"id": "notes"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.example.com"}}))
         .unwrap()];
     });
     cx.simulate_keystrokes("enter");
     assert_eq!(*said.borrow(), [ManagerEvent::OpenSettings]);
-    assert!(!v.read_with(cx, |v, _| v.on_page));
+    assert_eq!(v.read_with(cx, |v, _| v.zone), Zone::Grid);
 }
 
 #[test]

@@ -132,7 +132,8 @@ final class KeysTests: XCTestCase {
             // the extensions manager (thread 9921): Neovim's moves, I installs, U updates, dd removes, T C S filter and sort;
             // B browses the marketplace without searching (EXT-89, [21896]: the installed list until you ask)
             "extensions.next": ["j", "down"], "extensions.previous": ["k", "up"], "extensions.first": ["g>g", "home"],
-            "extensions.last": ["shift+g", "end"], "extensions.open": ["l", "enter"], "extensions.back": ["h", "left"],
+            "extensions.last": ["shift+g", "end"], "extensions.open": ["enter"], "extensions.back": ["h", "left"],
+            "extensions.right": ["l", "right"],
             "extensions.install": ["i"], "extensions.machine": ["m"], "extensions.update": ["u"], "extensions.remove": ["d>d", "delete"],
             "extensions.tier": ["t"], "extensions.kind": ["c"], "extensions.sort": ["s"], "extensions.search": ["/"],
             "extensions.browse": ["b"],
