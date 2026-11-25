@@ -97,6 +97,18 @@ final class RefPostsTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: Ref.member("loupe")), .profile("loupe"))
     }
 
+    /// A bare link to a channel reads as its name in the rows too, as in the post, and "channel N" when the app doesn't know it
+    /// (MB-993).
+    func testARowsChannelLinkSaysItsName() throws {
+        let channel = try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: ["id": 9931, "title": "Loft renders"]))
+        let body = "see pointman://channel/9931 and pointman://channel/9932"
+        Directory.shared.learn(channels: [channel])
+        defer { Directory.shared.learn(channels: []) }
+        for words in [TextMemo.attributed(body), MessageText.attributed(body), RefText.attributed(body)] {
+            XCTAssertEqual(String(words.characters).replacingOccurrences(of: "\u{00A0}", with: " "), "see ↗ Loft renders and ↗ channel 9932")
+        }
+    }
+
     /// a channel's status line: the agent's name, and each one it's waiting for, open their profiles (core sends their
     /// handles with the names)
     func testAStatusLinesPeopleOpenTheirProfiles() throws {
