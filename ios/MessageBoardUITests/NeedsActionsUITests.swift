@@ -29,6 +29,48 @@ final class NeedsActionsUITests: XCTestCase {
         }
     }
 
+    /// The same for a post's row on a profile and in Pinned. The first of NEEDS_ROWS is its words, NEEDS_PROFILE who wrote it; it's pinned.
+    func testATapOnAWordOnAProfileOrInPinnedOpensThePost() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["NEEDS_SERVER"], let token = env["NEEDS_TOKEN"], let words = env["NEEDS_ROWS"]?.split(separator: "|").first.map(String.init),
+              let handle = env["NEEDS_PROFILE"], let channel = env["NEEDS_CHANNEL"] else {
+            throw XCTSkip("set TEST_RUNNER_NEEDS_SERVER, _TOKEN, _ROWS, _PROFILE and _CHANNEL")
+        }
+        let app = XCUIApplication()
+        func row(_ place: String) -> XCUIElement {
+            app.terminate()
+            app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", place == "pinned" ? "you" : "board"]
+            app.launch()
+            XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 20))
+            Thread.sleep(forTimeInterval: 2)
+            if place == "pinned" {
+                let pinned = app.descendants(matching: .any).matching(identifier: "place-pinned").firstMatch
+                for _ in 0..<4 where !pinned.isHittable { app.swipeUp(velocity: .slow) }
+                pinned.tap()
+            } else {
+                app.open(URL(string: "pointman://member/\(handle)")!)
+            }
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+            _ = row.waitForExistence(timeout: 6)
+            for _ in 0..<6 where !row.exists || row.frame.maxY > app.tabBars.firstMatch.frame.minY - 10 {
+                app.swipeUp(velocity: .slow)
+                Thread.sleep(forTimeInterval: 1)
+            }
+            XCTAssertTrue(row.exists, "\(place)'s row")
+            return row
+        }
+        for place in ["profile", "pinned"] {
+            let links = row(place).links.allElementsBoundByIndex.count
+            XCTAssertGreaterThan(links, 1, "\(place): its words have links")
+            for i in 0..<links {
+                let link = row(place).links.element(boundBy: i), name = link.label, f = link.frame
+                let at = f.height > 30 ? CGPoint(x: f.maxX - 20, y: f.minY + 10) : CGPoint(x: f.midX, y: f.midY)
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.x, dy: at.y)).tap()
+                XCTAssertTrue(app.navigationBars[channel].waitForExistence(timeout: 8), "\(place): a tap on \(name) at \(at) opens its post")
+            }
+        }
+    }
+
     /// A tap between the label and the time, at the top of an Asked of you, a Needs you or an Inbox row, opens its post (MB-990).
     func testATapBesideTheLabelOpensThePost() throws {
         let env = ProcessInfo.processInfo.environment
