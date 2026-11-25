@@ -151,7 +151,10 @@ final class HomeListTests: XCTestCase {
         XCTAssertEqual(HomeDrag.group(3).dropped(onHeader: parts[1], above: true, groups: groups), .place(3, after: 1))
         XCTAssertEqual(HomeDrag.group(3).dropped(onHeader: parts[0], above: true, groups: groups), .place(3, after: nil), "above the first")
         XCTAssertEqual(HomeDrag.group(1).dropped(onHeader: parts[1], above: false, groups: groups), .place(1, after: 2))
-        XCTAssertNil(HomeDrag.group(2).dropped(onHeader: parts[0], above: false, groups: groups), "below it already")
+        let same = HomeDrag.group(2).dropped(onHeader: parts[0], above: false, groups: groups)
+        XCTAssertEqual(same?.done(to: groups) ?? groups, groups, "below it already: nothing moves")
+        let own = HomeDrag.group(2).dropped(onHeader: parts[1], above: true, groups: groups)
+        XCTAssertEqual(own?.done(to: groups) ?? groups, groups, "on its own header: nothing moves")
     }
 }
 
