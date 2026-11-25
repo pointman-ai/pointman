@@ -2448,7 +2448,9 @@ impl Root {
     /// window has no title (PanelsView.swift:103, MainWindow.swift's `panelsReachTop`). Not in full screen, where the
     /// toolbar keeps its room.
     pub(crate) fn panels_reach_top(&self, window: &Window) -> bool {
-        self.panels.count() > 1 && !window.is_fullscreen()
+        // (with the sidebar hidden beside a channel, which has no list, the panels are the window's left edge: the band
+        // keeps its buttons clear of their strips)
+        self.panels.count() > 1 && !window.is_fullscreen() && (self.sidebar_shown || self.list_shown())
     }
 
     /// Measures the band over the thread or a screen as it's laid out (`A_BAND`). Where the ⌘K bar goes and the room it
