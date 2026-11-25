@@ -137,7 +137,8 @@ pub fn ask_of(post: &Post) -> Option<&pb::Ask> {
 pub fn answer_reply(post: &Post, id: &str, words: &str, me: &pb::MemberRef) -> Post {
     let mut p = Post {
         id: id.to_string(),
-        thread: post.thread.clone(),
+        channel: post.channel.clone(),
+        in_thread: post.in_thread.clone(),
         author: me.clone().into(),
         reply_to: pb::PostRef { id: post.id.clone(), ..Default::default() }.into(),
         ..Default::default()
@@ -384,7 +385,7 @@ impl crate::FixtureBoard {
         }
         let now = answered(&p, choice, text, &me).ok_or_else(|| why_not(&p))?;
         // VEL-160: answered, it's no longer waiting on you (core's Needs you holds open decisions only)
-        if let Some(thread) = p.thread.as_option().map(|t| t.id.clone()) {
+        if let Some(thread) = p.channel.as_option().map(|t| t.id.clone()) {
             self.needs_kept().retain(|t| *t != thread);
         }
         let words = ask_of(&now).and_then(|a| a.answer.as_option()).and_then(|a| a.text.clone()).unwrap_or_default();

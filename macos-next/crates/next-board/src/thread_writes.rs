@@ -43,7 +43,7 @@ pub const RUN_NO_THREAD: &str = "That run has no thread to open";
 
 /// Where a run's link opens (RefLink.swift's `follow(.run)`): its thread at the post that started it, else its thread.
 pub fn run_link(run: &crate::pb::Run) -> Option<String> {
-    let thread = run.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty())?;
+    let thread = run.channel.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty())?;
     match run.trigger.as_option().map(|p| p.id.clone()).filter(|p| !p.is_empty()) {
         Some(post) => Some(format!("pm:post:{post}")),
         None => Some(format!("pm:thread:{thread}")),
@@ -76,7 +76,7 @@ pub fn unarchive_first(t: &Thread, me: &str) -> String {
 
 /// Whether `me` started it (its `started_by`, by handle or id).
 pub fn started_by(t: &Thread, me: &str, me_id: Option<&str>) -> bool {
-    t.started_by.as_option().is_some_and(|m| (!m.name.is_empty() && m.name == me) || me_id.is_some_and(|id| !id.is_empty() && m.id == id))
+    t.created_by.as_option().is_some_and(|m| (!m.name.is_empty() && m.name == me) || me_id.is_some_and(|id| !id.is_empty() && m.id == id))
 }
 
 /// Whether Rename… may be asked for, as Swift's More menu has it (`mine && lead == nil && archive == nil`): Err, what's
@@ -108,22 +108,22 @@ pub fn title_of(typed: &str) -> Result<String, String> {
 pub fn running_run(lines: &[StatusLine], thread: &str) -> Option<String> {
     lines
         .iter()
-        .filter(|l| l.thread.as_option().is_none_or(|t| t.id == thread))
+        .filter(|l| l.channel.as_option().is_none_or(|t| t.id == thread))
         .filter(|l| l.state.as_known() != Some(pb::status_line::State::STATE_OFFLINE))
         .find_map(|l| l.run.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty()))
 }
 
 /// The request for each write, as the Mac app sends them.
 pub fn rename_request(thread: &str, title: &str) -> serde_json::Value {
-    serde_json::json!({"thread": {"id": thread}, "title": title})
+    serde_json::json!({"channel": {"id": thread}, "name": title, "updateMask": "name"})
 }
 
 pub fn archive_request(thread: &str) -> serde_json::Value {
-    serde_json::json!({"thread": {"id": thread}})
+    serde_json::json!({"channel": {"id": thread}})
 }
 
 pub fn archive_method(archive: bool) -> &'static str {
-    if archive { "ArchiveThread" } else { "RestoreThread" }
+    if archive { "ArchiveChannel" } else { "RestoreChannel" }
 }
 
 pub fn sync_request(sync: &str) -> serde_json::Value {
@@ -159,18 +159,9 @@ pub fn record_request(record: &str, version: i64) -> serde_json::Value {
     serde_json::json!({"record": {"id": record}, "version": version.max(1)})
 }
 
-/// ListUnreadMentions' request for one thread (none: the whole channel): its oldest first, one is enough.
-pub fn mentions_request(channel: &str, thread: &str) -> serde_json::Value {
-    let mut v = serde_json::json!({"channel": {"id": channel}, "page": {"limit": 1}});
-    if !thread.is_empty() {
-        v["thread"] = serde_json::json!({"id": thread});
-    }
-    v
-}
-
-/// What a find is kept by: its thread, else (a whole channel's) its channel.
-pub fn mention_key<'a>(channel: &'a str, thread: &'a str) -> &'a str {
-    if thread.is_empty() { channel } else { thread }
+/// ListUnreadMentions' request for a channel: its oldest first, one is enough.
+pub fn mentions_request(channel: &str) -> serde_json::Value {
+    serde_json::json!({"channel": {"id": channel}, "page": {"limit": 1}})
 }
 
 /// The first post ListUnreadMentions answered (None: none left).
@@ -197,7 +188,7 @@ pub struct ListsFixture {
 impl FixtureBoard {
     /// A thread by its id, wherever the fixture has it.
     pub(crate) fn thread_mut(&mut self, thread: &str) -> Option<&mut Thread> {
-        self.threads.iter_mut().map(|(_, t)| t).find(|t| t.id == thread)
+        self.channels.iter_mut().find(|t| t.id == thread)
     }
 
     /// A test's: `thread` auto-synced from `path` (its sync's id `sync`), as core's ListThreads would say.
@@ -212,7 +203,7 @@ impl FixtureBoard {
     /// A test's: who started `thread` (a handle).
     pub fn set_started_by(&mut self, thread: &str, handle: &str) {
         if let Some(t) = self.thread_mut(thread) {
-            t.started_by = pb::MemberRef { id: "mem_7".into(), name: handle.into(), ..Default::default() }.into();
+            t.created_by = pb::MemberRef { id: "mem_7".into(), name: handle.into(), ..Default::default() }.into();
         }
         self.changes += 1;
     }
@@ -242,19 +233,19 @@ impl FixtureBoard {
     pub(crate) fn write_rename(&mut self, thread: &str, title: &str) -> Result<(), String> {
         let title = title_of(title)?;
         let me = crate::Board::me(self);
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
         can_rename(t, started_by(t, &me, Some("mem_2")), &me)?;
-        if t.title == title {
+        if t.name.as_deref() == Some(title.as_str()) {
             return Ok(());
         }
-        self.change_thread(thread, format!("UpdateThread {thread} title={title}"), RENAME_REFUSED, |t| t.title = title)
+        self.change_thread(thread, format!("UpdateChannel {thread} name={title}"), RENAME_REFUSED, |t| t.name = Some(title))
     }
 
     pub(crate) fn write_archive(&mut self, thread: &str, archive: bool) -> Result<(), String> {
         if self.workspace.role == pb::member::Role::ROLE_GUEST {
             return Err(GUESTS.into());
         }
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
         if archived(t) == archive {
             return Ok(());
         }
@@ -273,7 +264,7 @@ impl FixtureBoard {
     }
 
     pub(crate) fn write_stop_sync(&mut self, thread: &str) -> Result<(), String> {
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let t = self.channels.iter().find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
         let Some(sync) = t.sync.as_option().and_then(|s| s.id.clone()) else { return Err(NO_SYNC.into()) };
         self.change_thread(thread, format!("DeleteSync {sync}"), SYNC_REFUSED, |t| t.sync = Default::default())
     }
@@ -354,16 +345,11 @@ impl FixtureBoard {
 
     /// The fixture's unread mentions of you in a thread (none: in its channel's threads): their posts that @mention you,
     /// while they show @N; the oldest.
-    pub(crate) fn find_mention_now(&mut self, channel: &str, thread: &str) {
+    pub(crate) fn find_mention_now(&mut self, channel: &str) {
         let me = format!("@{}", crate::Board::me(self));
-        let threads: Vec<String> = self
-            .threads
-            .iter()
-            .filter(|(c, t)| t.mentions > 0 && if thread.is_empty() { c == channel } else { t.id == thread })
-            .map(|(_, t)| t.id.clone())
-            .collect();
+        let threads: Vec<String> = self.channels.iter().filter(|t| t.mentions > 0 && t.id == channel).map(|t| t.id.clone()).collect();
         let found = threads.iter().find_map(|t| crate::Board::posts(self, t).iter().find(|p| crate::post_text(p).contains(&me)).map(|p| p.id.clone()));
-        let key = mention_key(channel, thread).to_string();
+        let key = channel.to_string();
         self.lists.mentions.retain(|(t, _)| *t != key);
         self.lists.mentions.push((key, Ok(found)));
         self.changes += 1;
@@ -544,7 +530,7 @@ mod tests {
     #[test]
     fn the_next_mention_is_the_oldest_post_that_names_you_while_it_shows_at_n() {
         let mut b = board();
-        let thread = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions > 0).expect("a thread with @N");
+        let thread = b.channels.iter().map(|t| t.clone()).find(|t| t.mentions > 0).expect("a thread with @N");
         b.find_mention(&thread.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(), &thread.id);
         let me = format!("@{}", b.me());
         match b.take_mention(&thread.id) {
@@ -555,11 +541,11 @@ mod tests {
             other => panic!("its mention: {other:?}"),
         }
         assert_eq!(b.take_mention(&thread.id), None, "taken");
-        let quiet = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions == 0).unwrap();
+        let quiet = b.channels.iter().map(|t| t.clone()).find(|t| t.mentions == 0).unwrap();
         b.find_mention("", &quiet.id);
         assert_eq!(b.take_mention(&quiet.id), Some(Ok(None)), "none left");
         // a whole channel's: the sidebar's @
-        let channel = b.threads.iter().find(|(_, t)| t.id == thread.id).map(|(c, _)| c.clone()).expect("its channel");
+        let channel = b.channels.iter().find(|t| t.id == thread.id).map(|(c, _)| c.clone()).expect("its channel");
         b.find_mention(&channel, "");
         assert!(matches!(b.take_mention(&channel), Some(Ok(Some(_)))), "its channel's mention");
         assert!(mentions_request("grp_2", "").get("thread").is_none());

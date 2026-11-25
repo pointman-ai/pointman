@@ -34,7 +34,11 @@ pub fn activity_line(p: &pb::GetProfileResponse) -> String {
     }
     let posts = if n == 1 { "1 post".to_string() } else { format!("{n} posts") };
     let chans: Vec<String> = profile
-        .map(|x| x.channels.iter().take(3).filter_map(|c| c.channel.as_option().map(|r| format!("#{}", r.name))).collect())
+        .map(|x| {
+            // a channel's reference is its id alone: its name is in the answer's `linked`, and one it doesn't name is left out
+            let named = |id: &str| p.linked.channels.iter().find(|c| c.id == id).and_then(|c| c.name.clone()).filter(|n| !n.is_empty());
+            x.channels.iter().take(3).filter_map(|c| c.channel.as_option().and_then(|r| named(&r.id))).map(|n| format!("“{n}”")).collect()
+        })
         .unwrap_or_default();
     if chans.is_empty() { posts } else { format!("{posts}, mostly in {}", chans.join(", ")) }
 }
@@ -58,18 +62,19 @@ impl FixtureBoard {
         // where they post most: the channels of the threads their posts are in, most first
         let mut by: Vec<(String, String, i32)> = vec![];
         for p in posts.iter().take(FIXTURE_PAGE) {
-            let thread = p.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
-            let Some((c, _)) = self.threads.iter().find(|(_, t)| t.id == thread) else { continue };
-            let name = self.channels.iter().find(|x| x.id == *c).and_then(|x| x.name.clone()).unwrap_or_default();
-            match by.iter_mut().find(|(id, _, _)| id == c) {
+            let thread = p.channel.as_option().map(|t| t.id.clone()).unwrap_or_default();
+            let Some(c) = self.channels.iter().find(|t| t.id == thread) else { continue };
+            match by.iter_mut().find(|(id, _, _)| *id == c.id) {
                 Some(e) => e.2 += 1,
-                None => by.push((c.clone(), name, 1)),
+                None => by.push((c.id.clone(), crate::title(c), 1)),
             }
         }
         by.sort_by_key(|e| std::cmp::Reverse(e.2));
-        let channels: Vec<serde_json::Value> = by.iter().map(|(id, name, n)| json!({"channel": {"id": id, "name": name}, "posts": n})).collect();
+        let channels: Vec<serde_json::Value> = by.iter().map(|(id, _, n)| json!({"channel": {"id": id}, "posts": n})).collect();
+        let named: Vec<serde_json::Value> = by.iter().map(|(id, name, _)| json!({"id": id, "kind": "KIND_CHANNEL", "name": name})).collect();
         let mut out: pb::GetProfileResponse = from(json!({
             "profile": {"member": {"id": m.id, "name": m.handle}, "posts": count, "channels": channels},
+            "linked": {"channels": named},
         }));
         out.member = m.into();
         out.posts = posts;
@@ -202,9 +207,9 @@ mod tests {
 
     /// A post by `handle` in the first thread, `n` seconds old: enough of them for more than a page.
     fn add_posts(b: &mut FixtureBoard, handle: &str, n: usize) {
-        let thread = b.threads[0].1.id.clone();
+        let thread = b.channels[0].id.clone();
         let posts: Vec<Post> = (0..n)
-            .map(|i| from(json!({"id": format!("post_old{i}"), "thread": {"id": thread}, "author": {"id": "mem_x", "name": handle},
+            .map(|i| from(json!({"id": format!("post_old{i}"), "channel": {"id": thread}, "author": {"id": "mem_x", "name": handle},
                                  "createdAt": format!("2026-01-01T00:{:02}:{:02}Z", i / 60, i % 60),
                                  "blocks": [{"text": {"markdown": format!("Old post {i}")}}]})))
             .collect();
