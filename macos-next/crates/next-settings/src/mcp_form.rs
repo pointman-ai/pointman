@@ -307,7 +307,7 @@ pub fn server_row(e: &Extension, id: Option<String>, data: &Data) -> Row {
     let to = target(e);
     let head = if to.trim().is_empty() { "MCP server".to_string() } else { format!("MCP server · {to}") };
     let lines = vec![head, auth_words(e, &machines(data)), who_words(&d)];
-    let badge = crate::rows::problem(e).map(|p| (p, Tone::Alert));
+    let badge = next_board::extensions::problem(e).map(|p| (p, Tone::Alert));
     Row { id: id.or_else(|| Some(format!("agents.extension.{}", e.id))), kind: Kind::Info { title: e.name.clone(), lines, badge, mono: false } }
 }
 
@@ -566,7 +566,7 @@ impl SettingsView {
     fn row_extension(&self, id: &str) -> Option<Extension> {
         if id == FIRST {
             let rest: Vec<Extension> = self.data.extensions.iter().filter(|e| e.kind != pb::extension::Kind::KIND_PROFILE).cloned().collect();
-            return crate::rows::ordered(&rest).into_iter().next();
+            return next_board::extensions::ordered(&rest).into_iter().next();
         }
         let ext = id.strip_prefix("agents.extension.")?;
         self.data.extensions.iter().find(|e| e.id == ext).cloned()

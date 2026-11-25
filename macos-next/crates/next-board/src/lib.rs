@@ -37,6 +37,7 @@ pub mod controlled;
 pub mod create;
 /// VEL-103: what an extension needs from a person, from each node's report (its credential forms)
 pub mod ext_forms;
+pub mod extensions;
 pub mod file_writes;
 pub mod files;
 pub mod machines;
