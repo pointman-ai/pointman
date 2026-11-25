@@ -9,7 +9,8 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from messageboard.server import db, flatten, pg
+from messageboard.projects.evidence import Ref
+from messageboard.server import board, db, flatten, pg, project_evidence
 
 OLD_SCHEMA = (Path(__file__).parent / "fixtures" / "schema_before_flatter_board.sql").read_text()
 NOW = time.time()
@@ -73,6 +74,14 @@ INSERT INTO side_follows (member_id, root_id, last_read_id, followed_at, reason)
     (1, 101, 103, 1, 'replied'), (1, 131, NULL, 1, 'started');
 INSERT INTO agent_runs (id, member_id, channel_id, thread_id, started_at) VALUES (1, 3, 8, 140, 1), (2, 3, 5, 100, 1);
 INSERT INTO syncs (id, path, channel_id, thread_id, created_at) VALUES (1, '/tmp/x', 6, 110, 1);
+INSERT INTO items (id, workspace_id, level, kind, ref, project_id, parent_id, title, state, category, rank, created_at,
+                   updated_at, thread_id, channel_id) VALUES
+    (1, 1, 'project', 'project', 'MB', NULL, NULL, 'Board', 'Active', 'active', 'a', 1, 1, NULL, 6),
+    (2, 1, 'epic', 'epic', 'MB-1', 1, 1, 'An epic', 'In progress', 'active', 'b', 1, 1, NULL, NULL),
+    (3, 1, 'task', 'bug', 'MB-2', 1, 2, 'Has a thread', 'In progress', 'active', 'c', 1, 1, 100, NULL),
+    (4, 1, 'task', 'bug', 'MB-3', 1, 2, 'Its thread is gone', 'In progress', 'active', 'd', 1, 1, 999, NULL),
+    (5, 1, 'task', 'bug', 'MB-4', 1, 2, 'A post is about it', 'In progress', 'active', 'e', 1, 1, NULL, NULL);
+UPDATE messages SET item_id = 5 WHERE id = 6;
 INSERT INTO post_pins (member_id, post_id, workspace_id, side, pinned_at) VALUES (1, 101, 1, true, 1);
 INSERT INTO engagement (workspace_id, member_id, subject_kind, subject_id, source, opened_at)
     VALUES (1, 2, 'thread', 100, 'sidebar', {NOW - DAY});
@@ -205,6 +214,24 @@ def test_rows_keyed_by_threads_follow_their_channels(moved):
     assert rows(c, "SELECT post_id, with_thread FROM post_pins") == [(101, True)]
     assert rows(c, "SELECT subject_kind, subject_id FROM engagement") == [("channel", 100)]
     assert rows(c, "SELECT count(*) FROM events") == [(0,)]
+
+
+def test_items_keep_their_threads_as_channels_and_evidence_still_closes_them(moved):
+    """MB-825: a task's own thread is its channel, a project's old channel's threads are linked to the project, and a
+    merged PR still moves them (the rules read no thread)."""
+    c, _ = moved
+    assert rows(c, "SELECT ref, channel_id FROM items ORDER BY id") == [
+        ("MB", None), ("MB-1", None), ("MB-2", 100), ("MB-3", None), ("MB-4", None)]
+    assert rows(c, "SELECT id, item_id FROM channels WHERE item_id IS NOT NULL ORDER BY id") == [
+        (6, 5), (100, 3), (110, 1)]
+    conn = pg.connect(c.info.dsn)
+    try:
+        assert [sorted(board.item_channels(conn, i)) for i in (1, 2, 3)] == [[6, 100, 110], [6, 100], [100]]
+        made = project_evidence.apply(conn, 1, "pr.merged", {"url": "https://x/1"},
+                                      [Ref(r, True) for r in ("MB-2", "MB-3", "MB-4")])
+        assert [(m["ref"], m["to"]) for m in made] == [("MB-2", "Done"), ("MB-3", "Done"), ("MB-4", "Done")]
+    finally:
+        conn.close()
 
 
 def test_people_get_a_group_per_old_channel_and_agents_none(moved):
