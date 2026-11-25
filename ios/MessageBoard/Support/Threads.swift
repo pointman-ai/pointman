@@ -690,7 +690,7 @@ struct ThreadView: View {
     private func load() async {
         guard let api = model.api else { return }
         do {
-            let got = try await api.thread(root, in: channel)
+            let got = try await api.thread(root)
             if got != posts { posts = got }
             if let handle = got.first(where: { $0.id == root })?.author?.handle, model.threadRoots[root] != handle {
                 model.threadRoots[root] = handle            // its panel's name, before its channel has loaded
@@ -749,7 +749,7 @@ struct ThreadView: View {
         for h in r.compactMap(\.author?.handle) where !people.contains(h) { people.append(h) }
         let known = r.isEmpty ? nil : ThreadInfo(count: r.count, lastAt: r.last?.createdAt, lastId: r.last?.id,
                                                people: Array(people.prefix(5)), unread: 0)
-        Task { await model.markThreadRead(root, in: channel, through: newest, known: known) }
+        Task { await model.markThreadRead(root, through: newest, known: known) }
     }
 
     private func sent(_ proxy: ScrollViewProxy) {

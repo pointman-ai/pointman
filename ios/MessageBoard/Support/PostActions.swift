@@ -5,7 +5,7 @@ import Foundation
 
 enum PostActions {
     /// A post's own link: its channel, opened at it.
-    static func link(_ m: Message) -> String { channel(m.channelId ?? m.id, post: m.id) }
+    static func link(_ m: Message) -> String { channel(m.channelId, post: m.id) }
 
     /// A channel's link (pointman://, James, channel 1018 [3161]; the apps still open messageboard://).
     /// Posted, it reads as the channel's title (BoardLinks).

@@ -288,9 +288,9 @@ struct TodayView: View {
         case "working": showWorkingNow()
         default:
             guard let route = AppModel.route(for: url) else { return openElsewhere(url) }
-            if case .channel(let id, let focus) = route, focus == id {      // a post: its channel, never its number
+            if case .post(let id) = route {                                 // a post: its channel, never its number
                 Task { if let jump = await model.place(of: id) { open(.channel(jump.channel, focus: jump.post)) } }
-            } else if case .side(let channel, let root) = route {          // a side pin's (MB-624): its channel, its thread on it
+            } else if case .thread(let channel, let root) = route {        // a thread's: its channel, its thread on it
                 #if os(iOS)
                 model.show(PostJump(channel: channel, post: root, root: root), in: .today)
                 #else

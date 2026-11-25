@@ -8,7 +8,7 @@ import SwiftUI
 // (Threads.swift). Shared with the Mac.
 
 /// What a post you're writing answers: the post (drawn as its quote over the reply box) and the side
-/// channel it goes in; with `alsoInThread`, a thread post shown in the main stream too.
+/// channel it goes in; with `alsoInChannel`, a thread post shown in the main stream too.
 struct PostAnswer: Hashable {
     var replyTo: Int?
     var inThread: Int?
@@ -365,9 +365,9 @@ extension AppModel {
     /// A thread read up to `post` (its newest): its read point moves, not the main stream's, and its line's
     /// count of new replies goes.
     /// `known`: its line as the thread has it, for a root no event has told of yet.
-    func markThreadRead(_ root: Int, in channel: Int, through post: Int, known: ThreadInfo? = nil) async {
+    func markThreadRead(_ root: Int, through post: Int, known: ThreadInfo? = nil) async {
         threadRead(root, known: known)
-        try? await api?.markChannelRead(channel, upTo: post)
+        try? await api?.markThreadRead(root, upTo: post)
     }
 
     func threadRead(_ root: Int, known: ThreadInfo? = nil) {

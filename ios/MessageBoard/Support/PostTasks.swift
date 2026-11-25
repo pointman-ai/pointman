@@ -14,11 +14,11 @@ extension Message {
 }
 
 extension PostTask {
-    /// The chips a post shows (MB-526, MB-618): its tasks, less on a reply the task its channel is about, which only its
-    /// first post says. None on a deleted post.
+    /// The chips a post shows (MB-526, MB-618): its tasks, less the task its channel is for, which the
+    /// channel says. None on a deleted post.
     static func chips(on m: Message, channelTask: String?) -> [PostTask] {
         guard !m.deleted else { return [] }
-        return m.tasks.filter { !(m.channelId != nil && $0.id == channelTask) }
+        return m.tasks.filter { $0.id != channelTask }
     }
 
     var isDone: Bool { category == "done" }

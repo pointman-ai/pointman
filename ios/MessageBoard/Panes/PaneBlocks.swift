@@ -513,7 +513,7 @@ private struct Reading {
         return PaneTrace(title: try f.need("title", \.string, "a string"), state: traceState,
                          started: PaneTime.date(try f.may("started", \.string, "an ISO 8601 time")), totals: totals, spans: spans,
                          compact: try f.may("compact", \.bool, "true or false") ?? false,
-                         channel: try f.may("thread", { $0.string ?? $0.wholeInt.map(String.init) }, "a thread's id"),
+                         channel: try f.may("channel", { $0.string ?? $0.wholeInt.map(String.init) }, "a channel's id"),
                          machine: try f.may("machine", \.string, "a machine's name"))
     }
 }
@@ -538,7 +538,7 @@ extension Reading {
             }
             let names: (JSONValue) -> [String]? = { v in v.list.map { $0.compactMap(\.string) } }
             items.append(.init(id: try t.need("id", \.string, "a string"),
-                               channel: try t.may("thread", { $0.wholeInt ?? $0.string.flatMap { Int($0.hasPrefix("thr_") ? String($0.dropFirst(4)) : $0) } }, "a thread's number"),
+                               channel: try t.may("channel", { $0.wholeInt ?? $0.string.flatMap { Int($0.hasPrefix("ch_") ? String($0.dropFirst(3)) : $0) } }, "a channel's number"),
                                title: try t.may("title", \.string, "a string") ?? "", state: state,
                                start: PaneTime.date(try t.may("start", \.string, "an ISO 8601 time")),
                                end: PaneTime.date(try t.may("end", \.string, "an ISO 8601 time")),

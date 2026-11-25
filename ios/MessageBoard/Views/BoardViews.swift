@@ -619,12 +619,11 @@ struct ChannelView: View {
             .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
             .onChange(of: model.edited[channelId]) { _, now in
                 if let changed = ChannelPages.changed(posts, edited: now ?? [], removed: []) { posts = changed }
-                if now?.contains(where: { $0.id == channelId }) == true, onScreen { Task { await loadNewer() } }   // a new title?
             }
             .onChange(of: model.removed[channelId]) { _, now in
                 if let changed = ChannelPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
             }
-            .onChange(of: model.threads) { _, threads in        // a root's thread line, as side.updated says
+            .onChange(of: model.threads) { _, threads in        // a post's thread line, as thread.updated says
                 if let changed = Replies.applying(threads, to: posts) { posts = changed }
             }
             .onChange(of: model.runRevs[channelId]) { _, _ in runsChanged += 1 }
@@ -768,9 +767,9 @@ struct ChannelView: View {
                         Text(item.ref).foregroundStyle(Tone.new)
                 }
                 Text("·")
-                Text("Thread \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
+                Text("Channel \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
                 Text("·")
-                Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
+                Text("\(t.postCount) post\(t.postCount == 1 ? "" : "s")")
             }
             Group {
                 if typeSize.isAccessibilitySize {     // the largest sizes: whole pieces, wrapping (they broke mid-word; iobugs, channel 7376)
@@ -969,7 +968,7 @@ struct ChannelView: View {
 
     /// Takes a pinned link off, as a post (`/unpin <link>`), so the channel shows who did.
     private func unpin(_ pin: ChannelPin) async {
-        await attempt("Couldn't unpin") { _ = try await $0.reply(in: channelId, body: "/unpin \(pin.url)") }
+        await attempt("Couldn't unpin") { _ = try await $0.post(in: channelId, body: "/unpin \(pin.url)") }
         await load()
     }
 
@@ -1395,7 +1394,7 @@ struct InboxView: View {
             if model.asked == nil || !model.liveUpdates { await model.loadAsked() }
             model.inboxCache = page
             model.needsYouCache = needs
-            model.prefetch(channels: (needs.map(\.channel.id) + page.items.map { $0.channelId ?? $0.message.channelId ?? $0.message.id })
+            model.prefetch(channels: (needs.map(\.channel.id) + page.items.map(\.message.channelId))
                 .reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }.map { ($0, nil) })
             failure = nil
             loaded = true
@@ -1407,7 +1406,7 @@ struct InboxView: View {
         } catch { failure = LoadFailure(error) }
     }
 
-    private func channelId(_ item: InboxItem) -> Int { item.channelId ?? item.message.channelId ?? item.message.id }
+    private func channelId(_ item: InboxItem) -> Int { item.message.channelId }
 
     /// Its post (a jump, PostJump): in a thread, its channel at the root and the thread beside it at the post.
     private func open(_ item: InboxItem) {
@@ -1568,7 +1567,7 @@ struct InboxRow: View {
                     }
                 }
                 if let title = item.channelTitle {
-                    (Text(title) + Text(" ") + Text("#\(item.channelId ?? m.channelId ?? m.id)").font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
+                    (Text(title) + Text(" ") + Text("#\(m.channelId)").font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
                         .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
