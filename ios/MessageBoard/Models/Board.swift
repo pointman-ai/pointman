@@ -56,7 +56,7 @@ struct Channel: Codable, Hashable, Identifiable {
     /// `channel` or `dm`
     let kind: String
     /// its name; a DM's is who it's with, besides you
-    let title: String
+    var title: String
     var topic: String? = nil
     /// a DM: who it's with
     var members: [Member]? = nil

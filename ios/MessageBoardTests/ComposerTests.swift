@@ -11,7 +11,7 @@ final class ComposerTests: XCTestCase {
 
     /// The list of commands is as tall as its rows up to a few, then scrolls: above the keyboard every
     /// command was taller than the room, so the list ran up under the bars and pushed the reply box below
-    /// the keyboard (iobugs, thread 7376).
+    /// the keyboard (iobugs, channel 7376).
     func testTheCommandListIsAsTallAsItsRowsUpToACap() {
         func list(_ rows: Int) -> some View {
             UpTo(most: 260) { ScrollView { VStack(spacing: 0) { ForEach(0..<rows, id: \.self) { _ in Color.red.frame(height: 50) } } } }

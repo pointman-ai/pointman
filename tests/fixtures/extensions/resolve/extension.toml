@@ -48,7 +48,7 @@ default = true
 [[commands]]
 kind = "resolve.render"
 title = "Render a preview"
-params = { type = "object", properties = { timeline = { type = "string", description = "The timeline's name; the open one if left out." }, height = { type = "integer", minimum = 144, maximum = 2160 }, thread_id = { type = "integer", description = "Post it in this thread; otherwise in the project's Resolve previews thread." } }, additionalProperties = false }
+params = { type = "object", properties = { timeline = { type = "string", description = "The timeline's name; the open one if left out." }, height = { type = "integer", minimum = 144, maximum = 2160 }, channel_id = { type = "integer", description = "Post it in this channel; otherwise in the project's Resolve previews channel." } }, additionalProperties = false }
 lane = "resolve"
 cancellable = true
 ready_when = "connected"
@@ -57,7 +57,7 @@ outputs = ["video"]
 [[commands]]
 kind = "resolve.still"
 title = "Grab a still"
-params = { type = "object", properties = { thread_id = { type = "integer" } }, additionalProperties = false }
+params = { type = "object", properties = { channel_id = { type = "integer" } }, additionalProperties = false }
 lane = "resolve"
 ready_when = "connected"
 outputs = ["image"]
@@ -72,7 +72,7 @@ ready_when = "connected"
 [[tools]]
 name = "resolve_render"
 command = "resolve.render"
-description = "Render a Resolve timeline (the open one, or one by name) to a small preview with its timeline layout, and post it in the thread given or the project's Resolve previews thread. Takes minutes; returns the request's id."
+description = "Render a Resolve timeline (the open one, or one by name) to a small preview with its timeline layout, and post it in the channel given or the project's Resolve previews channel. Takes minutes; returns the request's id."
 
 [[tools]]
 name = "resolve_still"

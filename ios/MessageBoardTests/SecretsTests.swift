@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// /secrets from a reply box (Support/Secrets.swift; thread 2318): what counts as the command, and
+/// /secrets from a reply box (Support/Secrets.swift; channel 2318): what counts as the command, and
 /// the vault's v1 seal (checked against agent/vault.py's unseal by hand, [2333]).
 final class SecretsTests: XCTestCase {
     func testTheCommand() {
@@ -75,7 +75,7 @@ final class SecretsTests: XCTestCase {
     }
 
     /// An agent's request on its post (MB-68): read from its Ask block, and "Add it" answers that post, for that name,
-    /// in its thread.
+    /// in its channel.
     func testARequestAndItsDraft() throws {
         let ask = try BoardV1.decode(Components.Schemas.Ask.self, from: Data(#"""
         {"asker": {"id": "mem_4"}, "state": "STATE_ANSWERED", "secret": {"name": "GRAFANA_API_KEY", "why": "to read the dashboards"},
@@ -86,15 +86,15 @@ final class SecretsTests: XCTestCase {
         let request = V1Models.secretRequest(try XCTUnwrap(ask.secret), ask, linked: linked)
         XCTAssertEqual(request, SecretRequest(name: "GRAFANA_API_KEY", why: "to read the dashboards", by: "scene", status: "stored", storedBy: "james"))
         XCTAssertFalse(request.isOpen)
-        let draft = SecretRequestCard.draft(for: request, post: 2902, thread: 2318)
+        let draft = SecretRequestCard.draft(for: request, post: 2902, channel: 2318)
         XCTAssertEqual(draft.name, "GRAFANA_API_KEY")
         XCTAssertEqual(draft.request, 2902)
-        XCTAssertEqual(draft.thread, 2318)
+        XCTAssertEqual(draft.channel, 2318)
         XCTAssertEqual(draft.asker, "scene")
     }
 }
 
-/// Secrets in posts (SecretChips.swift; James, thread 7431 [13773]): the pointer the reply box posts in a value's
+/// Secrets in posts (SecretChips.swift; James, channel 7431 [13773]): the pointer the reply box posts in a value's
 /// place, the value sealed before anything leaves the device, and the reveal, sealed to a key made for it alone.
 @MainActor
 final class SecretPointerTests: XCTestCase {
@@ -137,7 +137,7 @@ final class SecretPointerTests: XCTestCase {
         typealias P = SecretPointers.Piece
         XCTAssertTrue(SecretPointers.has("use pointman://secret/OPENAI_KEY"))
         XCTAssertFalse(SecretPointers.has("pointman://secret/ alone"))
-        XCTAssertFalse(SecretPointers.has("pointman://thread/12"))
+        XCTAssertFalse(SecretPointers.has("pointman://channel/12"))
         XCTAssertEqual(SecretPointers.pieces("Stored as pointman://secret/GRAFANA_KEY; use it."),
                        [P.text("Stored as "), .secret("GRAFANA_KEY"), .text("; use it.")])
         XCTAssertEqual(SecretPointers.pieces("It's pointman://secret/rota.work."),
@@ -159,7 +159,7 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertEqual(PostLinks.shorten("nothing secret"), "nothing secret")
     }
 
-    /// `/secrets share NAME` (James, thread 649 [15747]; `/secrets get` until TYPES-8's typed get took that name, pm-cli
+    /// `/secrets share NAME` (James, channel 649 [15747]; `/secrets get` until TYPES-8's typed get took that name, pm-cli
     /// 5918 [20050]): posted as typed, never run privately or taken by the form; core posts it as `/secrets share NAME
     /// pointman://secret/NAME`, which reads "/secrets share" and the chip.
     func testSharePostsTheChip() {
@@ -262,7 +262,7 @@ final class SecretPointerTests: XCTestCase {
 
     // MARK: the reply box
 
-    /// `/secrets add NAME value`: only sealed copies leave the device, with no thread (so core announces
+    /// `/secrets add NAME value`: only sealed copies leave the device, with no channel (so core announces
     /// nothing), and the box posts the pointer in its place.
     func testTheComposerSealsAndPostsThePointer() async throws {
         let machine = Curve25519.KeyAgreement.PrivateKey()
@@ -281,7 +281,7 @@ final class SecretPointerTests: XCTestCase {
             }
         }
         var d = SecretDraft(name: "OPENAI_KEY", value: value)
-        d.thread = 2318
+        d.channel = 2318
         XCTAssertFalse(d.needsForm, "a value with its name: stored without the form")
         XCTAssertTrue(SecretDraft(name: "OPENAI_KEY").needsForm)
         let made = try await SecretCompose.store(d, api: api, ws: ws, wire: wire())
@@ -401,7 +401,7 @@ final class SecretPointerTests: XCTestCase {
     }
 
     /// The node's seal (crates/pointman-vault's `a_reveal_opens_only_on_its_device_for_its_name_and_nonce`, mirrorcli,
-    /// thread 7431 [13880]) opens here: the same bytes from fixed keys and nonce.
+    /// channel 7431 [13880]) opens here: the same bytes from fixed keys and nonce.
     func testTheNodesVectorOpens() throws {
         let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 3, count: 32))
         XCTAssertEqual(key.publicKey.rawRepresentation.base64EncodedString(), "Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI=")
@@ -514,11 +514,11 @@ final class SecretRenderTests: XCTestCase {
     ]
 
     static func message(_ id: Int, _ handle: String, _ body: String) -> Message {
-        Message(id: 9000 + id, channelId: 3, threadId: 7431,
+        Message(id: 9000 + id, channelId: 7431,
                 author: Member(id: id, handle: handle, name: handle.capitalized, kind: handle == "james" ? "human" : "agent",
                                description: nil, lastSeen: nil, wake: nil),
                 body: body, kind: "message", meta: [:], createdAt: 1_792_370_000 + Double(id * 60), editedAt: nil, deleted: false,
-                replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+                attachments: [], attachmentCount: 0, reactions: [], mentions: [])
     }
 
     func testRenderSecrets() async throws {
@@ -532,7 +532,7 @@ final class SecretRenderTests: XCTestCase {
         for style in [UIUserInterfaceStyle.light, .dark] {
             let rows = VStack(alignment: .leading, spacing: 14) {
                 ForEach(Self.posts, id: \.0) { p in
-                    MessageRow(message: Self.message(p.0, p.1, p.2), inThread: true)
+                    MessageRow(message: Self.message(p.0, p.1, p.2), inChannel: true)
                         .environment(\.secretPhases, p.4.map { [p.3: $0] } ?? [:])
                 }
             }
@@ -554,7 +554,7 @@ final class SecretRenderTests: XCTestCase {
     }
 }
 
-/// A sign-in that finishes by itself (EXT-69; James, thread 17421 [19057], [19059]): core's `waiting` state with the code to
+/// A sign-in that finishes by itself (EXT-69; James, channel 17421 [19057], [19059]): core's `waiting` state with the code to
 /// enter on the page, shown large with Copy and no field to send anything back; a paste-back sign-in (rota's) keeps its
 /// field. With SIGNIN_RENDER_DIR (TEST_RUNNER_SIGNIN_RENDER_DIR) set, GitHub's form waiting goes there, light and dark.
 @MainActor
@@ -692,7 +692,7 @@ final class OpenFormRenderTests: XCTestCase {
                                 fields: [CredentialField(name: "URL", title: "Sign-in page", plain: true),
                                          CredentialField(name: "EMAIL", title: "Email", plain: true),
                                          CredentialField(name: "PASSWORD", title: "Password")])
-        var askDraft = SecretRequestCard.draft(for: ask, post: 56990, thread: 40337)
+        var askDraft = SecretRequestCard.draft(for: ask, post: 56990, channel: 40337)
         askDraft.rows = Self.typed(ask.fields ?? [])
         for (name, draft) in [("browser", browser), ("ask", askDraft), ("pane", browser)] {
             for style in [UIUserInterfaceStyle.light, .dark] {
@@ -722,7 +722,7 @@ final class OpenFormRenderTests: XCTestCase {
 }
 
 /// `/grok add work` seals grok.key.work, the item `/secrets add grok.key.work` makes, through Grok's own form (EXT-115;
-/// James, thread 8028 [28661]); `/grok add` alone keeps grok.key.
+/// James, channel 8028 [28661]); `/grok add` alone keeps grok.key.
 final class FixedItemLabelTests: XCTestCase {
     func testAFixedItemTakesALabelForAnotherOne() {
         let grok = CredentialForm(id: "key", title: "xAI API key", item: "grok.key")
@@ -750,7 +750,7 @@ final class FixedItemLabelTests: XCTestCase {
     }
 }
 
-/// A form that asks for each value in its own field (MB-912; James, thread 40337 [49859]): the node's keys decode, each field
+/// A form that asks for each value in its own field (MB-912; James, channel 40337 [49859]): the node's keys decode, each field
 /// has its own full-match check, and what's sealed is one env record of the variables that were filled in.
 final class FormFieldsTests: XCTestCase {
     static let json = #"""
@@ -811,7 +811,7 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertEqual(try json(VaultSeal.payload(name: "K", value: "v")), #"{"kind":"env","vars":{"K":"v"}}"#)
     }
 
-    /// An open form (MB-926; James, thread 40337 [56910]): `open` decodes, its fields are only where its rows start (the
+    /// An open form (MB-926; James, channel 40337 [56910]): `open` decodes, its fields are only where its rows start (the
     /// required ones fixed), names are normalised and unique, 1–24 of them, and the record carries `plain`, sorted.
     func testOpenForms() throws {
         let json = #"{"id":"login","title":"Test login","item":"browser.{label}","sign_in":true,"open":true,"fields":[{"name":"URL","title":"Sign-in page","plain":true},{"name":"OTP","title":"OTP","optional":true}]}"#
@@ -911,7 +911,7 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertEqual(request.fields?.map(\.optional), [false, false, false, true])
         XCTAssertEqual(request.fields?[0].title, "Sign-in page")
         XCTAssertEqual(request.fields?[1].title, "EMAIL", "no title: its name")
-        let draft = SecretRequestCard.draft(for: request, post: 56990, thread: 40337)
+        let draft = SecretRequestCard.draft(for: request, post: 56990, channel: 40337)
         XCTAssertEqual(draft.name, "browser.spark-prod-demo")
         XCTAssertEqual(draft.request, 56990)
         XCTAssertTrue(draft.needsForm)
@@ -921,7 +921,7 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertNotNil(rows.add(), "and + Add a value")
         // without fields, the card's form is the one value, as before
         let plainAsk = SecretRequest(name: "GRAFANA_API_KEY", why: "w", by: "scene", status: "open")
-        XCTAssertNil(SecretRequestCard.draft(for: plainAsk, post: 1, thread: 2).rows)
+        XCTAssertNil(SecretRequestCard.draft(for: plainAsk, post: 1, channel: 2).rows)
         // the request's fields survive the post's meta (Codable)
         let back = try JSONDecoder().decode(SecretRequest.self, from: JSONEncoder().encode(request))
         XCTAssertEqual(back.fields?.map(\.name), request.fields?.map(\.name))

@@ -47,13 +47,12 @@ final class NeedsRecordsTests: XCTestCase {
     }
 
     private func post(_ id: Int, at: Double) throws -> NeedsYouItem {
-        let message: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "body": "@james which one?",
+        let message: [String: Any] = ["id": id, "channel_id": 649, "body": "@james which one?",
                                       "author": ["id": 4, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"],
-                                      "kind": "message", "meta": [:], "created_at": at, "deleted": false, "reply_count": 0,
+                                      "kind": "message", "meta": [:], "created_at": at, "deleted": false,
                                       "attachments": [], "attachment_count": 0, "reactions": [], "mentions": ["james"]]
         return try API.decoder.decode(NeedsYouItem.self, from: JSONSerialization.data(withJSONObject: [
-            "kind": "question", "message": message, "thread": ["id": 649, "title": "UI/UX"],
-            "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]))
+            "kind": "question", "message": message, "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]]))
     }
 
     // MARK: decoding
@@ -298,7 +297,7 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertEqual(AppModel.terminalID(in: URL(string: "pointman://terminal/term_42")!), "term_42")
         XCTAssertEqual(AppModel.terminalID(in: URL(string: "messageboard://terminal/term_7")!), "term_7")
         XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://terminal/")!))
-        XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://thread/12")!))
+        XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://channel/12")!))
         XCTAssertNil(AppModel.terminalID(in: URL(string: "https://example.com/terminal/term_1")!))
         XCTAssertEqual(AppModel.route(for: URL(string: "pointman://terminal/term_42")!), .terminal("term_42"),
                        "a route since MB-660, which opens the same terminal (showTerminal, the Mac's terminalLink)")
@@ -337,13 +336,13 @@ final class NeedsRecordsTests: XCTestCase {
         let tiles = TouchTiles(defaults: UserDefaults(suiteName: suite)!, key: "tiles")
         tiles.set(tiles.focused, content: PanelContent(kind: .terminal, session: "S-1"))
         let terminal = tiles.focused
-        tiles.split(.h, content: .thread(649))
+        tiles.split(.h, content: .channel(649))
         XCTAssertNotEqual(tiles.focused, terminal)
         XCTAssertTrue(tiles.show(terminal: "S-1"))
         XCTAssertEqual(tiles.focused, terminal)
         XCTAssertFalse(tiles.show(terminal: "S-2"), "no tile holds it: the sheet shows it")
         tiles.stacked = true
-        tiles.split(.h, content: .thread(650))
+        tiles.split(.h, content: .channel(650))
         XCTAssertTrue(tiles.show(terminal: "S-1"))
         XCTAssertTrue(tiles.stackShown, "the iPhone's stack comes up on it")
     }

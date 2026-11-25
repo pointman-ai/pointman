@@ -1,9 +1,9 @@
 import XCTest
 @testable import MessageBoard
 
-/// What the board's rows name besides what their tap opens, for their menus (MB-660; James, thread 22216 [22626]:
+/// What the board's rows name besides what their tap opens, for their menus (MB-660; James, channel 22216 [22626]:
 /// "every place in the ui that references an object, including in chat messages, should be clickable to go to that
-/// thing"): a thread row, an inbox row, a channel row, a DM's header, agents at work and a post a file is on.
+/// thing"): a channel's row, a DM's row, an inbox row, a DM's header, agents at work and a post a file is on.
 @MainActor
 final class BoardRefsTests: XCTestCase {
     private func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
@@ -19,8 +19,8 @@ final class BoardRefsTests: XCTestCase {
     }
 
     private func message(body: String, attachments: [[String: Any]] = [], channelTitle: String? = nil) throws -> Message {
-        var m: [String: Any] = ["id": 1200, "channel_id": 3, "thread_id": 1018, "body": body, "author": loupe,
-                                "kind": "message", "meta": [:], "created_at": 100, "deleted": false, "reply_count": 0,
+        var m: [String: Any] = ["id": 1200, "channel_id": 1018, "body": body, "author": loupe,
+                                "kind": "message", "meta": [:], "created_at": 100, "deleted": false,
                                 "attachments": attachments, "attachment_count": attachments.count, "reactions": [],
                                 "mentions": []]
         if let channelTitle { m["channel_title"] = channelTitle }
@@ -29,54 +29,51 @@ final class BoardRefsTests: XCTestCase {
 
     private func hosts(_ refs: [RefTarget]) -> [String] { refs.map { $0.url.host() ?? "" } }
 
-    func testAThreadRowNamesItsPeopleItsLatestPostItsFilesAndItsLinks() throws {
-        let t = try decode(ForumThread.self, [
-            "id": 1018, "channel_id": 3, "title": "Bug reports", "author": james, "created_at": 1, "kind": "message",
-            "last_post_id": 1200, "last_post_at": 100, "reply_count": 9, "unread": 0, "mentions": 0, "preview": "",
-            "last_post": ["author": "loupe", "author_name": "Loupe", "body": "[MB-12](pointman://item/MB-12) is at https://example.com/a", "created_at": 100],
-            "attachments": [attachment(77, "cut.mp4")], "attachment_count": 1])
-        let refs = ThreadRow.refs(t)
-        XCTAssertEqual(Array(refs.prefix(4).map(\.title)), ["Loupe", "James", "the latest post", "cut.mp4"])
-        XCTAssertEqual(Array(refs.prefix(4).map(\.url)),
-                       [Ref.member("loupe"), Ref.member("james"), Ref.post(1200, thread: 1018), Ref.asset(77)])
-        XCTAssertEqual(Array(hosts(refs).dropFirst(4)), ["item", "example.com"], "the tasks and links in its last line")
+    private func channel(_ id: Int, _ title: String, kind: String = "channel", more: [String: Any] = [:]) throws -> Channel {
+        var c: [String: Any] = ["id": id, "kind": kind, "title": title, "created_at": 1, "last_post_at": 100, "post_count": 1,
+                                "unread": 0, "mentions": 0, "joined": true]
+        c.merge(more) { _, new in new }
+        return try decode(Channel.self, c)
     }
 
-    func testAThreadStartedAndNotRepliedToHasNoLatestPost() throws {
-        let t = try decode(ForumThread.self, [
-            "id": 40, "channel_id": 3, "title": "Loft", "author": james, "created_at": 1, "kind": "message",
-            "last_post_id": 40, "last_post_at": 1, "reply_count": 0, "unread": 0, "mentions": 0, "preview": "the loft",
-            "attachments": [], "attachment_count": 0])
-        XCTAssertEqual(ThreadRow.refs(t).map(\.url), [Ref.member("james")])
+    func testAChannelRowNamesItsPeopleItsLatestPostAndItsLinks() throws {
+        let c = try channel(1018, "Bug reports", more: [
+            "author": james, "last_post_id": 1200, "post_count": 9,
+            "last_post": ["author": "loupe", "author_name": "Loupe", "body": "[MB-12](pointman://item/MB-12) is at https://example.com/a", "created_at": 100]])
+        let refs = ChannelRow.refs(c)
+        XCTAssertEqual(Array(refs.prefix(3).map(\.title)), ["Loupe", "James", "the latest post"])
+        XCTAssertEqual(Array(refs.prefix(3).map(\.url)),
+                       [Ref.member("loupe"), Ref.member("james"), Ref.post(1200, channel: 1018)])
+        XCTAssertEqual(Array(hosts(refs).dropFirst(3)), ["item", "example.com"], "the tasks and links in its last line")
+    }
+
+    func testAChannelWithNoPostsHasNoLatestPost() throws {
+        XCTAssertEqual(ChannelRow.refs(try channel(40, "Loft", more: ["author": james, "post_count": 0])).map(\.url),
+                       [Ref.member("james")])
+    }
+
+    /// A channel's only post is its latest one, whatever its id (an old channel's first post has its channel's own number).
+    func testAChannelsFirstPostIsItsLatestToo() throws {
+        let c = try channel(40, "Loft", more: ["author": james, "last_post_id": 40, "last_post": [
+            "author": "james", "author_name": "James", "body": "the loft", "created_at": 1]])
+        XCTAssertTrue(ChannelRow.refs(c).map(\.url).contains(Ref.post(40, channel: 40)))
     }
 
     func testAnInboxRowNamesItsAuthorChannelFilesAndLinks() throws {
         let item = InboxItem(why: "mention", message: try message(body: "https://example.com/a [MB-12](pointman://item/MB-12)", attachments: [attachment(9, "a.png")]),
-                             unread: true)
-        let board = try decode(Channel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 0,
-                                              "last_read": 0, "mentions": 0, "title": "board-eng"])
-        let refs = InboxRow.refs(item, in: [board])
-        XCTAssertEqual(Array(refs.prefix(3).map(\.title)), ["Loupe", "#board-eng", "a.png"])
-        XCTAssertEqual(refs[1].url, URL(string: "pointman://channel/3"))
+                             unread: true, channelTitle: "Bug reports")
+        let refs = InboxRow.refs(item)
+        XCTAssertEqual(Array(refs.prefix(3).map(\.title)), ["Loupe", "“Bug reports”", "a.png"])
+        XCTAssertEqual(refs[1].url, URL(string: "pointman://channel/1018"))
         XCTAssertEqual(Array(hosts(refs).dropFirst(3)), ["example.com", "item"])
     }
 
-    func testADMRowNamesTheOtherPersonAndTheLatestThread() throws {
-        let me = try decode(Member.self, james)
-        let dm = try decode(Channel.self, ["id": 8, "kind": "dm", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0,
-                                           "title": "James and Loupe", "members": [james, loupe],
-                                           "latest_thread": ["id": 51, "title": "Loft lighting"]])
-        let refs = ChannelRow.refs(dm, me: me)
-        XCTAssertEqual(refs.map(\.title), ["Loupe", "“Loft lighting”"])
-        XCTAssertEqual(refs.map(\.url), [Ref.member("loupe"), Ref.thread(51)])
-    }
-
-    func testADMsHeaderLinksEachName() throws {
-        let just = ChannelHeader.just([try decode(Member.self, james), try decode(Member.self, loupe)])
-        XCTAssertEqual(String(just.characters), "Just James and Loupe.")
-        let links = just.runs.compactMap { run in run.link.map { (String(just[run.range].characters), $0) } }
-        XCTAssertEqual(links.map(\.0), ["James", "Loupe"])
-        XCTAssertEqual(links.map(\.1), [Ref.member("james"), Ref.member("loupe")])
+    /// A DM's row names who it's with, whoever wrote in it last.
+    func testADMRowNamesTheOtherPerson() throws {
+        Directory.shared.learn(me: "james")
+        let dm = try channel(8, "Loupe", kind: "dm", more: ["members": [james, loupe], "author": james, "last_post": [
+            "author": "james", "author_name": "James", "body": "ok", "created_at": 1]])
+        XCTAssertTrue(ChannelRow.refs(dm).map(\.url).contains(Ref.member("loupe")), "\(ChannelRow.refs(dm).map(\.url))")
     }
 
     func testAgentsAtWorkNameTheAgentAndItsRun() throws {
@@ -86,8 +83,9 @@ final class BoardRefsTests: XCTestCase {
     }
 
     func testAPostAFileIsOnNamesItsAuthorChannelAndLinks() throws {
-        let refs = AssetDetailView.refs(try message(body: "see [MB-12](pointman://item/MB-12)", channelTitle: "#youtube"))
-        XCTAssertEqual(Array(refs.prefix(2).map(\.title)), ["Loupe", "#youtube"])
+        let refs = AssetDetailView.refs(try message(body: "see [MB-12](pointman://item/MB-12)", channelTitle: "YouTube"))
+        XCTAssertEqual(Array(refs.prefix(2).map(\.title)), ["Loupe", "“YouTube”"])
+        XCTAssertEqual(refs[1].url, Ref.channel(1018))
         XCTAssertEqual(hosts(refs), ["member", "channel", "item"])
     }
 }

@@ -45,7 +45,7 @@ final class PaneBlocksViewTests: XCTestCase {
         XCTAssertTrue(sent.allSatisfy { $0 == .scrollEnd(block: "commits") }, "\(sent)")
     }
 
-    /// What an extension can send that the node lets through (iobugs, thread 7376): a table with no columns
+    /// What an extension can send that the node lets through (iobugs, channel 7376): a table with no columns
     /// drew -1 rows and crashed the app; a chart with a row shorter than its columns read past the row's end.
     /// The table draws (empty) and the chart is left out as a problem, as core leaves out a posted one.
     func testATableWithNoColumnsDrawsAndARaggedChartIsAProblem() throws {

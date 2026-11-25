@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Brand v2 (thread 31330, MB-800): where the app shows its name, the pairing screen and Settings' header, light,
+/// Brand v2 (channel 31330, MB-800): where the app shows its name, the pairing screen and Settings' header, light,
 /// dark and at AX3, as PNGs in BRAND_PROOF_DIR (TEST_RUNNER_BRAND_PROOF_DIR). Skipped without it.
 @MainActor
 final class BrandLogoRenderTests: XCTestCase {
