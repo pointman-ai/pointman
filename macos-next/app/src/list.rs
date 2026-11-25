@@ -452,19 +452,6 @@ pub(super) fn loading(p: &Palette) -> AnyElement {
 }
 
 /// "Just James and Loupe." (ThreadListView.swift:335, ChannelHeader.just)
-/// A direct message's people by their names ("James Briggs"), as the board's members have them; a handle for one it
-/// doesn't know.
-fn people(c: &next_board::Channel, members: &[next_board::Member]) -> Vec<String> {
-    c.members
-        .iter()
-        .map(|m| members.iter().find(|x| x.id == m.id || x.handle == m.name).map(|x| x.name.clone()).unwrap_or_else(|| m.name.clone()))
-        .collect()
-}
-
-fn just(names: &[String]) -> String {
-    format!("Just {}.", names.join(" and "))
-}
-
 /// Swift's Fmt.ago (ios/MessageBoard/Support/Format.swift:56): "4 min. ago", its words held together by no-break
 /// spaces, so a narrow list never breaks it over two lines.
 pub(super) fn ago(at: i64, now: i64) -> String {
