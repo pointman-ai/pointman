@@ -25,6 +25,8 @@ mod media;
 /// the Inbox, Needs you, Asked of you and records item by item (VEL-82)
 mod notify;
 pub mod open;
+/// VEL-176: how long a thread's or a side thread's first open waited for its posts, said in the log
+mod open_timer;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
 /// with its test of every case in proto/fixtures/panes/edits.json.
 #[path = "../../../../node/src/extensions/pane_edits.rs"]
@@ -349,6 +351,8 @@ struct Shared {
     /// what a screen waits on (a thread's posts and side threads, a channel's threads, Today): a loader of their own
     /// (VEL-64, VEL-66), so they don't wait behind the first load
     post_wants: Mutex<Sender<Want>>,
+    /// VEL-176: when a thread's posts or a side thread were first asked for, until they're shown (open_timer.rs)
+    asked_at: open_timer::AskedAt,
     /// the channels a screen shows, the first first (`load_first`): their threads come first in the first load
     first: Mutex<Vec<String>>,
     /// the terminals opened from here, by id
@@ -442,6 +446,7 @@ impl Shared {
     /// Asks once while it's pending: the cache says what's been asked for and not yet loaded.
     fn want_once(&self, w: Want) {
         if self.state.lock().unwrap().asked.insert(w.clone()) {
+            open_timer::asked(self, &w);
             self.want(w);
         }
     }
@@ -504,6 +509,7 @@ impl LiveBoard {
             me_tries: AtomicU32::new(0),
             wants: Mutex::new(tx),
             post_wants: Mutex::new(post_tx),
+            asked_at: Default::default(),
             first: Mutex::default(),
             opened: Mutex::default(),
             early: Mutex::default(),
@@ -1262,6 +1268,8 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
     let showing = !shared.state.lock().unwrap().posts.contains_key(thread);
     let (mut posts, mut activity): (Vec<Post>, Vec<PostActivity>) = (vec![], vec![]);
     let mut after: Option<String> = None;
+    let started = std::time::Instant::now();
+    let mut calls = 0;
     for n in 0..MOST_PAGES {
         let mut page = json!({"limit": if n == 0 && showing { FIRST_PAGE } else { OLDER_PAGE }});
         if let Some(a) = &after {
@@ -1269,6 +1277,7 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
         }
         let got: pb::ListPostsResponse =
             call(client, "ListPosts", json!({"thread": ws(thread), "order": "ORDER_NEWEST", "page": page}))?;
+        calls += 1;
         // a page comes newest first: oldest first here, before the newer posts already read
         let mut older = got.posts;
         older.reverse();
@@ -1284,6 +1293,7 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
             st.activity.insert(thread.to_string(), activity.clone());
             drop(st);
             shared.changed();
+            open_timer::shown(shared, &Want::Posts(thread.to_string()), started, posts.len());
         }
         match next {
             Some(n) => after = Some(n),
@@ -1293,8 +1303,13 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
     let mut st = shared.state.lock().unwrap();
     // what a write still on its way shows, in place of core's answer from before it (posts.rs)
     posts::overlay(&st, &mut posts);
+    let count = posts.len();
     st.posts.insert(thread.to_string(), Arc::new(posts));
     st.activity.insert(thread.to_string(), activity);
+    drop(st);
+    // a thread of one page is shown now; one of several was at its first (said once: the first takes the entry)
+    open_timer::shown(shared, &Want::Posts(thread.to_string()), started, count);
+    open_timer::read(thread, showing, started, count, calls);
     Ok(())
 }
 
@@ -1435,6 +1450,7 @@ fn follow(
             }
             // behind, or reconnected: what's cached may be stale
             Err(pointman_client::Error::Gap(_)) => {
+                open_timer::gap(shared.state.lock().unwrap().posts.len());
                 shared.want(Want::Everything);
                 traces::rehold(&shared);
             }

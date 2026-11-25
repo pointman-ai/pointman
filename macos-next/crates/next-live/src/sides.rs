@@ -47,9 +47,12 @@ pub(crate) fn list(client: &Client, thread: &str, side_of: Option<&str>) -> Resu
 
 /// Loads `root`'s side thread in `thread` (Want::Side).
 pub(crate) fn side_of(shared: &Shared, client: &Client, thread: &str, root: &str) -> Result<(), String> {
+    let started = std::time::Instant::now();
     let (posts, activity) = list(client, thread, Some(root))?;
+    let count = posts.len();
     let side = Side { thread: thread.to_string(), posts: Arc::new(posts), activity };
     shared.state.lock().unwrap().sides.insert(root.to_string(), side);
+    crate::open_timer::shown(shared, &crate::Want::Side(thread.to_string(), root.to_string()), started, count);
     Ok(())
 }
 
