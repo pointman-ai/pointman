@@ -155,7 +155,7 @@ impl FixtureBoard {
 
     pub(crate) fn fixture_start_call(&mut self, thread: &str, agents: &[String]) -> Result<(), String> {
         if !self.threads.iter().any(|(_, t)| t.id == thread) {
-            return Err("That thread isn't on this board".into());
+            return Err("That channel isn't on this board".into());
         }
         if agents.len() > 8 {
             return Err("A call takes at most 8 agents.".into());
@@ -475,7 +475,7 @@ mod tests {
         b.start_call("ch_31003", &[]).unwrap();
         assert_eq!(b.take_call_open(), Some(id.clone()));
         assert_eq!(b.acts().len(), 4, "nothing asked");
-        assert_eq!(b.start_call("ch_nowhere", &[]), Err("That thread isn't on this board".into()));
+        assert_eq!(b.start_call("ch_nowhere", &[]), Err("That channel isn't on this board".into()));
         // just you, in a thread of your own: you leave, nobody's left, it ends
         b.leave_call();
         let s = store(&b);

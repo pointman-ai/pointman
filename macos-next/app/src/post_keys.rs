@@ -28,7 +28,7 @@ pub const KEYS: [&str; 10] = [
 /// the keys an archived thread refuses here (ThreadArchiveKeys.changes)
 const CHANGES: [&str; 3] = ["post.react", "post.reply", "post.link_task"];
 
-pub const ARCHIVED: &str = "This thread is archived: unarchive it first";
+pub const ARCHIVED: &str = "This channel is archived: unarchive it first";
 
 /// What r waits with, on the status line: which number is which reaction (ReactKeysHint), then esc.
 pub fn react_hint() -> String {

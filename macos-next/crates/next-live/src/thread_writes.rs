@@ -74,7 +74,7 @@ fn change(
 ) -> Result<(), String> {
     let (was, made) = {
         let mut st = shared.state.lock().unwrap();
-        let was = find(&st, thread).cloned().ok_or("That thread isn't loaded here")?;
+        let was = find(&st, thread).cloned().ok_or("That channel isn't loaded here")?;
         each(&mut st, thread, &change);
         let made = find(&st, thread).cloned().unwrap_or_else(|| was.clone());
         (was, made)
@@ -105,7 +105,7 @@ pub(crate) fn rename(shared: &Arc<Shared>, client: &Client, thread: &str, title:
     let title = tw::title_of(title)?;
     {
         let st = shared.state.lock().unwrap();
-        let t = find(&st, thread).ok_or("That thread isn't loaded here")?;
+        let t = find(&st, thread).ok_or("That channel isn't loaded here")?;
         tw::can_rename(t, tw::started_by(t, &st.me, Some(st.me_id.as_str())), &st.me)?;
         if t.title == title {
             return Ok(());
@@ -119,7 +119,7 @@ pub(crate) fn rename(shared: &Arc<Shared>, client: &Client, thread: &str, title:
 pub(crate) fn archive(shared: &Arc<Shared>, client: &Client, thread: &str, archive: bool) -> Result<(), String> {
     let me = {
         let st = shared.state.lock().unwrap();
-        let t = find(&st, thread).ok_or("That thread isn't loaded here")?;
+        let t = find(&st, thread).ok_or("That channel isn't loaded here")?;
         if tw::archived(t) == archive {
             return Ok(());
         }
@@ -142,7 +142,7 @@ pub(crate) fn archive(shared: &Arc<Shared>, client: &Client, thread: &str, archi
 pub(crate) fn stop_sync(shared: &Arc<Shared>, client: &Client, thread: &str) -> Result<(), String> {
     let sync = {
         let st = shared.state.lock().unwrap();
-        let t = find(&st, thread).ok_or("That thread isn't loaded here")?;
+        let t = find(&st, thread).ok_or("That channel isn't loaded here")?;
         t.sync.as_option().and_then(|s| s.id.clone()).filter(|s| !s.is_empty()).ok_or(tw::NO_SYNC)?
     };
     change(shared, client, thread, "DeleteSync", tw::sync_request(&sync), tw::SYNC_REFUSED, |t| t.sync = Default::default())

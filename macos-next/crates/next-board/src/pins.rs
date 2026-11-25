@@ -90,7 +90,7 @@ impl Pin {
     /// ("Planning · #pm-velocity · with its side thread").
     pub fn place(&self) -> String {
         let at: Vec<&str> = [self.thread_title.as_str(), self.channel_name.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
-        at.join(" · ") + if self.side { " · with its side thread" } else { "" }
+        at.join(" · ") + if self.side { " · with its thread" } else { "" }
     }
 
     /// Where it opens: a side pin's side thread beside its thread; a deleted post's thread at its start, if core still

@@ -3724,8 +3724,8 @@ fn g_jumps_side_threads(cx: &mut TestAppContext) {
     assert_eq!(side_inside(&mut s), Some(("ch_5000".into(), "post_5255".into())), "a link to a post in a side thread: its side thread, inside the thread's panel");
     let at = s.read(|r| r.keyed_side().map(|(_, x)| x.posts.clone())).map(|v| s.cx.read_entity(&v, |v, _| v.selected().map(|i| v.posts()[i].id.clone())));
     assert_eq!(at, Some(Some("post_5400".into())), "at the post the link names");
-    let named = s.nodes().into_iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.label().map(str::to_string));
-    assert_eq!(named.as_deref(), Some("Side thread: velocity's post: Post 5255 of the long thread."), "named for its post");
+    let named = s.nodes().into_iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Thread: "))).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(named.as_deref(), Some("Thread: velocity's post: Post 5255 of the long thread."), "named for its post");
     s.press("opt+cmd+u");
     assert!(s.read(|r| r.keyed_side().is_none()), "⌥⌘U: the thread has the keys");
     let selected = s.read(|r| r.post_ix.map(|i| r.board.borrow().posts("ch_5000")[i].id.clone()));
@@ -3734,7 +3734,7 @@ fn g_jumps_side_threads(cx: &mut TestAppContext) {
     // closed, then the post's replies chip (from the tree, as agent-desktop presses it): open again
     s.press("opt+cmd+right cmd+w");
     assert!(side_inside(&mut s).is_none(), "⌘W closed it");
-    let chip = s.nodes().into_iter().find(|(_, n)| n.label().is_some_and(|l| l.ends_with("opens the side thread"))).map(|(id, _)| id).expect("5255's replies chip");
+    let chip = s.nodes().into_iter().find(|(_, n)| n.label().is_some_and(|l| l.ends_with("opens the thread"))).map(|(id, _)| id).expect("5255's replies chip");
     let click = next_ui::accesskit::ActionRequest { action: next_ui::accesskit::Action::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: next_ui::accesskit::NodeId(chip), data: None };
     s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
     s.draw();
@@ -4198,12 +4198,12 @@ fn g_pinned_posts(cx: &mut TestAppContext) {
 
     // 4. ⌥⇧P: a post with no side thread says what to press; the side thread's root pins with it
     s.press("opt+shift+p");
-    assert!(s.read(|r| r.status.starts_with("Only a side thread's first post pins with it")), "{}", s.read(|r| r.status.clone()));
+    assert!(s.read(|r| r.status.starts_with("Only a thread's first post pins with it")), "{}", s.read(|r| r.status.clone()));
     assert_eq!(acts(&mut s).len(), 4, "nothing asked");
     s.press("k");
     s.press("opt+shift+p");
     assert_eq!(pinned(&mut s, "post_70001"), Some(true));
-    assert_eq!(toast(&mut s), Some("Pinned with its side thread"));
+    assert_eq!(toast(&mut s), Some("Pinned with its thread"));
     assert_eq!(acts(&mut s).last(), Some(&pin_act("post_70001", true)));
 
     // 5. one core turns down: shown at once, back at the next poll, saying why; Undo goes with it
@@ -4307,7 +4307,7 @@ fn g_replies_follow(cx: &mut TestAppContext) {
     s.press("f");
     assert_eq!(following(&mut s), Some(true), "followed at once");
     assert_eq!(acts(&mut s), ["CreateFollow post_70001"]);
-    assert_eq!(s.read(|r| r.status.clone()), "Following its side thread: replies come to your inbox");
+    assert_eq!(s.read(|r| r.status.clone()), "Following its thread: replies come to your inbox");
     // its side thread: the header says Following; F there stops
     s.press("enter");
     assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((true, false)), "its posts have the keys");
@@ -4315,7 +4315,7 @@ fn g_replies_follow(cx: &mut TestAppContext) {
     s.press("f");
     assert_eq!(following(&mut s), Some(false));
     assert_eq!(acts(&mut s).last().map(String::as_str), Some("DeleteFollow post_70001"));
-    assert_eq!(s.read(|r| r.status.clone()), "Stopped following its side thread");
+    assert_eq!(s.read(|r| r.status.clone()), "Stopped following its thread");
     // the header's Follow, pressed in the tree: followed again (the press is done after the frame, as a click's)
     let (id, label) = header(&mut s).expect("the header's Follow");
     assert_eq!(label, "Follow");
@@ -4354,7 +4354,7 @@ fn g_sideinpanel_side_thread_keys(cx: &mut TestAppContext) {
     s.draw();
     let halves = |s: &mut harness::Smoke| {
         let nodes = s.nodes();
-        let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
+        let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Thread: "))).and_then(|(_, n)| n.bounds());
         let list = nodes.iter().find(|(_, n)| n.label() == Some("Posts in Every block")).and_then(|(_, n)| n.bounds());
         (list, side)
     };
@@ -4425,8 +4425,8 @@ fn g_sideheader_stays_put(cx: &mut TestAppContext) {
         let header = |s: &mut harness::Smoke| {
             s.draw();
             let nodes = s.nodes();
-            let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
-            let head = nodes.iter().find(|(_, n)| n.role() == Role::Heading && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
+            let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Thread: "))).and_then(|(_, n)| n.bounds());
+            let head = nodes.iter().find(|(_, n)| n.role() == Role::Heading && n.label().is_some_and(|l| l.starts_with("Thread: "))).and_then(|(_, n)| n.bounds());
             let follow = nodes.iter().find(|(id, n)| (65_000..67_000).contains(id) && n.label() == Some("Follow")).and_then(|(_, n)| n.bounds());
             (side, head, follow)
         };
@@ -4475,7 +4475,7 @@ fn g_sidelong_side_thread_paste(cx: &mut TestAppContext) {
     let drawn = |s: &mut harness::Smoke| {
         s.draw();
         let nodes = s.nodes();
-        let list = nodes.iter().find(|(_, n)| n.label().is_some_and(|l| l.starts_with("Side thread in "))).map(|(_, n)| (n.bounds(), n.children().to_vec()));
+        let list = nodes.iter().find(|(_, n)| n.label().is_some_and(|l| l.starts_with("Thread in "))).map(|(_, n)| (n.bounds(), n.children().to_vec()));
         let (bounds, kids) = list.expect("the side thread's posts in the tree");
         let bounds = bounds.expect("drawn");
         let shown: Vec<(u64, Option<next_ui::accesskit::Rect>)> = kids.iter().filter_map(|k| nodes.iter().find(|(id, _)| *id == k.0)).map(|(id, n)| (*id, n.bounds())).collect();

@@ -1977,7 +1977,7 @@ impl Root {
             }
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
-            Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
+            Some(Panel::Side(s)) => ("Thread".into(), self.side_element(s, id, false, cx)),
             Some(Panel::Card(c)) => (c.title(cx), c.element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
@@ -2892,7 +2892,7 @@ impl Root {
                 Some(Panel::Telemetry(_)) => "Telemetry".into(),
                 Some(Panel::Inbox) => "Inbox".into(),
                 Some(Panel::NeedsYou) => "Needs you".into(),
-                Some(Panel::Side(_)) => "Side thread".into(),
+                Some(Panel::Side(_)) => "Thread".into(),
                 Some(Panel::Page(v)) => v.read(cx).title(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),

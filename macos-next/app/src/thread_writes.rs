@@ -1,7 +1,7 @@
 //! A thread's own commands, and a thread row's menu, from the window (VEL-104), as the Mac app has them:
 //!   - Rename… (F2, the More menu over the thread): "Rename thread", its Title and Save, a sheet over the window
 //!     (ThreadView.swift's alert); only whoever started it, while it's open and not a task's own thread, else the status
-//!     line says why ("Only its author can rename a thread")
+//!     line says why ("Only whoever made a channel, or an admin, can rename it")
 //!   - Archive or Unarchive (⌃⌘E, the More menu, a row's menu; MB-638): at once, back with core's words if it's turned
 //!     down; a guest can't
 //!   - Stop Auto-Sync (the More menu, while it syncs) and Stop the Agent Working Here (⌘., ⌃C): "No agent is working
@@ -21,7 +21,7 @@
 //!     of you's), ⌘↩ and ⌘⌫ mark the picked one complete or dismiss it, ⇧⌘U marks it read, P switches For you and
 //!     Pinned. ⌫ (Deny) is an approval's (approval_cards.rs, VEL-105)
 //!   - ⇧↩ on a thread list's row with @N (Open the Mention, MB-859): its oldest unread post that names you, else
-//!     "No mentions of you left in this thread"; on a row without one, ⇧↩ is ↩
+//!     "No mentions of you left in this channel"; on a row without one, ⇧↩ is ↩
 //!   - a link to a project or an epic opens its board, to a workflow the Workflows screen on it, to Settings the
 //!     Settings window (they said "not in Pointman Next yet")
 //!
@@ -412,7 +412,7 @@ impl Root {
             items.push(("Rename\u{2026}", "thread.rename", false));
         }
         if b.can_archive() {
-            items.push((if open.archived { "Unarchive Thread" } else { "Archive Thread" }, "thread.archive", false));
+            items.push((if open.archived { "Unarchive Channel" } else { "Archive Channel" }, "thread.archive", false));
         }
         if open.sync.is_some() {
             items.push(("Stop Auto-Sync", "thread.stop_sync", true));
@@ -426,7 +426,7 @@ impl Root {
             let b = self.board.borrow();
             match b.thread_info(thread) {
                 Some(t) => tw::can_rename(&t, b.started_it(&t), &b.me()).map(|()| t.title.clone()),
-                None => Err("That thread isn't on this board".into()),
+                None => Err("That channel isn't on this board".into()),
             }
         };
         match checked {
@@ -1035,7 +1035,7 @@ impl Root {
             }
             "row.copy_link" => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::links::channel(thread, None, None)));
-                self.status = "Copied the thread's link".into();
+                self.status = "Copied the channel's link".into();
             }
             // dd-calls (VEL-109): a row's call items (calls.rs)
             "row.call_open" | "row.call" => self.call_row_run(thread, run, window, cx),
@@ -1191,12 +1191,12 @@ mod tests {
         let (root, cx, fixture) = window(cx, PLANNING);
         fixture.borrow_mut().set_started_by(PLANNING, "someone-else");
         sync(&root, cx);
-        assert_eq!(more(&root, cx), ["Copy Link", "Archive Thread"]);
+        assert_eq!(more(&root, cx), ["Copy Link", "Archive Channel"]);
         let me = fixture.borrow().me();
         fixture.borrow_mut().set_started_by(PLANNING, &me);
         fixture.borrow_mut().set_sync(PLANNING, "sync_4", "renders/today");
         sync(&root, cx);
-        assert_eq!(more(&root, cx), ["Copy Link", "Rename\u{2026}", "Archive Thread", "Stop Auto-Sync"]);
+        assert_eq!(more(&root, cx), ["Copy Link", "Rename\u{2026}", "Archive Channel", "Stop Auto-Sync"]);
     }
 
     /// F2 on someone else's thread says why; on yours, the sheet with its title, and Save renames it on the board.
@@ -1230,7 +1230,7 @@ mod tests {
         run(&root, cx, "thread.archive");
         assert!(archived(&fixture));
         sync(&root, cx);
-        assert_eq!(more(&root, cx).get(1).copied(), Some("Unarchive Thread"));
+        assert_eq!(more(&root, cx).get(1).copied(), Some("Unarchive Channel"));
         run(&root, cx, "thread.archive");
         assert!(!archived(&fixture));
         fixture.borrow_mut().workspace.role = next_board::pb::member::Role::ROLE_GUEST;
@@ -1592,7 +1592,7 @@ mod tests {
         assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::Click, last), cx)));
         draw(cx);
         assert!(root.read_with(cx, |r, _| r.lists.menu.is_none()));
-        assert_eq!(status(&root, cx), "Copied the thread's link");
+        assert_eq!(status(&root, cx), "Copied the channel's link");
     }
 
     /// A row menu opened at the window's foot (a sidebar row there) is moved up into the window, all of it, as the post

@@ -192,7 +192,7 @@ impl FixtureBoard {
         let (act, shared) = match to {
             ShareTo::Thread(thread) => {
                 let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) else {
-                    return Err("That thread isn't on this board".into());
+                    return Err("That channel isn't on this board".into());
                 };
                 t.replies += 1;
                 let post = post_of(&thread);

@@ -343,9 +343,9 @@ pub const FACE: f32 = 34.;
 /// the reading column: face, gap and words (MessageViews.swift:384)
 pub const COLUMN: f32 = 640.;
 
-/// A pinned post's mark, and what its node says (Swift's PinMark): "Pinned", or "Pinned with its side thread".
+/// A pinned post's mark, and what its node says (Swift's PinMark): "Pinned", or "Pinned with its thread".
 pub fn pin_words(side: bool) -> &'static str {
-    if side { "Pinned with its side thread" } else { "Pinned" }
+    if side { "Pinned with its thread" } else { "Pinned" }
 }
 
 /// BOT beside a robot's name (ProfileView.swift:23's RobotMark): the label style, secondary, on a chip's fill

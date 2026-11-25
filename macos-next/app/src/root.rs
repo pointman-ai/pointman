@@ -1892,7 +1892,7 @@ impl Root {
             "thread.copy_link" => match self.current_thread() {
                 Some(t) => {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(links::channel(&t, None, None)));
-                    self.status = "Copied the thread's link".into();
+                    self.status = "Copied the channel's link".into();
                     true
                 }
                 None => false,
@@ -2544,7 +2544,7 @@ impl Root {
                 }))
         };
         let items = vec![
-            item("new-thread", "New Thread", "new.thread", cx),
+            item("new-thread", "New Channel", "new.thread", cx),
             item("new-channel", "New Channel…", "new.channel", cx),
             item("new-dm", "New Direct Message…", "new.dm", cx),
         ];

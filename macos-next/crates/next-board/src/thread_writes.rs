@@ -1,9 +1,9 @@
 //! A thread's own commands (VEL-104), as the Mac app does them (ThreadView.swift, ThreadArchive.swift,
 //! ThreadMenu.swift):
 //!   - Rename… (F2, its More menu): UpdateThread {thread, title}; only whoever started it, while it's open and not a
-//!     task's own thread ("Only its author can rename a thread"); the new title shows at once
+//!     task's own thread ("Only whoever made a channel, or an admin, can rename it"); the new title shows at once
 //!   - Archive and Unarchive (⌃⌘E, its More menu, a row's menu; MB-638): ArchiveThread or RestoreThread; at once, back
-//!     as it was if core doesn't take it ("Couldn't archive it: …"); a guest can't ("Guests can't archive threads")
+//!     as it was if core doesn't take it ("Couldn't archive it: …"); a guest can't ("Guests can't archive channels")
 //!   - Stop Auto-Sync (its More menu): DeleteSync {sync}; its folder line goes at once
 //!   - Stop the Agent Working Here (⌘., ⌃C): StopRun on the run at work in it (the first running one, as Swift's
 //!     `runs.first { $0.status == "running" }`), else "No agent is working here"
@@ -11,7 +11,7 @@
 //!   - a Needs you record's Mark Complete or Dismiss (NeedsActions.swift's NeedsTarget.record): AcknowledgeNeedRecord
 //!     {record, version} for a done one (seen), else DismissNeedRecord, at the version shown; off Needs you at once
 //!   - ⇧↩ on a thread's row with @N (Open the Mention, MB-859): the oldest post in it that @mentions you and you haven't
-//!     read (ListUnreadMentions {channel, thread}), or "No mentions of you left in this thread"
+//!     read (ListUnreadMentions {channel, thread}), or "No mentions of you left in this channel"
 //!
 //! Each shows at once and core is told after; one core turns down is put back unless it's been changed since, its line
 //! in `take_refused` (writes.rs). An Err: nothing changed, nothing sent.
@@ -30,23 +30,23 @@ pub const COMPLETE_REFUSED: &str = "It wasn't marked complete";
 pub const DISMISS_REFUSED: &str = "It wasn't dismissed";
 
 /// What's said instead (ThreadView.swift's `threadCommand`).
-pub const ONLY_AUTHOR: &str = "Only its author can rename a thread";
-pub const TASK_TITLE: &str = "A task's thread keeps its task's title";
-pub const GUESTS: &str = "Guests can't archive threads";
+pub const ONLY_AUTHOR: &str = "Only whoever made a channel, or an admin, can rename it";
+pub const TASK_TITLE: &str = "A task's channel keeps its task's name";
+pub const GUESTS: &str = "Guests can't archive channels";
 pub const NO_AGENT: &str = "No agent is working here";
-pub const NO_SYNC: &str = "This thread isn't auto-synced";
-pub const EMPTY_TITLE: &str = "A thread needs a title";
+pub const NO_SYNC: &str = "This channel isn't auto-synced";
+pub const EMPTY_TITLE: &str = "A channel needs a name";
 /// a run's link core can't show (gone, or not yours to see)
 pub const RUN_GONE: &str = "That run isn't on this board";
 /// a run's link to a run with no thread
-pub const RUN_NO_THREAD: &str = "That run has no thread to open";
+pub const RUN_NO_THREAD: &str = "That run has no channel to open";
 
 /// Where a run's link opens (RefLink.swift's `follow(.run)`): its thread at the post that started it, else its thread.
 pub fn run_link(run: &crate::pb::Run) -> Option<String> {
     let thread = run.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty())?;
     match run.trigger.as_option().map(|p| p.id.clone()).filter(|p| !p.is_empty()) {
         Some(post) => Some(format!("pm:post:{post}")),
-        None => Some(format!("pm:thread:{thread}")),
+        None => Some(format!("pm:channel:{thread}")),
     }
 }
 
@@ -146,7 +146,7 @@ pub fn needs_posts(needs: &[crate::notify::Item], asked: &[crate::notify::Item],
     out
 }
 
-pub const NO_MENTION: &str = "No mentions of you left in this thread";
+pub const NO_MENTION: &str = "No mentions of you left in this channel";
 pub const MENTION_REFUSED: &str = "Couldn't find your mentions";
 
 /// A record's act (NeedsTarget.record): a done one is seen (AcknowledgeNeedRecord), a blocked or failed one dismissed
@@ -230,7 +230,7 @@ impl FixtureBoard {
 
     /// One change to a thread: made at once, core told after (`act`), back as it was if core turns it down.
     fn change_thread(&mut self, thread: &str, act: String, line: &str, change: impl FnOnce(&mut Thread)) -> Result<(), String> {
-        let Some(t) = self.thread_mut(thread) else { return Err("That thread isn't on this board".into()) };
+        let Some(t) = self.thread_mut(thread) else { return Err("That channel isn't on this board".into()) };
         let was = t.clone();
         change(t);
         let made = t.clone();
@@ -242,7 +242,7 @@ impl FixtureBoard {
     pub(crate) fn write_rename(&mut self, thread: &str, title: &str) -> Result<(), String> {
         let title = title_of(title)?;
         let me = crate::Board::me(self);
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
         can_rename(t, started_by(t, &me, Some("mem_2")), &me)?;
         if t.title == title {
             return Ok(());
@@ -254,7 +254,7 @@ impl FixtureBoard {
         if self.workspace.role == pb::member::Role::ROLE_GUEST {
             return Err(GUESTS.into());
         }
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
         if archived(t) == archive {
             return Ok(());
         }
@@ -273,7 +273,7 @@ impl FixtureBoard {
     }
 
     pub(crate) fn write_stop_sync(&mut self, thread: &str) -> Result<(), String> {
-        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That channel isn't on this board")?;
         let Some(sync) = t.sync.as_option().and_then(|s| s.id.clone()) else { return Err(NO_SYNC.into()) };
         self.change_thread(thread, format!("DeleteSync {sync}"), SYNC_REFUSED, |t| t.sync = Default::default())
     }

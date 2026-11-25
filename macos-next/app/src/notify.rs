@@ -1041,7 +1041,7 @@ mod tests {
                 ("dm", "Direct message".to_string(), "bubble.left.fill"),
                 ("mention", "Mentioned you in #pm-velocity".to_string(), "at"),
                 ("reply", "Replied to you in #pm-velocity".to_string(), "arrowshape.turn.up.left.fill"),
-                ("side", "Side thread you follow in #random".to_string(), "bubble.left.and.bubble.right.fill"),
+                ("side", "Thread you follow in #random".to_string(), "bubble.left.and.bubble.right.fill"),
             ]
         );
         let keys: Vec<&str> = inbox.iter().map(|r| r.key()).collect();

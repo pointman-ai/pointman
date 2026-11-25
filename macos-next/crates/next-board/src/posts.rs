@@ -222,7 +222,7 @@ pub fn closed_why(a: &pb::Ask, who: impl Fn(&pb::MemberRef) -> String) -> Option
                 None => "decided by a reply".into(),
             },
             Some(How::HOW_MARKED) => named("marked decided"),
-            _ => named("decided in the thread"),
+            _ => named("decided in the channel"),
         },
         Some(State::STATE_GONE) => match a.kind {
             Some(Kind::Question(_) | Kind::Permission(_)) => "the request ended before an answer".into(),
@@ -475,7 +475,7 @@ mod tests {
             ("STATE_SETTLED", Some("HOW_ASKER"), "choice", Some(("Closed: settled by @loupe", at))),
             ("STATE_SETTLED", Some("HOW_REPLY"), "choice", Some(("Closed: decided by a reply from @loupe", at))),
             ("STATE_SETTLED", Some("HOW_MARKED"), "choice", Some(("Closed: marked decided by @loupe", at))),
-            ("STATE_SETTLED", None, "choice", Some(("Closed: decided in the thread", None))),
+            ("STATE_SETTLED", None, "choice", Some(("Closed: decided in the channel", None))),
             ("STATE_ANSWERED", Some("HOW_ANSWER"), "choice", Some(("Answered by @loupe", at))),
             ("STATE_DECLINED", Some("HOW_ANSWER"), "permission", Some(("Declined by @loupe", at))),
             ("STATE_GONE", None, "question", Some(("Closed: the request ended before an answer", None))),

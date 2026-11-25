@@ -89,7 +89,7 @@ impl Why {
             Why::Mention => "Mentioned you",
             Why::Dm => "Direct message",
             Why::Reply => "Replied to you",
-            Why::Side => "Side thread you follow",
+            Why::Side => "Thread you follow",
             Why::Needs => "Needs you",
             Why::Job | Why::New => "New",
             Why::Decision => "Decision",
@@ -173,7 +173,7 @@ impl Item {
             return label;
         }
         if self.in_thread.is_some() && self.why != Why::Side {
-            label.push_str(" in a side thread");
+            label.push_str(" in a thread");
         }
         if !self.dm && !self.channel_name.is_empty() {
             label = format!("{label} in #{}", self.channel_name);
@@ -1006,7 +1006,7 @@ mod tests {
         assert_eq!((1..=5).map(Why::of_needs).collect::<Vec<_>>(), [Why::Decision, Why::Question, Why::Request, Why::Stuck, Why::Offline]);
         assert_eq!(Why::of_needs(0), Why::Question, "a kind this app doesn't know reads as a question, as Swift's label");
         let labels: Vec<&str> = [Why::Mention, Why::Dm, Why::Reply, Why::Side, Why::Needs, Why::Job, Why::New].iter().map(|w| w.label()).collect();
-        assert_eq!(labels, ["Mentioned you", "Direct message", "Replied to you", "Side thread you follow", "Needs you", "New", "New"]);
+        assert_eq!(labels, ["Mentioned you", "Direct message", "Replied to you", "Thread you follow", "Needs you", "New", "New"]);
         assert_eq!(Why::Request.symbol(), "hand.raised.fill");
         assert_eq!(Why::Question.tone(), Tone::Asked);
         assert_eq!(Why::Mention.tone(), Tone::NeedsYou);
@@ -1022,7 +1022,7 @@ mod tests {
         i.in_thread = Some("post_0".into());
         assert_eq!(i.kind(), "Mentioned you in a side thread in #pm-velocity");
         i.why = Why::Side;
-        assert_eq!(i.kind(), "Side thread you follow in #pm-velocity", "a side thread's own reason says it once");
+        assert_eq!(i.kind(), "Thread you follow in #pm-velocity", "a side thread's own reason says it once");
         (i.why, i.dm, i.in_thread) = (Why::Dm, true, None);
         assert_eq!(i.kind(), "Direct message", "a DM is its own place");
         i.why = Why::Question;

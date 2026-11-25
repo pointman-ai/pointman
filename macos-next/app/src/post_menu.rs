@@ -155,15 +155,15 @@ pub fn items(f: &Facts) -> Vec<Item> {
     }
     if open {
         out.push(item("React", Run::React));
-        out.push(item(if f.in_thread.is_none() { "Reply in Side Thread" } else { "Reply" }, Run::Reply));
+        out.push(item(if f.in_thread.is_none() { "Reply in Thread" } else { "Reply" }, Run::Reply));
         if f.quote {
-            out.push(item("Quote in Thread", Run::Quote));
+            out.push(item("Quote in Channel", Run::Quote));
         }
     }
     if f.has_side && f.in_thread.is_none()
         && let Some(on) = f.following
     {
-        out.push(item(if on { "Unfollow Side Thread" } else { "Follow Side Thread" }, Run::Follow));
+        out.push(item(if on { "Unfollow Thread" } else { "Follow Thread" }, Run::Follow));
     }
     for (id, r) in &f.tasks {
         out.push(item(format!("Open {}", if r.is_empty() { "Its Task" } else { r.as_str() }), Run::OpenTask(id.clone())));
@@ -185,7 +185,7 @@ pub fn items(f: &Facts) -> Vec<Item> {
     if let Some(kind) = f.pinned {
         out.push(if kind.is_some() { item("Unpin", Run::Pin(None)) } else { item("Pin", Run::Pin(Some(false))) });
         if f.has_side && f.in_thread.is_none() && kind != Some(true) {
-            out.push(item("Pin with Side Thread", Run::Pin(Some(true))));
+            out.push(item("Pin with Thread", Run::Pin(Some(true))));
         }
     }
     if f.full && f.needs {
@@ -791,7 +791,7 @@ mod tests {
         let items = items(&f);
         assert_eq!(
             titles(&items),
-            ["React", "Reply in Side Thread", "Quote in Thread", "Link to Task…", "Open @scene", "Open mac-m4", "Pin", "Copy Text", "Copy Link"]
+            ["React", "Reply in Thread", "Quote in Channel", "Link to Task…", "Open @scene", "Open mac-m4", "Pin", "Copy Text", "Copy Link"]
         );
         assert_eq!(items[3].run, Run::LinkTask);
         assert_eq!(items[4].run, Run::OpenAuthor("scene".into()));
@@ -823,16 +823,16 @@ mod tests {
         assert_eq!(
             titles(&items),
             [
-                "React", "Reply in Side Thread", "Quote in Thread", "Follow Side Thread", "Open VEL-12", "Link to Task…", "Unlink VEL-12",
+                "React", "Reply in Thread", "Quote in Channel", "Follow Thread", "Open VEL-12", "Link to Task…", "Unlink VEL-12",
                 "Open @james", "Pin",
-                "Pin with Side Thread", "Mark Complete", "Dismiss", "Show in Finder", "Copy Text", "Copy Tables", "Copy Link",
+                "Pin with Thread", "Mark Complete", "Dismiss", "Show in Finder", "Copy Text", "Copy Tables", "Copy Link",
                 "Copy Data as CSV", "Edit…", "Delete"
             ]
         );
         let at = |t: &str| items.iter().find(|i| i.title == t).unwrap().clone();
         assert_eq!(at("Open VEL-12").run, Run::OpenTask("task_12".into()));
         assert_eq!(at("Unlink VEL-12").run, Run::Unlink("task_12".into(), "VEL-12".into()));
-        assert_eq!(at("Pin with Side Thread").run, Run::Pin(Some(true)));
+        assert_eq!(at("Pin with Thread").run, Run::Pin(Some(true)));
         assert_eq!((at("Mark Complete").heading, at("Mark Complete").run), (Some("Needs You"), Run::Needs { dismissed: false }));
         assert_eq!(at("Dismiss").run, Run::Needs { dismissed: true });
         assert!(at("Edit…").line && !at("Edit…").alert);
@@ -840,7 +840,7 @@ mod tests {
         assert_eq!(items.iter().filter(|i| i.alert).count(), 1);
         // following already: Unfollow; one table: Copy Table
         let items = super::items(&Facts { following: Some(true), tables: 1, ..f.clone() });
-        assert!(titles(&items).contains(&"Unfollow Side Thread") && titles(&items).contains(&"Copy Table"));
+        assert!(titles(&items).contains(&"Unfollow Thread") && titles(&items).contains(&"Copy Table"));
     }
 
     /// The ⋯'s menu has no Needs You (Swift's `full: false`); an archived thread's posts take no reactions, replies,
@@ -854,7 +854,7 @@ mod tests {
         assert_eq!(titles(&archived), ["Pin", "Copy Text", "Copy Link"]);
         let side = Facts { has_side: true, pinned: Some(Some(true)), ..f.clone() };
         let t = items(&side);
-        assert!(titles(&t).contains(&"Unpin") && !titles(&t).contains(&"Pin with Side Thread") && !titles(&t).contains(&"Pin"));
+        assert!(titles(&t).contains(&"Unpin") && !titles(&t).contains(&"Pin with Thread") && !titles(&t).contains(&"Pin"));
         assert_eq!(items(&Facts { has_side: true, pinned: Some(Some(false)), ..f.clone() }).iter().filter(|i| i.run == Run::Pin(Some(true))).count(), 1);
         let unknown = items(&Facts { pinned: None, ..f.clone() });
         assert!(!unknown.iter().any(|i| matches!(i.run, Run::Pin(_))));
@@ -867,7 +867,7 @@ mod tests {
         let f = Facts { full: true, in_thread: Some("post_1".into()), has_side: true, following: Some(false), pinned: Some(None), ..Default::default() };
         let t = items(&f);
         assert_eq!(titles(&t)[..2], ["React", "Reply"]);
-        assert!(!titles(&t).iter().any(|t| ["Quote in Thread", "Follow Side Thread", "Pin with Side Thread"].contains(t)));
+        assert!(!titles(&t).iter().any(|t| ["Quote in Channel", "Follow Thread", "Pin with Thread"].contains(t)));
     }
 
     fn req(action: A11yAction, n: u64) -> ActionRequest {
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!(menu(&root, cx).map(|m| (m.post, m.mine)), Some((mine.clone(), true)));
         assert_eq!(
             labels(&root, cx, A_POST_MENU),
-            ["React", "Reply in Side Thread", "Quote in Thread", "Link to Task…", "Open @james", "Pin", "Copy Text", "Copy Link", "Edit…", "Delete"]
+            ["React", "Reply in Thread", "Quote in Channel", "Link to Task…", "Open @james", "Pin", "Copy Text", "Copy Link", "Edit…", "Delete"]
         );
         assert_eq!(root.read_with(cx, |r, cx| r.fragment(cx)).focus, Some(NodeId(A_POST_MENU + 1)), "the focus on its first item");
         press(&root, cx, "Edit…");
@@ -1111,8 +1111,8 @@ mod tests {
         draw(cx);
         assert_eq!(menu(&root, cx).map(|m| (m.thread, m.post, m.side)), Some((thread.clone(), decision.clone(), Some(decision.clone()))));
         let on_root = labels(&root, cx, A_POST_MENU);
-        assert!(on_root.contains(&"Follow Side Thread".to_string()) && on_root.contains(&"Pin with Side Thread".to_string()), "{on_root:?}");
-        assert!(!on_root.contains(&"Quote in Thread".to_string()));
+        assert!(on_root.contains(&"Follow Thread".to_string()) && on_root.contains(&"Pin with Thread".to_string()), "{on_root:?}");
+        assert!(!on_root.contains(&"Quote in Channel".to_string()));
         cx.update(|_, cx| ctx.emit(next_posts::PostEvent::Menu { post: reply.clone(), at }, cx));
         draw(cx);
         let on_reply = labels(&root, cx, A_POST_MENU);

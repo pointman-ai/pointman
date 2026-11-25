@@ -129,7 +129,7 @@ impl PanelRow {
             "mention" => "Mentioned you",
             "dm" => "Direct message",
             "reply" => "Replied to you",
-            "side" => "Side thread you follow",
+            "side" => "Thread you follow",
             "needs" => "Needs you",
             _ => "New",
         };
@@ -246,7 +246,7 @@ impl Root {
                         Which::Inbox => (
                             "tray",
                             "Nothing for you yet",
-                            "What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here.",
+                            "What's asked of you, mentions, direct messages, replies to you and threads you follow show up here.",
                         ),
                         Which::NeedsYou => (
                             "checkmark.circle",

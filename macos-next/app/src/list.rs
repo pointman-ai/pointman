@@ -225,7 +225,7 @@ impl Root {
             Place::Inbox => (
                 "tray",
                 "Nothing for you yet",
-                "What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here.",
+                "What's asked of you, mentions, direct messages, replies to you and threads you follow show up here.",
                 false,
             ),
             Place::NeedsYou => (

@@ -1384,11 +1384,11 @@ impl Screen for ThreadView {
                         let s = act.and_then(|a| a.side.as_option());
                         k.set_label(match s {
                             Some(s) => format!(
-                                "{}{}, opens the side thread",
+                                "{}{}, opens the thread",
                                 if s.count == 1 { "1 reply".to_string() } else { format!("{} replies", s.count) },
                                 if s.unread > 0 { format!(", {} new", s.unread) } else { String::new() }
                             ),
-                            None => "Side thread".into(),
+                            None => "Thread".into(),
                         });
                     }
                     o if (OFF_REACT..OFF_REACT + 6).contains(&o) => {
@@ -1596,7 +1596,7 @@ impl Screen for ThreadView {
         }
         let mut list = Node::new(Role::List);
         list.set_label(match &self.in_thread {
-            Some(_) => format!("Side thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
+            Some(_) => format!("Thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
             None => {
                 let title = self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread");
                 match self.loading_line() {
