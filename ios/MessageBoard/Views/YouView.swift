@@ -48,15 +48,22 @@ struct YouView: View {
 /// A list that isn't a tab, as a row that opens it on top of where the row is: You's places, Home's Today, Needs you and
 /// Threads.
 struct PlaceRow: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let tab: Tab
 
     var body: some View {
         NavigationLink(value: Route.list(tab)) {
-            HStack {
-                PlaceLabel(title: tab.name, symbol: tab.symbol)
-                Spacer(minLength: Space.s)
-                PlaceBadge(tab: tab)
+            if typeSize.isAccessibilitySize {                 // the largest sizes: its count under the words
+                VStack(alignment: .leading, spacing: 0) {
+                    PlaceLabel(title: tab.name, symbol: tab.symbol)
+                    PlaceBadge(tab: tab)
+                }
+            } else {
+                HStack {
+                    PlaceLabel(title: tab.name, symbol: tab.symbol)
+                    Spacer(minLength: Space.s)
+                    PlaceBadge(tab: tab)
+                }
             }
         }
         .accessibilityIdentifier("place-\(tab.rawValue)")
