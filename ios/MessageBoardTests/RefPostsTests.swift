@@ -99,8 +99,8 @@ final class RefPostsTests: XCTestCase {
 
     /// A bare link to a channel reads as its name in the rows too, as in the post, and "channel N" when the app doesn't know it
     /// (MB-993).
-    func testARowsChannelLinkSaysItsName() throws {
-        let channel = try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: ["id": 9931, "title": "Loft renders"]))
+    func testARowsChannelLinkSaysItsName() {
+        let channel = Channel(id: 9931, kind: "channel", title: "Loft renders", createdAt: 1, lastPostAt: 1, joined: true)
         let body = "see pointman://channel/9931 and pointman://channel/9932"
         Directory.shared.learn(channels: [channel])
         defer { Directory.shared.learn(channels: []) }
