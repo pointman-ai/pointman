@@ -269,8 +269,6 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Secrets.swift
         group: Shared
-      - path: ../ios/MessageBoard/Support/AskedForm.swift
-        group: Shared
       - path: ../ios/MessageBoard/Support/SecretChips.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Terminals.swift

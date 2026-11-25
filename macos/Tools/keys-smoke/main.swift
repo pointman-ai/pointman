@@ -3854,10 +3854,6 @@ Task { @MainActor in
         await signInKeepChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
-    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "askedform" {     // just these: KEYS_SMOKE_ONLY=askedform
-        await askedFormChecks(model: model)
-        exit(results.allSatisfy(\.1) ? 0 : 1)
-    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracekeep" {     // just these: KEYS_SMOKE_ONLY=tracekeep
         await traceKeepChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5655,7 +5651,6 @@ Task { @MainActor in
         await traceNavChecks(model: model, main: window)                    // the trace navigator's keys (TraceNav.swift, EXT-70)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
-        await askedFormChecks(model: model)                                 // an agent's form from the keyboard (AskedFormKeys.swift, MB-935)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)
         await chromeChecks(model: model, main: nil)                         // Night and Day's chrome, Dusk's accent (Chrome.swift, MB-803)
         await refPostsChecks(model: model, nav: nav, window: window)        // a mention's @N, a post's author and quote by keys (RefPosts.swift, MB-610)
