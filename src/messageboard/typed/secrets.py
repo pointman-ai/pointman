@@ -181,7 +181,7 @@ def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
             fields = [{"name": f.name, "plain": f.plain, "optional": f.optional,
                        **({"title": f.title} if f.HasField("title") else {})} for f in req.fields]
             mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, decode("thread", req.thread.id),
-                                          fields)
+                                          fields, req.title)
             board.in_thread(x.c, x.p.member_id, mid, "posting")
             stored = "secret_access" in (db.loads(board.message(x.c, mid)["meta"], {}) or {})
     except board.BoardError as e:

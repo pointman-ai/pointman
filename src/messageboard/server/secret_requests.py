@@ -62,9 +62,9 @@ def fields_of(raw) -> list[dict]:
     return out
 
 
-def request(conn, agent_id: int, name: str, why: str, thread_id: int, fields=None) -> int:
+def request(conn, agent_id: int, name: str, why: str, thread_id: int, fields=None, title: str | None = None) -> int:
     """The agent's request, as a post in its thread (inside the caller's transaction). Returns its id. `fields`:
-    the values it needs by name, for a login with several (fields_of)."""
+    the values it needs by name, for a login with several (fields_of). `title`: what the form is called (MB-935)."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
         raise board.BoardError("ask_secret is for agents; a person adds a secret with /secrets add in the apps")
@@ -95,6 +95,8 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int, fields=Non
     meta["secret_request"] = {"name": name, "why": why, "by": agent["handle"], "status": "open"}
     if asked:
         meta["secret_request"]["fields"] = asked
+    if title := " ".join(str(title or "").split())[:80]:
+        meta["secret_request"]["title"] = title
     meta["needs"] = sorted(o["id"] for o in owners)        # a card: in their Needs you until they reply here
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
     from ..typed import blockrows   # (it imports this module's importers) its Ask block's row
@@ -181,13 +183,15 @@ def answered(conn, secret, by: int) -> int | None:
             "login). It isn't shared with you; ask_secret it again if you need the values yourself."
             if for_extension else
             f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it by name.")
+    if note := (secret["text"] or "").strip():     # this form's "When to use" (MB-935), not one the item had before
+        text += f"\n\nWhen to use it: {note}"
     return board.post(conn, m["channel_id"], by, text, thread_id=m["thread_id"] or m["id"], **under)
 
 
 def out(meta: dict) -> dict | None:
-    """A post's request, for PostOut: {name, why, by, status, stored_by, fields}."""
+    """A post's request, for PostOut: {name, why, by, status, stored_by, fields, title}."""
     req = (meta or {}).get("secret_request")
     if not req:
         return None
     return {"name": req["name"], "why": req["why"], "by": req["by"], "status": req["status"],
-            "stored_by": req.get("stored_by"), "fields": req.get("fields") or []}
+            "stored_by": req.get("stored_by"), "fields": req.get("fields") or [], "title": req.get("title")}

@@ -111,7 +111,7 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
             sid = vault.store(c, name=body.name, member_id=p.member_id, machine=vault.APP, grant=grant,
                               hours=body.expires_hours, note=body.note,
                               channel_id=root["channel_id"] if root else None, thread_id=root["id"] if root else None,
-                              title=None, text="")
+                              title=None, text=body.note if request else "")    # what its answer says (MB-935)
             c.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (w.id, body.name))
             if request:     # the agent's request it answers (MB-67): an app's version has no announcement post
                 c.execute("UPDATE secrets SET message_id = ? WHERE id = ?", (request, sid))
