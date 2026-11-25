@@ -268,6 +268,8 @@ fn set_follow(st: &mut State, root: &str, on: bool) {
     list.retain(|r| r != root);
     if on {
         list.push(root.to_string());
+    } else if let Some(shown) = &mut st.followed {
+        shown.retain(|f| f.root != root);
     }
 }
 
@@ -324,7 +326,12 @@ pub(crate) fn stop(shared: &Arc<Shared>, client: &Client, pane: &str) -> Result<
 pub(crate) fn follows_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: pb::ListFollowsResponse = call(client, "ListFollows", json!({}))?;
     let roots: Vec<String> = got.follows.iter().filter_map(|f| f.post.as_option().map(|p| p.id.clone())).filter(|id| !id.is_empty()).collect();
-    shared.state.lock().unwrap().follows = Some(roots);
+    let list = next_board::followed::of(&got);
+    let mut st = shared.state.lock().unwrap();
+    st.follows = Some(roots);
+    st.followed = Some(list);
+    drop(st);
+    shared.changed();
     Ok(())
 }
 
@@ -337,6 +344,8 @@ pub(crate) fn follow_updated(shared: &Shared, f: &pb::event::FollowUpdated) {
         set_follow(&mut st, &root, f.follow.is_set());
         drop(st);
         shared.changed();
+        // and its row in Threads, as core has it now
+        shared.want(crate::Want::Follows);
     }
 }
 
