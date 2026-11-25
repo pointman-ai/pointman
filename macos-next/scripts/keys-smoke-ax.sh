@@ -311,7 +311,7 @@ start_app() {
     # the reply box by one scenario would be the next one's, as the app keeps drafts through a quit)
     rm -rf "$work/state"
     mkdir -p "$work/state"
-    # g_instructions_pane_card opens on a kept window: one thread panel, Planning, with a workflow's instructions from
+    # g_instructions_pane_card opens on a kept window: one channel panel, Planning, with a workflow's instructions from
     # @board (panels.json beside its settings, in the Mac app's shape)
     if [[ "${current:-}" == g_instructions_pane_card ]]; then
         cat > "$work/state/panels.json" <<'JSON'
@@ -393,8 +393,7 @@ ne() { [[ "$1" != "$2" ]] || { echo "  still \"$1\""; return 1; }; }
 starts() { [[ "$1" == "$2"* ]] || { echo "  got \"$1\", wanted it to start \"$2\""; return 1; }; }
 
 sidebar_row() { snap | axq selected "Sidebar"; }
-thread_row() { snap | axq selected "$(threads_list)"; }
-# the middle column's list: "<place>: N threads"
+# the middle column's list: "<place>: N channels" (a channel has none)
 threads_list() { snap | python3 -I -c '
 import json, sys, re
 d = json.load(sys.stdin).get("data") or {}
@@ -403,7 +402,7 @@ def walk(n):
     for c in n.get("children") or []:
         yield from walk(c)
 for n in walk(d.get("tree") or {}):
-    if re.search(r": \d+ threads$", n.get("name") or ""):
+    if re.search(r": \d+ channels$", n.get("name") or ""):
         print(n["name"])
         break
 '; }
@@ -421,17 +420,17 @@ reply_is() {
     eq "${v%.}" "$1"
 }
 
-# Opens a channel with at least 4 threads, by ⌥↓ (the next channel) from the sidebar.
-to_a_long_channel() {
-    local list n
-    for _ in $(seq 1 12); do
-        key "opt+down"
-        list="$(threads_list)"
-        n="${list##*: }"
-        n="${n%% threads}"
-        [[ "$n" =~ ^[0-9]+$ && "$n" -ge 4 ]] && return 0
-    done
-    return 1
+# Opens the sidebar's first channel (⌥↓, the next channel); it has no list beside it (MB-821), so its posts are there.
+to_a_channel() {
+    key "opt+down"
+    [[ -n "$(posts_lists)" ]]
+}
+
+# Opens the Inbox, the keys in its list: the sample's channels with something new. Its first one opens, and is read. The
+# board is polled every 500 ms, and a channel that's been read then leaves the list, so the open one is seldom a row here.
+to_the_inbox() {
+    key "shift+cmd+i" "opt+cmd+2"
+    [[ "$(threads_list)" == "Inbox: "* ]]
 }
 
 # Puts the sidebar on the row named `title` (gg, then j until it's selected) and opens it with l.
@@ -447,7 +446,7 @@ sidebar_to() {
 # ---- the scenarios (crates/next-keys-smoke/src/scenarios.rs has each one's GPUI test, by the same name)
 
 s01_letters_type_in_the_reply_box() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+r"
     ok "⌥⌘R gives the reply box the keys" starts "$(focused)" "textfield"
     key j k g d y i o h l
@@ -455,19 +454,19 @@ s01_letters_type_in_the_reply_box() {
 }
 
 s01_ctrl_w_then_a_letter_types_the_letter() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+r" "ctrl+w" x
     ok "⌃W then x types x" reply_is "x"
 }
 
 s01_shift_enter_and_opt_enter_break_the_line() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+r" a "shift+enter" b "opt+enter"
     ok "⇧↩ and ⌥↩ break the line" reply_is $'a\nb\n'
 }
 
 s01b_esc_leaves_the_reply_box() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+r" d r a f t escape
     ok "Esc leaves the reply box" ne "$(focused | cut -f1)" "textfield"
     ok "the draft is kept" reply_is "draft"
@@ -477,24 +476,28 @@ s01d_a_paste_goes_in_whole() {
     skip "a paste needs the clipboard (the GPUI test pastes into the reply box)"
 }
 
+# Dropped with a channel's list of threads (MB-821); the GPUI test s02_thread_list_keys, whose board isn't polled, still
+# presses them in the Inbox:
+#   - "k moves up, to the top": k, twice from the second row, selected the first again
+#   - "⇧G goes to the bottom": it selected another row than the first
+#   - "gg goes to the top": from the bottom, it selected the first again
+# Here the Inbox is the only list with rows, and a channel leaves it once it's opened (to_the_inbox): no row above to go
+# back to, and the bottom row is soon the only one. So gg and j are read by the channel each opens.
 s02_thread_list_keys() {
-    to_a_long_channel || { ok "a channel with 4 threads" false; return; }
-    key "opt+cmd+2" "g>g"
+    to_the_inbox || { ok "the Inbox's list" false; return; }
     local top
-    top="$(thread_row)"
-    key j
-    ok "j moves down a thread" ne "$(thread_row)" "$top"
-    key k k
-    ok "k moves up, to the top" eq "$(thread_row)" "$top"
-    key "shift+g"
-    ok "⇧G goes to the bottom" ne "$(thread_row)" "$top"
     key "g>g"
-    ok "gg goes to the top" eq "$(thread_row)" "$top"
+    top="$(posts_lists)"
+    ok "gg opens the list's first channel" starts "$top" "Posts in "
+    key j
+    ok "j opens another" ne "$(posts_lists)" "$top"
+    ok "its posts" starts "$(posts_lists)" "Posts in "
+    ok "nothing is typed" reply_is ""
 }
 
 s02_enter_on_the_list_replies() {
-    to_a_long_channel
-    key "opt+cmd+2" enter
+    to_the_inbox || { ok "the Inbox's list" false; return; }
+    key enter
     ok "↩ on the list gives the reply box the keys" starts "$(focused)" "textfield"
     ok "and types nothing" reply_is ""
 }
@@ -519,7 +522,7 @@ s11_zoom_steps() {
 }
 
 s11_opt_cmd_r_replies_and_shift_cmd_i_is_the_inbox() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+r"
     ok "⌥⌘R: the reply box has the keys" starts "$(focused)" "textfield"
     key escape "shift+cmd+i"
@@ -537,12 +540,22 @@ g_sidebar_keys() {
     ok "k moves up" starts "$(sidebar_row)" "Today"
 }
 
+# Dropped with a channel's list (MB-821): "h then l: back in the channel's list" (h from its list to the sidebar, l back
+# into it). h is pressed in the Inbox's list now, and l takes the keys into a channel's posts.
 g_navkeys_columns() {
-    to_a_long_channel
+    to_the_inbox || { ok "the Inbox's list" false; return; }
+    ok "the Inbox's list has the keys" starts "$(focused_name)" "Inbox: "
+    key h
+    ok "h: the sidebar has them" eq "$(focused_name)" "Sidebar"
+    to_a_channel
     local channel
-    channel="$(sidebar_row)"
-    key "opt+cmd+2" h l
-    ok "h then l: back in the channel's list" eq "$(sidebar_row)" "$channel"
+    channel="$(posts_lists)"
+    ok "a channel has no list beside it" eq "$(threads_list)" ""
+    key "opt+cmd+1"
+    ok "⌥⌘1: the sidebar has the keys" eq "$(focused_name)" "Sidebar"
+    key l
+    ok "l: out of the sidebar" ne "$(focused_name)" "Sidebar"
+    ok "into the same channel's posts" eq "$(posts_lists)" "$channel"
     key "opt+cmd+up" escape
     ok "⌥⌘↑ then Esc: the reply box" starts "$(focused)" "textfield"
     key escape
@@ -607,7 +620,7 @@ focused_name() { focused | cut -f2; }
 panels() { snap | axq children "Panels: " | grep '^Panel: '; }
 
 s03_ctrl_w_v_and_h_panels() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+up" "ctrl+w>v"
     ok "⌃W v opens a panel" has "Panels: 2"
     ok "its picker's field has the keys" eq "$(focused_name)" "Find what goes here"
@@ -616,28 +629,28 @@ s03_ctrl_w_v_and_h_panels() {
 }
 
 s04_cmd_d_new_panel() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+up" "cmd+d"
     ok "⌘D opens a panel" has "Panels: 2"
 }
 
 s08c_empty_panel_moves() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+up" "ctrl+w>v" "ctrl+shift+cmd+left"
     ok "⌃⇧⌘← moves the empty panel to the left" eq "$(panels | head -1)" "Panel: What goes here?"
     ok "and its picker keeps the keys" eq "$(focused_name)" "Find what goes here"
 }
 
 s08d_picker_numbers() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+up" "ctrl+w>v" 2
     ok "2: a project" eq "$(panels | tail -1)" "Panel: Project"
     key "cmd+w" "ctrl+w>v" "ctrl+w>h" "ctrl+w>l" 1
-    ok "1, with the keys back in the panel: a thread" starts "$(panels | tail -1)" "Panel: Thread"
+    ok "1, with the keys back in the panel: a channel" starts "$(panels | tail -1)" "Panel: Channel"
 }
 
 g_tracefocus_trace_panel_keeps_keys() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+up" "ctrl+w>s" t r a enter
     ok "the traces, in a panel below" eq "$(panels | tail -1)" "Panel: Traces"
     local first
@@ -648,10 +661,10 @@ g_tracefocus_trace_panel_keeps_keys() {
     moved="$(picked_trace)"
     ok "↓ and j move the traces" ne "$moved" "$first"
     key "opt+cmd+up" j
-    ok "⌥⌘↑ then j: the thread's posts move, not the traces" eq "$(picked_trace)" "$moved"
+    ok "⌥⌘↑ then j: the channel's posts move, not the traces" eq "$(picked_trace)" "$moved"
 }
 
-# the names of the thread views' post lists in the tree ("Posts in <thread>"), one a line
+# the names of the channel views' post lists in the tree ("Posts in <channel>"), one a line
 posts_lists() { snap | python3 -I -c '
 import json, sys
 d = json.load(sys.stdin).get("data") or {}
@@ -665,40 +678,52 @@ for n in walk(d.get("tree") or {}):
 '; }
 
 s08_two_thread_panels_both_in_the_tree() {
-    to_a_long_channel
-    # a thread panel (1): it holds the window's views, empty, until the list opens a thread in it. ⌃W h from it would
+    to_the_inbox || { ok "the Inbox's list" false; return; }
+    # a channel panel (1): it holds the window's views, empty, until the list opens a channel in it. ⌃W h from it would
     # pass the panel on its left, which takes them back, so it moves left first (⌃⇧⌘←); then ⌃W h is the list, and gg j
-    # opens the second thread in it (the GPUI test s08_two_thread_panels_by_keys presses the same)
+    # opens another channel in it (the GPUI test s08_two_thread_panels_by_keys presses the same)
     key "opt+cmd+up" "ctrl+w>v" 1 "ctrl+shift+cmd+left" "ctrl+w>h" "g>g" j
-    ok "two thread panels" has "Panels: 2"
+    ok "two channel panels" has "Panels: 2"
     local lists
     lists="$(posts_lists)"
-    ok "both threads' posts are in the tree" eq "$(printf '%s\n' "$lists" | grep -c .)" 2
-    ok "each list named for its own thread" eq "$(printf '%s\n' "$lists" | sort -u | grep -c .)" 2
+    ok "both channels' posts are in the tree" eq "$(printf '%s\n' "$lists" | grep -c .)" 2
+    ok "each list named for its own channel" eq "$(printf '%s\n' "$lists" | sort -u | grep -c .)" 2
 }
 
+# Changed by MB-821: "its thread first" and "(a thread)" read a thread's row before its channel's; a row of the Inbox is
+# a channel now, listed once. "and the thread stays open" read the list's selected row; ↩ opens the channel itself now.
 g_refs_row_names_its_channel_once() {
-    to_a_long_channel
-    key "opt+cmd+right" "g>g" "opt+cmd+l"
-    ok "⌥⌘L on a thread-list row: Open a Reference" has "Open a Reference: "
+    to_the_inbox || { ok "the Inbox's list" false; return; }
+    key "g>g"
+    local open rows
+    open="$(posts_lists)"
+    key "opt+cmd+l"
+    ok "⌥⌘L on the Inbox's list: Open a Reference" has "Open a Reference: "
     ok "its field has the keys" eq "$(focused_name)" "Find a reference"
-    ok "its thread first" starts "$(snap | axq children "Open a Reference: " | sed -n 2p)" "1 "
-    ok "  (a thread)" eq "$(snap | axq children "Open a Reference: " | sed -n 2p | sed 's/.*, //')" "Thread"
+    rows="$(snap | axq children "Open a Reference: " | grep -E '^[0-9]+ ')"
+    ok "its channel, once" eq "$rows" "1 ${open#Posts in }, Channel"
     key enter
     ok "↩ closes it" lacks "Open a Reference: "
-    ok "and the thread stays open" ne "$(thread_row)" ""
+    ok "and opens the channel: no list beside it" eq "$(threads_list)" ""
+    ok "its posts" eq "$(posts_lists)" "$open"
 }
 
+# Changed by MB-821: "with no thread open" read that the channel ↩ opened showed its list with no row selected; a channel
+# has no list, so its posts are read instead.
 g_refs_header_names_its_channel_first() {
-    to_a_long_channel
-    key "opt+cmd+r" "opt+cmd+l"
-    ok "⌥⌘L from the reply box: the thread's header" has "Open a Reference: "
-    ok "its channel first" starts "$(snap | axq children "Open a Reference: " | sed -n 2p)" "1 #"
+    to_the_inbox || { ok "the Inbox's list" false; return; }
+    key "opt+cmd+r"
+    local open
+    open="$(posts_lists)"
+    key "opt+cmd+l"
+    ok "⌥⌘L from the reply box: the channel's header" has "Open a Reference: "
+    ok "its channel first" eq "$(snap | axq children "Open a Reference: " | grep -E '^[0-9]+ ' | head -1)" "1 ${open#Posts in }, Channel"
     key escape
     ok "Esc gives the reply box the keys back" eq "$(focused | cut -f1)" "textfield"
     key "opt+cmd+l" enter
     ok "↩ opens the channel" lacks "Open a Reference: "
-    ok "with no thread open" eq "$(thread_row)" ""
+    ok "with no list beside it" eq "$(threads_list)" ""
+    ok "its posts" eq "$(posts_lists)" "$open"
 }
 
 # ---- extension panes: the Extensions panel (next-panes) on the fixture's Release 18 pane, its controls found by their
@@ -745,7 +770,7 @@ except Exception:
 
 # ⌃W v, then "ext" ↩ in its picker: the Extensions panel; Release 18 opened by a click on its button.
 to_release_18() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+up" "ctrl+w>v" e x t enter
     ok "Extensions, in the new panel" eq "$(panels | tail -1)" "Panel: Extensions"
     click_id "pane-open-pane_6"
@@ -807,9 +832,9 @@ print(round(100 * w[0] / (w[0] + w[1])) if len(w) == 2 else "")'
 near() { [[ -n "$1" && $(( $1 - $2 )) -le 2 && $(( $2 - $1 )) -le 2 ]] || { echo "  got \"$1\", wanted $2 (±2)"; return 1; }; }
 
 g_panels_resize_by_keys() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+up" "ctrl+w>v" 1
-    ok "two panels side by side, the new one with the keys" starts "$(panels | tail -1)" "Panel: Thread"
+    ok "two panels side by side, the new one with the keys" starts "$(panels | tail -1)" "Panel: Channel"
     ok "the divider between them says half each" eq "$(divider_share)" "50 : 50"
     key "ctrl+cmd+left"
     ok "⌃⌘←: the focused panel's edge moves left a step" eq "$(divider_share)" "45 : 55"
@@ -823,7 +848,7 @@ g_panels_resize_by_keys() {
 }
 
 g_panels_terminal_by_keys() {
-    to_a_long_channel
+    to_a_channel
     key "opt+cmd+up" "ctrl+w>v" 4
     ok "4: a terminal panel, at Open a terminal" eq "$(panels | tail -1)" "Panel: Terminal"
     ok "Open a terminal has the keys, on its first row" starts "$(focused_name)" "1 "
@@ -837,7 +862,7 @@ g_panels_terminal_by_keys() {
 # core takes it (todo_5); ⇧⌘Y opens the todos' history, Esc closes it
 lacks_id() { ! has_id "$1"; }
 s10_today_by_keys() {
-    to_a_long_channel
+    to_a_channel
     key "ctrl+cmd+n"
     sleep 0.5
     ok "⌃⌘N goes to Today" starts "$(sidebar_row)" "Today"
@@ -875,7 +900,7 @@ g_sidebar_panel_rows() {
 }
 
 # search's ⌘K half, in the ⌘K bar (VEL-75 b): ⌘K puts the keys in the bar, with no sheet over the window; "planning" ↩
-# (Go to's first row) opens the Planning thread with the keys in its reply box (you jumped there to reply); ⌘K, then Esc
+# (Go to's first row) opens the Planning channel with the keys in its reply box (you jumped there to reply); ⌘K, then Esc
 # on the empty bar, gives the keys back to the reply box (the GPUI twin also opens a task by its ref, and a channel)
 g_search_jump_to() {
     key "cmd+k"
@@ -884,7 +909,7 @@ g_search_jump_to() {
     key p l a n n i n g enter
     sleep 0.5
     ok "planning ↩: not the bar" ne "$(focused_name)" "Jump to or search"
-    ok "the thread's reply box has the keys" starts "$(focused)" "textfield"
+    ok "the channel's reply box has the keys" starts "$(focused)" "textfield"
     key "cmd+k" escape
     sleep 0.3
     ok "⌘K, Esc: not the bar" ne "$(focused_name)" "Jump to or search"
@@ -1067,12 +1092,12 @@ g_controlled_banner() {
     ok "and the keys stay in the main window" has_focus
 }
 
-# instructions (Instructions.swift, FLOW-4): the app opens on a kept window whose thread panel has a workflow's
+# instructions (Instructions.swift, FLOW-4): the app opens on a kept window whose channel panel has a workflow's
 # instructions from @board: the card by the Mac app's identifiers; with the panel's keys Esc puts it away and its tab
 # brings it back; Done takes it off. (The GPUI twin: another panel's Esc, the reply box's Esc and ⌘↩, the layout kept and
 # saved, new ones showing again, the 4,000-character cap.)
 g_instructions_pane_card() {
-    ok "the thread panel shows its instructions, from @board" has "Instructions from @board"
+    ok "the channel panel shows its instructions, from @board" has "Instructions from @board"
     ok "by the Mac app's identifiers" has_id pane-instructions-done
     key "opt+cmd+up" escape
     ok "Esc with the panel's keys puts them away, a tab to show them again" has_id pane-instructions-show
@@ -1165,16 +1190,16 @@ g_tracekeep_an_owners_changes() {
 has_in_settings() { snap Settings | axq has_in "$1"; }
 lacks_in_settings() { ! has_in_settings "$1"; }
 
-# New thread, channel and Message someone (Sheets.swift; the GPUI twin has the posted text, a taken name's error, the
-# narrowing of names and Esc to the reply box): on the built-in fixture. ⌘N opens New thread with the title having the
-# keys, Esc closes; ⌥⌘N New channel; ⇧⌘N Message someone, typing narrows its names.
+# New channel (⌘N, with a first post; ⌥⌘N, without) and Message someone (Sheets.swift; the GPUI twin has the posted text,
+# a taken name's error, the narrowing of names and Esc to the reply box): on the built-in fixture. ⌘N opens New channel
+# with the name having the keys, Esc closes; ⌥⌘N New channel; ⇧⌘N Message someone, typing narrows its names.
 g_sheets_new_thread_channel_dm() {
     key "cmd+n"
     sleep 0.4
-    ok "⌘N opens New thread" has_id new-sheet
-    ok "its title has the keys" starts "$(focused)" "textfield"
+    ok "⌘N opens New channel" has_id new-sheet
+    ok "its name has the keys" starts "$(focused)" "textfield"
     key j k
-    ok "letters type in the title: the list didn't act" has_id new-sheet
+    ok "letters type in the name: the list didn't act" has_id new-sheet
     key escape
     sleep 0.4
     ok "Esc closes it" lacks_id new-sheet

@@ -404,7 +404,7 @@ pub struct Root {
     card_slots: Vec<(String, String)>,
     card_deferred: Option<String>,
     /// dd-calls-start: what of the call's pill the list's toolbar has room for, from last frame's sizes (calls.rs)
-    pill_fit: calls::PillFit,
+    pill_fit: Option<next_call::bar::PillLook>,
     call_thread: Option<String>,
 }
 
@@ -562,7 +562,7 @@ impl Root {
             cards_tick: None,
             card_slots: vec![],
             card_deferred: None,
-            pill_fit: calls::PillFit::default(),
+            pill_fit: None,
             call_thread: None,
         };
         root.publish_updates(cx);
@@ -3031,8 +3031,7 @@ impl Render for Root {
         self.search_follow_keys(window, cx);
         let field_words = !self.search.field.read(cx).value().is_empty();
         // dd-calls-start (VEL-109): the call's pill in the list's toolbar, as much as last frame's sizes say fits
-        // (no New Thread and Mark All Read beside it: they went with a channel's list)
-        self.pill_fit = calls::pill_fit(calls::pill_sizes(&self.rects), rem, false);
+        self.pill_fit = calls::pill_fit(calls::pill_sizes(&self.rects), rem);
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
