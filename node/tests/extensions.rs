@@ -947,6 +947,9 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         json!(["board.post", {"channel": ch(5), "text": "x", "links": ["http://example.com"]}]),
         json!(["board.post", {"channel": ch(5), "text": "Another comment on it", "inThread": {"id": "post_4400"}}]),
         json!(["board.post", {"channel": ch(5), "text": "x", "inThread": {"id": "4400"}}]),
+        // post_4400 is in ch_5
+        json!(["board.post", {"channel": ch(6), "text": "in the wrong channel", "inThread": {"id": "post_4400"}}]),
+        json!(["board.post", {"channel": ch(5), "text": "in no thread", "inThread": {"id": "post_404"}}]),
     ]);
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
@@ -972,6 +975,8 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert!(refused(9).starts_with("board.post: "), "an http link: {}", refused(9));
     assert_eq!(answers[10]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     assert_eq!(refused(11), "board.post's in_thread is its thread's first post (post_<number>)");
+    assert_eq!(refused(12), "board.post: post_4400 isn't in ch_6");
+    assert_eq!(refused(13), "core didn't give the thread's post: no such post");
     // from the extension's own robot (EXT-83): CreatePost with as_extension, in the node's workspace; once each
     let posted = posted_in_core(&core);
     assert_eq!(posted.len(), 5, "{posted:?}");
@@ -990,8 +995,8 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     );
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
-    assert_eq!(answers[12]["result"]["status"], 200, "{answers}");
-    assert_eq!(answers[12]["result"]["body"]["id"], 4401, "{answers}");
+    assert_eq!(answers[14]["result"]["status"], 200, "{answers}");
+    assert_eq!(answers[14]["result"]["body"]["id"], 4401, "{answers}");
 }
 
 /// EXT-62 (James, thread 18342 [18417]): an extension keeps its own files in the workspace and reads them back,

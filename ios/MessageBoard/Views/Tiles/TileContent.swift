@@ -44,7 +44,7 @@ struct TileContent: View {
                     ChannelView(channelId: channel, focus: focusPost(channel)).id(channel)
                 }
             } else {
-                ContentUnavailableView("Pick a channel", systemImage: "bubble.left",
+                ContentUnavailableView("Pick a channel", systemImage: Replies.channelSymbol,
                                        description: Text("A channel picked in the list opens here."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { SkyBackground() }

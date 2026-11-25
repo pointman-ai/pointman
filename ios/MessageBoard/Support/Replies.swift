@@ -108,8 +108,9 @@ enum Replies {
         return channel.isDM ? "Write to \(name)" : "Write in \(name)"
     }
 
-    /// A thread's symbol, wherever it's named: one bubble with lines, where a channel has two.
+    /// A thread's symbol, wherever it's named, and a channel's: # (VEL-196).
     static let threadSymbol = "text.bubble"
+    static let channelSymbol = "number"
 }
 
 /// Why something's in your inbox (docs/dev/replies.md: mention, dm, reply, follow, needs), as its row says it.

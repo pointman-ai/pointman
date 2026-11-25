@@ -274,8 +274,8 @@ struct SearchChips: View {
         return HStack(spacing: Space.s) {
                 if let f = on.first(where: { $0.key == "from" }) { active(f, icon: "person") }
                 else { menu("From", icon: "person") { people } }
-                if let f = on.first(where: { $0.key == "in" }) { active(f, icon: "bubble.left.and.bubble.right") }
-                else { menu("In", icon: "bubble.left.and.bubble.right") { places } }
+                if let f = on.first(where: { $0.key == "in" }) { active(f, icon: Replies.channelSymbol) }
+                else { menu("In", icon: Replies.channelSymbol) { places } }
                 toggle(.file, isOn: on.contains(where: \.isFile), title: "Files", icon: "paperclip")
                 toggle(.decision, isOn: on.contains(where: \.isDecision), title: "Decisions", icon: "hand.point.up.left")
                 if let f = on.first(where: { $0.key == "after" }) { active(f, icon: "calendar") }
