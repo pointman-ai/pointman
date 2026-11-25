@@ -345,7 +345,7 @@ mod tests {
         assert!(find("release").iter().any(|i| i.target == Target::Channel("ch_31001".into())), "{:?}", find("release"));
         // a thread's title alone: it's first (keys-smoke-ax's g_search_jump_to types this)
         assert_eq!(find("planning")[0].target, Target::Channel("ch_28818".into()), "{:?}", find("planning"));
-        // a channel
+
         // an action by a word's start, not inside one
         assert!(find("short").iter().any(|i| i.target == Target::Action("view.shortcuts".into())));
         assert!(!find("board").iter().any(|i| i.target == Target::Action("view.shortcuts".into())));
