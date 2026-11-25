@@ -133,7 +133,7 @@ private struct BrowseRow: View {
             MarkLoader().controlSize(.small).frame(minWidth: 44, minHeight: 44).accessibilityLabel("Joining")
         } else {
             Button("Join", action: join)
-                .buttonStyle(.bordered).foregroundStyle(Tone.new)
+                .buttonStyle(.bordered)
                 .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("Join \(channel.title)")
                 .accessibilityIdentifier("join-\(channel.id)")
