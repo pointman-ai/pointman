@@ -14,9 +14,10 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{Context, Pixels, Point, PromptLevel, Window, px};
+use gpui::{Context, IntoElement, Pixels, Point, PromptLevel, Render, Window, div, prelude::*, px};
 use next_board::sidebar_groups as sg;
 use next_board::Group;
+use next_theme::tokens::{Radius, Space, pt};
 
 use super::sheets::Kind;
 use super::thread_writes::{RowMenu, Scope};
@@ -26,6 +27,31 @@ use crate::sidebar::{Place, Row};
 /// The actions this module does for Root::run.
 pub const RUNS: [&str; 8] =
     ["sidebar.new_group", "sidebar.rename", "sidebar.delete", "sidebar.move_down", "sidebar.move_up", "sidebar.move_to", "sidebar.undo", "sidebar.mention"];
+
+/// A channel being dragged in the sidebar: what's under the pointer says its name.
+#[derive(Clone, Debug)]
+pub struct ChannelDrag {
+    pub id: String,
+    pub title: String,
+}
+
+impl Render for ChannelDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = next_theme::palette(cx).clone();
+        div().px(pt(Space::S)).py(pt(Space::XS)).rounded(pt(Radius::CONTROL)).bg(p.surface).border_1().border_color(p.edge).text_color(p.text).child(self.title.clone())
+    }
+}
+
+/// Where a drop on a sidebar row puts a channel.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Drop {
+    /// first in a group
+    Group(String),
+    /// after this channel, in the group it's in (none: out of every group)
+    After(String),
+    /// out of every group
+    Loose,
+}
 
 /// What U brings back.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,6 +136,36 @@ impl Root {
             Row::Heading { id, .. } => id.strip_prefix("group:").map(|g| Target::Group(g.to_string())),
             _ => None,
         }
+    }
+
+    /// What a channel dropped on sidebar row `i` does; None: nothing takes it there.
+    pub(super) fn side_drop(&self, i: usize) -> Option<Drop> {
+        match self.rows.get(i)? {
+            Row::Heading { id, .. } if id == "loose" => Some(Drop::Loose),
+            Row::Heading { id, .. } => id.strip_prefix("group:").map(|g| Drop::Group(g.to_string())),
+            Row::Item { place: Place::Channel(c), .. } => Some(Drop::After(c.clone())),
+            _ => None,
+        }
+    }
+
+    /// A channel dropped there.
+    pub(super) fn side_dropped(&mut self, channel: &str, at: &Drop) {
+        let groups = self.board.borrow().groups();
+        let (group, after) = match at {
+            Drop::Group(g) => (Some(g.clone()), None),
+            Drop::After(c) if c == channel => return,
+            Drop::After(c) => match sg::group_of(&groups, c) {
+                Some(g) => (Some(g.id.clone()), Some(c.clone())),
+                None => (None, None),
+            },
+            Drop::Loose => (None, None),
+        };
+        // out of every group already: nothing to do
+        if group.is_none() && sg::group_of(&groups, channel).is_none() {
+            return;
+        }
+        let done = self.board.borrow_mut().move_channel(channel, group.as_deref(), after.as_deref());
+        self.side_done(done);
     }
 
     /// The channels there are: Move Up and Down skip a group's others.
@@ -532,6 +588,31 @@ mod tests {
         let i = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.place() == Some(&Place::Channel(channel.clone())))).unwrap();
         side(&root, cx, i, "side.no_group", "No Group");
         assert_eq!(group_name(&fixture, &channel), None);
+    }
+
+    /// A channel dropped on a group goes first in it, on a channel after that one; on Channels, out of its group.
+    #[gpui::test]
+    fn a_channel_dropped_goes_where_its_dropped(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let row = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, title: &str| {
+            root.read_with(cx, |r, _| r.rows.iter().position(|x| x.title() == title).unwrap())
+        };
+        let drop = |cx: &mut VisualTestContext, channel: &str, on: &str| {
+            let i = row(&root, cx, on);
+            root.update(cx, |r, _| {
+                let at = r.side_drop(i).expect("it takes a channel");
+                r.side_dropped(channel, &at);
+            });
+        };
+        let general = |f: &Fixture| f.borrow().groups().iter().find(|g| g.name == "general").map(|g| sg::ids(g).map(str::to_string).collect::<Vec<_>>()).unwrap();
+        drop(cx, "ch_34001", "general");
+        assert_eq!(general(&fixture), ["ch_34001", "ch_32001", "ch_32002"], "first in the group");
+        drop(cx, "ch_34002", "Welcome");
+        assert_eq!(general(&fixture), ["ch_34001", "ch_32001", "ch_34002", "ch_32002"], "after that channel");
+        drop(cx, "ch_34001", "Channels");
+        assert_eq!(group_name(&fixture, "ch_34001"), None, "out of its group");
+        let today = row(&root, cx, "Today");
+        assert_eq!(root.read_with(cx, |r, _| r.side_drop(today)), None, "Today takes none");
     }
 
     /// Archive Channel… asks first; Archive takes it off the sidebar, and U restores it.
