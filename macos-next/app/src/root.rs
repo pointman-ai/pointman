@@ -6139,7 +6139,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_thread_link_in_a_post_opens_that_thread_in_next(cx: &mut TestAppContext) {
+    fn a_channel_link_in_a_post_opens_that_channel_in_next(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
         // core's reference (pm:channel:…)
         tap(&root, vcx, "pm:channel:ch_17421");

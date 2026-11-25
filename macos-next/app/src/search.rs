@@ -2041,8 +2041,8 @@ mod tests {
         root.read_with(cx, |r, _| assert!(!r.search_shown(), "Esc on the empty bar closes it"));
     }
 
-    /// Go to's rows are the top of what Jump To finds for the words without their filters: a thread's title is its
-    /// thread first, a task's ref typed whole its task, at most `GO_TO` of them; filters alone find nothing to go to.
+    /// Go to's rows are the top of what Jump To finds for the words without their filters: a channel's name is its
+    /// channel first, a task's ref typed whole its task, at most `GO_TO` of them; filters alone find nothing to go to.
     #[test]
     fn go_to_is_the_top_of_what_jump_to_finds_for_the_words() {
         use super::super::jump::Target;

@@ -21,7 +21,7 @@ pub type Item = Option<(String, String)>;
 pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)> {
     let it = |name: &str, id: &str| Some((name.to_string(), id.to_string()));
     let file = vec![
-        it("New Channel", "new.thread"),
+        it("New Channel with a Post", "new.thread"),
         it("New Channel…", "new.channel"),
         it("New Direct Message…", "new.dm"),
         None,
@@ -68,13 +68,13 @@ pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)>
         None,
         it("Next Unread Channel", "go.next_unread"),
         it("Previous Unread Channel", "go.previous_unread"),
-        it("Next Channel", "go.next_thread"),
-        it("Previous Channel", "go.previous_thread"),
+        it("Next in the Open List", "go.next_thread"),
+        it("Previous in the Open List", "go.previous_thread"),
         it("Next Channel", "go.next_channel"),
         it("Previous Channel", "go.previous_channel"),
         None,
         it("Focus the Sidebar", "focus.sidebar"),
-        it("Focus the Thread List", "focus.threads"),
+        it("Focus the List", "focus.threads"),
         None,
         it("Search", "go.search"),
     ]);
