@@ -282,11 +282,14 @@ def _follows(x, now: float, moved: dict) -> None:
                          AND conname LIKE 'side_follows_%'""").fetchall():
         x(f'ALTER TABLE thread_follows RENAME CONSTRAINT "{name}" TO "{"thread_follows_" + name[len("side_follows_"):]}"')
     # a follow of a post that's now a reply in a DM thread: the thread's first post's
+    # (one row a thread: someone who followed two side threads of one old DM thread, 4 such on production's copy)
     x("""INSERT INTO thread_follows (member_id, post_id, last_read_id, done_at, followed_at, reason)
-         SELECT f.member_id, m.in_thread, f.last_read_id, f.done_at, f.followed_at, f.reason
+         SELECT f.member_id, m.in_thread, max(f.last_read_id), min(f.done_at), min(f.followed_at),
+                (array_agg(f.reason ORDER BY f.followed_at, f.post_id))[1]
          FROM thread_follows f JOIN messages m ON m.id = f.post_id
          JOIN channels c ON c.id = m.channel_id AND c.kind = 'dm'
          WHERE m.in_thread IS NOT NULL
+         GROUP BY f.member_id, m.in_thread
          ON CONFLICT (member_id, post_id) DO UPDATE SET
              last_read_id = greatest(thread_follows.last_read_id, excluded.last_read_id),
              done_at = least(thread_follows.done_at, excluded.done_at)""")
@@ -697,11 +700,12 @@ SIDEBAR_MAX = 50           # a person in more channels than this after the move:
 
 
 def checks(raw) -> dict:
-    """After the move: no old thread link left in stored text, and no row naming a channel that isn't there."""
+    """After the move: no old thread link left in stored text (one with a number: words about the form, as
+    `pointman://thread/<n>`, stay as written), and no row naming a channel that isn't there."""
     x = raw.execute
     left = {}
     for tbl, _, col, _ in TEXTS:
-        n = x(f"SELECT count(*) FROM {tbl} WHERE {col} ~ %s", (r"(pointman|messageboard)://thread/",)).fetchone()[0]
+        n = x(f"SELECT count(*) FROM {tbl} WHERE {col} ~ %s", (r"(pointman|messageboard)://thread/[0-9]",)).fetchone()[0]
         if n:
             left[f"{tbl}.{col}"] = n
     orphans = {}

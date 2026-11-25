@@ -71,7 +71,7 @@ UPDATE messages SET side_count = 1, side_last_id = 103, side_last_at = {NOW - 2 
 UPDATE messages SET side_count = 1, side_last_id = 132, side_last_at = {NOW - 4 * DAY} WHERE id = 131;
 INSERT INTO thread_reads (member_id, thread_id, last_read) VALUES (1, 100, 102), (1, 110, 110), (1, 130, 132), (1, 140, 140);
 INSERT INTO side_follows (member_id, root_id, last_read_id, followed_at, reason) VALUES
-    (1, 101, 103, 1, 'replied'), (1, 131, NULL, 1, 'started');
+    (1, 101, 103, 1, 'replied'), (1, 131, NULL, 1, 'started'), (1, 132, 132, 2, 'replied');
 INSERT INTO agent_runs (id, member_id, channel_id, thread_id, started_at) VALUES (1, 3, 8, 140, 1), (2, 3, 5, 100, 1);
 INSERT INTO syncs (id, path, channel_id, thread_id, created_at) VALUES (1, '/tmp/x', 6, 110, 1);
 INSERT INTO items (id, workspace_id, level, kind, ref, project_id, parent_id, title, state, category, rank, created_at,
@@ -201,8 +201,9 @@ def test_follows_move_with_their_threads(moved):
     c, _ = moved
     got = set(rows(c, "SELECT member_id, post_id, last_read_id, reason FROM thread_follows"))
     assert (1, 101, 103, "replied") in got
-    # a side thread inside a DM thread is part of that thread now: its follow moves to the thread's first post
-    assert not any(p == 131 for _, p, _, _ in got)
+    # a side thread inside a DM thread is part of that thread now: its follow moves to the thread's first post, and
+    # two follows inside one old DM thread become one (production had 4 such people and threads)
+    assert not any(p in (131, 132) for _, p, _, _ in got)
     assert (1, 130, 132, "started") in got and (3, 130, None, "started") in got
     assert (1, 140, 140, "started") in got and (3, 140, None, "replied") in got
 
