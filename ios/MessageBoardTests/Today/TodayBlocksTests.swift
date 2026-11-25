@@ -25,7 +25,7 @@ final class TodayBlocksTests: XCTestCase {
          {"id": "plain", "type": "checklist", "add": null, "items": []},
          {"id": "needs", "type": "list", "style": "cards", "limit": 3, "items": [
            {"id": "post_812", "title": "UI/UX", "subtitle": "which one?", "avatar": "boardsmith", "at": "2026-10-12T02:14:00Z",
-            "icon": "hand.point.up.left.fill", "tone": "warn", "badge": "Decision", "context": "#board-eng", "note": "1. A   2. B",
+            "icon": "hand.point.up.left.fill", "tone": "warn", "badge": "Decision", "context": "DM", "note": "1. A   2. B",
             "link": "messageboard://channel/649?post=812", "swipe": [{"id": "done", "title": "Done", "tone": "good"}]}]},
          {"id": "future", "type": "list", "style": "tiles", "items": []}]
         """))
@@ -46,7 +46,7 @@ final class TodayBlocksTests: XCTestCase {
         guard case .list(let items, false, false, 3, .cards)? = byID["needs"]?.kind else { return XCTFail("cards") }
         XCTAssertEqual(items, [.init(id: "post_812", title: "UI/UX", subtitle: "which one?", badge: "Decision", icon: "hand.point.up.left.fill",
                                      tone: .warm, link: "messageboard://channel/649?post=812", avatar: "boardsmith",
-                                     at: "2026-10-12T02:14:00Z", context: "#board-eng", note: "1. A   2. B",
+                                     at: "2026-10-12T02:14:00Z", context: "DM", note: "1. A   2. B",
                                      swipe: [.init(id: "done", title: "Done", tone: .done)])])
         guard case .list(_, _, _, nil, .rows)? = byID["future"]?.kind else { return XCTFail("a style it doesn't know is rows") }
     }

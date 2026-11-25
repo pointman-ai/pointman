@@ -438,49 +438,10 @@ extension ReplyRenderTests {
 /// (TEST_RUNNER_TASK_RENDER_DIR); without it, skipped.
 @MainActor
 final class TaskRenderTests: XCTestCase {
-    nonisolated private func author(_ handle: String, _ name: String, kind: String = "agent") -> String {
-        #"{"id": "mem_\#(handle.count)", "handle": "\#(handle)", "name": "\#(name)", "kind": "\#(kind)"}"#
-    }
-
-    nonisolated private func item(_ ref: String, _ title: String, _ state: String, _ category: String) -> String {
-        #"{"id": "item_\#(ref.split(separator: "-").last ?? "1")", "ref": "\#(ref)", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)"}"#
-    }
-
-    nonisolated private func post(_ id: Int, _ by: String, _ text: String, minute: Int, task: String? = nil, channel: Int = 880) -> String {
-        let linked = task.map { #", "item": \#($0)"# } ?? ""
-        return #"{"id": "post_\#(id)", "channel": "ch_\#(channel)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
-    }
-
     private func model(auto: Bool? = true) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://task-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let james = author("james", "James", kind: "person"), loupe = author("loupe", "Loupe"), autoproj = author("autoproj", "Autoproj")
-        let pfe12 = item("PFE-12", "Ship the Singapore relay", "In progress", "active")
-        let pfe13 = item("PFE-13", "Relay costs on the dashboard", "Todo", "todo")
         let me = #"{"me": {"id": "mem_5", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
-        let stream = [
-            post(880, james, "Relays for the editors' Macs: where are we?", minute: 2),
-            post(881, autoproj, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: pfe12),
-            post(882, autoproj, "Next: the cost guard, so a stuck stream can't run up the bill.", minute: 7, task: pfe13),
-            post(883, loupe, "The apps show the relay a terminal is on, under its title.", minute: 12),
-            post(884, james, "Good. Ship it once the guard's in.", minute: 15),
-        ]
-        let channelOut = #"{"id": "ch_880", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:02:00Z", "replies": 4, "last_post_at": "2026-10-19T14:15:00Z""#
-        let channel = channelOut + #", "posts": [\#(stream.joined(separator: ", "))]}"#
-        let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "body": "An iroh relay in Singapore, for the editors in Bali and Manila.", "state": "In progress", "category": "active", "owner": "autoproj", "doers": ["autoproj"], "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 3}"#
-        let elsewhere = [
-            (post(881, autoproj, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: pfe12), channelOut + "}"),
-            (post(860, loupe, "Terminals over the Singapore relay feel local from Bali: typing echoes in under 50 ms.", minute: 1, task: pfe12, channel: 850),
-             #"{"id": "ch_850", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 12}"#),
-            (post(842, autoproj, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: pfe12, channel: 840),
-             #"{"id": "ch_840", "channel": "ch_3", "title": "Relay registry", "created_at": "2026-10-19T12:00:00Z", "replies": 5}"#),
-        ].map { #"{"post": \#($0.0), "channel": \#($0.1)}"# }
-        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(auto.map { #", "auto": \#($0)"# } ?? "")}"#
-        // a search for "PFE-12" (channel 9495): that task under Tasks, then the channels whose posts name it
-        let tasks = [(12, "Ship the Singapore relay", "In progress", "active"), (13, "Relay costs on the dashboard", "Todo", "todo"),
-                     (15, "Relay registry picks by latency", "In review", "review")].map { n, title, state, category in
-            #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "task", "kind": "feature", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "project": "PFE", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z"}"#
-        }
         // the channel and the search, as the typed calls answer them: each post's task in `about`, its summary in Linked
         func summary(_ n: Int, _ title: String, _ state: String, _ category: String) -> [String: Any] {
             ["id": "task_\(n)", "ref": "PFE-\(n)", "title": title, "state": ["name": state, "category": "CATEGORY_\(category.uppercased())"]]

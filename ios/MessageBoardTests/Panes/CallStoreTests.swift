@@ -430,7 +430,7 @@ final class CallStoreTests: XCTestCase {
 
         let linked = CallWords.busyLinked(busy[0])
         let runs = linked.runs.compactMap { run in run.link.map { (String(linked[run.range].characters), $0) } }
-        XCTAssertEqual(runs.map(\.0), ["#board-eng"])
+        XCTAssertEqual(runs.map(\.0), ["v1"])
         XCTAssertEqual(runs.first?.1, Ref.channel(101))
         let unknown = CallWords.busyLinked(.init(handle: "x", member: "mem_2", channel: 5))
         XCTAssertEqual(unknown.runs.compactMap { run in run.link.map { _ in String(unknown[run.range].characters) } }, ["a run"])
@@ -457,7 +457,7 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(CallFaceKeys.step(order, from: "gone", by: 1), "james")
         XCTAssertNil(CallFaceKeys.step([], from: "james", by: 1))
 
-        let scout = CallLook.Busy(handle: "scout", member: "mem_18", channel: 101, place: "#board-eng")
+        let scout = CallLook.Busy(handle: "scout", member: "mem_18", channel: 101, place: "v1")
         let cairn = CallLook.Busy(handle: "cairn", member: "mem_17", channel: 102, place: nil)
         var stopping = cairn
         stopping.stopping = true
@@ -544,12 +544,12 @@ final class CallBusyRenderTests: XCTestCase {
             ["kind": "joined", "handle": "james", "role": "person"],
             ["kind": "joined", "handle": "loupe", "role": "agent"],
             ["kind": "caption", "id": "j1", "handle": "james", "text": "Scout, are you there?", "final": true],
-            ["kind": "caption", "id": "l1", "handle": "loupe", "text": "Scout's finishing a run in #board-eng. Force Invite stops it.",
+            ["kind": "caption", "id": "l1", "handle": "loupe", "text": "Scout's finishing a run in v1. Force Invite stops it.",
              "final": true],
             ["kind": "speaking", "handle": "loupe", "on": true],
         ]
         func pane(_ id: String, shared: Bool = false) -> PaneSession {
-            var opened = PaneOpened(id: id, extension: "", machine: "mac-m4", state: "open", title: "Call in #board-eng")
+            var opened = PaneOpened(id: id, extension: "", machine: "mac-m4", state: "open", title: "Call in UI/UX")
             opened.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
             let pane = PaneSession(opened, request: .call("call_7", machine: "mac-m4"), link: nil)
             let share: [[String: Any]] = [["kind": "share", "id": "share_1", "no": 1, "handle": "loupe", "share": "pane",
