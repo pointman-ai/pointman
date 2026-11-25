@@ -1561,6 +1561,48 @@ mod tests {
         assert_eq!(v.read_with(cx, |v, _| v.selected().map(|w| w.name.clone())), Some(flow), "on it");
     }
 
+    /// VEL-191: a workflow's link, or w on a post that links one, that waits for a list that failed goes with its panel:
+    /// the panel opened later, the list here by then, isn't taken to it.
+    #[gpui::test]
+    fn a_workflow_link_waiting_on_a_failed_list_goes_with_its_panel(cx: &mut TestAppContext) {
+        for link in [true, false] {
+            let (root, cx, fixture) = window(cx, PLANNING);
+            let names: Vec<String> = fixture.borrow().workflows().into_iter().map(|w| w.name).collect();
+            let last = names.last().expect("a workflow").clone();
+            {
+                let mut f = fixture.borrow_mut();
+                f.wf.deleted = names;
+                f.loads.insert("workflows".into(), next_board::ListLoad::Failed { why: "connection refused".into(), offline: true });
+            }
+            if link {
+                root.update(cx, |r, cx| r.open_link(&format!("pm:workflow:{last}"), cx));
+                draw(cx);
+                draw(cx);
+            } else {
+                run(&root, cx, "go.workflows");
+                root.update(cx, |r, _| r.post_keys.workflow = Some(last.clone()));
+                draw(cx);
+            }
+            let waits = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.lists.workflow.is_some() || r.post_keys.workflow.is_some());
+            assert!(root.read_with(cx, |r, _| r.workflows_view().is_some()), "its panel");
+            assert!(waits(&root, cx), "the list failed: it waits (link: {link})");
+            assert!(run(&root, cx, "panels.close"));
+            draw(cx);
+            // the list comes, and the panel's opened later
+            {
+                let mut f = fixture.borrow_mut();
+                f.wf.deleted.clear();
+                f.loads.remove("workflows");
+            }
+            run(&root, cx, "go.workflows");
+            draw(cx);
+            let v = root.read_with(cx, |r, _| r.workflows_view()).expect("the Workflows panel");
+            let on = v.read_with(cx, |v, _| v.selected().map(|w| w.name.clone()));
+            assert!(on.is_some() && on.as_ref() != Some(&last), "not taken to it (link: {link}): {on:?}");
+            assert!(!waits(&root, cx), "nothing waits (link: {link})");
+        }
+    }
+
     /// ⇧⌘A on a project's board asks first, then archives it: it leaves Projects for its Archived fold; ⇧⌘A again
     /// restores it.
     #[gpui::test]

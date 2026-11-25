@@ -973,9 +973,11 @@ fn a_draft_and_cores_problems_are_marked_on_makes_graph(cx: &mut TestAppContext)
 }
 
 /// VEL-191: a board like a live one: its workflows come after they're first asked for (`ready`; till then `load`), each
-/// file after that (`files`); `version` goes up as they do. `again`: how often it was asked for them again.
+/// file after that (`files`); `version` goes up as they do. `again`: how often it was asked for them again. `rows`: the
+/// list when it isn't the fixture's.
 pub struct Later {
     fixture: next_board::FixtureBoard,
+    rows: Option<Vec<Workflow>>,
     ready: bool,
     files: bool,
     load: ListLoad,
@@ -997,7 +999,7 @@ impl next_board::Board for Later {
     fn reply(&mut self, t: &str, text: &str) -> Option<next_board::Post> { self.fixture.reply(t, text) }
     fn read(&mut self, t: &str) { self.fixture.read(t) }
     fn version(&self) -> u64 { self.version }
-    fn workflows(&self) -> Vec<Workflow> { if self.ready { self.fixture.workflows() } else { vec![] } }
+    fn workflows(&self) -> Vec<Workflow> { if self.ready { self.rows.clone().unwrap_or_else(|| self.fixture.workflows()) } else { vec![] } }
     fn workflows_load(&self) -> ListLoad { self.load.clone() }
     fn reload_workflows(&mut self) { self.again += 1 }
     fn workflow(&self, n: &str) -> Option<next_board::pb::GetWorkflowResponse> { if self.files { self.fixture.workflow(n) } else { None } }
@@ -1010,7 +1012,7 @@ fn on_later(cx: &mut TestAppContext) -> (Entity<WorkflowsView>, Rc<std::cell::Re
         next_theme::install(cx, "night");
         next_ui::text_input::bind_keys(cx);
     });
-    let later = Rc::new(std::cell::RefCell::new(Later { fixture: next_board::FixtureBoard::new(), ready: false, files: false, load: ListLoad::Loading, again: 0, version: 1 }));
+    let later = Rc::new(std::cell::RefCell::new(Later { fixture: next_board::FixtureBoard::new(), rows: None, ready: false, files: false, load: ListLoad::Loading, again: 0, version: 1 }));
     let board: SharedBoard = later.clone();
     let (host, cx) = cx.add_window_view(|_, cx| WorkflowsHost(view(board, cx)));
     let v = host.read_with(cx, |h, _| h.0.clone());
@@ -1090,4 +1092,69 @@ fn a_list_still_coming_or_that_failed_says_so(cx: &mut TestAppContext) {
     assert_eq!(v.read_with(cx, |v, _| v.rows.len()), 14);
     moved(&later, cx, |b| b.load = ListLoad::Failed { why: "connection refused".into(), offline: true });
     assert_eq!((v.read_with(cx, |v, _| v.rows.len()), load_said(&v, cx)), (14, (None, false)), "what it had stays");
+}
+
+/// VEL-191: the last row deleted, with the keys on it: they go to the one that's last now. Before, its old place was
+/// looked up among the rows left, past their end.
+#[gpui::test]
+fn the_last_row_deleted_the_keys_go_to_the_one_that_is_last_now(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    press(cx, "shift-g");
+    let last = v.read_with(cx, |v, _| v.selected().unwrap().name.clone());
+    press(cx, "d d");
+    press(cx, "enter");
+    assert_eq!(on(&f, &last), None, "gone");
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.shown.len(), v.cursor), (13, 13, 12)));
+}
+
+/// VEL-191: the same when someone else deleted it, and the list came again without it.
+#[gpui::test]
+fn the_last_row_gone_from_the_board_the_keys_go_to_the_one_that_is_last_now(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    let (v, later, cx) = on_later(cx);
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
+    v.update(cx, |v, cx| v.select(13, cx));
+    moved(&later, cx, |b| {
+        let mut rows = b.workflows();
+        rows.pop();
+        b.rows = Some(rows);
+    });
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.shown.len(), v.cursor), (13, 13, 12)));
+}
+
+/// VEL-191: a workflow made above the one with the keys: they stay on that one, a row further down.
+#[gpui::test]
+fn a_row_added_above_leaves_the_keys_on_the_same_workflow(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    let (v, later, cx) = on_later(cx);
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
+    v.update(cx, |v, cx| v.select(5, cx));
+    let name = v.read_with(cx, |v, _| v.selected().unwrap().name.clone());
+    moved(&later, cx, |b| {
+        let mut rows = b.workflows();
+        let mut made = rows[0].clone();
+        made.name = "made-just-now".into();
+        rows.insert(0, made);
+        b.rows = Some(rows);
+    });
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.selected().map(|w| w.name.clone()), v.cursor), (15, Some(name), 6)));
+}
+
+/// VEL-191: Reload on a list that's shorter now, the last row open and with the keys: they go to the one that's last now,
+/// and what's gone isn't open beside it.
+#[gpui::test]
+fn reload_on_a_shorter_list_keeps_the_keys_in_it(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    let (v, later, cx) = on_later(cx);
+    moved(&later, cx, |b| (b.ready, b.load) = (true, ListLoad::Loaded));
+    v.update(cx, |v, cx| v.open_row(13, cx));
+    {
+        let mut b = later.borrow_mut();
+        let mut rows = b.workflows();
+        rows.pop();
+        b.rows = Some(rows);
+    }
+    v.update(cx, |v, cx| v.reload(cx));
+    cx.run_until_parked();
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.shown.len(), v.cursor, v.open.is_some()), (13, 13, 12, false)));
 }
