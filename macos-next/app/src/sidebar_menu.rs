@@ -479,7 +479,7 @@ mod tests {
 
     /// The sidebar row of a channel that isn't in a group, and its id.
     fn loose_channel(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, f: &Fixture) -> (usize, String) {
-        let groups = f.borrow().kept_groups();
+        let groups = f.borrow().groups();
         root.read_with(cx, |r, _| {
             r.rows
                 .iter()
@@ -492,6 +492,10 @@ mod tests {
         })
     }
 
+    fn group_name(f: &Fixture, channel: &str) -> Option<String> {
+        sg::group_of(&f.borrow().groups(), channel).map(|g| g.name.clone())
+    }
+
     fn side(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, i: usize, run: &str, words: &str) {
         let at = gpui::point(px(40.), px(100.));
         root.update(cx, |r, cx| r.open_side_menu(i, at, cx));
@@ -500,36 +504,81 @@ mod tests {
         draw(cx);
     }
 
-    /// New Group from a channel's menu: a group with it in it, and the Rename sheet on the group; Save names it.
+    /// New Group… from a channel's menu: its name is asked first; Save makes it, the channel in it.
     #[gpui::test]
-    fn new_group_puts_the_channel_in_it_and_asks_its_name(cx: &mut TestAppContext) {
+    fn new_group_asks_its_name_and_puts_the_channel_in_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
         let (i, channel) = loose_channel(&root, cx, &fixture);
         let words: Vec<String> = root.read_with(cx, |r, _| r.side_menu_items(&Scope::Channel(channel.clone())).into_iter().map(|(t, _, _)| t).collect());
-        assert!(words.contains(&"Rename Channel\u{2026}".to_string()) && words.contains(&"New Group".to_string()), "{words:?}");
-        side(&root, cx, i, "side.new_group", "New Group");
-        assert_eq!(sg::group_of(&fixture.borrow().kept_groups(), &channel), Some("New Group"));
-        assert_eq!(root.read_with(cx, |r, _| r.sheet_title()), "Rename group");
+        assert!(words.contains(&"Rename Channel\u{2026}".to_string()) && words.contains(&"New Group\u{2026}".to_string()), "{words:?}");
+        side(&root, cx, i, "side.new_group", "New Group\u{2026}");
+        assert_eq!(root.read_with(cx, |r, _| r.sheet_title()), "New group");
+        assert_eq!(group_name(&fixture, &channel), None, "nothing made yet");
         let field = root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().fields[0].clone());
         cx.update(|_, cx| field.update(cx, |f, cx| f.set_text("Ops", cx)));
         cx.update(|window, cx| root.update(cx, |r, cx| r.sheet_go(window, cx)));
         draw(cx);
-        assert_eq!(sg::group_of(&fixture.borrow().kept_groups(), &channel), Some("Ops"));
+        assert_eq!(group_name(&fixture, &channel).as_deref(), Some("Ops"));
     }
 
-    /// Delete Channel… asks first; Delete takes it away for everyone, and U brings it back.
+    /// Move to a group from its menu puts it at the group's end; No Group takes it out.
     #[gpui::test]
-    fn delete_channel_asks_then_u_brings_it_back(cx: &mut TestAppContext) {
+    fn move_to_a_group_and_out_again(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
         let (i, channel) = loose_channel(&root, cx, &fixture);
-        side(&root, cx, i, "side.delete", "Delete Channel\u{2026}");
+        side(&root, cx, i, "side.to_group", "Move to general");
+        let last = fixture.borrow().groups().iter().find(|g| g.name == "general").and_then(|g| sg::ids(g).last().map(str::to_string));
+        assert_eq!(last.as_deref(), Some(channel.as_str()), "at its end");
+        let i = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.place() == Some(&Place::Channel(channel.clone())))).unwrap();
+        side(&root, cx, i, "side.no_group", "No Group");
+        assert_eq!(group_name(&fixture, &channel), None);
+    }
+
+    /// Archive Channel… asks first; Archive takes it off the sidebar, and U restores it.
+    #[gpui::test]
+    fn archive_channel_asks_then_u_restores_it(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let (i, channel) = loose_channel(&root, cx, &fixture);
+        side(&root, cx, i, "side.archive", "Archive Channel\u{2026}");
         assert!(cx.has_pending_prompt(), "it asks first");
-        cx.simulate_prompt_answer("Delete");
+        cx.simulate_prompt_answer("Archive");
         draw(cx);
         assert!(fixture.borrow().channels().iter().all(|c| c.id != channel), "gone");
         let done = cx.update(|window, cx| root.update(cx, |r, cx| r.run("sidebar.undo", window, cx)));
         assert!(done);
         assert!(fixture.borrow().channels().iter().any(|c| c.id == channel), "back");
+    }
+
+    /// dd leaves the channel the keys are on, with no question; U joins it again.
+    #[gpui::test]
+    fn dd_leaves_a_channel_and_u_joins_it_again(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let (i, channel) = loose_channel(&root, cx, &fixture);
+        root.update(cx, |r, _| r.cursor = i);
+        let run = |id: &str, cx: &mut VisualTestContext| cx.update(|window, cx| root.update(cx, |r, cx| r.run(id, window, cx)));
+        assert!(run("sidebar.delete", cx));
+        assert!(!cx.has_pending_prompt(), "nothing to ask: it's yours, and U undoes it");
+        assert!(fixture.borrow().channels().iter().all(|c| c.id != channel), "out of your sidebar");
+        assert!(run("sidebar.undo", cx));
+        assert!(fixture.borrow().channels().iter().any(|c| c.id == channel), "in it again");
+    }
+
+    /// J past a channel only points at it: nothing opens and nothing's read. Return opens it, with the keys in its posts.
+    #[gpui::test]
+    fn the_keys_pass_a_channel_without_opening_it(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let i = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.title() == "Updates")).expect("an unread channel");
+        let run = |id: &str, cx: &mut VisualTestContext| cx.update(|window, cx| root.update(cx, |r, cx| r.run(id, window, cx)));
+        root.update(cx, |r, _| r.cursor = i - 1);
+        run("sidebar.next", cx);
+        draw(cx);
+        let unread = |f: &Fixture| f.borrow().channel("ch_17421").unwrap().unread;
+        assert_eq!(root.read_with(cx, |r, _| (r.cursor, r.place.clone())), (i, Place::Today), "pointed at, not opened");
+        assert!(unread(&fixture) > 0, "and not read");
+        run("sidebar.open", cx);
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| (r.place.clone(), r.area)), (Place::Channel("ch_17421".into()), crate::root::Area::Thread));
+        assert_eq!(unread(&fixture), 0, "opened: read");
     }
 
     /// The sidebar's Roadmap (first under Projects) opens a Project panel on the Roadmap; asked again, that panel comes
@@ -551,20 +600,24 @@ mod tests {
         }
     }
 
-    fn g(name: &str, channels: &[&str]) -> Kept {
-        Kept { name: name.into(), channels: channels.iter().map(|c| c.to_string()).collect(), folded: false }
+    fn g(id: &str, name: &str) -> Group {
+        Group { id: id.into(), name: name.into(), ..Default::default() }
     }
 
     #[test]
-    fn a_channels_menu_is_swifts() {
-        let groups = [g("Work", &["grp_2"]), g("Team", &[])];
+    fn a_channels_menu_has_its_groups_and_tells_two_of_a_name_apart() {
+        let groups = [g("grp_1", "Work"), g("grp_2", "Team"), g("grp_3", "Team")];
         let words = |items: Vec<(String, &'static str, bool)>| items.into_iter().map(|(t, _, l)| (t, l)).collect::<Vec<_>>();
         let s = |t: &str, l: bool| (t.to_string(), l);
         assert_eq!(
-            words(channel_items(true, &groups, Some("Work"))),
-            [s("Mark Channel Read", false), s("Rename Channel\u{2026}", true), s("Delete Channel\u{2026}", false), s("Move to Team", true),
-             s("No Group", false), s("New Group", false), s("Move Up", true), s("Move Down", false)]
+            words(channel_items(true, &groups, Some("grp_1"))),
+            [s("Mark Channel Read", false), s("Rename Channel\u{2026}", true), s("Leave Channel", false), s("Archive Channel\u{2026}", false),
+             s("Move to Team", true), s("Move to Team (2)", false), s("No Group", false), s("New Group\u{2026}", false), s("Move Up", true), s("Move Down", false)]
         );
-        assert_eq!(words(channel_items(false, &[], None)), [s("Rename Channel\u{2026}", false), s("Delete Channel\u{2026}", false), s("New Group", true), s("Move Up", true), s("Move Down", false)]);
+        assert_eq!(move_labels(&groups, Some("grp_1")), [("Move to Team".to_string(), "grp_2".to_string()), ("Move to Team (2)".to_string(), "grp_3".to_string())]);
+        assert_eq!(
+            words(channel_items(false, &[], None)),
+            [s("Rename Channel\u{2026}", false), s("Leave Channel", false), s("Archive Channel\u{2026}", false), s("New Group\u{2026}", true), s("Move Up", true), s("Move Down", false)]
+        );
     }
 }
