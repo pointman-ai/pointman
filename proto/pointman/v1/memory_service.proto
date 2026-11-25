@@ -31,7 +31,7 @@ service MemoryService {
   // Forget a memory: recall finds it no more.
   rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
   // Your memories and the posts you can see that match, best first, the board's notes leading: words and meaning
-  // over each, fused. Filters in the query as in search (from:@handle, in:#channel, has:file, before:, after:),
+  // over each, fused. Filters in the query as in search (from:@handle, has:file, before:, after:),
   // and is:<kind> for one kind of memory.
   rpc RecallMemories(RecallMemoriesRequest) returns (RecallMemoriesResponse);
 }

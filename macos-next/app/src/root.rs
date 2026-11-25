@@ -2186,6 +2186,27 @@ impl Root {
                 r.open_row_in(i, window, cx);
                 cx.notify();
             }));
+        // a channel dragged onto a group, or onto a channel in it (after that one), goes there; onto Channels or Direct
+        // messages, out of its group (sidebar_menu.rs)
+        let drop = self.side_drop(i);
+        let over = alpha(p.accent, Fill::CHIP);
+        let base = match row {
+            Row::Item { place: Place::Channel(id), title, .. } => {
+                let (id, title) = (id.clone(), title.clone());
+                base.on_drag(sidebar_menu::ChannelDrag { id, title }, |d, _, _, cx| {
+                    let d = d.clone();
+                    cx.new(|_| d)
+                })
+            }
+            _ => base,
+        };
+        let base = base.when_some(drop, |d, spot| {
+            d.drag_over::<sidebar_menu::ChannelDrag>(move |style, _, _, _| style.bg(over))
+                .on_drop(cx.listener(move |r, d: &sidebar_menu::ChannelDrag, _, cx| {
+                    r.side_dropped(&d.id, &spot);
+                    cx.notify();
+                }))
+        });
         // a heading's chevron at its end, quietest (SidebarHeadingRow): pointing down while open
         let chevron = |folded: bool| {
             next_theme::icon(if folded { "chevron.right" } else { "chevron.down" }).size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.faint)
@@ -2427,7 +2448,9 @@ impl Root {
     /// window has no title (PanelsView.swift:103, MainWindow.swift's `panelsReachTop`). Not in full screen, where the
     /// toolbar keeps its room.
     pub(crate) fn panels_reach_top(&self, window: &Window) -> bool {
-        self.panels.count() > 1 && !window.is_fullscreen()
+        // (with the sidebar hidden beside a channel, which has no list, the panels are the window's left edge: the band
+        // keeps its buttons clear of their strips)
+        self.panels.count() > 1 && !window.is_fullscreen() && (self.sidebar_shown || self.list_shown())
     }
 
     /// Measures the band over the thread or a screen as it's laid out (`A_BAND`). Where the ⌘K bar goes and the room it
@@ -4345,7 +4368,7 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Channel("ch_32002".into())));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()), None, "not here yet");
         fixture.borrow_mut().threads_later.clear();
-        fixture.borrow_mut().changes += 1;
+        fixture.borrow_mut().create_channel("another", None).unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_32002"));
     }
