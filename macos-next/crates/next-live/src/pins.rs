@@ -61,7 +61,7 @@ mod tests {
     }
 
     fn pin(post: u32, at: &str, side: bool) -> Value {
-        json!({"post": {"id": format!("post_{post}")}, "thread": {"id": "thr_9"}, "channel": {"id": "ch_2"}, "side": side,
+        json!({"post": {"id": format!("post_{post}")}, "channel": {"id": "ch_9"}, "side": side,
                "pinnedAt": at, "author": {"id": "mem_5"}, "excerpt": format!("words of {post}")})
     }
 
@@ -74,8 +74,8 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/pins") => {
                     let linked = json!({"members": [{"id": "mem_5", "handle": "velocity", "name": "Velocity"}],
-                        "channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}],
-                        "threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]});
+                        "channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}],
+                        "threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]});
                     if query.contains("after=pin_2") {
                         (200, json!({"postPins": [pin(3, "2026-11-01T00:00:00Z", false)], "linked": linked, "page": {}}))
                     } else {

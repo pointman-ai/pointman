@@ -3399,9 +3399,9 @@ mod tests {
         });
         assert!(fx.borrow().panes_asked.is_empty());
         // the board changes (a post arrives) and still lists no such pane: it isn't asked again
-        fx.borrow_mut().set_status("thr_28818", vec![]);
+        fx.borrow_mut().set_status("ch_28818", vec![]);
         v.update(cx, |v, cx| v.prepare_inputs(cx));
-        fx.borrow_mut().set_status("thr_28818", vec![]);
+        fx.borrow_mut().set_status("ch_28818", vec![]);
         v.update(cx, |v, cx| v.prepare_inputs(cx));
         assert_eq!(fx.borrow().open_tries, 1, "asked once, however often the board changes");
     }

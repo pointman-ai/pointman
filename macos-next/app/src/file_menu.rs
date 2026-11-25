@@ -355,7 +355,7 @@ mod tests {
         let (root, cx, _, _, decision) = window(cx);
         menu(&root, cx, &decision, "file_9001", Some("ver_9101"));
         assert_eq!(labels(&root, cx), titles());
-        let items = file_menu_items("thr_1", &decision, "file_9001", None, false);
+        let items = file_menu_items("ch_1", &decision, "file_9001", None, false);
         assert_eq!(items.iter().map(|i| i.line).collect::<Vec<_>>(), [false, false, false, true], "a line above Open as Panel");
     }
 

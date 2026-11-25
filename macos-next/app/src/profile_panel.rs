@@ -653,7 +653,7 @@ mod tests {
         let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let me = board.borrow().me();
         for i in 0..31 {
-            assert!(board.borrow_mut().reply("thr_30003", &format!("Note {i}")).is_some(), "a post of mine");
+            assert!(board.borrow_mut().reply("ch_30003", &format!("Note {i}")).is_some(), "a post of mine");
         }
         let b2 = board.clone();
         let m2 = me.clone();

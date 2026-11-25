@@ -651,7 +651,7 @@ impl Root {
                     None => format!("messageboard://thread/{thread}"),
                 };
                 if !self.open_link(&link, cx) && !self.open_thread_found(&thread) {
-                    self.status = format!("Couldn't find thread {} on this board", thread.trim_start_matches("thr_"));
+                    self.status = format!("Couldn't find thread {} on this board", thread.trim_start_matches("ch_"));
                 }
             }
             Hit::File { id, .. } => self.reveal_file(&id, cx),
@@ -2032,7 +2032,7 @@ mod tests {
         });
         cx.simulate_input("plan");
         cx.run_until_parked();
-        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Thread("thr_28818".into()))));
+        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Thread("ch_28818".into()))));
         root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
         cx.run_until_parked();
         root.read_with(cx, |r, _| assert!(!r.searching() && r.search.browsing, "the words gone, the keys still in the bar: Go to alone again"));
@@ -2047,7 +2047,7 @@ mod tests {
         use super::super::jump::Target;
         let b = next_board::fixture();
         let b = b.borrow();
-        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Thread("thr_28818".into())));
+        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Thread("ch_28818".into())));
         assert_eq!(go_rows(&*b, "vel-44 from:@james").first().map(|i| i.target.clone()), Some(Target::Task("VEL-44".into())));
         assert!(go_rows(&*b, "release").len() <= GO_TO && !go_rows(&*b, "release").is_empty());
         assert!(go_rows(&*b, "from:@james has:file").is_empty(), "filters alone: nowhere to go");
@@ -2237,7 +2237,7 @@ mod tests {
         assert_eq!(grouped("28818"), "28,818");
         assert_eq!(grouped("1234567"), "1,234,567");
         assert_eq!(grouped("999"), "999");
-        assert_eq!(grouped("thr_x"), "thr_x", "not a number: as it is");
+        assert_eq!(grouped("ch_x"), "ch_x", "not a number: as it is");
     }
 
     #[test]

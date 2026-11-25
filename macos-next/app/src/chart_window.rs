@@ -123,7 +123,7 @@ impl ChartWindow {
                 self.said = Some("Copied the data");
             }
             A_CHART_LINK => {
-                cx.write_to_clipboard(ClipboardItem::new_string(format!("pointman://thread/{}", self.thread.trim_start_matches("thr_"))));
+                cx.write_to_clipboard(ClipboardItem::new_string(format!("pointman://thread/{}", self.thread.trim_start_matches("ch_"))));
                 self.said = Some("Copied the link");
             }
             A_CHART_POST => {
@@ -336,9 +336,9 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// A chart post of a test's own in Every block (thr_30003): its words, then a bar chart with a palette.
+    /// A chart post of a test's own in Every block (ch_30003): its words, then a bar chart with a palette.
     fn chart_post(rows: serde_json::Value, title: &str) -> next_board::Post {
-        serde_json::from_value(json!({"id": "post_79001", "thread": {"id": "thr_30003"}, "author": {"id": "mem_2", "name": "James"},
+        serde_json::from_value(json!({"id": "post_79001", "channel": {"id": "ch_30003"}, "author": {"id": "mem_2", "name": "James"},
             "createdAt": "2026-11-12T10:00:00Z", "blocks": [
                 {"id": "block_79001", "text": {"markdown": "Builds this week"}},
                 {"id": "block_79002", "chart": {"type": "TYPE_BAR", "title": title, "palette": "PALETTE_CATEGORICAL",
@@ -352,7 +352,7 @@ mod tests {
         unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
-        board.borrow_mut().put_post("thr_30003", chart_post(json!([["Mon", 3], ["Tue", 5]]), "Builds"));
+        board.borrow_mut().put_post("ch_30003", chart_post(json!([["Mon", 3], ["Tue", 5]]), "Builds"));
         let shared: SharedBoard = board.clone();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(shared, next_theme::settings::Settings::default(), window, cx));
         (board, root, cx)
@@ -382,12 +382,12 @@ mod tests {
     #[gpui::test]
     fn a_chart_opens_in_a_window_of_its_own_once(cx: &mut TestAppContext) {
         let (_, root, cx) = window(cx);
-        root.update(cx, |r, cx| r.open_chart_window(Some("thr_30003".into()), "post_79001", "block_79002", cx));
+        root.update(cx, |r, cx| r.open_chart_window(Some("ch_30003".into()), "post_79001", "block_79002", cx));
         cx.run_until_parked();
         let open = charts(cx);
         assert_eq!(open.len(), 1, "its window");
         assert_eq!(showing(open[0], cx), ("Builds".to_string(), 2, Some("Builds this week".to_string())));
-        root.update(cx, |r, cx| r.open_chart_window(Some("thr_30003".into()), "post_79001", "block_79002", cx));
+        root.update(cx, |r, cx| r.open_chart_window(Some("ch_30003".into()), "post_79001", "block_79002", cx));
         cx.run_until_parked();
         assert_eq!(charts(cx).len(), 1, "the same window, not a second");
     }
@@ -396,12 +396,12 @@ mod tests {
     #[gpui::test]
     fn its_bar_copies_the_data_and_the_link_and_opens_the_post(cx: &mut TestAppContext) {
         let (board, root, cx) = window(cx);
-        root.update(cx, |r, cx| r.open_chart_window(Some("thr_30003".into()), "post_79001", "block_79002", cx));
+        root.update(cx, |r, cx| r.open_chart_window(Some("ch_30003".into()), "post_79001", "block_79002", cx));
         cx.run_until_parked();
         let w = charts(cx).remove(0);
         let csv = {
             let b = board.borrow();
-            let posts = next_board::Board::posts(&*b, "thr_30003");
+            let posts = next_board::Board::posts(&*b, "ch_30003");
             let post = posts.iter().find(|p| p.id == "post_79001").unwrap();
             let (_, c) = next_posts::chart_post::of(post).unwrap();
             next_board::post_copy::chart_csv(c)
@@ -413,17 +413,17 @@ mod tests {
         assert_eq!(clip(cx).as_deref(), Some("pointman://thread/30003"), "its thread's link");
         assert!(press(w, A_CHART_POST, cx));
         cx.run_until_parked();
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_30003"), "its thread in the main window");
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_30003"), "its thread in the main window");
     }
 
     /// It follows the post: a chart changed on the board redraws in its window.
     #[gpui::test]
     fn it_follows_its_post(cx: &mut TestAppContext) {
         let (board, root, cx) = window(cx);
-        root.update(cx, |r, cx| r.open_chart_window(Some("thr_30003".into()), "post_79001", "block_79002", cx));
+        root.update(cx, |r, cx| r.open_chart_window(Some("ch_30003".into()), "post_79001", "block_79002", cx));
         cx.run_until_parked();
         let w = charts(cx).remove(0);
-        board.borrow_mut().put_post("thr_30003", chart_post(json!([["Mon", 3], ["Tue", 5], ["Wed", 8]]), "Builds, 3 days"));
+        board.borrow_mut().put_post("ch_30003", chart_post(json!([["Mon", 3], ["Tue", 5], ["Wed", 8]]), "Builds, 3 days"));
         let (title, rows, _) = showing(w, cx);
         assert_eq!((title.as_str(), rows), ("Builds, 3 days", 3));
     }

@@ -533,8 +533,8 @@ mod stand_in {
 
     pub fn answer() -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + 'static {
         let st = Arc::new(Mutex::new(St {
-            threads: vec![json!({"id": "thr_1", "channel": {"id": "ch_1"}, "title": "Welcome", "replies": 1, "lastPostAt": "2026-11-07T10:00:00Z"})],
-            posts: vec![post("post_1", "thr_1", "Welcome to the test board.")],
+            threads: vec![json!({"id": "ch_1", "channel": {"id": "grp_1"}, "title": "Welcome", "replies": 1, "lastPostAt": "2026-11-07T10:00:00Z"})],
+            posts: vec![post("post_1", "ch_1", "Welcome to the test board.")],
             workflows: vec![("canary".into(), 2, "name = \"canary\"\non = true\n\n[trigger]\nkind = \"canary\"\n".into(), true)],
             ..St::default()
         }));
@@ -547,11 +547,11 @@ mod stand_in {
             match (method, r) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "name": "James", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "") => (200, json!({"workspace": {"id": "ws_1", "name": "Test", "traceDays": 90, "role": "ROLE_OWNER"}})),
-                ("GET", "/channels") => (200, json!({"channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "general", "lastPostAt": "2026-11-07T10:00:00Z"}]})),
+                ("GET", "/channels") => (200, json!({"channels": [{"id": "grp_1", "kind": "KIND_CHANNEL", "name": "general", "lastPostAt": "2026-11-07T10:00:00Z"}]})),
                 ("GET", "/threads") => (200, json!({"threads": s.threads.clone()})),
                 ("POST", "/threads") => {
                     s.n += 1;
-                    let id = format!("thr_{}", 100 + s.n);
+                    let id = format!("ch_{}", 100 + s.n);
                     let text = body["blocks"][0]["text"]["markdown"].as_str().unwrap_or_default().to_string();
                     let t = json!({"id": id, "channel": {"id": body["channel"]["id"]}, "title": body["title"], "replies": 1, "lastPostAt": "2026-11-08T01:00:00Z"});
                     let p = post(&format!("post_{}", 100 + s.n), &id, &text);

@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn a_pin_shows_at_once_newest_first_named_as_its_thread_and_core_hears_it() {
         let mut b = board();
-        let post = first_post(&b, "thr_30003");
+        let post = first_post(&b, "ch_30003");
         let before = b.version();
         b.pin_post(&post, false).unwrap();
         assert!(b.version() > before, "the screens draw it again");
@@ -366,7 +366,7 @@ mod tests {
         let pins = b.pins().unwrap();
         let pin = &pins[0];
         assert_eq!(pin.post, post, "the newest first");
-        assert_eq!(pin.thread, "thr_30003");
+        assert_eq!(pin.thread, "ch_30003");
         assert!(!pin.excerpt.is_empty() && !pin.excerpt.contains('\n'), "its words on one line: {:?}", pin.excerpt);
         assert!(pin.place().starts_with("Every block · #"), "{}", pin.place());
         assert_eq!(b.acts(), [format!("PinPost {post} side=false")]);
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn a_pin_core_turns_down_goes_back_at_the_next_look_saying_why() {
         let mut b = board();
-        let post = first_post(&b, "thr_30003");
+        let post = first_post(&b, "ch_30003");
         b.refuse_writes(Some("no such post"));
         b.pin_post(&post, false).unwrap();
         assert_eq!(b.pinned(&post), Some(false), "shown at once, before core's answer");
@@ -410,7 +410,7 @@ mod tests {
     #[test]
     fn an_unpin_of_one_that_wasnt_pinned_is_unpinned_all_the_same() {
         let mut b = board();
-        let post = first_post(&b, "thr_30003");
+        let post = first_post(&b, "ch_30003");
         b.refuse_writes(Some("no such pin of yours"));
         b.unpin_post(&post).unwrap();
         assert!(b.take_refused().is_empty(), "core's 404: not a failure");
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn following_shows_at_once_and_a_refusal_puts_it_back() {
         let mut b = board();
-        let root = first_post(&b, "thr_30003");
+        let root = first_post(&b, "ch_30003");
         assert_eq!(b.following(&root), Some(false), "the fixture knows its follows");
         b.follow(&root, true).unwrap();
         assert_eq!(b.following(&root), Some(true));

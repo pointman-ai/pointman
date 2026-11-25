@@ -303,7 +303,7 @@ mod tests {
         let (board, root, cx) = window(cx);
         page_file(&board, &[9601]);
         let before = root.read_with(cx, |r, _| r.panels.count());
-        root.update_in(cx, |r, window, cx| r.open_artifact("file_9600", Some("thr_28818".into()), window, cx));
+        root.update_in(cx, |r, window, cx| r.open_artifact("file_9600", Some("ch_28818".into()), window, cx));
         draw(cx);
         assert_eq!(pages(&root, cx), ["https://pointman.ai/pages/9601/index.html"], "its page, on the board's address");
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), before + 1, "beside the thread");
@@ -357,7 +357,7 @@ mod tests {
     fn a_file_that_isnt_a_page_opens_in_its_file_panel(cx: &mut gpui::TestAppContext) {
         crate::page::force_panes(Some(true));
         let (_, root, cx) = window(cx);
-        root.update_in(cx, |r, window, cx| r.open_artifact("file_9001", Some("thr_28818".into()), window, cx));
+        root.update_in(cx, |r, window, cx| r.open_artifact("file_9001", Some("ch_28818".into()), window, cx));
         draw(cx);
         let file = root.read_with(cx, |r, cx| {
             r.panels.held.values().find_map(|p| match p {

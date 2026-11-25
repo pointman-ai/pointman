@@ -160,7 +160,7 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     // what's here: a thread's number, the Inbox, channels and DMs, people, actions
     let mut local: Vec<(i32, Item)> = vec![];
     if let Some(n) = thread_number(q) {
-        local.push((9, Item { id: format!("thread-{n}"), title: format!("Thread {n}"), detail: "Open it".into(), target: Target::Thread(format!("thr_{n}")) }));
+        local.push((9, Item { id: format!("thread-{n}"), title: format!("Thread {n}"), detail: "Open it".into(), target: Target::Thread(format!("ch_{n}")) }));
     }
     if let Some(s) = score("Inbox", q).filter(|s| *s >= 2) {
         local.push((s, inbox()));
@@ -218,7 +218,7 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     for c in &channels {
         for t in b.threads(&c.id) {
             if let Some(s) = score(&t.title, q).filter(|s| *s >= 2) {
-                let number = t.id.trim_start_matches("thr_");
+                let number = t.id.trim_start_matches("ch_");
                 threads.push((s, Item { id: format!("thread-{number}"), title: t.title.clone(), detail: format!("#{} · thread {number}", next_board::title(c)), target: Target::Thread(t.id.clone()) }));
             }
         }
@@ -262,7 +262,7 @@ impl Root {
                     self.area = Area::Thread;
                     self.reply.update(cx, |b, cx| b.focus(cx));
                 } else {
-                    self.status = format!("Couldn't find thread {} on this board", id.trim_start_matches("thr_"));
+                    self.status = format!("Couldn't find thread {} on this board", id.trim_start_matches("ch_"));
                 }
             }
             Target::Task(r) => {
@@ -349,10 +349,10 @@ mod tests {
         let vel = find("vel-44");
         assert_eq!(vel[0].target, Target::Task("VEL-44".into()), "{vel:?}");
         // a thread by its number, and by its title
-        assert_eq!(find("28818")[0].target, Target::Thread("thr_28818".into()));
-        assert!(find("release").iter().any(|i| i.target == Target::Thread("thr_31001".into())), "{:?}", find("release"));
+        assert_eq!(find("28818")[0].target, Target::Thread("ch_28818".into()));
+        assert!(find("release").iter().any(|i| i.target == Target::Thread("ch_31001".into())), "{:?}", find("release"));
         // a thread's title alone: it's first (keys-smoke-ax's g_search_jump_to types this)
-        assert_eq!(find("planning")[0].target, Target::Thread("thr_28818".into()), "{:?}", find("planning"));
+        assert_eq!(find("planning")[0].target, Target::Thread("ch_28818".into()), "{:?}", find("planning"));
         // a channel
         assert!(find("pm-vel").iter().any(|i| matches!(&i.target, Target::Channel(_)) && i.title == "pm-velocity"), "{:?}", find("pm-vel"));
         // an action by a word's start, not inside one
@@ -370,10 +370,10 @@ mod tests {
         let b = b.borrow();
         let (channels, me, people) = (b.channels(), b.me(), b.members());
         let face = |t: Target| face_of(&t, &channels, &me, &people).map(|m| (m.handle.clone(), m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_AGENT)));
-        assert_eq!(face(Target::Channel("ch_11".into())), Some(("airlane".into(), true)));
-        assert_eq!(face(Target::Channel("ch_10".into())), Some(("james-briggs".into(), false)));
+        assert_eq!(face(Target::Channel("grp_11".into())), Some(("airlane".into(), true)));
+        assert_eq!(face(Target::Channel("grp_10".into())), Some(("james-briggs".into(), false)));
         assert_eq!(face(Target::Profile("velocity".into())), Some(("velocity".into(), true)));
         // a channel that isn't a DM has no face
-        assert_eq!(face(Target::Channel("ch_2".into())), None);
+        assert_eq!(face(Target::Channel("grp_2".into())), None);
     }
 }

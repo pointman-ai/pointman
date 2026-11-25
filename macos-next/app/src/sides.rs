@@ -486,7 +486,7 @@ impl Root {
             else {
                 continue;
             };
-            let (thread, root) = (format!("thr_{thread}"), format!("post_{root}"));
+            let (thread, root) = (format!("ch_{thread}"), format!("post_{root}"));
             let Some(key) = self.panels.ids.iter().find(|(_, v)| v.as_str() == id).and_then(|(t, _)| self.panels.key_of(*t)) else { continue };
             if self.panel_thread(&key).as_deref() != Some(thread.as_str()) {
                 continue;

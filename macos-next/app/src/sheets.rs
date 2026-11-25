@@ -1516,14 +1516,14 @@ mod tests {
     fn new_thread_by_its_keys_posts_in_the_open_channel_and_opens_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, |_| {});
         root.update(cx, |r, _| {
-            r.open_place(Place::Channel("ch_3".into()));
+            r.open_place(Place::Channel("grp_3".into()));
             r.area = Area::List;
         });
         draw(cx);
-        let before = fixture.borrow().threads("ch_3").len();
+        let before = fixture.borrow().threads("grp_3").len();
         press(cx, "cmd-n");
         assert_eq!(kind(&root, cx), Some(Kind::Thread), "⌘N");
-        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().channel.clone()).as_deref(), Some("ch_3"), "the open channel");
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().channel.clone()).as_deref(), Some("grp_3"), "the open channel");
         let (label, _, focused) = node(cx, A_SHEET_FIELD0).expect("the title's node");
         assert!(label == "Title" && focused, "the keys in the title");
         assert_eq!(node(cx, A_SHEET_WHERE).map(|n| n.0).as_deref(), Some("Post in pm-pointman"));
@@ -1549,13 +1549,13 @@ mod tests {
         press(cx, "backspace");
         press(cx, "cmd-enter");
         assert_eq!(kind(&root, cx), None, "posted: the sheet closes");
-        let list = fixture.borrow().threads("ch_3");
+        let list = fixture.borrow().threads("grp_3");
         assert_eq!(list.len(), before + 1);
         let made = list[0].clone();
         assert_eq!(made.title, "Launch plan");
         assert_eq!(next_board::post_text(&fixture.borrow().posts(&made.id)[0]), "Who's on it?\nMe.");
         assert_eq!(open_thread(&root, cx).as_deref(), Some(made.id.as_str()), "and it opens");
-        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel("ch_3".into()), Area::Thread)));
+        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel("grp_3".into()), Area::Thread)));
         // the draft went with it
         press(cx, "cmd-n");
         assert_eq!(values(&root, cx), ["", ""]);
@@ -1568,7 +1568,7 @@ mod tests {
     fn new_thread_takes_files_keeps_them_on_esc_and_its_first_post_names_them(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, |_| {});
         root.update(cx, |r, _| {
-            r.open_place(Place::Channel("ch_3".into()));
+            r.open_place(Place::Channel("grp_3".into()));
             r.area = Area::List;
         });
         draw(cx);
@@ -1598,7 +1598,7 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().files.len()), 1, "kept with the draft");
         press(cx, "cmd-enter");
         assert_eq!(kind(&root, cx), None, "posted");
-        let made = fixture.borrow().threads("ch_3")[0].clone();
+        let made = fixture.borrow().threads("grp_3")[0].clone();
         assert_eq!(made.title, "With files");
         let first = fixture.borrow().posts(&made.id)[0].clone();
         assert!(next_board::post_text(&first).contains("plan.txt"), "its first post names the file: {}", next_board::post_text(&first));
@@ -1620,7 +1620,7 @@ mod tests {
             done
         };
         root.update(cx, |r, _| {
-            r.open_place(Place::Channel("ch_3".into()));
+            r.open_place(Place::Channel("grp_3".into()));
             r.area = Area::List;
         });
         draw(cx);
@@ -1632,7 +1632,7 @@ mod tests {
         assert!(click(&root, cx, A_SHEET_WHERE), "a click opens its list");
         let listed: Vec<String> = (0..channels.len()).filter_map(|i| node(cx, A_SHEET_ROW0 + i as u64).map(|n| n.0)).collect();
         assert_eq!(listed, channels.iter().map(place_name).collect::<Vec<_>>(), "every channel");
-        let here = channels.iter().position(|c| c.id == "ch_3").unwrap();
+        let here = channels.iter().position(|c| c.id == "grp_3").unwrap();
         let ticked = cx.update(|window, cx| {
             next_ui::a11y::nodes(cx, window.window_handle().window_id()).into_iter().find(|(n, _)| n.0 == A_SHEET_ROW0 + here as u64).map(|(_, n)| n.is_selected())
         });
@@ -1640,7 +1640,7 @@ mod tests {
         press(cx, "escape");
         assert_eq!(kind(&root, cx), Some(Kind::Thread), "Esc shuts the list, not the sheet");
         assert!(node(cx, A_SHEET_ROW0).is_none());
-        let other = channels.iter().position(|c| c.id != "ch_3" && !next_board::is_dm(c)).unwrap();
+        let other = channels.iter().position(|c| c.id != "grp_3" && !next_board::is_dm(c)).unwrap();
         let id = channels[other].id.clone();
         assert!(click(&root, cx, A_SHEET_WHERE));
         assert!(click(&root, cx, A_SHEET_ROW0 + other as u64), "a channel from the list");
@@ -1661,7 +1661,7 @@ mod tests {
         let (root, cx, fixture) = window(cx, |b| b.create_refuse = Some("This device is offline.".into()));
         // not in a channel: the first that isn't a DM
         press(cx, "cmd-n");
-        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().channel.clone()).as_deref(), Some("ch_2"));
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().channel.clone()).as_deref(), Some("grp_2"));
         typed(cx, "Plan");
         press(cx, "tab");
         typed(cx, "Words");
@@ -1680,7 +1680,7 @@ mod tests {
         fixture.borrow_mut().create_refuse = None;
         press(cx, "cmd-enter");
         assert_eq!(kind(&root, cx), None, "posted once core takes it");
-        assert_eq!(fixture.borrow().threads("ch_2")[0].title, "Plan");
+        assert_eq!(fixture.borrow().threads("grp_2")[0].title, "Plan");
     }
 
     #[gpui::test]
@@ -1743,7 +1743,7 @@ mod tests {
         press(cx, "enter");
         assert_eq!(kind(&root, cx), None, "opened");
         assert_eq!(fixture.borrow().channels().len(), n, "the DM you had");
-        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel("ch_11".into()), Area::List)));
+        root.read_with(cx, |r, _| assert_eq!((r.place.clone(), r.area), (Place::Channel("grp_11".into()), Area::List)));
         // someone you've no DM with: a new one
         press(cx, "shift-cmd-n");
         typed(cx, "vel23");

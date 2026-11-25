@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(toggle("mem_3", &picks).unwrap().len(), 7);
         assert_eq!(toggle("mem_9", &picks[..2]), Some(vec!["mem_1".into(), "mem_2".into(), "mem_9".into()]));
         let rows: Vec<Row> = (1..=9).map(|i| Row { member: format!("mem_{i}"), handle: format!("a{i}"), name: format!("A{i}"), machine: None, here: None }).collect();
-        let mut k = Picker::new("thr_1", Some("Ideas"), rows, None);
+        let mut k = Picker::new("ch_1", Some("Ideas"), rows, None);
         assert_eq!(k.title, "Start a call in \u{201c}Ideas\u{201d}");
         for i in 0..8 {
             k.tick(i);
@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn its_keys_move_tick_start_and_close() {
         let posts = [post("mem_16", "2026-11-12T10:02:00Z")];
-        let mut k = Picker::new("thr_1", None, rows(&posts, &members()), None);
+        let mut k = Picker::new("ch_1", None, rows(&posts, &members()), None);
         assert_eq!(k.title, "Start a call");
         assert_eq!(k.picked(), ["mem_16"], "loupe posted here: ticked");
         assert_eq!(k.key(&ks("k")), Asked::Nothing);
@@ -519,11 +519,11 @@ mod tests {
         assert_eq!(k.picked(), [k.rows[1].member.as_str()], "a click on a row ticks it");
     }
 
-    /// The fixture board: "VEL-29 shell" (thr_30001) has velocity's posts, so velocity is first and ticked.
+    /// The fixture board: "VEL-29 shell" (ch_30001) has velocity's posts, so velocity is first and ticked.
     #[test]
     fn the_fixtures_shell_thread_puts_velocity_first() {
         let b = next_board::FixtureBoard::new();
-        let rows = rows(&b.posts("thr_30001"), &b.members());
+        let rows = rows(&b.posts("ch_30001"), &b.members());
         assert_eq!(rows.first().map(|r| r.handle.as_str()), Some("velocity"), "{rows:?}");
         assert_eq!(first_picks(&rows).first().map(String::as_str), Some(rows[0].member.as_str()));
         assert!(rows.iter().all(|r| r.handle != "mac"));

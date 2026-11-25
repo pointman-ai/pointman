@@ -1,7 +1,7 @@
 //! The fixture's calls (VEL-109): a live one in "VEL-29 shell" on mac-m4 (James Briggs and @velocity in it, @vel29-reply
 //! asked in and finishing a run), and an ended one in "Spike results". Its node takes a call at once and this device's
 //! pane attaches at once, so every act shows its end straight away: what's asked of core goes in `acts` as the live
-//! board would send it ("StartCall thr_1 mem_20805", "JoinCall call_3"), and with `refuse_writes` each is turned down
+//! board would send it ("StartCall ch_1 mem_20805", "JoinCall call_3"), and with `refuse_writes` each is turned down
 //! instead, its line ("Couldn't join the call: …") in `take_refused`. The call pane's feed is a [`ScriptedFeed`].
 
 use std::collections::HashMap;
@@ -16,10 +16,10 @@ use crate::{Board, FixtureBoard, from, iso, pb, unix_now};
 
 /// the fixture's live call, and its thread ("VEL-29 shell")
 pub const LIVE_CALL: &str = "call_3";
-pub const LIVE_THREAD: &str = "thr_30001";
+pub const LIVE_THREAD: &str = "ch_30001";
 /// an ended one (14 min, ended by James Briggs), and its thread ("Spike results")
 pub const ENDED_CALL: &str = "call_2";
-pub const ENDED_THREAD: &str = "thr_30002";
+pub const ENDED_THREAD: &str = "ch_30002";
 /// the busy agent in the live call (@vel29-reply, finishing a run in "Spike results")
 pub const BUSY_AGENT: &str = "mem_21026";
 /// dd-calls-start: each call's card, its post (Call.post): the live one's is in "VEL-29 shell", between its posts;
@@ -462,31 +462,31 @@ mod tests {
         let mut b = board();
         b.join_call(LIVE_CALL).unwrap();
         b.take_call_open();
-        b.start_call("thr_31003", &["mem_20805".into()]).unwrap();
+        b.start_call("ch_31003", &["mem_20805".into()]).unwrap();
         let s = store(&b);
         let mine = s.mine().unwrap();
-        assert_eq!((calls::thread_of(mine), calls::phase(mine)), ("thr_31003", calls::Phase::Live));
+        assert_eq!((calls::thread_of(mine), calls::phase(mine)), ("ch_31003", calls::Phase::Live));
         assert!(calls::member(mine, "mem_20805").is_some_and(|m| m.agent) && s.my_member().is_some());
-        assert_eq!(b.acts(), [format!("JoinCall {LIVE_CALL}"), "StartCall thr_31003 mem_20805".into(), format!("LeaveCall {LIVE_CALL}"), format!("JoinCall {}", mine.id)]);
+        assert_eq!(b.acts(), [format!("JoinCall {LIVE_CALL}"), "StartCall ch_31003 mem_20805".into(), format!("LeaveCall {LIVE_CALL}"), format!("JoinCall {}", mine.id)]);
         assert_eq!(b.take_call_open().as_deref(), Some(mine.id.as_str()));
         assert!(s.live(LIVE_THREAD).is_some(), "James Briggs is still in the other");
         // Start a Call… in a thread with a live call joins it; in your own call's, it comes forward
         let id = mine.id.clone();
-        b.start_call("thr_31003", &[]).unwrap();
+        b.start_call("ch_31003", &[]).unwrap();
         assert_eq!(b.take_call_open(), Some(id.clone()));
         assert_eq!(b.acts().len(), 4, "nothing asked");
-        assert_eq!(b.start_call("thr_nowhere", &[]), Err("That thread isn't on this board".into()));
+        assert_eq!(b.start_call("ch_nowhere", &[]), Err("That thread isn't on this board".into()));
         // just you, in a thread of your own: you leave, nobody's left, it ends
         b.leave_call();
         let s = store(&b);
-        assert!(s.mine().is_none() && s.live("thr_31003").is_none());
+        assert!(s.mine().is_none() && s.live("ch_31003").is_none());
         assert_eq!(s.call(&id).map(|c| c.end_reason.as_known()), Some(Some(pb::call::EndReason::END_REASON_EMPTY)));
     }
 
     #[test]
     fn show_in_call_and_end_for_everyone() {
         let mut b = board();
-        let post = b.posts("thr_30003")[0].clone();
+        let post = b.posts("ch_30003")[0].clone();
         assert_eq!(b.show_in_call(calls::show::post(&post), None), Err(calls::NOT_IN_CALL.into()));
         b.join_call(LIVE_CALL).unwrap();
         b.show_in_call(calls::show::post(&post), None).unwrap();
@@ -530,8 +530,8 @@ mod tests {
         b.join_call(LIVE_CALL).unwrap();
         assert!(store(&b).mine().is_none());
         assert_eq!(b.take_refused(), ["Couldn't join the call: not in this thread"]);
-        b.start_call("thr_31003", &[]).unwrap();
-        assert!(store(&b).live("thr_31003").is_none());
+        b.start_call("ch_31003", &[]).unwrap();
+        assert!(store(&b).live("ch_31003").is_none());
         assert_eq!(b.take_refused(), ["Couldn't start the call: not in this thread"]);
         b.refuse_writes(None);
         b.join_call(LIVE_CALL).unwrap();

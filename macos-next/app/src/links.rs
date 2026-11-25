@@ -50,8 +50,8 @@ pub fn parse(link: &str) -> Link {
     match host {
         // …/thread/40?post=1170: a number in a link, core's id in the app
         "thread" => match one.parse::<u64>() {
-            Ok(n) => Link::Thread { thread: format!("thr_{n}"), post: q("post").and_then(|p| p.parse::<u64>().ok()).map(|p| format!("post_{p}")) },
-            Err(_) if one.starts_with("thr_") => Link::Thread { thread: one.into(), post: q("post").map(|p| prefixed("post", &p)) },
+            Ok(n) => Link::Thread { thread: format!("ch_{n}"), post: q("post").and_then(|p| p.parse::<u64>().ok()).map(|p| format!("post_{p}")) },
+            Err(_) if one.starts_with("ch_") => Link::Thread { thread: one.into(), post: q("post").map(|p| prefixed("post", &p)) },
             Err(_) => Link::Unknown(link.into()),
         },
         "message" => one.parse::<u64>().map_or_else(|_| Link::Unknown(link.into()), |n| Link::Post(format!("post_{n}"))),
@@ -98,7 +98,7 @@ fn file_link(id: &str, v: Option<String>, t: Option<String>) -> Option<Link> {
     Some(Link::File { file, version, seek })
 }
 
-/// core's id from a number in a URL (40 -> thr_40); an id already is one
+/// core's id from a number in a URL (40 -> ch_40); an id already is one
 fn prefixed(prefix: &str, id: &str) -> String {
     if id.bytes().all(|b| b.is_ascii_digit()) { format!("{prefix}_{id}") } else { id.to_string() }
 }
@@ -141,10 +141,10 @@ mod tests {
 
     #[test]
     fn a_posts_references_read_as_what_they_name() {
-        assert_eq!(parse("pm:thread:thr_28818"), thread("thr_28818", None));
+        assert_eq!(parse("pm:thread:ch_28818"), thread("ch_28818", None));
         assert_eq!(parse("pm:post:post_42264"), Link::Post("post_42264".into()));
         assert_eq!(parse("pm:task:task_1898"), Link::Task("task_1898".into()));
-        assert_eq!(parse("pm:channel:ch_3"), Link::Channel("ch_3".into()));
+        assert_eq!(parse("pm:channel:grp_3"), Link::Channel("grp_3".into()));
         assert_eq!(parse("pm:file:file_2610"), Link::File { file: "file_2610".into(), version: None, seek: None });
         assert_eq!(parse("pm:member:velocity"), Link::NotHere { kind: "member".into(), id: "velocity".into() });
         assert_eq!(parse("pm:task:"), Link::Unknown("task".into()));
@@ -152,15 +152,15 @@ mod tests {
 
     #[test]
     fn the_boards_own_urls_read_as_the_mac_reads_them() {
-        assert_eq!(parse("pointman://thread/28818"), thread("thr_28818", None));
-        assert_eq!(parse("pointman://thread/28818?post=42264"), thread("thr_28818", Some("post_42264")));
-        assert_eq!(parse("pointman://thread/28818?post=42078&side=1"), thread("thr_28818", Some("post_42078")));
-        assert_eq!(parse("messageboard://thread/40"), thread("thr_40", None), "an older post's");
-        assert_eq!(parse("pointman-dev://thread/40"), thread("thr_40", None), "the Debug build's");
-        assert_eq!(parse("POINTMAN://thread/40"), thread("thr_40", None));
+        assert_eq!(parse("pointman://thread/28818"), thread("ch_28818", None));
+        assert_eq!(parse("pointman://thread/28818?post=42264"), thread("ch_28818", Some("post_42264")));
+        assert_eq!(parse("pointman://thread/28818?post=42078&side=1"), thread("ch_28818", Some("post_42078")));
+        assert_eq!(parse("messageboard://thread/40"), thread("ch_40", None), "an older post's");
+        assert_eq!(parse("pointman-dev://thread/40"), thread("ch_40", None), "the Debug build's");
+        assert_eq!(parse("POINTMAN://thread/40"), thread("ch_40", None));
         assert_eq!(parse("pointman://message/1170"), Link::Post("post_1170".into()));
         assert_eq!(parse("pointman://item/VEL-47"), Link::Task("VEL-47".into()));
-        assert_eq!(parse("pointman://channel/3"), Link::Channel("ch_3".into()));
+        assert_eq!(parse("pointman://channel/3"), Link::Channel("grp_3".into()));
         assert_eq!(parse("pointman://member/shipwright"), Link::NotHere { kind: "member".into(), id: "shipwright".into() });
         assert_eq!(parse("pointman://terminal/term_42"), Link::NotHere { kind: "terminal".into(), id: "term_42".into() });
         assert_eq!(parse("pointman://thread/abc"), Link::Unknown("pointman://thread/abc".into()));

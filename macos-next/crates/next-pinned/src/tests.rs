@@ -121,9 +121,9 @@ fn return_or_l_opens_the_selected_pin_where_it_opens(cx: &mut TestAppContext) {
     assert_eq!(
         *opened.borrow(),
         [
-            open("thr_28818", "post_37436", true),  // a side pin: its side thread beside its thread
-            open("thr_28818", "post_30065", false), // a post: where it is
-            open("thr_28818", "post_28818", false), // deleted since: its thread, at its start
+            open("ch_28818", "post_37436", true),  // a side pin: its side thread beside its thread
+            open("ch_28818", "post_30065", false), // a post: where it is
+            open("ch_28818", "post_28818", false), // deleted since: its thread, at its start
         ]
     );
     // what run says it does, by keys.toml's ids
@@ -136,7 +136,7 @@ fn return_or_l_opens_the_selected_pin_where_it_opens(cx: &mut TestAppContext) {
         })
     });
     let got = opened.borrow();
-    assert_eq!(&got[got.len() - 2..], [open("thr_28818", "post_37436", true), PinnedEvent::Unpin { post: "post_37436".into() }]);
+    assert_eq!(&got[got.len() - 2..], [open("ch_28818", "post_37436", true), PinnedEvent::Unpin { post: "post_37436".into() }]);
 }
 
 /// ⌫ (or ⇧P) unpins the selected pin: the window does the write; once it has, Pinned reads the board again and the
@@ -164,11 +164,11 @@ fn a_click_on_a_row_selects_and_opens_it(cx: &mut TestAppContext) {
     let at = v.read_with(cx, |v, _| *v.rects.borrow().get(&(A_ROW0 + 4)).unwrap());
     cx.simulate_click(at.center(), gpui::Modifiers::default());
     assert_eq!(picked(&v, cx).as_deref(), Some("post_17425"));
-    assert_eq!(*opened.borrow(), [open("thr_17421", "post_17425", true)]);
+    assert_eq!(*opened.borrow(), [open("ch_17421", "post_17425", true)]);
     cx.update(|window, cx| assert!(v.read(cx).has_keys(window, cx), "the keys come with the click"));
     // VoiceOver's press on a row does the same
     v.update(cx, |v, cx| assert!(v.act(&accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_ROW0 + 2), data: None }, cx)));
-    assert_eq!(opened.borrow().last(), Some(&open("thr_35001", "post_50000", false)));
+    assert_eq!(opened.borrow().last(), Some(&open("ch_35001", "post_50000", false)));
 }
 
 #[gpui::test]

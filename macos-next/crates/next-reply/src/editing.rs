@@ -240,13 +240,13 @@ mod tests {
         assert!(w.read_with(cx, |r, _| r.editing().is_none()).unwrap());
     }
 
-    /// your reply in thr_30001, to edit
+    /// your reply in ch_30001, to edit
     fn yours(board: &SharedBoard) -> String {
-        board.borrow_mut().reply("thr_30001", "frist try").unwrap().id
+        board.borrow_mut().reply("ch_30001", "frist try").unwrap().id
     }
 
     fn words_of(board: &SharedBoard, post: &str) -> String {
-        posts::editable_text(board.borrow().posts("thr_30001").iter().find(|p| p.id == post).unwrap())
+        posts::editable_text(board.borrow().posts("ch_30001").iter().find(|p| p.id == post).unwrap())
     }
 
     /// Edit…: the post's words in the box under "Editing your post"; Return saves them to the post, not as a new one,
@@ -255,18 +255,18 @@ mod tests {
     fn an_edit_opens_the_posts_words_and_return_saves_them_to_the_post(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
         let post = yours(&board);
-        w.update(cx, |r, _, cx| r.open(Target::thread("thr_30001"), cx)).unwrap();
+        w.update(cx, |r, _, cx| r.open(Target::thread("ch_30001"), cx)).unwrap();
         type_text(&w, cx, "half a reply");
-        let before = board.borrow().posts("thr_30001").len();
-        w.update(cx, |r, _, cx| r.edit("thr_30001", &post, "frist try", cx)).unwrap();
+        let before = board.borrow().posts("ch_30001").len();
+        w.update(cx, |r, _, cx| r.edit("ch_30001", &post, "frist try", cx)).unwrap();
         assert_eq!(text(&w, cx), "frist try");
         assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), EDITING);
         assert!(w.read_with(cx, |r, _| r.editing().is_some_and(|e| e.post == post)).unwrap());
         w.update(cx, |r, window, cx| r.input.update(cx, |t, cx| t.replace_text_in_range(Some(0..9), "first try", window, cx))).unwrap();
-        assert_eq!(w.read_with(cx, |r, _| r.drafts.text("thread-thr_30001")).unwrap(), "half a reply", "an edit isn't the draft");
+        assert_eq!(w.read_with(cx, |r, _| r.drafts.text("thread-ch_30001")).unwrap(), "half a reply", "an edit isn't the draft");
         press(&w, cx);
         assert_eq!(words_of(&board, &post), "first try", "saved to the post");
-        assert_eq!(board.borrow().posts("thr_30001").len(), before, "not sent as a new post");
+        assert_eq!(board.borrow().posts("ch_30001").len(), before, "not sent as a new post");
         assert_eq!(text(&w, cx), "half a reply", "the draft back");
         assert!(w.read_with(cx, |r, _| r.editing().is_none()).unwrap());
         assert_ne!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), EDITING);
@@ -278,28 +278,28 @@ mod tests {
     fn esc_leaves_the_post_as_it_was_and_empty_words_or_someone_elses_post_arent_saved(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
         let post = yours(&board);
-        w.update(cx, |r, _, cx| r.open(Target::thread("thr_30001"), cx)).unwrap();
-        w.update(cx, |r, _, cx| r.edit("thr_30001", &post, "frist try", cx)).unwrap();
+        w.update(cx, |r, _, cx| r.open(Target::thread("ch_30001"), cx)).unwrap();
+        w.update(cx, |r, _, cx| r.edit("ch_30001", &post, "frist try", cx)).unwrap();
         type_text(&w, cx, " and more");
         w.update(cx, |r, _, cx| r.escaped(cx)).unwrap();
         assert_eq!(words_of(&board, &post), "frist try", "as it was");
         assert_eq!(text(&w, cx), "");
         assert!(w.read_with(cx, |r, _| r.editing().is_none()).unwrap());
         // empty words
-        w.update(cx, |r, _, cx| r.edit("thr_30001", &post, "", cx)).unwrap();
+        w.update(cx, |r, _, cx| r.edit("ch_30001", &post, "", cx)).unwrap();
         press(&w, cx);
         assert!(w.read_with(cx, |r, _| r.editing().is_some() && r.error.as_deref().is_some_and(|e| e.contains("needs some words"))).unwrap());
         assert_eq!(words_of(&board, &post), "frist try");
         assert!(w.update(cx, |r, _, cx| r.cancel_edit(cx)).unwrap());
         assert!(!w.update(cx, |r, _, cx| r.cancel_edit(cx)).unwrap(), "nothing to leave");
         // velocity's post: the board says no, the words stay
-        let theirs = board.borrow().posts("thr_30001").iter().find(|p| !board.borrow().is_mine(p)).unwrap().id.clone();
-        w.update(cx, |r, _, cx| r.edit("thr_30001", &theirs, "mine now", cx)).unwrap();
+        let theirs = board.borrow().posts("ch_30001").iter().find(|p| !board.borrow().is_mine(p)).unwrap().id.clone();
+        w.update(cx, |r, _, cx| r.edit("ch_30001", &theirs, "mine now", cx)).unwrap();
         press(&w, cx);
         assert!(w.read_with(cx, |r, _| r.error.as_deref() == Some("You can only edit your own posts")).unwrap());
         assert_eq!(text(&w, cx), "mine now");
         // another thread opened: the edit is left
-        w.update(cx, |r, _, cx| r.open(Target::thread("thr_28818"), cx)).unwrap();
+        w.update(cx, |r, _, cx| r.open(Target::thread("ch_28818"), cx)).unwrap();
         assert!(w.read_with(cx, |r, _| r.editing().is_none()).unwrap());
     }
 
@@ -307,7 +307,7 @@ mod tests {
     #[gpui::test]
     fn slash_reads_the_boards_commands_again(cx: &mut TestAppContext) {
         let (w, _) = setup(cx);
-        w.update(cx, |r, _, cx| r.open(Target::thread("thr_30001"), cx)).unwrap();
+        w.update(cx, |r, _, cx| r.open(Target::thread("ch_30001"), cx)).unwrap();
         w.update(cx, |r, _, _| r.picker.commands.clear()).unwrap();
         type_text(&w, cx, "/");
         assert!(w.read_with(cx, |r, _| !r.picker.commands.is_empty()).unwrap(), "read again on /");

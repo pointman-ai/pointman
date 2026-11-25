@@ -250,8 +250,8 @@ mod tests {
 
     #[test]
     fn a_draft_is_the_vault_name_and_value_or_why_not() {
-        let d = rota().draft("work", "sk-ant-abc", vec!["boardsmith".into()], Some("thr_1".into())).expect("it'll do");
-        assert_eq!((d.name.as_str(), d.value.as_str(), d.access.clone(), d.thread.clone()), ("rota.work", "sk-ant-abc", vec!["boardsmith".to_string()], Some("thr_1".into())));
+        let d = rota().draft("work", "sk-ant-abc", vec!["boardsmith".into()], Some("ch_1".into())).expect("it'll do");
+        assert_eq!((d.name.as_str(), d.value.as_str(), d.access.clone(), d.thread.clone()), ("rota.work", "sk-ant-abc", vec!["boardsmith".to_string()], Some("ch_1".into())));
         assert_eq!(rota().draft("", "sk-ant-abc", vec![], None).err().as_deref(), Some("It needs a label, like work."));
         assert_eq!(rota().draft("Work", "sk-ant-abc", vec![], None).err().as_deref(), Some("A label is lowercase letters, digits, - and _."));
         assert_eq!(rota().draft("work", "", vec![], None).err().as_deref(), Some("It needs a value."));

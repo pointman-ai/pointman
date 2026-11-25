@@ -146,10 +146,10 @@ mod tests {
     #[gpui::test]
     fn a_thread_link_from_outside_opens_the_thread_at_its_post(cx: &mut TestAppContext) {
         let (root, cx) = window(cx);
-        let posts = root.read_with(cx, |r, _| r.board.borrow().posts("thr_28818"));
+        let posts = root.read_with(cx, |r, _| r.board.borrow().posts("ch_28818"));
         let n = posts[1].id.trim_start_matches("post_").to_string();
         from_outside(&root, cx, &[&format!("pointman://thread/28818?post={n}")]);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"));
         assert_eq!(root.read_with(cx, |r, _| (r.post_ix, r.area)), (Some(1), Area::Thread), "its post selected");
         assert!(root.read_with(cx, |r, _| r.outside.is_empty()));
         assert_eq!(cx.opened_url(), None, "nothing handed to the browser");
@@ -158,10 +158,10 @@ mod tests {
     #[gpui::test]
     fn a_post_link_from_outside_opens_its_thread_with_the_post_selected(cx: &mut TestAppContext) {
         let (root, cx) = window(cx);
-        let posts = root.read_with(cx, |r, _| r.board.borrow().posts("thr_17421"));
+        let posts = root.read_with(cx, |r, _| r.board.borrow().posts("ch_17421"));
         let n = posts[0].id.trim_start_matches("post_").to_string();
         from_outside(&root, cx, &[&format!("pointman://message/{n}")]);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_17421"));
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_17421"));
         assert_eq!(root.read_with(cx, |r, _| (r.post_ix, r.area)), (Some(0), Area::Thread));
     }
 
@@ -180,7 +180,7 @@ mod tests {
                 .collect()
         });
         assert_eq!(cards, ["VEL-32"]);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "the thread stays beside it");
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"), "the thread stays beside it");
     }
 
     #[gpui::test]
@@ -267,14 +267,14 @@ mod tests {
         use next_board::Board as _;
         let mut root_id = String::new();
         let board = next_board::fixture_with(|b| {
-            root_id = b.posts("thr_28818")[1].id.clone();
-            b.add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+            root_id = b.posts("ch_28818")[1].id.clone();
+            b.add_side("ch_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
         });
-        let reply = board.borrow().side_posts("thr_28818", &root_id)[2].id.clone();
+        let reply = board.borrow().side_posts("ch_28818", &root_id)[2].id.clone();
         let (root, cx) = window_on(board, cx);
         from_outside(&root, cx, &[&format!("pointman://thread/28818?post={}", reply.trim_start_matches("post_"))]);
         cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"));
         let sides: Vec<(String, Option<String>)> = root.read_with(cx, |r, cx| {
             let held = r.panels.held.values().filter_map(|p| match p {
                 panels::Panel::Side(s) => Some(s),
@@ -301,9 +301,9 @@ mod tests {
     fn a_side_threads_reply_link_lands_on_it_once_the_replies_come(cx: &mut TestAppContext) {
         use next_board::Board as _;
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        let root_id = fixture.borrow().posts("thr_28818")[1].id.clone();
-        fixture.borrow_mut().add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
-        let reply = fixture.borrow().side_posts("thr_28818", &root_id)[2].id.clone();
+        let root_id = fixture.borrow().posts("ch_28818")[1].id.clone();
+        fixture.borrow_mut().add_side("ch_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+        let reply = fixture.borrow().side_posts("ch_28818", &root_id)[2].id.clone();
         fixture.borrow_mut().sides_later = true;
         let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = window_on(board, cx);
@@ -339,13 +339,13 @@ mod tests {
     fn a_side_thread_opened_with_its_button_shows_its_replies_once_they_come(cx: &mut TestAppContext) {
         use next_board::Board as _;
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        let root_id = fixture.borrow().posts("thr_28818")[1].id.clone();
-        fixture.borrow_mut().add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+        let root_id = fixture.borrow().posts("ch_28818")[1].id.clone();
+        fixture.borrow_mut().add_side("ch_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
         fixture.borrow_mut().sides_later = true;
         let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = window_on(board, cx);
         from_outside(&root, cx, &["pointman://thread/28818"]);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"));
         let posts = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the thread's posts");
         cx.update(|_, cx| {
             let ctx = posts.read(cx).ctx().clone();

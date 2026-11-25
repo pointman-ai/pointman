@@ -142,20 +142,20 @@ mod tests {
                    "blocks": [{"id": "block_1", "text": {"markdown": words}}]})
         };
         let linked = json!({"members": [{"id": "mem_7", "kind": "KIND_AGENT", "handle": "velocity", "name": "Velocity"}],
-                            "threads": [{"id": "thr_3", "title": "Planning", "channel": {"id": "ch_2"}}],
-                            "channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]});
+                            "threads": [{"id": "ch_3", "title": "Planning", "channel": {"id": "grp_2"}}],
+                            "channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]});
         let (url, _) = next_device::stand_in::core(move |method, path, _| {
             let path = path.split('?').next().unwrap().to_string();
             seen.lock().unwrap().push(format!("{method} {path}"));
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", p) if p.ends_with("/inbox") => (200, json!({"unread": 1, "linked": linked, "items": [
-                    {"post": post("post_12", "thr_3", "mem_7", "@james look"), "why": "WHY_MENTION", "unread": true, "alert": true},
-                    {"post": post("post_11", "thr_3", "mem_7", "Thanks"), "why": "WHY_REPLY"}]})),
+                    {"post": post("post_12", "ch_3", "mem_7", "@james look"), "why": "WHY_MENTION", "unread": true, "alert": true},
+                    {"post": post("post_11", "ch_3", "mem_7", "Thanks"), "why": "WHY_REPLY"}]})),
                 ("GET", p) if p.ends_with("/needsYou") => (200, json!({"linked": linked, "items": [
-                    {"kind": "KIND_DECISION", "post": post("post_10", "thr_3", "mem_7", "Pick one")}]})),
+                    {"kind": "KIND_DECISION", "post": post("post_10", "ch_3", "mem_7", "Pick one")}]})),
                 ("GET", p) if p.ends_with("/asked") => (200, json!({"linked": linked, "items": [
-                    {"kind": "KIND_QUESTION", "post": post("post_9", "thr_3", "mem_7", "Which?")}]})),
+                    {"kind": "KIND_QUESTION", "post": post("post_9", "ch_3", "mem_7", "Which?")}]})),
                 ("GET", p) if p.ends_with("/needRecords") => (200, json!({"needRecords": [
                     {"id": "mac-m4/sessions/scene/perm", "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION", "alert": true, "version": 2}]})),
                 _ => (200, json!({})),
@@ -188,10 +188,10 @@ mod tests {
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", p) if p.ends_with("/needsYou") => (200, json!({"items": [
-                    {"kind": "KIND_DECISION", "post": {"id": "post_10", "thread": {"id": "thr_3"}}},
-                    {"kind": "KIND_DECISION", "post": {"id": "post_11", "thread": {"id": "thr_3"}}}]})),
+                    {"kind": "KIND_DECISION", "post": {"id": "post_10", "channel": {"id": "ch_3"}}},
+                    {"kind": "KIND_DECISION", "post": {"id": "post_11", "channel": {"id": "ch_3"}}}]})),
                 ("GET", p) if p.ends_with("/asked") => (200, json!({"items": [
-                    {"kind": "KIND_QUESTION", "post": {"id": "post_10", "thread": {"id": "thr_3"}}}]})),
+                    {"kind": "KIND_QUESTION", "post": {"id": "post_10", "channel": {"id": "ch_3"}}}]})),
                 ("POST", p) => {
                     let said = json!({"path": p, "body": body});
                     seen.lock().unwrap().push(said.clone());
@@ -222,12 +222,12 @@ mod tests {
     fn a_scratch_board_withholds_a_clear_outside_its_thread() {
         let (url, _) = next_device::stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
             ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-            ("GET", p) if p.ends_with("/posts/post_10") => (200, json!({"post": {"id": "post_10", "thread": {"id": "thr_3"}}})),
+            ("GET", p) if p.ends_with("/posts/post_10") => (200, json!({"post": {"id": "post_10", "channel": {"id": "ch_3"}}})),
             _ => (200, json!({})),
         });
-        let mut b = LiveBoard::open(&url, "tok").with_writes(pointman_client::Writes::Thread("thr_43983".into()));
+        let mut b = LiveBoard::open(&url, "tok").with_writes(pointman_client::Writes::Thread("ch_43983".into()));
         let got = b.clear_needs_you("post_10", false);
-        assert!(got.as_ref().is_err_and(|why| why.contains("thr_43983")), "{got:?}");
+        assert!(got.as_ref().is_err_and(|why| why.contains("ch_43983")), "{got:?}");
     }
 
     /// Asked of you and the records that core turns down don't take the inbox with them.
@@ -236,7 +236,7 @@ mod tests {
         let (url, _) = next_device::stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
             ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
             ("GET", p) if p.ends_with("/inbox") => (200, json!({"items": [
-                {"post": {"id": "post_5", "thread": {"id": "thr_1"}}, "why": "WHY_DM", "unread": true, "alert": true}]})),
+                {"post": {"id": "post_5", "channel": {"id": "ch_1"}}, "why": "WHY_DM", "unread": true, "alert": true}]})),
             ("GET", p) if p.ends_with("/asked") || p.ends_with("/needRecords") => (500, json!({"error": {"message": "down"}})),
             _ => (200, json!({})),
         });

@@ -196,7 +196,7 @@ mod tests {
     fn the_activity_line_counts_and_names_channels() {
         let none: pb::GetProfileResponse = from(json!({"profile": {"posts": 0}}));
         assert_eq!(activity_line(&none), "No posts you can see yet.");
-        let one: pb::GetProfileResponse = from(json!({"profile": {"posts": 1, "channels": [{"channel": {"id": "ch_2", "name": "pm-velocity"}, "posts": 1}]}}));
+        let one: pb::GetProfileResponse = from(json!({"profile": {"posts": 1, "channels": [{"channel": {"id": "grp_2", "name": "pm-velocity"}, "posts": 1}]}}));
         assert_eq!(activity_line(&one), "1 post, mostly in #pm-velocity");
     }
 

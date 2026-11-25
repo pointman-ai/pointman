@@ -391,8 +391,8 @@ mod tests {
         let run = b.run_place("run_9301").expect("a recent run is known at once").expect("on the board");
         assert_eq!(run_link(&run).as_deref(), Some("pm:post:post_42260"));
         assert_eq!(b.run_place("run_1"), Some(Err(RUN_GONE.to_string())));
-        let bare: crate::pb::Run = crate::from(serde_json::json!({"id": "run_2", "thread": {"id": "thr_40"}}));
-        assert_eq!(run_link(&bare).as_deref(), Some("pm:thread:thr_40"), "no trigger: its thread");
+        let bare: crate::pb::Run = crate::from(serde_json::json!({"id": "run_2", "channel": {"id": "ch_40"}}));
+        assert_eq!(run_link(&bare).as_deref(), Some("pm:thread:ch_40"), "no trigger: its thread");
         let none: crate::pb::Run = crate::from(serde_json::json!({"id": "run_3"}));
         assert_eq!(run_link(&none), None);
     }
@@ -415,50 +415,50 @@ mod tests {
     #[test]
     fn rename_is_for_whoever_started_it_and_shows_at_once() {
         let mut b = board();
-        b.set_started_by("thr_28818", "someone-else");
-        assert_eq!(b.rename_thread("thr_28818", "New name"), Err(ONLY_AUTHOR.into()));
+        b.set_started_by("ch_28818", "someone-else");
+        assert_eq!(b.rename_thread("ch_28818", "New name"), Err(ONLY_AUTHOR.into()));
         assert!(b.acts().is_empty(), "nothing sent");
-        b.set_started_by("thr_28818", &b.me());
-        assert_eq!(b.rename_thread("thr_28818", "  "), Err(EMPTY_TITLE.into()));
-        b.rename_thread("thr_28818", "  Planning, again ").unwrap();
-        assert_eq!(thread(&b, "thr_28818").title, "Planning, again");
-        assert_eq!(b.acts(), ["UpdateThread thr_28818 title=Planning, again"]);
+        b.set_started_by("ch_28818", &b.me());
+        assert_eq!(b.rename_thread("ch_28818", "  "), Err(EMPTY_TITLE.into()));
+        b.rename_thread("ch_28818", "  Planning, again ").unwrap();
+        assert_eq!(thread(&b, "ch_28818").title, "Planning, again");
+        assert_eq!(b.acts(), ["UpdateThread ch_28818 title=Planning, again"]);
     }
 
     #[test]
     fn a_rename_core_turns_down_is_put_back_with_its_words() {
         let mut b = board();
-        b.set_started_by("thr_28818", &b.me());
-        let was = thread(&b, "thr_28818").title;
+        b.set_started_by("ch_28818", &b.me());
+        let was = thread(&b, "ch_28818").title;
         b.refuse_writes(Some("core is down"));
-        b.rename_thread("thr_28818", "Gone wrong").unwrap();
-        assert_eq!(thread(&b, "thr_28818").title, "Gone wrong", "at once");
+        b.rename_thread("ch_28818", "Gone wrong").unwrap();
+        assert_eq!(thread(&b, "ch_28818").title, "Gone wrong", "at once");
         assert_eq!(b.take_refused(), ["Couldn't rename: core is down"]);
-        assert_eq!(thread(&b, "thr_28818").title, was, "back");
+        assert_eq!(thread(&b, "ch_28818").title, was, "back");
     }
 
     #[test]
     fn archive_and_unarchive_show_at_once_and_say_who() {
         let mut b = board();
-        b.archive_thread("thr_28818", true).unwrap();
-        let t = thread(&b, "thr_28818");
+        b.archive_thread("ch_28818", true).unwrap();
+        let t = thread(&b, "ch_28818");
         assert!(archived(&t));
         assert_eq!(archived_line(&t, &b.me()), "Archived by you");
         // an archived thread keeps its title
-        b.set_started_by("thr_28818", &b.me());
-        assert_eq!(b.rename_thread("thr_28818", "x"), Err("Archived by you: unarchive it first".into()));
-        b.archive_thread("thr_28818", false).unwrap();
-        assert!(!archived(&thread(&b, "thr_28818")));
-        assert_eq!(b.acts(), ["ArchiveThread thr_28818", "RestoreThread thr_28818"]);
+        b.set_started_by("ch_28818", &b.me());
+        assert_eq!(b.rename_thread("ch_28818", "x"), Err("Archived by you: unarchive it first".into()));
+        b.archive_thread("ch_28818", false).unwrap();
+        assert!(!archived(&thread(&b, "ch_28818")));
+        assert_eq!(b.acts(), ["ArchiveThread ch_28818", "RestoreThread ch_28818"]);
     }
 
     #[test]
     fn an_archive_core_turns_down_comes_back_open() {
         let mut b = board();
         b.refuse_writes(Some("no"));
-        b.archive_thread("thr_17421", true).unwrap();
+        b.archive_thread("ch_17421", true).unwrap();
         assert_eq!(b.take_refused(), ["Couldn't archive it: no"]);
-        assert!(!archived(&thread(&b, "thr_17421")));
+        assert!(!archived(&thread(&b, "ch_17421")));
     }
 
     #[test]
@@ -466,37 +466,37 @@ mod tests {
         let mut b = board();
         b.workspace.role = pb::member::Role::ROLE_GUEST;
         assert!(!b.can_archive());
-        assert_eq!(b.archive_thread("thr_17421", true), Err(GUESTS.into()));
+        assert_eq!(b.archive_thread("ch_17421", true), Err(GUESTS.into()));
         assert!(b.acts().is_empty());
     }
 
     #[test]
     fn stop_auto_sync_deletes_its_sync_and_its_line_goes() {
         let mut b = board();
-        assert_eq!(b.stop_sync("thr_17421"), Err(NO_SYNC.into()));
-        b.set_sync("thr_17421", "sync_4", "renders/today");
-        b.stop_sync("thr_17421").unwrap();
-        assert!(thread(&b, "thr_17421").sync.as_option().is_none());
+        assert_eq!(b.stop_sync("ch_17421"), Err(NO_SYNC.into()));
+        b.set_sync("ch_17421", "sync_4", "renders/today");
+        b.stop_sync("ch_17421").unwrap();
+        assert!(thread(&b, "ch_17421").sync.as_option().is_none());
         assert_eq!(b.acts(), ["DeleteSync sync_4"]);
         // turned down: the sync is back
-        b.set_sync("thr_17421", "sync_5", "renders/today");
+        b.set_sync("ch_17421", "sync_5", "renders/today");
         b.refuse_writes(Some("offline"));
-        b.stop_sync("thr_17421").unwrap();
+        b.stop_sync("ch_17421").unwrap();
         assert_eq!(b.take_refused(), ["Couldn't stop the sync: offline"]);
-        assert_eq!(thread(&b, "thr_17421").sync.as_option().and_then(|s| s.id.clone()).as_deref(), Some("sync_5"));
+        assert_eq!(thread(&b, "ch_17421").sync.as_option().and_then(|s| s.id.clone()).as_deref(), Some("sync_5"));
     }
 
     #[test]
     fn stop_the_agent_stops_the_run_at_work_here() {
         let mut b = board();
-        b.set_status("thr_17421", vec![]);
-        assert_eq!(b.stop_agent("thr_17421"), Err(NO_AGENT.into()));
-        b.set_status("thr_17421", vec![
-            line(Some("run_8"), "STATE_WORKING", Some("thr_1")),
+        b.set_status("ch_17421", vec![]);
+        assert_eq!(b.stop_agent("ch_17421"), Err(NO_AGENT.into()));
+        b.set_status("ch_17421", vec![
+            line(Some("run_8"), "STATE_WORKING", Some("ch_1")),
             line(None, "STATE_WAITING", None),
             line(Some("run_9"), "STATE_QUIET", None),
         ]);
-        b.stop_agent("thr_17421").unwrap();
+        b.stop_agent("ch_17421").unwrap();
         assert_eq!(b.acts(), ["StopRun run_9"], "not the run at work in another thread");
     }
 
@@ -504,9 +504,9 @@ mod tests {
     fn a_rows_needs_posts_are_its_threads_from_both_lists_once() {
         use crate::notify::{Item, Why};
         let item = |post: &str, thread: &str| Item { post: post.into(), thread: thread.into(), why: Why::Decision, ..Item::default() };
-        let needs = [item("post_1", "thr_1"), item("post_2", "thr_2")];
-        let asked = [item("post_1", "thr_1"), item("post_3", "thr_1")];
-        assert_eq!(needs_posts(&needs, &asked, "thr_1"), ["post_1", "post_3"]);
+        let needs = [item("post_1", "ch_1"), item("post_2", "ch_2")];
+        let asked = [item("post_1", "ch_1"), item("post_3", "ch_1")];
+        assert_eq!(needs_posts(&needs, &asked, "ch_1"), ["post_1", "post_3"]);
     }
 
     #[test]
@@ -562,15 +562,15 @@ mod tests {
         let channel = b.threads.iter().find(|(_, t)| t.id == thread.id).map(|(c, _)| c.clone()).expect("its channel");
         b.find_mention(&channel, "");
         assert!(matches!(b.take_mention(&channel), Some(Ok(Some(_)))), "its channel's mention");
-        assert!(mentions_request("ch_2", "").get("thread").is_none());
+        assert!(mentions_request("grp_2", "").get("thread").is_none());
         assert_eq!(first_mention(&serde_json::json!({"unreadMentions": [{"post": {"id": "post_4"}}]})).as_deref(), Some("post_4"));
         assert_eq!(first_mention(&serde_json::json!({})), None);
     }
 
     #[test]
     fn running_run_skips_offline_and_elsewhere() {
-        let lines = [line(Some("run_1"), "STATE_OFFLINE", None), line(Some("run_2"), "STATE_WORKING", Some("thr_9")), line(Some("run_3"), "STATE_WORKING", Some("thr_5"))];
-        assert_eq!(running_run(&lines, "thr_5").as_deref(), Some("run_3"));
-        assert_eq!(running_run(&lines[..2], "thr_5"), None);
+        let lines = [line(Some("run_1"), "STATE_OFFLINE", None), line(Some("run_2"), "STATE_WORKING", Some("ch_9")), line(Some("run_3"), "STATE_WORKING", Some("ch_5"))];
+        assert_eq!(running_run(&lines, "ch_5").as_deref(), Some("run_3"));
+        assert_eq!(running_run(&lines[..2], "ch_5"), None);
     }
 }

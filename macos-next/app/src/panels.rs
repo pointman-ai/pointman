@@ -3032,7 +3032,7 @@ impl Root {
     /// A thread's title, wherever it is.
     /// a popped-out trace's panel: "Trace: " and its thread's title
     fn trace_title(&self, thread: &str) -> String {
-        format!("Trace: {}", self.thread_title(thread).unwrap_or_else(|| thread.trim_start_matches("thr_").to_string()))
+        format!("Trace: {}", self.thread_title(thread).unwrap_or_else(|| thread.trim_start_matches("ch_").to_string()))
     }
 
     /// Keeps an eye on a trace navigator: ⌥↩ (or its button) pops its trace out into a panel here.
@@ -4817,7 +4817,7 @@ mod tests {
             "tree": {"split": {"axis": "h", "ratio": 0.5,
                 "first": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread"}}}},
                 "second": {"leaf": {"_0": {"id": "B2222222-2222-4222-8222-222222222222", "content": {"kind": "thread", "thread": 28818,
-                    "pane": {"kind": "thread", "thread": "thr_28818", "opened_by": "board", "state": {"post": 3},
+                    "pane": {"kind": "thread", "thread": "ch_28818", "opened_by": "board", "state": {"post": 3},
                              "instructions": "Ship what's green."}}}}}}},
             "focused": "B2222222-2222-4222-8222-222222222222",
             "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
@@ -4847,13 +4847,13 @@ mod tests {
         });
         assert_eq!(
             pane(&root, cx),
-            Some(serde_json::json!({"kind": "thread", "thread": "thr_28818", "opened_by": "board", "state": {"post": 3}})),
+            Some(serde_json::json!({"kind": "thread", "thread": "ch_28818", "opened_by": "board", "state": {"post": 3}})),
             "Done drops only the instructions"
         );
         // on another thread, the panel's spec is the old thread's: it's left out
         root.update(cx, |r, cx| {
             let board = r.board.borrow();
-            let other = board.channels().iter().find_map(|c| board.threads(&c.id).iter().map(|t| t.id.clone()).find(|t| t != "thr_28818")).unwrap();
+            let other = board.channels().iter().find_map(|c| board.threads(&c.id).iter().map(|t| t.id.clone()).find(|t| t != "ch_28818")).unwrap();
             drop(board);
             assert!(r.open_thread_found(&other), "another thread in the active panel");
             cx.notify();
@@ -4869,7 +4869,7 @@ mod tests {
     fn one_thread_panel_with_instructions_has_the_card_in_the_tree(cx: &mut TestAppContext) {
         let kept = serde_json::json!({
             "tree": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread", "thread": 28818,
-                "pane": {"kind": "thread", "thread": "thr_28818", "opened_by": "board", "instructions": "Ship what's green."}}}}},
+                "pane": {"kind": "thread", "thread": "ch_28818", "opened_by": "board", "instructions": "Ship what's green."}}}}},
             "focused": "A1111111-1111-4111-8111-111111111111",
             "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
                          "tree": {"leaf": {"_0": {"id": "D4444444-4444-4444-8444-444444444444"}}}}],
@@ -4913,9 +4913,9 @@ mod tests {
             let s = r.saved_panels(cx);
             assert_eq!(s.tree.shape(), "h62(thread,v40(v50(project,inbox),h30(terminal,·)))", "the same panels, places and sizes");
             assert_eq!(json(&s.bytes()), json(SWIFT), "kept again, it's what Swift wrote");
-            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "the thread panel has the window's views, on its thread");
+            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"), "the thread panel has the window's views, on its thread");
             let inside: Vec<(String, String)> = r.panels.inside.values().map(|s| (s.thread.clone(), s.root.clone())).collect();
-            assert_eq!(inside, [("thr_28818".to_string(), "post_42078".to_string())], "the side thread the Mac app left inside it, open again");
+            assert_eq!(inside, [("ch_28818".to_string(), "post_42078".to_string())], "the side thread the Mac app left inside it, open again");
             assert_eq!(r.panels.keyed.len(), 1, "with the keys, as it had them");
             assert_eq!(r.panels.ids.get(&r.panels.tiles.focused).map(String::as_str), Some("22222222-2222-4222-8222-222222222222"));
             match r.panels.focused_panel() {
@@ -5093,7 +5093,7 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Traces));
         draw(cx);
         let nav = root.read_with(cx, |r, _| r.traces.clone()).expect("the navigator is made");
-        nav.update(cx, |n, cx| n.open("thr_28818", true, cx));
+        nav.update(cx, |n, cx| n.open("ch_28818", true, cx));
         draw(cx);
         nav.update(cx, |n, cx| n.pop_out(n.opened().map(str::to_string), cx));
         draw(cx);
@@ -5102,9 +5102,9 @@ mod tests {
             assert_eq!(r.current_thread(), was, "on the thread it had open");
             assert_eq!(r.panels.count(), 2);
         });
-        assert_eq!(focused_trace(&root, cx), Some(("thr_28818".into(), true)), "the trace's panel, with the keys");
+        assert_eq!(focused_trace(&root, cx), Some(("ch_28818".into(), true)), "the trace's panel, with the keys");
         nav.read_with(cx, |n, _| assert!(n.opened().is_none(), "gone from the navigator's right"));
-        let title = root.read_with(cx, |r, _| r.trace_title("thr_28818"));
+        let title = root.read_with(cx, |r, _| r.trace_title("ch_28818"));
         assert!(title.starts_with("Trace: ") && title.len() > "Trace: ".len(), "{title}");
         // from a Traces panel: the trace goes beside it
         cx.update(|window, cx| {
@@ -5118,10 +5118,10 @@ mod tests {
             Some(Panel::Traces(v)) => v.clone(),
             _ => panic!("a Traces panel"),
         });
-        nav2.update(cx, |n, cx| n.pop_out(Some("thr_38611".into()), cx));
+        nav2.update(cx, |n, cx| n.pop_out(Some("ch_38611".into()), cx));
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 4);
-        assert_eq!(focused_trace(&root, cx), Some(("thr_38611".into(), true)));
+        assert_eq!(focused_trace(&root, cx), Some(("ch_38611".into(), true)));
         // Esc in it with nothing to close: the keys go back to the window
         cx.simulate_keystrokes("escape");
         draw(cx);
@@ -5281,12 +5281,12 @@ mod tests {
     #[gpui::test]
     fn a_kept_thread_that_comes_late_reopens_and_core_never_gets_its_panel_empty(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        fx.borrow_mut().threads_later = vec!["thr_28818".into()];
+        fx.borrow_mut().threads_later = vec!["ch_28818".into()];
         let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-late", 28818);
         let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
         let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
         assert_eq!(thread(&root, cx), None, "its channel's threads haven't come");
-        assert_eq!(root.read_with(cx, |r, _| r.panels.reopen.clone().map(|(_, t)| t)).as_deref(), Some("thr_28818"));
+        assert_eq!(root.read_with(cx, |r, _| r.panels.reopen.clone().map(|(_, t)| t)).as_deref(), Some("ch_28818"));
         // the board moves on, the channel's threads still loading: it waits, and doesn't give up; nothing's said for
         // 400 ms, then that it's opening (no number: nobody knows a thread by it)
         assert!(!root.update(cx, |r, cx| r.open_link("pointman://thread/28818", cx)), "it waits");
@@ -5307,14 +5307,14 @@ mod tests {
         fx.borrow_mut().threads_come();
         root.update(cx, |r, cx| r.sync_board(cx));
         draw(cx);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "reopened");
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"), "reopened");
         assert!(root.read_with(cx, |r, _| r.pending_link.is_none() && r.status.is_empty()), "{:?}", root.read_with(cx, |r, _| r.status.clone()));
         keep(&root, cx);
         settle();
         keep(&root, cx);
         let saves = fx.borrow().layout_saves.clone();
         assert_eq!(saves.len(), 1, "{saves:?}");
-        assert_eq!(saves[0].pointer("/pane/thread"), Some(&serde_json::json!("thr_28818")), "the save names the thread");
+        assert_eq!(saves[0].pointer("/pane/thread"), Some(&serde_json::json!("ch_28818")), "the save names the thread");
         assert!(root.read_with(cx, |r, _| r.panels.reopen.is_none()), "let go once open");
         crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);
@@ -5326,7 +5326,7 @@ mod tests {
     #[gpui::test]
     fn a_kept_thread_that_never_comes_says_so_and_its_panel_keeps_it(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        fx.borrow_mut().threads_later = vec!["thr_28818".into()];
+        fx.borrow_mut().threads_later = vec!["ch_28818".into()];
         let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-never", 28818);
         let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
         let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
@@ -5352,7 +5352,7 @@ mod tests {
         let saves = fx.borrow().layout_saves.clone();
         assert!(!saves.is_empty(), "another panel's change goes to core");
         for s in &saves {
-            assert!(s.to_string().contains(r#""thread":"thr_28818""#), "no save has that panel empty: {s}");
+            assert!(s.to_string().contains(r#""thread":"ch_28818""#), "no save has that panel empty: {s}");
         }
         let here = std::fs::read_to_string(&f).expect("kept on this Mac");
         assert!(here.contains(r#""thread":28818"#), "kept on this Mac with its thread: {here}");
@@ -5786,16 +5786,16 @@ mod tests {
     fn thread_panels_side_by_side_have_one_bar_each_and_one_height(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
         draw(cx);
         let ix = |cx: &mut VisualTestContext, id: &str| {
             root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(id))).expect("in the list")
         };
-        let planning = ix(cx, "thr_28818");
+        let planning = ix(cx, "ch_28818");
         root.update(cx, |r, _| r.open_item(planning));
         draw(cx);
         act(&root, cx, "panels.split_right");
-        let shell = ix(cx, "thr_30001");
+        let shell = ix(cx, "ch_30001");
         let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + shell as u64)).copied()).expect("its row");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         // the long title's panel the narrow one
@@ -5822,14 +5822,14 @@ mod tests {
         // the narrow one's title would take two lines at its width (it did before VEL-89): one line now, as the wide one's
         assert!((words(cx, two) - words(cx, one)).abs() < 0.5, "the narrow one's title keeps to one line: {} against {}", words(cx, two), words(cx, one));
         // cut, the whole title is still in reach: its bar has a tip with it on hover (drawn while the title isn't whole)
-        let full = root.read_with(cx, |r, _| r.thread_title("thr_30001")).expect("its title");
+        let full = root.read_with(cx, |r, _| r.thread_title("ch_30001")).expect("its title");
         assert_eq!(full, "VEL-29 shell: window and sidebar");
         assert_eq!(root.read_with(cx, |r, cx| r.bar_title(two, &full, palette(cx), cx)), Title::Clamped, "cut with \"…\", so its bar has the tip");
         let (b1, b2) = (bar(cx, one), bar(cx, two));
         assert_eq!(b1.top(), b2.top(), "side by side");
         assert!((f32::from(b1.size.height) - f32::from(b2.size.height)).abs() < 0.5, "one height: {b1:?} {b2:?}");
         root.read_with(cx, |r, cx| {
-            assert_eq!(r.current_thread().as_deref(), Some("thr_30001"));
+            assert_eq!(r.current_thread().as_deref(), Some("ch_30001"));
             assert!(!r.posts_view.as_ref().expect("the window's posts").read(cx).header(), "panel 2's thread draws no header");
             match r.panels.key_of(one).and_then(|k| r.panels.held.get(&k)) {
                 Some(Panel::Thread(Some(s))) => assert!(!s.posts_view.as_ref().expect("its posts").read(cx).header(), "nor panel 1's"),
@@ -5919,16 +5919,16 @@ mod tests {
     fn a_narrow_bar_keeps_its_menu_and_close_whole_and_its_name_findable(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
         draw(cx);
         let ix = |cx: &mut VisualTestContext, id: &str| {
             root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(id))).expect("in the list")
         };
-        let planning = ix(cx, "thr_28818");
+        let planning = ix(cx, "ch_28818");
         root.update(cx, |r, _| r.open_item(planning));
         draw(cx);
         act(&root, cx, "panels.split_right");
-        let shell = ix(cx, "thr_30001");
+        let shell = ix(cx, "ch_30001");
         let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + shell as u64)).copied()).expect("its row");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         draw(cx);
@@ -5962,7 +5962,7 @@ mod tests {
                 assert!(f32::from(b.size.width) * 16. / rem >= Parts::HOVER_TARGET - 0.5, "a 24 pt target: {b:?}");
             }
         };
-        let title = root.read_with(cx, |r, _| r.thread_title("thr_30001")).expect("its title");
+        let title = root.read_with(cx, |r, _| r.thread_title("ch_30001")).expect("its title");
         let look = |cx: &mut VisualTestContext| root.read_with(cx, |r, cx| r.bar_title(two, &title, &palette(cx).clone(), cx));
         let fits = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.bar_fits(two, false, false));
         narrow_to(cx, 150.);
@@ -6269,13 +6269,13 @@ mod tests {
         let (root, cx) = open(cx);
         // somewhere other than the run's thread first
         root.update(cx, |r, _| {
-            let other = r.board.borrow().threads(&r.board.borrow().channels()[0].id).iter().map(|t| t.id.clone()).find(|t| t != "thr_28818");
+            let other = r.board.borrow().threads(&r.board.borrow().channels()[0].id).iter().map(|t| t.id.clone()).find(|t| t != "ch_28818");
             if let Some(t) = other {
                 assert!(r.open_thread_found(&t));
             }
             r.area = Area::Thread;
         });
-        assert_ne!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        assert_ne!(thread(&root, cx).as_deref(), Some("ch_28818"));
         act(&root, cx, "panels.split_right");
         for k in ["m", "a", "c", "h", "enter"] {
             cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
@@ -6292,7 +6292,7 @@ mod tests {
         // the first row is nixos offline; the next, a failed run in Planning
         cx.simulate_keystrokes("down enter");
         draw(cx);
-        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "the run's thread, in the window's thread panel");
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_28818"), "the run's thread, in the window's thread panel");
         cx.update(|window, cx| machines.update(cx, |v, cx| v.take_keys(window, cx)));
         cx.simulate_keystrokes("left");
         draw(cx);
@@ -6324,18 +6324,18 @@ mod tests {
         cx.simulate_keystrokes("enter");
         draw(cx);
         root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"));
-            let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
+            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"));
+            let at = r.post_ix.and_then(|i| r.board.borrow().posts("ch_28818").get(i).map(|p| p.id.clone()));
             assert_eq!(at.as_deref(), Some("post_37436"), "its post, selected");
             let inside: Vec<(String, String)> = r.panels.inside.values().map(|s| (s.thread.clone(), s.root.clone())).collect();
-            assert_eq!(inside, [("thr_28818".to_string(), "post_37436".to_string())], "a side pin: its side thread, inside the thread's panel");
+            assert_eq!(inside, [("ch_28818".to_string(), "post_37436".to_string())], "a side pin: its side thread, inside the thread's panel");
         });
         // back to the panel: j, ↩ opens the next, not a side pin
         cx.update(|window, cx| pinned.update(cx, |v, cx| v.take_keys(window, cx)));
         cx.simulate_keystrokes("j enter");
         draw(cx);
         root.read_with(cx, |r, _| {
-            let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
+            let at = r.post_ix.and_then(|i| r.board.borrow().posts("ch_28818").get(i).map(|p| p.id.clone()));
             assert_eq!(at.as_deref(), Some("post_30065"));
             assert!(r.status.is_empty(), "{}", r.status);
         });

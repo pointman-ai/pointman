@@ -152,14 +152,14 @@ mod tests {
     fn release() -> Value {
         json!({
             "posts": [
-                {"id": "post_2", "thread": {"id": "thr_1"}, "author": {"id": "mem_2", "name": "airlane"},
+                {"id": "post_2", "channel": {"id": "ch_1"}, "author": {"id": "mem_2", "name": "airlane"},
                  "createdAt": "2026-11-09T07:00:00Z", "blocks": [{"text": {"markdown": "Release 18 is **out**"}}]},
-                {"id": "post_1", "thread": {"id": "thr_1"}, "author": {"id": "mem_1", "name": "james"},
+                {"id": "post_1", "channel": {"id": "ch_1"}, "author": {"id": "mem_1", "name": "james"},
                  "createdAt": "2026-11-08T07:00:00Z", "blocks": [{"text": {"markdown": "Ship the release?"}}]},
-                {"id": "post_9", "thread": {"id": "thr_9"}, "author": {"id": "mem_3", "name": "ghost"},
+                {"id": "post_9", "channel": {"id": "ch_9"}, "author": {"id": "mem_3", "name": "ghost"},
                  "createdAt": "2026-11-07T07:00:00Z", "blocks": [{"text": {"markdown": "release notes"}}]}
             ],
-            "threads": [{"id": "thr_1", "channel": {"id": "ch_1"}, "title": "Release 18"}, {"id": "thr_9", "title": "No channel"}],
+            "threads": [{"id": "ch_1", "channel": {"id": "grp_1"}, "title": "Release 18"}, {"id": "ch_9", "title": "No channel"}],
             "files": [{"id": "file_1"}],
             "items": [{"id": "task_7"}, {"id": "epic_2"}],
             "linked": {
@@ -178,11 +178,11 @@ mod tests {
         let r = results_of(&got);
         let posts: Vec<(&str, &str, &str, bool, &str)> =
             r.posts.iter().map(|p| (p.id.as_str(), p.author.as_str(), p.author_name.as_str(), p.agent, p.thread.as_str())).collect();
-        assert_eq!(posts, [("post_2", "airlane", "airlane", true, "thr_1"), ("post_1", "james", "James Briggs", false, "thr_1"),
-                           ("post_9", "ghost", "ghost", false, "thr_9")], "best first, by their linked members, else the ref's name");
+        assert_eq!(posts, [("post_2", "airlane", "airlane", true, "ch_1"), ("post_1", "james", "James Briggs", false, "ch_1"),
+                           ("post_9", "ghost", "ghost", false, "ch_9")], "best first, by their linked members, else the ref's name");
         assert_eq!(r.posts[0].text, "Release 18 is **out**");
         assert!(r.posts[0].at > r.posts[1].at);
-        assert_eq!(r.threads, [SearchThread { id: "thr_1".into(), title: "Release 18".into(), channel: "ch_1".into(),
+        assert_eq!(r.threads, [SearchThread { id: "ch_1".into(), title: "Release 18".into(), channel: "grp_1".into(),
                                               post_ids: vec!["post_2".into(), "post_1".into()] }], "one without a channel is dropped");
         assert_eq!(r.files, [SearchFile { id: "file_1".into(), name: "release-notes.pdf".into(), kind: "document".into(), thumb_url: None }]);
         assert_eq!(r.tasks, [SearchTask { id: "task_7".into(), task_ref: "VEL-18".into(), title: "Release 18".into(), state: "Done".into() }],

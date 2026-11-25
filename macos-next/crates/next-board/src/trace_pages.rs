@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{TracePage, from, iso, pb};
 
 /// the thread whose trace is long
-pub const THREAD: &str = "thr_47000";
+pub const THREAD: &str = "ch_47000";
 /// how many days (pages) of work it has
 pub const PAGES: usize = 10;
 /// runs a day, each a run and 9 calls: 500 rows a page, 5,000 in all (and the 2 agents over them)

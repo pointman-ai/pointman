@@ -105,7 +105,7 @@ impl Root {
 
     pub(super) fn find(&self, thread: &str, post: &str) -> Option<next_board::Post> {
         let b = self.board.borrow();
-        b.posts(thread).into_iter().find(|p| p.id == post).or_else(|| b.side_posts(thread, b.post_side_of(post).as_deref().unwrap_or(post)).into_iter().find(|p| p.id == post))
+        b.posts(thread).into_iter().find(|p| p.id == post).or_else(|| b.side_posts(thread, b.post_in_thread(post).as_deref().unwrap_or(post)).into_iter().find(|p| p.id == post))
     }
 
     /// Your post's words in the reply box to change, the keys in it; someone else's says so.

@@ -131,7 +131,7 @@ fn main() {
     next_ui::demo::run("Pointman Next: traces", |window, cx| {
         let board = next_board::fixture();
         let traces = next_trace::view(board.clone(), cx);
-        traces.update(cx, |v, cx| v.open("thr_28818", false, cx));
+        traces.update(cx, |v, cx| v.open("ch_28818", false, cx));
         let telemetry = next_trace::telemetry_view(board, cx);
         let tab = usize::from(std::env::var("NEXT_TRACE_TAB").is_ok_and(|t| t == "telemetry"));
         let demo = cx.new(|_| Demo { tab, traces: traces.clone(), telemetry, rects: Rects::default() });

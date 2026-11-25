@@ -7,7 +7,7 @@
 //! post sent there makes the task's thread first (`Board::discuss_task`), then goes in it. Each board's `send` does
 //! that, so the box needs nothing of its own.
 //!
-//! The fixture makes the thread as core does (thr_<n>, with no posts yet) and notes `DiscussTask VEL-40`; a refusal
+//! The fixture makes the thread as core does (ch_<n>, with no posts yet) and notes `DiscussTask VEL-40`; a refusal
 //! (`create_refuse`, as a new thread's) comes back in core's words and nothing is posted.
 
 use serde_json::json;
@@ -59,7 +59,7 @@ pub const POSTS_PAGE: usize = 10;
 
 /// The fixture's task with comments (VEL-37, "Projects: board, task, Gantt"): its thread, outside every channel's list
 /// as a task's own is in a fixture, and the comments in it.
-pub const COMMENTED: (&str, &str) = ("VEL-37", "thr_30037");
+pub const COMMENTED: (&str, &str) = ("VEL-37", "ch_30037");
 
 impl FixtureBoard {
     /// VEL-37's thread with three comments, so a card with comments can be drawn (`COMMENTED`); every other task has
@@ -125,7 +125,7 @@ impl FixtureBoard {
         if let Some(why) = &self.create_refuse {
             return Err(why.clone());
         }
-        let id = format!("thr_{}", 40_000 + self.made_id());
+        let id = format!("ch_{}", 40_000 + self.made_id());
         self.tasks[at] = with_thread(&self.tasks[at], &id);
         self.posts.push((id.clone(), std::sync::Arc::new(vec![])));
         self.writes.acts.push(format!("DiscussTask {}", self.tasks[at].r#ref));
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(task_thread("VEL-40"), "task:VEL-40");
         assert_eq!(task_of("task:VEL-40"), Some("VEL-40"));
         assert_eq!(task_of("task:task_1840"), Some("task_1840"));
-        assert_eq!(task_of("thr_43983"), None);
+        assert_eq!(task_of("ch_43983"), None);
         assert_eq!(task_of("task:"), None, "no task named");
     }
 
@@ -205,7 +205,7 @@ mod tests {
     fn a_tasks_posts_elsewhere_are_those_that_carry_it() {
         let mut b = FixtureBoard::new();
         assert_eq!(b.task_posts("VEL-40").map(|v| v.len()), Some(0));
-        let (_, list) = b.posts.iter_mut().find(|(t, _)| t == "thr_30002").unwrap();
+        let (_, list) = b.posts.iter_mut().find(|(t, _)| t == "ch_30002").unwrap();
         let mut p = list[0].clone();
         p.tasks = vec![from(json!({"id": "task_1840", "name": "VEL-40"}))];
         std::sync::Arc::make_mut(list).push(p.clone());

@@ -294,7 +294,7 @@ pub struct Root {
     pub focus: FocusHandle,
     pub status: String,
     /// what the status line says when it has nothing else to (VEL-44): the board's mode, "Read-only: …" or "Writes
-    /// only in thr_…: …"; None: "Pointman Next"
+    /// only in ch_…: …"; None: "Pointman Next"
     pub mode: Option<String>,
     /// a link's post, selected in the posts once they're drawn (its index there)
     reveal_post: Option<usize>,
@@ -1179,7 +1179,7 @@ impl Root {
             _ if gone => self.status = gone_post(post),
             Some(t) if t != thread => return self.open_link(&format!("pm:post:{post}"), cx),
             // in a side thread: it opens inside its thread's panel, at the post (as the frame draws: it needs the window)
-            Some(_) if loaded => match self.board.borrow().post_side_of(post) {
+            Some(_) if loaded => match self.board.borrow().post_in_thread(post) {
                 Some(root) => {
                     self.side_wanted = Some((thread.to_string(), root, Some(post.to_string())));
                     self.status.clear();
@@ -1248,7 +1248,7 @@ impl Root {
     /// The reply box sent a post (it's on the board): shows it at the end of the open thread.
     fn sent(&mut self, p: &next_board::Post, cx: &mut Context<Self>) {
         // a side thread's reply: its side thread's views show it, the main stream doesn't
-        if let Some(root) = p.side_of.as_option().map(|r| r.id.clone()) {
+        if let Some(root) = p.in_thread.as_option().map(|r| r.id.clone()) {
             let thread = p.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
             self.side_sent(&thread, &root, cx);
             return;
@@ -1889,7 +1889,7 @@ impl Root {
             // the open thread's link (RefLink.thread: pointman://thread/40), as the Mac app's Copy Link
             "thread.copy_link" => match self.current_thread() {
                 Some(t) => {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!("pointman://thread/{}", t.trim_start_matches("thr_"))));
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!("pointman://thread/{}", t.trim_start_matches("ch_"))));
                     self.status = "Copied the thread's link".into();
                     true
                 }
@@ -4204,7 +4204,7 @@ mod tests {
             cx.run_until_parked();
         };
         draw(cx);
-        root.update(cx, |r, _| r.open_thread_by_id("thr_28818"));
+        root.update(cx, |r, _| r.open_thread_by_id("ch_28818"));
         draw(cx);
         let posts = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the thread's posts");
         let (foot, newest) = posts.read_with(cx, |v, _| {
@@ -4216,7 +4216,7 @@ mod tests {
         let row = posts.read_with(cx, |v, cx| v.hover_view().read(cx).row().map(|r| r.post.clone()));
         assert_eq!(row, Some(newest.clone()), "the newest post hovered, with no scroll");
         let mine = |b: &next_board::FixtureBoard| {
-            next_board::reactions::mine(&next_board::Board::activity(b, "thr_28818"), &newest, "👍", &next_board::pb::MemberRef { name: "james".into(), ..Default::default() })
+            next_board::reactions::mine(&next_board::Board::activity(b, "ch_28818"), &newest, "👍", &next_board::pb::MemberRef { name: "james".into(), ..Default::default() })
         };
         let tap = |cx: &mut gpui::VisualTestContext| {
             let at = cx.debug_bounds("hover-react-👍").expect("its quick reactions").center();
@@ -4301,14 +4301,14 @@ mod tests {
         let board = next_board::fixture();
         let (root, cx) = list_window(cx, board.clone());
         let line = |cx: &mut gpui::VisualTestContext, t: &str| {
-            root.update(cx, |r, _| r.open_place(Place::Channel("ch_3".into())));
+            root.update(cx, |r, _| r.open_place(Place::Channel("grp_3".into())));
             root.read_with(cx, |r, _| r.items.iter().find(|i| i.thread.as_deref() == Some(t)).map(|i| i.sub.clone())).expect("its row")
         };
-        assert_eq!(line(cx, "thr_31001"), "Airlane: Notarised and live.");
-        let starts = board.borrow().threads("ch_3").iter().find(|t| t.id == "thr_31002").and_then(|t| t.preview.clone()).expect("a preview");
-        assert_eq!(line(cx, "thr_31002"), super::list::flatten(&starts), "no reply yet: how it starts");
-        assert!(board.borrow_mut().reply("thr_31002", "**In** Settings, under Nodes.\nMore to come.").is_some());
-        assert_eq!(line(cx, "thr_31002"), "You: In Settings, under Nodes.", "yours, its first line, plain");
+        assert_eq!(line(cx, "ch_31001"), "Airlane: Notarised and live.");
+        let starts = board.borrow().threads("grp_3").iter().find(|t| t.id == "ch_31002").and_then(|t| t.preview.clone()).expect("a preview");
+        assert_eq!(line(cx, "ch_31002"), super::list::flatten(&starts), "no reply yet: how it starts");
+        assert!(board.borrow_mut().reply("ch_31002", "**In** Settings, under Nodes.\nMore to come.").is_some());
+        assert_eq!(line(cx, "ch_31002"), "You: In Settings, under Nodes.", "yours, its first line, plain");
         list_draw(cx);
     }
 
@@ -4338,9 +4338,9 @@ mod tests {
         let refused = ListLoad::Failed { why: "page.limit: 1 to 100".into(), offline: false };
         let offline = ListLoad::Failed { why: "can't reach https://pointman.ai".into(), offline: true };
         // rows core couldn't refresh: they stay, with the banner over them
-        assert_eq!(shown(cx, Some("ch_3"), refused.clone()), (3, false, true));
-        assert_eq!(shown(cx, Some("ch_3"), offline.clone()), (3, false, true));
-        assert_eq!(shown(cx, Some("ch_3"), ListLoad::Loaded), (3, false, false), "as core has them");
+        assert_eq!(shown(cx, Some("grp_3"), refused.clone()), (3, false, true));
+        assert_eq!(shown(cx, Some("grp_3"), offline.clone()), (3, false, true));
+        assert_eq!(shown(cx, Some("grp_3"), ListLoad::Loaded), (3, false, false), "as core has them");
         // no rows: Loading…, Can't load, You're offline, No threads yet; never the banner
         for load in [ListLoad::Loading, refused, offline, ListLoad::Loaded] {
             assert_eq!(shown(cx, None, load.clone()), (0, true, false), "{load:?}");
@@ -4353,7 +4353,7 @@ mod tests {
     fn mark_all_read_reads_every_thread_in_the_list(cx: &mut TestAppContext) {
         let (root, cx) = list_window(cx, next_board::fixture());
         let unread = |cx: &mut gpui::VisualTestContext| {
-            root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+            root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
             root.read_with(cx, |r, _| r.items.iter().filter(|i| i.unread > 0).count())
         };
         assert!(unread(cx) > 0, "the fixture's #pm-velocity has something new");
@@ -4387,29 +4387,29 @@ mod tests {
         assert_eq!(
             said,
             vec![
-                ("thr_17421", "New in #pm-velocity".to_string(), "tray.fill"),
-                ("thr_28818", "Mentioned you in #pm-velocity".to_string(), "at"),
-                ("thr_31001", "New in #pm-pointman".to_string(), "tray.fill"),
-                ("thr_35001", "Direct message".to_string(), "bubble.left.fill"),
+                ("ch_17421", "New in #pm-velocity".to_string(), "tray.fill"),
+                ("ch_28818", "Mentioned you in #pm-velocity".to_string(), "at"),
+                ("ch_31001", "New in #pm-pointman".to_string(), "tray.fill"),
+                ("ch_35001", "Direct message".to_string(), "bubble.left.fill"),
             ],
             "the fixture's threads with something new"
         );
         let row = |id: &str| inbox.iter().find(|r| r.thread == id).unwrap().clone();
-        let release = row("thr_31001");
+        let release = row("ch_31001");
         assert_eq!((release.name.as_str(), release.agent, release.words.as_str()), ("Airlane", true, "Notarised and live."), "an agent's face");
-        let dm = row("thr_35001");
+        let dm = row("ch_35001");
         assert_eq!((dm.name.as_str(), dm.agent, dm.words.as_str(), dm.place.as_str()), ("James Briggs", false, "Thanks.", "DM"), "a person's face");
-        assert_eq!(row("thr_28818").number(), "#28,818");
-        assert_eq!(row("thr_31001").number(), "#31,001");
+        assert_eq!(row("ch_28818").number(), "#28,818");
+        assert_eq!(row("ch_31001").number(), "#31,001");
 
         let needs: Vec<(String, &str, String)> = rows(Which::NeedsYou).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
-        assert_eq!(needs, vec![("thr_28818".into(), "needs", "#pm-velocity".into()), ("thr_35001".into(), "needs", "DM".into())]);
+        assert_eq!(needs, vec![("ch_28818".into(), "needs", "#pm-velocity".into()), ("ch_35001".into(), "needs", "DM".into())]);
 
         // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it; the fixture has
         // core's items, so the panels have a row per item in place of these (notify.rs), which reading a thread
         // doesn't take off, as core's inbox keeps them
         let (root, cx) = list_window(cx, board.clone());
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "Today's first thread open");
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"), "Today's first thread open");
         let items = |rows: Vec<PanelRow>| rows.iter().all(|r| r.item.is_some()) && !rows.is_empty();
         assert!(items(root.read_with(cx, |r, _| r.panel_rows(Which::Inbox))), "the Inbox's rows are items");
         assert!(items(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou))), "and Needs you's");
@@ -4455,7 +4455,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
         for i in 0..40 {
-            board.borrow_mut().start_thread("ch_2", &format!("thread {i}"), "words").unwrap();
+            board.borrow_mut().start_thread("grp_2", &format!("thread {i}"), "words").unwrap();
         }
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
@@ -4473,7 +4473,7 @@ mod tests {
                 (r.items.get(t.item_ix).and_then(|i| i.thread.clone()), t.offset_in_item)
             })
         };
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
         draw(cx);
         let first = top(cx);
         root.update(cx, |r, cx| {
@@ -4484,7 +4484,7 @@ mod tests {
         let was = top(cx);
         assert!(was.0.is_some() && was != first, "scrolled down: {was:?}");
         let version = board.borrow().version();
-        board.borrow_mut().start_thread("ch_2", "the newest", "words").unwrap();
+        board.borrow_mut().start_thread("grp_2", "the newest", "words").unwrap();
         assert!(board.borrow().version() > version, "the board changed");
         root.update(cx, |r, cx| r.sync_board(cx));
         draw(cx);
@@ -4495,7 +4495,7 @@ mod tests {
             cx.notify();
         });
         draw(cx);
-        board.borrow_mut().start_thread("ch_2", "newer still", "words").unwrap();
+        board.borrow_mut().start_thread("grp_2", "newer still", "words").unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         draw(cx);
         let now = top(cx);
@@ -4530,7 +4530,7 @@ mod tests {
             assert_eq!(r.item_ix, None, "nothing picked in Today's list");
             assert!(!r.posts.is_empty(), "its posts stay");
         });
-        board.borrow_mut().start_thread("ch_2", "the newest", "words").unwrap();
+        board.borrow_mut().start_thread("grp_2", "the newest", "words").unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(other.clone()), "kept through the board changing");
         // a pick in Today's list opens it, and the kept one goes; its channel keeps it, picked in its own list
@@ -4570,17 +4570,17 @@ mod tests {
     fn the_open_thread_stays_when_the_board_takes_it_out_of_todays_list(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let mut ask = String::new();
-        let board = next_board::fixture_with(|b| ask = b.add_ask("thr_28818", "loupe", "Ship Release 18 tonight?", &["Ship it", "Wait"]));
+        let board = next_board::fixture_with(|b| ask = b.add_ask("ch_28818", "loupe", "Ship Release 18 tonight?", &["Ship it", "Wait"]));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(root.read_with(cx, |r, _| (r.place.clone(), r.current_thread(), r.item_ix)), (Place::Today, Some("thr_28818".into()), Some(0)));
+        assert_eq!(root.read_with(cx, |r, _| (r.place.clone(), r.current_thread(), r.item_ix)), (Place::Today, Some("ch_28818".into()), Some(0)));
         // a change elsewhere: opening it read it, but it still waits on you, so it stays picked in Today's list
-        board.borrow_mut().start_thread("ch_3", "the newest", "words").unwrap();
+        board.borrow_mut().start_thread("grp_3", "the newest", "words").unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         cx.update(|window, cx| window.draw(cx).clear());
         root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"));
-            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some("thr_28818"), "read, it's still picked in Today's list");
+            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"));
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some("ch_28818"), "read, it's still picked in Today's list");
             assert!(r.kept.is_none());
         });
         // its decision answered: no longer waiting on you, it leaves Today's list and stays open beside it
@@ -4588,8 +4588,8 @@ mod tests {
         root.update(cx, |r, cx| r.sync_board(cx));
         cx.update(|window, cx| window.draw(cx).clear());
         root.read_with(cx, |r, _| {
-            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("thr_28818")), "answered, it isn't one of Today's now");
-            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "it stays open beside Today");
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("ch_28818")), "answered, it isn't one of Today's now");
+            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"), "it stays open beside Today");
             assert_eq!(r.item_ix, None, "nothing picked in Today's list");
             assert!(!r.posts.is_empty(), "its posts stay");
         });
@@ -4687,40 +4687,40 @@ mod tests {
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         // the window opens on Today's first thread, Planning, in #pm-velocity
         let planning = root.read_with(cx, |r, _| r.current_thread()).expect("a thread open at launch");
-        assert_eq!(planning, "thr_28818");
+        assert_eq!(planning, "ch_28818");
         // another channel: Planning stays open beside its list, nothing picked in it
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_3".into())));
+        root.update(cx, |r, _| r.open_place(Place::Channel("grp_3".into())));
         root.read_with(cx, |r, _| {
-            assert_eq!(r.place, Place::Channel("ch_3".into()));
-            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("thr_28818")), "Planning isn't #pm-pointman's");
-            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "the thread stays open beside the channel");
+            assert_eq!(r.place, Place::Channel("grp_3".into()));
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("ch_28818")), "Planning isn't #pm-pointman's");
+            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"), "the thread stays open beside the channel");
             assert_eq!(r.item_ix, None, "nothing picked in the channel's list");
             assert!(!r.posts.is_empty(), "its posts stay");
         });
-        board.borrow_mut().start_thread("ch_3", "the newest", "words").unwrap();
+        board.borrow_mut().start_thread("grp_3", "the newest", "words").unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "kept through the board changing");
+            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"), "kept through the board changing");
             assert_eq!(r.item_ix, None);
         });
         // its own channel: picked in its list
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
         root.read_with(cx, |r, _| {
-            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some("thr_28818"), "picked in #pm-velocity's list");
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some("ch_28818"), "picked in #pm-velocity's list");
             assert!(r.kept.is_none());
         });
         // a pick in the other channel's list opens that one
         root.update(cx, |r, _| {
-            r.open_place(Place::Channel("ch_3".into()));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_31001")).expect("Release 18");
+            r.open_place(Place::Channel("grp_3".into()));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_31001")).expect("Release 18");
             r.open_item(ix);
         });
-        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some("thr_31001".into()), true));
+        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some("ch_31001".into()), true));
         // no thread open (Projects fills the window and closes it): a channel opens its first
         root.update(cx, |r, _| {
             r.open_place(Place::Projects);
             assert_eq!(r.current_thread(), None, "Projects has no thread open");
-            r.open_place(Place::Channel("ch_1".into()));
+            r.open_place(Place::Channel("grp_1".into()));
         });
         root.read_with(cx, |r, _| {
             let first = r.items.iter().position(|i| i.thread.is_some());
@@ -4768,10 +4768,10 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear());
             cx.run_until_parked();
         };
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
         draw(cx);
         let ix = |t: &str| root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(t)).unwrap());
-        let (big, small) = (ix("thr_28818"), ix("thr_30001"));
+        let (big, small) = (ix("ch_28818"), ix("ch_30001"));
         // the thread the posts view is on, and the posts it built in its last draw
         let drawn = |cx: &mut gpui::VisualTestContext| {
             root.read_with(cx, |r, cx| {
@@ -4803,8 +4803,8 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
         // the fixture's unread before anything opens: Planning 2, Updates 1
-        let unread = |t: &str| board.borrow().threads("ch_2").iter().find(|x| x.id == t).map(|x| x.unread);
-        assert_eq!((unread("thr_28818"), unread("thr_17421")), (Some(2), Some(1)));
+        let unread = |t: &str| board.borrow().threads("grp_2").iter().find(|x| x.id == t).map(|x| x.unread);
+        assert_eq!((unread("ch_28818"), unread("ch_17421")), (Some(2), Some(1)));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
         cx.run_until_parked();
@@ -4827,27 +4827,27 @@ mod tests {
             (ix, posts.len())
         };
         // the window opens on Today's first thread, Planning, which marks it read: its line is from the count before
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
-        assert_eq!(unread("thr_28818"), Some(0), "opening marked it read");
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
+        assert_eq!(unread("ch_28818"), Some(0), "opening marked it read");
         let (post, n) = line(cx).expect("the new line on Planning");
         assert_eq!(n, 2, "it says the unread count from before opening");
-        let (ix, len) = over("thr_28818", &post);
+        let (ix, len) = over("ch_28818", &post);
         assert!(ix + 2 <= len && ix + 5 > len, "near the newest: post {ix} of {len}");
         // a click on another thread with something new, in its channel
         root.update(cx, |r, cx| {
-            r.open_place(Place::Channel("ch_2".into()));
+            r.open_place(Place::Channel("grp_2".into()));
             cx.notify();
         });
         cx.run_until_parked();
-        assert_eq!(unread("thr_17421"), Some(1), "the channel opened on another thread");
-        open(cx, "thr_17421");
+        assert_eq!(unread("ch_17421"), Some(1), "the channel opened on another thread");
+        open(cx, "ch_17421");
         let (post, n) = line(cx).expect("the new line on Updates");
         assert_eq!(n, 1);
-        let (ix, len) = over("thr_17421", &post);
+        let (ix, len) = over("ch_17421", &post);
         assert!(ix < len, "over one of Updates' posts");
-        open(cx, "thr_30001");
+        open(cx, "ch_30001");
         assert_eq!(line(cx), None, "a thread with nothing new has no line");
-        open(cx, "thr_28818");
+        open(cx, "ch_28818");
         assert_eq!(line(cx), None, "opened again: read, so no line");
     }
 
@@ -4886,19 +4886,19 @@ mod tests {
         // its channel picked: its first thread, Planning again, opened for you with nothing new now: its line and mark
         // stay as they were, not moved to its newest
         root.update(cx, |r, cx| {
-            r.open_place(Place::Channel("ch_2".into()));
+            r.open_place(Place::Channel("grp_2".into()));
             cx.notify();
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the channel opens on Planning");
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"), "the channel opens on Planning");
         assert_eq!(state(cx), launched, "opened for you again, nothing new: the same line, mark and pick");
         // Updates, opened by you with 1 unread: on that post
-        open(cx, "thr_17421");
+        open(cx, "ch_17421");
         let (landed, new, keys, _) = state(cx);
         assert!(new.is_some() && landed == new && keys == new, "Updates lands on its unread post: landed {landed:?}, line {new:?}, keys {keys:?}");
         // a thread with nothing new, opened by you: on its newest post
-        open(cx, "thr_30001");
+        open(cx, "ch_30001");
         let (landed, new, keys, newest) = state(cx);
         assert_eq!((landed, new, keys), (newest, None, newest), "nothing new: it lands on the newest post");
         // k goes on from it to the post above, which the keys mark: the landed mark goes
@@ -5008,7 +5008,7 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear());
         }
         let _ = std::fs::remove_file(&file);
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the kept thread");
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"), "the kept thread");
         let (landed, line, keys, newest) = root.read_with(cx, |r, cx| {
             let v = r.posts_view().expect("the posts view").read(cx);
             let ix_of = |id: &str| v.posts().iter().position(|p| p.id == id);
@@ -5040,7 +5040,7 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Open a file in Files first");
         root.update(cx, |r, _| {
             r.open_place(Place::Files);
-            r.last_thread = Some("thr_30002".into());
+            r.last_thread = Some("ch_30002".into());
         });
         draw(cx);
         let files = root.read_with(cx, |r, _| r.files.clone()).expect("the files screen");
@@ -5077,11 +5077,11 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear());
             cx.run_until_parked();
         };
-        // thr_30002's files: an image first
+        // ch_30002's files: an image first
         root.update(cx, |r, _| {
             r.open_place(Place::Files);
             // the thread whose files the screen shows (open_place keeps the one open before)
-            r.last_thread = Some("thr_30002".into());
+            r.last_thread = Some("ch_30002".into());
         });
         draw(cx);
         let files = root.read_with(cx, |r, _| r.files.clone()).expect("the files screen");
@@ -5106,7 +5106,7 @@ mod tests {
     fn the_zoom_keys_zoom_a_file_panels_image_while_it_has_the_keys(cx: &mut TestAppContext) {
         use panels::task_panels::Card;
         let (root, vcx) = planning(next_board::fixture(), cx);
-        let tile = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_9001", None, None, Some("thr_30002"), window, cx)));
+        let tile = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_9001", None, None, Some("ch_30002"), window, cx)));
         let tile = tile.expect("a panel");
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear());
@@ -5139,7 +5139,7 @@ mod tests {
     fn a_file_panels_right_click_or_dot_opens_the_threads_file_menu(cx: &mut TestAppContext) {
         use panels::task_panels::Card;
         let (root, vcx) = planning(next_board::fixture(), cx);
-        let tile = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_9001", None, None, Some("thr_30002"), window, cx)));
+        let tile = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_9001", None, None, Some("ch_30002"), window, cx)));
         let tile = tile.expect("a panel");
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear());
@@ -5186,7 +5186,7 @@ mod tests {
             .borrow()
             .channels()
             .iter()
-            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "ch_28818"))
             .map(|c| c.id.clone())
             .expect("the planning thread's channel");
         let (root, cx) = cx.add_window_view(|window, cx| {
@@ -5200,7 +5200,7 @@ mod tests {
         // the thread's posts: its rows are in the tree (and the rows it hasn't drawn, from 1,000,000)
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel.clone()));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
             r.open_item(ix);
         });
         cx.update(|window, cx| window.draw(cx).clear());
@@ -5418,7 +5418,7 @@ mod tests {
         let board = next_board::fixture();
         let channel = {
             let b = board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "thr_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "ch_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
         };
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
@@ -5446,7 +5446,7 @@ mod tests {
         let run = |cx: &mut gpui::VisualTestContext, id: &str| root.update_in(cx, |r, window, cx| assert!(r.run(id, window, cx), "{id}"));
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
             r.open_item(ix);
         });
         run(cx, "focus.sidebar");
@@ -5484,7 +5484,7 @@ mod tests {
         let window = cx.update(|window, _| window.window_handle().window_id());
         let open = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext, thread: &str| {
             root.update(cx, |r, _| {
-                r.open_place(Place::Channel("ch_2".into()));
+                r.open_place(Place::Channel("grp_2".into()));
                 let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(thread)).expect("the thread");
                 r.open_item(ix);
                 r.area = Area::List;
@@ -5492,7 +5492,7 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear());
             cx.update(|window, cx| window.draw(cx).clear());
         };
-        open(&root, cx, "thr_28818");
+        open(&root, cx, "ch_28818");
         assert!(root.read_with(cx, |r, _| r.rects.borrow().get(&A_DIVIDER).is_none()), "no divider with nothing beside the thread");
         assert!(key(&root, cx, "ctrl-`"), "Show Terminal");
         cx.update(|window, cx| window.draw(cx).clear());
@@ -5527,13 +5527,13 @@ mod tests {
         let planning = root.read_with(cx, |r, _| r.pane_share());
         assert!((planning - 0.4).abs() < 0.01, "share {planning}");
         assert!(!root.read_with(cx, |r, _| r.layouts.is_dirty()), "saved when the drag ended");
-        assert!((Layouts::load_from(&file).pane("thr_28818") - planning).abs() < 0.001, "in the file");
+        assert!((Layouts::load_from(&file).pane("ch_28818") - planning).abs() < 0.001, "in the file");
 
         // another thread: half, as nothing was left there; back: where it was
-        open(&root, cx, "thr_17421");
+        open(&root, cx, "ch_17421");
         assert_eq!(root.read_with(cx, |r, _| r.pane_share()), layout::PANE_SHARE);
         assert!((w(rect(cx, A_BESIDE)) - w(detail) / 2.).abs() < 2., "the terminal stays beside it, half the column");
-        open(&root, cx, "thr_28818");
+        open(&root, cx, "ch_28818");
         assert!((w(rect(cx, A_BESIDE)) - planning * w(detail)).abs() < 2., "Planning's divider where it was left");
 
         // the divider is in the tree: a splitter with the terminal's share, and a step from its keys
@@ -5543,7 +5543,7 @@ mod tests {
         let req = ActionRequest { action: A11yAction::Decrement, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: NodeId(A_DIVIDER), data: None };
         cx.update(|_, cx| root.update(cx, |r, cx| r.act(&req, cx)));
         assert!((root.read_with(cx, |r, _| r.pane_share()) - (planning - layout::STEP)).abs() < 1e-4);
-        assert!((Layouts::load_from(&file).pane("thr_28818") - (planning - layout::STEP)).abs() < 0.001, "a step is written at once");
+        assert!((Layouts::load_from(&file).pane("ch_28818") - (planning - layout::STEP)).abs() < 0.001, "a step is written at once");
         let _ = std::fs::remove_file(&file);
     }
 
@@ -5601,7 +5601,7 @@ mod tests {
             .borrow()
             .channels()
             .iter()
-            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "ch_28818"))
             .map(|c| c.id.clone())
             .expect("the planning thread's channel");
         let (root, cx) = cx.add_window_view(|window, cx| {
@@ -5612,7 +5612,7 @@ mod tests {
         let window = cx.update(|window, _| window.window_handle().window_id());
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel.clone()));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
             r.open_item(ix);
             r.area = Area::List;
         });
@@ -5671,13 +5671,13 @@ mod tests {
             .borrow()
             .channels()
             .iter()
-            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "ch_28818"))
             .map(|c| c.id.clone())
             .expect("the planning thread's channel");
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, Settings::default(), window, cx));
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel.clone()));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
             r.open_item(ix);
             r.area = Area::List;
         });
@@ -5704,7 +5704,7 @@ mod tests {
             .borrow()
             .channels()
             .iter()
-            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "ch_28818"))
             .map(|c| c.id.clone())
             .expect("the planning thread's channel");
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, Settings::default(), window, cx));
@@ -5716,7 +5716,7 @@ mod tests {
         };
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel.clone()));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
             r.open_item(ix);
         });
         draw(cx);
@@ -5776,7 +5776,7 @@ mod tests {
         root.update(cx, |r, cx| {
             r.reply.update(cx, |b, cx| {
                 b.set_drafts(next_reply::drafts::Drafts::in_memory()); // not your drafts file
-                b.open(Target::thread("thr_28818"), cx)
+                b.open(Target::thread("ch_28818"), cx)
             })
         });
         cx.update(|window, cx| window.draw(cx).clear());
@@ -5848,7 +5848,7 @@ mod tests {
         let board = next_board::fixture();
         let channel = {
             let b = board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "thr_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "ch_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
         };
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
@@ -5874,7 +5874,7 @@ mod tests {
         // a thread open and the reply box typing: its field
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
             r.open_item(ix);
             r.area = Area::List;
         });
@@ -6015,7 +6015,7 @@ mod tests {
         root.update(cx, |r, cx| {
             r.reply.update(cx, |b, cx| {
                 b.set_drafts(next_reply::drafts::Drafts::in_memory()); // not your drafts file
-                b.open(Target::thread("thr_28818"), cx)
+                b.open(Target::thread("ch_28818"), cx)
             })
         });
         cx.update(|window, cx| window.draw(cx).clear());
@@ -6071,7 +6071,7 @@ mod tests {
         let cards: Vec<String> = root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.thread.clone()).collect());
         assert!(cards.len() >= 2, "Waiting on you's threads: {cards:?}");
         let second = cards[1].clone();
-        let link = format!("messageboard://thread/{}", second.trim_start_matches("thr_"));
+        let link = format!("messageboard://thread/{}", second.trim_start_matches("ch_"));
         root.update_in(cx, |r, window, cx| r.today_event(&next_today::TodayEvent::Open(link), window, cx));
         root.read_with(cx, |r, _| {
             assert_eq!(r.place, Place::Today, "Today stays");
@@ -6139,7 +6139,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let channel = {
             let b = board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "thr_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "ch_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
         };
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
@@ -6147,7 +6147,7 @@ mod tests {
         });
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
             r.open_item(ix);
             r.area = Area::List;
         });
@@ -6177,7 +6177,7 @@ mod tests {
         tap(&root, vcx, url);
         assert_eq!(vcx.opened_url().as_deref(), Some(url), "in the Mac's browser");
         assert_eq!(status(&root, vcx), "");
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays open");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"), "the thread stays open");
     }
 
     #[gpui::test]
@@ -6207,8 +6207,8 @@ mod tests {
             Some(panels::Panel::Page(v)) => Some((v.read(cx).url().to_string(), v.read(cx).thread().map(str::to_string))),
             _ => None,
         });
-        assert_eq!(page, Some((url.to_string(), Some("thr_28818".to_string()))), "the focused panel is the page, from the open thread");
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays open");
+        assert_eq!(page, Some((url.to_string(), Some("ch_28818".to_string()))), "the focused panel is the page, from the open thread");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"), "the thread stays open");
         assert_eq!(status(&root, vcx), "");
     }
 
@@ -6267,17 +6267,17 @@ mod tests {
     fn a_thread_link_in_a_post_opens_that_thread_in_next(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
         // core's reference (pm:thread:…)
-        tap(&root, vcx, "pm:thread:thr_17421");
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"));
+        tap(&root, vcx, "pm:thread:ch_17421");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"));
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");
         let shown = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap().read_with(vcx, |v, _| v.posts().first().map(|p| p.thread.id.clone()));
-        assert_eq!(shown.as_deref(), Some("thr_17421"), "its posts are drawn");
+        assert_eq!(shown.as_deref(), Some("ch_17421"), "its posts are drawn");
         // the board's own URL, as written in a post
         tap(&root, vcx, "pointman://thread/28818");
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
         // one this board hasn't: the thread stays, the status says
         tap(&root, vcx, "pointman://thread/99999");
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
         assert_eq!(status(&root, vcx), "Couldn't find thread 99999 on this board");
         assert_eq!(vcx.opened_url(), None);
     }
@@ -6285,22 +6285,22 @@ mod tests {
     #[gpui::test]
     fn a_post_link_opens_its_thread_with_the_post_selected(cx: &mut TestAppContext) {
         let board = next_board::fixture();
-        let other = board.borrow().posts("thr_17421");
+        let other = board.borrow().posts("ch_17421");
         assert!(other.len() >= 2, "a thread with posts to pick from");
         let (post, ix) = (other[0].id.clone(), 0usize);
         let (root, vcx) = planning(board.clone(), cx);
         // a post named alone (pm:post:…): its thread first, then the post, selected, with the keys in the posts
         tap(&root, vcx, &format!("pm:post:{post}"));
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"));
         assert_eq!(root.read_with(vcx, |r, _| (r.post_ix, r.area)), (Some(ix), Area::Thread));
         let view = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap();
         assert_eq!(view.read_with(vcx, |v, _| v.selected()), Some(ix), "selected in the posts view");
         // …/thread/N?post=M: the thread and the post in it
-        let planning_posts = board.borrow().posts("thr_28818");
+        let planning_posts = board.borrow().posts("ch_28818");
         let (target, at) = (planning_posts[1].id.clone(), 1usize);
         let n = |id: &str| id.rsplit('_').next().unwrap().to_string();
         tap(&root, vcx, &format!("pointman://thread/28818?post={}", n(&target)));
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
         assert_eq!(view.read_with(vcx, |v, _| v.selected()), Some(at));
         // a post in the thread that's open: no reopening, just the post
         let last = planning_posts.len() - 1;
@@ -6316,7 +6316,7 @@ mod tests {
         });
         assert_eq!(status(&root, vcx), "Couldn't find post 1 on this board");
         assert!(root.read_with(vcx, |r, _| r.pending_link.is_none()));
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
     }
 
     /// The task a panel shows: its id, and the card's page title (the task's ref).
@@ -6342,7 +6342,7 @@ mod tests {
         // by its id (core's reference)
         tap(&root, vcx, "pm:task:task_1829");
         assert_eq!(card_shown(&root, vcx), [("task_1829".to_string(), "VEL-29".to_string())]);
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays beside it");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"), "the thread stays beside it");
         assert_eq!(root.read_with(vcx, |r, _| r.panels.count()), 2);
         assert_eq!(vcx.opened_url(), None);
         // by its ref, as pointman://item/… writes it: a second card
@@ -6412,7 +6412,7 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!((shown[0].0.as_str(), shown[0].1.as_str()), ("velocity", "Velocity"));
         assert_eq!(serde_json::Value::Object(shown[0].2.clone()), serde_json::json!({"kind": "profile", "handle": "velocity"}));
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays beside it");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"), "the thread stays beside it");
         // in the window's tree: who it is, and their posts, each a row a click opens
         let tree = vcx.update(|window, cx| {
             window.draw(cx).clear();
@@ -6528,7 +6528,7 @@ mod tests {
         use panels::task_panels::Card;
         let (root, vcx) = planning(next_board::fixture(), cx);
         let tile = vcx.update(|window, cx| {
-            root.update(cx, |r, cx| r.open_file_panel("file_2610", None, Some(4.0), Some("thr_28818"), window, cx))
+            root.update(cx, |r, cx| r.open_file_panel("file_2610", None, Some(4.0), Some("ch_28818"), window, cx))
         });
         vcx.update(|window, cx| window.draw(cx).clear());
         let tile = tile.expect("a panel");
@@ -6585,7 +6585,7 @@ mod tests {
         tap(&root, vcx, "file:///etc/passwd");
         assert_eq!(status(&root, vcx), "Pointman Next doesn't open that kind of link");
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");
-        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
     }
 
     /// Typed into a focused terminal, j goes on to the terminal through the window's real key path (the key monitor,

@@ -66,19 +66,19 @@ mod tests {
         }
     }
 
-    /// A stand-in core: thr_9 with velocity's post_1; SuggestTasks says VEL-5 then VEL-6; LinkPost answers the post with
+    /// A stand-in core: ch_9 with velocity's post_1; SuggestTasks says VEL-5 then VEL-6; LinkPost answers the post with
     /// its task, or (refusing) a 422.
     fn board(refuse: Arc<AtomicBool>, writes: Writes) -> (LiveBoard, next_device::stand_in::Seen) {
         let (url, seen) = next_device::stand_in::core_parallel(move |method, path, body| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
-            let post = |tasks: Value| json!({"id": "post_1", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"},
+            let post = |tasks: Value| json!({"id": "post_1", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"},
                 "blocks": [{"text": {"markdown": "the relay is slow"}}], "tasks": tasks});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
+                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]})),
                 ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [post(json!([]))]})),
-                ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") => (200, json!({"post": {"id": "post_1", "thread": {"id": "thr_9"}}})),
+                ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") => (200, json!({"post": {"id": "post_1", "channel": {"id": "ch_9"}}})),
                 ("POST", "/v1/workspaces/ws_1/tasks:suggest") => (200, json!({"suggestions": [
                     {"task": {"id": "task_5"}, "score": 0.8, "why": "linked in this thread"}, {"task": {"id": "task_6"}, "score": 0.3, "why": "matches 'relay'"}],
                     "linked": {"tasks": [{"id": "task_5", "ref": "VEL-5", "title": "Keys"}, {"id": "task_6", "ref": "VEL-6", "title": "Relay"}]}})),
@@ -94,15 +94,15 @@ mod tests {
         });
         let b = LiveBoard::open(&url, "tok").with_writes(writes);
         until("the first load", || b.loaded());
-        b.threads("ch_2");
-        until("the channel's threads", || b.threads("ch_2").len() == 1);
-        b.posts("thr_9");
-        until("the thread's posts", || b.posts("thr_9").len() == 1);
+        b.threads("grp_2");
+        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        b.posts("ch_9");
+        until("the thread's posts", || b.posts("ch_9").len() == 1);
         (b, seen)
     }
 
     fn tasks(b: &LiveBoard) -> Vec<String> {
-        b.posts("thr_9").first().map(|p| p.tasks.iter().map(|t| t.name.clone()).collect()).unwrap_or_default()
+        b.posts("ch_9").first().map(|p| p.tasks.iter().map(|t| t.name.clone()).collect()).unwrap_or_default()
     }
 
     fn sent(seen: &next_device::stand_in::Seen, end: &str) -> Vec<(String, Value)> {
@@ -146,7 +146,7 @@ mod tests {
         });
         assert!(lines[0].starts_with("Couldn't link to VEL-5: ") && lines[0].contains("not that one"), "{lines:?}");
         assert!(tasks(&b).is_empty());
-        let (mut held, seen) = board(refuse, Writes::Thread("thr_43983".into()));
+        let (mut held, seen) = board(refuse, Writes::Thread("ch_43983".into()));
         assert!(held.link_post("post_1", "VEL-5").is_err(), "another thread's post");
         assert!(held.unlink_post("post_1", "VEL-5").is_err());
         std::thread::sleep(Duration::from_millis(200));

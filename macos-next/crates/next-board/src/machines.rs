@@ -104,7 +104,7 @@ fn status() -> pb::WorkspaceStatus {
 fn runs() -> Vec<pb::Run> {
     let run = |id: &str, who: &str, state: &str, thread: &str, trigger: &str, started: &str, finished: Option<&str>, error: Option<&str>| -> pb::Run {
         let mut v = json!({"id": id, "agent": {"id": format!("mem_{}", 21000 + who.len()), "name": who}, "state": state,
-            "channel": {"id": "ch_2"}, "thread": {"id": thread}, "trigger": {"id": trigger}, "startedAt": started, "steps": 12});
+            "channel": {"id": "grp_2"}, "thread": {"id": thread}, "trigger": {"id": trigger}, "startedAt": started, "steps": 12});
         if let Some(f) = finished {
             v["finishedAt"] = json!(f);
         }
@@ -114,14 +114,14 @@ fn runs() -> Vec<pb::Run> {
         from(v)
     };
     vec![
-        run("run_9312", "vel29-term2", "STATE_RUNNING", "thr_28818", "post_42415", "2026-11-07T08:05:00Z", None, None),
-        run("run_9309", "vel29-trace", "STATE_FAILED", "thr_28818", "post_42380", "2026-11-07T07:01:00Z", Some("2026-11-07T07:12:00Z"),
+        run("run_9312", "vel29-term2", "STATE_RUNNING", "ch_28818", "post_42415", "2026-11-07T08:05:00Z", None, None),
+        run("run_9309", "vel29-trace", "STATE_FAILED", "ch_28818", "post_42380", "2026-11-07T07:01:00Z", Some("2026-11-07T07:12:00Z"),
             Some("the session ended: out of context")),
-        run("run_9301", "vel29-settings", "STATE_DONE", "thr_28818", "post_42260", "2026-11-07T05:40:00Z", Some("2026-11-07T06:20:00Z"), None),
-        run("run_9288", "airlane", "STATE_FAILED", "thr_17421", "post_42011", "2026-11-07T02:10:00Z", Some("2026-11-07T02:11:00Z"),
+        run("run_9301", "vel29-settings", "STATE_DONE", "ch_28818", "post_42260", "2026-11-07T05:40:00Z", Some("2026-11-07T06:20:00Z"), None),
+        run("run_9288", "airlane", "STATE_FAILED", "ch_17421", "post_42011", "2026-11-07T02:10:00Z", Some("2026-11-07T02:11:00Z"),
             Some("node mac-m4 didn't answer")),
         // yesterday's, past the day Machines looks at
-        run("run_9120", "vel29-term", "STATE_FAILED", "thr_28818", "post_41800", "2026-11-06T06:00:00Z", Some("2026-11-06T06:30:00Z"),
+        run("run_9120", "vel29-term", "STATE_FAILED", "ch_28818", "post_41800", "2026-11-06T06:00:00Z", Some("2026-11-06T06:30:00Z"),
             Some("cancelled by the node")),
     ]
 }
@@ -177,9 +177,9 @@ fn agent_events() -> Vec<pb::TelemetryEvent> {
     let on = |m: &str| json!({"id": if m == "mac-m4" { "machine_1" } else { "machine_16530" }, "name": m});
     vec![
         from(json!({"at": "2026-11-07T07:58:00Z", "what": "WHAT_SPAWNED", "agent": "vel29-term2-machines", "by": "vel29-term2",
-            "how": "/spawn", "machine": on("mac-m4"), "folder": "~/vel29", "thread": {"id": "thr_28818"}})),
+            "how": "/spawn", "machine": on("mac-m4"), "folder": "~/vel29", "channel": {"id": "ch_28818"}})),
         from(json!({"at": "2026-11-07T06:30:00Z", "what": "WHAT_DESPAWNED", "agent": "vel29-term2-look", "by": "vel29-term2",
-            "how": "/despawn", "machine": on("mac-m4"), "thread": {"id": "thr_28818"}})),
+            "how": "/despawn", "machine": on("mac-m4"), "channel": {"id": "ch_28818"}})),
         from(json!({"at": "2026-11-06T19:06:00Z", "what": "WHAT_JOINED", "agent": "airlane", "by": "airlane", "how": "session",
             "machine": on("jamess-macbook-air"), "folder": "~/lane"})),
         from(json!({"at": "2026-11-05T10:15:00Z", "what": "WHAT_RENAMED", "agent": "vel29-term2", "old": "vel29-term-b", "by": "james"})),
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(f.permission_rules("studio"), None, "not read");
         let events = f.telemetry_events("agents", 3).unwrap();
         assert!(events[0].what == pb::telemetry_event::What::WHAT_SPAWNED);
-        assert_eq!(events[0].thread.as_option().unwrap().id, "thr_28818");
+        assert_eq!(events[0].thread.as_option().unwrap().id, "ch_28818");
         assert!(f.telemetry_events("tokens", 3).is_none());
         let quiet = MachinesFixture::quiet();
         assert!(quiet.runs.iter().all(|r| r.state != pb::run::State::STATE_FAILED));

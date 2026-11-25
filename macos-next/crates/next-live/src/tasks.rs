@@ -144,8 +144,8 @@ mod tests {
         }
     }
 
-    /// A stand-in core with one project and two tasks: VEL-40 with no thread yet, VEL-41 with thr_43983 (the scratch
-    /// thread). DiscussTask makes VEL-40's thr_900 (once: again, the same); `refuse` turns it down as core would.
+    /// A stand-in core with one project and two tasks: VEL-40 with no thread yet, VEL-41 with ch_43983 (the scratch
+    /// thread). DiscussTask makes VEL-40's ch_900 (once: again, the same); `refuse` turns it down as core would.
     fn core(refuse: Arc<Mutex<bool>>) -> (String, next_device::stand_in::Seen) {
         let made = Arc::new(Mutex::new(false));
         next_device::stand_in::core(move |method, path, body| {
@@ -161,7 +161,7 @@ mod tests {
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/projects") => (200, json!({"projects": [{"id": "project_1", "key": "VEL"}]})),
-                ("GET", "/v1/workspaces/ws_1/tasks") => (200, json!({"tasks": [task("task_40", "VEL-40", None), task("task_41", "VEL-41", Some("thr_43983"))]})),
+                ("GET", "/v1/workspaces/ws_1/tasks") => (200, json!({"tasks": [task("task_40", "VEL-40", None), task("task_41", "VEL-41", Some("ch_43983"))]})),
                 ("GET", _) => (200, json!({})),
                 ("POST", r) if r.ends_with(":transition") => (200, json!({"task": task("task_40", "VEL-40", None), "move": {"id": "move_1"}})),
                 ("POST", r) if r.ends_with(":discuss") => {
@@ -169,9 +169,9 @@ mod tests {
                         return (403, json!({"error": {"code": "permission_denied", "message": "not yours to discuss"}}));
                     }
                     *made.lock().unwrap() = true;
-                    (200, json!({"task": task("task_40", "VEL-40", Some("thr_900"))}))
+                    (200, json!({"task": task("task_40", "VEL-40", Some("ch_900"))}))
                 }
-                ("POST", "/v1/workspaces/ws_1/posts") | ("POST", "/v1/workspaces/ws_1/threads/thr_900/posts") | ("POST", "/v1/workspaces/ws_1/threads/thr_43983/posts") => {
+                ("POST", "/v1/workspaces/ws_1/posts") | ("POST", "/v1/workspaces/ws_1/threads/ch_900/posts") | ("POST", "/v1/workspaces/ws_1/threads/ch_43983/posts") => {
                     let thread = body.pointer("/thread/id").cloned().unwrap_or(Value::Null);
                     (200, json!({"post": {"id": "post_5", "thread": {"id": thread}, "author": {"id": "mem_1", "name": "james"},
                         "blocks": body["blocks"].clone()}}))
@@ -219,13 +219,13 @@ mod tests {
         assert_eq!(at, "task:task_40");
         assert!(writes(&seen).is_empty(), "opening the card sends nothing");
         let post = b.send(&at, Outgoing { text: "On it".into(), ..Default::default() }).expect("sent");
-        assert_eq!(post.thread.as_option().map(|t| t.id.clone()).as_deref(), Some("thr_900"));
+        assert_eq!(post.thread.as_option().map(|t| t.id.clone()).as_deref(), Some("ch_900"));
         let w = writes(&seen);
         assert_eq!(w[0].0, "/v1/workspaces/ws_1/tasks/task_40:discuss", "{w:?}");
         assert_eq!(w[0].1["task"], json!({"id": "task_40"}));
-        assert_eq!(w[1].1["thread"], json!({"id": "thr_900"}));
+        assert_eq!(w[1].1["thread"], json!({"id": "ch_900"}));
         assert_eq!(w[1].1["blocks"], json!([{"text": {"markdown": "On it"}}]));
-        assert_eq!(thread_of(&task(&b, "VEL-40")).as_deref(), Some("thr_900"), "kept on the task");
+        assert_eq!(thread_of(&task(&b, "VEL-40")).as_deref(), Some("ch_900"), "kept on the task");
         b.send(&task_thread("VEL-40"), Outgoing { text: "Done".into(), ..Default::default() }).unwrap();
         let w = writes(&seen);
         assert_eq!(w.iter().filter(|(r, _)| r.ends_with(":discuss")).count(), 1, "one thread: {w:?}");
@@ -257,12 +257,12 @@ mod tests {
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 (_, r) if r.ends_with("/posts") && (body.get("task").is_some() || path.contains("task")) => (200, json!({
-                    "posts": [{"id": "post_7", "thread": {"id": "thr_3"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "VEL-40 is next."}}]}],
-                    "linked": {"threads": [{"id": "thr_3", "title": "Standup"}]}})),
+                    "posts": [{"id": "post_7", "channel": {"id": "ch_3"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "VEL-40 is next."}}]}],
+                    "linked": {"threads": [{"id": "ch_3", "title": "Standup"}]}})),
                 _ => (200, json!({})),
             }
         });
-        let b = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("thr_43983".into()));
+        let b = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("ch_43983".into()));
         until("the first load", || b.loaded());
         assert!(b.task_posts("VEL-40").is_none(), "asked");
         until("its posts", || b.task_posts("VEL-40").is_some());
@@ -286,10 +286,10 @@ mod tests {
     /// refused here and by the client, and nothing reaches core; a task whose thread is the scratch thread takes one.
     #[test]
     fn a_scratch_only_board_makes_no_tasks_thread() {
-        let scratch = Writes::Thread("thr_43983".into());
+        let scratch = Writes::Thread("ch_43983".into());
         let (mut b, seen) = board(scratch.clone(), false);
         let err = b.send("task:VEL-40", Outgoing { text: "On it".into(), ..Default::default() }).unwrap_err();
-        assert!(err.0.starts_with("Not sent: Next writes only in thr_43983"), "{}", err.0);
+        assert!(err.0.starts_with("Not sent: Next writes only in ch_43983"), "{}", err.0);
         assert_eq!(b.discuss_task("VEL-40").unwrap_err(), err.0);
         assert!(writes(&seen).is_empty(), "nothing sent: {:?}", writes(&seen));
         // the client alone holds too
@@ -299,14 +299,14 @@ mod tests {
         c.tasks("VEL");
         until("the project's tasks", || c.tasks("VEL").len() == 2);
         let err = c.send("task:VEL-40", Outgoing { text: "On it".into(), ..Default::default() }).unwrap_err();
-        assert!(err.0.contains("not sent: Next writes only in thr_43983"), "{}", err.0);
+        assert!(err.0.contains("not sent: Next writes only in ch_43983"), "{}", err.0);
         assert!(writes(&seen2).is_empty(), "{:?}", writes(&seen2));
         // a thread it has already: no DiscussTask, and its comment goes when it's the scratch thread
-        assert_eq!(b.discuss_task("VEL-41").as_deref(), Ok("thr_43983"));
+        assert_eq!(b.discuss_task("VEL-41").as_deref(), Ok("ch_43983"));
         b.send("task:VEL-41", Outgoing { text: "Here".into(), ..Default::default() }).expect("in the scratch thread");
         let w = writes(&seen);
         assert_eq!(w.len(), 1, "{w:?}");
-        assert_eq!(w[0].1["thread"], json!({"id": "thr_43983"}));
+        assert_eq!(w[0].1["thread"], json!({"id": "ch_43983"}));
     }
 
     /// VEL-164: SKILL-336 couldn't be opened from a link or a search: Next read a project's first 200 open tasks once

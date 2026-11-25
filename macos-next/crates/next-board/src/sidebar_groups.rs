@@ -22,12 +22,12 @@ pub const LONGEST_NAME: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     pub name: String,
-    /// its channels' ids (ch_12), in your order; one that isn't there now is kept, so it comes back to its group
+    /// its channels' ids (grp_12), in your order; one that isn't there now is kept, so it comes back to its group
     pub channels: Vec<String>,
     pub folded: bool,
 }
 
-/// core's number for a channel's id: ch_12 is 12
+/// core's number for a channel's id: grp_12 is 12
 fn number(channel: &str) -> Option<i64> {
     channel.strip_prefix("ch_").and_then(|n| n.parse::<i64>().ok()).filter(|n| *n >= 1)
 }
@@ -217,38 +217,38 @@ mod tests {
     fn it_reads_as_swift_reads_it() {
         let v = json!([{"name": " Work ", "channels": [2, 3, 2.5, -1], "folded": true}, {"name": "work", "channels": [4]},
                        {"name": "", "channels": [5]}, {"name": "Team", "channels": [3, 1]}]);
-        assert_eq!(from_config(Some(&v)), [Kept { name: "Work".into(), channels: vec!["ch_2".into(), "ch_3".into()], folded: true }, g("Team", &["ch_1"])]);
+        assert_eq!(from_config(Some(&v)), [Kept { name: "Work".into(), channels: vec!["grp_2".into(), "grp_3".into()], folded: true }, g("Team", &["grp_1"])]);
         assert_eq!(from_config(None), []);
-        assert_eq!(to_config(&[g("Team", &["ch_1"])]), json!([{"name": "Team", "channels": [1], "folded": false}]));
+        assert_eq!(to_config(&[g("Team", &["grp_1"])]), json!([{"name": "Team", "channels": [1], "folded": false}]));
         assert_eq!(to_config(&[]), Value::Null);
     }
 
     #[test]
     fn new_rename_and_delete_keep_names_their_own() {
-        let mut gs = vec![g("Work", &["ch_2"])];
-        assert_eq!(add(&mut gs, None, Some("ch_2")).unwrap(), "New Group");
-        assert_eq!(group_of(&gs, "ch_2"), Some("New Group"), "moved into it");
+        let mut gs = vec![g("Work", &["grp_2"])];
+        assert_eq!(add(&mut gs, None, Some("grp_2")).unwrap(), "New Group");
+        assert_eq!(group_of(&gs, "grp_2"), Some("New Group"), "moved into it");
         assert_eq!(free_name(&gs), "New Group 2");
         assert_eq!(rename(&mut gs, "New Group", " work "), Err("There's a group called Work already".into()));
         rename(&mut gs, "New Group", "Ops").unwrap();
         assert_eq!(delete(&mut gs, "ops").map(|(i, k)| (i, k.name)), Some((1, "Ops".into())));
-        assert_eq!(group_of(&gs, "ch_2"), None, "back to the plain list");
+        assert_eq!(group_of(&gs, "grp_2"), None, "back to the plain list");
         assert_eq!(add(&mut gs, Some("  "), None), Err("A group needs a name".into()));
     }
 
     #[test]
     fn move_up_and_down_go_past_a_groups_edge() {
-        let present: Vec<String> = ["ch_1", "ch_2", "ch_3", "ch_4", "ch_5"].iter().map(|s| s.to_string()).collect();
-        let mut gs = vec![g("A", &["ch_1", "ch_2"]), g("B", &["ch_3"])];
-        assert!(step(&mut gs, "ch_2", -1, &present).unwrap());
-        assert_eq!(gs[0].channels, ["ch_2", "ch_1"], "swapped with its neighbour");
-        assert!(step(&mut gs, "ch_1", 1, &present).unwrap());
-        assert_eq!((gs[0].channels.clone(), gs[1].channels.clone()), (vec!["ch_2".to_string()], vec!["ch_1".to_string(), "ch_3".to_string()]), "to the top of the group below");
-        assert!(step(&mut gs, "ch_3", 1, &present).unwrap());
-        assert_eq!(group_of(&gs, "ch_3"), None, "out of the last group to the plain list");
-        assert!(!step(&mut gs, "ch_4", 1, &present).unwrap(), "down in the plain list: nothing");
-        assert!(step(&mut gs, "ch_4", -1, &present).unwrap());
-        assert_eq!(gs[1].channels.last().map(String::as_str), Some("ch_4"), "up from the plain list: the last group's end");
+        let present: Vec<String> = ["grp_1", "grp_2", "grp_3", "grp_4", "grp_5"].iter().map(|s| s.to_string()).collect();
+        let mut gs = vec![g("A", &["grp_1", "grp_2"]), g("B", &["grp_3"])];
+        assert!(step(&mut gs, "grp_2", -1, &present).unwrap());
+        assert_eq!(gs[0].channels, ["grp_2", "grp_1"], "swapped with its neighbour");
+        assert!(step(&mut gs, "grp_1", 1, &present).unwrap());
+        assert_eq!((gs[0].channels.clone(), gs[1].channels.clone()), (vec!["grp_2".to_string()], vec!["grp_1".to_string(), "grp_3".to_string()]), "to the top of the group below");
+        assert!(step(&mut gs, "grp_3", 1, &present).unwrap());
+        assert_eq!(group_of(&gs, "grp_3"), None, "out of the last group to the plain list");
+        assert!(!step(&mut gs, "grp_4", 1, &present).unwrap(), "down in the plain list: nothing");
+        assert!(step(&mut gs, "grp_4", -1, &present).unwrap());
+        assert_eq!(gs[1].channels.last().map(String::as_str), Some("grp_4"), "up from the plain list: the last group's end");
         assert!(step_group(&mut gs, "B", -1) && gs[0].name == "B");
         assert!(!step_group(&mut gs, "B", -1));
     }

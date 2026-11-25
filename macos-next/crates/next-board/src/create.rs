@@ -56,7 +56,7 @@ impl FixtureBoard {
             return Err("title: value length must be at least 1 characters".into());
         }
         let n = self.made_id();
-        let id = format!("thr_{}", 40_000 + n);
+        let id = format!("ch_{}", 40_000 + n);
         let now = iso(unix_now());
         let me = self.me();
         let text = text.trim();
@@ -130,21 +130,21 @@ mod tests {
     #[test]
     fn a_new_thread_is_first_in_its_channel_with_its_first_post() {
         let mut b = FixtureBoard::new();
-        let before = b.threads("ch_3").len();
-        let count = b.channels().iter().find(|c| c.id == "ch_3").unwrap().thread_count;
+        let before = b.threads("grp_3").len();
+        let count = b.channels().iter().find(|c| c.id == "grp_3").unwrap().thread_count;
         let v = b.version();
-        let t = b.start_thread("ch_3", "  Launch plan ", " Who's on it?\n").unwrap();
+        let t = b.start_thread("grp_3", "  Launch plan ", " Who's on it?\n").unwrap();
         assert_eq!(t.title, "Launch plan", "trimmed, as Swift sends it");
-        assert_eq!(t.channel.as_option().map(|c| c.id.as_str()), Some("ch_3"));
-        let list = b.threads("ch_3");
+        assert_eq!(t.channel.as_option().map(|c| c.id.as_str()), Some("grp_3"));
+        let list = b.threads("grp_3");
         assert_eq!((list.len(), list[0].id.as_str()), (before + 1, t.id.as_str()), "first in its channel");
         let posts = b.posts(&t.id);
         assert_eq!(posts.len(), 1);
         assert_eq!(post_text(&posts[0]), "Who's on it?");
-        assert_eq!(b.channels().iter().find(|c| c.id == "ch_3").unwrap().thread_count, count + 1);
+        assert_eq!(b.channels().iter().find(|c| c.id == "grp_3").unwrap().thread_count, count + 1);
         assert!(b.version() > v, "views see it");
         // a title alone starts one too, with an empty first post
-        let t2 = b.start_thread("ch_3", "Just a title", "").unwrap();
+        let t2 = b.start_thread("grp_3", "Just a title", "").unwrap();
         assert_ne!(t2.id, t.id);
         assert!(b.posts(&t2.id)[0].blocks.is_empty());
     }
@@ -152,12 +152,12 @@ mod tests {
     #[test]
     fn a_thread_is_refused_where_core_refuses_it() {
         let mut b = FixtureBoard::new();
-        let n = b.threads("ch_3").len();
+        let n = b.threads("grp_3").len();
         assert_eq!(b.start_thread("ch_nope", "A", "b").unwrap_err(), "no such channel");
-        assert_eq!(b.start_thread("ch_3", "   ", "b").unwrap_err(), "title: value length must be at least 1 characters");
+        assert_eq!(b.start_thread("grp_3", "   ", "b").unwrap_err(), "title: value length must be at least 1 characters");
         b.create_refuse = Some("This device is offline.".into());
-        assert_eq!(b.start_thread("ch_3", "A", "b").unwrap_err(), "This device is offline.");
-        assert_eq!(b.threads("ch_3").len(), n, "nothing made");
+        assert_eq!(b.start_thread("grp_3", "A", "b").unwrap_err(), "This device is offline.");
+        assert_eq!(b.threads("grp_3").len(), n, "nothing made");
     }
 
     #[test]
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(b.create_channel("look dev", None).unwrap_err(), "#look-dev already exists");
         assert_eq!(b.create_channel("what?", None).unwrap_err(), "channel names are lowercase letters, numbers, - and _ (up to 64)");
         assert_eq!(b.create_channel("   ", None).unwrap_err(), "channel names are lowercase letters, numbers, - and _ (up to 64)");
-        assert!(b.create_channel("ch_12", None).unwrap_err().starts_with("#ch_12 looks like an id"));
+        assert!(b.create_channel("grp_12", None).unwrap_err().starts_with("#grp_12 looks like an id"));
         assert_eq!(b.channels().len(), n + 3);
         // a DM's members' names aren't a channel's name
         assert!(b.create_channel("airlane", None).is_ok());
@@ -188,9 +188,9 @@ mod tests {
     fn a_dm_is_the_one_you_have_else_a_new_one() {
         let mut b = FixtureBoard::new();
         let n = b.channels().len();
-        // the fixture's DM with airlane (ch_11)
-        assert_eq!(b.open_dm("airlane").unwrap().id, "ch_11");
-        assert_eq!(b.open_dm("@airlane").unwrap().id, "ch_11", "an @ or not");
+        // the fixture's DM with airlane (grp_11)
+        assert_eq!(b.open_dm("airlane").unwrap().id, "grp_11");
+        assert_eq!(b.open_dm("@airlane").unwrap().id, "grp_11", "an @ or not");
         assert_eq!(b.channels().len(), n, "nothing new");
         // someone you've no DM with: a new one, then that one again
         let dm = b.open_dm("velocity").unwrap();
@@ -225,7 +225,7 @@ mod tests {
             fn read(&mut self, _: &str) {}
         }
         let mut b = Bare;
-        assert!(b.start_thread("ch_1", "A", "").is_err());
+        assert!(b.start_thread("grp_1", "A", "").is_err());
         assert!(b.create_channel("a", None).is_err());
         assert!(b.open_dm("a").is_err());
     }

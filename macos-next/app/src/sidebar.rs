@@ -490,7 +490,7 @@ mod tests {
         let r = rows(&b, None, &HashSet::new(), 0);
         let at = r.iter().position(|x| x.title() == "Direct messages").unwrap();
         assert_eq!(titles(&r[at + 1..]), ["James Briggs", "Airlane"]);
-        let airlane = b.channels().into_iter().find(|c| c.id == "ch_11").unwrap();
+        let airlane = b.channels().into_iter().find(|c| c.id == "grp_11").unwrap();
         assert_eq!(dm_title(&airlane, &b.me(), &b.members()), "Airlane");
         assert_eq!(dm_title(&airlane, &b.me(), &[]), "airlane", "not on the board: the channel's own title");
     }
@@ -498,6 +498,6 @@ mod tests {
     #[test]
     fn channel_order_is_groups_first() {
         let b = FixtureBoard::new();
-        assert_eq!(channel_order(&rows(&b, None, &HashSet::new(), 0)), ["ch_2", "ch_3", "ch_1", "ch_5", "ch_4", "ch_10", "ch_11"]);
+        assert_eq!(channel_order(&rows(&b, None, &HashSet::new(), 0)), ["grp_2", "grp_3", "grp_1", "grp_5", "grp_4", "grp_10", "grp_11"]);
     }
 }

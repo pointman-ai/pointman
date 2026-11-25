@@ -523,7 +523,7 @@ mod tests {
         gone: AtomicBool,
     }
 
-    /// A stand-in core: thread thr_9 (#pm-velocity) with velocity's decision post_1 (two options), velocity's post_2 and
+    /// A stand-in core: thread ch_9 (#pm-velocity) with velocity's decision post_1 (two options), velocity's post_2 and
     /// your post_3 ("first try", then a chart block of core's own).
     fn core(c: Arc<Core>) -> (String, next_device::stand_in::Seen) {
         *c.words.lock().unwrap() = "first try".into();
@@ -538,10 +538,10 @@ mod tests {
                     ask["answer"] = json!({"by": {"id": "mem_1", "name": "james"}, "choice": 1, "text": "Install now", "how": "HOW_ANSWER",
                         "post": {"id": "post_4"}});
                 }
-                json!({"id": "post_1", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"},
+                json!({"id": "post_1", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"},
                     "blocks": [{"text": {"markdown": "May I?"}}, {"ask": ask}]})
             };
-            let mine = |words: &str| json!({"id": "post_3", "thread": {"id": "thr_9"}, "author": {"id": "mem_1", "name": "james"},
+            let mine = |words: &str| json!({"id": "post_3", "channel": {"id": "ch_9"}, "author": {"id": "mem_1", "name": "james"},
                 "blocks": [{"text": {"markdown": words}}, {"chart": {"type": "TYPE_STAT", "title": "Tests"}}]});
             let refused = || (422, json!({"error": {"code": "invalid_request", "message": "not today"}}));
             let write = |c: &Core| {
@@ -550,11 +550,11 @@ mod tests {
             };
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
+                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]})),
                 ("GET", "/v1/workspaces/ws_1/posts") => {
                     let mut posts = vec![decision(c.answered.load(Ordering::SeqCst)),
-                        json!({"id": "post_2", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "second"}}]})];
+                        json!({"id": "post_2", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "second"}}]})];
                     if !c.deleted.load(Ordering::SeqCst) {
                         posts.push(mine(c.words.lock().unwrap().as_str()));
                     }
@@ -575,7 +575,7 @@ mod tests {
                 }
                 ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") => {
                     let post = r.rsplit('/').next().unwrap_or_default();
-                    (200, json!({"post": {"id": post, "thread": {"id": "thr_9"}}}))
+                    (200, json!({"post": {"id": post, "channel": {"id": "ch_9"}}}))
                 }
                 ("POST", r) if r.contains("/decisions/") => {
                     if c.gone.load(Ordering::SeqCst) {
@@ -586,7 +586,7 @@ mod tests {
                     }
                     c.answered.store(true, Ordering::SeqCst);
                     (200, json!({"ask": decision(true)["blocks"][1]["ask"].clone(),
-                        "reply": {"id": "post_4", "thread": {"id": "thr_9"}, "author": {"id": "mem_1", "name": "james"}, "replyTo": {"id": "post_1"},
+                        "reply": {"id": "post_4", "channel": {"id": "ch_9"}, "author": {"id": "mem_1", "name": "james"}, "replyTo": {"id": "post_1"},
                             "blocks": [{"text": {"markdown": "Install now"}}]}}))
                 }
                 ("PATCH", "/v1/workspaces/ws_1/posts/post_3") => {
@@ -620,10 +620,10 @@ mod tests {
         let (url, seen) = core(c.clone());
         let b = LiveBoard::open(&url, "tok").with_writes(writes);
         until("the first load", || b.loaded());
-        b.threads("ch_2");
-        until("the channel's threads", || b.threads("ch_2").len() == 1);
-        b.posts("thr_9");
-        until("the thread's posts", || b.posts("thr_9").len() == 3);
+        b.threads("grp_2");
+        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        b.posts("ch_9");
+        until("the thread's posts", || b.posts("ch_9").len() == 3);
         (b, seen, c)
     }
 
@@ -632,7 +632,7 @@ mod tests {
     }
 
     fn post(b: &LiveBoard, id: &str) -> Option<next_board::Post> {
-        b.posts("thr_9").into_iter().find(|p| p.id == id)
+        b.posts("ch_9").into_iter().find(|p| p.id == id)
     }
 
     const OPEN: i32 = 1;
@@ -645,7 +645,7 @@ mod tests {
 
     /// the thread read again from core, now (what a refresh does), waiting for its answer
     fn reload(b: &LiveBoard) {
-        crate::posts_of(&b.shared, &b.client, "thr_9").unwrap();
+        crate::posts_of(&b.shared, &b.client, "ch_9").unwrap();
         b.shared.changed();
     }
 
@@ -767,7 +767,7 @@ mod tests {
         b.delete_post("post_3").unwrap();
         assert!(post(&b, "post_3").is_none(), "at once");
         until("put back", || post(&b, "post_3").is_some());
-        assert_eq!(b.posts("thr_9").iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["post_1", "post_2", "post_3"], "where it was");
+        assert_eq!(b.posts("ch_9").iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["post_1", "post_2", "post_3"], "where it was");
         let lines = b.take_refused();
         assert!(lines.len() == 1 && lines[0].starts_with("Couldn't remove the post: "), "{lines:?}");
         c.refuse.store(false, Ordering::SeqCst);
@@ -807,25 +807,25 @@ mod tests {
     }
 
     /// A stand-in core with a session's question (post_5, asked in mac-m4's pane w1:p2), a permission (post_6, a
-    /// rule for mac-m4) and a question naming its machine by id alone (post_7, in the Air's pane w2:p1) in thr_9, and
+    /// rule for mac-m4) and a question naming its machine by id alone (post_7, in the Air's pane w2:p1) in ch_9, and
     /// the workspace's nodes, which name both machines; `refuse` turns their answers down.
     fn signed_core(refuse: Arc<AtomicBool>) -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core_parallel(move |method, path, _| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
+                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]})),
                 ("GET", r) if r.ends_with("/nodes") => (200, json!({"nodes": [
                     {"id": "node_3", "name": "m4", "online": true, "machine": {"id": "machine_1", "name": "mac-m4"}},
                     {"id": "node_7", "name": "air", "online": true, "machine": {"id": "machine_16530", "name": "jamess-macbook-air"}}]})),
                 ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [
-                    {"id": "post_7", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"ask": {"state": "STATE_OPEN",
+                    {"id": "post_7", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"ask": {"state": "STATE_OPEN",
                         "question": {"id": "q_6", "text": "Go on?", "options": [{"key": "y", "label": "Yes"}], "machine": {"id": "machine_16530"}, "pane": "w2:p1"}}}]},
-                    {"id": "post_6", "thread": {"id": "thr_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [{"ask": {"state": "STATE_OPEN",
+                    {"id": "post_6", "channel": {"id": "ch_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [{"ask": {"state": "STATE_OPEN",
                         "permission": {"id": "perm_3", "rule": "Bash(cargo build:*)", "list": "permissions.allow", "machine": {"id": "machine_1", "name": "mac-m4"},
                                        "file": "~/.claude/settings.json", "why": "builds"}}}]},
-                    {"id": "post_5", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"ask": {"state": "STATE_OPEN",
+                    {"id": "post_5", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"ask": {"state": "STATE_OPEN",
                         "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}, {"key": "esc", "label": "No"}],
                                      "machine": {"id": "machine_1", "name": "mac-m4"}, "pane": "w1:p2"}}}]}]})),
                 ("POST", r) if r.contains("/questions/") || r.contains("/permissions/") => {
@@ -847,10 +847,10 @@ mod tests {
         // VEL-105: the owner's check passes at once here (a test of its own cancels it)
         let b = LiveBoard::open(&url, "tok").with_writes(writes).with_owner_check(Arc::new(|_: &str| Ok(())));
         until("the first load", || b.loaded());
-        b.threads("ch_2");
-        until("the channel's threads", || b.threads("ch_2").len() == 1);
-        b.posts("thr_9");
-        until("the thread's posts", || b.posts("thr_9").len() == 3);
+        b.threads("grp_2");
+        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        b.posts("ch_9");
+        until("the thread's posts", || b.posts("ch_9").len() == 3);
         until("the nodes", || b.nodes().len() >= 2);
         // in, as register_device leaves it once core says so (after the load, which reads this Mac's device)
         if let Some(k) = key {
@@ -982,9 +982,9 @@ mod tests {
     #[test]
     fn a_scratch_only_board_answers_no_question_and_decides_no_permission() {
         let (key, _) = device();
-        let (mut b, seen, _) = signed_board(Some(key), Writes::Thread("thr_9".into()));
-        assert!(b.answer_ask("post_5", Some(1), None).unwrap_err().contains("Next writes only in thr_9"));
-        assert!(b.decide_permission("post_6", true).unwrap_err().contains("Next writes only in thr_9"));
+        let (mut b, seen, _) = signed_board(Some(key), Writes::Thread("ch_9".into()));
+        assert!(b.answer_ask("post_5", Some(1), None).unwrap_err().contains("Next writes only in ch_9"));
+        assert!(b.decide_permission("post_6", true).unwrap_err().contains("Next writes only in ch_9"));
         assert!(b.decide_permission("post_6", false).is_err());
         assert_eq!((state(&b, "post_5"), state(&b, "post_6")), (Some(OPEN), Some(OPEN)), "nothing changed");
         std::thread::sleep(Duration::from_millis(200));
@@ -995,9 +995,9 @@ mod tests {
     /// anything changes or is sent, with the line saying so; in the scratch thread they go.
     #[test]
     fn a_scratch_only_board_answers_edits_and_deletes_only_in_its_thread() {
-        let (mut b, seen, _) = board_with(Writes::Thread("thr_43983".into()));
+        let (mut b, seen, _) = board_with(Writes::Thread("ch_43983".into()));
         let why = b.answer_ask("post_1", Some(1), None).unwrap_err();
-        assert!(why.contains("thr_43983"), "{why}");
+        assert!(why.contains("ch_43983"), "{why}");
         assert_eq!(state(&b, "post_1"), Some(OPEN), "nothing changed");
         assert!(b.edit_post("post_3", "x").is_err());
         assert!(b.delete_post("post_3").is_err());
@@ -1006,11 +1006,11 @@ mod tests {
         assert!(writes(&seen).is_empty(), "nothing sent");
         // the client's own lock holds without the board's: core never hears it
         let (mut b, seen, _) = board_with(Writes::All);
-        b = b.with_client_lock_only(Writes::Thread("thr_43983".into()));
+        b = b.with_client_lock_only(Writes::Thread("ch_43983".into()));
         b.answer_ask("post_1", Some(1), None).unwrap();
         until("put back", || state(&b, "post_1") == Some(OPEN));
         assert!(writes(&seen).is_empty(), "withheld by the client");
         let lines = b.take_refused();
-        assert!(lines.iter().any(|l| l.starts_with("Couldn't answer: ") && l.contains("thr_43983")), "said: {lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("Couldn't answer: ") && l.contains("ch_43983")), "said: {lines:?}");
     }
 }

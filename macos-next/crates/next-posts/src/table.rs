@@ -359,11 +359,11 @@ mod tests {
         let wide = "| Agent | Branch | Tests | Summary | Note |\n|---|---|--:|---|---|\n| chatblocks | loupe/chatblocks | 2,410 | core, MCP and prompting, all of it run again after the rebase | the apps' half is drawn in the post above this one |";
         let mut f = next_board::FixtureBoard::new();
         for (id, md) in [("post_79221", words), ("post_79222", wide)] {
-            f.arrive(serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            f.arrive(serde_json::from_value(serde_json::json!({"id": id, "channel": {"id": "ch_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
                 "createdAt": "2026-11-13T05:00:00Z", "blocks": [{"text": {"markdown": md}}]})).unwrap());
         }
         let board: next_board::SharedBoard = Rc::new(RefCell::new(f));
-        let (view, cx) = cx.add_window_view(|_, cx| crate::ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| crate::ThreadView::new(board, "ch_30003", cx));
         let opened = Rc::new(RefCell::new(vec![]));
         let seen = opened.clone();
         view.update(cx, |v, _| v.on_event(move |e, _| if let PostEvent::Open(l) = e { seen.borrow_mut().push(l) }));

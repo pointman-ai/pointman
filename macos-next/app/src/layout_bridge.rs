@@ -1,6 +1,6 @@
 //! VEL-103: the window's panels as core's layout and back, as Swift's PanelLayoutBridge (Panes/PanelLayoutBridge.swift;
 //! docs/dev/panes.md, "Layouts"). A panel's content is kept in Swift's PanelContent shape (kept.rs); core's layout is a
-//! tab's tree of panes, each a spec (`{kind: "thread", thread: "thr_40"}`, an extension's `{extension, open, target}`).
+//! tab's tree of panes, each a spec (`{kind: "thread", thread: "ch_40"}`, an extension's `{extension, open, target}`).
 //! The panels split in two; core's splits take several, so a longer row reads as nested halves with the room shared
 //! out evenly. Core's layout has no ids: one read back keeps the panels it can match (the same spec, in reading order),
 //! so an open terminal or thread stays open.
@@ -63,7 +63,7 @@ fn computed(c: &Map<String, Value>) -> Map<String, Value> {
         "thread" => {
             r.insert("kind".into(), json!("thread"));
             if let Some(t) = int(c, "thread") {
-                r.insert("thread".into(), json!(format!("thr_{t}")));
+                r.insert("thread".into(), json!(format!("ch_{t}")));
             }
             if let Some(root) = int(c, "root") {
                 r.insert("root".into(), json!(format!("post_{root}")));
@@ -111,7 +111,7 @@ fn computed(c: &Map<String, Value>) -> Map<String, Value> {
                 r.insert("title".into(), json!(t));
             }
             if let Some(t) = int(c, "thread") {
-                r.insert("thread".into(), json!(format!("thr_{t}")));
+                r.insert("thread".into(), json!(format!("ch_{t}")));
             }
             if let Some(s) = c.get("seek").filter(|v| !v.is_null()) {
                 r.insert("seek".into(), s.clone());
@@ -123,7 +123,7 @@ fn computed(c: &Map<String, Value>) -> Map<String, Value> {
                 r.insert("url".into(), json!(u));
             }
             if let Some(t) = int(c, "thread") {
-                r.insert("thread".into(), json!(format!("thr_{t}")));
+                r.insert("thread".into(), json!(format!("ch_{t}")));
             }
         }
         "profile" => return obj(json!({"kind": "profile", "handle": text(c, "handle").unwrap_or("")})),
@@ -135,7 +135,7 @@ fn computed(c: &Map<String, Value>) -> Map<String, Value> {
     r
 }
 
-/// A number a spec gives as text with its prefix (`thr_40`), or as a number.
+/// A number a spec gives as text with its prefix (`ch_40`), or as a number.
 fn number(s: &Map<String, Value>, key: &str, prefix: &str) -> Option<i64> {
     match s.get(key)? {
         Value::String(t) => t.strip_prefix(prefix).unwrap_or(t).parse().ok(),
@@ -163,7 +163,7 @@ fn mapped(s: &Map<String, Value>) -> Option<Map<String, Value>> {
     let mut c = Map::new();
     match kind_of(s) {
         "thread" => {
-            let thread = number(s, "thread", "thr_")?;
+            let thread = number(s, "thread", "ch_")?;
             c.insert("kind".into(), json!("thread"));
             c.insert("thread".into(), json!(thread));
             if let Some(root) = number(s, "root", "post_") {
@@ -196,7 +196,7 @@ fn mapped(s: &Map<String, Value>) -> Option<Map<String, Value>> {
         }
         "asset" => {
             c.insert("kind".into(), json!(if text(s, "as") == Some("artifact") { "artifact" } else { "file" }));
-            if let Some(t) = number(s, "thread", "thr_") {
+            if let Some(t) = number(s, "thread", "ch_") {
                 c.insert("thread".into(), json!(t));
             }
             if let Some(a) = number(s, "asset", "asset_") {
@@ -222,7 +222,7 @@ fn mapped(s: &Map<String, Value>) -> Option<Map<String, Value>> {
         },
         "page" => {
             c.insert("kind".into(), json!("page"));
-            if let Some(t) = number(s, "thread", "thr_") {
+            if let Some(t) = number(s, "thread", "ch_") {
                 c.insert("thread".into(), json!(t));
             }
             if let Some(u) = text(s, "url") {
@@ -360,15 +360,15 @@ mod tests {
     #[test]
     fn each_panel_reads_as_swifts_spec_and_back() {
         let cases = [
-            (json!({"kind": "thread", "thread": 40}), json!({"kind": "thread", "thread": "thr_40"})),
-            (json!({"kind": "thread", "thread": 40, "root": 7}), json!({"kind": "thread", "thread": "thr_40", "root": "post_7"})),
+            (json!({"kind": "thread", "thread": 40}), json!({"kind": "thread", "thread": "ch_40"})),
+            (json!({"kind": "thread", "thread": 40, "root": 7}), json!({"kind": "thread", "thread": "ch_40", "root": "post_7"})),
             (json!({"kind": "inbox", "list": "machines"}), json!({"kind": "inbox", "list": "machines"})),
             (json!({"kind": "inbox"}), json!({"kind": "inbox"})),
             (json!({"kind": "project", "project": "VEL"}), json!({"kind": "project", "project": "VEL"})),
             (json!({"kind": "project", "roadmap": true}), json!({"kind": "project", "roadmap": true})),
             (json!({"kind": "accounts", "source": "rota/accounts@mac-m4"}), json!({"extension": "rota", "open": "accounts", "target": {"source": "rota/accounts@mac-m4"}})),
-            (json!({"kind": "file", "asset": 12, "thread": 40}), json!({"kind": "asset", "as": "file", "asset": "asset_12", "thread": "thr_40"})),
-            (json!({"kind": "page", "url": "https://a.test/", "thread": 40}), json!({"kind": "page", "url": "https://a.test/", "thread": "thr_40"})),
+            (json!({"kind": "file", "asset": 12, "thread": 40}), json!({"kind": "asset", "as": "file", "asset": "asset_12", "thread": "ch_40"})),
+            (json!({"kind": "page", "url": "https://a.test/", "thread": 40}), json!({"kind": "page", "url": "https://a.test/", "thread": "ch_40"})),
             (json!({"kind": "profile", "handle": "velocity"}), json!({"kind": "profile", "handle": "velocity"})),
         ];
         for (c, s) in cases {
@@ -403,10 +403,10 @@ mod tests {
         };
         let core = node(&here);
         assert_eq!(core, json!({"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
-            {"pane": {"kind": "thread", "thread": "thr_40"}}, {"pane": {"kind": "inbox", "list": "machines"}}]}}));
+            {"pane": {"kind": "thread", "thread": "ch_40"}}, {"pane": {"kind": "inbox", "list": "machines"}}]}}));
         // core's, three across: nested halves, the panels it can match kept, a new one made
         let three = json!({"split": {"axis": "AXIS_V", "children": [
-            {"pane": {"kind": "inbox", "list": "machines"}}, {"pane": {"kind": "thread", "thread": "thr_40"}}, {"pane": {"kind": "inbox"}}]}});
+            {"pane": {"kind": "inbox", "list": "machines"}}, {"pane": {"kind": "thread", "thread": "ch_40"}}, {"pane": {"kind": "inbox"}}]}});
         let mut n = 0;
         let mut fresh = || {
             n += 1;

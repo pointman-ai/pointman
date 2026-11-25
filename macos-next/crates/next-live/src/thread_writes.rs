@@ -250,19 +250,19 @@ mod tests {
         let seen = sent.clone();
         let listed = Arc::new(AtomicUsize::new(0));
         let lists = listed.clone();
-        let kept = Mutex::new(json!({"id": "thr_3", "title": "Release", "channel": {"id": "ch_2"},
+        let kept = Mutex::new(json!({"id": "ch_3", "title": "Release", "channel": {"id": "grp_2"},
             "startedBy": {"id": "mem_1", "name": "james"}, "sync": {"id": "sync_4", "path": "renders/today"}}));
         let (url, _) = next_device::stand_in::core(move |method, path, body| {
             let path = path.split('?').next().unwrap().to_string();
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]})),
                 ("GET", r) if r.ends_with("/threads") => {
                     lists.fetch_add(1, Ordering::SeqCst);
                     (200, json!({"threads": [kept.lock().unwrap().clone()]}))
                 }
-                ("GET", r) if r.ends_with("/threads/thr_3") => (200, json!({"thread": {"id": "thr_3"}, "runs": runs.clone()})),
-                ("GET", r) if r.contains("/mentions") => (200, json!({"unreadMentions": [{"post": {"id": "post_7"}, "thread": {"id": "thr_3"}}]})),
+                ("GET", r) if r.ends_with("/threads/ch_3") => (200, json!({"channel": {"id": "ch_3"}, "runs": runs.clone()})),
+                ("GET", r) if r.contains("/mentions") => (200, json!({"unreadMentions": [{"post": {"id": "post_7"}, "channel": {"id": "ch_3"}}]})),
                 ("GET", r) if r.ends_with("/needRecords") => (200, json!({"needRecords": [
                     {"id": "mac-m4/sessions/scene/perm", "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION", "alert": true, "version": 2},
                     {"id": "mac-m4/builds/next", "state": "STATE_DONE", "kind": "KIND_BUILD", "version": 5}]})),
@@ -282,7 +282,7 @@ mod tests {
                         } else if low.contains("archive") {
                             t.insert("archivedAt".into(), json!("2026-11-12T04:00:00Z"));
                             t.insert("archivedBy".into(), json!({"id": "mem_1", "name": "james"}));
-                        } else if let (true, Some(title)) = (p.contains("thr_3"), body.get("title").and_then(Value::as_str)) {
+                        } else if let (true, Some(title)) = (p.contains("ch_3"), body.get("title").and_then(Value::as_str)) {
                             t.insert("title".into(), json!(title.trim()));
                         }
                     }
@@ -291,7 +291,7 @@ mod tests {
                         return (500, json!({"error": {"message": "core is down"}}));
                     }
                     if p.contains("archive") {
-                        return (200, json!({"thread": {"id": "thr_3", "title": "Release", "archivedAt": "2026-11-12T04:00:00Z",
+                        return (200, json!({"channel": {"id": "ch_3", "title": "Release", "archivedAt": "2026-11-12T04:00:00Z",
                             "archivedBy": {"id": "mem_1", "name": "james"}}}));
                     }
                     (200, json!({}))
@@ -303,23 +303,23 @@ mod tests {
 
     fn open(url: &str) -> LiveBoard {
         let b = LiveBoard::open(url, "tok");
-        wait_for("the thread", || b.threads("ch_2").len() == 1);
+        wait_for("the thread", || b.threads("grp_2").len() == 1);
         // (who you are comes in its own read, which may be later)
         wait_for("you", || !b.shared.state.lock().unwrap().me_id.is_empty());
         b
     }
 
     fn thread(b: &LiveBoard) -> next_board::Thread {
-        b.thread_info("thr_3").expect("loaded")
+        b.thread_info("ch_3").expect("loaded")
     }
 
     /// The board's threads listed again from core, twice: one loader reads them, one at a time, so the first list is
     /// in place once core is asked for the second.
     fn listed_again(b: &LiveBoard, listed: &AtomicUsize) {
         let n = listed.load(Ordering::SeqCst);
-        b.shared.want(crate::Want::Threads("ch_2".into()));
+        b.shared.want(crate::Want::Threads("grp_2".into()));
         wait_for("the threads listed again", || listed.load(Ordering::SeqCst) > n);
-        b.shared.want(crate::Want::Threads("ch_2".into()));
+        b.shared.want(crate::Want::Threads("grp_2".into()));
         wait_for("and again", || listed.load(Ordering::SeqCst) > n + 1);
     }
 
@@ -328,11 +328,11 @@ mod tests {
         let (url, sent) = core("", json!([]));
         let mut b = open(&url);
         assert!(b.started_it(&thread(&b)), "yours, by id");
-        b.rename_thread("thr_3", " Release 51 ").unwrap();
+        b.rename_thread("ch_3", " Release 51 ").unwrap();
         assert_eq!(thread(&b).title, "Release 51");
         wait_for("core told", || !sent.lock().unwrap().is_empty());
         let (_, path, body) = sent.lock().unwrap()[0].clone();
-        assert!(path.contains("thr_3"), "{path}");
+        assert!(path.contains("ch_3"), "{path}");
         assert!(body.to_string().contains("Release 51"), "{body}");
     }
 
@@ -340,7 +340,7 @@ mod tests {
     fn a_rename_core_turns_down_is_put_back_with_its_words() {
         let (url, _) = core("Gone wrong", json!([]));
         let mut b = open(&url);
-        b.rename_thread("thr_3", "Gone wrong").unwrap();
+        b.rename_thread("ch_3", "Gone wrong").unwrap();
         // (core's list may come again first, with the title it kept: the refusal is waited for, not the title)
         let mut said = vec![];
         wait_for("the refusal", || {
@@ -355,7 +355,7 @@ mod tests {
     fn archive_marks_it_yours_at_once_and_keeps_cores_answer() {
         let (url, sent, listed) = core_counted("", json!([]));
         let mut b = open(&url);
-        b.archive_thread("thr_3", true).unwrap();
+        b.archive_thread("ch_3", true).unwrap();
         let t = thread(&b);
         assert!(next_board::thread_writes::archived(&t));
         assert_eq!(next_board::thread_writes::archived_line(&t, "james"), "Archived by you");
@@ -365,14 +365,14 @@ mod tests {
         // still archived as core lists it, and an archived thread keeps its title
         listed_again(&b, &listed);
         assert!(next_board::thread_writes::archived(&thread(&b)));
-        assert!(b.rename_thread("thr_3", "x").is_err_and(|w| w.ends_with("unarchive it first")));
+        assert!(b.rename_thread("ch_3", "x").is_err_and(|w| w.ends_with("unarchive it first")));
     }
 
     #[test]
     fn stop_auto_sync_takes_its_line_off_at_once_and_deletes_the_sync() {
         let (url, sent, listed) = core_counted("", json!([]));
         let mut b = open(&url);
-        b.stop_sync("thr_3").unwrap();
+        b.stop_sync("ch_3").unwrap();
         assert!(thread(&b).sync.as_option().is_none());
         wait_for("core told", || !sent.lock().unwrap().is_empty());
         let (method, path, _) = sent.lock().unwrap()[0].clone();
@@ -380,19 +380,19 @@ mod tests {
         // none from then on, as core has it (not straight away: a list core sent before it took the delete may come
         // in after the line went off, until the next)
         listed_again(&b, &listed);
-        assert_eq!(b.stop_sync("thr_3"), Err(next_board::thread_writes::NO_SYNC.into()), "none now");
+        assert_eq!(b.stop_sync("ch_3"), Err(next_board::thread_writes::NO_SYNC.into()), "none now");
     }
 
     #[test]
     fn stop_the_agent_stops_the_running_run_and_none_says_so() {
         let (url, sent) = core("", json!([{"id": "run_8", "state": "STATE_DONE"}, {"id": "run_9", "state": "STATE_RUNNING"}]));
         let mut b = open(&url);
-        b.stop_agent("thr_3").unwrap();
+        b.stop_agent("ch_3").unwrap();
         wait_for("core told", || !sent.lock().unwrap().is_empty());
         assert!(sent.lock().unwrap()[0].1.contains("run_9"), "{:?}", sent.lock().unwrap()[0]);
         let (url, sent) = core("", json!([{"id": "run_8", "state": "STATE_DONE"}]));
         let mut b = open(&url);
-        b.stop_agent("thr_3").unwrap();
+        b.stop_agent("ch_3").unwrap();
         wait_for("its line", || b.take_refused().iter().any(|l| l == next_board::thread_writes::NO_AGENT));
         assert!(sent.lock().unwrap().is_empty(), "nothing stopped");
     }
@@ -423,10 +423,10 @@ mod tests {
     fn open_the_mention_finds_the_threads_oldest_unread_mention() {
         let (url, _) = core("", json!([]));
         let mut b = open(&url);
-        assert_eq!(b.take_mention("thr_3"), None, "nothing asked");
-        b.find_mention("ch_2", "thr_3");
+        assert_eq!(b.take_mention("ch_3"), None, "nothing asked");
+        b.find_mention("grp_2", "ch_3");
         wait_for("its mention", || {
-            let got = b.take_mention("thr_3");
+            let got = b.take_mention("ch_3");
             if got.is_some() {
                 assert_eq!(got, Some(Ok(Some("post_7".to_string()))));
             }
@@ -437,9 +437,9 @@ mod tests {
     #[test]
     fn a_scratch_board_withholds_them_outside_its_thread() {
         let (url, sent) = core("", json!([]));
-        let mut b = open(&url).with_writes(pointman_client::Writes::Thread("thr_43983".into()));
-        for got in [b.rename_thread("thr_3", "x"), b.archive_thread("thr_3", true), b.stop_sync("thr_3"), b.stop_agent("thr_3")] {
-            assert!(got.as_ref().is_err_and(|w| w.contains("thr_43983")), "{got:?}");
+        let mut b = open(&url).with_writes(pointman_client::Writes::Thread("ch_43983".into()));
+        for got in [b.rename_thread("ch_3", "x"), b.archive_thread("ch_3", true), b.stop_sync("ch_3"), b.stop_agent("ch_3")] {
+            assert!(got.as_ref().is_err_and(|w| w.contains("ch_43983")), "{got:?}");
         }
         assert_eq!(thread(&b).title, "Release", "nothing changed");
         std::thread::sleep(Duration::from_millis(200));

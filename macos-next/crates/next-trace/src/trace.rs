@@ -261,7 +261,7 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
 }
 
 impl TraceView {
-    /// Shows a thread's trace (`thr_…`), folded to agents.
+    /// Shows a thread's trace (`ch_…`), folded to agents.
     pub fn show(&mut self, thread: &str, cx: &mut Context<Self>) {
         self.seen = self.board.borrow().version();
         self.newest = self.board.borrow().trace(thread);
@@ -1635,7 +1635,7 @@ impl Render for TraceView {
             );
         let Some(tree) = self.tree.clone() else {
             let words = match &self.thread {
-                Some(t) => format!("No agent work in thread {} yet.", t.trim_start_matches("thr_")),
+                Some(t) => format!("No agent work in thread {} yet.", t.trim_start_matches("ch_")),
                 None if self.opening => "Loading…".into(),
                 None => "Pick a trace.".into(),
             };
@@ -1897,7 +1897,7 @@ mod tests {
     fn trace(cx: &mut TestAppContext) -> Entity<TraceView> {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        cx.update(|cx| new(board, Some("thr_28818".into()), cx))
+        cx.update(|cx| new(board, Some("ch_28818".into()), cx))
     }
 
     /// VEL-103: a pane's trace is its block's, not the board's, with no older pages; a span's card asks the pane's
@@ -1906,7 +1906,7 @@ mod tests {
     fn a_panes_trace_is_its_blocks_and_a_card_asks_for_its_words_once(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        let view = board.borrow().trace("thr_28818").expect("the fixture's trace");
+        let view = board.borrow().trace("ch_28818").expect("the fixture's trace");
         let v = cx.update(|cx| new(board, None, cx));
         let heard = Rc::new(RefCell::new(vec![]));
         let h = heard.clone();
@@ -2013,7 +2013,7 @@ mod tests {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
         });
-        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("thr_28818".into()), cx)));
+        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("ch_28818".into()), cx)));
         let v = v.read_with(cx, |h, _| h.0.clone());
         cx.update(|window, cx| {
             window.focus(&v.read(cx).filter.focus_handle(cx));
@@ -2064,7 +2064,7 @@ mod tests {
     #[gpui::test]
     fn a_thread_without_work_says_so(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
-        let v = cx.update(|cx| new(next_board::fixture(), Some("thr_nope".into()), cx));
+        let v = cx.update(|cx| new(next_board::fixture(), Some("ch_nope".into()), cx));
         v.read_with(cx, |v, _| {
             assert!(v.tree().is_none());
             assert!(v.rows().is_empty());
@@ -2074,7 +2074,7 @@ mod tests {
     #[test]
     fn a_card_has_its_numbers() {
         let b = next_board::fixture();
-        let tree = Tree::new(Trace::from_pb(&b.borrow().trace("thr_28818").unwrap()));
+        let tree = Tree::new(Trace::from_pb(&b.borrow().trace("ch_28818").unwrap()));
         let llm = tree.spans().iter().position(|s| s.kind == Kind::Llm && s.end.is_some()).unwrap();
         let cells = card_cells(&tree, llm, tree.spans()[llm].end.unwrap(), false);
         assert_eq!(cells.iter().map(|c| c.0).collect::<Vec<_>>(), ["Duration", "Started", "Cost", "Tokens in", "Tokens out", "Cached"]);
@@ -2089,7 +2089,7 @@ mod tests {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
         });
-        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("thr_28818".into()), cx)));
+        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("ch_28818".into()), cx)));
         let v = v.read_with(cx, |h, _| h.0.clone());
         cx.update(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "test");
@@ -2109,7 +2109,7 @@ mod tests {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
         });
-        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("thr_28818".into()), cx)));
+        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("ch_28818".into()), cx)));
         let v = v.read_with(cx, |h, _| h.0.clone());
         let req = |action, data| accesskit::ActionRequest {
             action,
@@ -2141,7 +2141,7 @@ mod tests {
     #[gpui::test]
     fn narrower_than_560_points_each_row_s_bar_goes_under_its_name(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
-        let (host, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("thr_28818".into()), cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("ch_28818".into()), cx)));
         let v = host.read_with(cx, |h, _| h.0.clone());
         let draw = |cx: &mut gpui::VisualTestContext| {
             for _ in 0..2 {

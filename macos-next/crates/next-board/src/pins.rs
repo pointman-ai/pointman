@@ -100,7 +100,7 @@ impl Pin {
             if self.thread_title.is_empty() {
                 return None;
             }
-            let root = format!("post_{}", self.thread.strip_prefix("thr_").unwrap_or(&self.thread));
+            let root = format!("post_{}", self.thread.strip_prefix("ch_").unwrap_or(&self.thread));
             return Some(Place { thread: self.thread.clone(), post: root, side: false });
         }
         Some(Place { thread: self.thread.clone(), post: self.post.clone(), side: self.side })
@@ -151,12 +151,12 @@ mod tests {
         assert_eq!((side.author.as_deref(), side.author_name.as_str()), (Some("james"), "James"));
         assert_eq!(side.excerpt, "@velocity please share as a spacesheep space");
         assert_eq!(side.place(), "Planning · #pm-velocity · with its side thread");
-        assert_eq!(side.opens(), Some(Place { thread: "thr_28818".into(), post: "post_37436".into(), side: true }));
+        assert_eq!(side.opens(), Some(Place { thread: "ch_28818".into(), post: "post_37436".into(), side: true }));
         assert_eq!((side.active_at, side.unread), (Some(1_793_876_414), 3));
         // a post alone opens where it is; one in a DM says so
         let dm = &pins[2];
         assert_eq!(dm.place(), "Direct · a DM");
-        assert_eq!(dm.opens(), Some(Place { thread: "thr_35001".into(), post: "post_50000".into(), side: false }));
+        assert_eq!(dm.opens(), Some(Place { thread: "ch_35001".into(), post: "post_50000".into(), side: false }));
         assert_eq!(pins[1].excerpt.chars().count(), 200, "core's excerpt, as it is");
     }
 
@@ -167,16 +167,16 @@ mod tests {
         assert!(gone.missing);
         assert_eq!(gone.excerpt, "");
         assert_eq!(gone.author_name, "Corequery");
-        assert_eq!(gone.opens(), Some(Place { thread: "thr_28818".into(), post: "post_28818".into(), side: false }), "its thread, at its start");
+        assert_eq!(gone.opens(), Some(Place { thread: "ch_28818".into(), post: "post_28818".into(), side: false }), "its thread, at its start");
         // its thread gone too: nowhere to open
-        let r: ListPostPinsResponse = from(json!({"postPins": [{"post": {"id": "post_7"}, "thread": {"id": "thr_6"}, "missing": true,
+        let r: ListPostPinsResponse = from(json!({"postPins": [{"post": {"id": "post_7"}, "channel": {"id": "ch_6"}, "missing": true,
             "pinnedAt": "2026-11-01T00:00:00Z"}]}));
         let p = &pins_of(&r)[0];
         assert_eq!((p.opens(), p.place(), p.channel.clone()), (None, String::new(), None));
         // someone who's gone: not in linked
         assert_eq!((pins[5].author.clone(), pins[5].author_name.as_str()), (None, "someone who's gone"));
         // no post or no thread: not a pin anyone can open, so not listed
-        let r: ListPostPinsResponse = from(json!({"postPins": [{"thread": {"id": "thr_6"}}, {"post": {"id": "post_8"}}]}));
+        let r: ListPostPinsResponse = from(json!({"postPins": [{"channel": {"id": "ch_6"}}, {"post": {"id": "post_8"}}]}));
         assert!(pins_of(&r).is_empty());
     }
 }

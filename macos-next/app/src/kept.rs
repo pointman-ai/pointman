@@ -135,7 +135,7 @@ pub fn chat() -> SavedLayout {
 pub enum What {
     /// nothing yet: What goes here?
     Empty,
-    /// a thread panel, on this thread (core's id, `thr_40`) or none yet
+    /// a thread panel, on this thread (core's id, `ch_40`) or none yet
     Thread(Option<String>),
     /// a Project panel on this project's board (its key), or asking which
     Project(Option<String>),
@@ -164,7 +164,7 @@ pub enum What {
     /// a terminal panel: what it opened last, as the Mac app keeps it (its `pane`, PanelLayoutBridge.terminalSpec), or
     /// none yet. Its `session` is the Mac app's own (a session in that app), so Next neither reads nor writes one.
     Terminal(Option<Map<String, Value>>),
-    /// a side thread in a panel of its own: its thread and its post (`thr_40`, `post_7`), Swift's thread panel with a
+    /// a side thread in a panel of its own: its thread and its post (`ch_40`, `post_7`), Swift's thread panel with a
     /// `root`
     Side(String, String),
     /// a web page (`{kind: "page", url, thread?, title?}`, as the Mac app keeps one): kept as it came
@@ -182,9 +182,9 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
     let s = |k: &str| c.get(k).and_then(Value::as_str);
     let n = |k: &str| c.get(k).and_then(Value::as_i64);
     match s("kind").unwrap_or("") {
-        "thread" if c.get("root").is_none_or(Value::is_null) => What::Thread(n("thread").map(|t| format!("thr_{t}"))),
+        "thread" if c.get("root").is_none_or(Value::is_null) => What::Thread(n("thread").map(|t| format!("ch_{t}"))),
         "thread" if n("thread").is_some() && n("root").is_some() => {
-            What::Side(format!("thr_{}", n("thread").unwrap_or_default()), format!("post_{}", n("root").unwrap_or_default()))
+            What::Side(format!("ch_{}", n("thread").unwrap_or_default()), format!("post_{}", n("root").unwrap_or_default()))
         }
         "project" if c.get("roadmap").and_then(Value::as_bool) != Some(true) => What::Project(s("project").map(str::to_string)),
         "project" => What::Roadmap,
@@ -253,9 +253,9 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
     v.as_object().cloned()
 }
 
-/// `thr_40` -> 40: Swift keeps a thread panel's thread as a number
+/// `ch_40` -> 40: Swift keeps a thread panel's thread as a number
 pub fn thread_number(id: &str) -> Option<i64> {
-    id.strip_prefix("thr_").unwrap_or(id).parse().ok()
+    id.strip_prefix("ch_").unwrap_or(id).parse().ok()
 }
 
 /// A panel's title as Swift's strip has it before it loads (PanelContent.label: its file's name, a side thread, an Inbox
@@ -503,7 +503,7 @@ mod tests {
     #[test]
     fn a_panes_instructions_are_its_specs_text_and_who_opened_it() {
         let spec = |v: Value| v.as_object().cloned().unwrap();
-        let i = instructions(&spec(json!({"kind": "thread", "thread": "thr_120", "opened_by": "board", "instructions": "Ship what's green."})));
+        let i = instructions(&spec(json!({"kind": "thread", "thread": "ch_120", "opened_by": "board", "instructions": "Ship what's green."})));
         assert_eq!(i, Some(Instructions { text: "Ship what's green.".into(), by: Some("board".into()) }));
         assert_eq!(instructions(&spec(json!({"instructions": " \n "}))), None, "only spaces: none");
         assert_eq!(instructions(&spec(json!({"opened_by": "board"}))), None);
@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(
             whats,
             [
-                What::Thread(Some("thr_28818".into())),
+                What::Thread(Some("ch_28818".into())),
                 What::Project(Some("VEL".into())),
                 What::Workflows,
                 What::Terminal(json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "machine_4", "folder": "~/vel29"}}).as_object().cloned()),
@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(again, swift);
         // and a kind Next shows, written from Next's side, is Swift's PanelContent
         let s = |w: What| Value::Object(content(&w).unwrap());
-        assert_eq!(s(What::Thread(Some("thr_40".into()))), json!({"kind": "thread", "thread": 40}));
+        assert_eq!(s(What::Thread(Some("ch_40".into()))), json!({"kind": "thread", "thread": 40}));
         assert_eq!(s(What::Thread(None)), json!({"kind": "thread"}));
         assert_eq!(s(What::Project(Some("VEL".into()))), json!({"kind": "project", "project": "VEL"}));
         assert_eq!(s(What::Workflows), json!({"kind": "inbox", "list": "workflows"}));
@@ -568,7 +568,7 @@ mod tests {
         assert_eq!(s(What::NeedsYou), json!({"kind": "inbox", "list": "needs_you"}));
         assert_eq!(what(json!({"kind": "inbox", "list": "needs_you"}).as_object()), What::NeedsYou);
         assert_eq!(s(What::Extensions), json!({"kind": "extensions"}));
-        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Roadmap, What::Workflows, What::Inbox, What::NeedsYou, What::Telemetry, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
+        for w in [What::Thread(Some("ch_40".into())), What::Project(None), What::Roadmap, What::Workflows, What::Inbox, What::NeedsYou, What::Telemetry, What::Extensions, What::Traces, What::Trace("ch_7".into())] {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");
         }
         assert_eq!(content(&What::Empty), None, "an empty panel has no content, as Swift's nil");

@@ -41,7 +41,7 @@ fn the_fixtures_problems_most_serious_first() {
         ]
     );
     assert_eq!(got[0].route, Some(Route::Machine("nixos".into())));
-    assert_eq!(got[1].route, Some(Route::Thread("thr_28818".into())), "the last one's thread");
+    assert_eq!(got[1].route, Some(Route::Thread("ch_28818".into())), "the last one's thread");
     assert_eq!(got[1].id, "runs-run_9309");
     assert_eq!(got[2].route, Some(Route::Settings("security.machines".into())));
     // mac-m4's node has 19.4 GB free, but only a Python node's heartbeat says a disk is low (as Swift)
@@ -72,7 +72,7 @@ fn a_python_nodes_heartbeat_says_offline_files_that_didnt_publish_and_a_low_disk
 
 #[test]
 fn one_failed_run_is_named_and_one_without_a_thread_opens_nothing() {
-    let run: pb::Run = from(json!({"id": "run_1", "agent": {"name": "scene"}, "state": "STATE_FAILED", "channel": {"id": "ch_1"},
+    let run: pb::Run = from(json!({"id": "run_1", "agent": {"name": "scene"}, "state": "STATE_FAILED", "channel": {"id": "grp_1"},
         "startedAt": "2026-11-07T08:00:00Z"}));
     let got = problems(&[], &[run], &[], now());
     assert_eq!((got[0].title.as_str(), got[0].detail.as_str()), ("scene's run failed", "it stopped · 12 min ago"));
@@ -348,7 +348,7 @@ fn keys_go_through_the_rows_and_each_does_what_it_says(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("space");
     assert_eq!(
         *events.borrow(),
-        [MachinesEvent::OpenThread { thread: "thr_28818".into() }, MachinesEvent::OpenSettings { item: "security.machines".into() }]
+        [MachinesEvent::OpenThread { thread: "ch_28818".into() }, MachinesEvent::OpenSettings { item: "security.machines".into() }]
     );
     cx.simulate_keystrokes("k k");
     cx.simulate_keystrokes("up");
@@ -442,7 +442,7 @@ fn show_all_shows_every_session_and_a_click_does_what_its_key_does(cx: &mut Test
     let req = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_AGENT0), data: None };
     assert!(cx.update(|_, cx| v.update(cx, |v, cx| Screen::act(v, &req, cx))));
     assert_eq!(at(&v, cx), Some(Stop::Agent(0)));
-    assert_eq!(*events.borrow(), [MachinesEvent::OpenThread { thread: "thr_28818".into() }]);
+    assert_eq!(*events.borrow(), [MachinesEvent::OpenThread { thread: "ch_28818".into() }]);
     // airlane joined on its own, in no thread: nothing to open
     let req = accesskit::ActionRequest { target_node: NodeId(A_AGENT0 + 1), ..req };
     assert!(cx.update(|_, cx| v.update(cx, |v, cx| Screen::act(v, &req, cx))));

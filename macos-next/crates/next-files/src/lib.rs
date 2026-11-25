@@ -4179,7 +4179,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let board = next_board::fixture();
-        cx.update(|cx| view(board, "thr_30002", cx))
+        cx.update(|cx| view(board, "ch_30002", cx))
     }
 
     #[gpui::test]
@@ -4297,7 +4297,7 @@ mod tests {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
         });
-        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "ch_30002", cx)));
         let v = host.read_with(cx, |h, _| h.0.clone());
         cx.update(|window, cx| window.focus(&v.read(cx).composer.focus_handle(cx)));
         cx.simulate_input("Brighter");
@@ -4328,9 +4328,9 @@ mod tests {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
         });
-        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "ch_30002", cx)));
         let v = host.read_with(cx, |h, _| h.0.clone());
-        let other = cx.update(|_, cx| view(next_board::fixture(), "thr_30002", cx));
+        let other = cx.update(|_, cx| view(next_board::fixture(), "ch_30002", cx));
         let (a, b) = cx.update(|_, cx| (v.read(cx).viewer_id().to_string(), other.read(cx).viewer_id().to_string()));
         assert_ne!(a, b, "two screens, two players");
         assert!(a.starts_with(VIEWER) && b.starts_with(VIEWER));
@@ -4363,7 +4363,7 @@ mod tests {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
         });
-        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "ch_30002", cx)));
         let v = host.read_with(cx, |h, _| h.0.clone());
         let id = v.read_with(cx, |v, _| v.viewer_id().to_string());
         let hints = |v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext| cx.update(|window, cx| v.read(cx).hints(window));
@@ -4415,7 +4415,7 @@ mod tests {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
         });
-        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "ch_30002", cx)));
         cx.simulate_resize(gpui::size(px(1000.), px(600.)));
         cx.run_until_parked();
         let v = host.read_with(cx, |h, _| h.0.clone());
@@ -4443,7 +4443,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let (host, cx) = cx.add_window_view(|_, cx| {
-            let v = view(next_board::fixture(), "thr_30002", cx);
+            let v = view(next_board::fixture(), "ch_30002", cx);
             v.update(cx, |v, cx| {
                 v.file_only(true, cx);
                 v.open_file("file_9001", None, cx);
@@ -4889,7 +4889,7 @@ mod tests {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
         });
-        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "ch_30002", cx)));
         let v = host.read_with(cx, |h, _| h.0.clone());
         cx.update(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "test");
@@ -4903,7 +4903,7 @@ mod tests {
         });
     }
 
-    /// The screen on thr_30002's files in a window 1000×600, drawn, with the fixture as itself (its writes and refusals).
+    /// The screen on ch_30002's files in a window 1000×600, drawn, with the fixture as itself (its writes and refusals).
     use next_board::Board;
 
     fn on_fixture(cx: &mut TestAppContext) -> (Entity<FilesView>, std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
@@ -4913,7 +4913,7 @@ mod tests {
         });
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let board: SharedBoard = fixture.clone();
-        let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, "ch_30002", cx)));
         cx.simulate_resize(gpui::size(px(1000.), px(600.)));
         cx.run_until_parked();
         let v = host.read_with(cx, |h, _| h.0.clone());
@@ -4993,13 +4993,13 @@ mod tests {
     #[gpui::test]
     fn the_share_sheet_by_keys_posts_the_words_and_the_file_in_the_thread_picked(cx: &mut TestAppContext) {
         let (v, board, cx) = on_fixture(cx);
-        let threads = board.borrow().threads("ch_2");
-        let channel = next_board::title(&board.borrow().channels().into_iter().find(|c| c.id == "ch_2").unwrap());
+        let threads = board.borrow().threads("grp_2");
+        let channel = next_board::title(&board.borrow().channels().into_iter().find(|c| c.id == "grp_2").unwrap());
         assert!(v.update(cx, |v, cx| v.run("files.share", cx)));
         cx.run_until_parked();
         v.read_with(cx, |v, _| {
             let s = v.sharing().expect("the sheet");
-            assert_eq!((s.channel_id(), s.pick, s.version.as_deref()), (Some("ch_2"), 0, Some("ver_9102")), "your channel, a new thread, the version shown");
+            assert_eq!((s.channel_id(), s.pick, s.version.as_deref()), (Some("grp_2"), 0, Some("ver_9102")), "your channel, a new thread, the version shown");
         });
         cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "the words have the keys"));
         assert_eq!(node(&v, cx, A_SHEET).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Share render.jpg"));
@@ -5079,8 +5079,8 @@ mod tests {
         cx.simulate_input("Renders");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        assert_eq!(board.borrow().acts(), ["CreateThread ch_2 file_9001"]);
-        assert_eq!(board.borrow().threads("ch_2")[0].title, "Renders", "first in its channel");
+        assert_eq!(board.borrow().acts(), ["CreateThread grp_2 file_9001"]);
+        assert_eq!(board.borrow().threads("grp_2")[0].title, "Renders", "first in its channel");
         // ⌥↓: another channel, its own threads
         v.update(cx, |v, cx| v.open_share(cx));
         cx.run_until_parked();
@@ -5375,7 +5375,7 @@ mod tests {
         });
         let later = std::rc::Rc::new(std::cell::RefCell::new(Later { fixture: next_board::FixtureBoard::new(), ready: false, version: 1 }));
         let board: SharedBoard = later.clone();
-        let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, "ch_30002", cx)));
         cx.simulate_resize(gpui::size(px(1000.), px(600.)));
         cx.run_until_parked();
         let v = host.read_with(cx, |h, _| h.0.clone());
@@ -5580,7 +5580,7 @@ mod tests {
             .collect();
         let mut log = None;
         let board = next_board::fixture_with(|b| {
-            b.post_images("thr_thumbs", &paths);
+            b.post_images("ch_thumbs", &paths);
             log = Some(b.log_media());
         });
         cx.update(|cx| {
@@ -5591,7 +5591,7 @@ mod tests {
         let bounds = Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1000.), px(600.)));
         let options = gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() };
         let window = cx
-            .update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board, "thr_thumbs", cx)))))
+            .update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board, "ch_thumbs", cx)))))
             .unwrap();
         let host = window.root(cx).unwrap();
         let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
@@ -5899,7 +5899,7 @@ mod tests {
             })
             .collect();
         let board = next_board::fixture_with(|b| {
-            b.post_images("thr_timing", &paths);
+            b.post_images("ch_timing", &paths);
         });
         cx.update(|cx| {
             next_theme::install(cx, "night");
@@ -5909,7 +5909,7 @@ mod tests {
         let options = gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() };
         let t = Instant::now();
         let window = cx
-            .update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board, "thr_timing", cx)))))
+            .update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board, "ch_timing", cx)))))
             .unwrap();
         let host = window.root(cx).unwrap();
         let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
@@ -6079,12 +6079,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let live = next_live::LiveBoard::open(&url, "tok").with_media_dir(dir.join("offline")).with_image_dir(dir.join("images"));
         let mut fixture = next_board::FixtureBoard::new();
-        fixture.post_images("thr_wire", &vec![path.clone(); 200]);
+        fixture.post_images("ch_wire", &vec![path.clone(); 200]);
         let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(Wire { fixture, live, sized }));
         let bounds = Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1000.), px(600.)));
         let options = gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() };
         let t = Instant::now();
-        let window = cx.update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board.clone(), "thr_wire", cx))))).unwrap();
+        let window = cx.update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board.clone(), "ch_wire", cx))))).unwrap();
         let host = window.root(cx).unwrap();
         let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
         let v = host.read_with(cx, |h, _| h.0.clone());

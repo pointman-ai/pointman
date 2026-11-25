@@ -8,7 +8,7 @@ use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
 
-const THREADS: [(&str, &str); 3] = [("thr_30001", "Shell"), ("thr_28818", "Planning"), ("thr_30002", "Spike")];
+const THREADS: [(&str, &str); 3] = [("ch_30001", "Shell"), ("ch_28818", "Planning"), ("ch_30002", "Spike")];
 // demo-only nodes, inside next-reply's 110_000..120_000
 const D_ROOT: u64 = 119_000;
 const D_BTN0: u64 = 119_010;

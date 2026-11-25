@@ -239,7 +239,7 @@ mod tests {
     use crate::LiveBoard;
     use next_board::Board;
 
-    const THREAD: &str = "thr_47";
+    const THREAD: &str = "ch_47";
     /// the newest day's first work: 2026-11-06T10:00:00Z
     const D0: i64 = 1_793_959_200_000;
     const HOUR: i64 = 3_600_000;
@@ -319,20 +319,20 @@ mod tests {
         let fixture: Value = serde_json::from_str(include_str!("../../../../proto/fixtures/stream/traces_held.json")).unwrap();
         let mut typed = fixture["frames"][0]["typed"].clone();
         typed["tracesHeld"].as_object_mut().unwrap().remove("runs");
-        assert_eq!(held_frame(&["thr_23172".into(), "thr_649".into()]), typed);
+        assert_eq!(held_frame(&["ch_23172".into(), "ch_649".into()]), typed);
     }
 
     #[test]
     fn only_the_last_threads_shown_are_held() {
         let b = LiveBoard::open("http://127.0.0.1:9", "tok");
         for i in 0..(HELD + 3) {
-            b.trace(&format!("thr_{i}"));
+            b.trace(&format!("ch_{i}"));
         }
-        b.trace("thr_5"); // shown again: already held
+        b.trace("ch_5"); // shown again: already held
         let held = b.shared.traces.lock().unwrap().held.clone();
         assert_eq!(held.len(), HELD);
-        assert_eq!(held.first().map(String::as_str), Some("thr_3"));
-        assert_eq!(held.last().map(String::as_str), Some(&*format!("thr_{}", HELD + 2)));
+        assert_eq!(held.first().map(String::as_str), Some("ch_3"));
+        assert_eq!(held.last().map(String::as_str), Some(&*format!("ch_{}", HELD + 2)));
     }
 
     #[test]
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(b.trace(THREAD).unwrap().spans.len(), 2);
         let event = |v: Value| serde_json::from_value::<pb::Event>(v).unwrap();
         // another thread's run: not held, nothing asked
-        crate::apply(&b.shared, event(json!({"thread": {"id": "thr_9"}, "runEvents": {"run": {"id": "run_9"}}})));
+        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_9"}, "runEvents": {"run": {"id": "run_9"}}})));
         // its run's events, many at once
         let v = b.version();
         for _ in 0..10 {

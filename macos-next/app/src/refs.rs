@@ -486,8 +486,8 @@ mod tests {
             title: "Relay".into(),
             level: Level::Row,
             targets: vec![
-                Ref { title: "Relay".into(), target: Target::Thread("thr_160".into()) },
-                Ref { title: "#planning".into(), target: Target::Channel("ch_3".into()) },
+                Ref { title: "Relay".into(), target: Target::Thread("ch_160".into()) },
+                Ref { title: "#planning".into(), target: Target::Channel("grp_3".into()) },
             ],
             query: query.into(),
             at: 0,

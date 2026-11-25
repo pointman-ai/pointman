@@ -253,7 +253,7 @@ mod tests {
         draw(cx);
         assert_eq!(root.read_with(cx, |r, cx| r.reply.read(cx).text(cx)), web::adding(&h1, "https://example.com/pricing", &want));
         // its thread not shown: nothing added, a line says why
-        cx.update(|window, cx| root.update(cx, |r, cx| r.add_to_reply(Some("thr_404".into()), &h1, "https://example.com/", window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.add_to_reply(Some("ch_404".into()), &h1, "https://example.com/", window, cx)));
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Add to Chat: open the page's thread to put it in its reply");
     }
 

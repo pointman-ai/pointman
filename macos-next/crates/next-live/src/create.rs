@@ -137,15 +137,15 @@ mod tests {
         }
     }
 
-    /// A stand-in core with #general (ch_1) and its one thread, and the DM with airlane (ch_11). It makes what it's
+    /// A stand-in core with #general (grp_1) and its one thread, and the DM with airlane (grp_11). It makes what it's
     /// asked for, and refuses as core does: a taken channel name, someone who isn't a member, a thread in a channel
     /// that isn't there. What it's made shows in its lists after.
     fn core() -> (String, next_device::stand_in::Seen) {
         let made = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
         next_device::stand_in::core(move |method, path, req| {
             let route = path.split('?').next().unwrap_or(path);
-            let general = json!({"id": "ch_1", "kind": "KIND_CHANNEL", "name": "general", "threadCount": 1, "lastPostAt": "2026-11-07T08:00:00Z"});
-            let airlane = json!({"id": "ch_11", "kind": "KIND_DM", "members": [{"id": "mem_22", "name": "airlane"}], "threadCount": 0});
+            let general = json!({"id": "grp_1", "kind": "KIND_CHANNEL", "name": "general", "threadCount": 1, "lastPostAt": "2026-11-07T08:00:00Z"});
+            let airlane = json!({"id": "grp_11", "kind": "KIND_DM", "members": [{"id": "mem_22", "name": "airlane"}], "threadCount": 0});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/channels") => {
@@ -154,12 +154,12 @@ mod tests {
                     (200, json!({"channels": all}))
                 }
                 ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [
-                    {"id": "thr_1", "channel": {"id": "ch_1"}, "title": "Welcome", "lastPostAt": "2026-11-07T08:00:00Z"}]})),
+                    {"id": "ch_1", "channel": {"id": "grp_1"}, "title": "Welcome", "lastPostAt": "2026-11-07T08:00:00Z"}]})),
                 ("POST", "/v1/workspaces/ws_1/threads") => {
-                    if req["channel"]["id"] != "ch_1" {
+                    if req["channel"]["id"] != "grp_1" {
                         return (404, json!({"error": {"code": "not_found", "message": "no such channel"}}));
                     }
-                    (201, json!({"thread": {"id": "thr_77", "channel": {"id": "ch_1"}, "title": req["title"],
+                    (201, json!({"channel": {"id": "ch_77", "channel": {"id": "grp_1"}, "title": req["title"],
                         "lastPostAt": "2026-11-07T09:00:00Z"}}))
                 }
                 ("POST", "/v1/workspaces/ws_1/channels") => {
@@ -167,14 +167,14 @@ mod tests {
                     if name == "general" {
                         return (409, json!({"error": {"code": "conflict", "message": "#general already exists"}}));
                     }
-                    let c = json!({"id": "ch_40", "kind": "KIND_CHANNEL", "name": name, "topic": req["topic"], "threadCount": 0});
+                    let c = json!({"id": "grp_40", "kind": "KIND_CHANNEL", "name": name, "topic": req["topic"], "threadCount": 0});
                     made.lock().unwrap().push(c.clone());
                     (201, json!({"channel": c}))
                 }
                 ("POST", "/v1/workspaces/ws_1/dms:open") => match req["members"][0]["name"].as_str() {
                     Some("airlane") => (200, json!({"channel": airlane})),
                     Some("velocity") => {
-                        let c = json!({"id": "ch_41", "kind": "KIND_DM", "members": [{"id": "mem_5", "name": "velocity"}], "threadCount": 0});
+                        let c = json!({"id": "grp_41", "kind": "KIND_DM", "members": [{"id": "mem_5", "name": "velocity"}], "threadCount": 0});
                         made.lock().unwrap().push(c.clone());
                         (200, json!({"channel": c}))
                     }
@@ -208,20 +208,20 @@ mod tests {
     #[test]
     fn a_thread_goes_to_core_as_swift_sends_it_and_is_there_to_open_at_once() {
         let (mut b, seen) = loaded();
-        until("#general's threads", || b.threads("ch_1").len() == 1);
+        until("#general's threads", || b.threads("grp_1").len() == 1);
         let before = lists(&seen);
-        let t = b.start_thread("ch_1", "Launch plan", "Who's on it?").expect("core made it");
-        assert_eq!((t.id.as_str(), t.title.as_str()), ("thr_77", "Launch plan"));
+        let t = b.start_thread("grp_1", "Launch plan", "Who's on it?").expect("core made it");
+        assert_eq!((t.id.as_str(), t.title.as_str()), ("ch_77", "Launch plan"));
         let req = &asked(&seen, "/v1/workspaces/ws_1/threads")[0];
-        assert_eq!(req["channel"]["id"], "ch_1");
+        assert_eq!(req["channel"]["id"], "grp_1");
         assert_eq!(req["title"], "Launch plan");
         assert_eq!(req["blocks"], json!([{"text": {"markdown": "Who's on it?"}}]));
         assert_eq!(req["requestId"].as_str().map(str::len), Some(32), "a retry's key: {req}");
         // in the cache at once, first in its channel
-        assert_eq!(b.threads("ch_1")[0].id, "thr_77");
+        assert_eq!(b.threads("grp_1")[0].id, "ch_77");
         until("ListChannels again", || lists(&seen) > before);
         // a title alone: no blocks
-        b.start_thread("ch_1", "Just a title", "").unwrap();
+        b.start_thread("grp_1", "Just a title", "").unwrap();
         let req = &asked(&seen, "/v1/workspaces/ws_1/threads")[1];
         assert_eq!(req["blocks"], json!([]));
         assert_ne!(req["requestId"], asked(&seen, "/v1/workspaces/ws_1/threads")[0]["requestId"], "each its own");
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn a_refused_thread_says_why_in_cores_words() {
         let (mut b, _seen) = loaded();
-        assert_eq!(b.start_thread("ch_9", "A", "b").unwrap_err(), "no such channel");
+        assert_eq!(b.start_thread("grp_9", "A", "b").unwrap_err(), "no such channel");
     }
 
     #[test]
@@ -238,10 +238,10 @@ mod tests {
         let (mut b, seen) = loaded();
         let before = lists(&seen);
         let c = b.create_channel("Look Dev", Some("Looks")).expect("core made it");
-        assert_eq!((c.id.as_str(), c.name.as_deref(), c.topic.as_deref()), ("ch_40", Some("look-dev"), Some("Looks")));
+        assert_eq!((c.id.as_str(), c.name.as_deref(), c.topic.as_deref()), ("grp_40", Some("look-dev"), Some("Looks")));
         let req = &asked(&seen, "/v1/workspaces/ws_1/channels")[0];
         assert_eq!((&req["name"], &req["topic"]), (&json!("Look Dev"), &json!("Looks")), "as typed: core names it");
-        assert!(b.channels().iter().any(|x| x.id == "ch_40"), "in the cache at once");
+        assert!(b.channels().iter().any(|x| x.id == "grp_40"), "in the cache at once");
         until("ListChannels again", || lists(&seen) > before);
         until("the list with it", || b.channels().len() == 3);
         // no topic: none sent
@@ -255,13 +255,13 @@ mod tests {
     #[test]
     fn a_dm_is_the_one_core_has_or_a_new_one_and_a_stranger_is_refused() {
         let (mut b, seen) = loaded();
-        assert_eq!(b.open_dm("airlane").unwrap().id, "ch_11");
+        assert_eq!(b.open_dm("airlane").unwrap().id, "grp_11");
         assert_eq!(asked(&seen, "/v1/workspaces/ws_1/dms:open")[0]["members"], json!([{"name": "airlane"}]));
         assert_eq!(b.channels().len(), 2, "the one you had");
         let dm = b.open_dm("@velocity").unwrap();
-        assert_eq!(dm.id, "ch_41");
+        assert_eq!(dm.id, "grp_41");
         assert_eq!(asked(&seen, "/v1/workspaces/ws_1/dms:open")[1]["members"], json!([{"name": "velocity"}]), "no @");
-        assert!(b.channels().iter().any(|c| c.id == "ch_41"));
+        assert!(b.channels().iter().any(|c| c.id == "grp_41"));
         assert_eq!(b.open_dm("nobody").unwrap_err(), "no such member");
     }
 

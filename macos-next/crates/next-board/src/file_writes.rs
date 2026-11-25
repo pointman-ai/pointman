@@ -211,7 +211,7 @@ impl FixtureBoard {
                     return Err("That channel isn't on this board".into());
                 };
                 c.thread_count += 1;
-                let id = format!("thr_{}", 40_000 + self.made_id());
+                let id = format!("ch_{}", 40_000 + self.made_id());
                 let preview: String = text.chars().take(90).collect();
                 let thread: Thread = from(json!({"id": id, "channel": {"id": channel}, "title": title,
                     "startedBy": {"id": "mem_2", "name": me}, "createdAt": now, "replies": 0,
@@ -299,14 +299,14 @@ mod tests {
     #[test]
     fn a_deletion_shows_at_once_everywhere_the_file_was_and_core_hears_it() {
         let mut b = FixtureBoard::new();
-        assert!(ids(&b, "thr_30002").contains(&"file_9001".to_string()));
+        assert!(ids(&b, "ch_30002").contains(&"file_9001".to_string()));
         assert_eq!(posts_showing(&b, "file_9001"), 3, "two in Spike results, one in Every block");
         assert!(b.folder("renders/").unwrap().entries[0].file.is_set(), "the Mac's folder says it's on the board");
         let before = b.version();
         b.delete_file("file_9001").unwrap();
         assert!(b.version() > before, "the screens draw it again");
-        assert!(!ids(&b, "thr_30002").contains(&"file_9001".to_string()), "gone from the thread's files");
-        assert_eq!(ids(&b, "thr_30002"), ["file_9002", "file_9003", "file_9004"]);
+        assert!(!ids(&b, "ch_30002").contains(&"file_9001".to_string()), "gone from the thread's files");
+        assert_eq!(ids(&b, "ch_30002"), ["file_9002", "file_9003", "file_9004"]);
         assert!(
             b.file("file_9001").is_none() && b.notes("file_9001").is_empty() && b.file_posts("file_9001").is_empty()
         );
@@ -325,12 +325,12 @@ mod tests {
     fn a_deletion_core_turns_down_is_put_back_as_it_was() {
         let mut b = FixtureBoard::new();
         let threads: Vec<(String, Vec<Post>)> = b.posts.iter().map(|(t, l)| (t.clone(), l.to_vec())).collect();
-        let (files, notes, folder) = (ids(&b, "thr_30002"), b.notes("file_9001"), b.folder("renders/"));
+        let (files, notes, folder) = (ids(&b, "ch_30002"), b.notes("file_9001"), b.folder("renders/"));
         b.refuse_writes(Some("only its uploader or an admin can delete it"));
         b.delete_file("file_9001").unwrap();
         assert!(b.file("file_9001").is_none(), "gone at once, before core's answer");
         assert_eq!(b.take_refused(), ["Couldn't delete it: only its uploader or an admin can delete it"]);
-        assert_eq!(ids(&b, "thr_30002"), files, "back in the list, in its places");
+        assert_eq!(ids(&b, "ch_30002"), files, "back in the list, in its places");
         assert_eq!(b.notes("file_9001"), notes, "its notes too");
         assert_eq!(b.folder("renders/"), folder);
         let now: Vec<(String, Vec<Post>)> = b.posts.iter().map(|(t, l)| (t.clone(), l.to_vec())).collect();
@@ -341,11 +341,11 @@ mod tests {
     #[test]
     fn a_real_threads_file_goes_from_its_post_and_comes_back() {
         let mut b = FixtureBoard::new();
-        let real = ids(&b, "thr_17421")[0].clone();
+        let real = ids(&b, "ch_17421")[0].clone();
         assert_eq!(posts_showing(&b, &real), 1);
         b.refuse_writes(Some("offline"));
         b.delete_file(&real).unwrap();
-        assert!(ids(&b, "thr_17421").iter().all(|f| *f != real) && posts_showing(&b, &real) == 0);
+        assert!(ids(&b, "ch_17421").iter().all(|f| *f != real) && posts_showing(&b, &real) == 0);
         assert_eq!(b.take_refused().len(), 1);
         assert_eq!(posts_showing(&b, &real), 1, "back on its post");
         assert!(b.file(&real).is_some());
@@ -354,31 +354,31 @@ mod tests {
     #[test]
     fn a_share_to_a_thread_shows_there_at_once_with_the_words_and_the_file() {
         let mut b = FixtureBoard::new();
-        let before = b.posts("thr_28818").len();
-        let replies = b.threads.iter().find(|(_, t)| t.id == "thr_28818").unwrap().1.replies;
-        b.share_file("file_9001", Some("ver_9101"), ShareTo::Thread("thr_28818".into()), "  The first cut  ").unwrap();
-        let posts = b.posts("thr_28818");
+        let before = b.posts("ch_28818").len();
+        let replies = b.threads.iter().find(|(_, t)| t.id == "ch_28818").unwrap().1.replies;
+        b.share_file("file_9001", Some("ver_9101"), ShareTo::Thread("ch_28818".into()), "  The first cut  ").unwrap();
+        let posts = b.posts("ch_28818");
         assert_eq!(posts.len(), before + 1, "at the thread's end at once");
         let p = posts.last().unwrap();
         assert_eq!(crate::post_text(p), "The first cut\n[image]", "the words, trimmed, then the file");
         assert!(shows(p, "file_9001"));
         let Some(F::Files(f)) = &p.blocks[1].family else { panic!("the file after the words") };
         assert_eq!(f.files[0].version.as_option().map(|v| v.id.as_str()), Some("ver_9101"), "at the version open");
-        assert_eq!(b.threads.iter().find(|(_, t)| t.id == "thr_28818").unwrap().1.replies, replies + 1);
-        assert!(ids(&b, "thr_28818").contains(&"file_9001".to_string()), "in the thread's files");
-        assert_eq!(b.acts(), ["CreatePost thr_28818 file_9001"]);
+        assert_eq!(b.threads.iter().find(|(_, t)| t.id == "ch_28818").unwrap().1.replies, replies + 1);
+        assert!(ids(&b, "ch_28818").contains(&"file_9001".to_string()), "in the thread's files");
+        assert_eq!(b.acts(), ["CreatePost ch_28818 file_9001"]);
         assert!(b.take_refused().is_empty());
         // something wrong: refused at once, nothing asked
-        assert_eq!(b.share_file("file_1", None, ShareTo::Thread("thr_28818".into()), ""), Err(NOT_ON_BOARD.into()));
-        assert!(b.share_file("file_9001", None, ShareTo::Thread("thr_nope".into()), "").is_err());
-        assert!(b.share_file("file_9001", Some("ver_1"), ShareTo::Thread("thr_28818".into()), "").is_err());
+        assert_eq!(b.share_file("file_1", None, ShareTo::Thread("ch_28818".into()), ""), Err(NOT_ON_BOARD.into()));
+        assert!(b.share_file("file_9001", None, ShareTo::Thread("ch_nope".into()), "").is_err());
+        assert!(b.share_file("file_9001", Some("ver_1"), ShareTo::Thread("ch_28818".into()), "").is_err());
         assert_eq!(b.acts().len(), 1);
     }
 
     #[test]
     fn a_share_to_a_new_thread_makes_it_first_in_its_channel_with_the_file_in_its_first_post() {
         let mut b = FixtureBoard::new();
-        let channel = b.threads("ch_2")[0].channel.as_option().unwrap().id.clone();
+        let channel = b.threads("grp_2")[0].channel.as_option().unwrap().id.clone();
         let count = b.channels().into_iter().find(|c| c.id == channel).unwrap().thread_count;
         b.share_file(
             "file_9002",
@@ -408,14 +408,14 @@ mod tests {
     #[test]
     fn a_share_core_turns_down_is_taken_back_saying_why() {
         let mut b = FixtureBoard::new();
-        let before = b.posts("thr_28818");
+        let before = b.posts("ch_28818");
         b.refuse_writes(Some("you can't post in that thread"));
-        b.share_file("file_9001", None, ShareTo::Thread("thr_28818".into()), "Look").unwrap();
-        assert_eq!(b.posts("thr_28818").len(), before.len() + 1, "shown at once");
+        b.share_file("file_9001", None, ShareTo::Thread("ch_28818".into()), "Look").unwrap();
+        assert_eq!(b.posts("ch_28818").len(), before.len() + 1, "shown at once");
         assert_eq!(b.take_refused(), ["Couldn't share it: you can't post in that thread"]);
-        assert_eq!(b.posts("thr_28818"), before, "taken back");
+        assert_eq!(b.posts("ch_28818"), before, "taken back");
         // a new thread: it goes too
-        let channel = b.threads("ch_2")[0].channel.as_option().unwrap().id.clone();
+        let channel = b.threads("grp_2")[0].channel.as_option().unwrap().id.clone();
         let threads = b.threads(&channel);
         b.share_file("file_9001", None, ShareTo::NewThread { channel: channel.clone(), title: "Hero".into() }, "")
             .unwrap();
@@ -523,7 +523,7 @@ mod tests {
         }
         let mut b = Bare;
         assert_eq!(b.delete_file("file_1"), Err(CANT.into()));
-        assert_eq!(b.share_file("file_1", None, ShareTo::Thread("thr_1".into()), ""), Err(CANT.into()));
+        assert_eq!(b.share_file("file_1", None, ShareTo::Thread("ch_1".into()), ""), Err(CANT.into()));
         assert_eq!(b.create_request("publish", json!({"path": "a.png"})), Err(CANT.into()));
         assert_eq!(b.web_url("/media/1"), None, "no address");
         assert_eq!(b.web_url("https://x.example/a").as_deref(), Some("https://x.example/a"));

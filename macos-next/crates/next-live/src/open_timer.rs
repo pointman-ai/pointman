@@ -69,18 +69,18 @@ mod tests {
         let asked = Instant::now();
         let (read_from, now) = (asked + Duration::from_millis(150), asked + Duration::from_millis(1_050));
         assert_eq!(
-            line(&Want::Posts("thr_7".into()), asked, read_from, now, 50),
-            "open thread thr_7: 50 posts after 1050 ms (150 ms waiting for the loader, 900 ms reading from core)"
+            line(&Want::Posts("ch_7".into()), asked, read_from, now, 50),
+            "open thread ch_7: 50 posts after 1050 ms (150 ms waiting for the loader, 900 ms reading from core)"
         );
         assert_eq!(
-            line(&Want::Side("thr_7".into(), "post_9".into()), asked, read_from, now, 3),
-            "open side thread post_9 in thr_7: 3 posts after 1050 ms (150 ms waiting for the loader, 900 ms reading from core)"
+            line(&Want::Side("ch_7".into(), "post_9".into()), asked, read_from, now, 3),
+            "open side thread post_9 in ch_7: 3 posts after 1050 ms (150 ms waiting for the loader, 900 ms reading from core)"
         );
     }
 
     #[test]
     fn a_whole_streams_line_says_first_open_from_reload_with_its_calls() {
-        assert_eq!(read_line("thr_7", true, 2_400, 450, 3), "all of thread thr_7: 450 posts in 3 calls, 2400 ms reading from core");
-        assert_eq!(read_line("thr_7", false, 900, 450, 3), "reload of thread thr_7: 450 posts in 3 calls, 900 ms reading from core");
+        assert_eq!(read_line("ch_7", true, 2_400, 450, 3), "all of thread ch_7: 450 posts in 3 calls, 2400 ms reading from core");
+        assert_eq!(read_line("ch_7", false, 900, 450, 3), "reload of thread ch_7: 450 posts in 3 calls, 900 ms reading from core");
     }
 }

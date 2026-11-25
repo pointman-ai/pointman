@@ -844,7 +844,7 @@ mod tests {
     #[test]
     fn the_ring_takes_the_eight_drawn_the_last_its_more() {
         use crate::ring::{Kind, items};
-        let ctx = PostCtx::new(next_board::fixture(), "thr_30003");
+        let ctx = PostCtx::new(next_board::fixture(), "ch_30003");
         let files: Vec<_> = (1..=10).map(|i| serde_json::json!({"file": {"id": format!("file_{}", 500 + i)}})).collect();
         let post: next_board::Post = serde_json::from_value(serde_json::json!({"id": "post_1", "blocks": [{"id": "b0", "files": {"files": files}}]})).unwrap();
         let ring = items(&post, false, &ctx);
@@ -862,7 +862,7 @@ mod tests {
     /// file card; a picture with two versions draws the one its post attached.
     #[test]
     fn the_fixtures_files_show_as_their_kinds() {
-        let ctx = PostCtx::new(next_board::fixture(), "thr_30003");
+        let ctx = PostCtx::new(next_board::fixture(), "ch_30003");
         let v = ctx.shown("file_9002", None);
         assert_eq!((v.kind.as_str(), v.picture.as_ref().map(|r| r.role.as_str()), v.duration), ("video", Some("poster"), Some(6.)));
         assert_eq!(ctx.shown("file_9003", None).kind, "document");

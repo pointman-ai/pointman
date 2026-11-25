@@ -1135,7 +1135,7 @@ mod tests {
         trust.trust(&next_device::trust::fingerprint_of_key(MACHINE_PUBLIC).unwrap(), "machine_4").unwrap();
         *b.shared.trust.lock().unwrap() = Some(trust);
         until("the extensions", || b.shared.state.lock().unwrap().extensions.is_some());
-        let spec = json!({"kind": "extension", "extension": "screen", "open": "live", "target": {"display": 1}, "thread": "thr_28818"});
+        let spec = json!({"kind": "extension", "extension": "screen", "open": "live", "target": {"display": 1}, "thread": "ch_28818"});
         b.open_pane(spec.as_object().unwrap()).unwrap();
         until("the pane listed", || b.panes().iter().any(|p| p.id.as_deref() == Some("pane_31")));
         let feed = b.video_feed("pane_31").expect("this app opened it: its feed is here");

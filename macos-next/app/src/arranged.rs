@@ -56,7 +56,7 @@ fn word<'a>(spec: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     spec.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-/// a number a layout gives as `thr_40`, `40` or 40
+/// a number a layout gives as `ch_40`, `40` or 40
 fn number(spec: &Map<String, Value>, k: &str, prefix: &str) -> Option<i64> {
     match spec.get(k)? {
         Value::String(s) => s.strip_prefix(prefix).unwrap_or(s).parse().ok(),
@@ -64,9 +64,9 @@ fn number(spec: &Map<String, Value>, k: &str, prefix: &str) -> Option<i64> {
     }
 }
 
-/// The thread a pane names (`thr_40`), for where it goes.
+/// The thread a pane names (`ch_40`), for where it goes.
 pub fn thread_of(spec: &Map<String, Value>) -> Option<String> {
-    number(spec, "thread", "thr_").map(|n| format!("thr_{n}"))
+    number(spec, "thread", "ch_").map(|n| format!("ch_{n}"))
 }
 
 /// What a layout's pane opens as here, as Swift's PanelLayoutBridge.mapped reads it.
@@ -97,7 +97,7 @@ pub fn opens(spec: &Map<String, Value>) -> Opens {
             Some(i) => Opens::Item(i.to_string()),
             None => Opens::Not("a task".into()),
         },
-        "thread" => match (number(spec, "thread", "thr_"), number(spec, "root", "post_")) {
+        "thread" => match (number(spec, "thread", "ch_"), number(spec, "root", "post_")) {
             (Some(t), Some(r)) => own(json!({"kind": "thread", "thread": t, "root": r})),
             (Some(t), None) => own(json!({"kind": "thread", "thread": t})),
             _ => Opens::Not("a thread".into()),
@@ -427,11 +427,11 @@ mod tests {
 
     #[test]
     fn each_kind_of_pane_opens_as_the_mac_app_maps_it() {
-        let page = m(json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": "thr_28818", "opened_by": "velocity"}));
+        let page = m(json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": "ch_28818", "opened_by": "velocity"}));
         assert_eq!(opens(&page), Opens::Page(page.clone()));
         assert_eq!(opens(&m(json!({"kind": "page", "url": "file:///etc/hosts"}))), Opens::Not("a page that isn't a web link".into()));
-        let gh = m(json!({"kind": "extension", "extension": "github", "open": "view", "target": {"url": "https://github.com/a/b"}, "thread": "thr_9"}));
-        assert_eq!(opens(&gh), Opens::Page(m(json!({"kind": "page", "url": "https://github.com/a/b", "thread": "thr_9"}))), "github's view pane is a page now");
+        let gh = m(json!({"kind": "extension", "extension": "github", "open": "view", "target": {"url": "https://github.com/a/b"}, "thread": "ch_9"}));
+        assert_eq!(opens(&gh), Opens::Page(m(json!({"kind": "page", "url": "https://github.com/a/b", "thread": "ch_9"}))), "github's view pane is a page now");
         let linear = m(json!({"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}}));
         assert_eq!(opens(&linear), Opens::Extension(linear.clone()));
         let bare = m(json!({"extension": "linear", "open": "board"}));
@@ -439,8 +439,8 @@ mod tests {
         let asset = m(json!({"kind": "asset", "asset": "asset_2610", "version": 70}));
         assert_eq!(opens(&asset), Opens::File(asset.clone()));
         assert_eq!(opens(&m(json!({"kind": "item", "item": "VEL-51"}))), Opens::Item("VEL-51".into()));
-        assert_eq!(opens(&m(json!({"kind": "thread", "thread": "thr_28818"}))), Opens::Own(m(json!({"kind": "thread", "thread": 28818}))));
-        assert_eq!(opens(&m(json!({"kind": "thread", "thread": "thr_28818", "root": "post_46602"}))), Opens::Own(m(json!({"kind": "thread", "thread": 28818, "root": 46602}))), "a side thread");
+        assert_eq!(opens(&m(json!({"kind": "thread", "thread": "ch_28818"}))), Opens::Own(m(json!({"kind": "thread", "thread": 28818}))));
+        assert_eq!(opens(&m(json!({"kind": "thread", "thread": "ch_28818", "root": "post_46602"}))), Opens::Own(m(json!({"kind": "thread", "thread": 28818, "root": 46602}))), "a side thread");
         assert_eq!(opens(&m(json!({"kind": "project", "project": "VEL", "state": {"view": "board"}}))), Opens::Own(m(json!({"kind": "project", "project": "VEL"}))));
         assert_eq!(opens(&m(json!({"kind": "project", "roadmap": true}))), Opens::Own(m(json!({"kind": "project", "roadmap": true}))), "a Project panel on the Roadmap");
         assert_eq!(opens(&m(json!({"kind": "inbox", "list": "needs_you"}))), Opens::Own(m(json!({"kind": "inbox", "list": "needs_you"}))));
@@ -453,8 +453,8 @@ mod tests {
         assert_eq!(file_of(&m(json!({"kind": "asset", "asset": 2610, "version": "ver_3", "seek": 12.5}))), Some(("file_2610".into(), Some("ver_3".into()), Some(12.5))));
         assert_eq!(file_of(&m(json!({"kind": "asset", "asset": "file_9", "seek": -1}))), Some(("file_9".into(), None, None)), "a place before its start is left out");
         assert_eq!(file_of(&m(json!({"kind": "asset"}))), None);
-        assert_eq!(thread_of(&page).as_deref(), Some("thr_28818"));
-        assert_eq!(thread_of(&m(json!({"thread": 40}))).as_deref(), Some("thr_40"));
+        assert_eq!(thread_of(&page).as_deref(), Some("ch_28818"));
+        assert_eq!(thread_of(&m(json!({"thread": 40}))).as_deref(), Some("ch_40"));
     }
 
     #[test]
@@ -717,7 +717,7 @@ mod tests {
         sync(&root, cx);
         assert_eq!(pages(&root, cx), ["https://example.com/"]);
         // another agent's pane on the same link (a different spec): the same panel
-        let second = m(json!({"kind": "page", "url": " https://example.com/ ", "opened_by": "velocity", "thread": "thr_28818"}));
+        let second = m(json!({"kind": "page", "url": " https://example.com/ ", "opened_by": "velocity", "thread": "ch_28818"}));
         layout::fixture_arrange(Arranged::Open { spec: second.clone(), by: "velocity".into() });
         sync(&root, cx);
         assert_eq!(pages(&root, cx), ["https://example.com/"], "one panel for one link");

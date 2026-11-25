@@ -194,7 +194,7 @@ pub fn needs_said(dismissed: bool, n: usize) -> String {
 
 /// A thread's link (RefLink.thread: pointman://thread/40), as Copy Link has it.
 pub fn thread_link(thread: &str) -> String {
-    format!("pointman://thread/{}", thread.trim_start_matches("thr_"))
+    format!("pointman://thread/{}", thread.trim_start_matches("ch_"))
 }
 
 impl Root {
@@ -1130,7 +1130,7 @@ mod tests {
     type Fixture = Rc<RefCell<FixtureBoard>>;
 
     /// the thread with Needs-you posts of yours (Asked of you's question), in its channel
-    const PLANNING: &str = "thr_28818";
+    const PLANNING: &str = "ch_28818";
 
     /// The window on `thread` in its channel's list, the list with the keys. A key pressed goes the app's way: the key
     /// monitor (`Root::on_key`) first, then the window.
@@ -1224,7 +1224,7 @@ mod tests {
         draw(cx);
         assert_eq!(title(&fixture, PLANNING), "Planning, part 2");
         assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "put away");
-        assert!(fixture.borrow().acts().iter().any(|a| a == "UpdateThread thr_28818 title=Planning, part 2"));
+        assert!(fixture.borrow().acts().iter().any(|a| a == "UpdateThread ch_28818 title=Planning, part 2"));
     }
 
     /// ⌃⌘E archives the open thread, and again unarchives it; a guest is told they can't.
@@ -1247,26 +1247,26 @@ mod tests {
     /// ⌘. with no agent at work here says so; Stop Auto-Sync deletes the sync.
     #[gpui::test]
     fn stop_the_agent_and_stop_auto_sync(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, "thr_17421");
+        let (root, cx, fixture) = window(cx, "ch_17421");
         run(&root, cx, "thread.stop_agent");
         assert_eq!(status(&root, cx), tw::NO_AGENT);
-        fixture.borrow_mut().set_sync("thr_17421", "sync_4", "renders/today");
+        fixture.borrow_mut().set_sync("ch_17421", "sync_4", "renders/today");
         sync(&root, cx);
         run(&root, cx, "thread.stop_sync");
         assert!(fixture.borrow().acts().iter().any(|a| a == "DeleteSync sync_4"));
-        assert!(fixture.borrow().thread_info("thr_17421").is_some_and(|t| t.sync.as_option().is_none()));
+        assert!(fixture.borrow().thread_info("ch_17421").is_some_and(|t| t.sync.as_option().is_none()));
     }
 
     /// VEL-145: Stop's keys are the Thread menu's Stop the Agent Working Here, as in the Mac app, whose Stop button shows
     /// none either: ⌘. and ⌃C (keys.toml) each stop the run working in the open thread.
     #[gpui::test]
     fn cmd_period_and_ctrl_c_stop_the_agent_working_here(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, "thr_17421");
+        let (root, cx, fixture) = window(cx, "ch_17421");
         let working: next_board::StatusLine = serde_json::from_value(serde_json::json!(
             {"member": {"id": "mem_9", "name": "scene"}, "state": "STATE_WORKING", "run": {"id": "run_7"}}
         ))
         .unwrap();
-        fixture.borrow_mut().set_status("thr_17421", vec![working]);
+        fixture.borrow_mut().set_status("ch_17421", vec![working]);
         sync(&root, cx);
         for key in ["cmd-.", "ctrl-c"] {
             let before = fixture.borrow().acts().len();
@@ -1281,7 +1281,7 @@ mod tests {
     /// open its session (the fixture opens none, and says so).
     #[gpui::test]
     fn a_run_rows_terminal_button_opens_its_agents_session_or_says_why(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, "thr_17421");
+        let (root, cx, fixture) = window(cx, "ch_17421");
         let mut said = |handle: &str| -> String {
             root.update(cx, |r, cx| r.want_session(handle, cx));
             draw(cx);
@@ -1374,7 +1374,7 @@ mod tests {
         sync(&root, cx);
         assert!(fixture.borrow().thread_info(PLANNING).is_some_and(|t| !tw::archived(&t)), "open again");
         assert_eq!(label(&root, cx, A_ARCHIVED_BAR), None, "the bar's gone");
-        assert!(fixture.borrow().acts().iter().any(|a| a == "RestoreThread thr_28818"));
+        assert!(fixture.borrow().acts().iter().any(|a| a == "RestoreThread ch_28818"));
     }
 
     /// An Inbox row's menu (ThreadMenuItems for an inbox item), a Needs you post's (NeedsMenuItems) and a record's.
@@ -1497,7 +1497,7 @@ mod tests {
 
     #[gpui::test]
     fn shift_enter_on_a_row_without_a_mention_is_return(cx: &mut TestAppContext) {
-        let (root, cx, _) = window(cx, "thr_17421");
+        let (root, cx, _) = window(cx, "ch_17421");
         run(&root, cx, "list.open_mention");
         assert_eq!(root.read_with(cx, |r, _| r.area), Area::Thread, "no @N: the reply box");
     }

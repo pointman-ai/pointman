@@ -163,16 +163,16 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let launch = LAUNCH_NS.load(Ordering::Relaxed) as f64 / 1e6;
     rows.push(serde_json::json!({"name": "cold launch to first frame", "n": 1, "p50": launch, "p95": launch, "max": launch, "over16": 0, "lost": 0}));
 
-    // the thread list positions: Planning (1,000 posts) and a small one, in channel ch_2
-    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_2".into())));
+    // the thread list positions: Planning (1,000 posts) and a small one, in channel grp_2
+    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("grp_2".into())));
     settle(cx, 500).await;
     let (big, small) = h
         .update(cx, |r, _, _| {
             let ix = |t: &str| r.items.iter().position(|i| i.thread.as_deref() == Some(t));
-            (ix("thr_28818"), ix("thr_30001"))
+            (ix("ch_28818"), ix("ch_30001"))
         })
         .unwrap_or((None, None));
-    let (big, small) = (big.expect("Planning in ch_2"), small.expect("a small thread in ch_2"));
+    let (big, small) = (big.expect("Planning in grp_2"), small.expect("a small thread in grp_2"));
 
     if let Some(secs) = std::env::var("POINTMAN_NEXT_BENCH_SESSION").ok().and_then(|s| s.parse::<u64>().ok()) {
         session(cx, h, out, secs, big, small).await;
@@ -202,7 +202,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     // channel / sidebar switch
     let mut sw = vec![];
     for i in 0..n_other {
-        let id = if i % 2 == 0 { "ch_3" } else { "ch_1" };
+        let id = if i % 2 == 0 { "grp_3" } else { "grp_1" };
         sw.push(timed(cx, h, move |r, _, _| r.open_place(Place::Channel(id.into()))).await);
         settle(cx, 120).await;
     }
@@ -211,7 +211,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     rows.push(breakdown("channel switch", &sw));
 
     // hover over a post row (the 1,000-post thread open)
-    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_2".into())));
+    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("grp_2".into())));
     settle(cx, 300).await;
     let _ = h.update(cx, |r, _, _| r.open_item(big));
     settle(cx, 600).await;
@@ -372,16 +372,16 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let spikes: Vec<(usize, f64)> = fr.iter().enumerate().filter(|(_, x)| x.total > 16.0).map(|(i, x)| (i % 60, x.total)).collect();
     rows.push(serde_json::json!({"name": "scroll spikes (frame in fling, ms)", "spikes": spikes}));
 
-    // term2's long trace (thr_47000: 5,000 rows over 10 pages): j-steps down, then k-steps up through the older pages
-    let _ = h.update(cx, |r, _, cx| r.bench_open_trace("thr_47000", cx));
+    // term2's long trace (ch_47000: 5,000 rows over 10 pages): j-steps down, then k-steps up through the older pages
+    let _ = h.update(cx, |r, _, cx| r.bench_open_trace("ch_47000", cx));
     settle(cx, 800).await;
     let mut tr = vec![];
     for k in 0..(n * 3).min(300) {
         let by: isize = if k < (n * 3).min(300) / 2 { 4 } else { -4 };
         tr.push(timed(cx, h, move |r, _, cx| r.bench_trace_step(by, cx)).await);
     }
-    rows.push(row("trace thr_47000 scrolling (rows stepped per frame)", &tr));
-    stalls("trace thr_47000 scrolling (rows stepped per frame)", &tr, &mut stall_log);
+    rows.push(row("trace ch_47000 scrolling (rows stepped per frame)", &tr));
+    stalls("trace ch_47000 scrolling (rows stepped per frame)", &tr, &mut stall_log);
 
     let json = serde_json::json!({"n": n, "rows": rows, "stalls_over_33ms": stall_log, "build": if cfg!(debug_assertions) { "debug" } else { "release" }});
     let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap());

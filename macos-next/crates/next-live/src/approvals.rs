@@ -570,7 +570,7 @@ mod tests {
         let at = |s: i64| next_board::approvals::written((s, 0));
         let t = next_board::unix_now();
         let mut good = json!({"id": "apr_1", "kind": "KIND_COMMAND", "machines": [{"name": "mac-m4"}], "askedBy": "mac-m4",
-            "command": "pm post thr_9 hi", "summary": "Posts as you", "routes": [{"method": "POST", "path": "/v1/workspaces/*/posts"}],
+            "command": "pm post ch_9 hi", "summary": "Posts as you", "routes": [{"method": "POST", "path": "/v1/workspaces/*/posts"}],
             "limit": 1, "state": "STATE_PENDING", "createdAt": at(t), "expiresAt": at(t + 600)});
         let card = next_board::approvals::Approval::of(&serde_json::from_value(good.clone()).unwrap());
         let text = card.card().unwrap().text();
@@ -674,7 +674,7 @@ mod tests {
         assert_eq!(b.approve_approval("apr_2"), Err(rules::NOT_THIS_CARD.into()));
         b.approve_approval("apr_1").unwrap();
         until("ApproveApproval", || !writes(&seen).is_empty());
-        assert_eq!(asked.lock().unwrap().clone(), vec!["let mac-m4 run pm post thr_9 hi as you".to_string()]);
+        assert_eq!(asked.lock().unwrap().clone(), vec!["let mac-m4 run pm post ch_9 hi as you".to_string()]);
         let (m, path, req) = writes(&seen)[0].clone();
         assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/approvals/apr_1:approve"));
         let card = b.approvals().into_iter().find(|a| a.id == "apr_1").unwrap();
@@ -876,8 +876,8 @@ mod tests {
     #[test]
     fn a_held_board_approves_and_lets_in_nothing() {
         let (b, seen, _, asked, _, _) = board(Ok(()));
-        let mut b = b.with_writes(Writes::Thread("thr_9".into()));
-        assert!(b.approve_approval("apr_1").unwrap_err().contains("Next writes only in thr_9"));
+        let mut b = b.with_writes(Writes::Thread("ch_9".into()));
+        assert!(b.approve_approval("apr_1").unwrap_err().contains("Next writes only in ch_9"));
         assert!(b.deny_approval("apr_1").is_err());
         assert!(b.let_in_device("dev_13").is_err());
         assert!(b.not_my_device("dev_13").is_err());

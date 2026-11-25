@@ -9,7 +9,7 @@ use crate::model::Totals;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: String,
-    /// `thr_…`
+    /// `ch_…`
     pub thread: Option<String>,
     pub title: String,
     pub live: bool,
@@ -41,7 +41,7 @@ impl Item {
         if !self.title.is_empty() {
             return self.title.clone();
         }
-        self.thread.as_deref().map(|t| format!("Thread {}", t.trim_start_matches("thr_"))).unwrap_or_else(|| "A trace".into())
+        self.thread.as_deref().map(|t| format!("Thread {}", t.trim_start_matches("ch_"))).unwrap_or_else(|| "A trace".into())
     }
 
     /// "3 agents on 2 machines · 39m 10s · $3.97"
@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(s.items.len(), 14);
         let p = &s.items[0];
         assert!(p.live);
-        assert_eq!(p.thread.as_deref(), Some("thr_28818"));
+        assert_eq!(p.thread.as_deref(), Some("ch_28818"));
         assert!(p.agents.contains(&"vel29-trace".to_string()));
         assert_eq!(p.machines, ["jamess-macbook-air", "mac-m4"]);
         assert_eq!(s.items[1].totals.cost, Some(216.42));

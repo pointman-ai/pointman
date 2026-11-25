@@ -198,7 +198,7 @@ mod tests {
     fn a_file_alone_has_no_list_beside_it(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, "ch_30002", cx)));
         let v = host.read_with(cx, |h, _| h.0.clone());
         v.update(cx, |v, cx| v.open_file("file_9001", None, cx));
         let rows = |cx: &mut gpui::VisualTestContext| {
@@ -217,7 +217,7 @@ mod tests {
     fn a_file_alone_is_its_viewer_with_its_zoom_over_it(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, "thr_30002", cx)));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, "ch_30002", cx)));
         cx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(700.)));
         let v = host.read_with(cx, |h, _| h.0.clone());
         v.update(cx, |v, cx| {

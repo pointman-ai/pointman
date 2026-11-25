@@ -497,7 +497,7 @@ mod tests {
     }
 
     fn decision() -> Post {
-        post(json!({"id": "post_7", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
+        post(json!({"id": "post_7", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
             {"text": {"markdown": "Which?"}},
             {"ask": {"state": "STATE_OPEN", "asker": {"id": "mem_5", "name": "velocity"}, "decides": [{"id": "mem_2", "name": "james"}],
                      "choice": {"options": ["Now", "Later"], "pick": 1}}}]}))
@@ -572,13 +572,13 @@ mod tests {
     }
 
     fn question() -> Post {
-        post(json!({"id": "post_8", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
+        post(json!({"id": "post_8", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
             {"ask": {"state": "STATE_OPEN", "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}, {"key": "esc", "label": "No"}],
                      "machine": {"id": "machine_1", "name": "mac-m4"}, "pane": "w1:p2"}}}]}))
     }
 
     fn permission() -> Post {
-        post(json!({"id": "post_9", "thread": {"id": "thr_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [
+        post(json!({"id": "post_9", "channel": {"id": "ch_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [
             {"ask": {"state": "STATE_OPEN", "permission": {"id": "perm_3", "rule": "Bash(cargo build:*)", "list": "permissions.allow",
                      "machine": {"id": "machine_1", "name": "mac-m4"}, "file": "~/.claude/settings.json", "why": "builds"}}}]}))
     }
@@ -616,7 +616,7 @@ mod tests {
             from(json!({"id": "node_7", "name": "air", "machine": {"id": "machine_16530", "name": "jamess-macbook-air"}})),
             from(json!({"id": "node_3", "name": "m4", "machine": {"id": "machine_1", "name": "mac-m4"}})),
         ];
-        let by_id = |m: Value| question_answer(&post(json!({"id": "post_8", "thread": {"id": "thr_9"}, "blocks": [
+        let by_id = |m: Value| question_answer(&post(json!({"id": "post_8", "channel": {"id": "ch_9"}, "blocks": [
             {"ask": {"state": "STATE_OPEN", "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}], "machine": m, "pane": "w1:p2"}}}]})), 1, &nodes)
             .unwrap()
             .machine;

@@ -32,7 +32,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
     navigator::new(board, cx)
 }
 
-/// One thread's trace (`thr_…`) alone.
+/// One thread's trace (`ch_…`) alone.
 pub fn trace_view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<TraceView> {
     trace::new(board, Some(thread.to_string()), cx)
 }

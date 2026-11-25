@@ -1,7 +1,7 @@
-//! Side threads: a post's side thread as ListPosts with `side_of` gives it (the post first, then its replies, oldest
+//! Side threads: a post's side thread as ListPosts with `in_thread` gives it (the post first, then its replies, oldest
 //! first), loaded the first time it's asked for, as the Swift app's `API.sideThread` loads it. A post that comes in with
-//! `side_of` (core's post.created, or one sent from here) joins its side thread, and the main stream only when it's
-//! `also_in_thread`, as core's ListPosts has it; its root's line in `activity` goes up at once, as core's does, and
+//! `in_thread` (core's post.created, or one sent from here) joins its side thread, and the main stream only when it's
+//! `also_in_channel`, as core's ListPosts has it; its root's line in `activity` goes up at once, as core's does, and
 //! core's side.updated then says it as core has it (the Swift app's `sides[root]`).
 
 use std::sync::Arc;
@@ -21,8 +21,8 @@ pub(crate) struct Side {
 }
 
 /// A thread's posts, oldest first, every page (a thread of a thousand posts is five calls), and what's around them;
-/// with `side_of`, that post's side thread in place of the main stream.
-pub(crate) fn list(client: &Client, thread: &str, side_of: Option<&str>) -> Result<(Vec<Post>, Vec<PostActivity>), String> {
+/// with `in_thread`, that post's side thread in place of the main stream.
+pub(crate) fn list(client: &Client, thread: &str, in_thread: Option<&str>) -> Result<(Vec<Post>, Vec<PostActivity>), String> {
     let (mut posts, mut activity) = (vec![], vec![]);
     let mut after: Option<String> = None;
     for _ in 0..50 {
@@ -31,8 +31,8 @@ pub(crate) fn list(client: &Client, thread: &str, side_of: Option<&str>) -> Resu
             page["after"] = json!(a);
         }
         let mut req = json!({"thread": ws(thread), "order": "ORDER_OLDEST", "page": page});
-        if let Some(root) = side_of {
-            req["sideOf"] = ws(root);
+        if let Some(root) = in_thread {
+            req["inThread"] = ws(root);
         }
         let got: pb::ListPostsResponse = call(client, "ListPosts", req)?;
         posts.extend(got.posts);
@@ -46,7 +46,7 @@ pub(crate) fn list(client: &Client, thread: &str, side_of: Option<&str>) -> Resu
 }
 
 /// Loads `root`'s side thread in `thread` (Want::Side).
-pub(crate) fn side_of(shared: &Shared, client: &Client, thread: &str, root: &str) -> Result<(), String> {
+pub(crate) fn in_thread(shared: &Shared, client: &Client, thread: &str, root: &str) -> Result<(), String> {
     let started = std::time::Instant::now();
     let (posts, activity) = list(client, thread, Some(root))?;
     let count = posts.len();
@@ -58,18 +58,18 @@ pub(crate) fn side_of(shared: &Shared, client: &Client, thread: &str, root: &str
 
 /// The side thread a post is in: its root's id; None for a main-stream post.
 pub(crate) fn root_of(post: &Post) -> Option<&str> {
-    post.side_of.as_option().map(|r| r.id.as_str()).filter(|r| !r.is_empty())
+    post.in_thread.as_option().map(|r| r.id.as_str()).filter(|r| !r.is_empty())
 }
 
 /// A post as it came in (core's post.created, or one sent from here), with what's around it when that came too: in the
-/// main stream's cache unless it's in a side thread and not `also_in_thread`; in its side thread's, once that's loaded,
+/// main stream's cache unless it's in a side thread and not `also_in_channel`; in its side thread's, once that's loaded,
 /// the root's line up by one. Each once, however often it comes. A side thread still loading is asked for again, so
 /// what its load began before has it.
 pub(crate) fn keep(shared: &Shared, post: Post, around: Option<PostActivity>) {
     let mut st = shared.state.lock().unwrap();
     let thread = post.thread.id.clone();
     let root = root_of(&post).map(str::to_string);
-    if root.is_none() || post.also_in_thread {
+    if root.is_none() || post.also_in_channel {
         if let Some(list) = st.posts.get_mut(&thread)
             && !list.iter().any(|x| x.id == post.id)
         {
@@ -211,27 +211,27 @@ mod tests {
     }
 
     fn post(id: &str, by: &str, text: &str, at: &str) -> Value {
-        json!({"id": id, "thread": {"id": "thr_1"}, "author": {"id": by, "name": by}, "createdAt": at,
+        json!({"id": id, "channel": {"id": "ch_1"}, "author": {"id": by, "name": by}, "createdAt": at,
                "blocks": [{"id": format!("block_{id}"), "text": {"markdown": text}}]})
     }
 
     fn side(id: &str, by: &str, text: &str, at: &str, also: bool) -> Value {
         let mut p = post(id, by, text, at);
-        p["sideOf"] = json!({"id": "post_1"});
+        p["inThread"] = json!({"id": "post_1"});
         if also {
-            p["alsoInThread"] = json!(true);
+            p["alsoInChannel"] = json!(true);
         }
         p
     }
 
-    /// A stand-in core with thr_1: post_1 and post_2 in its main stream, post_1's side thread one reply (post_5) long;
-    /// CreatePost answers post_900 as it was asked for (its side thread, `also_in_thread`).
+    /// A stand-in core with ch_1: post_1 and post_2 in its main stream, post_1's side thread one reply (post_5) long;
+    /// CreatePost answers post_900 as it was asked for (its side thread, `also_in_channel`).
     fn core() -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core(|method, path, req| {
             let (route, query) = path.split_once('?').unwrap_or((path, ""));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", r) if r.ends_with("/posts") && query.contains("side_of=post_1") => (200, json!({
+                ("GET", r) if r.ends_with("/posts") && query.contains("in_thread=post_1") => (200, json!({
                     "posts": [post("post_1", "mem_2", "Start.", "2026-11-07T07:00:00Z"),
                               side("post_5", "mem_3", "Aside.", "2026-11-07T07:30:00Z", false)],
                     "activity": [{"post": {"id": "post_5"}, "reactions": [{"emoji": "👀", "by": [{"id": "mem_1"}]}]}],
@@ -244,7 +244,7 @@ mod tests {
                     "page": {}}))),
                 ("POST", r) if r.ends_with("/posts") => {
                     let mut p = post("post_900", "mem_1", req["blocks"][0]["text"]["markdown"].as_str().unwrap_or(""), "2026-11-07T09:00:00Z");
-                    for k in ["sideOf", "replyTo", "alsoInThread"] {
+                    for k in ["inThread", "replyTo", "alsoInChannel"] {
                         if !req[k].is_null() {
                             p[k] = req[k].clone();
                         }
@@ -261,7 +261,7 @@ mod tests {
     }
 
     fn created(p: Value) -> pb::Event {
-        event(json!({"thread": {"id": "thr_1"}, "postCreated": {"post": p}}))
+        event(json!({"channel": {"id": "ch_1"}, "postCreated": {"post": p}}))
     }
 
     fn ids(posts: &[next_board::Post]) -> Vec<&str> {
@@ -270,23 +270,23 @@ mod tests {
 
     /// post_1's line, as `activity` has it: (count, last, unread, who first)
     fn line(b: &LiveBoard) -> (i32, String, i32, String) {
-        let a = b.activity("thr_1").into_iter().find(|a| a.post.as_option().is_some_and(|p| p.id == "post_1")).expect("post_1's activity");
+        let a = b.activity("ch_1").into_iter().find(|a| a.post.as_option().is_some_and(|p| p.id == "post_1")).expect("post_1's activity");
         let s = a.side.as_option().cloned().unwrap_or_default();
         let first = s.people.first().map(|m| m.id.clone()).unwrap_or_default();
         (s.count, s.last.as_option().map(|p| p.id.clone()).unwrap_or_default(), s.unread, first)
     }
 
     fn side_lists(seen: &next_device::stand_in::Seen) -> Vec<String> {
-        seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("side_of=")).map(|(_, p, _)| p.clone()).collect()
+        seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("in_thread=")).map(|(_, p, _)| p.clone()).collect()
     }
 
-    /// A board with thr_1's main stream and post_1's side thread loaded.
+    /// A board with ch_1's main stream and post_1's side thread loaded.
     fn loaded() -> (LiveBoard, next_device::stand_in::Seen) {
         let (url, seen) = core();
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
-        until("the main stream", || b.posts("thr_1").len() == 2);
-        until("the side thread", || b.side_posts("thr_1", "post_1").len() == 2);
+        until("the main stream", || b.posts("ch_1").len() == 2);
+        until("the side thread", || b.side_posts("ch_1", "post_1").len() == 2);
         (b, seen)
     }
 
@@ -295,25 +295,25 @@ mod tests {
         let (url, seen) = core();
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
-        assert!(b.side_posts("thr_9", "post_77").is_empty(), "a root the board hasn't got: nothing meanwhile");
-        until("the main stream", || b.posts("thr_1").len() == 2);
+        assert!(b.side_posts("ch_9", "post_77").is_empty(), "a root the board hasn't got: nothing meanwhile");
+        until("the main stream", || b.posts("ch_1").len() == 2);
         let v = b.version();
         // meanwhile: the root, from the main stream; asked for once however often it's asked
-        assert_eq!(ids(&b.side_posts("thr_1", "post_1")), ["post_1"]);
-        assert_eq!(ids(&b.side_posts("thr_1", "post_1")), ["post_1"]);
-        until("the side thread", || b.side_posts("thr_1", "post_1").len() == 2);
+        assert_eq!(ids(&b.side_posts("ch_1", "post_1")), ["post_1"]);
+        assert_eq!(ids(&b.side_posts("ch_1", "post_1")), ["post_1"]);
+        until("the side thread", || b.side_posts("ch_1", "post_1").len() == 2);
         assert!(b.version() > v, "the view draws again once it's in");
-        let got = b.side_posts("thr_1", "post_1");
+        let got = b.side_posts("ch_1", "post_1");
         assert_eq!(ids(&got), ["post_1", "post_5"], "the post first, then its replies, oldest first");
-        assert_eq!(got[1].side_of.as_option().map(|r| r.id.as_str()), Some("post_1"));
-        let asked: Vec<String> = side_lists(&seen).into_iter().filter(|p| p.contains("side_of=post_1")).collect();
+        assert_eq!(got[1].in_thread.as_option().map(|r| r.id.as_str()), Some("post_1"));
+        let asked: Vec<String> = side_lists(&seen).into_iter().filter(|p| p.contains("in_thread=post_1")).collect();
         assert_eq!(asked.len(), 1, "{asked:?}");
-        assert!(asked[0].contains("thr_1") && asked[0].contains("limit=200"), "{asked:?}");
+        assert!(asked[0].contains("ch_1") && asked[0].contains("limit=200"), "{asked:?}");
         // the main stream is as it was, its root's line from core
-        assert_eq!(ids(&b.posts("thr_1")), ["post_1", "post_2"]);
+        assert_eq!(ids(&b.posts("ch_1")), ["post_1", "post_2"]);
         assert_eq!(line(&b), (1, "post_5".into(), 0, "mem_3".into()));
         // what's around the side thread's replies is the thread's too (post_5's reaction)
-        let around = b.activity("thr_1");
+        let around = b.activity("ch_1");
         assert!(around.iter().any(|a| a.post.as_option().is_some_and(|p| p.id == "post_5") && a.reactions.len() == 1), "{around:?}");
     }
 
@@ -324,32 +324,32 @@ mod tests {
         let reply = side("post_6", "mem_4", "Another aside.", "2026-11-07T09:10:00Z", false);
         apply(&b.shared, created(reply.clone()));
         assert!(b.version() > v);
-        assert_eq!(ids(&b.side_posts("thr_1", "post_1")), ["post_1", "post_5", "post_6"]);
-        assert_eq!(ids(&b.posts("thr_1")), ["post_1", "post_2"], "not in the main stream");
-        assert_eq!(b.post_count("thr_1"), 2);
+        assert_eq!(ids(&b.side_posts("ch_1", "post_1")), ["post_1", "post_5", "post_6"]);
+        assert_eq!(ids(&b.posts("ch_1")), ["post_1", "post_2"], "not in the main stream");
+        assert_eq!(b.post_count("ch_1"), 2);
         // the root's line goes up as core's would: one more, the newest, who, unread (someone else's)
         assert_eq!(line(&b), (2, "post_6".into(), 1, "mem_4".into()));
         // the same event again: once
         apply(&b.shared, created(reply));
-        assert_eq!(b.side_posts("thr_1", "post_1").len(), 3);
+        assert_eq!(b.side_posts("ch_1", "post_1").len(), 3);
         assert_eq!(line(&b).0, 2);
         // core's side.updated says it as core has it
-        apply(&b.shared, event(json!({"thread": {"id": "thr_1"}, "sideUpdated": {"root": {"id": "post_1"},
+        apply(&b.shared, event(json!({"channel": {"id": "ch_1"}, "sideUpdated": {"root": {"id": "post_1"},
             "side": {"count": 2, "last": {"id": "post_6"}, "people": [{"id": "mem_4"}, {"id": "mem_3"}], "unread": 0}}})));
         assert_eq!(line(&b), (2, "post_6".into(), 0, "mem_4".into()));
         // an edit lands in the side thread
         let mut edited = side("post_6", "mem_4", "Edited aside.", "2026-11-07T09:10:00Z", false);
         edited["editedAt"] = json!("2026-11-07T09:11:00Z");
-        apply(&b.shared, event(json!({"thread": {"id": "thr_1"}, "postEdited": {"post": edited}})));
-        assert_eq!(next_board::post_text(&b.side_posts("thr_1", "post_1")[2]), "Edited aside.");
+        apply(&b.shared, event(json!({"channel": {"id": "ch_1"}, "postEdited": {"post": edited}})));
+        assert_eq!(next_board::post_text(&b.side_posts("ch_1", "post_1")[2]), "Edited aside.");
     }
 
     #[test]
     fn a_side_reply_sent_also_in_thread_shows_in_both_places() {
         let (b, _) = loaded();
         apply(&b.shared, created(side("post_7", "mem_4", "Everyone should see this.", "2026-11-07T09:20:00Z", true)));
-        assert_eq!(ids(&b.side_posts("thr_1", "post_1")), ["post_1", "post_5", "post_7"]);
-        assert_eq!(ids(&b.posts("thr_1")), ["post_1", "post_2", "post_7"]);
+        assert_eq!(ids(&b.side_posts("ch_1", "post_1")), ["post_1", "post_5", "post_7"]);
+        assert_eq!(ids(&b.posts("ch_1")), ["post_1", "post_2", "post_7"]);
         assert_eq!(line(&b).0, 2, "counted once");
     }
 
@@ -358,9 +358,9 @@ mod tests {
         let (url, seen) = core();
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
-        until("the main stream", || b.posts("thr_1").len() == 2);
+        until("the main stream", || b.posts("ch_1").len() == 2);
         apply(&b.shared, created(side("post_6", "mem_4", "Aside.", "2026-11-07T09:10:00Z", false)));
-        assert_eq!(ids(&b.posts("thr_1")), ["post_1", "post_2"]);
+        assert_eq!(ids(&b.posts("ch_1")), ["post_1", "post_2"]);
         assert_eq!(line(&b).0, 2, "its root's line goes up all the same");
         assert!(side_lists(&seen).is_empty(), "nothing loaded for it until it's asked for");
     }
@@ -368,23 +368,23 @@ mod tests {
     #[test]
     fn one_sent_from_here_into_a_side_thread_goes_there_once_and_not_in_the_main_stream() {
         let (mut b, seen) = loaded();
-        let out = Outgoing { text: "Mine.".into(), side_of: Some("post_1".into()), reply_to: Some("post_5".into()), ..Default::default() };
-        let sent = b.send("thr_1", out).expect("core took it");
-        assert_eq!(sent.side_of.as_option().map(|r| r.id.as_str()), Some("post_1"));
+        let out = Outgoing { text: "Mine.".into(), in_thread: Some("post_1".into()), reply_to: Some("post_5".into()), ..Default::default() };
+        let sent = b.send("ch_1", out).expect("core took it");
+        assert_eq!(sent.in_thread.as_option().map(|r| r.id.as_str()), Some("post_1"));
         let asked = seen.lock().unwrap().iter().find(|(m, p, _)| m == "POST" && p.ends_with("/posts")).map(|(_, _, r)| r.clone()).unwrap();
-        assert_eq!((asked["sideOf"]["id"].as_str(), asked["replyTo"]["id"].as_str()), (Some("post_1"), Some("post_5")));
+        assert_eq!((asked["inThread"]["id"].as_str(), asked["replyTo"]["id"].as_str()), (Some("post_1"), Some("post_5")));
         assert_eq!(asked["blocks"][0]["text"]["markdown"], "Mine.");
-        assert_eq!(ids(&b.side_posts("thr_1", "post_1")), ["post_1", "post_5", "post_900"]);
-        assert_eq!(ids(&b.posts("thr_1")), ["post_1", "post_2"]);
+        assert_eq!(ids(&b.side_posts("ch_1", "post_1")), ["post_1", "post_5", "post_900"]);
+        assert_eq!(ids(&b.posts("ch_1")), ["post_1", "post_2"]);
         assert_eq!(line(&b), (2, "post_900".into(), 0, "mem_1".into()), "yours: not unread");
         // its event comes after: kept once, counted once
         let mut back = side("post_900", "mem_1", "Mine.", "2026-11-07T09:00:00Z", false);
         back["replyTo"] = json!({"id": "post_5"});
         apply(&b.shared, created(back));
-        assert_eq!(b.side_posts("thr_1", "post_1").len(), 3);
+        assert_eq!(b.side_posts("ch_1", "post_1").len(), 3);
         assert_eq!(line(&b).0, 2);
         // files can't go up from here yet: nothing is posted without them
         let with_file = Outgoing { text: "See this.".into(), files: vec![next_board::Attachment { name: "a.txt".into(), mime: "text/plain".into(), bytes: 2, source: next_board::Source::Path("/nowhere/a.txt".into()) }], ..Default::default() };
-        assert!(b.send("thr_1", with_file).is_err());
+        assert!(b.send("ch_1", with_file).is_err());
     }
 }

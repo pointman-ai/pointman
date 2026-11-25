@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn a_channels_menu_is_swifts() {
-        let groups = [g("Work", &["ch_2"]), g("Team", &[])];
+        let groups = [g("Work", &["grp_2"]), g("Team", &[])];
         let words = |items: Vec<(String, &'static str, bool)>| items.into_iter().map(|(t, _, l)| (t, l)).collect::<Vec<_>>();
         let s = |t: &str, l: bool| (t.to_string(), l);
         assert_eq!(

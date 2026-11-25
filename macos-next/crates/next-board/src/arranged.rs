@@ -295,14 +295,14 @@ mod tests {
     }
 
     fn page(url: &str) -> Value {
-        json!({"kind": "page", "url": url, "thread": "thr_28818", "opened_by": "velocity"})
+        json!({"kind": "page", "url": url, "thread": "ch_28818", "opened_by": "velocity"})
     }
 
     /// One window: the thread beside a split of a page and a shell; a second tab with Linear's board.
     fn layout(version: i64) -> Value {
         json!({"version": version, "updatedBy": {"id": "mem_20805"}, "windows": [{"tab": 0, "tabs": [
             {"title": "Panes", "root": {"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
-                {"pane": {"kind": "thread", "thread": "thr_28818"}},
+                {"pane": {"kind": "thread", "thread": "ch_28818"}},
                 {"split": {"axis": "AXIS_V", "children": [
                     {"pane": page("https://github.com/pointman-ai/pointman/pull/42")},
                     {"pane": {"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/vel29", "driver": "velocity"}, "ref": "r1", "opened_by": "velocity"}}]}}]}}},

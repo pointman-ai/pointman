@@ -1460,7 +1460,7 @@ mod tests {
         [
             json!({"id": "github", "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE",
                    "github": {"connected": true, "installations": [{"id": "ghi_1", "account": "pointman-ai", "repos": "REPOS_ALL"}],
-                              "follows": [{"id": "ghf_1", "repo": "pointman-ai/pointman", "channel": {"id": "ch_1"}}]}}),
+                              "follows": [{"id": "ghf_1", "repo": "pointman-ai/pointman", "channel": {"id": "grp_1"}}]}}),
             json!({"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE",
                    "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}),
             json!({"id": "notion", "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"name": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE",

@@ -373,25 +373,25 @@ mod tests {
         next_device::stand_in::core(move |method, path, body| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             let linked = json!({"members": [{"id": "mem_5", "handle": "velocity", "name": "Velocity"}],
-                "channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}],
-                "threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]});
-            let pin = |post: &str, side: bool| json!({"post": {"id": post}, "thread": {"id": "thr_9"}, "channel": {"id": "ch_2"},
+                "channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}],
+                "threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]});
+            let pin = |post: &str, side: bool| json!({"post": {"id": post}, "channel": {"id": "ch_9"},
                 "side": side, "pinnedAt": "2026-11-07T00:00:00Z", "author": {"id": "mem_5"}, "excerpt": "core's words"});
             let refused = || (422, json!({"error": {"code": "invalid_request", "message": "not today"}}));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
                 ("GET", "/v1/workspaces/ws_1/threads") => {
-                    (200, json!({"threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]}))
+                    (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [
-                    {"id": "post_1", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "first\nwords"}}]},
-                    {"id": "post_2", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "second"}}]}]})),
+                    {"id": "post_1", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "first\nwords"}}]},
+                    {"id": "post_2", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "second"}}]}]})),
                 ("GET", "/v1/workspaces/ws_1/pins") => (200, json!({"postPins": [pin("post_2", false)], "linked": linked})),
-                ("GET", "/v1/workspaces/ws_1/follows") => (200, json!({"follows": [{"post": {"id": "post_2"}, "thread": {"id": "thr_9"}}]})),
+                ("GET", "/v1/workspaces/ws_1/follows") => (200, json!({"follows": [{"post": {"id": "post_2"}, "channel": {"id": "ch_9"}}]})),
                 ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") && !r.contains("/reactions") => {
                     let post = r.rsplit('/').next().unwrap_or_default();
-                    (200, json!({"post": {"id": post, "thread": {"id": "thr_9"}}}))
+                    (200, json!({"post": {"id": post, "channel": {"id": "ch_9"}}}))
                 }
                 (_, r) if r.contains("/reactions") => {
                     // turned down or not as it comes in (a write still on its way isn't caught by a later refuse)
@@ -425,7 +425,7 @@ mod tests {
 
     /// a post's reactions as the board shows them: each emoji and who's on it
     fn reactions_of(b: &LiveBoard, post: &str) -> Vec<(String, Vec<String>)> {
-        b.activity("thr_9")
+        b.activity("ch_9")
             .into_iter()
             .filter(|a| a.post.as_option().is_some_and(|p| p.id == post))
             .flat_map(|a| a.reactions)
@@ -444,10 +444,10 @@ mod tests {
         let (url, seen) = core(refuse.clone());
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
-        b.threads("ch_2");
-        until("the channel's threads", || b.threads("ch_2").len() == 1);
-        b.posts("thr_9");
-        until("the thread's posts", || b.posts("thr_9").len() == 2);
+        b.threads("grp_2");
+        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        b.posts("ch_9");
+        until("the thread's posts", || b.posts("ch_9").len() == 2);
         (b, seen, refuse)
     }
 
@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn in_a_scratch_thread_board_a_reaction_there_goes_out_and_one_elsewhere_is_refused_saying_so() {
         let (b, seen, _) = board();
-        let mut b = b.with_writes(pointman_client::Writes::Thread("thr_9".into()));
+        let mut b = b.with_writes(pointman_client::Writes::Thread("ch_9".into()));
         assert_eq!(b.react("post_1", "👀"), Ok(true));
         until("CreateReaction", || !writes(&seen).is_empty());
         let asked: Vec<String> = seen.lock().unwrap().iter().map(|(m, p, _)| format!("{m} {p}")).collect();
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(writes(&seen)[0].1, "/v1/workspaces/ws_1/posts/post_1/reactions");
         until("core's answer", || reactions_of(&b, "post_1").first().is_some_and(|(_, by)| by.len() == 2));
         assert!(b.take_refused().is_empty(), "nothing said");
-        let mut elsewhere = b.with_writes(pointman_client::Writes::Thread("thr_43983".into()));
+        let mut elsewhere = b.with_writes(pointman_client::Writes::Thread("ch_43983".into()));
         let before = reactions_of(&elsewhere, "post_2");
         let said = elsewhere.react("post_2", "👀").unwrap_err();
         assert!(said.starts_with("Not sent: "), "{said}");

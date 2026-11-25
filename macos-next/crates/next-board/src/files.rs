@@ -459,16 +459,16 @@ mod tests {
     #[test]
     fn a_threads_files_come_from_its_posts() {
         let b = FixtureBoard::new();
-        let r = b.thread_files("thr_30002");
+        let r = b.thread_files("ch_30002");
         let ids: Vec<&str> = r.thread_files.iter().map(|f| f.file.as_option().unwrap().id.as_str()).collect();
         assert_eq!(ids, ["file_9001", "file_9002", "file_9003", "file_9004", "file_9001"]);
         assert_eq!(r.thread_files[0].number, Some(2));
         let linked = r.linked.as_option().unwrap();
         assert_eq!(linked.files.len(), 4, "one summary per file and version");
-        let updates = b.thread_files("thr_17421");
+        let updates = b.thread_files("ch_17421");
         assert_eq!(updates.thread_files.len(), 3);
         assert_eq!(updates.linked.as_option().unwrap().files[0].kind, "image");
-        assert!(b.thread_files("thr_nope").thread_files.is_empty());
+        assert!(b.thread_files("ch_nope").thread_files.is_empty());
     }
 
     #[test]
@@ -481,10 +481,10 @@ mod tests {
         }
         let mut b = FixtureBoard::new();
         let was = b.version();
-        let ids = b.post_images("thr_thumbs", &paths);
+        let ids = b.post_images("ch_thumbs", &paths);
         assert_eq!(ids, ["file_70000", "file_70001", "file_70002"]);
         assert!(b.version() > was, "the board moved");
-        let r = b.thread_files("thr_thumbs");
+        let r = b.thread_files("ch_thumbs");
         assert_eq!(r.thread_files.len(), 3);
         let linked = &r.linked.as_option().unwrap().files;
         assert!(linked.iter().all(|s| s.kind == "image" && s.version.as_option().is_some()));
@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn a_threads_files_are_in_its_linked_by_name() {
         let b = crate::fixture();
-        let linked = b.borrow().linked("thr_30002");
+        let linked = b.borrow().linked("ch_30002");
         let named: Vec<(String, String)> = linked.files.iter().map(|f| (f.name.clone(), f.kind.clone())).collect();
         assert!(named.contains(&("render.jpg".to_string(), "image".to_string())), "{named:?}");
         assert!(linked.files.iter().all(|f| !f.name.is_empty()));

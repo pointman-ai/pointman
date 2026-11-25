@@ -93,7 +93,7 @@ pub struct ThreadView {
     handler: Handler,
     hover: Entity<hover::RowHover>,
     /// a side thread's view: the post whose side thread it shows (Board::side_posts), else the thread's main stream
-    side_of: Option<String>,
+    in_thread: Option<String>,
     /// the thread's posts still coming (Board::posts_loading): none yet, or older pages (VEL-64)
     loading: bool,
     /// the header's where-line: its channel's name and how many files its posts hold (ThreadView.swift:612)
@@ -234,7 +234,7 @@ impl ThreadView {
             focus: cx.focus_handle(),
             handler,
             hover,
-            side_of: None,
+            in_thread: None,
             loading: false,
             channel_title: String::new(),
             files: 0,
@@ -256,14 +256,14 @@ impl ThreadView {
     /// A post's side thread: the post first, then its replies (Board::side_posts).
     pub fn new_side(board: SharedBoard, thread: &str, root: &str, cx: &mut Context<Self>) -> ThreadView {
         let mut v = ThreadView::new(board, thread, cx);
-        v.side_of = Some(root.to_string());
+        v.in_thread = Some(root.to_string());
         v.load(thread);
         v
     }
 
     /// the post whose side thread this view shows, if it's a side thread's
-    pub fn side_of(&self) -> Option<&str> {
-        self.side_of.as_deref()
+    pub fn in_thread(&self) -> Option<&str> {
+        self.in_thread.as_deref()
     }
 
     /// the thread's title, once the board has it
@@ -472,7 +472,7 @@ impl ThreadView {
         };
         drop(s1);
         let s1 = gpui::frame_stats::span("load: board.posts");
-        self.posts = match &self.side_of {
+        self.posts = match &self.in_thread {
             Some(root) => std::sync::Arc::new(b.side_posts(thread, root)),
             None => b.posts_shared(thread),
         };
@@ -485,12 +485,12 @@ impl ThreadView {
         }).sum();
         // who's at work and who's here are the thread's, around its main stream: not a side thread's (VEL-145: its
         // runs beside its lines, and its faces)
-        (self.status, self.present) = if self.side_of.is_some() {
+        (self.status, self.present) = if self.in_thread.is_some() {
             Default::default()
         } else {
             (status::Set::new(b.status(thread), b.thread_runs(thread)), b.present(thread))
         };
-        self.loading = self.side_of.is_none() && b.posts_loading(thread);
+        self.loading = self.in_thread.is_none() && b.posts_loading(thread);
         drop(s1);
     }
 
@@ -514,7 +514,7 @@ impl ThreadView {
     fn pieces(&self, loading: bool) -> Vec<String> {
         // #board-eng · Thread 2255 · 13 replies · 2 files (ThreadView.swift:612's wherePieces)
         let replies = self.posts.len().saturating_sub(1);
-        let mut where_ = vec![self.channel_title.clone(), format!("Thread {}", self.ctx.thread.trim_start_matches("thr_"))];
+        let mut where_ = vec![self.channel_title.clone(), format!("Thread {}", self.ctx.thread.trim_start_matches("ch_"))];
         where_.push(format!("{replies} repl{}", if replies == 1 { "y" } else { "ies" }));
         // older pages still coming (VEL-64)
         if loading && self.loading && !self.posts.is_empty() {
@@ -928,7 +928,7 @@ impl ThreadView {
         // the first post you hadn't read has the "N new" line over it, and its name and face (PostEntry.swift:50)
         let new_posts = self.new_mark.as_ref().filter(|(id, _)| *id == post.id).map(|(_, n)| *n);
         let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some() || new_posts.is_some());
-        let in_side = self.side_of.is_some();
+        let in_side = self.in_thread.is_some();
         let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
         Some(PostItem {
             post,
@@ -1059,7 +1059,7 @@ impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.unland_when_out_of_sight();
         // a side thread's posts have the keys when its own handle has them (the window's posts are told, by the app)
-        if self.side_of.is_some() {
+        if self.in_thread.is_some() {
             self.set_keys_here_in_draw(self.focus.is_focused(window));
         }
         // a jump's flash fades frame by frame, then it's done
@@ -1100,12 +1100,12 @@ impl Render for ThreadView {
         let status = status::strip(&self.status, open, &self.ctx, &end, p);
         // VEL-145: who's here, under the where-line, as many faces as fit the width it had last time
         let here = next_board::at_work::here(&self.present, fmt::now());
-        let presence = if self.side_of.is_none() { presence::row(&here, &self.ctx, present_width, p.top, p) } else { None };
+        let presence = if self.in_thread.is_none() { presence::row(&here, &self.ctx, present_width, p.top, p) } else { None };
         // in a panel whose bar is always there (VEL-75), the bar names the thread and the faces go in a band under it, as
         // Swift's titleBar keeps PresenceRow when the strip has its title; with nobody here, no band
         let (presence, band) = if self.header { (presence, None) } else { (None, presence) };
         // dd-calls (VEL-109): the title bar's Call button (call_card.rs)
-        let call_button = if self.side_of.is_none() && self.header { call_card::button(&self.ctx, archived, p, fmt::now()) } else { None };
+        let call_button = if self.in_thread.is_none() && self.header { call_card::button(&self.ctx, archived, p, fmt::now()) } else { None };
         let (c1, c2) = (self.ctx.clone(), self.ctx.clone());
         div()
             .relative()
@@ -1122,7 +1122,7 @@ impl Render for ThreadView {
             // pinned above the posts: the title, then where the thread is (ThreadView.swift:546's titleBar), on the
             // sky's top colour with a divider under it; a side thread has its own header instead (sides.rs), and a panel
             // its bar (VEL-75)
-            .when(self.side_of.is_none() && self.header, |d| d.child(
+            .when(self.in_thread.is_none() && self.header, |d| d.child(
                 div()
                     .flex()
                     .flex_col()
@@ -1254,7 +1254,7 @@ impl ThreadView {
                 self.list.splice(ix..ix + 1, 1);
             }
         }
-        let button = self.side_of.is_none() && call_card::ticking(&self.ctx);
+        let button = self.in_thread.is_none() && call_card::ticking(&self.ctx);
         if !(button || live_card) || self.calls.tick.is_some() {
             return;
         }
@@ -1270,7 +1270,7 @@ impl ThreadView {
     /// Where Start a Call…'s picker goes, under the Call button as it was last drawn (window points); None while it
     /// isn't on screen (a panel's bar names the thread instead, or a side thread's view).
     pub fn call_button_at(&self) -> Option<gpui::Point<gpui::Pixels>> {
-        if self.side_of.is_some() || !self.header {
+        if self.in_thread.is_some() || !self.header {
             return None;
         }
         call_card::under_button(&self.ctx)
@@ -1587,7 +1587,7 @@ impl Screen for ThreadView {
             top.push(NodeId(A_PILL));
         }
         // dd-calls (VEL-109): the title bar's Call button, as Swift's `thread-call` (call_card.rs)
-        if self.side_of.is_none()
+        if self.in_thread.is_none()
             && self.header
             && let Some((id, n)) = call_card::button_node(&self.ctx, self.archived(), now)
         {
@@ -1595,7 +1595,7 @@ impl Screen for ThreadView {
             top.push(id);
         }
         let mut list = Node::new(Role::List);
-        list.set_label(match &self.side_of {
+        list.set_label(match &self.in_thread {
             Some(_) => format!("Side thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
             None => {
                 let title = self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread");
@@ -1832,7 +1832,7 @@ mod tests {
     fn every_block_draws_and_words_are_mapped(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         view.read_with(cx, |v, _| {
             assert_eq!(v.posts().len(), 11);
@@ -1849,12 +1849,12 @@ mod tests {
         use gpui::{Modifiers, MouseButton, px};
         use serde_json::json;
         cx.update(|cx| next_theme::install(cx, "day"));
-        let post: Post = serde_json::from_value(json!({"id": "post_79201", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+        let post: Post = serde_json::from_value(json!({"id": "post_79201", "channel": {"id": "ch_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
             "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "alpha beta\n\ngamma delta"}}]})).unwrap();
         let mut f = next_board::FixtureBoard::new();
         f.arrive(post);
         let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         cx.simulate_resize(gpui::size(px(900.), px(900.)));
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
@@ -1899,12 +1899,12 @@ mod tests {
         use gpui::{Modifiers, MouseButton, px};
         use serde_json::json;
         cx.update(|cx| next_theme::install(cx, "day"));
-        let post: Post = serde_json::from_value(json!({"id": "post_79501", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+        let post: Post = serde_json::from_value(json!({"id": "post_79501", "channel": {"id": "ch_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
             "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "Try:\n\n```\nlet a = 1;\nlet b = 2;\n```"}}]})).unwrap();
         let mut f = next_board::FixtureBoard::new();
         f.arrive(post);
         let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         cx.simulate_resize(gpui::size(px(900.), px(900.)));
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
@@ -1936,13 +1936,13 @@ mod tests {
         use gpui::{Modifiers, MouseButton, px};
         use serde_json::json;
         cx.update(|cx| next_theme::install(cx, "day"));
-        let post: Post = serde_json::from_value(json!({"id": "post_79301", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+        let post: Post = serde_json::from_value(json!({"id": "post_79301", "channel": {"id": "ch_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
             "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"chart": {"type": "TYPE_TABLE", "title": "Checks",
                 "data": {"columns": ["Check", "Result", "Note"], "rows": [["iOS", "pass", "ok"], ["Mac", "fail", "flaky"]]}}}]})).unwrap();
         let mut f = next_board::FixtureBoard::new();
         f.arrive(post);
         let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         cx.simulate_resize(gpui::size(px(900.), px(900.)));
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
@@ -1994,7 +1994,7 @@ mod tests {
         use gpui::{Modifiers, MouseButton, px};
         use serde_json::json;
         cx.update(|cx| next_theme::install(cx, "day"));
-        let custom: Post = serde_json::from_value(json!({"id": "post_79401", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+        let custom: Post = serde_json::from_value(json!({"id": "post_79401", "channel": {"id": "ch_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
             "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"custom": {"type": "resolve.timeline", "fallback": [{"text": {"markdown": "Timeline: 3 clips"}}]}}]})).unwrap();
         let mut f = next_board::FixtureBoard::new();
         let (thread, decision) = f.first_open_decision().unwrap();
@@ -2045,12 +2045,12 @@ mod tests {
         let mut blocks: Vec<serde_json::Value> = kinds.iter().map(|k| xy(k, rows.clone())).collect();
         blocks.push(xy("TYPE_LINE", json!([])));
         blocks.push(xy("TYPE_TABLE", rows.clone()));
-        let post: Post = serde_json::from_value(json!({"id": "post_79101", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+        let post: Post = serde_json::from_value(json!({"id": "post_79101", "channel": {"id": "ch_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
             "createdAt": "2026-11-12T04:00:00Z", "blocks": blocks})).unwrap();
         let mut f = next_board::FixtureBoard::new();
         f.arrive(post);
         let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         cx.simulate_resize(gpui::size(px(900.), px(2600.)));
         for _ in 0..2 {
             cx.update(|window, cx| window.draw(cx).clear());
@@ -2097,7 +2097,7 @@ mod tests {
                                      "machine": machine, "pane": "w1:p2"}}}]}))
                     .unwrap()
                 };
-                if thread == "thr_30003" {
+                if thread == "ch_30003" {
                     l.push(q("post_q1", serde_json::json!({"name": "mac-m4"})));
                     l.push(q("post_q2", serde_json::json!({})));
                 }
@@ -2110,7 +2110,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         for signs in [true, false] {
             let board: SharedBoard = Rc::new(std::cell::RefCell::new(Mac(FixtureBoard::new(), signs)));
-            let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+            let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
             vcx.simulate_resize(gpui::size(px(900.), px(1600.)));
             let at = view.read_with(vcx, |v, _| v.posts().iter().position(|p| p.id == "post_70006")).expect("the fixture's open permission");
             view.update(vcx, |v, cx| v.land(at, cx));
@@ -2170,7 +2170,7 @@ mod tests {
                                        "machine": {"id": "machine_1", "name": "mac-m4"}, "why": WHY}}}]}))
                     .unwrap()
                 };
-                if thread == "thr_30003" {
+                if thread == "ch_30003" {
                     l.push(ask("post_long", RULE.to_string()));
                     l.push(ask("post_longer", [RULE; 3].join(" ")));
                 }
@@ -2182,7 +2182,7 @@ mod tests {
         }
         cx.update(|cx| next_theme::install(cx, "day"));
         let board: SharedBoard = Rc::new(std::cell::RefCell::new(Long(FixtureBoard::new())));
-        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         vcx.simulate_resize(gpui::size(px(900.), px(1600.)));
         // a line of the rule: Callout (13 pt) at 1.45, as code_text sets it; the box's padding is 6 pt above and below
         let line = 13. * 1.45;
@@ -2201,7 +2201,7 @@ mod tests {
     /// at in a window `width` wide, drawn; `bounds` reads what it drew by its debug selector.
     fn pictures_post(cx: &mut TestAppContext, width: f32) -> &mut gpui::VisualTestContext {
         let board = next_board::fixture();
-        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1600.)));
         let at = view.read_with(vcx, |v, _| v.posts().iter().position(|p| p.id == "post_70008")).expect("the pictures post");
         view.update(vcx, |v, cx| v.land(at, cx));
@@ -2269,7 +2269,7 @@ mod tests {
     fn a_1000_post_thread_builds_only_the_posts_in_view(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::bench_fixture(1000);
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         // `act` draws its own frame (GPUI's test platform draws a window as an update's effects flush): what it built,
         // against the posts it put on screen, with `more` allowed besides
@@ -2289,7 +2289,7 @@ mod tests {
                 assert!(far.is_empty(), "{at}: posts built far from the ones shown: {far:?}");
             });
         };
-        frame(cx, 999, 8, "opened at the newest", &|cx| view.update(cx, |v, cx| v.open("thr_28818", cx)));
+        frame(cx, 999, 8, "opened at the newest", &|cx| view.update(cx, |v, cx| v.open("ch_28818", cx)));
         frame(cx, 999, 0, "the newest drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
         frame(cx, 500, 8, "a jump to the middle", &|cx| view.update(cx, |v, cx| v.land(500, cx)));
         frame(cx, 500, 0, "the middle drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
@@ -2306,7 +2306,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         for n in [1usize, 300] {
             let board = next_board::bench_fixture(n);
-            let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+            let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
             vcx.simulate_resize(gpui::size(px(900.), px(800.)));
             vcx.update(|window, cx| window.draw(cx).clear());
             view.read_with(vcx, |v, _| {
@@ -2345,7 +2345,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let n = 300;
         let board = next_board::bench_fixture(n);
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
         let drawn = |cx: &mut gpui::VisualTestContext| {
@@ -2398,7 +2398,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let n = 300;
         let board = next_board::bench_fixture(n);
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "ch_28818", cx));
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
         let shown = |cx: &mut gpui::VisualTestContext, ix: usize| {
@@ -2415,7 +2415,7 @@ mod tests {
         draw(cx);
         assert!(shown(cx, 100).0, "landed on post 100: {:?}", shown(cx, 100));
         // and a post that came while you were up there, never drawn: G to it
-        board.borrow_mut().send("thr_28818", next_board::Outgoing { text: "the newest, never drawn".into(), ..Default::default() }).unwrap();
+        board.borrow_mut().send("ch_28818", next_board::Outgoing { text: "the newest, never drawn".into(), ..Default::default() }).unwrap();
         view.update(cx, |v, cx| v.reload_quiet(cx));
         draw(cx);
         draw(cx);
@@ -2439,7 +2439,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let n = 300;
         let board = next_board::bench_fixture(n);
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear());
@@ -2502,7 +2502,7 @@ mod tests {
     fn scrolled_up_the_board_changing_keeps_your_place_and_at_the_newest_a_new_post_is_followed(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::bench_fixture(300);
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "ch_28818", cx));
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
         let top = |cx: &mut gpui::VisualTestContext| {
@@ -2512,7 +2512,7 @@ mod tests {
             })
         };
         let send = |text: &str| {
-            board.borrow_mut().send("thr_28818", next_board::Outgoing { text: text.into(), ..Default::default() }).unwrap();
+            board.borrow_mut().send("ch_28818", next_board::Outgoing { text: text.into(), ..Default::default() }).unwrap();
         };
         draw(cx);
         // scrolled up a little, as a wheel does
@@ -2550,7 +2550,7 @@ mod tests {
     fn the_where_line_names_the_channel_with_its_hash(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         view.read_with(cx, |v, _| assert!(v.where_line().starts_with("#pm-velocity · Thread 28818 · "), "{}", v.where_line()));
     }
 
@@ -2560,9 +2560,9 @@ mod tests {
     fn a_thread_whose_posts_are_coming_says_its_loading(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        fixture.borrow_mut().posts_coming = vec!["thr_new".into(), "thr_30003".into()];
+        fixture.borrow_mut().posts_coming = vec!["ch_new".into(), "ch_30003".into()];
         let board: SharedBoard = fixture.clone();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_new", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_new", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         view.read_with(cx, |v, _| assert_eq!(v.loading_word(), Some("loading posts…"), "a panel's bar says so too (VEL-75)"));
         view.read_with(cx, |v, cx| {
@@ -2571,7 +2571,7 @@ mod tests {
             let (_, list) = f.nodes.iter().find(|(id, _)| id.0 == A_ROOT).unwrap();
             assert!(list.label().is_some_and(|l| l.ends_with(": Loading posts…")), "{:?}", list.label());
         });
-        view.update(cx, |v, cx| v.open("thr_30003", cx));
+        view.update(cx, |v, cx| v.open("ch_30003", cx));
         view.read_with(cx, |v, _| {
             assert_eq!(v.loading_line(), None, "some posts here");
             assert!(v.where_line().contains(" · loading older…"), "{}", v.where_line());
@@ -2595,7 +2595,7 @@ mod tests {
     fn the_new_line_is_over_the_first_post_you_hadnt_read(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         let marked = |v: &ThreadView| (0..v.posts.len()).filter_map(|i| v.item(i)).filter_map(|it| it.new_posts.map(|n| (it.index, n, it.show_header))).collect::<Vec<_>>();
         view.update(cx, |v, _| {
             // the fixture ends with 10 posts by velocity, after 2 of mine ("james")
@@ -2619,7 +2619,7 @@ mod tests {
         view.update(cx, |v, cx| {
             v.mark_new_in_draw(3);
             assert_eq!(marked(v).len(), 1);
-            v.open_in_draw("thr_30003", cx);
+            v.open_in_draw("ch_30003", cx);
             assert!(marked(v).is_empty(), "another thread opened: the line goes");
         });
         cx.update(|window, cx| window.draw(cx).clear());
@@ -2632,7 +2632,7 @@ mod tests {
     fn a_thread_opens_landed_on_the_first_post_you_hadnt_read_else_on_its_newest(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         let ix_of = |v: &ThreadView, id: Option<&str>| id.and_then(|id| v.posts.iter().position(|p| p.id == id));
         view.update(cx, |v, _| {
             let newest = v.posts.len() - 1;
@@ -2646,7 +2646,7 @@ mod tests {
             assert_eq!((ix_of(v, v.landed()), v.selected()), (Some(newest), Some(newest)), "nothing new, opened by you: the newest");
         });
         view.update(cx, |v, cx| {
-            v.open_in_draw("thr_28818", cx);
+            v.open_in_draw("ch_28818", cx);
             v.opened_in_draw(0, false);
             assert_eq!((v.landed(), v.selected()), (None, None), "opened for you, nothing new: no mark");
             v.opened_in_draw(2, false);
@@ -2668,7 +2668,7 @@ mod tests {
     fn the_mark_is_the_accents_with_the_keys_and_grey_without_them(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         let p = cx.update(|_, cx| palette(cx).clone());
         let last = view.read_with(cx, |v, _| v.posts.len() - 1);
         let look = |v: &ThreadView| v.item(last).map(|it| (it.marked, post::mark_color(&it, &p), it.selected));
@@ -2693,7 +2693,7 @@ mod tests {
     fn the_post_being_edited_is_marked_in_the_accent(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         let p = cx.update(|_, cx| palette(cx).clone());
         let (last, id) = view.read_with(cx, |v, _| (v.posts.len() - 1, v.posts[v.posts.len() - 2].id.clone()));
         let look = |v: &ThreadView, ix: usize| v.item(ix).map(|it| (it.marked, it.editing, post::mark_color(&it, &p)));
@@ -2715,7 +2715,7 @@ mod tests {
     fn a_post_is_selected_to_voiceover_only_with_the_keys_and_a_press_asks_for_them(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         let pressed = Rc::new(std::cell::Cell::new(0));
         let seen = pressed.clone();
         view.update(cx, |v, _| {
@@ -2749,7 +2749,7 @@ mod tests {
     fn the_planning_thread_draws(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         view.read_with(cx, |v, _| assert!(v.posts().len() > 50));
     }
@@ -2759,7 +2759,7 @@ mod tests {
         use gpui::px;
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         let draw = |w: f32, cx: &mut gpui::VisualTestContext| {
             cx.simulate_resize(gpui::size(px(w), px(700.)));
             // drawn, measured, drawn again as it fits
@@ -2819,7 +2819,7 @@ mod tests {
     fn the_tree_has_one_node_per_post_and_offscreen_ones_scroll(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         view.read_with(cx, |v, cx| {
             let f = v.fragment(cx);
@@ -2834,7 +2834,7 @@ mod tests {
     fn a_click_on_an_undrawn_row_selects_it_and_the_list_has_bounds(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         let last = view.read_with(cx, |v, cx| {
             let f = v.fragment(cx);
@@ -2865,7 +2865,7 @@ mod tests {
         use next_board::pb::__buffa::oneof::block::Family;
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         let opened = Rc::new(std::cell::RefCell::new(vec![]));
         let seen = opened.clone();
         view.update(cx, |v, _| {
@@ -2921,15 +2921,15 @@ mod tests {
     fn a_chart_posts_card_opens_its_window_and_other_charts_dont(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        let post: Post = serde_json::from_value(serde_json::json!({"id": "post_79001", "thread": {"id": "thr_30003"},
+        let post: Post = serde_json::from_value(serde_json::json!({"id": "post_79001", "channel": {"id": "ch_30003"},
             "author": {"id": "mem_2", "name": "James"}, "createdAt": "2026-11-12T10:00:00Z", "blocks": [
                 {"id": "block_79001", "text": {"markdown": "Builds this week"}},
                 {"id": "block_79002", "chart": {"type": "TYPE_BAR", "title": "Builds", "palette": "PALETTE_CATEGORICAL",
                     "data": {"columns": ["day", "builds"], "rows": [["Mon", 3], ["Tue", 5]]}}}]}))
         .unwrap();
-        board.borrow_mut().put_post("thr_30003", post);
+        board.borrow_mut().put_post("ch_30003", post);
         let shared: next_board::SharedBoard = board.clone();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(shared, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(shared, "ch_30003", cx));
         let asked = Rc::new(std::cell::RefCell::new(vec![]));
         let seen = asked.clone();
         view.update(cx, |v, _| {
@@ -2962,7 +2962,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "night"));
         let fixture = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let board: next_board::SharedBoard = fixture.clone();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         let asked = Rc::new(std::cell::RefCell::new(vec![]));
         let seen = asked.clone();
         view.update(cx, |v, _| {
@@ -3022,13 +3022,13 @@ mod tests {
         use next_board::Board as _;
         use serde_json::json;
         cx.update(|cx| next_theme::install(cx, "night"));
-        let post: Post = serde_json::from_value(json!({"id": "post_79301", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+        let post: Post = serde_json::from_value(json!({"id": "post_79301", "channel": {"id": "ch_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
             "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "Stored as pointman://secret/GRAFANA_API_KEY; use it.\n```sh\nexport K=pointman://secret/IN_CODE\n```"}}]})).unwrap();
         let mut f = next_board::FixtureBoard::new();
         f.arrive(post);
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(f));
         let board: next_board::SharedBoard = fixture.clone();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
         cx.simulate_resize(gpui::size(px(900.), px(900.)));
         let asked: std::rc::Rc<std::cell::RefCell<Vec<PostEvent>>> = Default::default();
         let got = asked.clone();
@@ -3085,7 +3085,7 @@ mod tests {
     fn three_status_lines_fold_into_a_pill_and_a_click_opens_it(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         let seen = |view: &Entity<ThreadView>, cx: &mut gpui::VisualTestContext| {
             view.read_with(cx, |v, cx| {
@@ -3111,7 +3111,7 @@ mod tests {
     fn at_work_nobody_one_several_a_run_that_ends_and_stop(cx: &mut TestAppContext) {
         use serde_json::json;
         cx.update(|cx| next_theme::install(cx, "day"));
-        let t = "thr_30003";
+        let t = "ch_30003";
         let f = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         f.borrow_mut().set_status(t, vec![]);
         let board: next_board::SharedBoard = f.clone();
@@ -3218,7 +3218,7 @@ mod tests {
         use gpui::{Modifiers, MouseButton, px};
         use serde_json::json;
         cx.update(|cx| next_theme::install(cx, "day"));
-        let t = "thr_30003";
+        let t = "ch_30003";
         let f = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         f.borrow_mut().set_status(t, vec![]);
         let run: next_board::at_work::Run = serde_json::from_value(json!({"id": "run_9", "agent": {"id": "mem_loupe", "name": "loupe"},
@@ -3272,7 +3272,7 @@ mod tests {
     fn a_dozen_faces_stay_inside_a_narrow_thread(cx: &mut TestAppContext) {
         use serde_json::json;
         cx.update(|cx| next_theme::install(cx, "night"));
-        let t = "thr_30003";
+        let t = "ch_30003";
         let mut f = next_board::FixtureBoard::new();
         f.set_status(t, vec![]);
         let present = (1..=12)
@@ -3306,7 +3306,7 @@ mod tests {
     fn the_pill_stays_inside_a_narrow_panel(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.simulate_resize(gpui::size(gpui::px(300.), gpui::px(700.)));
         cx.update(|window, cx| window.draw(cx).clear());
         cx.update(|window, cx| window.draw(cx).clear());
@@ -3323,7 +3323,7 @@ mod tests {
     fn a_long_post_folds_and_show_more_opens_it(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         // a long post on screen, and its Show more
         let (fold, post) = view.read_with(cx, |v, cx| {
@@ -3341,7 +3341,7 @@ mod tests {
         let label = view.read_with(cx, |v, cx| v.fragment(cx).nodes.into_iter().find(|(id, _)| id.0 == fold).and_then(|(_, n)| n.label().map(str::to_string)));
         assert_eq!(label.as_deref(), Some("Show less"));
         // another view of the thread (a panel, the thread opened again) shows it open
-        let (again, cx) = cx.add_window_view(|_, cx| ThreadView::new(next_board::fixture(), "thr_28818", cx));
+        let (again, cx) = cx.add_window_view(|_, cx| ThreadView::new(next_board::fixture(), "ch_28818", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         let labels: Vec<String> = again.read_with(cx, |v, cx| {
             v.fragment(cx).nodes.into_iter().filter(|(_, n)| n.author_id() == Some("fold-post")).filter_map(|(_, n)| n.label().map(str::to_string)).collect()
@@ -3358,7 +3358,7 @@ mod tests {
     fn the_trees_focus_is_the_selected_post_while_the_thread_has_it(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.update(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "test");
             next_ui::a11y::add_screen(cx, &view);
@@ -3382,7 +3382,7 @@ mod tests {
     fn a_jump_lands_marked_with_a_flash_and_the_keys_go_on_from_it(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::bench_fixture(300);
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         let draw = |cx: &mut gpui::VisualTestContext| {
             view.update(cx, |_, cx| cx.notify());
@@ -3491,7 +3491,7 @@ mod tests {
     fn a_jump_with_the_keys_elsewhere_lands_grey_without_a_flash(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         let p = cx.update(|_, cx| palette(cx).clone());
         view.update(cx, |v, cx| {
             v.reduce_motion = || false;
@@ -3512,7 +3512,7 @@ mod tests {
     fn a_thread_opening_lands_without_a_flash(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         view.update(cx, |v, _| {
             v.reduce_motion = || false;
             v.opened_in_draw(2, true);
@@ -3529,7 +3529,7 @@ mod tests {
     fn a_marked_pinned_post_keeps_its_gold_edge_beside_the_bar(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "ch_28818", cx));
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         let last = view.read_with(cx, |v, _| v.posts.len() - 1);
         let id = view.read_with(cx, |v, _| v.posts()[last].id.clone());
@@ -3562,7 +3562,7 @@ mod tests {
     fn voiceover_hears_where_you_are_with_the_keys_elsewhere(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "ch_28818", cx));
         let draw = |cx: &mut gpui::VisualTestContext| {
             view.update(cx, |_, cx| cx.notify());
             cx.update(|window, cx| window.draw(cx).clear());
@@ -3597,8 +3597,8 @@ mod tests {
     fn a_side_threads_mark_follows_its_own_focus(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let root = board.borrow().posts("thr_28818").first().map(|p| p.id.clone()).expect("a post");
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board, "thr_28818", &root, cx));
+        let root = board.borrow().posts("ch_28818").first().map(|p| p.id.clone()).expect("a post");
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board, "ch_28818", &root, cx));
         let draw = |cx: &mut gpui::VisualTestContext| {
             view.update(cx, |_, cx| cx.notify());
             cx.update(|window, cx| window.draw(cx).clear());
@@ -3620,15 +3620,15 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let board: SharedBoard = fixture.clone();
-        let root = board.borrow().posts("thr_28818")[1].id.clone();
-        let side = |b: &mut next_board::FixtureBoard, n| b.add_side("thr_28818", &root, n, "velocity", |i| format!("reply {i}"));
+        let root = board.borrow().posts("ch_28818")[1].id.clone();
+        let side = |b: &mut next_board::FixtureBoard, n| b.add_side("ch_28818", &root, n, "velocity", |i| format!("reply {i}"));
         // the reply the link names: the second of the three its side thread will have (as a board made the same way has them)
         let reply = {
             let mut probe = next_board::FixtureBoard::new();
             side(&mut probe, 3);
-            probe.side_posts("thr_28818", &root)[2].id.clone()
+            probe.side_posts("ch_28818", &root)[2].id.clone()
         };
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board.clone(), "thr_28818", &root, cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board.clone(), "ch_28818", &root, cx));
         view.update(cx, |v, cx| v.select_post(&reply, cx));
         assert_eq!(view.read_with(cx, |v, _| (v.selected(), v.wanted().map(str::to_string))), (None, Some(reply.clone())));
         side(&mut fixture.borrow_mut(), 3);
@@ -3648,9 +3648,9 @@ mod tests {
             let mut probe = next_board::FixtureBoard::new();
             side(&mut probe, 3);
             side(&mut probe, 2);
-            let before: Vec<String> = probe.side_posts("thr_28818", &root).into_iter().map(|p| p.id).collect();
+            let before: Vec<String> = probe.side_posts("ch_28818", &root).into_iter().map(|p| p.id).collect();
             side(&mut probe, 1);
-            probe.side_posts("thr_28818", &root).into_iter().map(|p| p.id).find(|id| !before.contains(id)).unwrap()
+            probe.side_posts("ch_28818", &root).into_iter().map(|p| p.id).find(|id| !before.contains(id)).unwrap()
         };
         view.update(cx, |v, cx| v.select_post(&late, cx));
         view.update(cx, |v, _| v.wanted.as_mut().unwrap().1 -= WANTED_FOR + std::time::Duration::from_secs(1));
@@ -3667,7 +3667,7 @@ mod tests {
     fn a_marked_post_under_a_day_or_new_line_has_its_bar_on_its_row_only(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::bench_fixture(300);
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
         cx.simulate_resize(gpui::size(px(900.), px(800.)));
         let draw = |cx: &mut gpui::VisualTestContext| {
             view.update(cx, |_, cx| cx.notify());

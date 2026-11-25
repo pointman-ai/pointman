@@ -158,13 +158,13 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 (_, r) if r.contains("/members/velocity") => (200, json!({
                     "member": {"id": "mem_5", "kind": "KIND_AGENT", "handle": "velocity", "name": "Velocity", "description": "Leads the Next work."},
-                    "profile": {"posts": 2, "channels": [{"channel": {"id": "ch_2", "name": "pm-velocity"}, "posts": 2}]},
-                    "posts": [{"id": "post_9", "thread": {"id": "thr_1"}, "author": {"id": "mem_5", "name": "velocity"},
+                    "profile": {"posts": 2, "channels": [{"channel": {"id": "grp_2", "name": "pm-velocity"}, "posts": 2}]},
+                    "posts": [{"id": "post_9", "channel": {"id": "ch_1"}, "author": {"id": "mem_5", "name": "velocity"},
                                "blocks": [{"text": {"markdown": "On it."}}]}]})),
                 _ => (200, json!({})),
             }
         });
-        let b = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("thr_43983".into()));
+        let b = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("ch_43983".into()));
         until("the first load", || b.loaded());
         assert!(b.member_profile("velocity").is_none(), "asked, not here yet");
         until("velocity's profile", || b.member_profile("velocity").is_some());
@@ -187,7 +187,7 @@ mod tests {
     fn older_posts_ask_the_next_page_and_a_description_goes_as_update_me() {
         let (url, seen) = next_device::stand_in::core(|method, path, _| {
             let route = path.split('?').next().unwrap_or(path);
-            let post = |id: &str| json!({"id": id, "thread": {"id": "thr_1"}, "author": {"id": "mem_5", "name": "velocity"},
+            let post = |id: &str| json!({"id": id, "channel": {"id": "ch_1"}, "author": {"id": "mem_5", "name": "velocity"},
                                          "blocks": [{"text": {"markdown": "On it."}}]});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
@@ -224,7 +224,7 @@ mod tests {
         until("your profile read again", || seen.lock().unwrap().iter().any(|(_, p, _)| p.contains("/members/james")));
         assert!(b.set_description(&"x".repeat(601)).is_err(), "too long: refused here");
 
-        let mut held = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("thr_43983".into()));
+        let mut held = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("ch_43983".into()));
         until("the first load", || held.loaded());
         assert!(held.set_description("x").unwrap_err().starts_with("Not sent"));
         std::thread::sleep(Duration::from_millis(200));
@@ -295,7 +295,7 @@ mod tests {
         until("read again after the grant", || reads(&seen) == 2);
         assert!(seen.lock().unwrap().iter().any(|(m, p, body)| m != "GET" && (p.contains("linear") || body.to_string().contains("linear"))));
 
-        let mut held = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("thr_43983".into()));
+        let mut held = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("ch_43983".into()));
         until("the first load", || held.loaded());
         assert!(held.set_agent_notes("velocity", "x").unwrap_err().starts_with("Not sent"));
         assert!(held.grant_extension("velocity", "linear", false).unwrap_err().starts_with("Not sent"));

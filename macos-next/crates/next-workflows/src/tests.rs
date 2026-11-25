@@ -858,12 +858,12 @@ fn a_filter_fields_menu_opens_what_it_names(cx: &mut TestAppContext) {
     v.update(cx, |v, cx| {
         let e = v.editor.as_mut().unwrap();
         e.events.clear();
-        e.tried_event = Some(serde_json::json!({"author": "velocity", "count": 3, "machine": "mac-m4", "thread": "thr_28818"}));
+        e.tried_event = Some(serde_json::json!({"author": "velocity", "count": 3, "machine": "mac-m4", "thread": "ch_28818"}));
         cx.notify();
     });
     frame(cx);
     let (author, count, machine, thread) = (A_SAMPLE_FIELD, A_SAMPLE_FIELD + 1, A_SAMPLE_FIELD + 2, A_SAMPLE_FIELD + 3);
-    assert_eq!(node_label(&v, cx, thread).as_deref(), Some("thread: “thr_28818”"));
+    assert_eq!(node_label(&v, cx, thread).as_deref(), Some("thread: “ch_28818”"));
     let a = node_of(&v, cx, author).unwrap();
     assert!(a.supports_action(A11yAction::ShowContextMenu));
     assert_eq!(a.description(), Some("Its menu opens a person or an agent"));
@@ -886,9 +886,9 @@ fn a_filter_fields_menu_opens_what_it_names(cx: &mut TestAppContext) {
     press(cx, "shift-g");
     assert!(v.update_in(cx, |v, window, cx| v.open_references(window, cx)));
     frame(cx);
-    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Open thr_28818, a thread"));
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Open ch_28818, a thread"));
     press(cx, "enter");
-    assert_eq!(*opened.borrow(), ["pm:thread:thr_28818"]);
+    assert_eq!(*opened.borrow(), ["pm:thread:ch_28818"]);
     assert!(node_label(&v, cx, A_PICKER).is_none());
     assert_eq!(focused(&v, cx), Some(A_SAMPLE));
     assert!(!v.read_with(cx, |v, _| v.editor.as_ref().unwrap().text.contains("where")), "opening it adds no condition");
@@ -904,7 +904,7 @@ fn a_filter_fields_menu_opens_what_it_names(cx: &mut TestAppContext) {
     frame(cx);
     assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Open velocity, a person or an agent"));
     press(cx, "1");
-    assert_eq!(*opened.borrow(), ["pm:thread:thr_28818", "pm:member:velocity"]);
+    assert_eq!(*opened.borrow(), ["pm:thread:ch_28818", "pm:member:velocity"]);
     assert!(!v.read_with(cx, |v, _| v.editor.as_ref().unwrap().text.contains("where")), "a right click adds no condition");
 }
 

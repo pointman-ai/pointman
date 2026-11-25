@@ -145,7 +145,7 @@ mod tests {
     fn core() -> (String, Sent) {
         let sent: Sent = Arc::default();
         let seen = sent.clone();
-        let kept = Mutex::new(vec![("ch_2", "board-eng".to_string()), ("ch_3", "ops".to_string())]);
+        let kept = Mutex::new(vec![("grp_2", "board-eng".to_string()), ("grp_3", "ops".to_string())]);
         let (url, _) = next_device::stand_in::core(move |method, path, body| {
             let said = format!("{path} {body}");
             let path = path.split('?').next().unwrap().to_string();
@@ -187,7 +187,7 @@ mod tests {
         let b = LiveBoard::open(&url, "tok");
         wait_for("your groups", || !b.groups().is_empty());
         assert_eq!(b.groups()[0].name, "Work");
-        assert_eq!(b.groups()[0].channels, ["ch_3"]);
+        assert_eq!(b.groups()[0].channels, ["grp_3"]);
         assert!(b.kept_groups()[0].folded, "folded, as set");
     }
 
@@ -196,11 +196,11 @@ mod tests {
         let (url, sent) = core();
         let mut b = LiveBoard::open(&url, "tok");
         wait_for("the channels", || b.channels().len() == 2);
-        b.rename_channel("ch_2", "Look Dev").unwrap();
-        let name = |b: &LiveBoard| b.channels().into_iter().find(|c| c.id == "ch_2").and_then(|c| c.name);
+        b.rename_channel("grp_2", "Look Dev").unwrap();
+        let name = |b: &LiveBoard| b.channels().into_iter().find(|c| c.id == "grp_2").and_then(|c| c.name);
         assert_eq!(name(&b).as_deref(), Some("look-dev"), "at once, as core keeps it");
         wait_for("core told", || !sent.lock().unwrap().is_empty());
-        b.rename_channel("ch_2", "taken").unwrap();
+        b.rename_channel("grp_2", "taken").unwrap();
         // (core's list may come again first, with the name it kept: the refusal is waited for, not the name)
         let mut refused = vec![];
         wait_for("the refusal", || {
@@ -209,7 +209,7 @@ mod tests {
         });
         assert!(refused.iter().any(|l| l.starts_with("Couldn't rename the channel")), "{refused:?}");
         wait_for("put back", || name(&b).as_deref() == Some("look-dev"));
-        b.delete_channel("ch_3").unwrap();
+        b.delete_channel("grp_3").unwrap();
         assert_eq!(b.channels().len(), 1, "off the list at once");
     }
 }

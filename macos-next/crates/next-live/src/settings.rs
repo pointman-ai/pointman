@@ -96,7 +96,7 @@ pub(crate) fn secrets_of(shared: &Shared, client: &Client) -> Result<(), String>
 /// as none, not the board's problem: the link says so.
 pub(crate) fn post_thread_of(shared: &Shared, client: &Client, post: &str) -> Result<(), String> {
     let got: Result<pb::GetPostResponse, String> = call(client, "GetPost", json!({"post": {"id": post}}));
-    let side = got.as_ref().ok().and_then(|r| r.post.as_option()).and_then(|p| p.side_of.as_option().map(|s| s.id.clone()));
+    let side = got.as_ref().ok().and_then(|r| r.post.as_option()).and_then(|p| p.in_thread.as_option().map(|s| s.id.clone()));
     let thread = match got {
         Ok(r) => r.post.as_option().map(|p| p.thread.id.clone()).filter(|t| !t.is_empty()),
         Err(e) => {
@@ -310,7 +310,7 @@ mod tests {
     }
 
     /// A stand-in core whose GetConfig says `open` for app.links.open (none: not set), and whose GetPost knows
-    /// post_77 (in thr_9) and nothing else.
+    /// post_77 (in ch_9) and nothing else.
     fn config_core(open: Option<&'static str>) -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core(move |method, path, _| {
             let route = path.split('?').next().unwrap();
@@ -324,7 +324,7 @@ mod tests {
                     }
                     (200, json!({"config": {"version": 3, "values": values}}))
                 }
-                ("GET", "/v1/workspaces/ws_1/posts/post_77") => (200, json!({"post": {"id": "post_77", "thread": {"id": "thr_9"}}})),
+                ("GET", "/v1/workspaces/ws_1/posts/post_77") => (200, json!({"post": {"id": "post_77", "channel": {"id": "ch_9"}}})),
                 ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/") => (404, json!({"code": "not_found", "message": "no such post"})),
                 _ => (200, json!({})),
             }
@@ -432,13 +432,13 @@ mod tests {
                     (200, json!({"channels": channels}))
                 }
                 ("GET", r) if r.ends_with("/threads") => {
-                    if path.contains("ch_25") {
+                    if path.contains("grp_25") {
                         std::thread::sleep(Duration::from_secs(3));
                     }
                     (200, json!({"threads": []}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts/post_77") => {
-                    (200, json!({"post": {"id": "post_77", "thread": {"id": "thr_9"}, "sideOf": {"id": "post_70"}}}))
+                    (200, json!({"post": {"id": "post_77", "channel": {"id": "ch_9"}, "inThread": {"id": "post_70"}}}))
                 }
                 _ => (200, json!({})),
             }
@@ -449,8 +449,8 @@ mod tests {
         assert_eq!(b.post_thread("post_77"), None, "not known yet: asked");
         until("GetPost's answer", || b.post_thread("post_77").is_some());
         assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}: behind the slow channel", asked.elapsed());
-        assert_eq!(b.post_thread("post_77").as_deref(), Some("thr_9"));
-        assert_eq!(b.post_side_of("post_77").as_deref(), Some("post_70"), "and the side thread it's in");
+        assert_eq!(b.post_thread("post_77").as_deref(), Some("ch_9"));
+        assert_eq!(b.post_in_thread("post_77").as_deref(), Some("post_70"), "and the side thread it's in");
     }
 
     #[test]
@@ -463,7 +463,7 @@ mod tests {
         };
         assert_eq!(b.post_thread("post_77"), None, "not known yet: asked");
         until("GetPost's answer", || b.post_thread("post_77").is_some());
-        assert_eq!(b.post_thread("post_77").as_deref(), Some("thr_9"));
+        assert_eq!(b.post_thread("post_77").as_deref(), Some("ch_9"));
         assert_eq!(gets(&seen, "post_77"), 1, "asked once");
         // one core hasn't (gone, or not yours): none, kept, and not the board's problem
         assert_eq!(b.post_thread("post_5"), None);

@@ -196,7 +196,7 @@ mod tests {
             "renditions": [{"role": "image", "mime": "image/jpeg", "sha256": "ab", "url": format!("/media/{id}"), "name": name}]})
     }
 
-    /// A stand-in core with thr_9's files (file_7, then file_8 too once `second`), file_7 with two versions, three notes
+    /// A stand-in core with ch_9's files (file_7, then file_8 too once `second`), file_7 with two versions, three notes
     /// over two pages (their authors by id alone) and the post it's on.
     fn core(c: Core) -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core(move |method, path, _| {
@@ -204,7 +204,7 @@ mod tests {
             let ws = "/v1/workspaces/ws_1";
             match (method, route.strip_prefix(ws).unwrap_or(route)) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/threads/thr_9/files") => {
+                ("GET", "/threads/ch_9/files") => {
                     let mut tf = vec![json!({"file": {"id": "file_7"}, "version": {"id": "ver_71"}, "post": {"id": "post_2"}})];
                     let mut files = vec![summary("file_7", "ver_71", "render.jpg")];
                     if c.second.load(Ordering::SeqCst) {
@@ -224,8 +224,8 @@ mod tests {
                                      {"id": "ver_71", "number": 1, "renditions": [{"role": "image", "sha256": "ab", "url": "/media/v1", "name": "render.jpg"}]}]}}),
                 ),
                 ("GET", "/files/file_404") => (404, json!({"error": {"code": "not_found", "message": "no such file"}})),
-                ("GET", "/threads/thr_404/files") => (404, json!({"error": {"code": "not_found", "message": "no such thread"}})),
-                ("GET", "/threads/thr_403/files") => {
+                ("GET", "/threads/ch_404/files") => (404, json!({"error": {"code": "not_found", "message": "no such thread"}})),
+                ("GET", "/threads/ch_403/files") => {
                     (403, json!({"error": {"code": "permission_denied", "message": "not a member of this thread"}}))
                 }
                 // core's answer to no thread, as James's Next got it (VEL-159)
@@ -244,8 +244,8 @@ mod tests {
                 ),
                 ("GET", "/files/file_7/posts") => (
                     200,
-                    json!({"filePosts": [{"post": {"id": "post_2", "thread": {"id": "thr_9"}, "author": {"id": "mem_5"}},
-                                          "thread": {"id": "thr_9", "title": "Planning"}}],
+                    json!({"filePosts": [{"post": {"id": "post_2", "channel": {"id": "ch_9"}, "author": {"id": "mem_5"}},
+                                          "channel": {"id": "ch_9", "title": "Planning"}}],
                         "linked": {"members": [{"id": "mem_5", "handle": "velocity"}]}}),
                 ),
                 ("DELETE", "/files/file_7") => {
@@ -274,7 +274,7 @@ mod tests {
     }
 
     fn ids(b: &LiveBoard) -> Vec<String> {
-        b.thread_files("thr_9").thread_files.iter().map(|tf| tf.file.id.clone()).collect()
+        b.thread_files("ch_9").thread_files.iter().map(|tf| tf.file.id.clone()).collect()
     }
 
     #[test]
@@ -284,7 +284,7 @@ mod tests {
         assert!(ids(&b).is_empty(), "not read yet: asked for");
         until("the thread's files", || !ids(&b).is_empty());
         assert_eq!(ids(&b), ["file_7"]);
-        let got = b.thread_files("thr_9");
+        let got = b.thread_files("ch_9");
         assert_eq!(got.linked.files[0].name, "render.jpg", "with their summaries");
         assert_eq!(got.thread_files[0].post.id, "post_2");
         assert_eq!(b.file("file_7"), None, "not read yet");
@@ -303,13 +303,13 @@ mod tests {
         assert_eq!(posts[0].post.author.name, "velocity", "named from linked");
         // asked again and again (each frame): read once
         for _ in 0..5 {
-            b.thread_files("thr_9");
+            b.thread_files("ch_9");
             b.file("file_7");
             b.notes("file_7");
             b.file_posts("file_7");
         }
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(reads(&seen, "/threads/thr_9/files").len(), 1);
+        assert_eq!(reads(&seen, "/threads/ch_9/files").len(), 1);
         assert_eq!(reads(&seen, "/files/file_7").len(), 2, "GetFile and ListFilePosts: {:?}", reads(&seen, "/files/file_7"));
         let notes = reads(&seen, "/notes");
         assert_eq!(notes.len(), 2, "two pages");
@@ -339,20 +339,20 @@ mod tests {
     #[test]
     fn a_thread_core_hasnt_got_is_asked_once() {
         let (b, seen) = board(&Core::default());
-        for t in ["thr_404", "thr_403"] {
+        for t in ["ch_404", "ch_403"] {
             assert!(b.thread_files(t).thread_files.is_empty());
             until("its answer", || b.shared.state.lock().unwrap().thread_files.contains_key(t));
         }
         // the Files screen's board_moved: asked again each time anything changes
         for _ in 0..10 {
-            for t in ["thr_404", "thr_403"] {
+            for t in ["ch_404", "ch_403"] {
                 assert!(b.thread_files(t).thread_files.is_empty(), "{t}: none");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(reads(&seen, "/threads/thr_404/files").len(), 1, "once");
-        assert_eq!(reads(&seen, "/threads/thr_403/files").len(), 1, "once");
+        assert_eq!(reads(&seen, "/threads/ch_404/files").len(), 1, "once");
+        assert_eq!(reads(&seen, "/threads/ch_403/files").len(), 1, "once");
     }
 
     /// VEL-159: no thread (a Files screen or file panel made before any thread was open) asks core nothing, however
@@ -377,8 +377,8 @@ mod tests {
         until("the file", || b.file("file_7").is_some());
         // a post with file_8 comes in: the thread's files again (core sends no event for files)
         c.second.store(true, Ordering::SeqCst);
-        let event: next_board::pb::Event = serde_json::from_value(json!({"thread": {"id": "thr_9"}, "postCreated": {"post": {
-            "id": "post_3", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"},
+        let event: next_board::pb::Event = serde_json::from_value(json!({"channel": {"id": "ch_9"}, "postCreated": {"post": {
+            "id": "post_3", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"},
             "blocks": [{"files": {"files": [{"file": {"id": "file_8"}}, {"file": {"id": "file_7"}}]}}]}}}))
         .unwrap();
         crate::apply(&b.shared, event);
@@ -387,18 +387,18 @@ mod tests {
         // a post in a thread whose files nobody's read: nothing
         let before = seen.lock().unwrap().len();
         let event: next_board::pb::Event =
-            serde_json::from_value(json!({"thread": {"id": "thr_1"}, "postCreated": {"post": {"id": "post_9", "thread": {"id": "thr_1"}}}}))
+            serde_json::from_value(json!({"channel": {"id": "ch_1"}, "postCreated": {"post": {"id": "post_9", "channel": {"id": "ch_1"}}}}))
                 .unwrap();
         crate::apply(&b.shared, event);
         std::thread::sleep(Duration::from_millis(400));
         assert!(
             seen.lock().unwrap()[before..].iter().all(|(_, p, _)| !p.contains("/files")),
-            "no file read for thr_1"
+            "no file read for ch_1"
         );
         // a reload: the thread's files again; the file let go, and read again when it's next asked for
-        let (t, f) = (reads(&seen, "/threads/thr_9/files").len(), reads(&seen, "/notes").len());
+        let (t, f) = (reads(&seen, "/threads/ch_9/files").len(), reads(&seen, "/notes").len());
         b.refresh();
-        until("the thread's files again", || reads(&seen, "/threads/thr_9/files").len() > t);
+        until("the thread's files again", || reads(&seen, "/threads/ch_9/files").len() > t);
         until("the file let go", || !b.shared.state.lock().unwrap().files.contains_key("file_7"));
         assert_eq!(reads(&seen, "/notes").len(), f, "not read till it's asked for");
         b.file("file_7");

@@ -259,16 +259,16 @@ mod tests {
         files: Arc<AtomicUsize>,
     }
 
-    /// A stand-in core with the scratch thread (thr_43983) and another (thr_28818), taking uploads through itself.
+    /// A stand-in core with the scratch thread (ch_43983) and another (ch_28818), taking uploads through itself.
     fn core(c: Core) -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core_parallel(move |method, path, req| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             let ws = "/v1/workspaces/ws_1";
             match (method, route.strip_prefix(ws).unwrap_or(route)) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/threads") => (200, json!({"threads": [{"id": "thr_43983", "title": "Scratch", "channel": {"id": "ch_2"}},
-                    {"id": "thr_28818", "title": "Planning", "channel": {"id": "ch_2"}}]})),
+                ("GET", "/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
+                ("GET", "/threads") => (200, json!({"threads": [{"id": "ch_43983", "title": "Scratch", "channel": {"id": "grp_2"}},
+                    {"id": "ch_28818", "title": "Planning", "channel": {"id": "grp_2"}}]})),
                 ("POST", "/uploads") => (201, json!({"upload": {"id": format!("upl_{}", req["sha256"].as_str().unwrap_or("")[..32].to_string()), "via": "VIA_CORE"}})),
                 ("PUT", r) if r.starts_with("/uploads/") => {
                     while c.hold.load(Ordering::SeqCst) {
@@ -314,16 +314,16 @@ mod tests {
         let c = Core::default();
         c.hold.store(true, Ordering::SeqCst);
         let (mut b, seen) = board(&c, Writes::All);
-        let t = b.start_upload("thr_28818", &png(1)).expect("a live board uploads ahead");
+        let t = b.start_upload("ch_28818", &png(1)).expect("a live board uploads ahead");
         until("it's going", || matches!(b.upload_state(t), Some(UploadState::Going { .. })));
         let out = Outgoing { text: "the render".into(), files: vec![png(1)], ..Default::default() };
-        let early = b.send_uploaded("thr_28818", out.clone(), &[t]).unwrap_err();
+        let early = b.send_uploaded("ch_28818", out.clone(), &[t]).unwrap_err();
         assert_eq!(early.0, "shot-1.png is still uploading", "the reply waits for it");
         assert!(!writes(&seen).iter().any(|(_, p, _)| p.ends_with("/posts")), "nothing posted yet");
         c.hold.store(false, Ordering::SeqCst);
         until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
         assert_eq!(b.upload_state(t), Some(UploadState::Done { file: "file_1".into(), version: "ver_10".into() }));
-        let post = b.send_uploaded("thr_28818", out, &[t]).unwrap();
+        let post = b.send_uploaded("ch_28818", out, &[t]).unwrap();
         assert_eq!(post.id, "post_5");
         let w = writes(&seen);
         let paths: Vec<&str> = w.iter().map(|(m, p, _)| if m == "PUT" { "PUT" } else { p.as_str() }).collect();
@@ -348,12 +348,12 @@ mod tests {
         let c = Core::default();
         c.refuse_file.store(true, Ordering::SeqCst);
         let (mut b, seen) = board(&c, Writes::All);
-        let t = b.start_upload("thr_28818", &png(2)).unwrap();
+        let t = b.start_upload("ch_28818", &png(2)).unwrap();
         until("it fails", || matches!(b.upload_state(t), Some(UploadState::Failed(_))));
         let Some(UploadState::Failed(why)) = b.upload_state(t) else { unreachable!() };
         assert!(why.contains("files are at most 5 GB here"), "{why}");
         let out = Outgoing { text: "x".into(), files: vec![png(2)], ..Default::default() };
-        let e = b.send_uploaded("thr_28818", out, &[t]).unwrap_err();
+        let e = b.send_uploaded("ch_28818", out, &[t]).unwrap_err();
         assert!(e.0.starts_with("shot-2.png didn't upload: "), "{}", e.0);
         assert!(!writes(&seen).iter().any(|(_, p, _)| p.ends_with("/posts")));
     }
@@ -364,7 +364,7 @@ mod tests {
         let c = Core::default();
         c.hold.store(true, Ordering::SeqCst);
         let (mut b, seen) = board(&c, Writes::All);
-        let t = b.start_upload("thr_28818", &png(3)).unwrap();
+        let t = b.start_upload("ch_28818", &png(3)).unwrap();
         until("it's going", || writes(&seen).iter().any(|(m, _, _)| m == "PUT"));
         b.cancel_upload(t);
         assert_eq!(b.upload_state(t), None);
@@ -379,7 +379,7 @@ mod tests {
         let c = Core::default();
         let (mut b, seen) = board(&c, Writes::All);
         let out = Outgoing { text: String::new(), files: vec![png(4), png(5)], ..Default::default() };
-        b.send("thr_28818", out).unwrap();
+        b.send("ch_28818", out).unwrap();
         let w = writes(&seen);
         let post = w.iter().find(|(_, p, _)| p.ends_with("/posts")).unwrap();
         assert_eq!(
@@ -393,18 +393,18 @@ mod tests {
     #[test]
     fn a_scratch_only_board_uploads_for_the_scratch_thread_only() {
         let c = Core::default();
-        let (mut b, seen) = board(&c, Writes::Thread("thr_43983".into()));
-        let t = b.start_upload("thr_28818", &png(6)).unwrap();
+        let (mut b, seen) = board(&c, Writes::Thread("ch_43983".into()));
+        let t = b.start_upload("ch_28818", &png(6)).unwrap();
         until("it's refused", || matches!(b.upload_state(t), Some(UploadState::Failed(_))));
-        assert_eq!(b.upload_state(t), Some(UploadState::Failed("CreateUpload not sent: Next writes only in thr_43983".into())));
+        assert_eq!(b.upload_state(t), Some(UploadState::Failed("CreateUpload not sent: Next writes only in ch_43983".into())));
         assert!(writes(&seen).is_empty(), "nothing left the machine: {:?}", writes(&seen));
         let out = Outgoing { text: "x".into(), files: vec![png(6)], ..Default::default() };
-        assert!(b.send("thr_28818", out).is_err());
+        assert!(b.send("ch_28818", out).is_err());
         assert!(writes(&seen).is_empty());
-        let t = b.start_upload("thr_43983", &png(7)).unwrap();
+        let t = b.start_upload("ch_43983", &png(7)).unwrap();
         until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
         let out = Outgoing { text: "x".into(), files: vec![png(7)], ..Default::default() };
-        b.send_uploaded("thr_43983", out, &[t]).unwrap();
+        b.send_uploaded("ch_43983", out, &[t]).unwrap();
         assert_eq!(writes(&seen).len(), 4, "upload, its bytes, the file, the post");
     }
 
@@ -416,7 +416,7 @@ mod tests {
         let png = include_bytes!("../../next-board/fixtures/img/file_2610.png");
         let (w, h) = next_board::uploads::image_size(png).unwrap();
         let shot = Attachment { name: "Screenshot at 16.20.png".into(), mime: "image/png".into(), bytes: png.len(), source: Source::Bytes(Arc::from(&png[..])) };
-        let t = b.start_upload("thr_28818", &shot).unwrap();
+        let t = b.start_upload("ch_28818", &shot).unwrap();
         until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
         let w_ = writes(&seen);
         let creates: Vec<&Value> = w_.iter().filter(|(_, p, _)| p.ends_with("/uploads")).map(|(_, _, r)| r).collect();
@@ -438,7 +438,7 @@ mod tests {
             .unwrap();
         assert!(crate::image_prep::prepare(&gif).is_some(), "a picture ImageIO reads, so only the rule keeps it a GIF");
         let anim = Attachment { name: "loop.gif".into(), mime: "image/gif".into(), bytes: gif.len(), source: Source::Bytes(Arc::from(gif)) };
-        let t = b.start_upload("thr_28818", &anim).unwrap();
+        let t = b.start_upload("ch_28818", &anim).unwrap();
         until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
         let file = &writes(&seen).into_iter().filter(|(_, p, _)| p.ends_with("/files")).last().unwrap().2;
         assert_eq!((file["name"].as_str(), file["renditions"][0]["mime"].as_str()), (Some("loop.gif"), Some("image/gif")));
@@ -455,7 +455,7 @@ mod tests {
         let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../next-board/fixtures/media/demo-cut.mp4");
         let len = std::fs::metadata(&clip).unwrap().len() as usize;
         let cut = Attachment { name: "demo-cut.mp4".into(), mime: "video/mp4".into(), bytes: len, source: Source::Path(clip) };
-        let t = b.start_upload("thr_28818", &cut).unwrap();
+        let t = b.start_upload("ch_28818", &cut).unwrap();
         until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
         let w = writes(&seen);
         let creates: Vec<&Value> = w.iter().filter(|(_, p, _)| p.ends_with("/uploads")).map(|(_, _, r)| r).collect();
@@ -478,7 +478,7 @@ mod tests {
         let (b, _) = board(&c, Writes::All);
         let heard = Mutex::new(vec![]);
         let file = Attachment { name: "a.bin".into(), mime: "application/octet-stream".into(), bytes: 5000, source: Source::Bytes(Arc::from(vec![9u8; 5000])) };
-        let made = super::up(&b.client, "thr_28818", &file, &|n, of| heard.lock().unwrap().push((n, of)), &AtomicBool::new(false)).unwrap();
+        let made = super::up(&b.client, "ch_28818", &file, &|n, of| heard.lock().unwrap().push((n, of)), &AtomicBool::new(false)).unwrap();
         assert_eq!(made.0, "file_1");
         let heard = heard.into_inner().unwrap();
         assert_eq!(heard.first(), Some(&(0, 5000)));

@@ -2,8 +2,8 @@
  "posts": [
   {
    "id": "post_70001",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_20805",
@@ -34,8 +34,8 @@
   },
   {
    "id": "post_70002",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_20805",
@@ -217,8 +217,8 @@
   },
   {
    "id": "post_70003",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_370",
@@ -263,8 +263,8 @@
   },
   {
    "id": "post_70004",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_370",
@@ -341,8 +341,8 @@
   },
   {
    "id": "post_70005",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_20805",
@@ -384,8 +384,8 @@
   },
   {
    "id": "post_70006",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_370",
@@ -430,8 +430,8 @@
   },
   {
    "id": "post_70007",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_370",
@@ -495,8 +495,8 @@
   },
   {
    "id": "post_70008",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_2",
@@ -562,8 +562,8 @@
   },
   {
    "id": "post_70009",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_20805",
@@ -668,8 +668,8 @@
   },
   {
    "id": "post_70010",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_487",
@@ -687,8 +687,8 @@
   },
   {
    "id": "post_70011",
-   "thread": {
-    "id": "thr_30003"
+   "channel": {
+    "id": "ch_30003"
    },
    "author": {
     "id": "mem_20805",

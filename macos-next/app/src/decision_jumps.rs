@@ -49,7 +49,7 @@ fn cards(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
 
 /// A card's link as core writes it (today.py's needs_you): its thread and its post, by number.
 fn card_link(thread: &str, post: &str) -> String {
-    format!("messageboard://thread/{}?post={}", thread.trim_start_matches("thr_"), post.trim_start_matches("post_"))
+    format!("messageboard://thread/{}?post={}", thread.trim_start_matches("ch_"), post.trim_start_matches("post_"))
 }
 
 /// A Today card clicked (TodayEvent::Open, as the card's click sends it), then a frame drawn.
@@ -240,7 +240,7 @@ fn the_rings_open_their_panels_whose_rows_open_at_the_post(cx: &mut TestAppConte
     // the decision's row, as Needs you draws one for it (notify.rs's PanelRow::of): its post and its side thread
     let row = RowItem {
         id: ask.clone(),
-        open: Open::Post { thread: thread.clone(), post: ask.clone(), side_of: Some(side_root.clone()) },
+        open: Open::Post { thread: thread.clone(), post: ask.clone(), in_thread: Some(side_root.clone()) },
         label: "Decision".into(),
         symbol: "questionmark.circle",
         tone: Tone::NeedsYou,
@@ -292,7 +292,7 @@ fn a_decision_stays_waiting_on_you_once_its_thread_is_read_until_its_answered(cx
     root.update(cx, |r, cx| r.sync_board(cx));
     assert!(cards(&root, cx).contains(&thread) && cards(&root, cx).contains(&first), "both cards on Today");
     // another card, then this one again: the card's way, Today staying, at the decision
-    click_card(&root, cx, &format!("messageboard://thread/{}", first.trim_start_matches("thr_")));
+    click_card(&root, cx, &format!("messageboard://thread/{}", first.trim_start_matches("ch_")));
     assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some(first.as_str()));
     click_card(&root, cx, &card_link(&thread, &ask));
     root.read_with(cx, |r, _| {
