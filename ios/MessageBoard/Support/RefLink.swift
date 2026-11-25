@@ -185,7 +185,7 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
         case "item": self = .task
         case "member": self = .member
         case "channel": self = query.contains { $0.name == "post" } ? .post : query.contains { $0.name == "thread" } ? .thread : .channel
-        case "post": self = .post
+        case "message": self = .post
         case "asset": self = .file
         case "project": self = .project
         case "machine": self = .machine

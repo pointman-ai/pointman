@@ -16,8 +16,8 @@ enum Route: Hashable {
     case folder(String)
     case requests
     case channel(Int, focus: Int? = nil)      // a channel's posts (focus: one of them)
-    case thread(Int, root: Int)                // a post's thread, in its channel (Support/Threads.swift)
-    case post(Int)                           // a post by its number alone ([2578] in a post): core says where it is
+    case thread(Int, root: Int, focus: Int? = nil)   // a post's thread, in its channel (focus: a reply in it; Support/Threads.swift)
+    case post(Int)                           // a post by its number alone (pointman://message/2578): core says where it is
     case message(Int)                        // every attachment of one post
     case profile(String)                     // someone's profile and posts (by handle)
     case doc(URL)                            // one of our docs, rendered (Support/Docs.swift)
@@ -1893,6 +1893,7 @@ final class AppModel {
     func open(_ route: Route, in tab: Tab? = nil) {
         if case .channel(let id, let focus?) = route { return show(PostJump(channel: id, post: focus), in: tab) }   // a jump
         if case .post = route { return openLink(route, in: tab) }
+        if case .thread(_, _, .some) = route { return openLink(route, in: tab) }   // a jump to a reply
         if follow(route, go: { [weak self] in self?.open($0, in: tab) }) { return }   // a run, a call…: where it lives (MB-660)
         if case .project(let key, let filter) = route { ask(filter: filter, project: key) }
         #if os(iOS)
@@ -2009,9 +2010,9 @@ final class AppModel {
     /// Opens a link's route. A link to a post (`pointman://channel/40?post=1170`) is a jump
     /// to it (PostJump): where it is first, then its channel at it.
     func openLink(_ route: Route, in tab: Tab? = nil) {
-        if case .thread(let channel, let root) = route {          // a thread's link (?thread=): its root on top
+        if case .thread(let channel, let root, let focus) = route {   // a thread's link (?thread=): at its root, or a reply
             engagements.note(.channel(channel), .link)
-            return show(PostJump(channel: channel, post: root, root: root), in: tab)
+            return show(PostJump(channel: channel, post: focus ?? root, root: root), in: tab)
         }
         let focus: Int, channel: Int?
         switch route {
@@ -2089,9 +2090,9 @@ final class AppModel {
         self.tab = stack
         #endif
         switch paths[stack]?.last {
-        case .thread(let t, let r)? where t == jump.channel && (r == jump.root || jump.root == nil):
+        case .thread(let t, let r, _)? where t == jump.channel && (r == jump.root || jump.root == nil):
             break        // its thread on top goes there itself, or back to its channel for one in the main stream
-        case .thread(let t, _)? where t == jump.channel:
+        case .thread(let t, _, _)? where t == jump.channel:
             if let thread { paths[stack, default: []].append(thread) }     // another thread of the channel under it
         case .channel(let t, _)? where t == jump.channel:
             if let thread { paths[stack, default: []].append(thread) }
@@ -2149,10 +2150,10 @@ final class AppModel {
             let seek = q["t"].flatMap(Double.init).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             return .asset(id, seek: seek, version: q["v"].flatMap(Int.init))
         case "channel":
-            // …/channel/40?post=1170; with thread=1170, the thread of that post
-            if let root = q["thread"].flatMap(Int.init) { return .thread(id, root: root) }
+            // …/channel/40?post=1170; with thread=1170, the thread of that post, at the reply post= names
+            if let root = q["thread"].flatMap(Int.init) { return .thread(id, root: root, focus: q["post"].flatMap(Int.init)) }
             return .channel(id, focus: q["post"].flatMap(Int.init))
-        case "post": return .post(id)
+        case "message": return .post(id)
         default: return nil
         }
     }

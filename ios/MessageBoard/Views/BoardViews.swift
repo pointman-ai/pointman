@@ -195,6 +195,9 @@ struct ChannelRow: View {
     /// post, and the tasks, people and links in the line it shows.
     static func refs(_ t: Channel) -> [RefTarget] {
         var out: [RefTarget] = []
+        if t.isDM {                                       // who it's with, whoever wrote in it last
+            out += (t.members ?? []).filter { $0.handle != Directory.shared.me && $0.handle != t.lastPost?.author }.map { .member($0.handle, name: $0.name) }
+        }
         if let last = t.lastPost { out.append(.member(last.author, name: last.authorName)) }
         if let author = t.author { out.append(.member(author.handle, name: author.name)) }
         if let post = t.lastPostId {
@@ -1366,9 +1369,7 @@ struct InboxView: View {
     /// A pin's post where it is, or a side pin's thread, as the Pinned list opens it.
     private func open(_ pin: PostPin) {
         Task {
-            guard let jump = await model.pinPlace(pin) else { return }
-            model.engagements.note(.channel(jump.channel), .link)
-            model.show(jump, in: .inbox)
+            if let place = await model.pinPlace(pin) { model.show(place, in: .inbox) }
         }
     }
 

@@ -119,14 +119,14 @@ struct PaneTraceSummaries: Hashable {
 
 /// A board link to a channel or a post, pasted into the navigator's search: the channel it's in (a post's is asked for).
 enum TraceLinks {
-    /// `pointman://channel/17979?post=18763` or `pointman://post/18763`: (channel, nil) or (nil, post).
+    /// `pointman://channel/17979?post=18763` or `pointman://message/18763`: (channel, nil) or (nil, post).
     static func parse(_ text: String) -> (channel: Int?, post: Int?)? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: t), let scheme = url.scheme, AppModel.schemes.contains(scheme),
               let host = url.host, let n = Int(url.pathComponents.dropFirst().first ?? "") else { return nil }
         switch host {
         case "channel": return (n, nil)
-        case "post": return (nil, n)
+        case "message": return (nil, n)
         default: return nil
         }
     }

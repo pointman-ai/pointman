@@ -481,7 +481,7 @@ struct RouteView: View {
         case .requests: RequestsView()
         case .profile(let handle): ProfileView(handle: handle)
         case .channel(let id, let focus): ChannelView(channelId: id, focus: focus)
-        case .thread(let channel, let root): ThreadView(channel: channel, root: root)
+        case .thread(let channel, let root, _): ThreadView(channel: channel, root: root)
         case .message(let id): MessageAttachmentsView(messageId: id)
         case .doc(let url): SafariView(url: url).ignoresSafeArea()
         case .project(let key, _): ProjectScreen(key: key, open: { model.open(.item($0)) })

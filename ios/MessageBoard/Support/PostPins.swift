@@ -345,12 +345,26 @@ extension AppModel {
     }
 
     /// A pin's post, from its row: its thread for one pinned with it (its root on top), else the post where it
-    /// is (core says, for one in a thread). A deleted one's channel, if that's still there.
-    func pinPlace(_ p: PostPin) async -> PostJump? {
-        if p.withThread && !p.missing { return PostJump(channel: p.channel, post: p.post, root: p.post) }
-        if p.missing { return p.channelTitle.isEmpty ? nil : PostJump(channel: p.channel, post: p.channel) }
-        return await place(of: p.post, channel: p.channel)
+    /// is (core says, for one in a thread). A deleted one's channel, at no post, if that's still there.
+    func pinPlace(_ p: PostPin) async -> PinPlace? {
+        if p.withThread && !p.missing { return PinPlace(channel: p.channel, post: p.post, root: p.post) }
+        if p.missing { return p.channelTitle.isEmpty ? nil : PinPlace(channel: p.channel) }
+        return await place(of: p.post, channel: p.channel).map { PinPlace(channel: $0.channel, post: $0.post, root: $0.root) }
     }
+
+    /// A pin's place on screen: a jump to its post, or its channel.
+    func show(_ place: PinPlace, in tab: Tab) {
+        engagements.note(.channel(place.channel), .link)
+        if let post = place.post { show(PostJump(channel: place.channel, post: post, root: place.root), in: tab) }
+        else { open(.channel(place.channel), in: tab) }
+    }
+}
+
+/// Where a pin opens: its channel, at its post (in its thread, beside it) unless that's deleted.
+struct PinPlace: Equatable {
+    let channel: Int
+    var post: Int? = nil
+    var root: Int? = nil
 }
 
 /// pointman://pinned: the Pinned list (Today's "All pinned", a post's link).
@@ -608,9 +622,7 @@ struct PinnedView: View {
 
     private func open(_ pin: PostPin) {
         Task {
-            guard let jump = await model.pinPlace(pin) else { return }
-            model.engagements.note(.channel(jump.channel), .link)
-            model.show(jump, in: .pinned)
+            if let place = await model.pinPlace(pin) { model.show(place, in: .pinned) }
         }
     }
 }

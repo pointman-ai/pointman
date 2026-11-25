@@ -238,8 +238,8 @@ extension EnvironmentValues {
 }
 
 /// Agents cite channels and posts by number: "channel 217" in a post links to the channel
-/// (pointman://channel/217), and "[2578]", the way posts are cited, to that post (pointman://post/2578, the app's own:
-/// it opens its channel there).
+/// (pointman://channel/217), and "[2578]", the way posts are cited, to that post
+/// (pointman://message/2578), which opens its channel there.
 enum ChannelRefs {
     private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Cc]hannel #?(\d+)\b"#)
     // a number alone in brackets, not a [link](…), a reference link's [a][b], an escaped \[1\] or an index like rows[2]
@@ -252,7 +252,7 @@ enum ChannelRefs {
         let whole = NSRange(location: 0, length: ns.length)
         let skipped = skip.matches(in: text, range: whole).map(\.range)
         let refs = ref.matches(in: text, range: whole).map { ($0, "channel") }
-            + post.matches(in: text, range: whole).map { ($0, "post") }
+            + post.matches(in: text, range: whole).map { ($0, "message") }
         var out = text
         for (m, kind) in refs.sorted(by: { $0.0.range.location > $1.0.range.location })
         where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
@@ -312,7 +312,7 @@ enum TaskRefs {
 /// James, channel 1018 [3162], [3285]: [3075] as agents write it). Files' links have their own (MessageText.linkify).
 enum BoardLinks {
     private static let url = try! NSRegularExpression(
-        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:channel|post|member|item|project|machine|run|extension|pane|call|job|approval|needs|terminal)/[^\s)\]>"'`]+"#)
+        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:channel|message|member|item|project|machine|run|extension|pane|call|job|approval|needs|terminal)/[^\s)\]>"'`]+"#)
     // left alone: `code` and text that's already a [link](…)
     private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
@@ -326,8 +326,9 @@ enum BoardLinks {
         case .channel(let id, let focus):
             let name = channel(id) ?? "channel \(id)"
             return focus.map { "\(name)\u{00A0}·\u{00A0}[\($0)]" } ?? name     // the post stays with the channel's name
-        case .thread(let id, let root):
-            return "\(channel(id) ?? "channel \(id)")\u{00A0}·\u{00A0}thread of [\(root)]"
+        case .thread(let id, let root, let focus):
+            let name = channel(id) ?? "channel \(id)"
+            return focus.map { "\(name)\u{00A0}·\u{00A0}[\($0)]" } ?? "\(name)\u{00A0}·\u{00A0}thread of [\(root)]"
         case .profile(let handle):
             return "@\(handle)"
         case .machine(let name):
