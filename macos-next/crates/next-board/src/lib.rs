@@ -2281,7 +2281,7 @@ pub struct FixtureBoard {
     pub wf: workflow_writes::WorkflowsFixture,
     /// everything added to the workspace (ListExtensions), MCP servers' saves and removals applied (mcp_writes.rs)
     pub extensions: Vec<Extension>,
-    /// lists' loads as a test sets them, keyed `threads:<channel>`, `today`, `projects`, `search`, `terminals`; any other
+    /// lists' loads as a test sets them, keyed `channels`, `today`, `projects`, `search`, `terminals`; any other
     /// is Loaded
     pub loads: std::collections::HashMap<String, ListLoad>,
     /// no terminals listed (`with_terminals`: Open a terminal's stills with no rows)
@@ -3422,9 +3422,6 @@ impl Board for FixtureBoard {
     /// else the post's own name as both.
     fn thread_last_post(&self, thread: &str) -> Option<LastPost> {
         let posts = self.posts_shared(thread);
-        if posts.len() < 2 {
-            return None;
-        }
         let p = posts.iter().max_by_key(|p| p.created_at.as_option().map(|t| (t.seconds, t.nanos)).unwrap_or_default())?;
         let by = p.author.as_option()?;
         let linked = self.context.iter().find(|(t, _)| t == thread).and_then(|(_, c)| c.linked.as_option()).map_or(&[][..], |l| l.members.as_slice());
@@ -4773,15 +4770,15 @@ mod tests {
         }
     }
 
-    /// POINTMAN_NEXT_FIXTURE=empty: no pins, no projects, no channel with a thread (none counted or unread), and every Today section but the rings
+    /// POINTMAN_NEXT_FIXTURE=empty: no pins, no projects, no channels, and every Today section but the rings
     /// with nothing in it (the todos keep their Add field).
     #[test]
     fn the_empty_fixture_has_nothing_in_its_lists() {
         let b = FixtureBoard::new().with_mode(FixtureMode::Empty);
         assert_eq!(b.pins(), Some(vec![]));
         assert!(b.projects().is_empty());
-        assert!(!b.channels().is_empty() && b.channels().iter().all(|c| b.threads(&c.id).is_empty()));
-        assert!(b.channels().iter().all(|c| c.thread_count == 0 && c.unread == 0 && c.mentions == 0), "none counted, none unread");
+        assert!(b.channels().is_empty() && b.groups().iter().all(|g| g.channels.is_empty()));
+        assert_eq!(b.channels_load(), ListLoad::Loaded, "none, not still coming");
         assert!(b.inbox().is_empty() && b.needs_you().is_empty());
         let page = b.today().expect("read");
         let sections: Vec<serde_json::Value> = page.sections.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
@@ -4807,18 +4804,17 @@ mod tests {
         }
     }
 
-    /// POINTMAN_NEXT_FIXTURE=loading: Today, your todos' days, pins, Machines' status and the channels' threads (counted) never read;
+    /// POINTMAN_NEXT_FIXTURE=loading: Today, your todos' days, pins, Machines' status and your channels never read;
     /// the rest as it is.
     #[test]
     fn the_loading_fixture_reads_nothing_yet() {
         let b = FixtureBoard::new().with_mode(FixtureMode::Loading);
         assert!(b.today().is_none() && b.todo_days().is_none() && b.pins().is_none());
         assert!(b.workspace_status().is_none() && b.health().is_none());
-        let pm = b.channels().into_iter().find(|c| c.id == "grp_2").expect("pm-velocity");
-        assert!(pm.thread_count == 4 && b.threads("grp_2").is_empty(), "counted, not sent yet");
+        assert!(b.channels().is_empty() && b.groups().is_empty(), "not sent yet");
         assert_eq!(b.projects().len(), 4);
-        let loads = (b.today_load(), b.projects_load(), b.threads_load("grp_2"), b.threads_load("grp_10"));
-        assert_eq!(loads, (ListLoad::Loading, ListLoad::Loading, ListLoad::Loading, ListLoad::Loading), "each says it's still coming");
+        let loads = (b.today_load(), b.projects_load(), b.channels_load());
+        assert_eq!(loads, (ListLoad::Loading, ListLoad::Loading, ListLoad::Loading), "each says it's still coming");
         let full = FixtureBoard::new().with_mode(FixtureMode::Full);
         assert!(full.today().is_some() && full.pins().is_some_and(|p| !p.is_empty()));
         assert_eq!((full.today_load(), full.projects_load()), (ListLoad::Loaded, ListLoad::Loaded));
@@ -4827,19 +4823,25 @@ mod tests {
     #[test]
     fn the_fixture_reads_through_the_api_types() {
         let b = FixtureBoard::new();
-        assert_eq!(b.channels().len(), 7);
+        assert_eq!(b.channels().len(), 15);
         assert_eq!(b.channels().iter().filter(|c| is_dm(c)).count(), 2);
-        assert_eq!(title(&b.channels()[0]), "pm-velocity");
-        let dm = b.channels().into_iter().find(is_dm).unwrap();
-        assert_eq!(title(&dm), "james-briggs");
+        let mut dms: Vec<String> = b.channels().iter().filter(|c| is_dm(c)).map(title).collect();
+        dms.sort();
+        assert_eq!(dms, ["airlane", "james-briggs"], "a DM is named by who it's with");
+        let at = |c: &Channel| c.last_post_at.as_option().map_or(0, |t| t.seconds);
+        assert!(b.channels().windows(2).all(|w| at(&w[0]) >= at(&w[1])), "the newest activity first");
         assert_eq!(b.projects().len(), 4);
         assert_eq!(b.members().len(), 10);
         assert_eq!(b.members().iter().filter(|m| m.kind.to_i32() == 3).count(), 2);
         assert_eq!(b.projects()[0].key, "VEL");
         assert_eq!(b.projects()[0].work.as_option().unwrap().title, "Velocity");
-        let t = b.threads("grp_2");
-        assert_eq!(t.len(), 4);
-        assert_eq!(t[0].title, "Planning");
+        let g = b.groups();
+        assert_eq!(g.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["pm-velocity", "pm-pointman", "general", "random"]);
+        assert_eq!(g[0].channels.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["ch_28818", "ch_17421", "ch_30001", "ch_30002"]);
+        let planning = b.channel("ch_28818").expect("by its id");
+        assert_eq!((title(&planning).as_str(), planning.group.as_option().map(|g| g.id.as_str())), ("Planning", Some("grp_2")));
+        assert!(b.channel("ch_34001").is_some_and(|c| c.group.as_option().is_none()), "in none of them");
+        assert_eq!(b.channel("ch_404"), None);
         assert!(b.posts("ch_28818").len() > 50, "the real planning thread");
         assert!(b.posts("ch_17421").len() > 20);
         let tasks = b.tasks("VEL");
@@ -5147,7 +5149,6 @@ mod tests {
             fn projects(&self) -> Vec<Project> { vec![] }
             fn channels(&self) -> Vec<Channel> { vec![] }
             fn groups(&self) -> Vec<Group> { vec![] }
-            fn threads(&self, _: &str) -> Vec<Thread> { vec![] }
             fn inbox(&self) -> Vec<Thread> { vec![] }
             fn needs_you(&self) -> Vec<Thread> { vec![] }
             fn tasks(&self, _: &str) -> Vec<Task> { vec![] }
@@ -5158,18 +5159,20 @@ mod tests {
         }
         assert_eq!((Bare.trace_days(), Bare.secrets().len()), (None, 0));
         assert_eq!(Bare.thread_last_post("ch_1"), None, "no last post: the row shows how the thread starts");
-        assert_eq!((Bare.threads_load("grp_1"), Bare.today_load(), Bare.projects_load()), (ListLoad::Loaded, ListLoad::Loaded, ListLoad::Loaded));
+        assert_eq!((Bare.channels_load(), Bare.today_load(), Bare.projects_load()), (ListLoad::Loaded, ListLoad::Loaded, ListLoad::Loaded));
     }
 
-    /// A thread's row says its newest reply ("Airlane: Notarised and live."), as Swift's `LastPost` from ListThreads'
-    /// `linked`: the author's handle and name, the first line of the words, when. A thread with no reply has none (core's
-    /// `last_post` is unset until there's one), and one that arrives is the last post at once.
+    /// A channel's row says its newest post ("Airlane: Notarised and live."), from ListChannels' `linked`: the author's
+    /// handle and name, the first line of the words, when. A channel with no posts has none (core's `last_post` is unset
+    /// until there's one), and one that arrives is the last post at once.
     #[test]
-    fn a_threads_last_post_is_its_newest_reply_with_its_authors_handle_and_name() {
+    fn a_channels_last_post_is_its_newest_with_its_authors_handle_and_name() {
         let mut b = FixtureBoard::new();
         let release = LastPost { author: "airlane".into(), author_name: "Airlane".into(), preview: "Notarised and live.".into(), at: 1_793_962_800 };
         assert_eq!(b.thread_last_post("ch_31001"), Some(release), "2026-11-06T11:00:00Z, the second of two");
-        assert_eq!(b.thread_last_post("ch_31002"), None, "its first post alone");
+        assert_eq!(b.thread_last_post("ch_31002").map(|p| p.preview).as_deref(), Some("Where do node settings live?"), "its one post");
+        let empty = b.create_channel("Empty", None).unwrap();
+        assert_eq!(b.thread_last_post(&empty.id), None, "no posts");
         assert_eq!(b.thread_last_post("ch_nope"), None);
         // the real planning thread: its newest post, its author as the members say them
         let planning = b.thread_last_post("ch_28818").expect("a planning reply");
@@ -5194,21 +5197,20 @@ mod tests {
         assert_eq!(preview_line(&long).chars().count(), PREVIEW_CHARS, "cut by characters, not bytes");
     }
 
-    /// The fixture's lists are loaded unless a test says otherwise (`loads`, keyed `threads:<channel>`, `today`,
-    /// `projects`), so the thread list's loading, failed and offline looks can be drawn without a board.
+    /// The fixture's lists are loaded unless a test says otherwise (`loads`, keyed `channels`, `today`,
+    /// `projects`), so the sidebar's loading, failed and offline looks can be drawn without a board.
     #[test]
     fn the_fixtures_lists_are_loaded_unless_a_test_sets_them() {
         let mut b = FixtureBoard::new();
-        assert_eq!((b.threads_load("grp_2"), b.today_load(), b.projects_load()), (ListLoad::Loaded, ListLoad::Loaded, ListLoad::Loaded));
+        assert_eq!((b.channels_load(), b.today_load(), b.projects_load()), (ListLoad::Loaded, ListLoad::Loaded, ListLoad::Loaded));
         let off = ListLoad::Failed { why: "can't reach https://pointman.ai".into(), offline: true };
         let refused = ListLoad::Failed { why: "page.limit: 1 to 100".into(), offline: false };
-        b.loads.insert("threads:grp_2".into(), ListLoad::Loading);
+        b.loads.insert("channels".into(), ListLoad::Loading);
         b.loads.insert("today".into(), off.clone());
         b.loads.insert("projects".into(), refused.clone());
-        assert_eq!(b.threads_load("grp_2"), ListLoad::Loading);
-        assert_eq!(b.threads_load("grp_3"), ListLoad::Loaded, "another channel");
+        assert_eq!(b.channels_load(), ListLoad::Loading);
         assert_eq!((b.today_load(), b.projects_load()), (off, refused));
-        assert_eq!(b.threads("grp_2").len(), 4, "its threads still show");
+        assert_eq!(b.channels().len(), 15, "your channels still show");
     }
 
     #[test]
@@ -5397,8 +5399,8 @@ mod tests {
         let out = Outgoing {
             text: "see".into(),
             reply_to: Some(to.clone()),
-            in_thread: None,
             files: vec![Attachment { name: "a.png".into(), mime: "image/png".into(), bytes: 3, source: Source::Bytes(std::sync::Arc::from(&[1u8, 2, 3][..])) }],
+            ..Default::default()
         };
         let p = b.send("ch_30001", out).unwrap();
         assert_eq!(post_text(&p), "see\n\u{1F4CE} a.png");
@@ -5422,7 +5424,7 @@ mod tests {
         assert_eq!(&words[1..], ["reply 0", "reply 1", "reply 2", "mine"], "then its replies, oldest first");
         assert_eq!(b.posts("ch_30001").len(), main, "none in the main stream");
         assert!(!b.posts("ch_30001").iter().any(|p| p.id == mine.id));
-        let count = b.activity("ch_30001").iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.thread.as_option().map(|s| s.count));
+        let count = b.activity("ch_30001").iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.thread.as_option().map(|s| s.replies));
         assert_eq!(count, Some(4), "its activity counts the replies");
         let mut also: Post = from(json!({"id": "post_also", "channel": {"id": "ch_30001"}, "author": {"id": "mem_2", "name": "james"},
             "createdAt": "2026-11-07T10:00:00Z", "inThread": {"id": root}, "alsoInChannel": true, "blocks": []}));
@@ -5431,6 +5433,12 @@ mod tests {
         assert!(b.posts("ch_30001").iter().any(|p| p.id == "post_also"), "also in the thread: in the main stream");
         assert_eq!(b.side_posts("ch_30001", &root).iter().filter(|p| p.id == "post_also").count(), 1, "and once in the side thread");
         assert!(b.side_posts("ch_30001", "post_none").is_empty(), "no such post: nothing");
+        // one sent here to both, as the reply box sends it
+        let n = (b.posts("ch_30001").len(), b.channel("ch_30001").unwrap().post_count);
+        let both = b.send("ch_30001", Outgoing { text: "both".into(), in_thread: Some(root.clone()), also_in_channel: true, ..Default::default() }).unwrap();
+        assert!(both.also_in_channel && b.posts("ch_30001").iter().any(|p| p.id == both.id));
+        assert!(b.side_posts("ch_30001", &root).iter().any(|p| p.id == both.id));
+        assert_eq!((b.posts("ch_30001").len(), b.channel("ch_30001").unwrap().post_count), (n.0 + 1, n.1 + 1), "one of its posts too");
     }
 
     #[test]
