@@ -69,10 +69,10 @@ fn your_pins_newest_first_each_a_row_with_its_author_words_and_where(cx: &mut Te
     assert!(rows.iter().all(|r| r.role() == Role::ListItem && r.bounds().is_some() && !r.is_selected().unwrap_or(false)));
     assert_eq!(
         rows[0].label(),
-        Some("@velocity please share as a spacesheep space, by James, in Planning · #pm-velocity · with its side thread, pinned 2 hr. ago")
+        Some("@velocity please share as a spacesheep space, by James, in Planning · with its thread, pinned 2 hr. ago")
     );
-    assert_eq!(rows[2].label(), Some("Can you look at the sidebar?, by James Briggs, in Direct · a DM, pinned 1 day ago"));
-    assert_eq!(rows[3].label(), Some("Deleted post, by Corequery, in Planning · #pm-velocity, pinned 4 days ago"));
+    assert_eq!(rows[2].label(), Some("Can you look at the sidebar?, by James Briggs, in a DM, pinned 1 day ago"));
+    assert_eq!(rows[3].label(), Some("Deleted post, by Corequery, in Planning, pinned 4 days ago"));
     assert!(rows[5].label().unwrap().contains(", by someone who's gone, in Planning"), "{:?}", rows[5].label());
     assert!(n.iter().all(|(id, _)| (A_ROOT..A_END).contains(id)), "its own ids only");
     assert!(n.iter().all(|(id, _)| *id != A_EMPTY));
@@ -273,7 +273,7 @@ fn a_rows_menu_opens_or_unpins_it(cx: &mut TestAppContext) {
         .filter(|(id, n)| *id > menu::A_MENU && *id < menu::A_MENU + 10 && n.role() == Role::MenuItem)
         .map(|(_, n)| n.label().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(labels, ["Open Side Thread", "Unpin"], "a side pin's");
+    assert_eq!(labels, ["Open Thread", "Unpin"], "a pin with its thread's");
     v.update(cx, |v, cx| assert!(v.act(&accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(menu::A_MENU + 2), data: None }, cx)));
     assert_eq!(opened.borrow().last(), Some(&PinnedEvent::Unpin { post: "post_17425".into() }));
     assert!(v.read_with(cx, |v, _| v.menu.is_none()), "closed");

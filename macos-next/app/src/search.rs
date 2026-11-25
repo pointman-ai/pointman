@@ -246,7 +246,7 @@ impl Search {
         let threads = hits.iter().filter(|h| matches!(h, Hit::Thread { .. })).count();
         let mut lines = vec![];
         let mut at = 0;
-        for (n, one, many, files) in [(tasks, "task", "tasks", false), (threads, "thread", "threads", false), (hits.len() - tasks - threads, "", "", true)] {
+        for (n, one, many, files) in [(tasks, "task", "tasks", false), (threads, "channel", "channels", false), (hits.len() - tasks - threads, "", "", true)] {
             if n == 0 {
                 continue;
             }
@@ -646,12 +646,13 @@ impl Root {
                 self.open_link(&format!("messageboard://item/{task_ref}"), cx);
             }
             Hit::Thread { thread, post, .. } => {
+                let channel = thread.trim_start_matches("ch_");
                 let link = match post {
-                    Some(post) => format!("messageboard://post/{post}"),
-                    None => format!("messageboard://thread/{thread}"),
+                    Some(post) => format!("pointman://channel/{channel}?post={}", post.trim_start_matches("post_")),
+                    None => format!("pointman://channel/{channel}"),
                 };
                 if !self.open_link(&link, cx) && !self.open_thread_found(&thread) {
-                    self.status = format!("Couldn't find thread {} on this board", thread.trim_start_matches("ch_"));
+                    self.status = format!("Couldn't find channel {channel} on this board");
                 }
             }
             Hit::File { id, .. } => self.reveal_file(&id, cx),
