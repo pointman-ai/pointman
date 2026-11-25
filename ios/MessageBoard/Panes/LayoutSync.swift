@@ -114,7 +114,7 @@ final class LayoutSync {
             inCore = node
             return
         }
-        // your own change on another of your devices that only picked other threads: which thread you're
+        // your own change on another of your devices that only picked other channels: which channel you're
         // reading stays per device (else the iPad would follow every click on the Mac)
         if !quietly, let me = model.me?.handle, l.updatedBy == me, Self.shape(node) == Self.shape(here) {
             inCore = node
@@ -129,13 +129,13 @@ final class LayoutSync {
         if !quietly, let by = l.updatedBy, let me = model.me?.handle, by != me { arranged = (by, before) }
     }
 
-    /// The tree without which thread each thread pane shows: the same layout, whatever's being read.
+    /// The tree without which channel each channel pane shows: the same layout, whatever's being read.
     static func shape(_ n: PaneLayout.Node) -> PaneLayout.Node {
         switch n {
-        case .pane(let s) where s.kind == "thread":
+        case .pane(let s) where s.kind == "channel":
             var raw = s.raw
-            raw["thread"] = nil
-            if raw["root"] != nil { raw["root"] = .bool(true) }     // a side thread's panel, whichever root it's on
+            raw["channel"] = nil
+            if raw["thread"] != nil { raw["thread"] = .bool(true) }     // a thread's panel, whichever post's it is
             return .pane(PaneLayout.Spec(raw))
         case .pane:
             return n
@@ -175,7 +175,7 @@ struct ArrangedToast: View {
 
 extension AppModel {
     /// Shares this device's panes with your other devices that share, or gives it its own again (James,
-    /// thread 7235 [7331]; off by default). Core moves it to that layout, which the tiles then show:
+    /// channel 7235 [7331]; off by default). Core moves it to that layout, which the tiles then show:
     /// another layout, so its version doesn't follow on from this one's. Says what went wrong, or nil.
     func sharePanes(_ on: Bool) async -> String? {
         guard let api, let device = paneLayout?.device else { return nil }

@@ -3,11 +3,11 @@ import SwiftUI
 // The trace navigator (EXT-70; James, 17979 [19168]: "Live traces would instead become the trace navigator (where we
 // should be able to see most recent + live traces by default) but then allow us to also search and filter … And the
 // trace view itself always opens on the right"; loupe's design [19172], Trace 0.2.0's `traces` block, patchbay [19179]).
-// The Live pane lists the traces running now, then the last 7 days by day, each a line; a search (a thread's title, an
-// agent) and chips (agent, machine, project) narrow it, and a pasted link opens its thread's trace. Picking one opens
-// its trace on the right of the same panel, as a side thread opens beside its thread; picking another replaces it, Esc
+// The Live pane lists the traces running now, then the last 7 days by day, each a line; a search (a channel's title, an
+// agent) and chips (agent, machine, project) narrow it, and a pasted link opens its channel's trace. Picking one opens
+// its trace on the right of the same panel, as a thread opens beside its channel; picking another replaces it, Esc
 // closes it, and ⌥↩ (or the button) pops it out into a panel of its own. On a phone the trace takes the whole pane, with
-// Back. Every machine's list is one (PaneGroupView): a thread's items join, their agents and machines and totals with
+// Back. Every machine's list is one (PaneGroupView): a channel's items join, their agents and machines and totals with
 // them. Shared with the Mac, iPhone and iPad.
 
 /// A `traces` block: the trace summaries a machine has, newest activity first, and whether there are older ones.
@@ -20,7 +20,7 @@ struct PaneTraceSummaries: Hashable {
 
     struct Item: Hashable, Identifiable {
         let id: String
-        var thread: Int?
+        var channel: Int?
         var title: String
         var state: PaneTrace.State
         var start: Date?
@@ -34,14 +34,14 @@ struct PaneTraceSummaries: Hashable {
         func last(_ now: Date) -> Date { state == .live ? now : end ?? start ?? .distantPast }
     }
 
-    /// Several machines' lists as one: a thread's items joined (its agents and machines put together, its totals added
+    /// Several machines' lists as one: a channel's items joined (its agents and machines put together, its totals added
     /// up, the earliest start, the latest end), live while any is; running ones first, then the latest activity first.
     static func merged(_ lists: [PaneTraceSummaries], now: Date = Date()) -> PaneTraceSummaries {
         var order: [String] = []
         var byKey: [String: Item] = [:]
         for list in lists {
             for item in list.items {
-                let key = item.thread.map { "thread:\($0)" } ?? item.id
+                let key = item.channel.map { "channel:\($0)" } ?? item.id
                 guard var had = byKey[key] else {
                     order.append(key)
                     byKey[key] = item
@@ -74,13 +74,13 @@ struct PaneTraceSummaries: Hashable {
     }
 
     /// What a search and the chips leave: every word in its title or an agent's handle (`@` or not), with that agent,
-    /// on that machine, in that project's threads.
-    func filtered(_ query: String, agent: String? = nil, machine: String? = nil, threads: Set<Int>? = nil) -> [Item] {
+    /// on that machine, in that project's channels.
+    func filtered(_ query: String, agent: String? = nil, machine: String? = nil, channels: Set<Int>? = nil) -> [Item] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map { $0.hasPrefix("@") ? String($0.dropFirst()) : String($0) }
         return items.filter { item in
             if let agent, !item.agents.contains(agent) { return false }
             if let machine, !item.machines.contains(machine) { return false }
-            if let threads, !(item.thread.map { threads.contains($0) } ?? false) { return false }
+            if let channels, !(item.channel.map { channels.contains($0) } ?? false) { return false }
             let text = ([item.title] + item.agents).joined(separator: " ").lowercased()
             return words.allSatisfy { text.contains($0) }
         }
@@ -117,16 +117,16 @@ struct PaneTraceSummaries: Hashable {
     var machines: [String] { Array(Set(items.flatMap(\.machines))).sorted() }
 }
 
-/// A board link to a thread or a post, pasted into the navigator's search: the thread it's in (a post's is asked for).
+/// A board link to a channel or a post, pasted into the navigator's search: the channel it's in (a post's is asked for).
 enum TraceLinks {
-    /// `pointman://thread/17979?post=18763` or `pointman://message/18763`: (thread, nil) or (nil, post).
-    static func parse(_ text: String) -> (thread: Int?, post: Int?)? {
+    /// `pointman://channel/17979?post=18763` or `pointman://message/18763`: (channel, nil) or (nil, post).
+    static func parse(_ text: String) -> (channel: Int?, post: Int?)? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: t), let scheme = url.scheme, AppModel.schemes.contains(scheme),
               let host = url.host, let n = Int(url.pathComponents.dropFirst().first ?? "") else { return nil }
         switch host {
-        case "thread": return (n, nil)
-        case "message", "post": return (nil, n)
+        case "channel": return (n, nil)
+        case "message": return (nil, n)
         default: return nil
         }
     }
@@ -134,12 +134,12 @@ enum TraceLinks {
 
 struct TraceNavigator: View {
     let summaries: PaneTraceSummaries
-    /// the compact waterfalls of the traces running now: a live row draws its agents' bars from its thread's
+    /// the compact waterfalls of the traces running now: a live row draws its agents' bars from its channel's
     let live: [(id: String, trace: PaneTrace)]
     /// asks every machine for the traces that ended before then
     let more: (Date) -> Void
     /// a trace already open on the right, its pane given (the renders and keys-smoke; the app opens one through the hub)
-    var shown: (thread: Int, pane: PaneSession)? = nil
+    var shown: (channel: Int, pane: PaneSession)? = nil
 
     @Environment(AppModel.self) private var model: AppModel?
     /// the pane's extension: a picked trace opens as its `trace` pane
@@ -152,11 +152,11 @@ struct TraceNavigator: View {
     @State private var agent: String?
     @State private var machine: String?
     @State private var project: String?
-    @State private var projectThreads: Set<Int>?
-    /// the route for a project's threads answered once (release 48): the chip shows only then
+    @State private var projectChannels: Set<Int>?
+    /// the route for a project's channels answered once (release 48): the chip shows only then
     @State private var projectsReady = false
     @State private var selected: String?
-    /// the thread whose trace is open on the right
+    /// the channel whose trace is open on the right
     @State private var opened: Int?
     /// the opened trace has the keys (↩ gave them; Esc in it gives them back)
     @State private var keysInTrace = false
@@ -169,9 +169,9 @@ struct TraceNavigator: View {
 
     private var ext: String { source?.ext ?? "trace" }
     private var wide: Bool { width >= 760 }
-    private var link: (thread: Int?, post: Int?)? { TraceLinks.parse(query) }
+    private var link: (channel: Int?, post: Int?)? { TraceLinks.parse(query) }
     private var listed: [PaneTraceSummaries.Item] {
-        link != nil ? [] : summaries.filtered(query, agent: agent, machine: machine, threads: project == nil ? nil : projectThreads ?? [])
+        link != nil ? [] : summaries.filtered(query, agent: agent, machine: machine, channels: project == nil ? nil : projectChannels ?? [])
     }
 
     var body: some View {
@@ -207,7 +207,7 @@ struct TraceNavigator: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onAppear { if let shown, opened == nil { opened = shown.thread } }
+        .onAppear { if let shown, opened == nil { opened = shown.channel } }
         .onDisappear { if let hub = model?.paneHub { hub.close(slot) } }
         .task { await checkProjects() }
         #if os(macOS)
@@ -241,7 +241,7 @@ struct TraceNavigator: View {
                                     .id(item.id)
                                     .contentShape(Rectangle())
                                     .onTapGesture { selected = item.id; open(item) }
-                                    .contextMenu { RefMenuItems(Self.refs(item)) }    // its thread, agents, machines (MB-660)
+                                    .contextMenu { RefMenuItems(Self.refs(item)) }    // its channel, agents, machines (MB-660)
                                     .refTargets(item.title.isEmpty ? "This trace" : item.title, Self.refs(item), live: item.id == sel)
                             }
                         }
@@ -340,7 +340,7 @@ struct TraceNavigator: View {
     /// A trace's line: its title, agents and machines, how long and what it cost, and Live or when it ended; a live one's
     /// agents' bars under it, from its compact waterfall.
     private func row(_ item: PaneTraceSummaries.Item, picked: Bool) -> some View {
-        let bars = item.state == .live ? item.thread.flatMap { t in live.first { Self.thread($0.trace.thread) == t }?.trace } : nil
+        let bars = item.state == .live ? item.channel.flatMap { t in live.first { Self.channel($0.trace.channel) == t }?.trace } : nil
         let agents = Self.agents(item, drawn: bars)
         let took = item.state == .live ? item.start.map { Date().timeIntervalSince($0) * 1000 } ?? 0     // running: until now
             : item.totals.ms ?? item.start.map { (item.end ?? Date()).timeIntervalSince($0) * 1000 } ?? 0
@@ -348,7 +348,7 @@ struct TraceNavigator: View {
                     TraceText.duration(took), TraceText.money(item.totals.cost)].joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                Text(item.title.isEmpty ? item.thread.map { "Thread \($0)" } ?? "A trace" : item.title)
+                Text(item.title.isEmpty ? item.channel.map { "Channel \($0)" } ?? "A trace" : item.title)
                     .fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: Space.s)
                 if item.state == .live {
@@ -371,24 +371,24 @@ struct TraceNavigator: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(picked && PaneTraceList.ringed ? Tone.working.opacity(0.12) : .clear)   // the keys' pick, on the Mac
         .overlay(alignment: .leading) {                                 // the one open on the right: an accent bar of its own
-            if opened != nil && opened == item.thread { Rectangle().fill(Tone.working).frame(width: 3) }
+            if opened != nil && opened == item.channel { Rectangle().fill(Tone.working).frame(width: 3) }
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("trace-item-\(item.id)")
     }
 
-    /// What a trace's row names, for its menu: its thread, then its agents and machines (MB-660).
+    /// What a trace's row names, for its menu: its channel, then its agents and machines (MB-660).
     static func refs(_ item: PaneTraceSummaries.Item) -> [RefTarget] {
         var out: [RefTarget] = []
-        if let t = item.thread { out.append(.thread(t, title: item.title.isEmpty ? nil : item.title)) }
+        if let t = item.channel { out.append(.channel(t, title: item.title.isEmpty ? nil : item.title)) }
         out += item.agents.map { RefTarget.member($0) }
         out += item.machines.map { RefTarget($0, Ref.machine($0), symbol: RefKind.machine.glyph) }
         return out
     }
 
-    private func linkRow(_ link: (thread: Int?, post: Int?)) -> some View {
+    private func linkRow(_ link: (channel: Int?, post: Int?)) -> some View {
         Button { Task { await openLink(link) } } label: {
-            Label(link.thread.map { "Open thread \($0)'s trace" } ?? "Open the trace of post \(link.post ?? 0)'s thread",
+            Label(link.channel.map { "Open channel \($0)'s trace" } ?? "Open the trace of post \(link.post ?? 0)'s channel",
                   systemImage: "arrow.right.circle")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Space.m)
@@ -401,7 +401,7 @@ struct TraceNavigator: View {
 
     @ViewBuilder private var trace: some View {
         if let pane = model?.paneHub?.session(slot).flatMap({ Self.isTrace($0, of: opened) ? $0 : nil })   // not the one it replaces
-                    ?? shown.flatMap({ $0.thread == opened ? $0.pane : nil }) {
+                    ?? shown.flatMap({ $0.channel == opened ? $0.pane : nil }) {
             VStack(spacing: 0) {
                 if wide {                                           // a phone has Back instead
                     HStack(spacing: Space.s) {
@@ -437,33 +437,33 @@ struct TraceNavigator: View {
         return out
     }
 
-    /// A trace's thread, as a number (`17979` or `thr_17979`).
-    static func thread(_ id: String?) -> Int? {
+    /// A trace's channel, as a number (`17979` or `ch_17979`).
+    static func channel(_ id: String?) -> Int? {
         guard let id else { return nil }
-        return Int(id.hasPrefix("thr_") ? String(id.dropFirst(4)) : id)
+        return Int(id.hasPrefix("ch_") ? String(id.dropFirst(3)) : id)
     }
 
-    /// The pane's a trace of that thread (a picked one replaces the last when it's open, not before).
-    static func isTrace(_ pane: PaneSession, of thread: Int?) -> Bool {
-        guard let thread, let r = pane.request else { return true }
-        return r.open != "trace" || r.target == .object(["thread": .number(Double(thread))])
+    /// The pane's a trace of that channel (a picked one replaces the last when it's open, not before).
+    static func isTrace(_ pane: PaneSession, of channel: Int?) -> Bool {
+        guard let channel, let r = pane.request else { return true }
+        return r.open != "trace" || r.target == .object(["channel": .number(Double(channel))])
     }
 
-    /// A picked trace's request: Trace's `trace` pane for its thread, on every machine that runs it.
-    static func request(ext: String, thread: Int) -> PaneRequest {
-        PaneRequest(ext: ext, open: "trace", target: .object(["thread": .number(Double(thread))]))
+    /// A picked trace's request: Trace's `trace` pane for its channel, on every machine that runs it.
+    static func request(ext: String, channel: Int) -> PaneRequest {
+        PaneRequest(ext: ext, open: "trace", target: .object(["channel": .number(Double(channel))]))
     }
 
     private func open(_ item: PaneTraceSummaries.Item, keys: Bool = false) {
-        guard let thread = item.thread else { return }
-        open(thread: thread, keys: keys)
+        guard let channel = item.channel else { return }
+        open(channel: channel, keys: keys)
     }
 
-    private func open(thread: Int, keys: Bool) {
-        opened = thread
+    private func open(channel: Int, keys: Bool) {
+        opened = channel
         keysInTrace = keys
         guard let hub = model?.paneHub else { return }
-        let r = Self.request(ext: ext, thread: thread)
+        let r = Self.request(ext: ext, channel: channel)
         Task { try? await hub.open(r, in: slot) }
     }
 
@@ -477,22 +477,22 @@ struct TraceNavigator: View {
     }
 
     #if os(macOS)
-    /// A thread's trace into a panel of its own, where there's room (PanelsView's openPanel), and gone from the right.
-    private func popOut(_ thread: Int?) {
-        guard let thread else { return }
-        let content = PanelContent(kind: .pane, pane: .ext(ext, open: "trace", target: .object(["thread": .number(Double(thread))])))
+    /// A channel's trace into a panel of its own, where there's room (PanelsView's openPanel), and gone from the right.
+    private func popOut(_ channel: Int?) {
+        guard let channel else { return }
+        let content = PanelContent(kind: .pane, pane: .ext(ext, open: "trace", target: .object(["channel": .number(Double(channel))])))
         if TraceProbe.on { TraceProbe.popped = content }
         NotificationCenter.default.post(name: Notification.Name("mb.openPanel"), object: content)
         close()
     }
     #endif
 
-    private func openLink(_ link: (thread: Int?, post: Int?)) async {
-        var thread = link.thread
-        if thread == nil, let post = link.post, let api = model?.api { thread = (try? await api.message(post))?.threadId }
-        guard let thread else { return }
+    private func openLink(_ link: (channel: Int?, post: Int?)) async {
+        var channel = link.channel
+        if channel == nil, let post = link.post, let api = model?.api { channel = (try? await api.message(post))?.channelId }
+        guard let channel else { return }
         query = ""
-        open(thread: thread, keys: true)
+        open(channel: channel, keys: true)
     }
 
     private func older() {
@@ -503,16 +503,16 @@ struct TraceNavigator: View {
 
     // MARK: projects
 
-    /// The project chip shows once core answers for a project's threads (release 48): until then it's hidden, not broken.
+    /// The project chip shows once core answers for a project's channels (release 48): until then it's hidden, not broken.
     private func checkProjects() async {
         await model?.refreshProjectKeys()
         guard let key = model?.projects.projects.lazy.compactMap(\.ref).first, let api = model?.api else { return }
-        projectsReady = (try? await api.projectThreads(key)) != nil
+        projectsReady = (try? await api.channels(of: key)) != nil
     }
 
     private func loadProject(_ key: String?) async {
-        guard let key, let api = model?.api else { projectThreads = nil; return }
-        projectThreads = (try? await api.projectThreads(key)).map(Set.init)
+        guard let key, let api = model?.api else { projectChannels = nil; return }
+        projectChannels = (try? await api.channels(of: key)).map(Set.init)
     }
 
     // MARK: keys
@@ -550,7 +550,7 @@ struct TraceNavigator: View {
         case .act("trace.last"): pick(items.count - 1)
         case .act("trace.card"), .act("trace.unfold"):
             if let link { Task { await openLink(link) } } else if items.indices.contains(at) { open(items[at], keys: true) }
-        case .act("trace.pop_out"): if items.indices.contains(at) { popOut(items[at].thread) }
+        case .act("trace.pop_out"): if items.indices.contains(at) { popOut(items[at].channel) }
         case .act("trace.filter"): focus = .search
         case .act("trace.close"):
             if opened != nil { close() } else if !query.isEmpty || agent != nil || machine != nil || project != nil {

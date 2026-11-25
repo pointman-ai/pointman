@@ -181,7 +181,7 @@ final class PaneSessionTests: XCTestCase {
         XCTAssertEqual(pane.content, .object(["items": .array([])]), "a board drawn as it came")
     }
 
-    /// Numbers past what the app keeps in a node's frames are left out, not trapped on (iobugs, thread 7376): a seq or a
+    /// Numbers past what the app keeps in a node's frames are left out, not trapped on (iobugs, channel 7376): a seq or a
     /// file's req past a UInt64 isn't one, and a status past an Int32 doesn't read as a frame at all.
     func testNumbersTooBigInFramesAreLeftOut() {
         let pane = open(Sent())

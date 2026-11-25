@@ -6,7 +6,7 @@ import WebKit
 // docs have pages, and where, comes from core (GET /v1/workspaces/{ws}/docs, refreshed by
 // AppModel.refreshDocs); before core has said, the pages published by hand are the fallback. The pages are private, so the first one asks for a Spacesheep sign-in, kept from then on:
 // the iPhone shows them in Safari's in-app view (where Google's sign-in works too), the Mac above the
-// thread, in its column, or filling the window (James, 1018 [2376]). A doc with no page yet still
+// channel, in its column, or filling the window (James, 1018 [2376]). A doc with no page yet still
 // opens on GitHub. Shared with the Mac.
 
 enum Docs {
@@ -55,9 +55,9 @@ enum Docs {
 
 
 #if os(macOS)
-/// A page open above a thread (James, 1018 [2376]): the page and the talk about it in one column,
-/// each thread keeping its own (Navigator.pages). Its web view lives in `page`, so it keeps its
-/// place while the column changes around it: full window and back, another thread and back.
+/// A page open above a channel (James, 1018 [2376]): the page and the talk about it in one column,
+/// each channel keeping its own (Navigator.pages). Its web view lives in `page`, so it keeps its
+/// place while the column changes around it: full window and back, another channel and back.
 @MainActor @Observable final class OpenPage {
     let page = WebPageModel()
     private(set) var url: URL
@@ -71,20 +71,20 @@ enum Docs {
     }
 }
 
-/// A page above the open thread: its bar, then the page. Right-click anything on it › Add to Chat
+/// A page above the open channel: its bar, then the page. Right-click anything on it › Add to Chat
 /// puts that element in the reply below (PageRefs).
 struct PagePane: View {
     @Environment(\.panelBar) private var panelBar
-    let thread: Int
+    let channel: Int
     let open: OpenPage
-    /// in a Tiles panel beside the thread: the panel's strip zooms and closes it
+    /// in a Tiles panel beside the channel: the panel's strip zooms and closes it
     var inPanel = false
-    /// its name, whatever page it's on: a sign-in's extension ("Rota"; James, Rota thread 8028 [8035])
+    /// its name, whatever page it's on: a sign-in's extension ("Rota"; James, Rota channel 8028 [8035])
     var title: String? = nil
 
     /// In a panel its corners are the panel's (James, 5966 [5967]: the page's square ones showed outside the
     /// panel's rounded edge): its bar's top two, unless the panel's strip is above it, and the page's bottom two.
-    /// Only the page's: a thread's title bar and reply box keep theirs (rounding those looped the Mac's layout
+    /// Only the page's: a channel's title bar and reply box keep theirs (rounding those looped the Mac's layout
     /// at launch, 1018 [6007]).
     private var corner: CGFloat { inPanel ? Radius.card : 0 }
     private var barCorner: CGFloat { inPanel && panelBar != .always ? Radius.card : 0 }
@@ -113,7 +113,7 @@ struct PagePane: View {
             .background(.bar, in: UnevenRoundedRectangle(topLeadingRadius: barCorner, topTrailingRadius: barCorner, style: .continuous))
             .overlay(alignment: .bottom) { Divider() }
             DocWebView(page: page, url: open.url, bottomCorners: corner) { pick, url in
-                NotificationCenter.default.post(name: .addToReply, object: PageAddition(thread: thread, pick: pick, page: url))
+                NotificationCenter.default.post(name: .addToReply, object: PageAddition(channel: channel, pick: pick, page: url))
             }
             .overlay { if page.held { HeldPage(name: open.url.host() ?? open.url.absoluteString) { page.loadNow() } } }
         }
@@ -177,7 +177,7 @@ struct PagePane: View {
 
 /// Pages wait to be asked for after a launch that stopped responding while its pages loaded (9 Oct, from
 /// 16:25 UTC: launch after launch froze as the page panels loaded, inside macOS's own code, any build;
-/// without its pages the app ran normally; thread 6216). A file marks pages loading; it goes once a page
+/// without its pages the app ran normally; channel 6216). A file marks pages loading; it goes once a page
 /// has loaded, or once the app has gone on answering for 15 s. A launch that finds it there didn't get
 /// that far: its pages wait for Load, and one that loads clears it.
 @MainActor enum PageLoads {
@@ -434,7 +434,7 @@ struct PagePick {
 
 /// What the page says when you pick a page's element for the reply.
 struct PageAddition {
-    let thread: Int
+    let channel: Int
     let pick: PagePick
     let page: URL
 }

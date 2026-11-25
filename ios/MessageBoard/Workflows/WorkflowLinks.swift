@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Workflows as references (MB-657; James, thread 22216 [22626]: "workflows … linkable with their current state visualised
+// Workflows as references (MB-657; James, channel 22216 [22626]: "workflows … linkable with their current state visualised
 // like github links with their state"). A workflow's id (flow_12) or link (pointman://workflow/flow_12, or a run's
 // ?run=flowrun_3) reads as a pill, as a GitHub link does: the workflow glyph, its title, and what it is now: On green or
 // Off grey, a draft waiting, and how its last run went (✓, ✗, or running). What it is comes in a response's Linked (core's

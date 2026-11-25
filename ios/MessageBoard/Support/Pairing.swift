@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 #endif
 
-// Pairing a new device from an app you're signed in on (James, thread 649 [1990]; core's side
+// Pairing a new device from an app you're signed in on (James, channel 649 [1990]; core's side
 // 6231d43, [1999]): Settings › Pair a device asks core for a one-time code (10 minutes) and shows
 // its link as a QR; the new iPad, iPhone or Mac scans or pastes it and trades the code for its own
 // app token (CreateApp), signed in as you. No node is involved, and the QR never holds a token.
@@ -100,7 +100,7 @@ extension AppModel {
 /// Settings › Pair a device: a QR another device scans to sign in as you, with how long it lasts,
 /// the link to copy (for a Mac, which has no camera to scan with), and a new code once it runs out.
 struct PairDeviceView: View {
-    /// big enough for a phone's camera across a desk: 260 was hard to scan from the Mac (James, thread 649 [9157])
+    /// big enough for a phone's camera across a desk: 260 was hard to scan from the Mac (James, channel 649 [9157])
     #if os(macOS)
     static let qrSize: CGFloat = 380
     #else

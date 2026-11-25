@@ -1,6 +1,6 @@
 import SwiftUI
 
-// An extension's page in the manager (James, thread 9921 [12540]): who publishes it and the tier that vouches for
+// An extension's page in the manager (James, channel 9921 [12540]): who publishes it and the tier that vouches for
 // them, Install (every machine by default, or one), Update and Remove, a trust card of what it can do (from its
 // manifest, before anything is installed), its README as the app draws markdown with its pictures, its versions'
 // notes, and its licence, homepage and keywords. Shared with the Mac.
@@ -83,7 +83,7 @@ struct MarketplacePage: View {
                         Text(card.name).font(.title2.weight(.bold))
                             .contextMenu {                      // its own page: its link to copy (MB-660)
                                 Button {
-                                    ThreadMenuItems.copy(Ref.ext(card.id).absoluteString)
+                                    ChannelMenuItems.copy(Ref.ext(card.id).absoluteString)
                                     model.notice = "Copied the extension's link"
                                 } label: { Label("Copy Link", systemImage: "link") }
                             }
@@ -160,7 +160,7 @@ struct MarketplacePage: View {
         }
     }
 
-    /// Install: on every machine (James, thread 10562 [10780]), or, from its menu, only one.
+    /// Install: on every machine (James, channel 10562 [10780]), or, from its menu, only one.
     private func installButton(_ card: Marketplace.Card, enabled: Bool) -> some View {
         Menu {
             Button("On Every Machine") { install(card, .all) }
@@ -388,9 +388,9 @@ struct TrustCard: View {
             if p.asksForNothing {
                 Text("Asks for nothing past its own folder").font(.callout).foregroundStyle(.secondary)
             }
-            // first: what it may do as your machine's agents and in your threads (thread 6914 [15602])
+            // first: what it may do as your machine's agents and in your channels (channel 6914 [15602])
             if p.agents { bullet("person.2", "Reads this machine's agents and their sessions") }
-            if p.post { bullet("text.bubble", "Posts in threads as this machine") }
+            if p.post { bullet("text.bubble", "Posts in channels as this machine") }
             if p.read { bullet("text.magnifyingglass", "Reads the board's posts, as its own account sees them") }
             if p.network { bullet("network", "Uses the network") }
             ForEach(p.secrets, id: \.self) { s in bullet("key", TrustWords.secret(s)) }

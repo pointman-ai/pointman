@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › General › Today's sections (`app.today.sections`; thread 649 [9176]): which of Today's sections
+/// Settings › General › Today's sections (`app.today.sections`; channel 649 [9176]): which of Today's sections
 /// show, in what order, named short ("Rings, Needs you, Todos, Done"). It opens the editor (EditTodayView): a
 /// page of its own on the iPhone and the iPad, a sheet on the Mac, which Return on the row opens too. One of
 /// your settings, so it follows you to every device.

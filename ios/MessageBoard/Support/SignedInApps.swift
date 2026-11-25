@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Settings › Apps signed in as you (James's words, thread 1777 [1798]): each app that acts as you
+// Settings › Apps signed in as you (James's words, channel 1777 [1798]): each app that acts as you
 // (the iPhone, iPad and Mac apps, `pointman`), when it was last used, and Sign Out for the others, from
 // core's API (ListApps, DeleteApp). A lost phone is signed out from here. This
 // app signs out with Disconnect / Sign Out further down, as before. Shared with the Mac.

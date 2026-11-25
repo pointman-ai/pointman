@@ -147,7 +147,7 @@ final class CallCameraShareTests: XCTestCase {
         model.me = member(1, "james", "James")
         model.members = [member(1, "james", "James"), member(2, "ana", "Ana"), member(16, "loupe", "Loupe", "agent")]
         let looks = CallStoreLooks(store: model.calls, model: model)
-        var call = CallState(id: "call_1", thread: 40, machine: "mac-m4", state: .live, shares: [
+        var call = CallState(id: "call_1", channel: 40, machine: "mac-m4", state: .live, shares: [
             CallShare(id: "share_1", no: 1, member: "mem_2", kind: .screen, title: "Display 1"),
             CallShare(id: "share_2", no: 2, member: "mem_1", kind: .camera, title: "iPhone Camera"),
             CallShare(id: "share_3", no: 3, member: "mem_2", kind: .camera, title: "MacBook Pro Camera", endedAt: Date()),

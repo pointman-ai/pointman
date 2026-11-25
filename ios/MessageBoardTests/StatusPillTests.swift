@@ -2,15 +2,15 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// A thread's status lines fold into one pill above the reply box (MB-629; James, thread 649 [20276]: "when multiple agent
-/// actions / stuck / etc are in a single thread they all pile up making it hard to read"): counted by kind, most urgent
+/// A channel's status lines fold into one pill above the reply box (MB-629; James, channel 649 [20276]: "when multiple agent
+/// actions / stuck / etc are in a single channel they all pile up making it hard to read"): counted by kind, most urgent
 /// first; a tap opens their rows, which stay open until the set of lines changes; one line is its row, with no pill.
 @MainActor
 final class StatusPillTests: XCTestCase {
     private let now = Date().timeIntervalSince1970
 
     private func run(_ id: Int, _ handle: String, _ activity: String = "Running the tests") -> AgentRun {
-        AgentRun(id: id, handle: handle, name: handle.capitalized, channelId: 3, threadId: 649, triggerMessageId: nil,
+        AgentRun(id: id, handle: handle, name: handle.capitalized, channelId: 649, triggerMessageId: nil,
                  status: "running", sessionId: nil, startedAt: now - Double(id) * 7 * 60, finishedAt: nil, costUsd: nil,
                  error: nil, summary: nil, activity: activity, steps: 10 + id * 3)
     }
@@ -23,7 +23,7 @@ final class StatusPillTests: XCTestCase {
                    expectBy: state == "overdue" ? now - late : nil, run: run)
     }
 
-    /// James's thread as his screenshot had it: two late, two waiting, six at work, one of them gone quiet
+    /// James's channel as his screenshot had it: two late, two waiting, six at work, one of them gone quiet
     private var lines: [StatusLine] {
         [line("typesinbox", "overdue", late: 353 * 60), line("typesjobsext", "overdue", late: 106 * 60),
          line("loupe", "waiting", waitingOn: ["typesapps"]), line("shipwright", "waiting", waitingOn: ["typesstream", "typesjobs"]),
@@ -33,7 +33,7 @@ final class StatusPillTests: XCTestCase {
         [run(1, "pmcli"), run(2, "typesapps"), run(3, "typesappsproj"), run(4, "typesstream"), run(5, "typesjobs"),
          run(6, "typesmcp")]
     }
-    private var james: ThreadStatusSet { ThreadStatusSet(status: lines, runs: runs) }
+    private var james: ChannelStatusSet { ChannelStatusSet(status: lines, runs: runs) }
 
     // MARK: counts
 
@@ -52,44 +52,44 @@ final class StatusPillTests: XCTestCase {
 
     /// the order is the kinds' urgency, whatever order the lines came in; with nothing warm, waiting leads in the accent
     func testTheOrderIsByUrgencyNotArrival() {
-        let set = ThreadStatusSet(status: [line("loupe", "waiting"), line("cairn", "offline")], runs: [run(1, "gantt")])
+        let set = ChannelStatusSet(status: [line("loupe", "waiting"), line("cairn", "offline")], runs: [run(1, "gantt")])
         XCTAssertEqual(set.summary, "1 offline · 1 waiting · 1 working")
         XCTAssertEqual(set.urgent, .offline)
         XCTAssertTrue(set.urgent?.warm == true)
         XCTAssertEqual(set.handles, ["cairn", "loupe", "gantt"])
-        let calm = ThreadStatusSet(status: [line("loupe", "waiting")], runs: [run(1, "gantt"), run(2, "cairn")])
+        let calm = ChannelStatusSet(status: [line("loupe", "waiting")], runs: [run(1, "gantt"), run(2, "cairn")])
         XCTAssertEqual(calm.summary, "1 waiting · 2 working")
         XCTAssertEqual(calm.urgent, .waiting)
         XCTAssertFalse(calm.urgent?.warm == true)
-        XCTAssertEqual(ThreadStatusSet(status: [], runs: [run(1, "gantt"), run(2, "cairn")]).summary, "2 working")
+        XCTAssertEqual(ChannelStatusSet(status: [], runs: [run(1, "gantt"), run(2, "cairn")]).summary, "2 working")
         XCTAssertEqual(StatusKind.allCases.sorted(), [.late, .stuck, .offline, .waiting, .working])
     }
 
     /// one line only (one agent at work, its line in its row; or one waiting) is that row, with no pill to open
     func testOneLineIsItsRowWithNoPill() {
-        let one = ThreadStatusSet(status: [line("gantt", "working", run: 1)], runs: [run(1, "gantt")])
+        let one = ChannelStatusSet(status: [line("gantt", "working", run: 1)], runs: [run(1, "gantt")])
         XCTAssertEqual(one.count, 1, "its line goes in its run's row")
         XCTAssertFalse(one.folds)
         let pills = StatusPills()
         pills.toggle(649, one)
         XCTAssertFalse(pills.isOpen(649, one), "nothing to open")
-        XCTAssertFalse(ThreadStatusSet(status: [line("loupe", "waiting")], runs: []).folds)
-        XCTAssertTrue(ThreadStatusSet(status: [], runs: []).isEmpty)
+        XCTAssertFalse(ChannelStatusSet(status: [line("loupe", "waiting")], runs: []).folds)
+        XCTAssertTrue(ChannelStatusSet(status: [], runs: []).isEmpty)
         // a second line makes it a pill, folded
-        let two = ThreadStatusSet(status: [line("gantt", "working", run: 1), line("loupe", "waiting")], runs: [run(1, "gantt")])
+        let two = ChannelStatusSet(status: [line("gantt", "working", run: 1), line("loupe", "waiting")], runs: [run(1, "gantt")])
         XCTAssertTrue(two.folds)
         XCTAssertFalse(pills.isOpen(649, two))
     }
 
     // MARK: open and fold
 
-    /// a tap opens it, in that thread only; a tap on the pill, a swipe down or the reply box folds it
+    /// a tap opens it, in that channel only; a tap on the pill, a swipe down or the reply box folds it
     func testOpenAndFold() {
         let pills = StatusPills()
         XCTAssertFalse(pills.isOpen(649, james), "folded at first")
         pills.toggle(649, james)
         XCTAssertTrue(pills.isOpen(649, james), "a tap opens it")
-        XCTAssertFalse(pills.isOpen(2141, james), "that thread's, not another's")
+        XCTAssertFalse(pills.isOpen(2141, james), "that channel's, not another's")
         pills.toggle(649, james)
         XCTAssertFalse(pills.isOpen(649, james), "a tap on the pill folds it")
         pills.toggle(649, james)
@@ -102,17 +102,17 @@ final class StatusPillTests: XCTestCase {
     func testItStaysOpenUntilTheLinesChange() {
         let pills = StatusPills()
         pills.toggle(649, james)
-        let later = ThreadStatusSet(status: lines.map { var l = $0; l.lastActiveAt = now; return l },
+        let later = ChannelStatusSet(status: lines.map { var l = $0; l.lastActiveAt = now; return l },
                                     runs: runs.map { run($0.id, $0.handle, "Writing the report") })
         XCTAssertTrue(pills.isOpen(649, later), "the same lines, their words moved on")
-        let more = ThreadStatusSet(status: lines + [line("cairn", "waiting")], runs: runs)
+        let more = ChannelStatusSet(status: lines + [line("cairn", "waiting")], runs: runs)
         XCTAssertFalse(pills.isOpen(649, more), "a new line folds it")
         pills.changed(649, to: more.key)
         XCTAssertFalse(pills.isOpen(649, james), "and it stays folded when that line goes")
         pills.toggle(649, james)
-        let stuck = ThreadStatusSet(status: lines + [line("pmcli", "quiet", run: 1)], runs: runs)
+        let stuck = ChannelStatusSet(status: lines + [line("pmcli", "quiet", run: 1)], runs: runs)
         XCTAssertFalse(pills.isOpen(649, stuck), "one going quiet folds it too")
-        let fewer = ThreadStatusSet(status: lines, runs: Array(runs.dropLast()))
+        let fewer = ChannelStatusSet(status: lines, runs: Array(runs.dropLast()))
         pills.toggle(649, fewer)
         XCTAssertTrue(pills.isOpen(649, fewer))
         XCTAssertFalse(pills.isOpen(649, james), "so does one coming back")
@@ -120,23 +120,23 @@ final class StatusPillTests: XCTestCase {
 
     /// something new lights the pill for a moment: a line, or one changing its kind; one leaving or words moving on don't
     func testANewLineLightsThePill() {
-        let more = ThreadStatusSet(status: lines + [line("cairn", "waiting")], runs: runs)
-        let stuck = ThreadStatusSet(status: lines + [line("pmcli", "quiet", run: 1)], runs: runs)
-        let later = ThreadStatusSet(status: lines.map { var l = $0; l.lastActiveAt = now; return l }, runs: runs)
-        XCTAssertTrue(ThreadStatusSet.lights(james.key, more.key), "a new line")
-        XCTAssertTrue(ThreadStatusSet.lights(james.key, stuck.key), "one gone quiet")
-        XCTAssertFalse(ThreadStatusSet.lights(more.key, james.key), "one leaving")
-        XCTAssertFalse(ThreadStatusSet.lights(james.key, later.key), "only their words moved on")
+        let more = ChannelStatusSet(status: lines + [line("cairn", "waiting")], runs: runs)
+        let stuck = ChannelStatusSet(status: lines + [line("pmcli", "quiet", run: 1)], runs: runs)
+        let later = ChannelStatusSet(status: lines.map { var l = $0; l.lastActiveAt = now; return l }, runs: runs)
+        XCTAssertTrue(ChannelStatusSet.lights(james.key, more.key), "a new line")
+        XCTAssertTrue(ChannelStatusSet.lights(james.key, stuck.key), "one gone quiet")
+        XCTAssertFalse(ChannelStatusSet.lights(more.key, james.key), "one leaving")
+        XCTAssertFalse(ChannelStatusSet.lights(james.key, later.key), "only their words moved on")
     }
 
     /// open, a few rows take their own height above the pill, not all of the most they may take before they scroll (a frame's
     /// maxHeight took all 420 pt, the rows floating that far above the pill on the Mac)
     func testOpenRowsTakeTheirHeightNotTheCap() {
         let model = AppModel()
-        let three = ThreadStatusSet(status: Array(lines.prefix(3)), runs: [])
+        let three = ChannelStatusSet(status: Array(lines.prefix(3)), runs: [])
         let pills = StatusPills.shared
         func height() -> CGFloat {
-            UIHostingController(rootView: ThreadStatusFold(set: three, posts: [], here: 4242) { _ in }.environment(model))
+            UIHostingController(rootView: ChannelStatusFold(set: three, posts: [], here: 4242) { _ in }.environment(model))
                 .sizeThatFits(in: CGSize(width: 402, height: 2000)).height
         }
         pills.fold(4242)
@@ -150,7 +150,7 @@ final class StatusPillTests: XCTestCase {
 
     // MARK: renders
 
-    /// The bottom of James's thread on the iPhone: the pill folded, then open, and one agent working on its own, light and
+    /// The bottom of James's channel on the iPhone: the pill folded, then open, and one agent working on its own, light and
     /// dark, as the simulator draws them. PNGs in STATUSPILL_RENDER_DIR (TEST_RUNNER_STATUSPILL_RENDER_DIR), else tmp.
     func testRenderThePill() async throws {
         let dir = ProcessInfo.processInfo.environment["STATUSPILL_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
@@ -167,8 +167,8 @@ final class StatusPillTests: XCTestCase {
         model.members = try [james] + handles.enumerated().map { try member($0.offset + 2, $0.element) }
         Directory.shared.learn(members: model.members)
         func message(_ id: Int, by: Member, _ body: String, ago: Double) -> Message {
-            Message(id: id, channelId: 3, threadId: 649, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
-                    editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+            Message(id: id, channelId: 649, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
+                    editedAt: nil, deleted: false, attachments: [], attachmentCount: 0,
                     reactions: [], mentions: [])
         }
         let loupe = try XCTUnwrap(model.members.first { $0.handle == "loupe" })
@@ -176,7 +176,7 @@ final class StatusPillTests: XCTestCase {
                      message(20271, by: james, "@shipwright test with prod data it's fine it's only us", ago: 1200),
                      message(20276, by: james, "@shipwright @typesstream @typesjobs I think a few agents may be stuck", ago: 700)]
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        func shoot(_ name: String, _ set: ThreadStatusSet) async throws {
+        func shoot(_ name: String, _ set: ChannelStatusSet) async throws {
             for scheme in [ColorScheme.light, .dark] {
                 let window = UIWindow(windowScene: scene)
                 window.windowLevel = .alert + 1
@@ -184,17 +184,17 @@ final class StatusPillTests: XCTestCase {
                 let view = NavigationStack {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            ForEach(posts) { MessageRow(message: $0, inThread: true) }
+                            ForEach(posts) { MessageRow(message: $0, inChannel: true) }
                         }
                     }
                     .defaultScrollAnchor(.bottom)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         VStack(spacing: 0) {
-                            ThreadStatusFold(set: set, posts: posts, here: 649) { _ in }
+                            ChannelStatusFold(set: set, posts: posts, here: 649) { _ in }
                                 .padding(.top, 8)
                                 .frame(maxWidth: .infinity)
                                 .background(.bar)
-                            Composer(text: .constant(""), pending: .constant([]), placeholder: "Reply", sending: false) {}
+                            Composer(text: .constant(""), pending: .constant([]), placeholder: "Write in UI/UX", sending: false) {}
                         }
                     }
                     .navigationTitle("UI/UX")
@@ -217,6 +217,6 @@ final class StatusPillTests: XCTestCase {
         StatusPills.shared.toggle(649, self.james)
         try await shoot("statuspill-open", self.james)
         StatusPills.shared.fold(649)
-        try await shoot("statuspill-one", ThreadStatusSet(status: [], runs: [run(2, "typesapps", "Writing the iPad tiles")]))
+        try await shoot("statuspill-one", ChannelStatusSet(status: [], runs: [run(2, "typesapps", "Writing the iPad tiles")]))
     }
 }

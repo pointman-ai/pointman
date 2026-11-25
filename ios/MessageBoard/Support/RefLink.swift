@@ -1,13 +1,13 @@
 import SwiftUI
 
-// Everything the apps show that stands for something on the board opens it (MB-610; James, thread 2141
+// Everything the apps show that stands for something on the board opens it (MB-610; James, channel 2141
 // [18715]: "every reference item (in general everywhere) should be clickable to open that referenced
 // object", and [18717]). `Ref` gives each kind its pointman:// link, the ones AppModel.route(for:) reads,
 // and RefLink opens one as the app opens any link: through openURL, so a task, a person, a post, a
-// thread or a file goes where a post's link to it goes, on every device. Shared with the Mac.
+// channel or a file goes where a post's link to it goes, on every device. Shared with the Mac.
 //
-// MB-660 (James, thread 22216 [22626]: "every place in the ui that references an object, including in chat messages,
-// should be clickable to go to that thing"): every kind a person can open has one address (thread 22629 [22754]), a
+// MB-660 (James, channel 22216 [22626]: "every place in the ui that references an object, including in chat messages,
+// should be clickable to go to that thing"): every kind a person can open has one address (channel 22629 [22754]), a
 // RefChip draws one with its state (a glyph, its label, a word, a tint), and a RefTarget is one in a row's menu or in
 // the selection's ⌥⌘L (refTargets, RefSelection.swift). AppModel.look(…) says what each is now, from what the app holds.
 
@@ -21,17 +21,20 @@ enum Ref {
         link("member", (handle.hasPrefix("@") ? String(handle.dropFirst()) : handle).lowercased())
     }
 
-    /// pointman://thread/40?post=1170: a post, in its thread.
-    static func post(_ id: Int, thread: Int) -> URL { link("thread", String(thread), post: id) }
+    /// pointman://channel/40?post=1170: a post, in its channel.
+    static func post(_ id: Int, channel: Int) -> URL { link("channel", String(channel), post: id) }
 
-    /// pointman://thread/40
-    static func thread(_ id: Int) -> URL { link("thread", String(id)) }
+    /// pointman://channel/40?thread=1170: a post's thread, in its channel; &post=1180 at a reply there.
+    static func thread(_ root: Int, channel: Int, post: Int? = nil) -> URL {
+        link("channel", String(channel), query: [URLQueryItem(name: "thread", value: String(root))]
+             + (post.map { [URLQueryItem(name: "post", value: String($0))] } ?? []))
+    }
+
+    /// pointman://channel/40
+    static func channel(_ id: Int) -> URL { link("channel", String(id)) }
 
     /// pointman://asset/12: a file, at its latest version.
     static func asset(_ id: Int) -> URL { link("asset", String(id)) }
-
-    /// pointman://channel/3: a channel's threads.
-    static func channel(_ id: Int) -> URL { link("channel", String(id)) }
 
     /// pointman://project/MB: a project's board, by its key; ?milestone=milestone_3, ?sprint=sprint_2 or ?label=NAME,
     /// its board filtered to them (ProjectFilter).
@@ -166,9 +169,9 @@ enum RefLinks {
 
 // MARK: kinds and what each is now (MB-660)
 
-/// Each kind of thing a person can open, as its link names it (thread 22629 [22754]).
+/// Each kind of thing a person can open, as its link names it (channel 22629 [22754]).
 enum RefKind: String, CaseIterable, Hashable, Sendable {
-    case task, member, thread, post, channel, file, project, machine, run
+    case task, member, channel, thread, post, file, project, machine, run
     case ext = "extension"
     case pane, workflow
     case workflowRun = "workflow run"
@@ -181,9 +184,8 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
         switch url.host?.lowercased() {
         case "item": self = .task
         case "member": self = .member
-        case "thread": self = query.contains { $0.name == "post" } ? .post : .thread
+        case "channel": self = query.contains { $0.name == "post" } ? .post : query.contains { $0.name == "thread" } ? .thread : .channel
         case "message": self = .post
-        case "channel": self = .channel
         case "asset": self = .file
         case "project": self = .project
         case "machine": self = .machine
@@ -204,7 +206,7 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
     /// Its label is data, set in Geist Mono (brand v2): a #channel, a post's number, a machine's name.
     var data: Bool {
         switch self {
-        case .channel, .post, .machine: true
+        case .post, .machine: true
         default: false
         }
     }
@@ -214,9 +216,9 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .task: "checklist"
         case .member: "person.crop.circle"
-        case .thread: "bubble.left.and.bubble.right"
+        case .channel: "bubble.left.and.bubble.right"
+        case .thread: "text.bubble"
         case .post: "text.bubble"
-        case .channel: "number"
         case .file: "doc"
         case .project: "rectangle.split.3x1"
         case .machine: "desktopcomputer"
@@ -244,7 +246,7 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
     }
 }
 
-/// What a reference shows: its kind, its label and what it is now, in the interface's words (thread 22629 [22754]).
+/// What a reference shows: its kind, its label and what it is now, in the interface's words (channel 22629 [22754]).
 struct RefLook: Hashable, Sendable {
     let kind: RefKind
     var label: String
@@ -399,15 +401,10 @@ struct RefTarget: Hashable {
         return RefTarget(name.map { $0.isEmpty ? at : $0 } ?? at, Ref.member(handle), symbol: RefKind.member.glyph)
     }
 
-    /// a channel's threads; a DM by its people's names
-    static func channel(_ id: Int, name: String) -> RefTarget {
-        RefTarget(name.isEmpty ? "channel \(id)" : name, Ref.channel(id), symbol: RefKind.channel.glyph)
-    }
-
-    /// a thread, by its title
-    static func thread(_ id: Int, title: String?) -> RefTarget {
-        RefTarget(title.map { $0.isEmpty ? "thread \(id)" : "“\($0)”" } ?? "thread \(id)", Ref.thread(id),
-                  symbol: RefKind.thread.glyph)
+    /// a channel, by its title; a DM by its people's names
+    static func channel(_ id: Int, title: String?) -> RefTarget {
+        RefTarget(title.map { $0.isEmpty ? "channel \(id)" : "“\($0)”" } ?? "channel \(id)", Ref.channel(id),
+                  symbol: RefKind.channel.glyph)
     }
 }
 
@@ -415,7 +412,7 @@ enum RefTargets {
     /// how many of a text's links a menu offers
     static let limit = 8
 
-    /// Every link in a text as the app draws it (TextMemo), once each, in order: tasks, people, threads, posts,
+    /// Every link in a text as the app draws it (TextMemo), once each, in order: tasks, people, channels, posts,
     /// files and web pages. A link's words are its title ("MB-12", "@loupe", "↗ cut.mp4"); a web link's, its host.
     static func links(in text: AttributedString, limit: Int = limit) -> [RefTarget] {
         var out: [RefTarget] = []
@@ -494,7 +491,7 @@ extension AppModel {
 
     /// A call: live with who's in it, or ended, as the calls this app watched say; its id alone otherwise.
     func look(call id: String) -> RefLook {
-        if let live = calls.mine?.id == id ? calls.mine : calls.liveByThread.values.first(where: { $0.id == id }), live.live {
+        if let live = calls.mine?.id == id ? calls.mine : calls.liveByChannel.values.first(where: { $0.id == id }), live.live {
             let n = live.peopleIn.count + live.agentsIn.count
             return RefLook(.call, n > 0 ? "Call · \(n) in" : "Call", state: "live")
         }
@@ -550,7 +547,7 @@ extension AppModel {
 // MARK: where a link to each opens
 
 extension AppModel {
-    /// A link to something without a page of its own: where it lives, once core says (a run's thread at the post that
+    /// A link to something without a page of its own: where it lives, once core says (a run's channel at the post that
     /// started it, a job's or a pane's machine, a call's card), or the vault for a secret, with `go` opening that route. True
     /// when it's taken here; the platforms open the rest (their panels and tiles).
     func follow(_ route: Route, go: @escaping (Route) -> Void) -> Bool {
@@ -559,20 +556,20 @@ extension AppModel {
             approvalAsked = ApprovalAsked(id: id)
         case .call(let id):
             if let mine = calls.mine, mine.id == id, mine.live { calls.open(); return true }
-            if let known = calls.liveByThread.values.first(where: { $0.id == id }) ?? calls.ended[id] {
-                go(.thread(known.thread, focus: known.post))
+            if let known = calls.liveByChannel.values.first(where: { $0.id == id }) ?? calls.ended[id] {
+                go(.channel(known.channel, focus: known.post))
                 return true
             }
             place(of: "call", id, go: go) { v1, ws in
                 guard case .ok(let ok) = try await v1.client.getCall(path: .init(workspace_id: ws, call_id: id)),
-                      let call = try ok.body.json.call, let thread = call.thread?.number else { return nil }
-                return .thread(thread, focus: call.post?.number)
+                      let call = try ok.body.json.call, let channel = call.channel?.number else { return nil }
+                return .channel(channel, focus: call.post?.number)
             }
         case .run(let id):
             place(of: "run", id, go: go) { v1, ws in
                 guard case .ok(let ok) = try await v1.client.getRun(path: .init(workspace_id: ws, run_id: id)),
-                      let run = try ok.body.json.run, let thread = run.thread?.number else { return nil }
-                return .thread(thread, focus: run.trigger?.number)
+                      let run = try ok.body.json.run, let channel = run.channel?.number else { return nil }
+                return .channel(channel, focus: run.trigger?.number)
             }
         case .job(let id):
             place(of: "job", id, go: go) { v1, ws in
@@ -679,10 +676,10 @@ struct PostRef: Hashable, Sendable {
     let look: RefLook
 }
 
-/// Core's references drawn in post text in place of the apps' own patterns (loupe, thread 22629 [22754]): each becomes a
+/// Core's references drawn in post text in place of the apps' own patterns (loupe, channel 22629 [22754]): each becomes a
 /// link to what it names before the apps' passes run, which then link only what core didn't mark (an older core, a kind
 /// it doesn't find yet). People, threads, posts, channels, files and web links stay the apps' passes', which name them
-/// better (a thread's title, @names bold); workflows stay MB-657's (WorkflowRefs).
+/// better (a channel's title, @names bold); workflows stay MB-657's (WorkflowRefs).
 enum PostRefs {
     /// A post's references in its first text block (its body), from its activity's refs and what's linked.
     static func of(_ refs: [Components.Schemas.TextRef]?, block: String?, linked: Linked) -> [PostRef] {
@@ -761,7 +758,7 @@ enum PostRefs {
         return nil
     }
 
-    /// Core's states in the interface's words (thread 22629 [22754]).
+    /// Core's states in the interface's words (channel 22629 [22754]).
     enum States {
         static func run(_ s: String?) -> String? {
             BoardV1.word(s, "STATE_").map { $0 == "cancelling" ? "stopping" : $0 == "cancelled" ? "stopped" : $0 }

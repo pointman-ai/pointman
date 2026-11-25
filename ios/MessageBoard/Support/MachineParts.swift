@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Node health in the apps (James, thread 2255 [2265]; core's GET/POST …/health, shipwright 7e1ed1d;
+// Node health in the apps (James, channel 2255 [2265]; core's GET/POST …/health, shipwright 7e1ed1d;
 // MB-51, MB-32): what each machine runs (the node, its clients, extensions and MCP servers), and
 // what needs an update, a sign-in or a restart, fixed one at a time or all at once. A fix is a job on
 // the machine; its progress shows on the row until it's done. Who can do what is core's rule: a
@@ -189,7 +189,7 @@ final class UpkeepModel {
     }
 
     /// the fixes under way, each owned here rather than by the page that asked for it: Machines
-    /// reloads every few seconds, and a fix must outlive that (thread 1018 [3594])
+    /// reloads every few seconds, and a fix must outlive that (channel 1018 [3594])
     @ObservationIgnored private var fixing: [String: Task<Void, Never>] = [:]
 
     /// Starts fixing these (a row's button, or Fix all) and follows them, whatever the page does.
@@ -531,7 +531,7 @@ struct PartRow: View {
     private var status: (words: String, tone: Color) { Self.status(part) }
 
     /// Its version and why; with a version waiting for an OK, its version alone (the status on the right says the rest:
-    /// loupe, thread 7431 [13530]).
+    /// loupe, channel 7431 [13530]).
     static func detail(_ part: BoardV1.Part) -> String? {
         var bits: [String] = []
         if let v = part.version { bits.append(v) }
