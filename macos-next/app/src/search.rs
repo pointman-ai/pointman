@@ -2128,7 +2128,7 @@ mod tests {
         let rows = menu_rows(ChipMenu::In, &b.members(), &b.me(), &b.channels(), today);
         assert!(rows.iter().filter(|r| matches!(r, MenuRow::Set(..))).count() <= 5);
         assert!(rows.iter().all(|r| match r {
-            MenuRow::Set(t, f) => t.starts_with('#') && f.key == "in",
+            MenuRow::Set(t, f) => !t.starts_with('#') && f.key == "in",
             MenuRow::Sub(t, ..) => t == "More",
         }));
         let rows = menu_rows(ChipMenu::Date, &[], "", &[], today);

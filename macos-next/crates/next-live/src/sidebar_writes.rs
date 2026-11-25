@@ -302,7 +302,7 @@ mod tests {
                     (200, json!({"channels": list}))
                 }
                 ("GET", "/v1/workspaces/ws_1/groups") => (200, json!({"groups": groups.lock().unwrap().clone()})),
-                ("GET", p) if p.contains("browse") => (200, json!({"channels": [channel("ch_9")]})),
+                ("POST", p) if p.ends_with("/channels:browse") => (200, json!({"channels": [channel("ch_9")]})),
                 ("GET", _) => (200, json!({})),
                 (m, p) => {
                     let refused = body.to_string().contains("refused");
@@ -312,7 +312,7 @@ mod tests {
                         let made = json!({"id": "grp_2", "name": body["name"], "channels": [], "folded": false});
                         groups.lock().unwrap().push(made.clone());
                         (200, json!({"group": made}))
-                    } else if p.ends_with("/join") {
+                    } else if p.ends_with(":join") {
                         yours.lock().unwrap().push("ch_9".into());
                         (200, json!({"channel": channel("ch_9")}))
                     } else {
@@ -346,7 +346,7 @@ mod tests {
         let (mut b, sent) = open();
         b.move_channel("ch_2", Some("grp_1"), Some("ch_3")).unwrap();
         assert_eq!(ids(&b.groups()[0]).collect::<Vec<_>>(), ["ch_3", "ch_2"], "at once");
-        wait_for("core told", || sent.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p.ends_with("/channels/ch_2/move")));
+        wait_for("core told", || sent.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p.ends_with("/channels/ch_2:move")));
     }
 
     #[test]

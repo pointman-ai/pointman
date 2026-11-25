@@ -258,7 +258,7 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 (_, r) if r.ends_with("/posts") && (body.get("task").is_some() || path.contains("task")) => (200, json!({
                     "posts": [{"id": "post_7", "channel": {"id": "ch_3"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "VEL-40 is next."}}]}],
-                    "linked": {"channels": [{"id": "ch_3", "title": "Standup"}]}})),
+                    "linked": {"channels": [{"id": "ch_3", "name": "Standup"}]}})),
                 _ => (200, json!({})),
             }
         });
