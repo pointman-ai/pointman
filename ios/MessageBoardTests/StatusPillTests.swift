@@ -194,7 +194,7 @@ final class StatusPillTests: XCTestCase {
                                 .padding(.top, 8)
                                 .frame(maxWidth: .infinity)
                                 .background(.bar)
-                            Composer(text: .constant(""), pending: .constant([]), placeholder: "Reply", sending: false) {}
+                            Composer(text: .constant(""), pending: .constant([]), placeholder: "Write in UI/UX", sending: false) {}
                         }
                     }
                     .navigationTitle("UI/UX")

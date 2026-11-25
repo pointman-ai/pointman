@@ -173,7 +173,7 @@ final class RepliesTests: XCTestCase {
         XCTAssertNil(Threads.typingIn, "its reply box doesn't take the keys")
     }
 
-    /// "Also post in the channel" over a thread's reply box shows while you write a reply, or while it's on; the rest
+    /// "Also show in channel" over a thread's reply box shows while you write a reply, or while it's on; the rest
     /// of the time the posts have its row (James, channel 649 [20276]: the keyboard down, it took the screen).
     func testAlsoInChannelShowsOnlyWhileYouWrite() {
         XCTAssertFalse(Threads.showsAlso(typing: false, text: "", files: false, on: false), "reading: no row")
@@ -189,7 +189,7 @@ final class RepliesTests: XCTestCase {
     func testTheNewestReplyStaysOverTheKeyboard() {
         let atEnd = ThreadRoom(shown: 560, fromEnd: 0)
         XCTAssertTrue(ThreadRoom.keepsEnd(atEnd, ThreadRoom(shown: 224, fromEnd: 336)), "the keyboard up at the newest reply")
-        XCTAssertTrue(ThreadRoom.keepsEnd(atEnd, ThreadRoom(shown: 524, fromEnd: 36)), "Also post in the channel's row over the box")
+        XCTAssertTrue(ThreadRoom.keepsEnd(atEnd, ThreadRoom(shown: 524, fromEnd: 36)), "Also show in channel's row over the box")
         XCTAssertFalse(ThreadRoom.keepsEnd(ThreadRoom(shown: 560, fromEnd: 900), ThreadRoom(shown: 224, fromEnd: 1236)),
                        "read further up: left where it was")
         XCTAssertFalse(ThreadRoom.keepsEnd(ThreadRoom(shown: 224, fromEnd: 0), ThreadRoom(shown: 560, fromEnd: 0)), "the keyboard down")
@@ -209,7 +209,7 @@ final class RepliesTests: XCTestCase {
         XCTAssertFalse(Replies.inMainStream(message(2, inThread: 1)))
         var also = message(3, inThread: 1)
         also.alsoInChannel = true
-        XCTAssertTrue(Replies.inMainStream(also), "Also post in the channel")
+        XCTAssertTrue(Replies.inMainStream(also), "Also show in channel")
         XCTAssertTrue(Replies.inMainStream(nil as PostAnswer?), "a plain post")
         XCTAssertFalse(Replies.inMainStream(PostAnswer(replyTo: 1, inThread: 1)))
         XCTAssertTrue(Replies.inMainStream(PostAnswer(replyTo: 1, inThread: 1, alsoInChannel: true)))
@@ -225,6 +225,18 @@ final class RepliesTests: XCTestCase {
         XCTAssertEqual(out?.map(\.thread), [nil, s, nil])
         XCTAssertNil(Replies.applying([2: s], to: out ?? []), "the same again")
         XCTAssertNil(Replies.applying([:], to: posts))
+    }
+
+    /// A channel's box says where you're writing; a name too long for its one line is cut, and a DM's is to whom.
+    func testTheBoxSaysWhere() {
+        func words(_ title: String, _ kind: String = "channel") -> String {
+            Replies.boxWords(Channel(id: 1, kind: kind, title: title, createdAt: 1, lastPostAt: 1))
+        }
+        XCTAssertEqual(words("Planning"), "Write in Planning")
+        XCTAssertEqual(words("Atlas", "dm"), "Write to Atlas")
+        XCTAssertEqual(words(String(repeating: "a", count: 28)), "Write in " + String(repeating: "a", count: 28))
+        XCTAssertEqual(words(String(repeating: "a", count: 29)), "Write in " + String(repeating: "a", count: 27) + "…")
+        XCTAssertEqual(Replies.boxWords(nil), "Write a post", "not known yet")
     }
 
     // MARK: events

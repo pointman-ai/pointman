@@ -908,7 +908,7 @@ final class MessageBoardUITests: XCTestCase {
             .waitForExistence(timeout: 10), "the reply is in the channel")
         for _ in 0..<4 {                     // and the box stays empty, not just for a moment
             let value = composer.value as? String ?? ""
-            XCTAssertTrue(value.isEmpty || value == "Reply", "the box still has: \(value.suffix(60))")
+            XCTAssertTrue(value.isEmpty || value.hasPrefix("Write in Long "), "the box still has: \(value.suffix(60))")
             sleep(1)
         }
         shot(app, "long-reply-sent")
@@ -1620,7 +1620,7 @@ final class MessageBoardUITests: XCTestCase {
 
     /// A thread's keyboard (MB-630; James, channel 649 [20276]: "i cant collapse the keyboard in sub threads so they
     /// are very hard to read through"). Opened from its line under a post, it opens to read: the keyboard down and no "Also
-    /// post in the channel" row. Typing in its reply box brings the keyboard up, with that row and the box above it;
+    /// show in channel" row. Typing in its reply box brings the keyboard up, with that row and the box above it;
     /// dragging the posts down puts it away, and so does a tap on them. On a thread of 14 replies made here: pushed
     /// in on the iPhone, beside its channel on the iPad. Screenshots of each step (light or dark, as the simulator is).
     func testAThreadPutsTheKeyboardAway() throws {
@@ -1658,7 +1658,7 @@ final class MessageBoardUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertFalse(keyboard.exists, "opened from its line: the keyboard stays down")
         XCTAssertFalse(focused(), "and its reply box doesn't take the keys")
-        XCTAssertFalse(also.exists, "reading: no Also post in the channel row")
+        XCTAssertFalse(also.exists, "reading: no Also show in channel row")
         shot(app, "thread-keys-1-opened")
 
         /// a point in its posts, between its header and its reply box, and a drag from there down into the keyboard
@@ -1669,10 +1669,10 @@ final class MessageBoardUITests: XCTestCase {
         box.tap()
         box.typeText("O")                               // typing brings up the on-screen keyboard
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        XCTAssertTrue(also.waitForExistence(timeout: 3), "writing: Also post in the channel")
+        XCTAssertTrue(also.waitForExistence(timeout: 3), "writing: Also show in channel")
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertLessThanOrEqual(box.frame.maxY, keyboard.frame.minY + 1, "the reply box is above the keyboard")
-        XCTAssertLessThanOrEqual(also.frame.maxY, box.frame.minY + 1, "Also post in the channel over it")
+        XCTAssertLessThanOrEqual(also.frame.maxY, box.frame.minY + 1, "Also show in channel over it")
         XCTAssertGreaterThan(also.frame.minY, follow.frame.maxY, "under the thread's header")
         XCTAssertLessThanOrEqual(newest.frame.maxY, also.frame.minY + 1, "the newest reply stays in view over them")
         shot(app, "thread-keys-2-typing")
