@@ -1479,10 +1479,12 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     something, @mention it). While the router on the nodes may still answer for that post (routing.wakes, JEV-58), it's
     {id, held: until}: the waker and the channel stop at it until then. One the router picked this agent for in time,
     outside the channel too (`routed`), wakes it; held the same way while its router may still answer, for every agent
-    it was asked about."""
+    it was asked about. The loop guard's own notice (waking.hold) wakes no one: it's for people (MB-858)."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "channel" and author["kind"] != "human":
         return None
+    if "held" in (db.loads(row["meta"], {}) or {}):
+        return None         # the loop guard's notice: every follower it woke counted, and was held in turn
     if why == "channel" and conn.execute("SELECT 1 FROM mentions WHERE message_id = ? LIMIT 1", (row["id"],)).fetchone():
         return None         # it names someone else: it's for them (one naming this agent is a "mention")
     if why == "channel" and "answer" in (db.loads(row["meta"], {}) or {}):
