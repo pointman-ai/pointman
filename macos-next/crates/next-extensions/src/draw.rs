@@ -1,7 +1,7 @@
 //! The extensions manager, drawn: the header, the filters (a rail, or chips), the grid of cards and a page (lib.rs has
 //! what they say and do).
 
-use gpui::{AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, Render, SharedString, Stateful, Window, canvas, div, point, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, Render, SharedString, Stateful, Window, canvas, div, point, prelude::*, px};
 use next_board::Extension;
 use next_board::agents_writes::{REMOVE_WHY, REMOVE_YES, remove_ask};
 use next_board::extensions::{self as words, Badge, Step};
@@ -138,16 +138,6 @@ impl ManagerView {
             )
     }
 
-    /// A filter's press.
-    fn pick_filter(f: Filter, cx: &mut Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static + use<> {
-        cx.listener(move |v, _, window, cx| {
-            window.focus(&v.focus);
-            v.leave_page();
-            v.zone = Zone::Filters;
-            v.set_filter(f, cx);
-        })
-    }
-
     /// The filters: a rail when wide, else a line of chips.
     fn filters_el(&self, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let wide = self.wide();
@@ -178,7 +168,12 @@ impl ManagerView {
                 .child(track(&self.rects, A_FILTER0 + i as u64))
                 .child(icon(f.icon()).size(TypeStyle::Callout.size()).color(if on { p.text } else { p.dim }))
                 .child(f.words())
-                .on_click(Self::pick_filter(f, cx));
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    window.focus(&v.focus);
+                    v.leave_page();
+                    v.zone = Zone::Filters;
+                    v.set_filter(f, cx);
+                }));
             items.push(row.into_any_element());
         }
         if wide {
@@ -497,7 +492,7 @@ impl Render for ManagerView {
         let stale = self.shown.failed.clone().filter(|_| !self.shown.all.is_empty()).map(|(why, offline)| {
             stale_banner("extensions-stale", &why, offline, &p, cx.listener(|v, _, _, cx| v.ask_again(cx))).relative().child(track(&self.rects, A_RETRY))
         });
-        let (cell, me, pt1) = (self.width.clone(), cx.entity().downgrade(), window.rem_size() / 16.);
+        let (cell, me, pt1) = (self.width.clone(), cx.entity().downgrade(), f32::from(window.rem_size()) / 16.);
         div()
             .id("extensions")
             .relative()
@@ -511,7 +506,7 @@ impl Render for ManagerView {
             .child(
                 canvas(
                     move |b, _, cx| {
-                        let w = b.size.width / pt1;
+                        let w = f32::from(b.size.width) / pt1;
                         if cell.replace(w) != w {
                             cx.defer(move |cx| {
                                 let _ = me.update(cx, |_, cx| cx.notify());
