@@ -274,8 +274,8 @@ struct SearchChips: View {
         return HStack(spacing: Space.s) {
                 if let f = on.first(where: { $0.key == "from" }) { active(f, icon: "person") }
                 else { menu("From", icon: "person") { people } }
-                if let f = on.first(where: { $0.key == "in" }) { active(f, icon: "number") }
-                else { menu("In", icon: "number") { places } }
+                if let f = on.first(where: { $0.key == "in" }) { active(f, icon: "bubble.left.and.bubble.right") }
+                else { menu("In", icon: "bubble.left.and.bubble.right") { places } }
                 toggle(.file, isOn: on.contains(where: \.isFile), title: "Files", icon: "paperclip")
                 toggle(.decision, isOn: on.contains(where: \.isDecision), title: "Decisions", icon: "hand.point.up.left")
                 if let f = on.first(where: { $0.key == "after" }) { active(f, icon: "calendar") }
@@ -447,7 +447,7 @@ struct SearchHitRow: View {
                 let meta = typeSize.isAccessibilitySize      // the largest sizes: one under another
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: Space.s))
                 meta {
-                    Text("#\(hit.channel)").font(.mono(.caption)).fixedSize()
+                    Text(hit.isDM ? "Direct message" : "Channel \(String(hit.channel))").fixedSize()
                     if hit.matches > 1 { Text("\(hit.matches) posts match").fixedSize() }
                 }
                 .font(.caption).foregroundStyle(.secondary)

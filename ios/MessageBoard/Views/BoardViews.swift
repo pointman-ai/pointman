@@ -167,7 +167,7 @@ struct ChannelRow: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 let counts = Group {
-                    Text("#\(String(channel.id))").font(.mono(.caption)).accessibilityIdentifier("thread-number").fixedSize()
+                    Text(String(channel.id)).font(.mono(.caption)).accessibilityIdentifier("thread-number").fixedSize()
                     if let item = channel.item { Text(item.ref).lineLimit(1) }
                     if channel.archived != nil { ArchivedMark(compact: true) }   // MB-638
                 }
@@ -494,13 +494,22 @@ struct ChannelView: View {
                             Label(CallToggle.title(channel: channelId, calls: model.callPlace), systemImage: "phone")
                         }
                     }
-                    if mine && lead == nil && archive == nil {     // an item's channel keeps its ref and title
+                    if mine && lead == nil && archive == nil && channel?.isDM != true {     // a DM has no name; an item's channel keeps its ref and title
                         Button { newTitle = channel?.title ?? ""; renaming = true } label: {
                             Label("Rename", systemImage: "pencil")
                         }
                     }
-                    if let channel, lead == nil {                    // MB-638
-                        ArchiveItem(channel: channelId, archived: archive != nil)
+                    if let channel, lead == nil, !channel.isDM {     // a DM can't be left or archived
+                        if model.channels.contains(where: { $0.id == channelId }) {
+                            Button { Task { await GroupsModel().leave(channel, model) } } label: {
+                                Label("Leave channel", systemImage: "rectangle.portrait.and.arrow.right")
+                            }
+                        } else if archive == nil {
+                            Button { Task { await attempt("Couldn't join") { _ in try await GroupsModel().join(channelId, model) } } } label: {
+                                Label("Join channel", systemImage: "plus.circle")
+                            }
+                        }
+                        ArchiveItem(channel: channelId, archived: archive != nil)      // MB-638
                     }
                     if let sync = channel?.sync {
                         Button(role: .destructive) { Task { await stopSync(sync) } } label: {
@@ -576,6 +585,9 @@ struct ChannelView: View {
             }
             .onChange(of: model.removed[channelId]) { _, now in
                 if let changed = ChannelPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
+            }
+            .onChange(of: model.knownChannel(channelId)?.title) { _, title in     // renamed, here or anywhere
+                if let title, channel != nil, channel?.title != title { channel?.title = title }
             }
             .onChange(of: model.threads) { _, threads in        // a post's thread line, as thread.updated says
                 if let changed = Replies.applying(threads, to: posts) { posts = changed }
@@ -719,7 +731,7 @@ struct ChannelView: View {
                     }
                     Text("·")
                 }
-                Text("Channel \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
+                Text(t.isDM ? "Direct message" : "Channel \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
                 Text("·")
                 Text("\(t.postCount) post\(t.postCount == 1 ? "" : "s")")
             }
@@ -1517,7 +1529,7 @@ struct InboxRow: View {
                     }
                 }
                 if let title = item.channelTitle {
-                    (Text(title) + Text(" ") + Text("#\(m.channelId)").font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
+                    (Text(title) + Text(" ") + Text(String(m.channelId)).font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
                         .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
