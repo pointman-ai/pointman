@@ -64,11 +64,20 @@ def score(need: list[str], c: Candidate) -> int:
     return got
 
 
+def fits(need: list[str], c: Candidate) -> bool:
+    """A public registry server must match more than half of the need's words (EXT-177): its search is by one word, so
+    "design a page" found every server with a page in its name, and a verified one is added with no tap."""
+    if c.source != "registry":
+        return True
+    stems = {stem(w) for ws in c.words.values() for w in ws}
+    return 2 * sum(stem(w) in stems for w in set(need)) > len(set(need))
+
+
 def rank(need: str, candidates: list[Candidate], limit: int = LIMIT) -> list[Candidate]:
     """The best `limit` that fit, best first; what you have already first among equals, then by name. One that fits
     less than half as well as the best (a word in a tool's description) is left out."""
     asked = words(need)
-    scored = [(score(asked, c), c) for c in candidates]
+    scored = [(score(asked, c), c) for c in candidates if fits(asked, c)]
     best = max((s for s, _ in scored), default=0)
     scored = [(s, c) for s, c in scored if s > 0 and 2 * s >= best]
     # the public registry's after what the agent has and the workspace's own (grokbot's order, thread 649 [73201])
