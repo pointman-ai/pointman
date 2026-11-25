@@ -97,7 +97,7 @@ impl FixtureBoard {
             .flat_map(|(th, ps)| ps.iter().map(move |p| (th, p)))
             .filter(|(_, p)| p.tasks.iter().any(|r| r.id == t.id || r.name == t.r#ref))
             .map(|(th, p)| {
-                let title = self.channels.iter().find(|x| x.id == *th).map(|x| x.title.clone()).unwrap_or_else(|| th.clone());
+                let title = self.channels.iter().find(|x| x.id == *th).map(crate::title).unwrap_or_else(|| th.clone());
                 (p.clone(), title)
             })
             .collect();

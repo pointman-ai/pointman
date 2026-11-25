@@ -5,7 +5,7 @@
 
 use serde_json::json;
 
-use crate::{Board, Channel, FixtureBoard, Post, Thread, from, iso, unix_now};
+use crate::{Board, Channel, FixtureBoard, Post, from, iso, unix_now};
 
 /// Core's rule for a channel's name (board.py's `CHANNEL_NAME`): lower case letters, numbers, - and _, up to 64, the
 /// first a letter or a number.
@@ -43,57 +43,37 @@ impl FixtureBoard {
         self.next_made
     }
 
-    /// CreateThread: the thread first in its channel's list, its first post (the words, if any) in its posts.
-    pub(crate) fn make_thread(&mut self, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
+    /// CreateChannel: the channel (you in it), its first post when there are words (names are kept as typed, trimmed,
+    /// and may repeat).
+    pub(crate) fn make_channel(&mut self, name: &str, topic: Option<&str>, text: &str) -> Result<Channel, String> {
         if let Some(why) = &self.create_refuse {
             return Err(why.clone());
         }
-        if !self.channels.iter().any(|c| c.id == channel) {
-            return Err("no such channel".into());
-        }
-        let title = title.trim();
-        if title.is_empty() {
-            return Err("title: value length must be at least 1 characters".into());
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("name: value length must be at least 1 characters".into());
         }
         let n = self.made_id();
         let id = format!("ch_{}", 40_000 + n);
         let now = iso(unix_now());
         let me = self.me();
         let text = text.trim();
-        self.next_post += 1;
-        let blocks = if text.is_empty() { json!([]) } else { json!([{"id": format!("block_{}", self.next_post), "text": {"markdown": text}}]) };
-        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "channel": {"id": id},
-            "author": {"id": "mem_2", "name": me}, "createdAt": now, "blocks": blocks}));
-        let preview: String = text.chars().take(90).collect();
-        let thread: Thread = from(json!({"id": id, "channel": {"id": channel}, "title": title,
-            "startedBy": {"id": "mem_2", "name": me}, "createdAt": now, "replies": 0,
-            "preview": if preview.is_empty() { None } else { Some(preview) }, "lastPostAt": now}));
-        self.channels.insert(0, (channel.to_string(), thread.clone()));
-        self.posts.push((id, std::sync::Arc::new(vec![post])));
-        if let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) {
-            c.thread_count += 1;
-        }
-        self.changes += 1;
-        Ok(thread)
-    }
-
-    /// CreateChannel: a channel of that name (as core keeps it) and topic, with no threads yet; a name that's taken
-    /// (by a channel, not a DM) is refused.
-    pub(crate) fn make_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
-        if let Some(why) = &self.create_refuse {
-            return Err(why.clone());
-        }
-        let name = channel_name(name)?;
-        if self.channels.iter().any(|c| !crate::is_dm(c) && c.name.as_deref() == Some(name.as_str())) {
-            return Err(format!("#{name} already exists"));
-        }
-        let n = self.made_id();
-        let mut v = json!({"id": format!("ch_{}", 100 + n), "kind": "KIND_CHANNEL", "name": name, "threadCount": 0});
-        if let Some(t) = topic.filter(|t| !t.is_empty()) {
+        let mut v = json!({"id": id, "kind": "KIND_CHANNEL", "name": name, "joined": true, "lastPostAt": now,
+            "createdBy": {"id": "mem_2", "name": me}, "createdAt": now, "postCount": if text.is_empty() { 0 } else { 1 }});
+        if let Some(t) = topic.map(str::trim).filter(|t| !t.is_empty()) {
             v["topic"] = json!(t);
         }
+        let mut posts = vec![];
+        if !text.is_empty() {
+            self.next_post += 1;
+            let post: Post = from(json!({"id": format!("post_{}", self.next_post), "channel": {"id": id},
+                "author": {"id": "mem_2", "name": me}, "createdAt": now,
+                "blocks": [{"id": format!("block_{}", self.next_post), "text": {"markdown": text}}]}));
+            posts.push(post);
+        }
         let channel: Channel = from(v);
-        self.channels.push(channel.clone());
+        self.channels.insert(0, channel.clone());
+        self.posts.push((id, std::sync::Arc::new(posts)));
         self.changes += 1;
         Ok(channel)
     }
@@ -114,9 +94,10 @@ impl FixtureBoard {
             return Ok(c.clone());
         }
         let n = self.made_id();
-        let channel: Channel = from(json!({"id": format!("ch_{}", 100 + n), "kind": "KIND_DM",
-            "members": [{"id": m.id, "name": m.handle}], "threadCount": 0}));
-        self.channels.push(channel.clone());
+        let channel: Channel = from(json!({"id": format!("ch_{}", 40_000 + n), "kind": "KIND_DM", "joined": true,
+            "members": [{"id": m.id, "name": m.handle}], "createdAt": iso(unix_now())}));
+        self.channels.insert(0, channel.clone());
+        self.posts.push((channel.id.clone(), std::sync::Arc::new(vec![])));
         self.changes += 1;
         Ok(channel)
     }

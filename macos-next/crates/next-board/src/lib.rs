@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
-pub use pb::{Channel, Command, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal};
+pub use pb::{Channel, Command, Device, Epic, Extension, Group, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal};
 /// The flatter board (docs/dev/flatter-board.md): what Next's own names call a thread is core's channel, and a side
 /// thread is core's thread, until the names follow (VEL-186). Nothing a person reads or a call sends says so.
 pub type Thread = Channel;
@@ -107,8 +107,7 @@ pub use today::TodayAnswer;
 pub use search::{SEARCH_LIMIT, SearchFile, SearchPost, SearchResults, SearchTask, SearchThread};
 pub use pins::Pin;
 pub use mcp_writes::McpDraft;
-pub use file_writes::{DELETE_REFUSED, REQUEST_REFUSED, SHARE_REFUSED, ShareTo};
-pub use sidebar_groups::{Group, Spot};
+pub use file_writes::{DELETE_REFUSED, REQUEST_REFUSED, SHARE_REFUSED};
 pub use task_writes::{PlanEnd, Ymd};
 
 /// What the sidebar's badges say.
@@ -709,8 +708,8 @@ pub trait Board {
     }
     /// your groups (ListGroups), in your order, each with its channels in order; a channel in none is listed after them
     fn groups(&self) -> Vec<Group>;
-    /// New Group (CreateGroup), last, with `channel` in it (MoveChannel): shown once core has given it its id
-    fn create_group(&mut self, _name: &str, _channel: Option<&str>) -> Result<(), String> {
+    /// New Group (CreateGroup), last: the group, or the error line in core's words
+    fn create_group(&mut self, _name: &str) -> Result<Group, String> {
         Err(writes::CANT.into())
     }
     /// UpdateGroup's name
@@ -730,7 +729,7 @@ pub trait Board {
         Err(writes::CANT.into())
     }
     /// MoveChannel: into one of your groups after another of its channels (`after` None: first), or (`group` None) in none
-    fn move_channel(&mut self, _channel: &str, _spot: &Spot) -> Result<(), String> {
+    fn move_channel(&mut self, _channel: &str, _group: Option<&str>, _after: Option<&str>) -> Result<(), String> {
         Err(writes::CANT.into())
     }
     /// JoinChannel: it's in your sidebar then
@@ -741,10 +740,15 @@ pub trait Board {
     fn leave_channel(&mut self, _channel: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// The workspace's channels you're not in with these words in their name or topic (BrowseChannels; "" is all of
-    /// them), newest first, and how far that has got: what it showed before stays until core answers.
-    fn browse(&self, _query: &str) -> (Vec<Channel>, ListLoad) {
-        (vec![], ListLoad::Failed { why: "This board can't browse channels.".into(), offline: false })
+    /// Asks core for the workspace's channels you're not in, by name and topic (BrowseChannels); "" is all of them
+    fn browse(&mut self, _query: &str) {}
+    /// what BrowseChannels found for these words, newest first; None until it has answered them
+    fn browsed(&self, _query: &str) -> Option<Vec<Channel>> {
+        None
+    }
+    /// how far that has got
+    fn browse_load(&self, _query: &str) -> ListLoad {
+        ListLoad::Loading
     }
     /// the Inbox: threads with something new for you
     fn inbox(&self) -> Vec<Thread>;
@@ -1477,10 +1481,10 @@ pub trait Board {
     fn delete_file(&mut self, _file: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// Files' Share to a Thread… (CreatePost, or CreateThread for a new one): the file at `version` (the latest when
-    /// None) with the words, shown at once in that thread, then core. One core turns down is taken back, and its line
+    /// Files' Share to a Channel… (CreatePost): the file at `version` (the latest when None) with the words, shown at
+    /// once in that channel, then core. One core turns down is taken back, and its line
     /// ("Couldn't share it: …") waits in `take_refused`. An Err: nothing changed or sent.
-    fn share_file(&mut self, _file: &str, _version: Option<&str>, _to: ShareTo, _text: &str) -> Result<(), String> {
+    fn share_file(&mut self, _file: &str, _version: Option<&str>, _channel: &str, _text: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
     /// Files' Republish from the Mac and Render a Fresh Preview (CreateJob; file_writes.rs): asks a machine for work,
@@ -2520,12 +2524,8 @@ impl FixtureBoard {
         }
         let groups: Vec<Group> = [("grp_2", "pm-velocity"), ("grp_3", "pm-pointman"), ("grp_1", "general"), ("grp_5", "random")]
             .iter()
-            .map(|(id, name)| Group {
-                id: id.to_string(),
-                name: name.to_string(),
-                channels: grouped.iter().filter(|(g, _)| g == id).map(|(_, c)| c.clone()).collect(),
-                folded: false,
-            })
+            .map(|(id, name)| from(json!({"id": id, "name": name,
+                "channels": grouped.iter().filter(|(g, _)| g == id).map(|(_, c)| json!({"id": c})).collect::<Vec<_>>()})))
             .collect();
         let context = vec![("ch_28818".to_string(), response_of(PLANNING)), ("ch_17421".to_string(), response_of(UPDATES)),
             ("ch_30003".to_string(), response_of(BLOCKS))];
@@ -2911,7 +2911,7 @@ impl FixtureBoard {
 
     /// The threads held back by `threads_later` come into their channels' lists, as a live board's ListThreads answers.
     pub fn threads_come(&mut self) {
-        self.channels_later.clear();
+        self.threads_later.clear();
         self.changes += 1;
     }
 
@@ -2947,7 +2947,7 @@ impl FixtureBoard {
                 "lastPostAt": iso(at(thread + n - 1)),
             })));
             if let Some(g) = self.groups.iter_mut().find(|g| g.id == "grp_3") {
-                g.channels.push(format!("ch_{thread}"));
+                g.channels.push(pb::ChannelRef { id: format!("ch_{thread}"), ..Default::default() });
             }
             self.posts.push((format!("ch_{thread}"), std::sync::Arc::new(list)));
         }
@@ -3117,13 +3117,13 @@ impl Board for FixtureBoard {
 
     fn channels(&self) -> Vec<Channel> {
         let mut out: Vec<Channel> =
-            self.channels.iter().filter(|t| t.joined && !self.channels_later.contains(&t.id) && !thread_writes::archived(t)).map(|t| t.clone()).collect();
+            self.channels.iter().filter(|t| t.joined && !self.threads_later.contains(&t.id) && !thread_writes::archived(t)).map(|t| t.clone()).collect();
         out.sort_by_key(|c| std::cmp::Reverse(c.last_post_at.as_option().map_or(0, |t| t.seconds)));
         out
     }
 
     fn channels_load(&self) -> ListLoad {
-        if self.channels_later.is_empty() { self.load("channels") } else { ListLoad::Loading }
+        if self.threads_later.is_empty() { self.load("channels") } else { ListLoad::Loading }
     }
 
     fn channel(&self, id: &str) -> Option<Channel> {
@@ -4038,8 +4038,8 @@ impl Board for FixtureBoard {
         self.write_delete_file(file)
     }
 
-    fn share_file(&mut self, file: &str, version: Option<&str>, to: ShareTo, text: &str) -> Result<(), String> {
-        self.write_share_file(file, version, to, text)
+    fn share_file(&mut self, file: &str, version: Option<&str>, channel: &str, text: &str) -> Result<(), String> {
+        self.write_share_file(file, version, channel, text)
     }
 
     fn create_request(&mut self, kind: &str, params: Value) -> Result<(), String> {
@@ -4242,8 +4242,8 @@ impl Board for FixtureBoard {
         self.fixture_read_channel(channel)
     }
     // vel29-term2 (MB-827; sidebar_groups.rs): your groups, joining and leaving, Browse
-    fn create_group(&mut self, name: &str, channel: Option<&str>) -> Result<(), String> {
-        self.fixture_create_group(name, channel)
+    fn create_group(&mut self, name: &str) -> Result<Group, String> {
+        self.fixture_create_group(name)
     }
     fn rename_group(&mut self, group: &str, name: &str) -> Result<(), String> {
         self.fixture_rename_group(group, name)
@@ -4257,8 +4257,8 @@ impl Board for FixtureBoard {
     fn move_group(&mut self, group: &str, after: Option<&str>) -> Result<(), String> {
         self.fixture_move_group(group, after)
     }
-    fn move_channel(&mut self, channel: &str, spot: &Spot) -> Result<(), String> {
-        self.fixture_move_channel(channel, spot)
+    fn move_channel(&mut self, channel: &str, group: Option<&str>, after: Option<&str>) -> Result<(), String> {
+        self.fixture_move_channel(channel, group, after)
     }
     fn join_channel(&mut self, channel: &str) -> Result<(), String> {
         self.fixture_join_channel(channel)
@@ -4266,8 +4266,11 @@ impl Board for FixtureBoard {
     fn leave_channel(&mut self, channel: &str) -> Result<(), String> {
         self.fixture_leave_channel(channel)
     }
-    fn browse(&self, query: &str) -> (Vec<Channel>, ListLoad) {
-        (self.fixture_browse(query), ListLoad::Loaded)
+    fn browsed(&self, query: &str) -> Option<Vec<Channel>> {
+        Some(self.fixture_browse(query))
+    }
+    fn browse_load(&self, _query: &str) -> ListLoad {
+        ListLoad::Loaded
     }
     fn archive_project(&mut self, key: &str, archive: bool) -> Result<(), String> {
         self.write_archive_project(key, archive)

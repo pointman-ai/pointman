@@ -14,7 +14,7 @@ use crate::pb::__buffa::oneof::block::Family as F;
 use crate::pb::__buffa::oneof::file::Kind as K;
 use crate::pb::{
     CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, Linked, ListPostsResponse,
-    ListThreadFilesResponse, Note, Post, Rendition, ThreadFile,
+    ChannelFile as ThreadFile, ListChannelFilesResponse as ListThreadFilesResponse, Note, Post, Rendition,
 };
 use crate::{FixtureBoard, from};
 

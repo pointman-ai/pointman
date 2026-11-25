@@ -473,7 +473,7 @@ impl TodayFixture {
             let (d, todos) = PAST.iter().find(|(d, _)| ymd(d.0, d.1, d.2) == day)?;
             let at = format!("{:04}-{:02}-{:02}T17:00:00Z", d.0, d.1, d.2);
             let open = todos.iter().enumerate().filter(|(_, t)| !t.1).map(|(n, t)| todo(&format!("todo_9{n}"), t.0, None)).collect();
-            let done = todos.iter().enumerate().filter(|t| t.1).map(|(n, t)| todo(&format!("todo_9{n}"), t.0, Some(&at))).collect();
+            let done = todos.iter().enumerate().filter(|(_, t)| t.1).map(|(n, t)| todo(&format!("todo_9{n}"), t.0, Some(&at))).collect();
             (*d, open, done)
         };
         Some(from(json!({"day": date(d), "open": open, "done": done})))

@@ -115,7 +115,7 @@ pub fn running_run(lines: &[StatusLine], thread: &str) -> Option<String> {
 
 /// The request for each write, as the Mac app sends them.
 pub fn rename_request(thread: &str, title: &str) -> serde_json::Value {
-    serde_json::json!({"channel": {"id": thread}, "title": title})
+    serde_json::json!({"channel": {"id": thread}, "name": title, "updateMask": "name"})
 }
 
 pub fn archive_request(thread: &str) -> serde_json::Value {
@@ -345,16 +345,11 @@ impl FixtureBoard {
 
     /// The fixture's unread mentions of you in a thread (none: in its channel's threads): their posts that @mention you,
     /// while they show @N; the oldest.
-    pub(crate) fn find_mention_now(&mut self, channel: &str, thread: &str) {
+    pub(crate) fn find_mention_now(&mut self, channel: &str) {
         let me = format!("@{}", crate::Board::me(self));
-        let threads: Vec<String> = self
-            .threads
-            .iter()
-            .filter(|(c, t)| t.mentions > 0 && if thread.is_empty() { c == channel } else { t.id == thread })
-            .map(|t| t.id.clone())
-            .collect();
+        let threads: Vec<String> = self.channels.iter().filter(|t| t.mentions > 0 && t.id == channel).map(|t| t.id.clone()).collect();
         let found = threads.iter().find_map(|t| crate::Board::posts(self, t).iter().find(|p| crate::post_text(p).contains(&me)).map(|p| p.id.clone()));
-        let key = mention_key(channel, thread).to_string();
+        let key = channel.to_string();
         self.lists.mentions.retain(|(t, _)| *t != key);
         self.lists.mentions.push((key, Ok(found)));
         self.changes += 1;
