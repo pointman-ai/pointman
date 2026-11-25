@@ -493,9 +493,9 @@ mod tests {
     #[test]
     fn the_rows_find_by_what_is_typed_and_keep_their_numbers() {
         let titles = |q: &str| refs(q).rows().into_iter().map(|(n, r)| (n, r.title.clone())).collect::<Vec<_>>();
-        assert_eq!(titles(""), [(1, "Relay".to_string()), (2, "#planning".to_string())]);
-        assert_eq!(titles("plan"), [(2, "#planning".to_string())], "its number stays 2");
-        assert_eq!(titles("channel"), [(2, "#planning".to_string())], "its kind is found too");
+        assert_eq!(titles(""), [(1, "Relay".to_string()), (2, "planning".to_string())]);
+        assert_eq!(titles("plan"), [(2, "planning".to_string())], "its number stays 2");
+        assert_eq!(titles("channel"), [(2, "planning".to_string())], "its kind is found too");
         assert!(titles("nothing").is_empty());
     }
 }

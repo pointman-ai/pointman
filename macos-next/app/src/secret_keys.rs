@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(phase(&fixture, next_reply::vault::VAULT, "GRAFANA_API_KEY"), Phase::Hidden, "never shown, let go");
     }
 
-    /// A chip's own presses: a click reveals it, Copy copies it, the eye hides it; leaving the thread hides it too.
+    /// A chip's own presses: a click reveals it, Copy copies it, the eye hides it; leaving the channel hides it too.
     #[gpui::test]
     fn a_chips_click_copy_and_hide(cx: &mut TestAppContext) {
         let (root, cx, fixture, thread, _) = window(cx);
@@ -209,9 +209,9 @@ mod tests {
         emit(&root, cx, ev(SecretAct::Hide));
         assert_eq!(phase(&fixture, &post, "LINEAR_KEY"), Phase::Hidden);
         emit(&root, cx, ev(SecretAct::Reveal));
-        let other = root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref().is_some_and(|t| t != thread))).expect("another thread");
-        root.update(cx, |r, _| r.open_item(other));
+        let other = fixture.borrow().channels().into_iter().map(|c| c.id).find(|c| *c != thread).expect("another channel");
+        root.update(cx, |r, _| r.open_place(crate::sidebar::Place::Channel(other)));
         draw(cx);
-        assert_eq!(phase(&fixture, &post, "LINEAR_KEY"), Phase::Hidden, "left the thread: hidden");
+        assert_eq!(phase(&fixture, &post, "LINEAR_KEY"), Phase::Hidden, "left the channel: hidden");
     }
 }
