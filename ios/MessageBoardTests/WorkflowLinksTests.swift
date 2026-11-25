@@ -174,7 +174,7 @@ final class WorkflowLinksTests: XCTestCase {
     func testALogsLinesOpenWhatTheyName() {
         let line = WorkflowLogLinks.linked(Workflows.stepLine("posted post 1234 and woke @scene"))
         let links = line.runs.compactMap { run in run.link.map { ($0.absoluteString, String(line[run.range].characters)) } }
-        XCTAssertEqual(links.map(\.0), ["pointman://message/1234", "pointman://member/scene"])
+        XCTAssertEqual(links.map(\.0), ["pointman://post/1234", "pointman://member/scene"])
         XCTAssertEqual(links.first?.1, "post 1234")
         let waiting = WorkflowRun(id: 3, state: "waiting", startedAt: 0, waiting: .object(["ask": .string("post_77"), "step": .string("ask_1")]))
         XCTAssertEqual(waiting.waitingPost, 77)
