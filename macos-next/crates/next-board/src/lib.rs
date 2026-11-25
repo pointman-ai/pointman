@@ -54,6 +54,7 @@ pub mod search;
 // dd-chips (VEL-102): secrets' pointers in posts, and their chips
 pub mod secrets;
 pub mod profiles;
+pub mod project_channels;
 pub mod project_writes;
 pub mod followed;
 pub mod sidebar_groups;
@@ -749,6 +750,16 @@ pub trait Board {
     }
     /// how far that has got
     fn browse_load(&self, _query: &str) -> ListLoad {
+        ListLoad::Loading
+    }
+    /// A project's open channels (by its id or key), newest activity first: those linked to it or to an item under it,
+    /// and those with a post about one (ListChannels' `item`); yours or not. None until core has answered; a live board
+    /// asks it the first time, and again once a channel has changed.
+    fn project_channels(&self, _project: &str) -> Option<Vec<Channel>> {
+        None
+    }
+    /// how far that has got
+    fn project_channels_load(&self, _project: &str) -> ListLoad {
         ListLoad::Loading
     }
     /// the Inbox: threads with something new for you
@@ -4288,6 +4299,12 @@ impl Board for FixtureBoard {
     }
     fn leave_channel(&mut self, channel: &str) -> Result<(), String> {
         self.fixture_leave_channel(channel)
+    }
+    fn project_channels(&self, project: &str) -> Option<Vec<Channel>> {
+        Some(self.fixture_project_channels(&self.key_of(project)))
+    }
+    fn project_channels_load(&self, _project: &str) -> ListLoad {
+        ListLoad::Loaded
     }
     fn browsed(&self, query: &str) -> Option<Vec<Channel>> {
         Some(self.fixture_browse(query))
