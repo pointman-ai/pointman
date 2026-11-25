@@ -4701,8 +4701,7 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear());
         let open = |cx: &mut gpui::VisualTestContext, t: &str| {
             root.update(cx, |r, cx| {
-                let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t)).expect(t);
-                r.open_item(ix);
+                r.open_place(Place::Channel(t.into()));
                 cx.notify();
             });
             cx.run_until_parked();
@@ -4749,8 +4748,7 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear());
         let open = |cx: &mut gpui::VisualTestContext, t: &str| {
             root.update(cx, |r, cx| {
-                let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t)).expect(t);
-                r.open_item(ix);
+                r.open_place(Place::Channel(t.into()));
                 cx.notify();
             });
             cx.run_until_parked();
