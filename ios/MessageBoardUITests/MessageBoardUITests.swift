@@ -27,7 +27,7 @@ func resetLayout(server: String, token: String, file: StaticString = #filePath, 
         _ = done.wait(timeout: .now() + 10)
         return out
     }
-    let empty: [String: Any] = ["tab": 0, "tabs": [["title": "Panes", "root": ["pane": ["kind": "thread"]]]]]
+    let empty: [String: Any] = ["tab": 0, "tabs": [["title": "Panes", "root": ["pane": ["kind": "channel"]]]]]
     var status = 0
     for _ in 0..<2 where status != 200 {          // once more when another write moved the version (409)
         let version = (call("GET", nil).1["layout"] as? [String: Any])?["version"] as? Int ?? 0
@@ -158,26 +158,25 @@ final class MessageBoardUITests: XCTestCase {
         return blocks
     }
 
-    /// Starts a channel in #general (CreateThread, as DAILIES_TOKEN or another token): its id, `thr_12`.
+    /// Makes a channel with its first post (CreateChannel, as DAILIES_TOKEN or another token, who's in it): its id, `ch_12`.
     @discardableResult
-    private func newChannel(_ title: String, _ text: String, files: [String] = [], token: String? = nil) throws -> String {
-        let made = try api(try v1("threads"), ["channel": ["id": "ch_1"], "title": title, "blocks": blocks(text, files: files)],
-                           token: token)
-        return try XCTUnwrap((made["thread"] as? [String: Any])?["id"] as? String, "\(made)")
+    private func newChannel(_ name: String, _ text: String, files: [String] = [], token: String? = nil) throws -> String {
+        let made = try api(try v1("channels"), ["name": name, "blocks": blocks(text, files: files)], token: token)
+        return try XCTUnwrap((made["channel"] as? [String: Any])?["id"] as? String, "\(made)")
     }
 
-    /// A reply in a channel (CreatePost): its id, `post_12`. `sideOf`: answering that post, in its thread.
+    /// A post in a channel (CreatePost): its id, `post_12`. `root`: a reply to that post, in its thread.
     @discardableResult
     private func reply(_ channel: String, _ text: String, inThread root: String? = nil, token: String? = nil) throws -> String {
-        var body: [String: Any] = ["thread": ["id": channel], "blocks": blocks(text)]
-        if let root { body["replyTo"] = ["id": root]; body["sideOf"] = ["id": root] }
+        var body: [String: Any] = ["blocks": blocks(text)]
+        if let root { body["replyTo"] = ["id": root]; body["inThread"] = ["id": root] } else { body["channel"] = ["id": channel] }
         let made = try api(try v1("posts"), body, token: token)
         return try XCTUnwrap((made["post"] as? [String: Any])?["id"] as? String, "\(made)")
     }
 
     /// A page of a channel's posts (ListPosts): each one's id (`post_12`) and its words, its first text block's.
     private func posts(_ channel: String, _ query: String) throws -> [(id: String, text: String)] {
-        let page = try get(try v1("posts?thread=\(channel)&" + query))
+        let page = try get(try v1("posts?channel=\(channel)&" + query))
         return (page["posts"] as? [[String: Any]] ?? []).map { p in
             let words = (p["blocks"] as? [[String: Any]] ?? []).lazy.compactMap { ($0["text"] as? [String: Any])?["markdown"] as? String }.first
             return ((p["id"] as? String) ?? "", words ?? "")
@@ -194,13 +193,24 @@ final class MessageBoardUITests: XCTestCase {
         field.typeText(text)
     }
 
-    private func openGeneral(_ app: XCUIApplication) {
-        // the app opens on Today: the channels are the Board tab's (the iPad's sidebar has them anyway)
-        if UIDevice.current.userInterfaceIdiom == .phone, app.tabBars.buttons["Board"].waitForExistence(timeout: 15) {
-            app.tabBars.buttons["Board"].tap()
+    /// The Board: your channels.
+    private func openBoard(_ app: XCUIApplication) {
+        // the app opens on Today: the channels are the Board tab's (the iPad's sidebar has it as a row)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            if app.tabBars.buttons["Board"].waitForExistence(timeout: 15) { app.tabBars.buttons["Board"].tap() }
+        } else {
+            let row = app.descendants(matching: .any)["sidebar-board"].firstMatch
+            if row.waitForExistence(timeout: 15) { row.tap() }
         }
-        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
-        app.staticTexts["general"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["browse-channels"].firstMatch.waitForExistence(timeout: 15), "your channels")
+    }
+
+    /// Opens a channel of yours from the Board, by its name.
+    private func openChannel(_ app: XCUIApplication, _ name: String) {
+        openBoard(app)
+        let row = app.staticTexts[name].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), name)
+        row.tap()
     }
 
     /// Each tab in each look (James, 649 [1987]): Today, Board, a channel, Inbox and Machines on
@@ -265,17 +275,13 @@ final class MessageBoardUITests: XCTestCase {
             sleep(2)
             shot(app, "palette-\(name)-today")
             app.tabBars.buttons["Board"].tap()
-            let oldChannel = app.staticTexts["board-eng"].firstMatch
-            if oldChannel.waitForExistence(timeout: 5) {
-                oldChannel.tap()
-                sleep(2)
+            sleep(2)
+            shot(app, "palette-\(name)-board")
+            let channel = app.staticTexts["UI/UX"].firstMatch
+            if channel.waitForExistence(timeout: 5) {
+                channel.tap()
+                sleep(3)
                 shot(app, "palette-\(name)-channel")
-                let channel = app.staticTexts["UI/UX"].firstMatch
-                if channel.waitForExistence(timeout: 5) {
-                    channel.tap()
-                    sleep(3)
-                    shot(app, "palette-\(name)-thread")
-                }
             }
             app.tabBars.buttons["Inbox"].tap()
             sleep(2)
@@ -311,9 +317,9 @@ final class MessageBoardUITests: XCTestCase {
             app.tabBars.buttons["Board"].tap()
             sleep(2)
             shot(app, "\(look)-board")
-            let oldChannel = app.cells.firstMatch
-            if oldChannel.waitForExistence(timeout: 5) {
-                oldChannel.tap()
+            let channel = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'channel-'")).firstMatch
+            if channel.waitForExistence(timeout: 5) {
+                channel.tap()
                 sleep(2)
                 shot(app, "\(look)-channel")
             }
@@ -324,7 +330,7 @@ final class MessageBoardUITests: XCTestCase {
             if post.waitForExistence(timeout: 5) {
                 post.tap()
                 sleep(3)
-                shot(app, "\(look)-thread")
+                shot(app, "\(look)-inbox-post")
                 app.navigationBars.buttons.element(boundBy: 0).tap()
             }
             app.tabBars.buttons["Machines"].tap()
@@ -433,7 +439,7 @@ final class MessageBoardUITests: XCTestCase {
     func testSecretRequestCard() throws {
         guard let channel = env["DAILIES_SECRET_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_SECRET_THREAD") }
         let name = env["DAILIES_SECRET_NAME"] ?? "GRAFANA_API_KEY"
-        let app = try launch(["-DailiesThread", channel])
+        let app = try launch(["-DailiesChannel", channel])
         let add = app.buttons["secret-request-add"].firstMatch
         XCTAssertTrue(scroll(app, to: add), "the request's card has Add it")
         shot(app, "secret-request-1-card")
@@ -556,7 +562,7 @@ final class MessageBoardUITests: XCTestCase {
                 quiet.tap()
                 XCTAssertTrue(app.staticTexts["No comments yet"].firstMatch.waitForExistence(timeout: 10))
                 sleep(1)
-                shot(app, "\(look)-card-no-thread")
+                shot(app, "\(look)-card-no-channel")
             }
             app.terminate()
         }
@@ -566,20 +572,27 @@ final class MessageBoardUITests: XCTestCase {
     /// under the keyboard (channel 1018 [2216]). A 201-character title is one core refuses.
     func testNewChannelErrorShows() throws {
         let app = try launch()
-        app.tabBars.buttons["Board"].tap()
-        let add = app.buttons["board-add"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 15))
-        add.tap()
-        app.buttons["New thread"].firstMatch.tap()
-        let title = app.textViews["thread-title-field"].exists ? app.textViews["thread-title-field"] : app.textFields["thread-title-field"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        title.typeText(String(repeating: "long title ", count: 19))
-        app.buttons["thread-post"].firstMatch.tap()
+        openBoard(app)
+        let name = newChannelSheet(app)
+        name.typeText(String(repeating: "long title ", count: 19))
+        app.buttons["channel-create"].firstMatch.tap()
         let error = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'at most 200'")).firstMatch
         XCTAssertTrue(error.waitForExistence(timeout: 10))
         XCTAssertTrue(error.isHittable, "the error should be on screen without scrolling")
         XCTAssertTrue(error.label.contains("200"), "core's own reason: \(error.label)")
-        shot(app, "new-thread-error")
+        shot(app, "new-channel-error")
+    }
+
+    /// The Board's + › New Channel: its sheet's name field.
+    private func newChannelSheet(_ app: XCUIApplication) -> XCUIElement {
+        let add = app.buttons["board-add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        add.tap()
+        app.buttons["New Channel"].firstMatch.tap()
+        let name = app.textFields["channel-name-field"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        return name
     }
 
     // MARK: the Gantt view (MB-81)
@@ -762,21 +775,14 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "pair-a-device")
     }
 
-    func testStartChannelThenReply() throws {
+    func testMakeAChannelThenPost() throws {
         let app = try launch()
-        openGeneral(app)
-        let new = app.buttons["new-thread"]
-        XCTAssertTrue(new.waitForExistence(timeout: 10))
-        shot(app, "channel-threads")
-        new.tap()
-        let title = "Thread \(stamp())"
-        let titleField = app.textFields["thread-title-field"]
-        XCTAssertTrue(titleField.waitForExistence(timeout: 5))
-        // a draft kept from a post that failed (testNewThreadErrorShows leaves one) goes first
-        typeAfresh(titleField, title)
-        typeAfresh(app.textFields["thread-body-field"], "What do we think of the loft lighting?")
-        shot(app, "new-thread")
-        app.buttons["thread-post"].tap()
+        openBoard(app)
+        shot(app, "board")
+        let field = newChannelSheet(app), title = "Channel \(stamp())"
+        typeAfresh(field, title)
+        shot(app, "new-channel")
+        app.buttons["channel-create"].tap()
         // lands in the new channel
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
         let composer = app.textFields["composer"]
@@ -786,7 +792,7 @@ final class MessageBoardUITests: XCTestCase {
         app.buttons["send"].tap()
         let reply = app.staticTexts["Replying to myself"]
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
-        shot(app, "thread-with-reply")
+        shot(app, "channel-with-post")
         // react to it
         sleep(2)
         let thumbs = app.buttons["👍"].firstMatch
@@ -799,10 +805,10 @@ final class MessageBoardUITests: XCTestCase {
         thumbs.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '👍 1'")).firstMatch
             .waitForExistence(timeout: 10))
-        // back in the channel, the thread is listed with its reply
+        // back on the Board, the channel is listed
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
-        shot(app, "channel-after-reply")
+        shot(app, "board-after-post")
     }
 
     /// A long reply, typed on the keyboard and sent, leaves the box empty (James on the iPad, 1018
@@ -833,7 +839,7 @@ final class MessageBoardUITests: XCTestCase {
         let id = try newChannel("Folded \(stamp())", "Two long posts")
         try reply(id, plain, token: other)
         try reply(id, "The post below them")
-        let app = try launch(["-DailiesThread", String(id.split(separator: "_").last ?? "")])
+        let app = try launch(["-DailiesChannel", String(id.split(separator: "_").last ?? "")])
         // gtm's arrives while the channel is open, as it did for James: it glows for a moment, then folds
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Plain:'")).firstMatch.waitForExistence(timeout: 15))
         sleep(2)
@@ -844,7 +850,7 @@ final class MessageBoardUITests: XCTestCase {
             let post = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
             XCTAssertTrue(scroll(app, to: post), start)
             sleep(1)
-            shot(app, "folded-\(n)-a-thread")
+            shot(app, "folded-\(n)-a-channel")
             post.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 1.2)
             XCTAssertTrue(app.buttons["Copy link"].waitForExistence(timeout: 5), "the long-press menu is open")
             sleep(1)
@@ -864,7 +870,7 @@ final class MessageBoardUITests: XCTestCase {
             + "```\ndiff --git a/x b/x\n@@ -1,2 +1,2 @@\n-let old = 1\n+let new = 2\n```"
         let channel = String(try newChannel("Code \(stamp())", post).split(separator: "_").last ?? "")
         for name in ["dawn", "pulse", "catppuccin-mocha", "hackerman"] {
-            let app = try launch(["-DailiesThread", channel, "-look", name, "-themesEarned", "dusk,aurora,loft"])
+            let app = try launch(["-DailiesChannel", channel, "-look", name, "-themesEarned", "dusk,aurora,loft"])
             let copy = app.buttons["copy-code"].firstMatch
             XCTAssertTrue(copy.waitForExistence(timeout: 15), "a code block has Copy")
             sleep(1)
@@ -880,7 +886,7 @@ final class MessageBoardUITests: XCTestCase {
 
     private func longReply(_ args: [String] = []) throws {
         let channel = try XCTUnwrap(try newChannel("Long \(stamp())", "Somewhere to reply").split(separator: "_").last.map(String.init))
-        let app = try launch(["-DailiesThread", channel] + args)
+        let app = try launch(["-DailiesChannel", channel] + args)
         let composer = app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         composer.tap()
@@ -899,7 +905,7 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "long-reply-typed")
         app.buttons["send"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'truly amazing and useful'")).firstMatch
-            .waitForExistence(timeout: 10), "the reply is in the thread")
+            .waitForExistence(timeout: 10), "the reply is in the channel")
         for _ in 0..<4 {                     // and the box stays empty, not just for a moment
             let value = composer.value as? String ?? ""
             XCTAssertTrue(value.isEmpty || value == "Reply", "the box still has: \(value.suffix(60))")
@@ -916,12 +922,10 @@ final class MessageBoardUITests: XCTestCase {
         let title = "Link \(stamp())"
         try newChannel(title, "Look at messageboard://asset/\(asset) please")
         let app = try launch()
-        openGeneral(app)
-        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
-        app.staticTexts[title].tap()
+        openChannel(app, title)
         let link = app.links.containing(NSPredicate(format: "label CONTAINS '↗'")).firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 10))
-        shot(app, "link-in-thread")
+        shot(app, "link-in-channel")
         link.tap()
         XCTAssertTrue(app.staticTexts["Notes"].waitForExistence(timeout: 10))
     }
@@ -936,9 +940,7 @@ final class MessageBoardUITests: XCTestCase {
         let title = "Swipe \(stamp())"
         try newChannel(title, "three frames", files: files)
         let app = try launch()
-        openGeneral(app)
-        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
-        app.staticTexts[title].tap()
+        openChannel(app, title)
         let first = app.buttons["attachment-\(ids[0])"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         first.tap()
@@ -978,9 +980,7 @@ final class MessageBoardUITests: XCTestCase {
         let channel = try newChannel(title, "anyone around?")
         try reply(channel, "here", token: other)
         let app = try launch()
-        openGeneral(app)
-        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
-        app.staticTexts[title].tap()
+        openChannel(app, title)
         let composer = app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         composer.tap()
@@ -989,26 +989,25 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         let them = try XCTUnwrap(try handle(token: other))   // whoever the other token is
         XCTAssertEqual(first.identifier, "mention-\(them)")
-        XCTAssertTrue(first.label.contains("Posted in this thread"), first.label)
+        XCTAssertTrue(first.label.contains("Posted in this channel"), first.label)
         shot(app, "mention-active-here")
         first.tap()
         XCTAssertEqual(composer.value as? String, "@\(them) ")
     }
 
-    /// Live updates: a thread someone else starts shows up in the open channel, and their reply
+    /// Live updates: a channel you make elsewhere shows up in your list, and someone else's post
     /// in the open channel, without waiting for a poll. Needs DAILIES_OTHER_TOKEN.
-    func testNewChannelsAndRepliesAppearLive() throws {
+    func testNewChannelsAndPostsAppearLive() throws {
         guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
         // TEST_RUNNER_DAILIES_LIVE_EVENTS=0: without API v1's events, to compare (replies then wait for the reload)
         let app = try launch(env["DAILIES_LIVE_EVENTS"] == "0" ? ["-MBLiveEvents", "NO"] : [])
-        openGeneral(app)
-        XCTAssertTrue(app.buttons["new-thread"].waitForExistence(timeout: 10))
+        openBoard(app)
         sleep(2)   // let the first long poll settle
         let title = "Live \(stamp())"
-        let channel = try newChannel(title, "from the other side", token: other)
+        let channel = try newChannel(title, "from another device")
         var t = Date()
-        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 3), "new thread didn't appear within 3 s")
-        print(String(format: "LIVE-LATENCY thread %.2fs", Date().timeIntervalSince(t)))
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 3), "new channel didn't appear within 3 s")
+        print(String(format: "LIVE-LATENCY channel %.2fs", Date().timeIntervalSince(t)))
         app.staticTexts[title].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10))
         sleep(2)
@@ -1030,9 +1029,9 @@ final class MessageBoardUITests: XCTestCase {
         guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
         let n = stamp()
         let words = "The posts on screen stay where they are while someone else's lands below, out of sight until you go down."
-        let channel = try newChannel("Stays put \(n)", "A long thread to read at its end.")
+        let channel = try newChannel("Stays put \(n)", "A long channel to read at its end.")
         for i in 1...12 { try reply(channel, "Reply \(i) of \(n). " + Array(repeating: words, count: 3).joined(separator: " ")) }
-        let app = try launch(["-DailiesThread", String(channel.dropFirst(4))])
+        let app = try launch(["-DailiesChannel", String(channel.dropFirst(4))])
         func post(_ prefix: String) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
         }
@@ -1069,17 +1068,15 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "own-post-at-end")
     }
 
-    /// The engagement log (thread 9495): a thread's row in its channel's list still opens it now its tap also says
+    /// The engagement log (channel 9495): a channel's row in your list still opens it now its tap also says
     /// where the visit came from, and the channel is there again after the background (core logs a visit from the
     /// list closed on going away, and one after; its engagement table says so, outside this test).
     func testChannelFromTheListOpens() throws {
         let title = "Visit \(stamp())"
         try newChannel(title, "read me through")
         let app = try launch()
-        openGeneral(app)
-        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
-        app.staticTexts[title].tap()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10), "the list's row opens its thread")
+        openChannel(app, title)
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10), "the list's row opens its channel")
         sleep(6)
         XCUIDevice.shared.press(.home)
         sleep(3)
@@ -1096,8 +1093,8 @@ final class MessageBoardUITests: XCTestCase {
     func testRepliesWhileAwayShowOnReturn() throws {
         guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
         let title = "Away \(stamp())"
-        let id = try newChannel(title, "before you went", token: other)
-        let app = try launch(["-DailiesThread", String(id.split(separator: "_").last ?? "")])
+        let id = try newChannel(title, "before you went")
+        let app = try launch(["-DailiesChannel", String(id.split(separator: "_").last ?? "")])
         XCTAssertTrue(app.staticTexts["before you went"].waitForExistence(timeout: 15))
         sleep(2)
         XCUIDevice.shared.press(.home)
@@ -1124,7 +1121,7 @@ final class MessageBoardUITests: XCTestCase {
         let folder = app.cells.containing(NSPredicate(format: "label CONTAINS 'files ·'")).firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 10))
         folder.press(forDuration: 1.0)
-        let sync = app.buttons["Auto-sync to a thread…"]
+        let sync = app.buttons["Auto-sync to a channel…"]
         XCTAssertTrue(sync.waitForExistence(timeout: 5))
         sync.tap()
         XCTAssertTrue(app.buttons["sync-create"].waitForExistence(timeout: 5))
@@ -1132,7 +1129,7 @@ final class MessageBoardUITests: XCTestCase {
         app.buttons["sync-create"].tap()
         // lands in the new channel, marked as synced
         XCTAssertTrue(app.staticTexts["Auto-synced from the Mac"].waitForExistence(timeout: 10))
-        shot(app, "synced-thread")
+        shot(app, "synced-channel")
         app.buttons["Stop"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Stopped auto-syncing'"))
             .firstMatch.waitForExistence(timeout: 10))
@@ -1187,7 +1184,7 @@ final class MessageBoardUITests: XCTestCase {
         discussion.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'window light'")).firstMatch
             .waitForExistence(timeout: 10))
-        shot(app, "note-thread")
+        shot(app, "note-channel")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 1).tap()   // ⋯ menu
         let copy = app.buttons["copy-link"]
@@ -1210,7 +1207,7 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Moved to'")).firstMatch
             .waitForExistence(timeout: 15))
         shot(app, "followed-move")
-        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
+        openBoard(app)
     }
 
 
@@ -1305,11 +1302,11 @@ final class MessageBoardUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 4)
     }
 
-    /// Motion, for a screen recording (DAILIES_MOTION set, DAILIES_THREAD open): send a reply, then
+    /// Motion, for a screen recording (DAILIES_MOTION set, DAILIES_CHANNEL open): send a reply, then
     /// wait while someone else's post arrives (posted from outside the test).
     func testMotionDemo() throws {
         guard env["DAILIES_MOTION"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_MOTION=1") }
-        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let composer = app.descendants(matching: .any)["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 15))
         Thread.sleep(forTimeInterval: 2)
@@ -1319,20 +1316,17 @@ final class MessageBoardUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 12)
     }
 
-    /// A long thread opened from its channel's list again and again, then scrolled hard (with
+    /// A long channel opened from your list again and again, then scrolled hard (with
     /// DAILIES_PERF set): each open logs "PERF channel … from cache" after the first, so the median and
     /// p95 of a tap → channel come from one run, and the scrolling is for Animation Hitches (xctrace) to
-    /// record. DAILIES_PERF_CHANNEL and DAILIES_PERF_TITLE name the thread (eng, "Long thread"),
+    /// record. DAILIES_PERF_CHANNEL names the channel ("Long channel"),
     /// DAILIES_PERF_OPENS how many opens (25) and DAILIES_PERF_SWIPES how many flicks each way (12).
     func testChannelOpens() throws {
         guard env["DAILIES_PERF"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_PERF=1") }
         let opens = Int(env["DAILIES_PERF_OPENS"] ?? "") ?? 25
         let swipes = Int(env["DAILIES_PERF_SWIPES"] ?? "") ?? 12
         let app = try launch(["-DailiesTab", "board"])
-        let oldChannel = app.staticTexts[env["DAILIES_PERF_CHANNEL"] ?? "eng"].firstMatch
-        XCTAssertTrue(oldChannel.waitForExistence(timeout: 15))
-        oldChannel.tap()
-        let title = env["DAILIES_PERF_TITLE"] ?? "Long thread"
+        let title = env["DAILIES_PERF_CHANNEL"] ?? "Long channel"
         let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         let composer = app.descendants(matching: .any)["composer"]
         for _ in 0..<opens {
@@ -1352,16 +1346,12 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
-    /// The lists flicked through (with DAILIES_PERF set), for their FRAMES lines: a channel's threads
-    /// (DAILIES_PERF_LIST_CHANNEL, telemetry), then the Inbox, DAILIES_PERF_SWIPES flicks each way (6), twice.
+    /// The lists flicked through (with DAILIES_PERF set), for their FRAMES lines: your channels, then the Inbox, DAILIES_PERF_SWIPES flicks each way (6), twice.
     func testListScrolls() throws {
         guard env["DAILIES_PERF"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_PERF=1") }
         let swipes = Int(env["DAILIES_PERF_SWIPES"] ?? "") ?? 6
         let app = try launch(["-DailiesTab", "board"])
-        let oldChannel = app.staticTexts[env["DAILIES_PERF_LIST_CHANNEL"] ?? "telemetry"].firstMatch
-        XCTAssertTrue(scroll(app, to: oldChannel))
-        oldChannel.tap()
-        XCTAssertTrue(app.buttons["new-thread"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["browse-channels"].firstMatch.waitForExistence(timeout: 15))
         Thread.sleep(forTimeInterval: 2)
         for _ in 0..<2 {
             for _ in 0..<swipes { app.swipeUp(velocity: .fast) }
@@ -1375,16 +1365,13 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
-    /// Tap-to-content on James's paths (with DAILIES_PERF set): a channel, the biggest thread, a
+    /// Tap-to-content on James's paths (with DAILIES_PERF set): the biggest channel, a
     /// long channel scrolled hard, then the Inbox, each twice. The app logs each timing ("PERF …",
     /// Support/Perf.swift); scroll hitches are measured here.
     func testPerfTour() throws {
         guard env["DAILIES_PERF"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_PERF=1") }
         let app = try launch(["-DailiesTab", "board"])
         for round in 0..<2 {
-            let oldChannel = app.staticTexts["board-eng"].firstMatch
-            XCTAssertTrue(oldChannel.waitForExistence(timeout: 15))
-            oldChannel.tap()
             let big = app.staticTexts["Architecture"].firstMatch
             XCTAssertTrue(big.waitForExistence(timeout: 15))
             big.tap()
@@ -1404,7 +1391,6 @@ final class MessageBoardUITests: XCTestCase {
                 }
             }
             app.navigationBars.buttons.element(boundBy: 0).tap()
-            app.navigationBars.buttons.element(boundBy: 0).tap()
             app.tabBars.buttons["Inbox"].tap()
             Thread.sleep(forTimeInterval: 2)
             app.tabBars.buttons["Board"].tap()
@@ -1412,14 +1398,14 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
-    /// A post's actions on the phone (DAILIES_THREAD: a channel whose last post is someone else's,
+    /// A post's actions on the phone (DAILIES_CHANNEL: a channel whose last post is someone else's,
     /// "…swipe me right…"): scrolling still works with every post swipeable, swiping a post right
     /// puts its author's @handle in the reply box, and a long-press offers reply, copy and reactions.
     /// Videos play in the channel (MB-268): play starts one in its card, in its own shape; starting
     /// another stops the first; the expand button opens the file page. Needs a channel
-    /// (DAILIES_THREAD) with a vertical video post and then a wide one.
+    /// (DAILIES_CHANNEL) with a vertical video post and then a wide one.
     func testInlineVideo() throws {
-        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let plays = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'play-'"))
         let first = plays.element(boundBy: 0)
         _ = first.waitForExistence(timeout: 15)
@@ -1453,7 +1439,7 @@ final class MessageBoardUITests: XCTestCase {
     /// every command was taller than the room, so the list ran under the bars and pushed the box below the
     /// keyboard (iobugs, channel 7376).
     func testCommandsLeaveTheReplyBoxInView() throws {
-        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let box = app.descendants(matching: .any)["composer"]
         XCTAssertTrue(box.waitForExistence(timeout: 15))
         typeAfresh(box, "/")
@@ -1468,7 +1454,7 @@ final class MessageBoardUITests: XCTestCase {
     }
 
     func testPostActions() throws {
-        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let last = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swipe me right'")).firstMatch
         XCTAssertTrue(last.waitForExistence(timeout: 15))
         let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Post 1 from'")).firstMatch
@@ -1476,7 +1462,7 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(first.exists && first.isHittable, "scrolling up reaches the first posts")
         for _ in 0..<8 where !(last.exists && last.isHittable) { app.swipeUp() }
         XCTAssertTrue(last.isHittable, "scrolling down reaches the last post")
-        shot(app, "post-actions-1-thread")
+        shot(app, "post-actions-1-channel")
         XCTAssertFalse(app.buttons["jump-to-latest"].exists, "at the bottom, no jump-to-latest button")
 
         let start = last.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
@@ -1511,24 +1497,23 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
-    /// The iPad: three columns. Picking a channel lists its threads in the middle; picking a thread
-    /// opens it on the right; it holds in portrait. Run on an iPad simulator.
+    /// The iPad: three columns. The sidebar's Board lists your channels in the middle; picking one opens it on the
+    /// right; it holds in portrait. Run on an iPad simulator.
     func testIPadColumns() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = try launch()
-        let oldChannel = app.staticTexts["board-eng"]
-        XCTAssertTrue(oldChannel.waitForExistence(timeout: 15), "the sidebar lists the channels")
-        XCTAssertTrue(app.descendants(matching: .any)["sidebar-inbox"].exists)
+        let inbox = app.descendants(matching: .any)["sidebar-inbox"]
+        XCTAssertTrue(inbox.waitForExistence(timeout: 15), "the sidebar")
         Thread.sleep(forTimeInterval: 1)
         shot(app, "ipad-1-inbox")
-        oldChannel.tap()
+        openBoard(app)
         let channel = app.staticTexts["UI/UX"]
-        XCTAssertTrue(channel.waitForExistence(timeout: 10), "the channel's threads, in the middle")
+        XCTAssertTrue(channel.waitForExistence(timeout: 10), "your channels, in the middle")
         channel.tap()
         let composer = app.descendants(matching: .any)["composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 10), "the thread, on the right")
-        XCTAssertTrue(oldChannel.exists, "the sidebar stays")
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "the channel, on the right")
+        XCTAssertTrue(inbox.exists, "the sidebar stays")
         // ⌘1–3 (Go menu) aren't checked here: with the on-screen keyboard up the simulator drops the ⌘
         XCUIDevice.shared.orientation = .portrait
         Thread.sleep(forTimeInterval: 2)
@@ -1570,7 +1555,7 @@ final class MessageBoardUITests: XCTestCase {
             for id in ["sidebar-today", "sidebar-needs-you", "sidebar-extensions"] {
                 XCTAssertTrue(any[id].waitForExistence(timeout: 15), id)
             }
-            XCTAssertTrue(app.staticTexts["general"].exists, "the Board's channels")
+            XCTAssertTrue(any["sidebar-board"].exists, "the Board's row")
             XCTAssertFalse(any["sidebar-inbox"].exists)
             XCTAssertFalse(any["sidebar-machines"].exists)
             shot(app, "default-sidebar")
@@ -1601,7 +1586,7 @@ final class MessageBoardUITests: XCTestCase {
     /// Several agents at work: one pill above the reply box that opens their rows (MB-629); typing closes
     /// it, and dragging the channel down puts the keyboard away. Needs a channel with 2+ running agents.
     func testSeveralAgentsWorking() throws {
-        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let summary = app.buttons["status-pill"]
         XCTAssertTrue(summary.waitForExistence(timeout: 15), "more than one agent: one pill")
         XCTAssertFalse(app.buttons["Stop"].exists, "their rows are closed")
@@ -1615,7 +1600,7 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "working-1-typing")
         channel.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))   // into the keyboard
         for _ in 0..<10 where keyboard.exists { Thread.sleep(forTimeInterval: 0.3) }
-        XCTAssertFalse(keyboard.exists, "dragging the thread down puts the keyboard away")
+        XCTAssertFalse(keyboard.exists, "dragging the channel down puts the keyboard away")
         composer.tap()
         composer.typeText("K")
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
@@ -1633,48 +1618,48 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "working-3-typing-again")
     }
 
-    /// A thread's keyboard (MB-630; James, channel 649 [20276]: "i cant collapse the keyboard in sub channels so they
+    /// A thread's keyboard (MB-630; James, channel 649 [20276]: "i cant collapse the keyboard in sub threads so they
     /// are very hard to read through"). Opened from its line under a post, it opens to read: the keyboard down and no "Also
     /// post in the channel" row. Typing in its reply box brings the keyboard up, with that row and the box above it;
     /// dragging the posts down puts it away, and so does a tap on them. On a thread of 14 replies made here: pushed
     /// in on the iPhone, beside its channel on the iPad. Screenshots of each step (light or dark, as the simulator is).
-    func testSideChannelPutsTheKeyboardAway() throws {
-        let id = try newChannel("Side keys \(stamp())", "Where should the relay go?")
+    func testAThreadPutsTheKeyboardAway() throws {
+        let id = try newChannel("Thread keys \(stamp())", "Where should the relay go?")
         let root = try reply(id, "Singapore, from the latency numbers.")
         for n in 1...14 {
-            try reply(id, "Side reply \(n) of 14: a line to scroll through.", inThread: root)
+            try reply(id, "Thread reply \(n) of 14: a line to scroll through.", inThread: root)
         }
         let n = String(id.split(separator: "_").last ?? "")
-        let app = try launch(["-DailiesThread", n])
+        let app = try launch(["-DailiesChannel", n])
         let line = app.descendants(matching: .any)["side-line"].firstMatch
         if UIDevice.current.userInterfaceIdiom == .pad {   // the iPad's columns open a channel from its link, once it's up
             XCTAssertTrue(app.descendants(matching: .any)["tiles"].firstMatch.waitForExistence(timeout: 60), "the iPad's tiles")
             sleep(5)                                    // the board's saved layout, in: it put back the empty panel
             for _ in 0..<3 {
-                app.open(URL(string: "messageboard://thread/\(n)")!)
+                app.open(URL(string: "messageboard://channel/\(n)")!)
                 if line.waitForExistence(timeout: 10) { sleep(2); if line.exists { break } }
             }
         }
         XCTAssertTrue(line.waitForExistence(timeout: 15), "the root's line: 14 replies")
         line.tap()
         let follow = app.descendants(matching: .any)["side-follow"].firstMatch
-        XCTAssertTrue(follow.waitForExistence(timeout: 10), "the side thread, open")
+        XCTAssertTrue(follow.waitForExistence(timeout: 10), "the thread, open")
         let composers = app.descendants(matching: .any).matching(identifier: "composer")
-        XCTAssertTrue(composers.matching(NSPredicate(format: "placeholderValue == %@", "Reply in the side thread")).firstMatch
+        XCTAssertTrue(composers.matching(NSPredicate(format: "placeholderValue == %@", "Reply in the thread")).firstMatch
             .waitForExistence(timeout: 5), "its reply box")
         // by its place among them (the iPad has the channel's too): its placeholder goes once there's text in it
-        let i = try XCTUnwrap(composers.allElementsBoundByIndex.firstIndex { $0.placeholderValue == "Reply in the side thread" })
+        let i = try XCTUnwrap(composers.allElementsBoundByIndex.firstIndex { $0.placeholderValue == "Reply in the thread" })
         let box = composers.element(boundBy: i)
         let also = app.descendants(matching: .any)["also-in-thread"].firstMatch
         let keyboard = app.keyboards.firstMatch
         let focused = { (box.value(forKey: "hasKeyboardFocus") as? Bool) ?? false }
-        let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Side reply 14 of 14'")).firstMatch
+        let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Thread reply 14 of 14'")).firstMatch
         XCTAssertTrue(newest.waitForExistence(timeout: 10), "at its newest reply")
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertFalse(keyboard.exists, "opened from its line: the keyboard stays down")
         XCTAssertFalse(focused(), "and its reply box doesn't take the keys")
-        XCTAssertFalse(also.exists, "reading: no Also post in the thread row")
-        shot(app, "side-keys-1-opened")
+        XCTAssertFalse(also.exists, "reading: no Also post in the channel row")
+        shot(app, "thread-keys-1-opened")
 
         /// a point in its posts, between its header and its reply box, and a drag from there down into the keyboard
         func posts() -> XCUICoordinate {
@@ -1684,28 +1669,28 @@ final class MessageBoardUITests: XCTestCase {
         box.tap()
         box.typeText("O")                               // typing brings up the on-screen keyboard
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        XCTAssertTrue(also.waitForExistence(timeout: 3), "writing: Also post in the thread")
+        XCTAssertTrue(also.waitForExistence(timeout: 3), "writing: Also post in the channel")
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertLessThanOrEqual(box.frame.maxY, keyboard.frame.minY + 1, "the reply box is above the keyboard")
-        XCTAssertLessThanOrEqual(also.frame.maxY, box.frame.minY + 1, "Also post in the thread over it")
-        XCTAssertGreaterThan(also.frame.minY, follow.frame.maxY, "under the side thread's header")
+        XCTAssertLessThanOrEqual(also.frame.maxY, box.frame.minY + 1, "Also post in the channel over it")
+        XCTAssertGreaterThan(also.frame.minY, follow.frame.maxY, "under the thread's header")
         XCTAssertLessThanOrEqual(newest.frame.maxY, also.frame.minY + 1, "the newest reply stays in view over them")
-        shot(app, "side-keys-2-typing")
+        shot(app, "thread-keys-2-typing")
         posts().press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: box.frame.midX, dy: app.frame.maxY - 10)))
         for _ in 0..<10 where keyboard.exists { Thread.sleep(forTimeInterval: 0.3) }
         XCTAssertFalse(keyboard.exists, "dragging the posts down puts the keyboard away")
         Thread.sleep(forTimeInterval: 0.5)
-        shot(app, "side-keys-3-dragged")
+        shot(app, "thread-keys-3-dragged")
 
         box.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()      // the cursor after the O
         box.typeText(XCUIKeyboardKey.delete.rawValue)   // the box empty again (an empty box's value is its placeholder),
-        for _ in 0..<3 where (box.value as? String) != "Reply in the side thread" {   // the keyboard up
+        for _ in 0..<3 where (box.value as? String) != "Reply in the thread" {   // the keyboard up
             Thread.sleep(forTimeInterval: 0.5)
             box.typeText(XCUIKeyboardKey.delete.rawValue)
         }
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        XCTAssertEqual(box.value as? String, "Reply in the side thread", "the box empty")
+        XCTAssertEqual(box.value as? String, "Reply in the thread", "the box empty")
         Thread.sleep(forTimeInterval: 0.8)
         posts().tap()
         for _ in 0..<10 where keyboard.exists { Thread.sleep(forTimeInterval: 0.3) }
@@ -1713,38 +1698,38 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertFalse(focused())
         for _ in 0..<5 where also.exists { Thread.sleep(forTimeInterval: 0.3) }
         XCTAssertFalse(also.exists, "the box empty and the keyboard down: the row's gone")
-        shot(app, "side-keys-4-tapped")
+        shot(app, "thread-keys-4-tapped")
     }
 
     /// A link to one of our docs opens in the app, in Safari's in-app view, rather than on GitHub
-    /// (James, 868 [1922]). Needs a channel with a post linking docs/dev/apps.md (DAILIES_THREAD).
+    /// (James, 868 [1922]). Needs a channel with a post linking docs/dev/apps.md (DAILIES_CHANNEL).
     func testDocLinkOpensInTheApp() throws {
-        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let link = app.links.matching(NSPredicate(format: "identifier CONTAINS 'docs/dev/apps.md'")).firstMatch
-        XCTAssertTrue(scroll(app, to: link), "the doc's link in the thread")
+        XCTAssertTrue(scroll(app, to: link), "the doc's link in the channel")
         link.tap()
         let close = app.buttons["Close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10), "the doc opens in the app, with Close")
         sleep(2)
         shot(app, "doc-in-app")
         close.tap()
-        XCTAssertTrue(link.waitForExistence(timeout: 5), "back in the thread")
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "back in the channel")
     }
 
     /// A file's version with a link (868 [1925]): "Open in Claude" (or Figma, or Open link) under its
-    /// card. Needs a channel (DAILIES_THREAD) whose file's version has a link.
+    /// card. Needs a channel (DAILIES_CHANNEL) whose file's version has a link.
     func testWorkLinkOnACard() throws {
-        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let link = app.links["work-link"].exists ? app.links["work-link"] : app.descendants(matching: .any)["work-link"]
         XCTAssertTrue(scroll(app, to: link), "the link under the card")
         shot(app, "work-link-card")
     }
 
     /// Tables in a channel, at the default text size and the largest (where each row stacks).
-    /// Needs a channel whose posts have markdown tables (DAILIES_THREAD).
+    /// Needs a channel whose posts have markdown tables (DAILIES_CHANNEL).
     func testTablesInAChannel() throws {
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
-            let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1", "-UIPreferredContentSizeCategoryName", size])
+            let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1", "-UIPreferredContentSizeCategoryName", size])
             // a cell reads with its column's header ("Run: Today (PyTorch)")
             let cell = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Today (PyTorch)'")).firstMatch
             for _ in 0..<8 where !(cell.exists && cell.isHittable) { app.swipeDown() }
@@ -1762,7 +1747,7 @@ final class MessageBoardUITests: XCTestCase {
         guard let channel = env["DAILIES_CODE_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_CODE_THREAD") }
         for (look, size) in [("dawn", "UICTContentSizeCategoryL"), ("pulse", "UICTContentSizeCategoryL"),
                              ("dawn", "UICTContentSizeCategoryAccessibilityXXXL")] {
-            let app = try launch(["-DailiesThread", channel, "-look", look, "-UIPreferredContentSizeCategoryName", size])
+            let app = try launch(["-DailiesChannel", channel, "-look", look, "-UIPreferredContentSizeCategoryName", size])
             let more = app.buttons["fold-post"].firstMatch           // the bash block is past the fold
             XCTAssertTrue(more.waitForExistence(timeout: 15))
             for _ in 0..<8 where !more.isHittable { app.swipeDown() }
@@ -1795,7 +1780,7 @@ final class MessageBoardUITests: XCTestCase {
     func testSettledDecisions() throws {
         guard let channel = env["DAILIES_DECISIONS_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_DECISIONS_THREAD") }
         for look in ["dawn", "pulse"] {
-            let app = try launch(["-DailiesThread", channel, "-look", look])
+            let app = try launch(["-DailiesChannel", channel, "-look", look])
             let cards = app.descendants(matching: .any).matching(identifier: "decision-card")
             XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 15))
             for _ in 0..<6 { app.swipeDown() }
@@ -1834,7 +1819,7 @@ final class MessageBoardUITests: XCTestCase {
               let other = env["DAILIES_OTHER_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_LATE_THREAD, _LATE_POST and _OTHER_TOKEN")
         }
-        let app = try launch(["-DailiesThread", channel, "-look", "dawn", "-MBLiveEvents", "NO"])
+        let app = try launch(["-DailiesChannel", channel, "-look", "dawn", "-MBLiveEvents", "NO"])
         let option = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Option 1:'")).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 15))
         try api(try v1("decisions/post_\(post):settle"), ["decision": ["id": "post_\(post)"], "choice": 2], token: other)
@@ -1848,7 +1833,7 @@ final class MessageBoardUITests: XCTestCase {
     /// /spawn: picking a machine shows its folders straight away; typing part of a path narrows
     /// them; a chip puts in the whole path. Needs a board whose machines have sessions in folders.
     func testSpawnSuggestsFolders() throws {
-        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let app = try launch(["-DailiesChannel", env["DAILIES_CHANNEL"] ?? "1"])
         let composer = app.descendants(matching: .any)["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 15))
         composer.tap()
@@ -1897,7 +1882,7 @@ final class MessageBoardUITests: XCTestCase {
         app.staticTexts["UI/UX overnight"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'the Mac at 02:10'")).firstMatch
             .waitForExistence(timeout: 10))
-        shot(app, "search-5-thread")
+        shot(app, "search-5-channel")
     }
 
     /// An agent's profile shows how it runs, and an owner edits it. Needs an agent @scene on the board
@@ -1947,7 +1932,7 @@ final class MessageBoardUITests: XCTestCase {
     /// Settings › Integrations › GitHub: the connected accounts, the repos and the channels following
     /// each; a channel follows a repo with a tap. Then a thread's GitHub pills show what each link is
     /// now. Needs a core with the GitHub App and installations for the workspace (a stand-in GitHub,
-    /// as in tests/test_github_app.py) and TEST_RUNNER_DAILIES_GH_THREAD, a channel with PR and issue links.
+    /// as in tests/test_github_app.py) and TEST_RUNNER_DAILIES_GH_CHANNEL, a channel with PR and issue links.
     func testGitHubSettingsAndPills() throws {
         let app = try launch()
         let settings = app.buttons["Settings"].firstMatch
@@ -1963,24 +1948,24 @@ final class MessageBoardUITests: XCTestCase {
         app.swipeUp()
         shot(app, "github-3-repos")
         repo.tap()
-        let oldChannel = app.buttons["#loft"]
-        XCTAssertTrue(oldChannel.waitForExistence(timeout: 5))
+        let channel = app.buttons["Loft"]
+        XCTAssertTrue(channel.waitForExistence(timeout: 5))
         if app.images["checkmark"].waitForExistence(timeout: 2) {      // from a run before: stop it first
-            oldChannel.tap()
+            channel.tap()
             XCTAssertTrue(app.images["checkmark"].waitForNonExistence(timeout: 10))
         }
-        oldChannel.tap()
+        channel.tap()
         XCTAssertTrue(app.images["checkmark"].waitForExistence(timeout: 10), "it follows now")
         shot(app, "github-4-follow")
         app.navigationBars.buttons.firstMatch.tap()
-        let followed = app.buttons.matching(NSPredicate(format: "label CONTAINS 'semantic-router' AND label CONTAINS '#loft'")).firstMatch
+        let followed = app.buttons.matching(NSPredicate(format: "label CONTAINS 'semantic-router' AND label CONTAINS 'Loft'")).firstMatch
         XCTAssertTrue(followed.waitForExistence(timeout: 5), "the list shows the channel")
         shot(app, "github-5-back")
-        if let channel = env["DAILIES_GH_THREAD"] {
+        if let pills = env["DAILIES_GH_CHANNEL"] {
             app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 5))
             app.buttons["Done"].firstMatch.tap()
-            app.open(URL(string: "messageboard://thread/\(channel)")!)
+            app.open(URL(string: "messageboard://channel/\(pills)")!)
             sleep(6)
             shot(app, "github-6-pills")
         }
@@ -1988,14 +1973,14 @@ final class MessageBoardUITests: XCTestCase {
 
     /// A long channel opens on its newest 50 posts and earlier ones load as you scroll up (MB-200),
     /// with no jump as they come in: the posts in view only ever step back a little. One you're sent
-    /// to from further back is loaded and shown. DAILIES_LONG_THREAD: a channel of 300+ posts whose
-    /// replies read "Post <n> of …" (n from 1); DAILIES_SHORT_THREAD (optional): one of under 50.
+    /// to from further back is loaded and shown. DAILIES_LONG_CHANNEL: a channel of 300+ posts whose
+    /// replies read "Post <n> of …" (n from 1); DAILIES_SHORT_CHANNEL (optional): one of under 50.
     func testLongChannelPagesBack() throws {
-        guard let long = env["DAILIES_LONG_THREAD"].flatMap(Int.init) else { throw XCTSkip("set TEST_RUNNER_DAILIES_LONG_THREAD") }
-        let newest = try posts("thr_\(long)", "order=ORDER_NEWEST&limit=20")
+        guard let long = env["DAILIES_LONG_CHANNEL"].flatMap(Int.init) else { throw XCTSkip("set TEST_RUNNER_DAILIES_LONG_CHANNEL") }
+        let newest = try posts("ch_\(long)", "order=ORDER_NEWEST&limit=20")
         let replies = try XCTUnwrap(newest.lazy.map { $0.text.split(separator: " ") }
             .first { $0.first == "Post" }.flatMap { Int($0[1]) }, "the newest numbered post")
-        var app = try launch(["-DailiesThread", "\(long)"])
+        var app = try launch(["-DailiesChannel", "\(long)"])
         let numbered = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Post '"))
         func post(_ n: Int) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post \(n) of")).firstMatch }
         /// the earliest post in view
@@ -2012,7 +1997,7 @@ final class MessageBoardUITests: XCTestCase {
             app.swipeDown(velocity: .slow)
             sleep(1)                                         // earlier posts come in
             guard let now = top() else { continue }
-            XCTAssertLessThanOrEqual(now, last + 2, "scrolling up never moves the thread forward")
+            XCTAssertLessThanOrEqual(now, last + 2, "scrolling up never moves the channel forward")
             XCTAssertGreaterThanOrEqual(now, last - 25, "nor jumps back: earlier posts go in above, out of view")
             steps.append(now)
             last = now
@@ -2023,27 +2008,27 @@ final class MessageBoardUITests: XCTestCase {
         // on up to the channel's first post
         let root = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'the first post'")).firstMatch
         for _ in 0..<80 where !(root.exists && root.isHittable) { app.swipeDown(velocity: .fast) }
-        XCTAssertTrue(root.waitForExistence(timeout: 5), "reaches the thread's first post")
+        XCTAssertTrue(root.waitForExistence(timeout: 5), "reaches the channel's first post")
         XCTAssertFalse(app.descendants(matching: .any)["earlier-posts"].exists, "nothing before the first post")
         shot(app, "paging-3-first")
 
         // sent to post 20 from a link, the app just opened: it's loaded and in view
-        let twenty = try XCTUnwrap(try posts("thr_\(long)", "limit=30").first { $0.text.hasPrefix("Post 20 of") }?.id)
+        let twenty = try XCTUnwrap(try posts("ch_\(long)", "limit=30").first { $0.text.hasPrefix("Post 20 of") }?.id)
         app.terminate()
         app = try launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
-        app.open(URL(string: "messageboard://thread/\(long)?post=\(twenty.split(separator: "_").last!)")!)
+        app.open(URL(string: "messageboard://channel/\(long)?post=\(twenty.split(separator: "_").last!)")!)
         XCTAssertTrue(post(20).waitForExistence(timeout: 15), "the post it was sent to")
         XCTAssertTrue(post(20).isHittable, "in view")
         shot(app, "paging-4-focus")
 
-        if let short = env["DAILIES_SHORT_THREAD"] {
+        if let short = env["DAILIES_SHORT_CHANNEL"] {
             app.terminate()
-            app = try launch(["-DailiesThread", short])
+            app = try launch(["-DailiesChannel", short])
             XCTAssertTrue(app.descendants(matching: .any)["composer"].waitForExistence(timeout: 15))
             let first = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'the first post'")).firstMatch
             for _ in 0..<4 where !(first.exists && first.isHittable) { app.swipeDown() }
-            XCTAssertTrue(first.isHittable, "a short thread is whole")
+            XCTAssertTrue(first.isHittable, "a short channel is whole")
             XCTAssertFalse(app.descendants(matching: .any)["earlier-posts"].exists)
             shot(app, "paging-5-short")
         }

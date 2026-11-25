@@ -125,6 +125,96 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(links("[the keys](https://spacesheep.dev/settings/api-keys)"), ["https://spacesheep.dev/settings/api-keys"])
     }
 
+    // MARK: links from before the flat board (MB-822)
+
+    /// Core rewrites an old link once, in what it stores (board_links.py), and the apps open what it makes of it: a thread's
+    /// its channel, at its post; a reply's and a side pin's, the post's thread; an old DM thread's, the DM with that thread.
+    /// These are the rewrite's own answers (tests/test_board_links.py).
+    func testAnOldLinkAsCoreRewritesItOpens() throws {
+        for (link, route) in [
+            ("pointman://channel/2800", Route.channel(2800)),                               // thread/2800
+            ("messageboard://channel/2800?post=33052", .channel(2800, focus: 33052)),       // thread/2800?post=33052
+            ("pointman://channel/2800?thread=32206", .thread(2800, root: 32206)),           // thread/2800?post=32206&side=1
+            ("pointman://channel/30210?thread=31000", .thread(30210, root: 31000)),         // thread/31000, in a DM merged into 30210
+            ("pointman://channel/30210?thread=30210", .thread(30210, root: 30210)),         // thread/30210, the DM's oldest
+        ] {
+            XCTAssertEqual(AppModel.route(for: try XCTUnwrap(URL(string: link))), route, link)
+        }
+    }
+
+    /// The apps know only the new forms, with no alias: an old one core never rewrote opens nothing, rather than a channel
+    /// that only shares its number.
+    func testAnOldLinkNobodyRewroteOpensNothing() throws {
+        for old in ["pointman://thread/2800", "messageboard://thread/2800?post=33052", "pointman://thread/2800?post=32206&side=1",
+                    "pointman://message/33052", "pointman://channel/ch_2800"] {
+            XCTAssertNil(AppModel.route(for: try XCTUnwrap(URL(string: old))), old)
+        }
+    }
+
+    /// An old thread's link opens its channel on the iPhone, at the post it names.
+    func testAnOldThreadsLinkOpensItsChannel() async throws {
+        let model = try JumpBoard.model()
+        model.columns = false
+        model.tab = .board
+        model.channelCache[5000] = nil
+        XCTAssertNil(model.handle(url: try XCTUnwrap(URL(string: "pointman://channel/5000"))))      // thread/5000
+        XCTAssertEqual(model.paths[.board], [.channel(5000)])
+        model.paths[.board] = []
+        _ = model.handle(url: try XCTUnwrap(URL(string: "pointman://channel/5000?post=5262")))      // thread/5000?post=5262
+        for _ in 0..<40 where model.paths[.board]?.isEmpty != false { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(model.paths[.board], [.channel(5000, focus: 5262)])
+    }
+
+    /// An old DM thread's link opens the DM, with that thread open in it.
+    func testAnOldDMThreadsLinkOpensTheDM() throws {
+        let model = try JumpBoard.model()
+        model.columns = false
+        model.tab = .board
+        _ = model.handle(url: try XCTUnwrap(URL(string: "pointman://channel/30210?thread=31000")))
+        XCTAssertEqual(model.paths[.board]?.last, .thread(30210, root: 31000))
+        let jump = try XCTUnwrap(PostJumps.shared.latest)
+        XCTAssertEqual([jump.channel, jump.post, jump.root], [30210, 31000, 31000])
+    }
+
+    /// A link to a reply (`?thread=…&post=…`, flatter-board.md's Links) opens its thread at that reply, not at its top.
+    func testALinkToAReplyOpensItsThreadAtIt() async throws {
+        let model = try JumpBoard.model()
+        model.columns = false
+        model.tab = .board
+        _ = model.handle(url: try XCTUnwrap(URL(string: "pointman://channel/5000?thread=5290&post=5400")))
+        for _ in 0..<40 where PostJumps.shared.latest?.post != 5400 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(model.paths[.board]?.last, .thread(5000, root: 5290))
+        let jump = try XCTUnwrap(PostJumps.shared.latest)
+        XCTAssertEqual([jump.channel, jump.post, jump.root], [5000, 5400, 5290])
+    }
+
+    // MARK: where a post goes (CreatePost)
+
+    /// What CreatePost is sent: a post in a channel names the channel and no thread; one in a thread names the thread, by
+    /// its first post (`in_thread`), and no channel; and one shown in the channel too says so.
+    func testAPostInAThreadCarriesInThread() async throws {
+        let sent = Locked<[[String: Any]]>([])
+        let api = API(baseURL: URL(string: "https://posting-\(UUID().uuidString).example")!, token: "mb_test")
+        BoardV1.answer(api, with: Recorder { method, path, body in
+            if path.hasSuffix("/me") { return (200, Typed.string(Typed.me())) }
+            guard method == "POST", path == Typed.path("/posts") else { return (404, #"{"error": {"code": "not_found", "message": "no"}}"#) }
+            sent.withLock { $0.append((try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]) }
+            return (201, Typed.string(["post": Typed.post(950, channel: 900), "linked": Typed.linked()]))
+        })
+        _ = try await api.post(in: 900, body: "in the channel")
+        _ = try await api.post(in: 900, body: "in the thread", answer: PostAnswer(replyTo: 905, inThread: 901))
+        _ = try await api.post(in: 900, body: "in both", answer: PostAnswer(replyTo: 901, inThread: 901, alsoInChannel: true))
+        _ = try await api.post(in: 900, body: "a quote", answer: PostAnswer(replyTo: 901, inThread: nil))
+        func id(_ body: [String: Any], _ key: String) -> String? { (body[key] as? [String: Any])?["id"] as? String }
+        let bodies = sent.withLock { $0 }
+        XCTAssertEqual(bodies.count, 4)
+        XCTAssertEqual(bodies.map { id($0, "channel") }, ["ch_900", nil, nil, "ch_900"])
+        XCTAssertEqual(bodies.map { id($0, "inThread") }, [nil, "post_901", "post_901", nil])
+        XCTAssertEqual(bodies.map { id($0, "replyTo") }, [nil, "post_905", "post_901", "post_901"])
+        XCTAssertEqual(bodies.map { $0["alsoInChannel"] as? Bool }, [nil, nil, true, nil])
+        for body in bodies { XCTAssertNil(body["thread"]); XCTAssertNil(body["sideOf"]); XCTAssertNil(body["alsoInThread"]) }
+    }
+
     // MARK: jumps to a post (James, channel 649 [14218])
 
     /// The iPhone: a link to a post in the channel on top of its stack goes there in that channel, rather than pushing the
