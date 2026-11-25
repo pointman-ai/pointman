@@ -1,6 +1,6 @@
 [package]
 name = "next-files"
-description = "Files and media: a thread's files and the Mac's folder, a file's page (its viewer, versions and notes); images in GPUI, video, PDFs and other files in Mac views."
+description = "Files and media: a channel's files and the Mac's folder, a file's page (its viewer, versions and notes); images in GPUI, video, PDFs and other files in Mac views."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
