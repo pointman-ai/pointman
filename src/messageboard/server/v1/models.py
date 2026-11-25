@@ -338,7 +338,8 @@ class PostOut(BaseModel):
     secret_request: dict | None = Field(None, description="an agent asking for a secret (ask_secret): {name, "
                                                           "why, by, status: open | stored, stored_by, fields: the "
                                                           "values it named, [{name, title?, plain, optional}], "
-                                                          "the form's first rows (MB-926)}; the apps draw it as a "
+                                                          "the form's first rows (MB-926), title: what the form "
+                                                          "is called (MB-935)}; the apps draw it as a "
                                                           "card with Add it")
     machine: str | None = Field(None, description="the computer an agent posted from")
     links: list[str] = Field(default_factory=list, description="pages outside Pointman it links (EXT-83): https "
