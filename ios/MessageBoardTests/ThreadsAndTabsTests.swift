@@ -34,6 +34,16 @@ final class ThreadsAndTabsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([ThreadFollow].self, from: JSONEncoder().encode([f])), [f])
     }
 
+    /// A tap anywhere on a row opens its thread: its words have no links to take it, and are otherwise as drawn.
+    func testAFollowedThreadsWordsHaveNoLinks() {
+        let body = "the plan is at https://example.com/plan, in [notes](https://example.com/notes)"
+        let drawn = TextMemo.attributed(PostLinks.shorten(body))
+        XCTAssertTrue(drawn.runs.contains { $0.link != nil }, "a post's own words have them")
+        let words = ThreadFollowRow.words(body, me: nil)
+        XCTAssertFalse(words.runs.contains { $0.link != nil })
+        XCTAssertEqual(String(words.characters), String(drawn.characters))
+    }
+
     private func config(_ tabs: [String]) -> AppConfig { AppConfig(values: [PhoneTabs.key: .array(tabs.map(JSONValue.string))]) }
 
     func testThePhonesTabs() {

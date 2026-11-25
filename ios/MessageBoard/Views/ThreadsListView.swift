@@ -99,7 +99,7 @@ struct ThreadFollowRow: View {
                     if !big { Text(when).font(.mono(.caption)).foregroundStyle(.secondary) }
                 }
                 if big { Text(when).font(.mono(.caption)).foregroundStyle(.secondary) }    // the largest sizes: under the name
-                Text(TextMemo.attributed(PostLinks.shorten(follow.root.body), me: model.me?.handle))
+                Text(Self.words(follow.root.body, me: model.me?.handle))
                     .font(.subheadline).lineLimit(big ? 4 : 2)
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     last.font(.footnote).foregroundStyle(.secondary).lineLimit(big ? 3 : 1)
@@ -114,6 +114,14 @@ struct ThreadFollowRow: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// A post's words, drawn as they are in its thread but with no links to tap: a link takes the tap before its row does,
+    /// and a tap anywhere on a row opens its thread.
+    static func words(_ body: String, me: String?) -> AttributedString {
+        var out = TextMemo.attributed(PostLinks.shorten(body), me: me)
+        out.link = nil
+        return out
+    }
+
     /// its name as the app has it now, else as the list named it
     private var channel: String {
         model.knownChannel(follow.channel.id)?.title ?? follow.channel.title ?? "Channel \(follow.channel.id)"
@@ -124,7 +132,7 @@ struct ThreadFollowRow: View {
         let count = model.followed.replies(follow.id, model).map { "\($0) repl\($0 == 1 ? "y" : "ies")" }
         guard let latest = follow.latest, latest.id != follow.id else { return Text(count ?? "No replies yet") }
         let who = latest.author?.id == model.me?.id ? "You" : latest.author?.name ?? "Someone"
-        let said = Text(TextMemo.attributed(PostLinks.shorten(latest.body), me: model.me?.handle))
+        let said = Text(Self.words(latest.body, me: model.me?.handle))
         return Text([count.map { "\($0), " }, "\(who): "].compactMap { $0 }.joined()) + said
     }
 }
