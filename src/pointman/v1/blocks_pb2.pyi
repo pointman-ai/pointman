@@ -561,14 +561,16 @@ class Ask(_message.Message):
         device: str
         def __init__(self, rule: _Optional[str] = ..., list: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., why: _Optional[str] = ..., result: _Optional[str] = ..., id: _Optional[str] = ..., file: _Optional[str] = ..., device: _Optional[str] = ...) -> None: ...
     class Secret(_message.Message):
-        __slots__ = ("name", "why", "fields")
+        __slots__ = ("name", "why", "fields", "title")
         NAME_FIELD_NUMBER: _ClassVar[int]
         WHY_FIELD_NUMBER: _ClassVar[int]
         FIELDS_FIELD_NUMBER: _ClassVar[int]
+        TITLE_FIELD_NUMBER: _ClassVar[int]
         name: str
         why: str
         fields: _containers.RepeatedCompositeFieldContainer[_secrets_pb2.SecretField]
-        def __init__(self, name: _Optional[str] = ..., why: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[_secrets_pb2.SecretField, _Mapping]]] = ...) -> None: ...
+        title: str
+        def __init__(self, name: _Optional[str] = ..., why: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[_secrets_pb2.SecretField, _Mapping]]] = ..., title: _Optional[str] = ...) -> None: ...
     class Question(_message.Message):
         __slots__ = ("text", "options", "id", "kind", "machine", "pane")
         class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
