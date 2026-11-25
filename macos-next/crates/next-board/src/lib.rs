@@ -38,6 +38,7 @@ pub mod create;
 /// VEL-103: what an extension needs from a person, from each node's report (its credential forms)
 pub mod ext_forms;
 pub mod extensions;
+pub mod marketplace;
 pub mod file_writes;
 pub mod files;
 pub mod machines;
@@ -1108,6 +1109,26 @@ pub trait Board {
     fn extension_change(&self, _id: &str) -> Option<extensions::Changing> {
         None
     }
+    /// VEL-189: the marketplace's list as far as it's come; a live board asks it the first time, and again once it's old
+    fn market(&self, _query: &marketplace::Query) -> marketplace::Answer {
+        marketplace::Answer::default()
+    }
+    /// its next page
+    fn market_more(&mut self, _query: &marketplace::Query) {}
+    /// Retry: the list asked again
+    fn market_retry(&mut self, _query: &marketplace::Query) {}
+    /// an extension's page there, by `publisher/id`, and how it's got; asked as `market` is
+    fn market_page(&self, _path: &str) -> (Option<marketplace::Detail>, ListLoad) {
+        (None, ListLoad::Loaded)
+    }
+    /// a publisher's cards: where what's installed has its icon from
+    fn market_of(&self, _publisher: &str) -> Vec<marketplace::Card> {
+        vec![]
+    }
+    /// an icon of the index's, on this Mac; None until it's here
+    fn market_icon(&self, _url: &str) -> Option<std::path::PathBuf> {
+        None
+    }
     /// how many days core keeps agents' runs' words, 0 for good (`GetWorkspace`'s `workspace.trace_days`); None: not
     /// loaded yet
     fn trace_days(&self) -> Option<i32> {
@@ -1979,6 +2000,11 @@ pub trait Board {
     fn change_extension(&mut self, _id: &str, _change: agents_writes::Change) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// VEL-189: one from the marketplace into the workspace's catalogue (CreateExtension), then onto every machine (None)
+    /// or these; where it's got to is `extension_change`, by its id
+    fn install_from_market(&mut self, _card: &marketplace::Card, _machines: Option<Vec<String>>, _allow_unverified: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
     /// Sign in to an extension or an MCP server (CreateSignIn): its answer comes as `sign_in`
     fn start_sign_in(&mut self, _id: &str) -> Result<(), String> {
         Err(writes::CANT.into())
@@ -2335,6 +2361,8 @@ pub struct FixtureBoard {
     pub account: account::FixtureAccount,
     /// VEL-105 step 4: Agents' adds, removes and sign-ins (agents_writes.rs)
     pub agents: agents_writes::FixtureAgents,
+    /// VEL-189: the marketplace (marketplace.rs)
+    pub market: marketplace::FixtureMarket,
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -2578,6 +2606,7 @@ impl FixtureBoard {
             approvals: approvals_from_env(),
             account: Default::default(),
             agents: Default::default(),
+            market: Default::default(),
             // ---- end of step 1
             //
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -3744,6 +3773,28 @@ impl Board for FixtureBoard {
         self.agents.changing.get(id).cloned()
     }
 
+    fn market(&self, query: &marketplace::Query) -> marketplace::Answer {
+        self.market.answer(query)
+    }
+
+    fn market_more(&mut self, _query: &marketplace::Query) {
+        self.market.asked_more += 1;
+    }
+
+    fn market_retry(&mut self, _query: &marketplace::Query) {
+        self.market.retried += 1;
+        self.market.load = None;
+        self.changes += 1;
+    }
+
+    fn market_page(&self, path: &str) -> (Option<marketplace::Detail>, ListLoad) {
+        (self.market.details.get(path).cloned(), ListLoad::Loaded)
+    }
+
+    fn market_of(&self, publisher: &str) -> Vec<marketplace::Card> {
+        self.market.cards.iter().filter(|c| c.publisher == publisher).cloned().collect()
+    }
+
     fn trace_days(&self) -> Option<i32> {
         Some(self.workspace.trace_days)
     }
@@ -4595,6 +4646,13 @@ impl Board for FixtureBoard {
 
     fn change_extension(&mut self, id: &str, change: agents_writes::Change) -> Result<(), String> {
         self.agents.change(id, change)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn install_from_market(&mut self, card: &marketplace::Card, machines: Option<Vec<String>>, allow_unverified: bool) -> Result<(), String> {
+        self.agents.change(&card.id, agents_writes::Change::Add(machines.clone()))?;
+        self.market.added.push((card.path(), machines, allow_unverified));
         self.changes += 1;
         Ok(())
     }

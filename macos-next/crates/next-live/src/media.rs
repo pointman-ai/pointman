@@ -353,7 +353,7 @@ fn fetch(url: &str, to: &Path, came: &AtomicU64, idle: Duration, copy: bool) -> 
 
 /// The one agent for files' bytes: the system's root certificates and ring, as pointman-client's; no token, and a
 /// status is an answer, not an error. Built the first time a fetch needs it.
-fn agent() -> &'static ureq::Agent {
+pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         let mut config = ureq::Agent::config_builder()
@@ -386,7 +386,7 @@ fn tls() -> Option<ureq::tls::TlsConfig> {
 
 /// A fetch that didn't get an answer, in Swift's words (`LoadFailure`): the connection's own lines, else the error's
 /// first sentence.
-fn words(e: &ureq::Error) -> String {
+pub(crate) fn words(e: &ureq::Error) -> String {
     match e {
         ureq::Error::Timeout(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => NOT_ANSWERING.into(),
         ureq::Error::Io(io) => io_words(io),

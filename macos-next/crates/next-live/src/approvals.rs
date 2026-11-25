@@ -430,6 +430,13 @@ pub(crate) fn set_avatar(shared: &Arc<Shared>, client: &Client, path: &std::path
 
 // ---------------------------------------------------------------- Settings › Agents (step 4)
 
+/// The change `made` was, unless another has been made since.
+pub(crate) fn settle(st: &mut State, id: &str, made: &next_board::extensions::Changing, f: impl FnOnce(&mut next_board::extensions::Changing)) {
+    if let Some(c) = st.approvals.changing.get_mut(id).filter(|c| *c == made) {
+        f(c);
+    }
+}
+
 /// An extension added to machines or brought to its newest there (InstallExtension), or taken off them
 /// (UninstallExtension); the list read again once core says so, a refusal as a line. Where it's got to is kept
 /// (`extension_change`) until its next change.
@@ -438,12 +445,6 @@ pub(crate) fn change_extension(shared: &Arc<Shared>, client: &Client, id: &str, 
     let (method, req, refused) = next_board::agents_writes::change_call(id, &change);
     let made = Changing { change, since: next_board::unix_now(), taken: false, refused: None };
     shared.state.lock().unwrap().approvals.changing.insert(id.to_string(), made.clone());
-    // the change this was, unless another has been made since
-    let still = move |st: &mut State, f: &dyn Fn(&mut Changing), id: &str, made: &Changing| {
-        if let Some(c) = st.approvals.changing.get_mut(id).filter(|c| *c == made) {
-            f(c);
-        }
-    };
     let s2 = shared.clone();
     let (i1, m1, i2, m2) = (id.to_string(), made.clone(), id.to_string(), made);
     send(shared, client, Job {
@@ -451,11 +452,11 @@ pub(crate) fn change_extension(shared: &Arc<Shared>, client: &Client, id: &str, 
         req,
         late: None,
         back: Box::new(move |st, e| {
-            still(st, &|c| c.refused = Some(words(e)), &i1, &m1);
+            settle(st, &i1, &m1, |c| c.refused = Some(words(e)));
             Some(format!("{refused}: {}", words(e)))
         }),
         took: Box::new(move |st, _| {
-            still(st, &|c| c.taken = true, &i2, &m2);
+            settle(st, &i2, &m2, |c| c.taken = true);
             s2.want(crate::Want::Extensions);
         }),
     });
