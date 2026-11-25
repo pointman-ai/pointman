@@ -112,7 +112,7 @@ private struct HomeSection: View {
         let shown = part.shown.map(\.id)
         ForEach(part.shown) { channel in
             HomeRow(home: home, channel: channel, groups: groups)
-                .draggable(HomeDrag.channel(channel.id).text) { HomeDragPreview(title: channel.title, symbol: RefKind.channel.glyph) }
+                .draggable(HomeDrag.channel(channel.id).text) { HomeDragPreview(title: channel.title, symbol: HomeIcon.channel) }
         }
         .dropDestination(for: String.self) { texts, index in
             drop(texts) { $0.dropped(on: part, at: index, of: shown, groups: groups) }
@@ -282,6 +282,8 @@ struct HomeIcon: View {
     @Environment(AppModel.self) private var model
     let channel: Channel
 
+    static let channel = "bubble.left.and.bubble.right"
+
     private var others: [Member] {
         let all = channel.members ?? []
         let others = all.filter { $0.id != model.me?.id }
@@ -293,7 +295,7 @@ struct HomeIcon: View {
             if channel.isDM, others.count == 1 {
                 Avatar(member: others.first, size: HomeRow.icon)
             } else {
-                Image(systemName: channel.isDM ? "person.2" : RefKind.channel.glyph)
+                Image(systemName: channel.isDM ? "person.2" : HomeIcon.channel)
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: HomeRow.icon, height: HomeRow.icon)
                     .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
