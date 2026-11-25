@@ -156,7 +156,7 @@ pub fn card(a: &pb::Ask, bx: &Bx, key: &SharedString) -> AnyElement {
             .relative()
             .cursor_pointer()
             .child(track(&ctx.rects, bx.base + OFF_OPTION))
-            .when(crate::ring::is_ringed(ctx, bx.post, crate::ring::FORM_ID), |d| d.child(crate::ring::mark(ctx, p, false)))
+            .when(crate::ring::is_ringed(ctx, bx.post, crate::ring::FORM_ID), |d| d.child(crate::ring::mark(ctx, p, false, 0.)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
