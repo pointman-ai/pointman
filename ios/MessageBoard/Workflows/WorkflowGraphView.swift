@@ -1005,7 +1005,7 @@ enum WorkflowValueLinks {
         switch id[..<cut] {
         case "run": return Ref.run(id)
         case "post": return URL(string: "pointman://message/\(n)")
-        case "thr": return Ref.channel(n)
+        case "ch": return Ref.channel(n)
         case "call": return Ref.call(id)
         case "term": return Ref.terminal(id)
         case "pane": return Ref.pane(id)
