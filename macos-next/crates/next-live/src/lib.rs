@@ -137,6 +137,8 @@ enum Want {
     Run(String),
     Attention,
     Read(String),
+    /// a post's thread read, all of it (UpdateThreadReadState)
+    ReadThread(String),
     /// your terminals open now (ListTerminals)
     Terminals,
     /// the workspace's nodes, online or not (ListNodes)
@@ -1120,6 +1122,10 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateChannelReadState", json!({"channel": ws(t)}))?;
+            Ok(())
+        }
+        Want::ReadThread(root) => {
+            let _: Value = call(client, "UpdateThreadReadState", json!({"post": ws(root)}))?;
             Ok(())
         }
         Want::Health => health_fix::health_of(shared, client),
@@ -2181,6 +2187,36 @@ impl Board for LiveBoard {
         };
         if may {
             self.shared.want(Want::Read(thread.to_string()));
+        }
+    }
+
+    /// Its line's unread here at once, then core; nothing to say when nothing was unread.
+    fn read_thread(&mut self, channel: &str, root: &str) {
+        let had = {
+            let mut st = self.shared.state.lock().unwrap();
+            let st = &mut *st;
+            let mut had = false;
+            let lists = st.activity.values_mut().chain(st.sides.values_mut().map(|s| &mut s.activity));
+            for a in lists.flat_map(|l| l.iter_mut()).filter(|a| a.post.as_option().is_some_and(|p| p.id == root)) {
+                if let Some(t) = a.thread.as_option_mut().filter(|t| t.unread > 0) {
+                    t.unread = 0;
+                    had = true;
+                }
+            }
+            had
+        };
+        if !had {
+            return;
+        }
+        self.shared.changed();
+        // a write on core: quietly not while it may not write there (nobody asked for it)
+        let may = match &self.writes {
+            Writes::All => true,
+            Writes::Thread(t) => t == channel,
+            Writes::None => false,
+        };
+        if may {
+            self.shared.want(Want::ReadThread(root.to_string()));
         }
     }
 

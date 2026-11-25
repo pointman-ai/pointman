@@ -171,8 +171,10 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     if let Some(s) = score("Inbox", q).filter(|s| *s >= 2) {
         local.push((s, inbox()));
     }
-    for c in channels.iter().filter(|c| local.iter().all(|(_, i)| i.target != Target::Channel(c.id.clone()))) {
-        if let Some(s) = score(&next_board::title(c), q) {
+    for c in &channels {
+        if local.iter().all(|(_, i)| i.target != Target::Channel(c.id.clone()))
+            && let Some(s) = score(&next_board::title(c), q)
+        {
             local.push((s, channel_item(c, &me, &people)));
         }
     }
