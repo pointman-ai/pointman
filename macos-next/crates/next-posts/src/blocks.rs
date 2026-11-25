@@ -170,7 +170,6 @@ pub fn object_target(o: &pb::ObjectRef, ctx: &PostCtx) -> Option<String> {
     Some(match o.kind.as_ref()? {
         K::Member(m) => format!("member:{}", ctx.member_handle(&m.id, &m.name)),
         K::Task(t) => format!("task:{}", t.id),
-        K::Thread(t) => format!("thread:{}", t.id),
         K::Post(p) => format!("post:{}", p.id),
         K::Channel(c) => format!("channel:{}", c.id),
         K::File(f) => format!("file:{}", f.id),

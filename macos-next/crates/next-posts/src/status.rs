@@ -296,9 +296,9 @@ pub fn words(l: &StatusLine, now: i64, name: impl Fn(&str, &str) -> String) -> S
     }
 }
 
-/// whether a line's thread is another one than `here` (an item's owner shows in its thread wherever it works)
+/// whether a line's channel is another one than `here` (an item's owner shows in its channel wherever it works)
 fn elsewhere(l: &StatusLine, here: &str) -> Option<String> {
-    l.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty() && t != here)
+    l.channel.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty() && t != here)
 }
 
 fn name_of(ctx: &PostCtx) -> impl Fn(&str, &str) -> String + '_ {

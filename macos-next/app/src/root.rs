@@ -6382,7 +6382,7 @@ mod tests {
         });
         let labels: Vec<&str> = inputs.iter().map(|(_, l)| l.as_str()).collect();
         assert!(labels.contains(&"Comment on VEL-29"), "{inputs:?}");
-        assert!(labels.contains(&"Reply to Planning"), "the thread's box too: {inputs:?}");
+        assert!(labels.contains(&"Write in Planning"), "the thread's box too: {inputs:?}");
         let ids: std::collections::HashSet<u64> = inputs.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids.len(), inputs.len(), "each at its own id: {inputs:?}");
     }
