@@ -76,7 +76,7 @@ struct SplitView: View {
         switch model.sidebarPick {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
         case .projects: ProjectsView()
-        case .board: BoardView()
+        case .board: HomeView()
         case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
         }
     }
@@ -95,7 +95,6 @@ struct BoardSidebar: View {
     var body: some View {
         @Bindable var model = model
         List(selection: $model.sidebarPick) {
-            // TODO(MB-827): the home list: HomeSections (Home*.swift), your groups and channels, goes under these rows.
             Section { ForEach(items, id: \.self) { row($0) } }
         }
         .listStyle(.sidebar)

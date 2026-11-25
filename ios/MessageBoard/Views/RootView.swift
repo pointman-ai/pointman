@@ -435,7 +435,7 @@ struct TabList: View {
         case .extensions:
             ExtensionsList()
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
-        case .board: BoardView()
+        case .board: HomeView()
         case .inbox: InboxView()
         case .projects: ProjectsView()
         case .mac: MachinesView()

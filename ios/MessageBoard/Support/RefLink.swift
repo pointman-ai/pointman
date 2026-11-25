@@ -216,8 +216,8 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .task: "checklist"
         case .member: "person.crop.circle"
-        case .channel: "number"
-        case .thread: "bubble.left.and.bubble.right"
+        case .channel: "bubble.left.and.bubble.right"
+        case .thread: "text.bubble"
         case .post: "text.bubble"
         case .file: "doc"
         case .project: "rectangle.split.3x1"
