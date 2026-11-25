@@ -22,7 +22,8 @@ import time
 
 log = logging.getLogger("messageboard.flatten")
 
-DAYS = 14                    # a person is in a channel they posted in or read in this long (Questions 1, loupe [33099])
+DAYS = 7                     # a person is in a channel they posted in or read in this long (Questions 1, loupe
+                             # [33099]; 7, not 14: James's sidebar came to 85 channels in the rehearsal, loupe [77212])
 NAME_MAX = 200               # a channel's name, at most (conversations.proto: Channel.name)
 SUFFIX = " · "               # a repeated name gets its old channel's name after this: "Planning · board-eng"
 
@@ -282,14 +283,19 @@ def _follows(x, now: float, moved: dict) -> None:
                          AND conname LIKE 'side_follows_%'""").fetchall():
         x(f'ALTER TABLE thread_follows RENAME CONSTRAINT "{name}" TO "{"thread_follows_" + name[len("side_follows_"):]}"')
     # a follow of a post that's now a reply in a DM thread: the thread's first post's
+    # (one row a thread: someone who followed two side threads of one old DM thread, 4 such on production's copy)
     x("""INSERT INTO thread_follows (member_id, post_id, last_read_id, done_at, followed_at, reason)
-         SELECT f.member_id, m.in_thread, f.last_read_id, f.done_at, f.followed_at, f.reason
+         SELECT f.member_id, m.in_thread, max(f.last_read_id),
+                CASE WHEN bool_and(f.done_at IS NOT NULL) THEN max(f.done_at) END, min(f.followed_at),
+                (array_agg(f.reason ORDER BY f.followed_at, f.post_id))[1]
          FROM thread_follows f JOIN messages m ON m.id = f.post_id
          JOIN channels c ON c.id = m.channel_id AND c.kind = 'dm'
          WHERE m.in_thread IS NOT NULL
+         GROUP BY f.member_id, m.in_thread
          ON CONFLICT (member_id, post_id) DO UPDATE SET
              last_read_id = greatest(thread_follows.last_read_id, excluded.last_read_id),
-             done_at = least(thread_follows.done_at, excluded.done_at)""")
+             done_at = CASE WHEN thread_follows.done_at IS NOT NULL AND excluded.done_at IS NOT NULL
+                            THEN greatest(thread_follows.done_at, excluded.done_at) END""")
     x("""DELETE FROM thread_follows f USING messages m, channels c
          WHERE m.id = f.post_id AND c.id = m.channel_id AND c.kind = 'dm' AND m.in_thread IS NOT NULL""")
     x("""INSERT INTO thread_follows (member_id, post_id, last_read_id, followed_at, reason)
@@ -343,8 +349,10 @@ def _rows(x, moved: dict) -> None:
                         [f't.{c}' for c in others] + ['m.channel_id'])} ORDER BY t.channel_id) AS n
                     FROM {tbl} t JOIN messages m ON m.id = t.channel_id) s WHERE s.n > 1)""")
         if tbl == "channel_pins":
-            x("""DELETE FROM channel_pins t USING messages m WHERE m.id = t.channel_id AND m.channel_id <> t.channel_id
-                 AND EXISTS (SELECT 1 FROM channel_pins t2 WHERE t2.channel_id = m.channel_id AND t2.url = t.url)""")
+            x("""DELETE FROM channel_pins WHERE ctid IN (
+                   SELECT ctid FROM (SELECT t.ctid, row_number() OVER (PARTITION BY m.channel_id, t.url
+                                                                       ORDER BY t.channel_id) AS n
+                   FROM channel_pins t JOIN messages m ON m.id = t.channel_id) s WHERE s.n > 1)""")
         x(f"""UPDATE {tbl} t SET channel_id = m.channel_id FROM messages m
               WHERE m.id = t.channel_id AND m.channel_id <> t.channel_id""")
         gone = f"channel_id IS NOT NULL AND channel_id NOT IN (SELECT id FROM channels)"
@@ -697,11 +705,12 @@ SIDEBAR_MAX = 50           # a person in more channels than this after the move:
 
 
 def checks(raw) -> dict:
-    """After the move: no old thread link left in stored text, and no row naming a channel that isn't there."""
+    """After the move: no old thread link left in stored text (one with a number: words about the form, as
+    `pointman://thread/<n>`, stay as written), and no row naming a channel that isn't there."""
     x = raw.execute
     left = {}
     for tbl, _, col, _ in TEXTS:
-        n = x(f"SELECT count(*) FROM {tbl} WHERE {col} ~ %s", (r"(pointman|messageboard)://thread/",)).fetchone()[0]
+        n = x(f"SELECT count(*) FROM {tbl} WHERE {col} ~ %s", (r"(pointman|messageboard)://thread/[0-9]",)).fetchone()[0]
         if n:
             left[f"{tbl}.{col}"] = n
     orphans = {}
