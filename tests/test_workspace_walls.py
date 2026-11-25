@@ -14,6 +14,7 @@ its channel, say) raises `Setup` and fails the test outright, so a broken test c
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -85,6 +86,12 @@ def reply(w, who, ws: int, channel: str, text: str):
 
 @pytest.fixture
 def walls(tmp_path, monkeypatch):
+    with two_workspaces(tmp_path, monkeypatch) as w:
+        yield w
+
+
+@contextmanager
+def two_workspaces(tmp_path, monkeypatch):
     """Workspace A (ws_1, `alpha`): @ada, a person and its owner; @axel, an agent; a node on `alpha-mac`.
     Workspace B (ws_2, `bravo`): @bea, @bob and a node on `bravo-mac`. Each member in only their own.
     B is made before anyone joins, so no one is joined to A by being first (pg members_join_the_workspace)."""
@@ -776,9 +783,11 @@ def test_bs_node_on_the_stream_gets_none_of_as_wakes(walls, a_machine):
 
 # closed by cells/provision (thread 9793): a start joins everyone to workspace 1 only on a board from before
 # workspaces, once (db._migrate_data), so someone taken out of a workspace stays out too
-def test_a_restart_keeps_b_out_of_a(walls):
+def test_a_restart_keeps_b_out_of_a(tmp_path, monkeypatch):
     from messageboard.server import schema
 
+    with two_workspaces(tmp_path, monkeypatch) as walls:
+        pass                                 # core has stopped, as before any restart: its reads can deadlock with the script
     schema.create(walls["data"] / "board.db")
     assert sql(walls, """SELECT w.workspace_id FROM workspace_members w JOIN members m ON m.id = w.member_id
                          WHERE m.handle = 'bea'""") == [{"workspace_id": 2}]
