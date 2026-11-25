@@ -31,7 +31,7 @@ mod tests {
         let b = cx.update(|cx| view_with(board, Drafts::default(), cx));
         b.update(cx, |b, cx| {
             b.open(Target::thread("ch_28818"), cx);
-            assert_eq!(b.placeholder(), "Reply to Planning");
+            assert_eq!(b.placeholder(), "Write in Planning");
             b.call(Some("Comment on VEL-40".into()), cx);
             assert_eq!(b.placeholder(), "Comment on VEL-40");
             b.open(Target::thread("task:task_1840"), cx);
@@ -40,7 +40,7 @@ mod tests {
             assert_ne!(b.placeholder(), "Comment on VEL-40", "a side thread says what it is");
             b.call(None, cx);
             b.open(Target::thread("ch_28818"), cx);
-            assert_eq!(b.placeholder(), "Reply to Planning");
+            assert_eq!(b.placeholder(), "Write in Planning");
         });
     }
 }

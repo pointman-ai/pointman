@@ -296,9 +296,9 @@ pub fn words(l: &StatusLine, now: i64, name: impl Fn(&str, &str) -> String) -> S
     }
 }
 
-/// whether a line's thread is another one than `here` (an item's owner shows in its thread wherever it works)
+/// whether a line's channel is another one than `here` (an item's owner shows in its channel wherever it works)
 fn elsewhere(l: &StatusLine, here: &str) -> Option<String> {
-    l.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty() && t != here)
+    l.channel.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty() && t != here)
 }
 
 fn name_of(ctx: &PostCtx) -> impl Fn(&str, &str) -> String + '_ {
@@ -321,8 +321,8 @@ pub fn row_words(set: &Set, ctx: &PostCtx, end: &dyn Fn(&Run) -> Option<i64>, no
     let lines = set.lines.iter().map(|l| {
         let who = name(&at_work::line_member_id(l), &at_work::line_handle(l));
         let away = elsewhere(l, &ctx.thread);
-        let label = format!("{who}, {}{}", words(l, now, &name), if away.is_some() { ", in another thread" } else { "" });
-        let hint = if away.is_some() { "Opens that thread" } else if l.run.as_option().is_some() { "Opens its run" } else { "" };
+        let label = format!("{who}, {}{}", words(l, now, &name), if away.is_some() { ", in another channel" } else { "" });
+        let hint = if away.is_some() { "Opens that channel" } else if l.run.as_option().is_some() { "Opens its run" } else { "" };
         RowWords { label, stop: None, hint }
     });
     let runs = set.runs.iter().map(|r| {
@@ -373,12 +373,12 @@ fn line_row(l: &StatusLine, i: usize, ctx: &Rc<PostCtx>, now: i64, p: &Palette) 
     let away = elsewhere(l, &ctx.thread);
     let run = l.run.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty());
     let warm = at_work::line_warm(l);
-    let rest = format!(" {}{}", words(l, now, name_of(ctx)), if away.is_some() { ", in another thread" } else { "" });
+    let rest = format!(" {}{}", words(l, now, name_of(ctx)), if away.is_some() { ", in another channel" } else { "" });
     let text = format!("{who}{rest}");
     // the agent first, then each one it's waiting for, found in its words after the agent's name (StatusLine.linked)
     let waiting: Vec<String> = l.waiting_on.iter().map(|m| ctx.member_name(&m.id, &m.name)).collect();
     let styles = name_spans(&text, std::iter::once((0, who.as_str())).chain(waiting.iter().map(|w| (who.len(), w.as_str()))), p);
-    let open = away.map(|t| format!("pm:thread:{t}")).or(run.map(|r| format!("pm:run:{r}")));
+    let open = away.map(|t| format!("pm:channel:{t}")).or(run.map(|r| format!("pm:run:{r}")));
     let c2 = ctx.clone();
     status_card(
         div()
@@ -531,7 +531,7 @@ pub fn press(set: &Set, ctx: &PostCtx, id: u64) -> Option<PostEvent> {
             return None;
         }
         let run = l.run.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty());
-        return elsewhere(l, &ctx.thread).map(|t| format!("pm:thread:{t}")).or(run.map(|r| format!("pm:run:{r}"))).map(PostEvent::Open);
+        return elsewhere(l, &ctx.thread).map(|t| format!("pm:channel:{t}")).or(run.map(|r| format!("pm:run:{r}"))).map(PostEvent::Open);
     }
     let r = set.runs.get(i - set.lines.len())?;
     if stop {

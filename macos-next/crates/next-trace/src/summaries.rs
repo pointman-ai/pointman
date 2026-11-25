@@ -81,7 +81,7 @@ impl Summaries {
             .iter()
             .map(|r| Item {
                 id: r.id.clone(),
-                thread: r.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty()),
+                thread: r.channel.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty()),
                 title: r.title.clone(),
                 live: r.state == pb::waterfall_view::State::STATE_LIVE,
                 start: r.start.as_option().map(secs),

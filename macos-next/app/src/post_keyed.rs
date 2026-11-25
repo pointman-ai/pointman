@@ -190,7 +190,7 @@ impl Root {
                         self.pin_key(id, &p.id, !reply, reply, cx)
                     }
                     None => {
-                        let n = self.board.borrow().activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|x| x.id == p.id)).and_then(|a| a.side.as_option().map(|s| s.count)).unwrap_or(0);
+                        let n = self.board.borrow().activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|x| x.id == p.id)).and_then(|a| a.thread.as_option().map(|s| s.replies)).unwrap_or(0);
                         if id == "post.follow" { self.toggle_follow(&p.id, cx) } else { self.pin_key(id, &p.id, n > 0, false, cx) }
                     }
                 }

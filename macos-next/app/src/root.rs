@@ -728,11 +728,11 @@ impl Root {
                 self.pending_link = None;
                 self.status = match links::parse(&link) {
                     // VEL-142: a thread that never came may only have been slow, so it isn't put down to the board
-                    links::Link::Thread { thread, .. } if self.current_thread().as_deref() != Some(thread.as_str()) => {
+                    links::Link::Channel { channel, .. } if self.current_thread().as_deref() != Some(channel.as_str()) => {
                         NOT_OPENED.into()
                     }
-                    // VEL-156: its thread is open; the post never came (core didn't say where it is)
-                    links::Link::Thread { post: Some(post), .. } => format!("Couldn't find post {} in this thread", number(&post)),
+                    // VEL-156: its channel is open; the post never came (core didn't say where it is)
+                    links::Link::Channel { post: Some(post), .. } => format!("Couldn't find post {} in this channel", number(&post)),
                     _ => format!("Couldn't find {} on this board", links::words(&link)),
                 };
                 cx.notify();
@@ -956,8 +956,9 @@ impl Root {
             }
             next_today::TodayEvent::Open(link) => {
                 let here = match links::parse(link) {
-                    links::Link::Thread { thread, post } => {
-                        self.items.iter().position(|i| i.thread.as_deref() == Some(thread.as_str())).map(|ix| (ix, thread, post))
+                    // one that names a thread opens it, beside its channel (open_link)
+                    links::Link::Channel { channel, thread: None, post } => {
+                        self.items.iter().position(|i| i.thread.as_deref() == Some(channel.as_str())).map(|ix| (ix, channel, post))
                     }
                     _ => None,
                 };
@@ -1004,6 +1005,11 @@ impl Root {
         self.open_link_from(link, true, cx)
     }
 
+    /// A post's link, as Copy Link has it: in its channel, or in the thread it's a reply in.
+    pub(crate) fn post_link(&self, channel: &str, post: &str) -> String {
+        links::post(channel, post, self.board.borrow().post_in_thread(post).as_deref())
+    }
+
     /// `tapped`: the person's (a tap, a key, a search result), which may ask core for what the board hasn't got. False:
     /// a waiting link tried again as the board moves (`pending_link`), which asks nothing more (VEL-164: one GetTask a
     /// tap, not one at every change of the board while it waits, a failed one too).
@@ -1025,8 +1031,8 @@ impl Root {
                     }
                 }
             }
-            Link::Thread { thread, post } => {
-                if !self.show_thread(&thread, cx) {
+            Link::Channel { channel, thread: root, post } => {
+                if !self.show_thread(&channel, cx) {
                     // VEL-142: a channel whose threads are still coming may have it (a live board lists a channel's
                     // threads once asked): it waits as a post's thread does, up to PENDING_LINK
                     if self.threads_coming() {
@@ -1035,17 +1041,20 @@ impl Root {
                         return false;
                     }
                     // the thread a panel was kept on: in the words of one that never came (VEL-142)
-                    self.status = if self.panels.reopen.as_ref().is_some_and(|(_, t)| *t == thread) {
+                    self.status = if self.panels.reopen.as_ref().is_some_and(|(_, t)| *t == channel) {
                         NOT_OPENED.into()
                     } else {
                         format!("Couldn't find {} on this board", links::words(link))
                     };
                     return true;
                 }
-                if let Some(post) = post
-                    && !self.reveal(&thread, &post)
+                // a post's thread: beside its channel, at the reply if the link names one (as the frame draws)
+                if let Some(root) = root {
+                    self.side_wanted = Some((channel, root, post));
+                } else if let Some(post) = post
+                    && !self.reveal(&channel, &post)
                 {
-                    return self.not_in_thread(link, &thread, &post, cx);
+                    return self.not_in_thread(link, &channel, &post, cx);
                 }
             }
             Link::Post(post) => {
@@ -1082,13 +1091,6 @@ impl Root {
                 // app's task refs open (Navigator.open's .item, MB-737)
                 self.refs_deferred = Some(refs::Ref { title: task.clone(), target: refs::Target::Task(task) });
             }
-            Link::Channel(c) => {
-                if self.board.borrow().channels().iter().any(|x| x.id == c) {
-                    self.open_channel_by_id(&c);
-                } else {
-                    self.status = format!("Couldn't find {} on this board", links::words(link));
-                }
-            }
             // a machine: the Machines panel, at it, as the frame draws (it needs the window)
             Link::NotHere { kind, id } if kind == "machine" => {
                 self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Machine(id) });
@@ -1114,7 +1116,7 @@ impl Root {
     /// VEL-142: a thread link still waiting says so on the status line once it's waited OPENING_SHOWN, unless something
     /// else is being said (a post link's wait says its own words).
     fn say_opening(&mut self, link: &str, since: Instant, cx: &mut Context<Self>) {
-        if since.elapsed() >= OPENING_SHOWN && self.status.is_empty() && matches!(links::parse(link), links::Link::Thread { .. }) {
+        if since.elapsed() >= OPENING_SHOWN && self.status.is_empty() && matches!(links::parse(link), links::Link::Channel { .. }) {
             self.status = OPENING.into();
             cx.notify();
         }
@@ -1180,7 +1182,7 @@ impl Root {
                     self.side_wanted = Some((thread.to_string(), root, Some(post.to_string())));
                     self.status.clear();
                 }
-                None => self.status = format!("Post {} is in a side thread Next can't find", number(post)),
+                None => self.status = format!("Post {} is in a thread Next can't find", number(post)),
             },
             _ => {
                 self.pending_link = Some((link.to_string(), Instant::now()));
@@ -1882,11 +1884,11 @@ impl Root {
             "screen.control" => self.toggle_screen_control(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
-            // the open thread's link (RefLink.thread: pointman://thread/40), as the Mac app's Copy Link
+            // the open channel's link (RefLink.channel: pointman://channel/40), as the Mac app's Copy Link
             "thread.copy_link" => match self.current_thread() {
                 Some(t) => {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!("pointman://thread/{}", t.trim_start_matches("ch_"))));
-                    self.status = "Copied the thread's link".into();
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(links::channel(&t, None, None)));
+                    self.status = "Copied the channel's link".into();
                     true
                 }
                 None => false,
@@ -2538,7 +2540,7 @@ impl Root {
                 }))
         };
         let items = vec![
-            item("new-thread", "New Thread", "new.thread", cx),
+            item("new-thread", "New Channel", "new.thread", cx),
             item("new-channel", "New Channel…", "new.channel", cx),
             item("new-dm", "New Direct Message…", "new.dm", cx),
         ];
@@ -6069,7 +6071,7 @@ mod tests {
         let cards: Vec<String> = root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.thread.clone()).collect());
         assert!(cards.len() >= 2, "Waiting on you's threads: {cards:?}");
         let second = cards[1].clone();
-        let link = format!("messageboard://thread/{}", second.trim_start_matches("ch_"));
+        let link = format!("messageboard://channel/{}", second.trim_start_matches("ch_"));
         root.update_in(cx, |r, window, cx| r.today_event(&next_today::TodayEvent::Open(link), window, cx));
         root.read_with(cx, |r, _| {
             assert_eq!(r.place, Place::Today, "Today stays");
@@ -6271,10 +6273,10 @@ mod tests {
         let shown = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap().read_with(vcx, |v, _| v.posts().first().map(|p| p.thread.id.clone()));
         assert_eq!(shown.as_deref(), Some("ch_17421"), "its posts are drawn");
         // the board's own URL, as written in a post
-        tap(&root, vcx, "pointman://thread/28818");
+        tap(&root, vcx, "pointman://channel/28818");
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
         // one this board hasn't: the thread stays, the status says
-        tap(&root, vcx, "pointman://thread/99999");
+        tap(&root, vcx, "pointman://channel/99999");
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
         assert_eq!(status(&root, vcx), "Couldn't find thread 99999 on this board");
         assert_eq!(vcx.opened_url(), None);
@@ -6297,7 +6299,7 @@ mod tests {
         let planning_posts = board.borrow().posts("ch_28818");
         let (target, at) = (planning_posts[1].id.clone(), 1usize);
         let n = |id: &str| id.rsplit('_').next().unwrap().to_string();
-        tap(&root, vcx, &format!("pointman://thread/28818?post={}", n(&target)));
+        tap(&root, vcx, &format!("pointman://channel/28818?post={}", n(&target)));
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
         assert_eq!(view.read_with(vcx, |v, _| v.selected()), Some(at));
         // a post in the thread that's open: no reopening, just the post
@@ -6378,7 +6380,7 @@ mod tests {
         });
         let labels: Vec<&str> = inputs.iter().map(|(_, l)| l.as_str()).collect();
         assert!(labels.contains(&"Comment on VEL-29"), "{inputs:?}");
-        assert!(labels.contains(&"Reply to Planning"), "the thread's box too: {inputs:?}");
+        assert!(labels.contains(&"Write in Planning"), "the thread's box too: {inputs:?}");
         let ids: std::collections::HashSet<u64> = inputs.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids.len(), inputs.len(), "each at its own id: {inputs:?}");
     }

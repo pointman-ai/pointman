@@ -303,7 +303,7 @@ fn s01g_decision_number_keys(cx: &mut TestAppContext) {
         (thread, ask, side_root, side_ask)
     };
     s.update(|r, cx| r.sync_board(cx));
-    let link = |p: &str| format!("messageboard://thread/{}?post={}", thread.trim_start_matches("ch_"), p.trim_start_matches("post_"));
+    let link = |p: &str| format!("messageboard://channel/{}?post={}", thread.trim_start_matches("ch_"), p.trim_start_matches("post_"));
     let state = |s: &mut harness::Smoke, root: Option<&str>, id: &str| {
         let b = s.fixture.borrow();
         let posts = match root {
@@ -3719,13 +3719,13 @@ fn g_jumps_side_threads(cx: &mut TestAppContext) {
     let jumps = item_of(&mut s, "ch_5000");
     s.update(|r, _| r.open_item(jumps));
     s.press("opt+cmd+up");
-    tap_link(&mut s, "pointman://thread/5000?post=5400");
+    tap_link(&mut s, "pointman://channel/5000?post=5400");
     s.draw();
     assert_eq!(side_inside(&mut s), Some(("ch_5000".into(), "post_5255".into())), "a link to a post in a side thread: its side thread, inside the thread's panel");
     let at = s.read(|r| r.keyed_side().map(|(_, x)| x.posts.clone())).map(|v| s.cx.read_entity(&v, |v, _| v.selected().map(|i| v.posts()[i].id.clone())));
     assert_eq!(at, Some(Some("post_5400".into())), "at the post the link names");
-    let named = s.nodes().into_iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.label().map(str::to_string));
-    assert_eq!(named.as_deref(), Some("Side thread: velocity's post: Post 5255 of the long thread."), "named for its post");
+    let named = s.nodes().into_iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Thread: "))).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(named.as_deref(), Some("Thread: velocity's post: Post 5255 of the long thread."), "named for its post");
     s.press("opt+cmd+u");
     assert!(s.read(|r| r.keyed_side().is_none()), "⌥⌘U: the thread has the keys");
     let selected = s.read(|r| r.post_ix.map(|i| r.board.borrow().posts("ch_5000")[i].id.clone()));
@@ -3734,7 +3734,7 @@ fn g_jumps_side_threads(cx: &mut TestAppContext) {
     // closed, then the post's replies chip (from the tree, as agent-desktop presses it): open again
     s.press("opt+cmd+right cmd+w");
     assert!(side_inside(&mut s).is_none(), "⌘W closed it");
-    let chip = s.nodes().into_iter().find(|(_, n)| n.label().is_some_and(|l| l.ends_with("opens the side thread"))).map(|(id, _)| id).expect("5255's replies chip");
+    let chip = s.nodes().into_iter().find(|(_, n)| n.label().is_some_and(|l| l.ends_with("opens the thread"))).map(|(id, _)| id).expect("5255's replies chip");
     let click = next_ui::accesskit::ActionRequest { action: next_ui::accesskit::Action::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: next_ui::accesskit::NodeId(chip), data: None };
     s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
     s.draw();
@@ -3742,7 +3742,7 @@ fn g_jumps_side_threads(cx: &mut TestAppContext) {
     assert_eq!(side_inside(&mut s), Some(("ch_5000".into(), "post_5255".into())), "the replies chip opens its side thread inside the panel");
 }
 
-/// jumps: a link to a post (pointman://thread/N?post=M, messageboard:// too) lands on it, on screen in its scroll
+/// jumps: a link to a post (pointman://channel/N?post=M, messageboard:// too) lands on it, on screen in its scroll
 /// view, marked with the bar on its leading edge: in the thread that's open; the same link again after ⌘J scrolled it
 /// away; a post further back than a page of ListPosts, and forward again; a post in another panel's thread (that
 /// panel focused); a post that's gone (the status line says so). The side threads' half: g_jumps_side_threads
@@ -3760,13 +3760,13 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
 
     // a link to a post in the open thread, not on screen: there
     assert!(!shown(&mut s, "post_5262"), "post 5262 is out of sight to start");
-    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    tap_link(&mut s, "pointman://channel/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: a link to a post in the open thread scrolls to it");
 
     // scrolled away, the same link again: back to it
     s.press("cmd+j");
     assert!(shown(&mut s, "post_5299") && !shown(&mut s, "post_5262"), "⌘J: to the newest post, 5262 out of sight");
-    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    tap_link(&mut s, "pointman://channel/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: the same link again, after scrolling away, goes back to it");
 
     // the post it lands on is where you are (VEL-75's c): the mark's 3 pt bar down its leading edge, in the accent as
@@ -3803,10 +3803,10 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     assert!(on_edge(keys_bar, next) && jumped.is_none(), "j: the bar on 5263, nothing landed: bar {keys_bar:?}, landed {jumped:?}, 5263 {next:?}");
 
     // a post further back than a page of ListPosts (200: 290 posts after it), by an older post's messageboard://: there
-    tap_link(&mut s, "messageboard://thread/5000?post=5010");
+    tap_link(&mut s, "messageboard://channel/5000?post=5010");
     assert!(landed(&mut s, "post_5010"), "jump: a post further back than what's loaded loads back to it and lands");
     // and from there forward again, over 250 posts not drawn yet
-    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    tap_link(&mut s, "pointman://channel/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: forward from far back, over posts not drawn yet, lands");
 
     // a post in another panel's thread: that panel focused, at the post
@@ -3818,7 +3818,7 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     assert_eq!((ps.len(), s.thread().as_deref()), (2, Some("ch_6000")), "a second panel, on thread 6000");
     s.press("ctrl+w>h");
     assert_eq!((s.focused_panel(), s.thread().as_deref()), (ps[0], Some("ch_5000")), "⌃W h: back to Jumps' panel");
-    tap_link(&mut s, "pointman://thread/6000?post=6003");
+    tap_link(&mut s, "pointman://channel/6000?post=6003");
     assert_eq!(
         (s.panels(), s.focused_panel(), s.thread().as_deref()),
         (ps.clone(), ps[1], Some("ch_6000")),
@@ -3827,7 +3827,7 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     assert!(landed(&mut s, "post_6003"), "jump: a post in another panel's thread, at the post");
 
     // a post that's gone: a line says so
-    tap_link(&mut s, "pointman://thread/5000?post=5401");
+    tap_link(&mut s, "pointman://channel/5000?post=5401");
     assert_eq!(s.read(|r| r.status.clone()), "Post 5401 isn't there: it was deleted, or isn't yours to see", "jump: a post that's gone says so");
     assert_eq!((s.focused_panel(), s.thread().as_deref()), (ps[0], Some("ch_5000")), "in its thread's panel");
 }
@@ -4198,12 +4198,12 @@ fn g_pinned_posts(cx: &mut TestAppContext) {
 
     // 4. ⌥⇧P: a post with no side thread says what to press; the side thread's root pins with it
     s.press("opt+shift+p");
-    assert!(s.read(|r| r.status.starts_with("Only a side thread's first post pins with it")), "{}", s.read(|r| r.status.clone()));
+    assert!(s.read(|r| r.status.starts_with("Only a thread's first post pins with it")), "{}", s.read(|r| r.status.clone()));
     assert_eq!(acts(&mut s).len(), 4, "nothing asked");
     s.press("k");
     s.press("opt+shift+p");
     assert_eq!(pinned(&mut s, "post_70001"), Some(true));
-    assert_eq!(toast(&mut s), Some("Pinned with its side thread"));
+    assert_eq!(toast(&mut s), Some("Pinned with its thread"));
     assert_eq!(acts(&mut s).last(), Some(&pin_act("post_70001", true)));
 
     // 5. one core turns down: shown at once, back at the next poll, saying why; Undo goes with it
@@ -4307,7 +4307,7 @@ fn g_replies_follow(cx: &mut TestAppContext) {
     s.press("f");
     assert_eq!(following(&mut s), Some(true), "followed at once");
     assert_eq!(acts(&mut s), ["CreateFollow post_70001"]);
-    assert_eq!(s.read(|r| r.status.clone()), "Following its side thread: replies come to your inbox");
+    assert_eq!(s.read(|r| r.status.clone()), "Following its thread: replies come to your inbox");
     // its side thread: the header says Following; F there stops
     s.press("enter");
     assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((true, false)), "its posts have the keys");
@@ -4315,7 +4315,7 @@ fn g_replies_follow(cx: &mut TestAppContext) {
     s.press("f");
     assert_eq!(following(&mut s), Some(false));
     assert_eq!(acts(&mut s).last().map(String::as_str), Some("DeleteFollow post_70001"));
-    assert_eq!(s.read(|r| r.status.clone()), "Stopped following its side thread");
+    assert_eq!(s.read(|r| r.status.clone()), "Stopped following its thread");
     // the header's Follow, pressed in the tree: followed again (the press is done after the frame, as a click's)
     let (id, label) = header(&mut s).expect("the header's Follow");
     assert_eq!(label, "Follow");
@@ -4354,7 +4354,7 @@ fn g_sideinpanel_side_thread_keys(cx: &mut TestAppContext) {
     s.draw();
     let halves = |s: &mut harness::Smoke| {
         let nodes = s.nodes();
-        let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
+        let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Thread: "))).and_then(|(_, n)| n.bounds());
         let list = nodes.iter().find(|(_, n)| n.label() == Some("Posts in Every block")).and_then(|(_, n)| n.bounds());
         (list, side)
     };
@@ -4425,8 +4425,8 @@ fn g_sideheader_stays_put(cx: &mut TestAppContext) {
         let header = |s: &mut harness::Smoke| {
             s.draw();
             let nodes = s.nodes();
-            let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
-            let head = nodes.iter().find(|(_, n)| n.role() == Role::Heading && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
+            let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Thread: "))).and_then(|(_, n)| n.bounds());
+            let head = nodes.iter().find(|(_, n)| n.role() == Role::Heading && n.label().is_some_and(|l| l.starts_with("Thread: "))).and_then(|(_, n)| n.bounds());
             let follow = nodes.iter().find(|(id, n)| (65_000..67_000).contains(id) && n.label() == Some("Follow")).and_then(|(_, n)| n.bounds());
             (side, head, follow)
         };
@@ -4475,7 +4475,7 @@ fn g_sidelong_side_thread_paste(cx: &mut TestAppContext) {
     let drawn = |s: &mut harness::Smoke| {
         s.draw();
         let nodes = s.nodes();
-        let list = nodes.iter().find(|(_, n)| n.label().is_some_and(|l| l.starts_with("Side thread in "))).map(|(_, n)| (n.bounds(), n.children().to_vec()));
+        let list = nodes.iter().find(|(_, n)| n.label().is_some_and(|l| l.starts_with("Thread in "))).map(|(_, n)| (n.bounds(), n.children().to_vec()));
         let (bounds, kids) = list.expect("the side thread's posts in the tree");
         let bounds = bounds.expect("drawn");
         let shown: Vec<(u64, Option<next_ui::accesskit::Rect>)> = kids.iter().filter_map(|k| nodes.iter().find(|(id, _)| *id == k.0)).map(|(id, n)| (*id, n.bounds())).collect();
