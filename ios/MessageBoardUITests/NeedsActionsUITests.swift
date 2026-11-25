@@ -39,7 +39,7 @@ final class NeedsActionsUITests: XCTestCase {
         for words in rows.split(separator: "|").map(String.init) {
             let f = inboxRow(app, words, server, token).frame
             // its first line, right of the longest label and left of the time
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.minX + f.width * 0.64, dy: f.minY + 25)).tap()
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.minX + f.width * 0.73, dy: f.minY + 25)).tap()
             XCTAssertTrue(app.navigationBars[channel].waitForExistence(timeout: 8), "\(words): a tap beside its label opens its post")
         }
     }
