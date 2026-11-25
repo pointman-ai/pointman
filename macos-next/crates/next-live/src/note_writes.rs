@@ -17,7 +17,7 @@ use crate::{LiveBoard, State, Want};
 fn only_thread(st: &State, file: &str) -> Option<String> {
     let posts = &st.files.get(file)?.posts;
     let thread = |p: &pb::FilePost| {
-        p.thread.as_option().map(|t| t.id.clone()).or_else(|| p.post.as_option().and_then(|p| p.thread.as_option().map(|t| t.id.clone())))
+        p.channel.as_option().map(|t| t.id.clone()).or_else(|| p.post.as_option().and_then(|p| p.channel.as_option().map(|t| t.id.clone())))
     };
     let first = thread(posts.first()?)?;
     posts.iter().all(|p| thread(p).as_deref() == Some(first.as_str())).then_some(first)

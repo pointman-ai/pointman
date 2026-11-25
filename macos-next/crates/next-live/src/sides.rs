@@ -30,9 +30,11 @@ pub(crate) fn list(client: &Client, thread: &str, in_thread: Option<&str>) -> Re
         if let Some(a) = &after {
             page["after"] = json!(a);
         }
-        let mut req = json!({"thread": ws(thread), "order": "ORDER_OLDEST", "page": page});
-        if let Some(root) = in_thread {
-            req["inThread"] = ws(root);
+        // a channel's own posts, or a post's thread: one or the other, as core takes it
+        let mut req = json!({"order": "ORDER_OLDEST", "page": page});
+        match in_thread {
+            Some(root) => req["inThread"] = ws(root),
+            None => req["channel"] = ws(thread),
         }
         let got: pb::ListPostsResponse = call(client, "ListPosts", req)?;
         posts.extend(got.posts);
@@ -67,7 +69,7 @@ pub(crate) fn root_of(post: &Post) -> Option<&str> {
 /// what its load began before has it.
 pub(crate) fn keep(shared: &Shared, post: Post, around: Option<PostActivity>) {
     let mut st = shared.state.lock().unwrap();
-    let thread = post.thread.id.clone();
+    let thread = post.channel.id.clone();
     let root = root_of(&post).map(str::to_string);
     if root.is_none() || post.also_in_channel {
         if let Some(list) = st.posts.get_mut(&thread)
@@ -112,13 +114,17 @@ fn count(st: &mut State, thread: &str, root: &str, post: &Post) {
             list.len() - 1
         }
     };
-    let side = list[i].side.get_or_insert_default();
-    if side.last.as_option().is_some_and(|l| l.id == post.id) {
+    let side = list[i].thread.get_or_insert_default();
+    if side.last_reply.as_option().is_some_and(|l| l.id == post.id) {
         return;
     }
-    side.count += 1;
-    side.last = post_ref(&post.id).into();
-    side.last_at = post.created_at.clone();
+    if side.post.as_option().is_none() {
+        side.post = post_ref(root).into();
+        side.channel = pb::ChannelRef { id: thread.to_string(), ..Default::default() }.into();
+    }
+    side.replies += 1;
+    side.last_reply = post_ref(&post.id).into();
+    side.last_reply_at = post.created_at.clone();
     if let Some(by) = post.author.as_option() {
         side.people.retain(|p| p.id != by.id);
         side.people.insert(0, by.clone());
@@ -130,13 +136,13 @@ fn count(st: &mut State, thread: &str, root: &str, post: &Post) {
 }
 
 /// core's side.updated: the root's line as core has it now (none: it has no replies any more), wherever it's shown.
-pub(crate) fn side_updated(shared: &Shared, thread: &str, root: &str, line: Option<pb::SideThread>) {
+pub(crate) fn side_updated(shared: &Shared, thread: &str, root: &str, line: Option<pb::Thread>) {
     let mut st = shared.state.lock().unwrap();
     let mut found = false;
     let st = &mut *st;
     let lists = st.activity.values_mut().chain(st.sides.values_mut().map(|s| &mut s.activity));
     for a in lists.flat_map(|l| l.iter_mut()).filter(|a| a.post.as_option().is_some_and(|p| p.id == root)) {
-        a.side = line.clone().into();
+        a.thread = line.clone().into();
         found = true;
     }
     if found || line.is_none() {
@@ -147,7 +153,7 @@ pub(crate) fn side_updated(shared: &Shared, thread: &str, root: &str, line: Opti
         st.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == root)).map(|(t, _)| t.clone())
     });
     if let Some(list) = of.and_then(|t| st.activity.get_mut(&t)) {
-        list.push(PostActivity { post: post_ref(root).into(), side: line.into(), ..Default::default() });
+        list.push(PostActivity { post: post_ref(root).into(), thread: line.into(), ..Default::default() });
     }
 }
 

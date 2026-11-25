@@ -108,7 +108,7 @@ pub(crate) fn clear(shared: &Arc<Shared>, client: &Client, post: &str, dismissed
 
 /// `post` as an item, its thread and channels as they're cached here where core's `linked` doesn't name them.
 fn of(st: &State, post: &pb::Post, why: Why, unread: bool, alert: bool, linked: &pb::Linked) -> Item {
-    let thread = post.thread.as_option().map(|t| t.id.as_str()).filter(|t| !t.is_empty()).and_then(|t| find(st, t));
+    let thread = post.channel.as_option().map(|t| t.id.as_str()).filter(|t| !t.is_empty()).and_then(|t| find(st, t));
     item(post, why, unread, alert, linked, thread, &st.channels)
 }
 

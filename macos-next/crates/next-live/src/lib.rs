@@ -119,7 +119,12 @@ use zeroize::Zeroizing;
 enum Want {
     Everything,
     Lists,
-    Threads(String),
+    /// a channel that isn't in your list (GetChannel)
+    Channel(String),
+    /// your groups (ListGroups; sidebar_writes.rs)
+    Groups,
+    /// the channels you're not in, with these words (BrowseChannels; sidebar_writes.rs)
+    Browse(String),
     Posts(String),
     Tasks(String),
     /// dd-tasks (VEL-164): one task by its id or ref that no held list has, for a link or a search result (GetTask)
@@ -432,7 +437,7 @@ impl Shared {
         match w {
             // where a post is (GetPost, for a link) too: a link waits for it, and on the loader it waited behind the
             // first load's other channels, past the link's wait (VEL-95)
-            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Threads(_) | Want::Search(_) | Want::PostThread(_) => {
+            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Channel(_) | Want::Browse(_) | Want::Search(_) | Want::PostThread(_) => {
                 let _ = self.post_wants.lock().unwrap().send(w);
             }
             Want::Stop => {
@@ -2207,7 +2212,7 @@ impl Board for LiveBoard {
         if let Some(why) = self.withheld("a new channel", None) {
             return Err(why);
         }
-        create::create_channel(&self.shared, &self.client, name, topic)
+        create::create_channel(&self.shared, &self.client, name, topic, json!([]))
     }
 
     fn open_dm(&mut self, handle: &str) -> Result<Channel, String> {
@@ -2958,10 +2963,6 @@ impl Board for LiveBoard {
     }
 
     // dd-tasks (VEL-104; thread_writes.rs): a thread's Rename…, Archive and Unarchive, Stop Auto-Sync and Stop the Agent
-
-    fn thread_info(&self, thread: &str) -> Option<Thread> {
-        find(&self.shared.state.lock().unwrap(), thread).cloned()
-    }
 
     fn started_it(&self, t: &Thread) -> bool {
         let st = self.shared.state.lock().unwrap();

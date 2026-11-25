@@ -92,13 +92,13 @@ pub(crate) fn secrets_of(shared: &Shared, client: &Client) -> Result<(), String>
     Ok(())
 }
 
-/// The thread a post is in (GetPost), for a link that names the post alone. A refusal or a post that's gone is kept
+/// The channel a post is in (GetPost), for a link that names the post alone. A refusal or a post that's gone is kept
 /// as none, not the board's problem: the link says so.
 pub(crate) fn post_thread_of(shared: &Shared, client: &Client, post: &str) -> Result<(), String> {
     let got: Result<pb::GetPostResponse, String> = call(client, "GetPost", json!({"post": {"id": post}}));
     let side = got.as_ref().ok().and_then(|r| r.post.as_option()).and_then(|p| p.in_thread.as_option().map(|s| s.id.clone()));
     let thread = match got {
-        Ok(r) => r.post.as_option().map(|p| p.thread.id.clone()).filter(|t| !t.is_empty()),
+        Ok(r) => r.post.as_option().map(|p| p.channel.id.clone()).filter(|t| !t.is_empty()),
         Err(e) => {
             eprintln!("pointman-next: where {post} is: {e}");
             None

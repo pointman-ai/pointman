@@ -118,17 +118,8 @@ fn provisional(st: &State, post: &str, side: bool) -> Option<Pin> {
         st.sides.values().find_map(|s| s.posts.iter().find(|p| p.id == post).map(|p| (s.thread.clone(), p.clone())))
     });
     let (thread, p) = found?;
-    let (channel, title) = st
-        .threads
-        .iter()
-        .find_map(|(c, ts)| ts.iter().find(|t| t.id == thread).map(|t| (c.clone(), t.title.clone())))
-        .or_else(|| st.extra.get(&thread).map(|t| (t.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(), t.title.clone())))
-        .unwrap_or_default();
-    let ch_name = st.channels.iter().find(|c| c.id == channel).map(|c| {
-        if next_board::is_dm(c) { "a DM".to_string() } else { format!("#{}", c.name.as_deref().unwrap_or_default()) }
-    });
-    let ch = ch_name.as_deref().map(|n| (channel.as_str(), n));
-    Some(next_board::writes::provisional(&p, &thread, &title, ch, None, side, next_board::unix_now()))
+    let title = crate::find(st, &thread).map(|c| if next_board::is_dm(c) { "a DM".to_string() } else { next_board::title(c) }).unwrap_or_default();
+    Some(next_board::writes::provisional(&p, &thread, &title, None, None, side, next_board::unix_now()))
 }
 
 fn set_pin(st: &mut State, post: &str, pin: Option<Pin>) {
