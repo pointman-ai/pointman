@@ -71,6 +71,35 @@ final class NeedsActionsUITests: XCTestCase {
         }
     }
 
+    /// The same for a Threads row, whose tap opens its thread. NEEDS_THREADS finds the rows: "what's left|the plan".
+    func testATapOnAWordOfAThreadsRowOpensTheThread() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["NEEDS_SERVER"], let token = env["NEEDS_TOKEN"], let rows = env["NEEDS_THREADS"] else {
+            throw XCTSkip("set TEST_RUNNER_NEEDS_SERVER, _TOKEN and _THREADS")
+        }
+        let app = XCUIApplication()
+        func row(_ words: String) -> XCUIElement {
+            app.terminate()
+            app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "threads"]
+            app.launch()
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'followed-' AND label CONTAINS %@", words)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 20), words)
+            Thread.sleep(forTimeInterval: 4)
+            return row
+        }
+        for words in rows.split(separator: "|").map(String.init) {
+            let links = row(words).links.allElementsBoundByIndex.count
+            XCTAssertGreaterThan(links, 0, "\(words): its words have links")
+            for i in 0..<links {
+                let link = row(words).links.element(boundBy: i), name = link.label, f = link.frame
+                let at = f.height > 30 ? CGPoint(x: f.maxX - 20, y: f.minY + 10) : CGPoint(x: f.midX, y: f.midY)
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.x, dy: at.y)).tap()
+                XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'Thread'")).firstMatch.waitForExistence(timeout: 8),
+                              "\(words): a tap on \(name) at \(at) opens the thread")
+            }
+        }
+    }
+
     /// A tap between the label and the time, at the top of an Asked of you, a Needs you or an Inbox row, opens its post (MB-990).
     func testATapBesideTheLabelOpensThePost() throws {
         let env = ProcessInfo.processInfo.environment
