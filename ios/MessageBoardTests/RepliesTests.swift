@@ -18,10 +18,10 @@ final class RepliesTests: XCTestCase {
     }
 
     private func message(_ id: Int, inThread: Int? = nil, body: String = "words", deleted: Bool = false) -> Message {
-        var m = Message(id: id, oldChannelId: 3, channelId: 900, author: Member(id: 2, handle: "loupe", name: "Loupe", kind: "agent",
+        var m = Message(id: id, channelId: 900, author: Member(id: 2, handle: "loupe", name: "Loupe", kind: "agent",
                                                                              description: nil, lastSeen: nil, wake: nil),
                         body: body, kind: "message", meta: [:], createdAt: 1_760_000_000, editedAt: nil, deleted: deleted,
-                        replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+                        attachments: [], attachmentCount: 0, reactions: [], mentions: [])
         m.inThread = inThread
         return m
     }
@@ -30,7 +30,7 @@ final class RepliesTests: XCTestCase {
 
     func testAPostCarriesWhatItAnswersAndWhereItIs() throws {
         let m = try decoded(Typed.post(905, extra: [
-            "replyTo": Typed.id("post", 901), "sideOf": Typed.id("post", 901), "alsoInThread": true]),
+            "replyTo": Typed.id("post", 901), "inThread": Typed.id("post", 901), "alsoInChannel": true]),
             linked: Typed.linked(posts: [Typed.postSummary(901, author: 1, preview: "Should we ship it?")]))
         XCTAssertEqual(m.replyTo, 901)
         XCTAssertEqual(m.inThread, 901)
@@ -39,19 +39,19 @@ final class RepliesTests: XCTestCase {
         XCTAssertNil(m.thread)
     }
 
-    func testARootCarriesItsSideChannel() throws {
+    func testARootCarriesItsThread() throws {
         let m = try decoded(Typed.post(901), activity: [
             "post": Typed.id("post", 901),
-            "side": ["count": 3, "lastAt": "2026-10-18T04:38:00Z", "last": Typed.id("post", 907),
-                     "people": [Typed.id("mem", 2), Typed.id("mem", 1)], "unread": 1]])
+            "thread": Typed.thread(of: 901, replies: 3, last: 907, people: [2, 1], extra: ["unread": 1, "following": true])])
         let thread = try XCTUnwrap(m.thread)
         XCTAssertEqual(thread.count, 3)
         XCTAssertEqual(thread.lastId, 907)
         XCTAssertEqual(thread.people, ["loupe", "james"])
         XCTAssertEqual(thread.unread, 1)
+        XCTAssertTrue(thread.following)
         XCTAssertNotNil(thread.lastAt)
         XCTAssertNil(m.inThread)
-        XCTAssertNil(m.alsoInChannel, "false isn't kept: only a post put in the stream too says so")
+        XCTAssertNil(m.alsoInChannel, "false isn't kept: only a reply shown in the channel too says so")
     }
 
     func testAPlainPostHasNoneOfIt() throws {
@@ -60,12 +60,12 @@ final class RepliesTests: XCTestCase {
         XCTAssertNil(m.replyQuote)
         XCTAssertNil(m.inThread)
         XCTAssertNil(m.thread)
-        XCTAssertNil(try decoded(Typed.post(903), activity: ["post": Typed.id("post", 903), "side": ["count": 0]]).thread,
+        XCTAssertNil(try decoded(Typed.post(903), activity: ["post": Typed.id("post", 903), "thread": Typed.thread(of: 903, replies: 0, people: [])]).thread,
                      "no line before its first reply")
     }
 
-    func testAFollowedSideChannel() throws {
-        let raw: [String: Any] = ["post": Typed.id("post", 901), "thread": Typed.id("thr", 900), "latest": Typed.id("post", 907),
+    func testAFollowedThread() throws {
+        let raw: [String: Any] = ["post": Typed.id("post", 901), "channel": Typed.id("ch", 900), "latest": Typed.id("post", 907),
                                   "unread": 2, "done": false, "reason": "REASON_REPLIED", "followedAt": "2026-10-18T04:40:00Z"]
         let linked = try BoardV1.decode(Components.Schemas.Linked.self, from: json(Typed.linked(
             posts: [Typed.postSummary(901), Typed.postSummary(907, preview: "and then")])))
@@ -81,12 +81,13 @@ final class RepliesTests: XCTestCase {
     }
 
     /// A post drawn from its event alone (LivePosts) knows its thread too, so it goes there, not in the stream.
-    func testALivePostKnowsItsSideChannel() throws {
+    func testALivePostKnowsItsThread() throws {
         let e = try Typed.boardEvent(Typed.event("ev_2", "post.created", ["post": Typed.post(905, extra: [
-            "sideOf": Typed.id("post", 901), "replyTo": Typed.id("post", 903)])], oldChannel: 3, channel: 900))
+            "inThread": Typed.id("post", 901), "replyTo": Typed.id("post", 903)])], channel: 900, inThread: 901))
         let live = try XCTUnwrap(LivePosts.message(e))
         XCTAssertEqual(live.message.inThread, 901)
         XCTAssertEqual(live.message.replyTo, 903)
+        XCTAssertEqual(live.message.channelId, 900)
     }
 
     // MARK: the quote and the thread's line
@@ -107,7 +108,7 @@ final class RepliesTests: XCTestCase {
         XCTAssertEqual(Replies.quote(of: message(6, deleted: true)).text, "")
     }
 
-    func testTheSideChannelsLine() throws {
+    func testTheThreadsLine() throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
         let now = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 9)))
@@ -134,13 +135,13 @@ final class RepliesTests: XCTestCase {
 
     /// Reply on a main-stream post answers it in its own thread (starting one); on a thread post, in the
     /// thread it's in: one level deep, never deeper.
-    func testReplyGoesInTheSideChannel() {
+    func testReplyGoesInTheThread() {
         let root = Replies.reply(to: message(901))
         XCTAssertEqual(root.inThread, 901)
         XCTAssertEqual(root.replyTo, 901)
         XCTAssertFalse(root.alsoInChannel)
         let inSide = Replies.reply(to: message(905, inThread: 901))
-        XCTAssertEqual(inSide.inThread, 901, "not 905: side threads are one level deep")
+        XCTAssertEqual(inSide.inThread, 901, "not 905: threads are one level deep")
         XCTAssertEqual(inSide.replyTo, 905)
         XCTAssertEqual(inSide.quote?.id, 905)
     }
@@ -162,13 +163,13 @@ final class RepliesTests: XCTestCase {
 
     /// A notification, Needs you and the inbox open a thread by a jump to its post: pushed in on the iPhone, its
     /// keyboard down.
-    func testAJumpIntoASideChannelLeavesItsKeyboardDown() {
+    func testAJumpIntoAThreadLeavesItsKeyboardDown() {
         defer { Threads.typingIn = nil }
         Threads.typingIn = nil
-        let model = AppModel(api: API(baseURL: URL(string: "https://side-keys-\(UUID().uuidString).example")!, token: "mb_test"))
+        let model = AppModel(api: API(baseURL: URL(string: "https://thread-keys-\(UUID().uuidString).example")!, token: "mb_test"))
         model.columns = false
         model.show(PostJump(channel: 649, post: 907, root: 901))
-        XCTAssertTrue(model.paths.values.contains { $0.last == .thread(649, root: 901) }, "the side thread pushed in at its post")
+        XCTAssertTrue(model.paths.values.contains { $0.last == .thread(649, root: 901) }, "the thread pushed in at its post")
         XCTAssertNil(Threads.typingIn, "its reply box doesn't take the keys")
     }
 
@@ -188,7 +189,7 @@ final class RepliesTests: XCTestCase {
     func testTheNewestReplyStaysOverTheKeyboard() {
         let atEnd = ThreadRoom(shown: 560, fromEnd: 0)
         XCTAssertTrue(ThreadRoom.keepsEnd(atEnd, ThreadRoom(shown: 224, fromEnd: 336)), "the keyboard up at the newest reply")
-        XCTAssertTrue(ThreadRoom.keepsEnd(atEnd, ThreadRoom(shown: 524, fromEnd: 36)), "Also post in the thread's row over the box")
+        XCTAssertTrue(ThreadRoom.keepsEnd(atEnd, ThreadRoom(shown: 524, fromEnd: 36)), "Also post in the channel's row over the box")
         XCTAssertFalse(ThreadRoom.keepsEnd(ThreadRoom(shown: 560, fromEnd: 900), ThreadRoom(shown: 224, fromEnd: 1236)),
                        "read further up: left where it was")
         XCTAssertFalse(ThreadRoom.keepsEnd(ThreadRoom(shown: 224, fromEnd: 0), ThreadRoom(shown: 560, fromEnd: 0)), "the keyboard down")
@@ -208,7 +209,7 @@ final class RepliesTests: XCTestCase {
         XCTAssertFalse(Replies.inMainStream(message(2, inThread: 1)))
         var also = message(3, inThread: 1)
         also.alsoInChannel = true
-        XCTAssertTrue(Replies.inMainStream(also), "Also post in the thread")
+        XCTAssertTrue(Replies.inMainStream(also), "Also post in the channel")
         XCTAssertTrue(Replies.inMainStream(nil as PostAnswer?), "a plain post")
         XCTAssertFalse(Replies.inMainStream(PostAnswer(replyTo: 1, inThread: 1)))
         XCTAssertTrue(Replies.inMainStream(PostAnswer(replyTo: 1, inThread: 1, alsoInChannel: true)))
@@ -216,8 +217,8 @@ final class RepliesTests: XCTestCase {
         XCTAssertEqual(Replies.root(of: message(5, inThread: 4)), 4)
     }
 
-    /// side.updated changes a root's line in place; nothing else is touched, and nothing at all when it's the same.
-    func testSideEventsChangeTheirRootsLine() {
+    /// thread.updated changes a root's line in place; nothing else is touched, and nothing at all when it's the same.
+    func testThreadEventsChangeTheirRootsLine() {
         let posts = [message(1), message(2), message(3)]
         let s = ThreadInfo(count: 2, lastAt: 1, lastId: 9, people: ["james"], unread: 1)
         let out = Replies.applying([2: s, 77: s], to: posts)
@@ -234,28 +235,26 @@ final class RepliesTests: XCTestCase {
 
     /// A post's event in channel 900, as ListEvents sends it.
     private func posted(_ cursor: String, _ post: [String: Any]) throws -> BoardEvent {
-        try Typed.boardEvent(Typed.event(cursor, "post.created", ["post": post], oldChannel: 3, channel: 900))
+        try Typed.boardEvent(Typed.event(cursor, "post.created", ["post": post], channel: 900))
     }
 
-    /// A post in a thread reloads that thread, not the channel; one put in the stream too reloads both.
-    func testASideChannelsPostMovesOnlyItsSideChannel() throws {
+    /// A post in a thread reloads that thread, not the channel; one shown in the channel too reloads both.
+    func testAReplyMovesOnlyItsThread() throws {
         let model = model()
-        model.apply([try posted("ev_2", Typed.post(905, extra: ["sideOf": Typed.id("post", 901)]))])
-        XCTAssertNil(model.channelRevs[900], "the thread's stream didn't change")
+        model.apply([try posted("ev_2", Typed.post(905, extra: ["inThread": Typed.id("post", 901)]))])
+        XCTAssertNil(model.channelRevs[900], "the channel didn't change")
         XCTAssertEqual(model.threadRevs[901], "ev_2")
-        model.apply([try posted("ev_3", Typed.post(906, extra: ["sideOf": Typed.id("post", 901), "alsoInThread": true]))])
+        model.apply([try posted("ev_3", Typed.post(906, extra: ["inThread": Typed.id("post", 901), "alsoInChannel": true]))])
         XCTAssertEqual(model.channelRevs[900], "ev_3")
         XCTAssertEqual(model.threadRevs[901], "ev_3")
         model.apply([try posted("ev_4", Typed.post(907))])
         XCTAssertEqual(model.channelRevs[900], "ev_4")
     }
 
-    func testSideUpdatedKeepsTheRootsLine() throws {
+    func testThreadUpdatedKeepsTheRootsLine() throws {
         let model = model()
-        model.apply([try Typed.boardEvent(Typed.event("ev_2", "side.updated", [
-            "root": Typed.id("post", 901),
-            "side": ["count": 4, "lastAt": "2026-10-18T04:38:00Z", "last": Typed.id("post", 910), "people": [Typed.id("mem", 1)],
-                     "unread": 2]], oldChannel: 3, channel: 900))])
+        model.apply([try Typed.boardEvent(Typed.event("ev_2", "thread.updated", [
+            "thread": Typed.thread(of: 901, replies: 4, last: 910, people: [1], extra: ["unread": 2])], channel: 900, inThread: 901))])
         XCTAssertEqual(model.threads[901]?.count, 4)
         XCTAssertEqual(model.threads[901]?.lastId, 910)
         XCTAssertEqual(model.threads[901]?.unread, 2)
@@ -268,7 +267,7 @@ final class RepliesTests: XCTestCase {
         func follow(_ cursor: String, _ root: Int, unread: Int?) throws -> BoardEvent {
             var payload: [String: Any] = ["root": Typed.id("post", root)]
             if let unread {
-                payload["follow"] = ["post": Typed.id("post", root), "thread": Typed.id("thr", 900), "unread": unread,
+                payload["follow"] = ["post": Typed.id("post", root), "channel": Typed.id("ch", 900), "unread": unread,
                                      "reason": "REASON_STARTED", "followedAt": "2026-10-18T04:40:00Z"]
             }
             return try Typed.boardEvent(Typed.event(cursor, "follow.updated", payload),
@@ -287,9 +286,9 @@ final class RepliesTests: XCTestCase {
 
     // MARK: the thread's panel
 
-    /// A thread's panel is the channel panel with a root, in core's layout and back; which root it's on doesn't
-    /// change the layout's shape, but a side panel isn't a channel's.
-    func testTheSideChannelsPanelInTheLayout() throws {
+    /// A thread's panel is the channel panel with a root (core's `thread`: its first post), in core's layout and back; which
+    /// thread it's on doesn't change the layout's shape, but a thread's panel isn't a channel's.
+    func testTheThreadsPanelInTheLayout() throws {
         let thread = PanelContent.thread(900, root: 901)
         XCTAssertEqual(thread.kind, .channel)
         XCTAssertFalse(thread.isMainThread)
@@ -297,27 +296,27 @@ final class RepliesTests: XCTestCase {
         let tree = PanelNode.split(axis: .h, ratio: 0.5, first: .leaf(Panel(content: .channel(900))), second: .leaf(Panel(content: thread)))
         let node = PanelLayoutBridge.node(tree)
         guard case .split(_, _, let children) = node, case .pane(let spec)? = children.last else { return XCTFail("\(node)") }
-        XCTAssertEqual(spec.raw["kind"], .string("thread"))
-        XCTAssertEqual(spec.raw["thread"], .string("thr_900"))
-        XCTAssertEqual(spec.raw["root"], .string("post_901"))
+        XCTAssertEqual(spec.raw["kind"], .string("channel"))
+        XCTAssertEqual(spec.raw["channel"], .string("ch_900"))
+        XCTAssertEqual(spec.raw["thread"], .string("post_901"))
         XCTAssertEqual(PanelLayoutBridge.content(spec), thread)
-        XCTAssertEqual(PanelLayoutBridge.content(.channel("thr_900")), .channel(900))
+        XCTAssertEqual(PanelLayoutBridge.content(.channel("ch_900")), .channel(900))
         let other = PanelLayoutBridge.node(.split(axis: .h, ratio: 0.5, first: .leaf(Panel(content: .channel(800))),
                                                   second: .leaf(Panel(content: .thread(800, root: 803)))))
         XCTAssertEqual(LayoutSync.shape(node), LayoutSync.shape(other), "the same layout, whatever's being read")
         let plain = PanelLayoutBridge.node(.split(axis: .h, ratio: 0.5, first: .leaf(Panel(content: .channel(900))),
                                                   second: .leaf(Panel(content: .channel(901)))))
-        XCTAssertNotEqual(LayoutSync.shape(node), LayoutSync.shape(plain), "a side panel isn't a thread panel")
+        XCTAssertNotEqual(LayoutSync.shape(node), LayoutSync.shape(plain), "a thread's panel isn't a channel's")
     }
 
     // MARK: the inbox
 
     func testTheInboxSaysWhy() {
-        let whys = ["mention", "dm", "reply", "side", "needs"]
+        let whys = ["mention", "dm", "reply", "follow", "needs"]
         XCTAssertEqual(whys.map(InboxWhy.label),
-                       ["Mentioned you", "Direct message", "Replied to you", "Side thread you follow", "Needs you"])
+                       ["Mentioned you", "Direct message", "Replied to you", "Thread you follow", "Needs you"])
         XCTAssertEqual(Set(whys.map(InboxWhy.icon)).count, 5, "each its own icon")
-        XCTAssertEqual(whys.filter(InboxWhy.oldShowsChannel), ["mention", "reply", "side", "needs"], "a DM is its own place")
+        XCTAssertEqual(whys.filter(InboxWhy.showsChannel), ["mention", "reply", "follow", "needs"], "a DM is its own place")
         XCTAssertEqual(InboxWhy.label("something-new"), "New", "a why from a newer core still reads")
     }
 }

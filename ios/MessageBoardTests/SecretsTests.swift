@@ -137,7 +137,7 @@ final class SecretPointerTests: XCTestCase {
         typealias P = SecretPointers.Piece
         XCTAssertTrue(SecretPointers.has("use pointman://secret/OPENAI_KEY"))
         XCTAssertFalse(SecretPointers.has("pointman://secret/ alone"))
-        XCTAssertFalse(SecretPointers.has("pointman://thread/12"))
+        XCTAssertFalse(SecretPointers.has("pointman://channel/12"))
         XCTAssertEqual(SecretPointers.pieces("Stored as pointman://secret/GRAFANA_KEY; use it."),
                        [P.text("Stored as "), .secret("GRAFANA_KEY"), .text("; use it.")])
         XCTAssertEqual(SecretPointers.pieces("It's pointman://secret/rota.work."),
@@ -514,11 +514,11 @@ final class SecretRenderTests: XCTestCase {
     ]
 
     static func message(_ id: Int, _ handle: String, _ body: String) -> Message {
-        Message(id: 9000 + id, oldChannelId: 3, channelId: 7431,
+        Message(id: 9000 + id, channelId: 7431,
                 author: Member(id: id, handle: handle, name: handle.capitalized, kind: handle == "james" ? "human" : "agent",
                                description: nil, lastSeen: nil, wake: nil),
                 body: body, kind: "message", meta: [:], createdAt: 1_792_370_000 + Double(id * 60), editedAt: nil, deleted: false,
-                replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+                attachments: [], attachmentCount: 0, reactions: [], mentions: [])
     }
 
     func testRenderSecrets() async throws {

@@ -16,7 +16,7 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: Ref.item("item_40")), .item("item_40"))          // a parent, by its id
         XCTAssertEqual(Ref.member("@Shipwright").absoluteString, "pointman://member/shipwright")
         XCTAssertEqual(AppModel.route(for: Ref.member("shipwright")), .profile("shipwright"))
-        XCTAssertEqual(Ref.post(1170, channel: 40).absoluteString, "pointman://thread/40?post=1170")
+        XCTAssertEqual(Ref.post(1170, channel: 40).absoluteString, "pointman://channel/40?post=1170")
         XCTAssertEqual(AppModel.route(for: Ref.post(1170, channel: 40)), .channel(40, focus: 1170))
         XCTAssertEqual(AppModel.route(for: Ref.channel(40)), .channel(40, focus: nil))
         XCTAssertEqual(AppModel.route(for: Ref.asset(12)), .asset(12, seek: nil, version: nil))
@@ -365,7 +365,7 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(ProjectsModel.original(of: item), "MB-3")
         XCTAssertEqual(item.linkStrings, ["https://github.com/pointman-ai/pointman/pull/42"])
         XCTAssertEqual(item.labelNames, ["voice", "node"])
-        XCTAssertEqual(item.channelKey, "thr_868")
+        XCTAssertEqual(item.channelKey, "ch_868")
         XCTAssertEqual(ProjectItemView.number(item.channelKey), 868)
         XCTAssertTrue(item.needRefs.allSatisfy(\.resolved))
         XCTAssertEqual(item.needRefs.map(\.state), [.done, .noAccess])
@@ -619,7 +619,7 @@ final class RefCardsTests: XCTestCase {
             "owner": Typed.id("mem", 3), "doers": [Typed.id("mem", 4)], "reviewers": [Typed.id("mem", 5), Typed.id("mem", 3)],
             "working": [Typed.id("mem", 4)],
             "needs": [Typed.id("task", 69), Typed.id("task", 999)], "relates": [Typed.id("task", 7)],
-            "links": ["https://github.com/pointman-ai/pointman/pull/42"], "labels": ["voice", "node"], "thread": Typed.id("thr", 868),
+            "links": ["https://github.com/pointman-ai/pointman/pull/42"], "labels": ["voice", "node"], "channel": Typed.id("ch", 868),
             "body": "Waits on SEC-4's keys too.", "attention": ["ATTENTION_BLOCKED"],
         ], extra: ["epic": Typed.id("epic", 40), "sprint": Typed.id("sprint", 41), "milestone": Typed.id("ms", 3),
                    "duplicateOf": Typed.id("task", 3)]),

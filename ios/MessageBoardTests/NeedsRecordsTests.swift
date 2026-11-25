@@ -298,7 +298,7 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertEqual(AppModel.terminalID(in: URL(string: "pointman://terminal/term_42")!), "term_42")
         XCTAssertEqual(AppModel.terminalID(in: URL(string: "messageboard://terminal/term_7")!), "term_7")
         XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://terminal/")!))
-        XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://thread/12")!))
+        XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://channel/12")!))
         XCTAssertNil(AppModel.terminalID(in: URL(string: "https://example.com/terminal/term_1")!))
         XCTAssertEqual(AppModel.route(for: URL(string: "pointman://terminal/term_42")!), .terminal("term_42"),
                        "a route since MB-660, which opens the same terminal (showTerminal, the Mac's terminalLink)")

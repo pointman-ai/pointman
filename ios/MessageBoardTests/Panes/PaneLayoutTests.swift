@@ -10,7 +10,7 @@ import XCTest
 final class PaneLayoutTests: XCTestCase {
     static let json = #"""
     {"layout": {"version": 3, "windows": [{"tabs": [{"title": "MB-286", "root": {"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
-      {"pane": {"kind": "thread", "thread": "thr_4159"}},
+      {"pane": {"kind": "thread", "thread": "ch_4159"}},
       {"split": {"axis": "AXIS_V", "children": [
         {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-286"}}},
         {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}}]}}},

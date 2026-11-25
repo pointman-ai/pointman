@@ -388,11 +388,11 @@ final class TouchTilesTests: XCTestCase {
     func testASideChannelInsideIsKeptButNotInCoresLayout() {
         let (t, tile) = split()
         let node = PanelLayoutBridge.node(t.tree)
-        XCTAssertEqual(node, .pane(.channel("thr_649")), "core's layout has the thread alone")
+        XCTAssertEqual(node, .pane(.channel("ch_649")), "core's layout has the thread alone")
         XCTAssertEqual(TouchTiles(defaults: defaults, key: "tiles").threads.thread(in: tile), side901, "kept between launches")
         adopt(t, node)
         XCTAssertEqual(t.threads.thread(in: tile), side901, "core's echo of it keeps it")
-        adopt(t, .pane(.channel("thr_650")))
+        adopt(t, .pane(.channel("ch_650")))
         XCTAssertTrue(t.threads.isEmpty, "core's layout putting another thread there closes it")
     }
 
@@ -569,7 +569,7 @@ final class TouchTilesTests: XCTestCase {
         var told = 0
         t.changed = { told += 1 }
         adopt(t, .split(axis: .h, ratio: 0.6, children: [
-            .pane(.channel("thr_4159")),
+            .pane(.channel("ch_4159")),
             .pane(.ext("linear", open: "board", target: .object(["team": .string("ALA")]))),
             .pane(PaneLayout.Spec(["kind": .string("inbox")]))]))
         XCTAssertEqual(t.count, 3)
@@ -581,7 +581,7 @@ final class TouchTilesTests: XCTestCase {
         let pane = t.order[1].id
         adopt(t, .split(axis: .v, ratio: nil, children: [
             .pane(.ext("linear", open: "board", target: .object(["team": .string("ALA")]))),
-            .pane(.channel("thr_4159"))]))
+            .pane(.channel("ch_4159"))]))
         XCTAssertEqual(t.order.map(\.id), [pane, channel], "moved, not drawn anew")
     }
 
@@ -689,14 +689,14 @@ final class TouchTilesTests: XCTestCase {
     /// Core's layout followed: a pane it keeps (matched, or moved) stays; one it hasn't goes.
     func testCoresLayoutWithoutAPaneTellsItsSlot() {
         let t = tiles()
-        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("thr_1")), .pane(Self.screen)]))
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("ch_1")), .pane(Self.screen)]))
         let pane = t.order[1].id
         var left: [UUID] = []
         t.panesLeft = { left += $0 }
-        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(Self.screen), .pane(.channel("thr_1"))]))
+        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(Self.screen), .pane(.channel("ch_1"))]))
         XCTAssertEqual(t.order.first?.id, pane)
         XCTAssertEqual(left, [], "moved, not gone")
-        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(.channel("thr_10399")), .pane(.channel("thr_1"))]))
+        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(.channel("ch_10399")), .pane(.channel("ch_1"))]))
         XCTAssertEqual(left, [pane])
     }
 
@@ -718,9 +718,9 @@ final class TouchTilesTests: XCTestCase {
     func testFocusLeavesAClosedPanelForAChannel() {
         let t = tiles()
         t.adopt(PanelLayoutBridge.tree(.split(axis: .h, ratio: nil, children: [
-            .pane(.channel("thr_1")), .pane(PaneLayout.Spec(["kind": .string("inbox")]))])))
+            .pane(.channel("ch_1")), .pane(PaneLayout.Spec(["kind": .string("inbox")]))])))
         t.focus(t.order[1].id)
-        adopt(t, .pane(.channel("thr_1")))
+        adopt(t, .pane(.channel("ch_1")))
         XCTAssertEqual(t.focusedPanel?.content, .channel(1))
     }
 
@@ -730,12 +730,12 @@ final class TouchTilesTests: XCTestCase {
         let t = tiles()
         t.stacked = true
         adopt(t, .split(axis: .h, ratio: 0.5, children: [
-            .pane(.channel("thr_1")),
+            .pane(.channel("ch_1")),
             .split(axis: .v, ratio: nil, children: [
                 .pane(PaneLayout.Spec(["kind": .string("inbox")])),
                 .pane(PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object([:])])),
             ]),
-            .pane(.channel("thr_2"))]))
+            .pane(.channel("ch_2"))]))
         XCTAssertEqual(t.order.map { $0.content?.kind }, [.channel, .inbox, .terminal, .channel])
         XCTAssertEqual(t.order.last?.content?.channel, 2)
         t.focus(t.order[0].id)
@@ -760,10 +760,10 @@ final class TouchTilesTests: XCTestCase {
         t.me = { "james" }
         var viewing: Int? = 99
         t.inChannel = { agent, beside in TouchTiles.inAgentsChannel(agent, beside: beside, viewing: viewing, present: []) }
-        adopt(t, .pane(.channel("thr_4815")))
+        adopt(t, .pane(.channel("ch_4815")))
         let channel = t.focused
         // cairn opens a board beside 4815 while you're elsewhere: it waits
-        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("thr_4815")), .pane(agentPane("linear", by: "cairn"))]))
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("ch_4815")), .pane(agentPane("linear", by: "cairn"))]))
         let board = t.order[1].id
         XCTAssertEqual(t.waiting, [board: "cairn"])
         XCTAssertEqual(t.focused, channel, "it didn't jump in front")
@@ -774,7 +774,7 @@ final class TouchTilesTests: XCTestCase {
         // in the agent's channel: its next pane comes up at once
         t.focus(channel)
         viewing = 4815
-        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("thr_4815")), .pane(agentPane("linear", by: "cairn")),
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("ch_4815")), .pane(agentPane("linear", by: "cairn")),
                                                        .pane(agentPane("github", by: "cairn"))]))
         let github = t.order[2].id
         XCTAssertEqual(t.focused, github)
@@ -799,9 +799,9 @@ final class TouchTilesTests: XCTestCase {
     }
 
     func testArrivalsKnowTheChannelTheyWentBeside() {
-        let old = PanelLayoutBridge.tree(.pane(.channel("thr_1")))
+        let old = PanelLayoutBridge.tree(.pane(.channel("ch_1")))
         let new = PanelLayoutBridge.tree(.split(axis: .h, ratio: nil, children: [
-            .pane(.channel("thr_1")), .pane(.channel("thr_2")), .pane(agentPane("linear", by: "cairn"))]), reusing: old)
+            .pane(.channel("ch_1")), .pane(.channel("ch_2")), .pane(agentPane("linear", by: "cairn"))]), reusing: old)
         let had = Set(old.leaves.map(\.id))
         let got = TouchTiles.arrivals(in: new, since: had, me: "james")
         XCTAssertEqual(got.count, 1)

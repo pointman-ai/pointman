@@ -65,7 +65,7 @@ final class PaneFramesTests: XCTestCase {
         try assertWire(link.frames.last, is: try Self.typed("pane_ctl.json", "close"), "close")
 
         // the apps know what's in front by channel, item and agent: a place in a file (path, line, end) is an editor's
-        let context = PaneContext(channel: "thr_4159", item: "MB-321", agent: "@scene")
+        let context = PaneContext(channel: "ch_4159", item: "MB-321", agent: "@scene")
         pane.context(context)
         var editors = try XCTUnwrap(try Self.typed("pane_ctl.json", "context") as? [String: Any])
         var ctl = try XCTUnwrap(editors["paneCtl"] as? [String: Any]), said = try XCTUnwrap(ctl["context"] as? [String: Any])

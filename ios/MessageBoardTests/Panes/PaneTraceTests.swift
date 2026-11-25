@@ -65,7 +65,7 @@ final class PaneTraceTests: XCTestCase {
     /// enums as words, counts as numbers, every total, its agents by handle; and the pane draws it with no problems.
     func testATypedWaterfallReadsAsItsBlock() throws {
         let b = try BoardV1.decode(Components.Schemas.Block.self, from: Data(#"""
-        {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "thread": {"id": "thr_17856"}, "compact": true,
+        {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "thread": {"id": "ch_17856"}, "compact": true,
           "totals": {"ms": "1200", "costUsd": 0.5, "tokens": "300"},
           "spans": [{"id": "a", "kind": "KIND_AGENT", "name": "@a", "startMs": "0", "state": "STATE_RUNNING", "agent": {"name": "scene"}},
                     {"id": "b", "parent": "a", "kind": "KIND_LLM", "name": "think", "startMs": "10", "endMs": "900", "state": "STATE_OK",
@@ -649,14 +649,14 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(more.event, .object(["kind": .string("more"), "block": .string("recent"), "before": .string("2026-10-20T02:00:00.000Z")]))
         XCTAssertEqual(more.block, "recent")
 
-        XCTAssertEqual(TraceLinks.parse("pointman://thread/17979?post=18763")?.channel, 17979)
+        XCTAssertEqual(TraceLinks.parse("pointman://channel/17979?post=18763")?.channel, 17979)
         XCTAssertEqual(TraceLinks.parse("  pointman://message/18763\n")?.post, 18763)
-        XCTAssertNil(TraceLinks.parse("pointman://thread/17979")?.post)
+        XCTAssertNil(TraceLinks.parse("pointman://channel/17979")?.post)
         XCTAssertNil(TraceLinks.parse("agent visualizers"))
         XCTAssertNil(TraceLinks.parse("https://example.com/thread/1"))
         XCTAssertEqual(TraceNavigator.request(ext: "trace", channel: 17979),
                        PaneRequest(ext: "trace", open: "trace", target: .object(["thread": .number(17979)])))
-        XCTAssertEqual(TraceNavigator.channel("thr_17979"), 17979)
+        XCTAssertEqual(TraceNavigator.channel("ch_17979"), 17979)
         XCTAssertEqual(TraceNavigator.channel("17979"), 17979)
     }
 
@@ -711,7 +711,7 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertNil(tool.link)
         XCTAssertNil(PaneTrace.Span(id: "run-7", kind: .run, name: "Run", start: 0, state: .ok).link)   // not a run's id
 
-        var trace = PaneTrace(title: "Security check", state: .done, totals: .init(), spans: [agent, made], channel: "thr_17856")
+        var trace = PaneTrace(title: "Security check", state: .done, totals: .init(), spans: [agent, made], channel: "ch_17856")
         XCTAssertEqual(trace.channelNumber, 17856)
         XCTAssertEqual(trace.titleLinked.runs.compactMap { $0.link }, [Ref.channel(17856)])
         XCTAssertEqual(trace.refs.map { $0.url }, [Ref.channel(17856), Ref.member("pm-cli"), Ref.machine("mac-m4")])
@@ -795,9 +795,9 @@ final class PaneTraceRenderTests: XCTestCase {
         // EXT-55's Live pane: a list of compact traces, the running one first, then one that ended
         var running = live, ended = trace
         running.compact = true
-        running.channel = "thr_17856"
+        running.channel = "ch_17856"
         ended.compact = true
-        ended.channel = "thr_17856"
+        ended.channel = "ch_17856"
         ended.title = "Release 32 checks"
         ended.started = Date().addingTimeInterval(-ended.last / 1000 - 12 * 60)
         let list = [PaneBlock(id: "now", type: "waterfall", kind: .waterfall(running)),

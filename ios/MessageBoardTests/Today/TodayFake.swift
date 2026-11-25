@@ -61,7 +61,7 @@ enum TodayFake {
                 "subtitle": .string(m.body), "at": .string(iso(m.createdAt)),
                 "icon": .string(item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill"),
                 "tone": .string("bad"), "badge": .string(item.label),
-                "link": .string("messageboard://thread/\(item.channel.id)?post=\(m.id)"),
+                "link": .string("messageboard://channel/\(item.channel.id)?post=\(m.id)"),
                 "swipe": .array([.object(["id": .string("done"), "title": .string("Done"), "tone": .string("good")])]),
             ]
             if let handle = m.author?.handle { o["avatar"] = .string(handle) }
@@ -93,7 +93,7 @@ enum TodayFake {
                 var o: [String: JSONValue] = ["id": .string("post_\(m.id)"), "at": .string(iso(m.createdAt)),
                                               "title": .string(m.body.split(separator: "\n").first.map(String.init) ?? m.body)]
                 if let handle = m.author?.handle { o["avatar"] = .string(handle) }
-                if let channel = item.channelId ?? m.channelId { o["link"] = .string("messageboard://thread/\(channel)?post=\(m.id)") }
+                if let channel = item.channelId ?? m.channelId { o["link"] = .string("messageboard://channel/\(channel)?post=\(m.id)") }
                 return .object(o)
             case .task(let task):
                 var o: [String: JSONValue] = ["id": .string(task.id), "title": .string([task.ref, task.title].compactMap { $0 }.joined(separator: " · ")),

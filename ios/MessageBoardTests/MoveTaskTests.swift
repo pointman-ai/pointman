@@ -112,11 +112,11 @@ final class MoveTaskTests: XCTestCase {
     // MARK: the old ref, and its own channel
 
     /// A link to the old ref (pointman://item/MB-1) opens the card, which core answers with VOICE-7: the card learns MB-1
-    /// is it, and opens its own thread, still thr_868 in MB's channel (cairn, thread 5918), not one found by project.
+    /// is it, and opens its own thread, still ch_868 in MB's channel (cairn, thread 5918), not one found by project.
     func testTheOldRefOpensItsCardOnItsOwnChannel() async throws {
         let (model, _) = try await board("oldref")
         await model.moveTask("item_1", to: "VOICE", under: nil)
-        XCTAssertEqual(model.projects.items["item_1"]?.channelKey, "thr_868")
+        XCTAssertEqual(model.projects.items["item_1"]?.channelKey, "ch_868")
         XCTAssertEqual(AppModel.route(for: try XCTUnwrap(URL(string: "pointman://item/MB-1"))), .item("MB-1"))
 
         // a fresh app, as after a relaunch: nothing known, the link names MB-1
@@ -291,7 +291,7 @@ final class MoveTaskTests: XCTestCase {
 
     // MARK: a stand-in core
 
-    /// MB's board: MB-1 In progress (revision 3, in a sprint and a milestone, its own channel thr_868) with MB-5 under it
+    /// MB's board: MB-1 In progress (revision 3, in a sprint and a milestone, its own channel ch_868) with MB-5 under it
     /// and MB-6 under that; MB-2 Todo. VOICE's: the epic VOICE-3 (open), VOICE-4 (done), the task VOICE-5; its next ref
     /// VOICE-7. GTM's refuses moves (archived meanwhile); a guest's moves are refused. `moved`: MB-1 is VOICE-7 already.
     private func board(_ name: String, role: String = "owner", moved: Bool = false) async throws -> (AppModel, MoveCore) {
@@ -327,7 +327,7 @@ final class MoveTaskTests: XCTestCase {
                                  milestone: Int? = nil, channel: Int? = nil, rank: String = "a", revision: Int = 1,
                                  former: [String] = []) -> [String: Any] {
         var work: [String: Any] = [:]
-        if let channel { work["thread"] = Typed.id("thr", channel) }
+        if let channel { work["thread"] = Typed.id("ch", channel) }
         var extra: [String: Any] = [:]
         if let parent, let p = BoardV1.idNumber(parent) { extra[parentLevel == "epic" ? "epic" : "parentTask"] = Typed.id(parentLevel, p) }
         if let sprint { extra["sprint"] = Typed.id("sprint", sprint) }

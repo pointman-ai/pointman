@@ -363,8 +363,8 @@ final class CallStoreTests: XCTestCase {
                                                       .init(agent: .init("mem_18"), since: since)])
         let linked = Linked(.init(oldChannels: [.init(id: "ch_3", kind: "KIND_CHANNEL", name: "board-eng"),
                                              .init(id: "ch_9", kind: "KIND_DM", name: "dm-1-16")],
-                                  channels: [.init(oldChannel: .init(3), id: "thr_101", title: "v1"),
-                                            .init(oldChannel: .init(9), id: "thr_102", title: "a DM")]))
+                                  channels: [.init(oldChannel: .init(3), id: "ch_101", title: "v1"),
+                                            .init(oldChannel: .init(9), id: "ch_102", title: "a DM")]))
         let call = try XCTUnwrap(CallState(typed, linked: linked))
         XCTAssertEqual(call.waiting, [
             .init(agent: "mem_16", run: "run_77", channel: 101, oldChannel: 3, oldChannelName: "board-eng", since: since),

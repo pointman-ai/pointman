@@ -4,11 +4,11 @@ import XCTest
 /// A thread opens on its newest posts and pages back as you scroll up (MB-200, Support/ChannelPages.swift).
 final class ChannelPagesTests: XCTestCase {
     private func post(_ id: Int, by author: Int = 2, body: String = "", deleted: Bool = false) -> Message {
-        Message(id: id, oldChannelId: 1, channelId: id == 1 ? nil : 1,
+        Message(id: id, channelId: id == 1 ? nil : 1,
                 author: Member(id: author, handle: "m\(author)", name: "M\(author)", kind: "human", description: nil,
                                lastSeen: nil, wake: nil),
                 body: body, kind: "message", meta: [:], createdAt: Double(id), editedAt: nil, deleted: deleted,
-                replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+                attachments: [], attachmentCount: 0, reactions: [], mentions: [])
     }
 
     private func posts(_ ids: ClosedRange<Int>) -> [Message] { ids.map { post($0) } }

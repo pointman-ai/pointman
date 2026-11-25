@@ -90,9 +90,9 @@ final class ReplyRenderTests: XCTestCase {
         }
         let sideLinked = linked()
         let follows: [String: Any] = [
-            "follows": [["post": Typed.id("post", 901), "thread": Typed.id("thr", 649), "latest": Typed.id("post", 907), "unread": 2,
+            "follows": [["post": Typed.id("post", 901), "channel": Typed.id("ch", 649), "latest": Typed.id("post", 907), "unread": 2,
                          "reason": "REASON_REPLIED", "followedAt": at],
-                        ["post": Typed.id("post", 870), "thread": Typed.id("thr", 649), "latest": Typed.id("post", 871), "done": true,
+                        ["post": Typed.id("post", 870), "channel": Typed.id("ch", 649), "latest": Typed.id("post", 871), "done": true,
                          "reason": "REASON_STARTED", "followedAt": at]],
             "linked": Typed.linked(members: people, channels: [Typed.channelSummary(649, title: "UI/UX")], posts: quoted + [
                 Typed.postSummary(907, channel: 649, author: 2, preview: "Done: the spec is a page of the same site."),
@@ -116,7 +116,7 @@ final class ReplyRenderTests: XCTestCase {
                 posted.withLock { $0 = true }
                 return (201, Typed.json(["post": replied, "linked": sideLinked]))
             }
-            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(channel)) }
+            if method == "GET", path.contains("/channels/ch_649") { return (200, Typed.json(channel)) }
             if method == "GET", path.contains("/follows") { return (200, Typed.json(follows)) }
             if method == "GET", path.contains("/inbox") { return (200, Typed.json(inbox)) }
             if method == "GET", path.contains("/needsYou") { return (200, Data("{}".utf8)) }
@@ -450,7 +450,7 @@ final class TaskRenderTests: XCTestCase {
 
     nonisolated private func post(_ id: Int, _ by: String, _ text: String, minute: Int, task: String? = nil, channel: Int = 880) -> String {
         let linked = task.map { #", "item": \#($0)"# } ?? ""
-        return #"{"id": "post_\#(id)", "thread": "thr_\#(channel)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
+        return #"{"id": "post_\#(id)", "thread": "ch_\#(channel)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
     }
 
     private func model(auto: Bool? = true) async throws -> AppModel {
@@ -467,15 +467,15 @@ final class TaskRenderTests: XCTestCase {
             post(883, loupe, "The apps show the relay a terminal is on, under its title.", minute: 12),
             post(884, james, "Good. Ship it once the guard's in.", minute: 15),
         ]
-        let channelOut = #"{"id": "thr_880", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:02:00Z", "replies": 4, "last_post_at": "2026-10-19T14:15:00Z""#
+        let channelOut = #"{"id": "ch_880", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:02:00Z", "replies": 4, "last_post_at": "2026-10-19T14:15:00Z""#
         let channel = channelOut + #", "posts": [\#(stream.joined(separator: ", "))]}"#
         let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "body": "An iroh relay in Singapore, for the editors in Bali and Manila.", "state": "In progress", "category": "active", "owner": "autoproj", "doers": ["autoproj"], "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 3}"#
         let elsewhere = [
             (post(881, autoproj, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: pfe12), channelOut + "}"),
             (post(860, loupe, "Terminals over the Singapore relay feel local from Bali: typing echoes in under 50 ms.", minute: 1, task: pfe12, channel: 850),
-             #"{"id": "thr_850", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 12}"#),
+             #"{"id": "ch_850", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 12}"#),
             (post(842, autoproj, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: pfe12, channel: 840),
-             #"{"id": "thr_840", "channel": "ch_3", "title": "Relay registry", "created_at": "2026-10-19T12:00:00Z", "replies": 5}"#),
+             #"{"id": "ch_840", "channel": "ch_3", "title": "Relay registry", "created_at": "2026-10-19T12:00:00Z", "replies": 5}"#),
         ].map { #"{"post": \#($0.0), "thread": \#($0.1)}"# }
         let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(auto.map { #", "auto": \#($0)"# } ?? "")}"#
         // a search for "PFE-12" (channel 9495): that task under Tasks, then the channels whose posts name it
@@ -531,7 +531,7 @@ final class TaskRenderTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "POST", path.hasSuffix("/posts:search") { return (200, Typed.json(found)) }
-            if method == "GET", path.contains("/threads/thr_880") { return (200, Typed.json(typedChannel)) }
+            if method == "GET", path.contains("/channels/ch_880") { return (200, Typed.json(typedChannel)) }
             if method == "GET", path.hasPrefix(Typed.path("/posts") + "?"), path.contains("task=task_12") { return (200, Typed.json(typedElsewhere)) }
             if method == "GET", path.hasPrefix(Typed.path("/moves") + "?") { return (200, Data("{}".utf8)) }
             if method == "GET", path == Typed.path("/tasks/PFE-12") || path == Typed.path("/tasks/task_12") { return (200, Typed.json(typedCard)) }
@@ -745,7 +745,7 @@ final class ComponentsRenderTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.contains("/posts?") { return (200, Data("{}".utf8)) }
-            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(channel)) }
+            if method == "GET", path.contains("/channels/ch_649") { return (200, Typed.json(channel)) }
             if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
             if method == "POST" || method == "PATCH" { return (200, Data("{}".utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))

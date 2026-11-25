@@ -77,8 +77,8 @@ final class CallStartTests: XCTestCase {
     }
 
     static func post(_ id: Int, by author: Member, at: Double = 100, deleted: Bool = false) -> Message {
-        Message(id: id, oldChannelId: 29, channelId: 21420, author: author, body: "words", kind: "message", meta: [:], createdAt: at,
-                editedAt: nil, deleted: deleted, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [],
+        Message(id: id, channelId: 21420, author: author, body: "words", kind: "message", meta: [:], createdAt: at,
+                editedAt: nil, deleted: deleted, attachments: [], attachmentCount: 0, reactions: [],
                 mentions: [])
     }
 
@@ -316,7 +316,7 @@ final class CallStartTests: XCTestCase {
     /// card; any other record's button only opens.
     func testAnAgentsCallOnNeedsYouJoins() {
         let call = NeedRecord(id: "core/calls/call_8", state: "blocked", title: "@loupe started a call in “v1”",
-                              action: NeedAction(label: "Join", open: "pointman://thread/21420?post=950"), version: 1, updatedAt: 0)
+                              action: NeedAction(label: "Join", open: "pointman://channel/21420?post=950"), version: 1, updatedAt: 0)
         XCTAssertEqual(call.call, "call_8")
         XCTAssertEqual(call.button?.label, "Join")
         XCTAssertNil(NeedRecord(id: "mac-m4/sessions/loupe/1", state: "blocked", version: 1, updatedAt: 0).call)
@@ -491,7 +491,7 @@ final class CallStartTests: XCTestCase {
         }
         let needsRow = NeedsRecordRow(record: NeedRecord(id: "core/calls/call_5", state: "blocked", title: "@loupe started a call in “v1”",
                                                          msg: "Join it from its card in the thread.",
-                                                         action: NeedAction(label: "Join", open: "pointman://thread/21421?post=950"),
+                                                         action: NeedAction(label: "Join", open: "pointman://channel/21421?post=950"),
                                                          version: 1, updatedAt: Date().timeIntervalSince1970 - 42)) { _ in }
         let picking = Binding.constant(false)
         let shots: [(String, CGSize, AnyView)] = [

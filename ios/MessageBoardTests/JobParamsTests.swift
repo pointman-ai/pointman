@@ -10,7 +10,7 @@ final class JobParamsTests: XCTestCase {
                                                         "thread_id": .number(649), "text": .string("Cut 2")])
         XCTAssertEqual(publish.publish?.path, "renders/a.mp4")
         XCTAssertEqual(publish.publish?.oldChannel?.id, "ch_3")
-        XCTAssertEqual(publish.publish?.channel?.id, "thr_649")
+        XCTAssertEqual(publish.publish?.channel?.id, "ch_649")
         XCTAssertEqual(publish.publish?.text, "Cut 2")
         XCTAssertNil(publish._extension)
 
