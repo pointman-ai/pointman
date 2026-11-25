@@ -800,9 +800,10 @@ impl Root {
         // a thread Today kept beside its list is picked in it once it's there; else it stays kept
         if self.item_ix.is_some() {
             self.kept = None;
-        } else if self.kept.is_none() && matches!(self.place, Place::Today | Place::Channel(_)) {
-            // the open thread has left the list (read, it's no longer one of Today's): it stays open beside it, as a
-            // place opened on it keeps it (open_place). It closed, and a side thread inside its panel with it (VEL-95)
+        } else if self.kept.is_none() {
+            // the open thread has left the list (read, it's no longer one of Today's or the Inbox's): it stays open beside
+            // it, as a place opened on it keeps it (open_place). It closed, and a side thread inside its panel with it
+            // (VEL-95; in the Inbox, VEL-183)
             self.kept = open_item;
         }
         if let Some(id) = open {
@@ -4569,6 +4570,34 @@ mod tests {
             assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "it stays open beside Today");
             assert_eq!(r.item_ix, None, "nothing picked in Today's list");
             assert!(!r.posts.is_empty(), "its posts stay");
+        });
+    }
+
+    /// The Inbox's too (VEL-183): opened from its list, an unread thread is read and leaves it, and stays open with the
+    /// side thread inside its panel. It closed as the board was next looked at, its posts still drawn.
+    #[gpui::test]
+    fn a_thread_read_in_the_inbox_stays_open_with_its_side_thread(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.update_in(cx, |r, window, cx| {
+            for step in ["go.inbox", "list.first"] {
+                assert!(r.run(step, window, cx), "{step}");
+            }
+        });
+        let thread = root.read_with(cx, |r, _| r.current_thread()).expect("the Inbox's first thread");
+        let post = board.borrow().posts(&thread).last().expect("a post").id.clone();
+        root.update_in(cx, |r, window, cx| r.open_side(&thread, &post, None, panels::SidePlace::Inside, false, window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.update(cx, |r, cx| r.sync_board(cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            assert!(r.place == Place::Inbox && r.items.iter().all(|i| i.thread.as_deref() != Some(thread.as_str())), "read, it isn't in the Inbox now");
+            assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()), "it stays open beside it");
+            let inside: Vec<&str> = r.panels.inside.values().map(|s| s.root.as_str()).collect();
+            assert_eq!(inside, [post.as_str()], "and its side thread");
+            assert!(r.keyed_side().is_some(), "with the keys");
         });
     }
 
