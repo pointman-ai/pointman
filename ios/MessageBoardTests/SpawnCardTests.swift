@@ -1,12 +1,12 @@
 import XCTest
 @testable import MessageBoard
 
-/// A /spawn or /despawn post draws its card again (MB-285; James, thread 649 [4406]): a typed post carries a Spawn
+/// A /spawn or /despawn post draws its card again (MB-285; James, channel 649 [4406]): a typed post carries a Spawn
 /// block, and the app reads it as the card's SpawnInfo, with who spawned it as the post's author.
 final class SpawnCardTests: XCTestCase {
     private func post(_ spawn: [String: Any]?) throws -> Message {
-        let p = Typed.post(901, thread: 868, author: 2, text: "/spawn helper codex studio", blocks: spawn.map { [["spawn": $0]] } ?? [])
-        let linked = Typed.linked(members: [Typed.loupe, Typed.member(7, "helper")], threads: [Typed.threadSummary(868, channel: 5)])
+        let p = Typed.post(901, channel: 868, author: 2, text: "/spawn helper codex studio", blocks: spawn.map { [["spawn": $0]] } ?? [])
+        let linked = Typed.linked(members: [Typed.loupe, Typed.member(7, "helper")], channels: [Typed.channelSummary(868, oldChannel: 5)])
         return try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p)), activity: nil,
                                               linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(linked)))))
     }

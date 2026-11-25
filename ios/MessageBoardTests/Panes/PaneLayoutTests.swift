@@ -49,7 +49,7 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(again.windows[1].tabs[0].root.panes[0].raw["future"], .bool(true))
     }
 
-    /// Inbox, Needs you, Machines and Telemetry are the one Inbox panel, its `list` in the layout (James, thread 5179
+    /// Inbox, Needs you, Machines and Telemetry are the one Inbox panel, its `list` in the layout (James, channel 5179
     /// [12954]), both ways; a list this app doesn't know reads as the inbox and goes back to core as it came.
     func testAnInboxPanelSaysTheListItShows() throws {
         for list in PanelList.allCases {
@@ -64,7 +64,7 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(PanelContent(kind: .inbox), .list(.inbox))
         XCTAssertEqual(PanelContent.list(.usage).label, "Telemetry")
         XCTAssertEqual(PanelContent(kind: .extensions).label, "Extensions")
-        XCTAssertNil(PanelContent(kind: .thread).shownList)
+        XCTAssertNil(PanelContent(kind: .channel).shownList)
         let later = PaneLayout.Spec(["kind": .string("inbox"), "list": .string("calendar")])
         let read = try XCTUnwrap(PanelLayoutBridge.content(later))
         XCTAssertEqual(read.shownList, .inbox)
@@ -76,7 +76,7 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PanelContent.self, from: laterSaved).shownList, .inbox)
     }
 
-    /// The device whose panes these are (James, thread 7235 [7331]): read, never sent back, as core works
+    /// The device whose panes these are (James, channel 7235 [7331]): read, never sent back, as core works
     /// it out from the token.
     func testCarriesItsDeviceButNeverSendsIt() throws {
         let json = #"{"layout": {"version": 2, "device": {"id": "dev_7", "name": "James's iPhone"}}}"#
@@ -104,7 +104,7 @@ final class PaneLayoutTests: XCTestCase {
     }
 
     /// A window with no tabs has one, as a layout with no windows has one: core takes `"tabs": []`, and the
-    /// tab in front was tabs[-1] on every device (iobugs, thread 7376).
+    /// tab in front was tabs[-1] on every device (iobugs, channel 7376).
     func testAWindowWithNoTabsHasOne() throws {
         let l = try Self.read(#"{"layout": {"version": 1, "windows": [{"tabs": []}]}}"#)
         XCTAssertEqual(l.windows[0].tabs.count, 1)

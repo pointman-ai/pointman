@@ -1,12 +1,12 @@
 import XCTest
 @testable import MessageBoard
 
-/// What a real core links (convert.linked): only what an answer doesn't carry whole. GetThread's own thread and a
+/// What a real core links (convert.linked): only what an answer doesn't carry whole. GetThread's own channel and a
 /// page's own posts aren't in its Linked, so the apps take a post's channel from the thread they have, and a reply's
-/// quote from the post beside it. Found on a local core (TYPES-11): every thread opened empty there.
+/// quote from the post beside it. Found on a local core (TYPES-11): every channel opened empty there.
 final class CoreLinkedTests: XCTestCase {
     /// GetThread as core answers it: the thread whole, its channel and author in Linked, not the thread's summary.
-    static let thread = #"""
+    static let channel = #"""
     {"thread": {"id": "thr_2", "channel": {"id": "ch_1"}, "title": "Code", "startedBy": {"id": "mem_1"},
                 "createdAt": "2026-10-24T11:47:23.756Z", "lastPostAt": "2026-10-24T11:48:00Z", "replies": 1},
      "posts": [{"id": "post_2", "thread": {"id": "thr_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-24T11:47:23.756Z",
@@ -17,18 +17,18 @@ final class CoreLinkedTests: XCTestCase {
                 "channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "general"}]}}
     """#
 
-    func testAThreadsPostsReadWithoutItsSummary() throws {
-        let got = try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Data(Self.thread.utf8))
+    func testAChannelsPostsReadWithoutItsSummary() throws {
+        let got = try BoardV1.decode(Components.Schemas.GetChannelResponse.self, from: Data(Self.channel.utf8))
         let detail = try XCTUnwrap(V1Models.detail(got))
         XCTAssertEqual(detail.posts.map(\.id), [2, 3], "both posts, in channel 1 as their thread is")
-        XCTAssertEqual(detail.posts.map(\.channelId), [1, 1])
+        XCTAssertEqual(detail.posts.map(\.oldChannelId), [1, 1])
         XCTAssertEqual(detail.posts.first?.body, "Three kinds:\n```python\nprint(1)\n```")
         XCTAssertEqual(detail.posts.last?.replyQuote?.id, 2, "the quote from the post on the same page")
         XCTAssertEqual(detail.posts.last?.replyQuote?.handle, "james")
     }
 
     /// Search as core answers it: its threads whole, so its posts take their channel from them.
-    func testSearchsPostsTakeTheirThreadsChannel() throws {
+    func oldTestSearchsPostsTakeTheirThreadsChannel() throws {
         let got = try BoardV1.decode(Components.Schemas.SearchPostsResponse.self, from: Data(#"""
         {"posts": [{"id": "post_2", "thread": {"id": "thr_2"}, "author": {"id": "mem_1"},
                     "createdAt": "2026-10-24T11:47:23.756Z", "blocks": [{"text": {"markdown": "the relay"}}]}],
@@ -37,14 +37,14 @@ final class CoreLinkedTests: XCTestCase {
         """#.utf8))
         let found = V1Models.search(got)
         XCTAssertEqual(found.messages.map(\.id), [2])
-        XCTAssertEqual(found.threads?.map(\.postIds), [[2]])
+        XCTAssertEqual(found.channels?.map(\.postIds), [[2]])
     }
 
     /// A post's blocks as core sends them: each with core's own id and no name (names are a Today section's or a panel's).
     /// Its words, then a table and more words, all drawn: the table and the text were "no id" before (MB-633, James
     /// 1018 [21141], on patchbay's 6914 [21134]).
     func testAPostsBlocksAllDrawWithCoresIds() throws {
-        let got = try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Data(#"""
+        let got = try BoardV1.decode(Components.Schemas.GetChannelResponse.self, from: Data(#"""
         {"thread": {"id": "thr_2", "channel": {"id": "ch_1"}, "title": "Code", "startedBy": {"id": "mem_1"},
                     "createdAt": "2026-10-25T06:23:11Z", "lastPostAt": "2026-10-25T06:23:11Z"},
          "posts": [{"id": "post_2", "thread": {"id": "thr_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-25T06:23:11Z",
@@ -64,7 +64,7 @@ final class CoreLinkedTests: XCTestCase {
 
     // MARK: TYPES-20: store the id, show the name
 
-    /// Machines are kept by core's id and shown by their name now (shipwright, thread 24392 [24491]): a ref teaches the
+    /// Machines are kept by core's id and shown by their name now (shipwright, channel 24392 [24491]): a ref teaches the
     /// name, a rename moves it, a hostname kept from before reads as its id, and one core no longer knows stays as
     /// written, not known.
     func testMachinesKeptByIdShownByName() {

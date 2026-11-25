@@ -5,7 +5,7 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// The engagement log's one helper (Support/Engagements.swift; thread 9495): a visit's seconds leave out the time
+/// The engagement log's one helper (Support/Engagements.swift; channel 9495): a visit's seconds leave out the time
 /// the app was behind or in the background and the screen covered, each open gets one close, a note says where a
 /// visit came from, and the end seen is said. On a clock the tests move and a core that records what it's sent.
 /// Compiled into the Mac's tests too.
@@ -30,7 +30,7 @@ final class EngagementsTests: XCTestCase {
 
     func testDwellLeavesOutTimeAwayAndCovered() async {
         let log = log()
-        log.note(.thread(7), .list)
+        log.note(.channel(7), .list)
         let visit = log.open("thr_7")
         now = 10; log.pause(true)              // the Mac app behind another for 100 s
         now = 110; log.pause(false)
@@ -44,7 +44,7 @@ final class EngagementsTests: XCTestCase {
 
     func testBackgroundClosesAndBackOpensAgain() async {
         let log = log()
-        log.note(.thread(3), .push)
+        log.note(.channel(3), .push)
         let visit = log.open("thr_3")
         now = 12; log.wentAway()                // closed at once: the app may not come back
         await log.sent()
@@ -83,7 +83,7 @@ final class EngagementsTests: XCTestCase {
 
     func testCoveredWhileAwayOpensWhenShown() async {
         let log = log()
-        log.note(.thread(2), .search, query: "render queue")
+        log.note(.channel(2), .search, query: "render queue")
         let visit = log.open("thr_2")
         log.hide(visit)
         log.wentAway()
@@ -98,10 +98,10 @@ final class EngagementsTests: XCTestCase {
 
     func testNotesSayWhereFrom() async {
         let log = log()
-        log.note(.thread(5, focus: 40), .search, query: "  deploy logs ")
+        log.note(.channel(5, focus: 40), .search, query: "  deploy logs ")
         log.note(.item("MB-14"), .mention, query: "dropped: not a search")
-        log.note(.channel(2), .list)            // not a visit's
-        log.note(.thread(6), .link)
+        log.note(.oldChannel(2), .list)            // not a visit's
+        log.note(.channel(6), .link)
         _ = log.open("thr_5")
         _ = log.open("MB-14")
         _ = log.open("thr_5")                   // a note's taken once
@@ -116,18 +116,18 @@ final class EngagementsTests: XCTestCase {
 
     func testRowsOfferWhereFrom() async {
         let log = log()
-        log.offer(.thread(11), .search, query: "gpu")      // rows on screen: a search's, a channel's
-        log.offer(.thread(12), .list)
-        log.offer(.thread(13), .list)
-        log.note(.thread(12), .link)                        // a note says better than a row
+        log.offer(.channel(11), .search, query: "gpu")      // rows on screen: a search's, a channel's
+        log.offer(.channel(12), .list)
+        log.offer(.channel(13), .list)
+        log.note(.channel(12), .link)                        // a note says better than a row
         _ = log.open("thr_11")
         _ = log.open("thr_12")
         _ = log.open("thr_11")                              // taken once (back on screen, the row offers again)
-        log.withdraw(.thread(13))                           // its row went before the thread came on screen
+        log.withdraw(.channel(13))                           // its row went before the channel came on screen
         now = Engagements.offerFor - 0.5
         _ = log.open("thr_13")
-        log.offer(.thread(14), .list)
-        log.withdraw(.thread(14))
+        log.offer(.channel(14), .list)
+        log.withdraw(.channel(14))
         now += Engagements.offerFor + 1                     // gone too long: not from there
         _ = log.open("thr_14")
         await log.sent()

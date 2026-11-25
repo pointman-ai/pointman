@@ -35,44 +35,44 @@ enum Typed {
     }
 
     /// A post: its words as a text block first, then `blocks`; `extra` adds or replaces fields (replyTo, sideOf…).
-    static func post(_ n: Int, thread: Int = 900, author: Int = 2, text: String? = "words", blocks: [[String: Any]] = [],
+    static func post(_ n: Int, channel: Int = 900, author: Int = 2, text: String? = "words", blocks: [[String: Any]] = [],
                      at: String = at, extra: [String: Any] = [:]) -> [String: Any] {
-        var p: [String: Any] = ["id": "post_\(n)", "thread": id("thr", thread), "author": id("mem", author), "createdAt": at,
+        var p: [String: Any] = ["id": "post_\(n)", "thread": id("thr", channel), "author": id("mem", author), "createdAt": at,
                                 "blocks": (text.map { [self.text($0, block: n * 100 + 1)] } ?? []) + blocks]
         p.merge(extra) { _, new in new }
         return p
     }
 
-    /// A thread's summary, as Linked carries it.
-    static func threadSummary(_ n: Int = 900, channel: Int = 3, title: String = "UI/UX") -> [String: Any] {
-        ["id": "thr_\(n)", "channel": id("ch", channel), "title": title]
+    /// A channel's summary, as Linked carries it.
+    static func channelSummary(_ n: Int = 900, oldChannel: Int = 3, title: String = "UI/UX") -> [String: Any] {
+        ["id": "thr_\(n)", "channel": id("ch", oldChannel), "title": title]
     }
 
-    /// A thread.
-    static func thread(_ n: Int = 900, channel: Int = 3, title: String = "UI/UX", replies: Int = 0, startedBy: Int = 1,
+    /// A channel.
+    static func channel(_ n: Int = 900, oldChannel: Int = 3, title: String = "UI/UX", replies: Int = 0, startedBy: Int = 1,
                        extra: [String: Any] = [:]) -> [String: Any] {
-        var t: [String: Any] = ["id": "thr_\(n)", "channel": id("ch", channel), "title": title, "createdAt": at,
+        var t: [String: Any] = ["id": "thr_\(n)", "channel": id("ch", oldChannel), "title": title, "createdAt": at,
                                 "lastPostAt": at, "replies": replies, "startedBy": id("mem", startedBy)]
         t.merge(extra) { _, new in new }
         return t
     }
 
     /// A channel's summary, as Linked carries it.
-    static func channelSummary(_ n: Int = 3, name: String = "board-eng", kind: String = "channel") -> [String: Any] {
+    static func oldChannelSummary(_ n: Int = 3, name: String = "board-eng", kind: String = "channel") -> [String: Any] {
         ["id": "ch_\(n)", "name": name, "kind": "KIND_\(kind.uppercased())"]
     }
 
     /// A post's summary, as Linked carries it (a reply's quote, a channel's newest post).
-    static func postSummary(_ n: Int, thread: Int = 900, author: Int = 2, preview: String = "words") -> [String: Any] {
-        ["id": "post_\(n)", "thread": id("thr", thread), "author": id("mem", author), "preview": preview, "createdAt": at]
+    static func postSummary(_ n: Int, channel: Int = 900, author: Int = 2, preview: String = "words") -> [String: Any] {
+        ["id": "post_\(n)", "thread": id("thr", channel), "author": id("mem", author), "preview": preview, "createdAt": at]
     }
 
-    /// `Linked`: what an answer names, each list only when given. James, Loupe and thread 900 in #board-eng by default.
-    static func linked(members: [[String: Any]] = [james, loupe], threads: [[String: Any]] = [threadSummary()],
-                       channels: [[String: Any]] = [channelSummary()], posts: [[String: Any]] = [],
+    /// `Linked`: what an answer names, each list only when given. James, Loupe and channel 900 in #board-eng by default.
+    static func linked(members: [[String: Any]] = [james, loupe], channels: [[String: Any]] = [channelSummary()],
+                       oldChannels: [[String: Any]] = [oldChannelSummary()], posts: [[String: Any]] = [],
                        tasks: [[String: Any]] = [], files: [[String: Any]] = []) -> [String: Any] {
         var l: [String: Any] = [:]
-        for (key, list) in [("members", members), ("threads", threads), ("channels", channels), ("posts", posts),
+        for (key, list) in [("members", members), ("threads", channels), ("channels", oldChannels), ("posts", posts),
                             ("tasks", tasks), ("files", files)] where !list.isEmpty {
             l[key] = list
         }
@@ -179,7 +179,7 @@ extension Typed {
     /// Linked for a projects answer: these members and items' summaries.
     static func linkedItems(members: [[String: Any]] = [james, loupe], tasks: [[String: Any]] = [],
                             epics: [[String: Any]] = [], projects: [[String: Any]] = []) -> [String: Any] {
-        var l = linked(members: members, threads: [], channels: [], tasks: tasks)
+        var l = linked(members: members, channels: [], oldChannels: [], tasks: tasks)
         if !epics.isEmpty { l["epics"] = epics }
         if !projects.isEmpty { l["projects"] = projects }
         return l
@@ -192,13 +192,13 @@ extension Typed {
 extension Typed {
     /// An event as ListEvents sends it: its id (the cursor), where it happened, and `payload` under its kind's key
     /// (`post.created` is `postCreated`).
-    static func event(_ cursor: String, _ kind: String, _ payload: [String: Any] = [:], channel: Int? = nil,
-                      thread: Int? = nil) -> [String: Any] {
+    static func event(_ cursor: String, _ kind: String, _ payload: [String: Any] = [:], oldChannel: Int? = nil,
+                      channel: Int? = nil) -> [String: Any] {
         let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
         let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
         var e: [String: Any] = ["id": cursor, "time": at, "workspace": id("ws", 1), key: payload]
-        if let channel { e["channel"] = id("ch", channel) }
-        if let thread { e["thread"] = id("thr", thread) }
+        if let oldChannel { e["channel"] = id("ch", oldChannel) }
+        if let channel { e["thread"] = id("thr", channel) }
         return e
     }
 

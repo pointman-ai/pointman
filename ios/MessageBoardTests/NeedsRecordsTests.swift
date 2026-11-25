@@ -337,13 +337,13 @@ final class NeedsRecordsTests: XCTestCase {
         let tiles = TouchTiles(defaults: UserDefaults(suiteName: suite)!, key: "tiles")
         tiles.set(tiles.focused, content: PanelContent(kind: .terminal, session: "S-1"))
         let terminal = tiles.focused
-        tiles.split(.h, content: .thread(649))
+        tiles.split(.h, content: .channel(649))
         XCTAssertNotEqual(tiles.focused, terminal)
         XCTAssertTrue(tiles.show(terminal: "S-1"))
         XCTAssertEqual(tiles.focused, terminal)
         XCTAssertFalse(tiles.show(terminal: "S-2"), "no tile holds it: the sheet shows it")
         tiles.stacked = true
-        tiles.split(.h, content: .thread(650))
+        tiles.split(.h, content: .channel(650))
         XCTAssertTrue(tiles.show(terminal: "S-1"))
         XCTAssertTrue(tiles.stackShown, "the iPhone's stack comes up on it")
     }

@@ -7,7 +7,7 @@ import XCTest
 import OpenAPIRuntime
 #endif
 
-/// Renders of the screens James uses most (thread, Inbox, Needs you) at the default and the largest
+/// Renders of the screens James uses most (channel, Inbox, Needs you) at the default and the largest
 /// accessibility text size, light and dark, for checking against docs/design/ui-rules.md. Each PNG's
 /// path is printed ("render: …"): the simulator's tmp folder, readable from the Mac.
 @MainActor
@@ -40,7 +40,7 @@ final class RenderTests: XCTestCase {
         let model = AppModel()
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
-        model.channels = []
+        model.oldChannels = []
         model.nodes = nodes
         model.extensions = extensions
         return model
@@ -72,12 +72,12 @@ final class RenderTests: XCTestCase {
             Text("NEEDS YOU").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 8)
             ForEach(needs) { NeedsYouRow(item: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
             Text("EVERYTHING ELSE").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 12)
-            ForEach(items) { InboxRow(item: $0, channel: "#board-eng").padding(.horizontal, 16).padding(.vertical, 6); Divider() }
+            ForEach(items) { InboxRow(item: $0, oldChannel: "#board-eng").padding(.horizontal, 16).padding(.vertical, 6); Divider() }
         }
     }
 
-    /// A thread: a few posts, a decision for you, an agent at work and the reply box.
-    private func thread() throws -> some View {
+    /// A channel: a few posts, a decision for you, an agent at work and the reply box.
+    private func channel() throws -> some View {
         let decision: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1"], "pick": 1,
                                        "for": [9], "asker": "boardsmith", "status": "open"]
         let posts = try [
@@ -86,11 +86,11 @@ final class RenderTests: XCTestCase {
             decode(Message.self, message(3, by: boardsmith, "@james one call before avatars: which image generator?", ago: 600,
                                          decision: decision)),
         ]
-        let run = AgentRun(id: 1, handle: "shipwright", name: "Shipwright", channelId: 3, threadId: 649, triggerMessageId: nil,
+        let run = AgentRun(id: 1, handle: "shipwright", name: "Shipwright", oldChannelId: 3, channelId: 649, triggerMessageId: nil,
                            status: "running", sessionId: nil, startedAt: now - 14 * 60, finishedAt: nil, costUsd: nil,
                            error: nil, summary: nil, activity: "Running the tests", steps: 29)
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(posts) { MessageRow(message: $0, inThread: true) }
+            ForEach(posts) { MessageRow(message: $0, inChannel: true) }
             WorkingRow(run: run, end: now + 26 * 60) {}.padding(.vertical, 4)
         }
     }
@@ -115,7 +115,7 @@ final class RenderTests: XCTestCase {
         }
     }
 
-    /// A machine with what its agents use under it (resources.md §1; thread 6216 [8553]).
+    /// A machine with what its agents use under it (resources.md §1; channel 6216 [8553]).
     func testRenderMachineUsage() throws {
         let json = """
         {"nodes": [
@@ -129,7 +129,7 @@ final class RenderTests: XCTestCase {
         }.padding(16))
     }
 
-    /// The board's search: filter chips, then threads with the words that matched in bold (thread 868).
+    /// The board's search: filter chips, then channels with the words that matched in bold (channel 868).
     func testRenderSearch() throws {
         let query = "deploys from:@shipwright"
         var first = message(1290, by: shipwright, "✅ **The router is deployed** on the server. Deploys leave it alone unless deploy/router changed.", ago: 600)
@@ -143,16 +143,16 @@ final class RenderTests: XCTestCase {
         let words = BoardSearch.words(query)
         let members = try model().members
         try render("search", VStack(alignment: .leading, spacing: 8) {
-            SearchChips(query: .constant(query), members: members, channels: []).row.padding(.horizontal, 16)
-            SearchChips(query: .constant("is:decision after:2026-09-25"), members: members, channels: []).row.padding(.horizontal, 16)
+            SearchChips(query: .constant(query), members: members, oldChannels: []).row.padding(.horizontal, 16)
+            SearchChips(query: .constant("is:decision after:2026-09-25"), members: members, oldChannels: []).row.padding(.horizontal, 16)
             ForEach(BoardSearch.hits(results)) { hit in
-                SearchHitRow(hit: hit, words: words, channel: "#board-eng").padding(.horizontal, 16)
+                SearchHitRow(hit: hit, words: words, oldChannel: "#board-eng").padding(.horizontal, 16)
                 Divider()
             }
         }.padding(.vertical, 8))
     }
 
-    /// Code in a post reads as code (James, thread 649 [9749]): irohnix's post with commands inline, and a block.
+    /// Code in a post reads as code (James, channel 649 [9749]): irohnix's post with commands inline, and a block.
     func testRenderInlineCode() throws {
         let text = """
         @james you don't need a rebuild for herdr 0.9; it's nearly done.
@@ -164,10 +164,10 @@ final class RenderTests: XCTestCase {
         ```
         """
         let post = try decode(Message.self, message(9741, by: shipwright, text, ago: 300))
-        try render("inline-code", MessageRow(message: post, inThread: true))
+        try render("inline-code", MessageRow(message: post, inChannel: true))
     }
 
-    /// Tables in posts: shipwright's router and Postgres results ([1262], [1106] in thread 868).
+    /// Tables in posts: shipwright's router and Postgres results ([1262], [1106] in channel 868).
     func testRenderTables() throws {
         let router = """
         @james the router test is done.
@@ -195,7 +195,7 @@ final class RenderTests: XCTestCase {
         let posts = try [decode(Message.self, message(1262, by: shipwright, router, ago: 600)),
                          decode(Message.self, message(1106, by: shipwright, postgres, ago: 300))]
         try render("tables", VStack(alignment: .leading, spacing: 0) {
-            ForEach(posts) { MessageRow(message: $0, inThread: true, highlighted: true) }
+            ForEach(posts) { MessageRow(message: $0, inChannel: true, highlighted: true) }
         })
     }
 
@@ -233,7 +233,7 @@ final class RenderTests: XCTestCase {
     }
 
     /// Today in both looks (James, 649 [1987]): Automatic's own, Day by day and Night by night (brand v1,
-    /// thread 7991), and Night at the largest size.
+    /// channel 7991), and Night at the largest size.
     /// Today's four rings as core sends them since MB-849: Needs you in red (decisions and stuck runs), Asked in orange
     /// (core's warn), then agents at work and nodes. By day and by night, at the default size and AX3.
     func testRenderTodaysFourRings() throws {
@@ -441,7 +441,7 @@ final class RenderTests: XCTestCase {
         }
     }
 
-    /// Settings › Appearance's themes on the iPhone (settingsux, thread 649 [9171]): the strip, with Automatic's
+    /// Settings › Appearance's themes on the iPhone (settingsux, channel 649 [9171]): the strip, with Automatic's
     /// rows and then a family's flavour, and all of them as a list, light and dark, as the simulator draws them
     /// (a Form's controls too). PNGs in THEME_RENDER_DIR (TEST_RUNNER_THEME_RENDER_DIR), else tmp.
     func testRenderAppearanceThemes() async throws {
@@ -510,7 +510,7 @@ final class RenderTests: XCTestCase {
         try render("states", view)
     }
 
-    /// A decision's answer that met a lost connection (James, thread 1018 [14026]): before, main's toast with the
+    /// A decision's answer that met a lost connection (James, channel 1018 [14026]): before, main's toast with the
     /// client's whole chain over the card; after, one line by the card with Try again. In a window, so the card's
     /// "Already decided" menu and the toast's material draw as on the phone (ImageRenderer leaves them out).
     func testRenderDecisionError() async throws {
@@ -594,7 +594,7 @@ final class RenderTests: XCTestCase {
         XCTAssertTrue(LoadFailure(URLError(.timedOut)).offline)
         XCTAssertFalse(LoadFailure(URLError(.badServerResponse)).offline)
         XCTAssertEqual(LoadFailure(URLError(.notConnectedToInternet)).title, "You're offline")
-        // wrapped, as an underlying error (thread 1018: the iPad showed the whole chain instead)
+        // wrapped, as an underlying error (channel 1018: the iPad showed the whole chain instead)
         let wrapped = NSError(domain: "Transport", code: 1, userInfo: [NSUnderlyingErrorKey: URLError(.notConnectedToInternet)])
         XCTAssertTrue(LoadFailure(wrapped).offline)
         #if canImport(OpenAPIRuntime)
@@ -608,7 +608,7 @@ final class RenderTests: XCTestCase {
         #endif
     }
 
-    func testRenderThread() throws { try render("thread", try thread()) }
+    func testRenderChannel() throws { try render("thread", try channel()) }
 
     /// Files shared as they are (kind "other", one original: James, 1018 [10831]), each by what it is: a
     /// video's first frame with its play mark, an image, a sound, and a file's card; one each, then a grid, and
@@ -679,14 +679,14 @@ final class RenderTests: XCTestCase {
                 print("render:", url.path)
             }
         }
-        func thread(_ shown: [Message]) -> some View {
-            ScrollView { VStack(alignment: .leading, spacing: 0) { ForEach(shown) { MessageRow(message: $0, inThread: true) } } }
+        func channel(_ shown: [Message]) -> some View {
+            ScrollView { VStack(alignment: .leading, spacing: 0) { ForEach(shown) { MessageRow(message: $0, inChannel: true) } } }
                 .navigationTitle("Bug reports").navigationBarTitleDisplayMode(.inline)
         }
-        try await shoot("asis-posts-1", thread(Array(posts[0...2])))
-        try await shoot("asis-posts-2", thread(Array(posts[3...4])))
+        try await shoot("asis-posts-1", channel(Array(posts[0...2])))
+        try await shoot("asis-posts-2", channel(Array(posts[3...4])))
         for (n, f) in [(3, sound), (1, zip)] {
-            let page = try decode(ThreadMedia.self, ["message_id": posts[n].id,
+            let page = try decode(ChannelMedia.self, ["message_id": posts[n].id,
                                                      "asset": attachment(9000 + n, f)["asset"]!, "version": attachment(9000 + n, f)["version"]!])
             try await shoot("asis-page-\(f["name"] as! String)", AssetDetailView(assetId: 9000 + n, preview: page))
         }
@@ -694,15 +694,15 @@ final class RenderTests: XCTestCase {
 
     /// The channel list and a channel's threads (rows: a List doesn't draw here).
     private func lists() throws -> some View {
-        func channel(_ id: Int, _ name: String, unread: Int, mentions: Int, dm: Bool = false) throws -> Channel {
+        func oldChannel(_ id: Int, _ name: String, unread: Int, mentions: Int, dm: Bool = false) throws -> oldChannel {
             var c: [String: Any] = ["id": id, "kind": dm ? "dm" : "channel", "created_at": now - 86400,
                                     "last_message_at": now - Double(id) * 900, "unread": unread, "last_read": 0,
                                     "mentions": mentions, "title": dm ? "Boardsmith" : "#\(name)", "thread_count": 42,
                                     "latest_thread": ["id": 649, "title": "UI/UX"]]
             if dm { c["members"] = [james, boardsmith] } else { c["name"] = name }
-            return try decode(Channel.self, c)
+            return try decode(oldChannel.self, c)
         }
-        func thread(_ id: Int, _ title: String, unread: Int, mentions: Int, sync: Bool = false) throws -> ForumThread {
+        func channel(_ id: Int, _ title: String, unread: Int, mentions: Int, sync: Bool = false) throws -> Channel {
             var t: [String: Any] = ["id": id, "channel_id": 3, "title": title, "created_at": now - 86400, "kind": "message",
                                     "last_post_at": now - Double(id), "reply_count": 67, "unread": unread, "mentions": mentions,
                                     "preview": "", "last_post": ["author": "shipwright", "author_name": "Shipwright",
@@ -710,16 +710,16 @@ final class RenderTests: XCTestCase {
                                                                  "created_at": now - 600],
                                     "attachments": [], "attachment_count": 3]
             if sync { t["sync"] = ["id": 1, "path": "youtube/scene/renders"] }
-            return try decode(ForumThread.self, t)
+            return try decode(Channel.self, t)
         }
-        let channels = try [channel(1, "board-eng", unread: 3, mentions: 0), channel(2, "", unread: 2, mentions: 1, dm: true),
-                            channel(3, "general", unread: 0, mentions: 0)]
-        let threads = try [thread(649, "UI/UX", unread: 4, mentions: 0),
-                           thread(868, "Architecture PRD: core decides, nodes execute", unread: 2, mentions: 2, sync: true)]
+        let oldChannels = try [oldChannel(1, "board-eng", unread: 3, mentions: 0), oldChannel(2, "", unread: 2, mentions: 1, dm: true),
+                            oldChannel(3, "general", unread: 0, mentions: 0)]
+        let channels = try [channel(649, "UI/UX", unread: 4, mentions: 0),
+                           channel(868, "Architecture PRD: core decides, nodes execute", unread: 2, mentions: 2, sync: true)]
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(channels) { ChannelRow(channel: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
+            ForEach(oldChannels) { oldChannelRow(oldChannel: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
             Color.clear.frame(height: 16)
-            ForEach(threads) { ThreadRow(thread: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
+            ForEach(channels) { ChannelRow(channel: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
         }
     }
 
@@ -780,7 +780,7 @@ final class RenderTests: XCTestCase {
         XCTAssertTrue(lines.contains { $0.contains("Pane bar") }, text)
     }
 
-    /// See-through panes in Miami (James, thread 5827 [6494]): the iPad's tiles, a thread and a shell, as
+    /// See-through panes in Miami (James, channel 5827 [6494]): the iPad's tiles, a channel and a shell, as
     /// `app.panes.opacity` and `app.panes.terminal.opacity` change (followed live, as config.updated does), as
     /// PNGs in PANE_PROOF_DIR (TEST_RUNNER_PANE_PROOF_DIR). Skipped without it.
     func testRenderSeeThroughPanes() async throws {
@@ -801,18 +801,18 @@ final class RenderTests: XCTestCase {
             message(2, by: shipwright, "On it: `app.panes.opacity` for every pane, `app.panes.terminal.opacity` for the terminal's own, and its theme.", ago: 600),
             message(3, by: boardsmith, "The sky shows through both now. Slide them in Settings › Panes.", ago: 60),
         ]
-        let thread: [String: Any] = ["id": 649, "channel_id": 3, "title": "Feature Requests", "created_at": now - 86400,
+        let channel: [String: Any] = ["id": 649, "channel_id": 3, "title": "Feature Requests", "created_at": now - 86400,
                                      "kind": "message", "last_post_at": now, "reply_count": 2, "unread": 0, "mentions": 0,
                                      "preview": "", "attachments": [], "attachment_count": 0]
-        model.threadCache[649] = try API.decoder.decode(ThreadDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["thread": thread, "posts": posts]))
+        model.channelCache[649] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
+            withJSONObject: ["thread": channel, "posts": posts]))
         let session = TerminalSession(.shell(on: "mac-m4", in: "~/Documents/message-board"))
         model.terminal = session
         model.terminals = [session]
         let kept = try XCTUnwrap(UserDefaults(suiteName: "pane-proof"))
         kept.removePersistentDomain(forName: "pane-proof")
         let tiles = TouchTiles(defaults: kept, key: "tiles")
-        tiles.set(tiles.focused, content: .thread(649))
+        tiles.set(tiles.focused, content: .channel(649))
         tiles.split(.h, content: PanelContent(kind: .terminal, session: session.id.uuidString,
                                               pane: PanelLayoutBridge.terminalSpec(session.target)))
 
@@ -906,7 +906,7 @@ final class RenderTests: XCTestCase {
         let model = AppModel(api: api)
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
-        model.channels = []
+        model.oldChannels = []
         model.columns = true
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "synced-panels"))
         defaults.removePersistentDomain(forName: "synced-panels")
@@ -939,7 +939,7 @@ final class RenderTests: XCTestCase {
         let mb = Typed.projectSummary(1, key: "MB", title: "Message Board")
         let task = Typed.task(737, "No full-screen pages on the Mac: an agent's profile, and every other page, opens in a panel of its own",
                               "In progress", "active", ref: "MB-737", work: ["owner": ["id": "mem_2"]])
-        let thread = Typed.threadSummary(26805, channel: 3, title: "30Oct MacOS Opt")
+        let channel = Typed.channelSummary(26805, oldChannel: 3, title: "30Oct MacOS Opt")
         let words = "The fix is pushed as **22cf70b5**: the image's double-click goes in its catcher, as the video's does."
         let files: [String: Any] = ["files": ["files": [["file": ["id": "file_3701"], "width": 640, "height": 400]]]]
         let shot: [String: Any] = ["id": "file_3701", "name": "media-150.png", "kind": "image", "number": 1, "version": ["id": "ver_9001"],
@@ -954,22 +954,22 @@ final class RenderTests: XCTestCase {
                 "member": loupe,
                 "profile": ["member": ["id": "mem_2", "name": "Loupe"], "posts": 412, "threads": 38, "firstPostAt": "2026-10-02T08:00:00Z",
                             "lastPostAt": at, "channels": [["channel": ["id": "ch_3"], "posts": 390]]],
-                "posts": [Typed.post(30668, thread: 26805, text: "MB-737 and MB-736 are **clear to ship at 4f951ce2**.", at: at),
-                          Typed.post(30663, thread: 26805, text: "22cf70b5 **approved**, with one small change for pin mode.",
+                "posts": [Typed.post(30668, channel: 26805, text: "MB-737 and MB-736 are **clear to ship at 4f951ce2**.", at: at),
+                          Typed.post(30663, channel: 26805, text: "22cf70b5 **approved**, with one small change for pin mode.",
                                      at: "2026-11-01T09:13:00Z")],
-                "linked": Typed.linked(threads: [thread]),
+                "linked": Typed.linked(channels: [channel]),
             ],
             Typed.path("/tasks/MB-737"): ["task": task, "linked": Typed.linkedItems(projects: [mb])],
             Typed.path("/moves"): ["moves": [] as [Any]],
             Typed.path("/posts"): ["posts": [] as [Any]],
             Typed.path("/posts/post_30662"): [
-                "post": Typed.post(30662, thread: 26805, author: 2, text: words, blocks: [files], at: at),
-                "linked": Typed.linked(threads: [thread], files: [shot]),
+                "post": Typed.post(30662, channel: 26805, author: 2, text: words, blocks: [files], at: at),
+                "linked": Typed.linked(channels: [channel], files: [shot]),
             ],
         ]
     }
 
-    /// A terminal on the iPad as Ghostty draws it (thread 4841): a shell's sheet, live over a fake stream and fed
+    /// A terminal on the iPad as Ghostty draws it (channel 4841): a shell's sheet, live over a fake stream and fed
     /// TERMINAL_PROOF_BYTES (a recording, at TERMINAL_PROOF_COLS × TERMINAL_PROOF_ROWS, 120 × 34 if not said;
     /// a shell's screen without one) as the node sends it, sealed, at the grid it was made at, as a PNG in
     /// TERMINAL_PROOF_DIR (TEST_RUNNER_TERMINAL_PROOF_DIR). Skipped without it.
@@ -1045,7 +1045,7 @@ final class RenderTests: XCTestCase {
         session.close()
     }
 
-    /// The vignette in Miami (`app.vignette`; James, thread 649 [6942]): the iPad's three columns, the background
+    /// The vignette in Miami (`app.vignette`; James, channel 649 [6942]): the iPad's three columns, the background
     /// fading to black toward the window's edges as the setting changes (followed live, as config.updated does),
     /// then two panels floating on it, as PNGs in VIGNETTE_PROOF_DIR (TEST_RUNNER_VIGNETTE_PROOF_DIR). Skipped without it.
     func testRenderVignette() async throws {
@@ -1061,32 +1061,32 @@ final class RenderTests: XCTestCase {
         }
 
         let model = try model()
-        model.channels = [try decode(Channel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400,
+        model.oldChannels = [try decode(oldChannel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400,
                                                     "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"])]
-        func thread(_ id: Int, _ title: String, _ preview: String) -> [String: Any] {
+        func channel(_ id: Int, _ title: String, _ preview: String) -> [String: Any] {
             ["id": id, "channel_id": 3, "title": title, "author": james, "created_at": now - 86400, "kind": "thread",
              "last_post_at": now - Double(id), "reply_count": 4, "unread": 0, "mentions": 0, "preview": preview,
              "attachments": [], "attachment_count": 0]
         }
-        let threads = [thread(649, "UI/UX", "the edges of the background fade to black"),
-                       thread(5827, "Feature Requests", "an opacity config for each pane"),
-                       thread(2255, "Node Session Management", "the Rust pointman is on main")]
-        model.channelCache[3] = try threads.map { try decode(ForumThread.self, $0) }
+        let channels = [channel(649, "UI/UX", "the edges of the background fade to black"),
+                       channel(5827, "Feature Requests", "an opacity config for each pane"),
+                       channel(2255, "Node Session Management", "the Rust pointman is on main")]
+        model.oldChannelCache[3] = try channels.map { try decode(Channel.self, $0) }
         let posts = [
             message(1, by: james, "can we add a (configurable) effect to our pm app backgrounds called vignette - the edges of the background area fade to black, for users using VR or AR glasses", ago: 900),
             message(2, by: shipwright, "`app.vignette`, a number from 0 to 1, default 0 (off): how strongly the background darkens toward the window's edges.", ago: 600),
             message(3, by: boardsmith, "Only the background fades. Panels, cards and text stay as they are, so they float on black at the edges.", ago: 60),
         ]
-        model.threadCache[649] = try API.decoder.decode(ThreadDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["thread": threads[0], "posts": posts]))
-        model.threadCache[5827] = try API.decoder.decode(ThreadDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["thread": threads[1], "posts": [message(4, by: james, "can we also have an opacity config for each pane?", ago: 9000)]]))
+        model.channelCache[649] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
+            withJSONObject: ["thread": channels[0], "posts": posts]))
+        model.channelCache[5827] = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
+            withJSONObject: ["thread": channels[1], "posts": [message(4, by: james, "can we also have an opacity config for each pane?", ago: 9000)]]))
         model.columns = true
-        model.sidebarPick = .channel(3)
+        model.sidebarPick = .oldChannel(3)
         let kept = try XCTUnwrap(UserDefaults(suiteName: "vignette-proof"))
         kept.removePersistentDomain(forName: "vignette-proof")
         let tiles = TouchTiles(defaults: kept, key: "tiles")
-        tiles.set(tiles.focused, content: .thread(649))
+        tiles.set(tiles.focused, content: .channel(649))
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -1113,16 +1113,16 @@ final class RenderTests: XCTestCase {
             try await Task.sleep(for: .seconds(1))
             try shoot("ipad-miami-vignette-\(Int(v * 100))")
         }
-        tiles.split(.h, content: .thread(5827))
+        tiles.split(.h, content: .channel(5827))
         try await Task.sleep(for: .seconds(1.2))
         try shoot("ipad-miami-vignette-100-panels")
     }
 }
 
-/// The real thread view on a long thread, in a window: at the newest post, the keyboard coming up
-/// mustn't cover it (thread 1018: the last posts stayed behind the keyboard).
+/// The real channel view on a long channel, in a window: at the newest post, the keyboard coming up
+/// mustn't cover it (channel 1018: the last posts stayed behind the keyboard).
 @MainActor
-final class ThreadKeyboardTests: XCTestCase {
+final class ChannelKeyboardTests: XCTestCase {
     private func scrollView(in view: UIView) -> UIScrollView? {
         var best: UIScrollView?
         func walk(_ v: UIView) {
@@ -1133,7 +1133,7 @@ final class ThreadKeyboardTests: XCTestCase {
         return best
     }
 
-    /// How much of the thread is below the visible part (behind the reply box or the keyboard).
+    /// How much of the channel is below the visible part (behind the reply box or the keyboard).
     private func hiddenBelow(_ s: UIScrollView) -> CGFloat {
         s.contentSize.height - (s.contentOffset.y + s.bounds.height - s.adjustedContentInset.bottom)
     }
@@ -1147,17 +1147,17 @@ final class ThreadKeyboardTests: XCTestCase {
              "kind": "message", "meta": [:], "created_at": now - Double(200 - i) * 60, "deleted": false,
              "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
         }
-        let thread: [String: Any] = ["id": 1, "channel_id": 1, "title": "A long thread", "created_at": now - 86400,
+        let channel: [String: Any] = ["id": 1, "channel_id": 1, "title": "A long thread", "created_at": now - 86400,
                                      "kind": "message", "last_post_at": now, "reply_count": 199, "unread": 0, "mentions": 0, "preview": "",
                                      "attachments": [], "attachment_count": 0]
-        let detail = try API.decoder.decode(ThreadDetail.self, from: JSONSerialization.data(
-            withJSONObject: ["thread": thread, "posts": posts]))
+        let detail = try API.decoder.decode(ChannelDetail.self, from: JSONSerialization.data(
+            withJSONObject: ["thread": channel, "posts": posts]))
         let model = AppModel()
-        model.threadCache[1] = detail
+        model.channelCache[1] = detail
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
-        let host = UIHostingController(rootView: NavigationStack { ThreadView(threadId: 1) }.environment(model))
+        let host = UIHostingController(rootView: NavigationStack { ChannelView(channelId: 1) }.environment(model))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -1242,7 +1242,7 @@ private struct PaletteSheet: View {
     }
 }
 
-/// Errors in words (LoadFailure, the one way the apps say one; James, thread 1018 [14080]): the connection's in a few
+/// Errors in words (LoadFailure, the one way the apps say one; James, channel 1018 [14080]): the connection's in a few
 /// words, core's refusal as it said it, anything else to its first sentence, and never the debug chain.
 final class ErrorWordsTests: XCTestCase {
     /// James's: the v1 client's ClientError for answerDecision, caused by the transport, a -1005 with CFNetwork's

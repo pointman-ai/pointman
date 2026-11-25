@@ -21,18 +21,18 @@ final class NotificationTests: XCTestCase {
     func testReplyStartsWithTheAuthor() {
         let info: [AnyHashable: Any] = ["thread_id": 649, "message_id": 1201, "author": "boardsmith", "me": "james"]
         XCTAssertEqual(NotificationActions.act(action: "reply", text: " FLUX please ", info: info),
-                       .reply(thread: 649, body: "@boardsmith FLUX please"))
+                       .reply(channel: 649, body: "@boardsmith FLUX please"))
         XCTAssertEqual(NotificationActions.act(action: "reply", text: "@boardsmith yes", info: info),
-                       .reply(thread: 649, body: "@boardsmith yes"))
+                       .reply(channel: 649, body: "@boardsmith yes"))
         XCTAssertNil(NotificationActions.act(action: "reply", text: "  ", info: info))
         let mine: [AnyHashable: Any] = ["thread_id": 649, "author": "james", "me": "james"]
-        XCTAssertEqual(NotificationActions.act(action: "reply", text: "and", info: mine), .reply(thread: 649, body: "and"))
+        XCTAssertEqual(NotificationActions.act(action: "reply", text: "and", info: mine), .reply(channel: 649, body: "and"))
     }
 
     func testOptionsAnswerAndOtherOpensTheCard() {
         let info: [AnyHashable: Any] = ["thread_id": 649, "message_id": 1201]
         XCTAssertEqual(NotificationActions.act(action: "choice-2", text: nil, info: info), .answer(message: 1201, choice: 2))
-        XCTAssertEqual(NotificationActions.act(action: "other", text: nil, info: info), .open(thread: 649, focus: 1201))
+        XCTAssertEqual(NotificationActions.act(action: "other", text: nil, info: info), .open(channel: 649, focus: 1201))
         XCTAssertNil(NotificationActions.act(action: "choice-x", text: nil, info: info))
     }
 
@@ -44,10 +44,10 @@ final class NotificationTests: XCTestCase {
         XCTAssertTrue(category.actions[0].options.contains(.authenticationRequired))
         XCTAssertTrue(category.actions[3].options.contains(.foreground))
         // yours to answer: its buttons; someone else's, or a plain post: Reply
-        XCTAssertEqual(NotificationActions.content(for: m, threadTitle: "UI/UX", me: (9, "james")).categoryIdentifier, "decision-1201")
-        XCTAssertEqual(NotificationActions.content(for: m, threadTitle: "UI/UX", me: (7, "alex")).categoryIdentifier, "post")
+        XCTAssertEqual(NotificationActions.content(for: m, channelTitle: "UI/UX", me: (9, "james")).categoryIdentifier, "decision-1201")
+        XCTAssertEqual(NotificationActions.content(for: m, channelTitle: "UI/UX", me: (7, "alex")).categoryIdentifier, "post")
         let plain = try message(1202, by: "shipwright", authorId: 3)
-        XCTAssertEqual(NotificationActions.content(for: plain, threadTitle: nil, me: (9, "james")).categoryIdentifier, "post")
+        XCTAssertEqual(NotificationActions.content(for: plain, channelTitle: nil, me: (9, "james")).categoryIdentifier, "post")
     }
 
     func testOnlyTheNewestDecisionsAreKept() throws {
@@ -63,14 +63,14 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(ids.filter { $0.hasPrefix("decision-") }.count, NotificationActions.keptDecisions)
     }
 
-    // MARK: what gets a banner (Banners; MB-547, James in thread 649 [16830])
+    // MARK: what gets a banner (Banners; MB-547, James in channel 649 [16830])
 
     private func item(_ id: Int, why: String, alert: Bool?, unread: Bool = true) throws -> InboxItem {
         InboxItem(why: why, message: try message(id, by: "scene", authorId: 4), unread: unread, alert: alert)
     }
 
     /// Only what core marks `alert`: a mention, a DM, a post in your Needs you. Not an agent's reply to your post or a
-    /// post in a side thread you follow, and nothing from a core that doesn't say; read or already notified, nothing.
+    /// post in a thread you follow, and nothing from a core that doesn't say; read or already notified, nothing.
     func testOnlyWhatCoreMarksAlertGetsABanner() throws {
         let page = [try item(20, why: "mention", alert: true), try item(19, why: "reply", alert: false),
                     try item(18, why: "side", alert: false), try item(17, why: "dm", alert: true),

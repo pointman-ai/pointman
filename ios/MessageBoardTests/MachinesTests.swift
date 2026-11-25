@@ -4,7 +4,7 @@ import XCTest
 /// Machines' status line (Support/MachineHealth.swift, shared with the Mac).
 final class MachinesTests: XCTestCase {
     /// With no machines yet it says there's nothing to check: "All 0 machines are online" was a new board's
-    /// first sight of Machines (iobugs, thread 7376).
+    /// first sight of Machines (iobugs, channel 7376).
     func testTheStatusLineWithAnyNumberOfMachines() {
         XCTAssertEqual(AllGoodRow.words(0), "No machines yet, so nothing to check.")
         XCTAssertEqual(AllGoodRow.words(1), "The machine is online, and nothing failed today.")
@@ -13,7 +13,7 @@ final class MachinesTests: XCTestCase {
     }
 
     /// A machine whose nodes are all offline is a problem whether or not it runs the Python node: with only Rust
-    /// nodes it wasn't, so Machines said every machine was online beside its red dot (macaudit, thread 9175).
+    /// nodes it wasn't, so Machines said every machine was online beside its red dot (macaudit, channel 9175).
     func testAMachineWithEveryNodeOfflineIsAProblem() {
         let nodes = [NodeInfo(node: "mac-m4", machine: "mac-m4", via: "stream", online: true),
                      NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: false, lastSeen: Date().timeIntervalSince1970 - 7200),
@@ -33,7 +33,7 @@ final class MachinesTests: XCTestCase {
         let nodes = [NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: false)]
         let status = ServerStatus(server: .init(version: "1", storage: "local", time: 0), agents: [],
                                   counts: .init(assets: 0, versions: 0, openNotes: 0, openRequests: 0, storedBytes: 0), nodes: nodes)
-        let run = AgentRun(id: 5611, handle: "refwork", name: "Refwork", channelId: 3, threadId: 22629, triggerMessageId: 22781,
+        let run = AgentRun(id: 5611, handle: "refwork", name: "Refwork", oldChannelId: 3, channelId: 22629, triggerMessageId: 22781,
                            status: "failed", sessionId: nil, startedAt: now - 60, finishedAt: now - 30, costUsd: nil,
                            error: "it stopped", summary: nil, activity: nil, steps: nil)
         let problems = MachineHealth.problems(status: status, runs: [run], keys: [], now: now)
@@ -45,7 +45,7 @@ final class MachinesTests: XCTestCase {
     }
 
     /// Each machine's sessions and what they use, from its nodes' `usage` as core's typed list sends it (resources.md §1;
-    /// thread 6216 [8553]): every online node's on the machine (an offline one's are stale), the most memory
+    /// channel 6216 [8553]): every online node's on the machine (an offline one's are stale), the most memory
     /// first, `top` read from its pairs.
     func testAMachinesAgentsAndWhatTheyUse() throws {
         let json = """

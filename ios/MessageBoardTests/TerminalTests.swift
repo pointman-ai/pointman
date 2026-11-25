@@ -51,7 +51,7 @@ final class TerminalTests: XCTestCase {
         return try ChaChaPoly.open(try ChaChaPoly.SealedBox(combined: box), using: key, authenticating: Data(context.utf8))
     }
 
-    /// The node's `unseal_terminal_key(sealed, key, machine, kind)` (thread 2800 [3956])
+    /// The node's `unseal_terminal_key(sealed, key, machine, kind)` (channel 2800 [3956])
     static func unsealTerminalKey(_ sealed: String, machine: String, kind: String) throws -> Data {
         try unseal(sealed, info: "pointman terminal v1", context: "\(machine)\n\(kind)")
     }
@@ -187,7 +187,7 @@ final class TerminalTests: XCTestCase {
     }
 
     /// Each side's seq counts from 0, and frames are taken in that order whichever path they came by
-    /// (direct paths, thread 6653): a copy is dropped, and one above the next waits for the gap to fill,
+    /// (direct paths, channel 6653): a copy is dropped, and one above the next waits for the gap to fill,
     /// then is taken anyway after the hold. None of it closes the terminal.
     @MainActor
     func testFramesAreTakenInSeqOrder() async throws {
@@ -210,7 +210,7 @@ final class TerminalTests: XCTestCase {
     }
 
     /// While its view is on screen, an empty sealed frame every beat: the node's idle clock counts only
-    /// frames from the app that open (thread 2800 [3954]).
+    /// frames from the app that open (channel 2800 [3954]).
     @MainActor
     func testAWatchedTerminalSaysItsStillThere() async throws {
         TerminalSession.beat = .milliseconds(40)
@@ -244,7 +244,7 @@ final class TerminalTests: XCTestCase {
     // MARK: - signed (MB-274)
 
     /// A signed terminal's frames start with a tag: 0x00 keystrokes, 0x01 a control as JSON; empty is
-    /// still the keepalive. Keys, resize and close go sealed (thread 2800 [4007], [4047]).
+    /// still the keepalive. Keys, resize and close go sealed (channel 2800 [4007], [4047]).
     @MainActor
     func testASignedTerminalSealsItsControls() async throws {
         let wire = FakeStream()
@@ -397,7 +397,7 @@ final class TerminalTests: XCTestCase {
         }
     }
 
-    // MARK: - agents in your shells (Panel Control, thread 7347 [7363], [7374])
+    // MARK: - agents in your shells (Panel Control, channel 7347 [7363], [7374])
 
     /// An agent's pane asks for a shell to type in: the open signs who and until when, in typing mode, and
     /// the request carries the grant and the pane's ref (routing, never signed). A layout's pane says it
@@ -782,7 +782,7 @@ final class FakeStream: CoreSocket {
 }
 
 /// How see-through panes and terminals are, and whose colours a terminal has (`app.panes.opacity`,
-/// `app.panes.terminal.opacity` and `.theme`; James, thread 5827 [6494]). Compiled into the Mac's tests too.
+/// `app.panes.terminal.opacity` and `.theme`; James, channel 5827 [6494]). Compiled into the Mac's tests too.
 @MainActor
 final class PaneLookTests: XCTestCase {
     func testTheSettingsAndTheirDefaults() throws {

@@ -1,6 +1,6 @@
 import XCTest
 
-/// Today scrolls wherever a drag starts (James, thread 649 [15613]): a swipe or a drag up that starts on a Waiting on
+/// Today scrolls wherever a drag starts (James, channel 649 [15613]): a swipe or a drag up that starts on a Waiting on
 /// you card or on a todo moves the page as one beside them does, and the left swipes still do what they did (a todo's
 /// deletes it, a card's marks it Done). Seeds what it needs on a local core: three questions to you from an agent
 /// (Waiting on you's three cards) and 16 open todos, so the page is longer than the screen:
@@ -101,7 +101,7 @@ final class TodayScrollUITests: XCTestCase {
     }
 
     /// Does `gesture`, starting on `element`, scroll Today? Its top moves up by `scrolled` at least, and Today is still
-    /// there: a gesture taken as a tap opens the card's thread instead.
+    /// there: a gesture taken as a tap opens the card's channel instead.
     private func check(_ what: String, _ element: XCUIElement, shot name: String, _ gesture: () -> Void) {
         guard element.waitForExistence(timeout: 5), element.isHittable else {
             shot(name)
@@ -171,8 +171,8 @@ final class TodayScrollUITests: XCTestCase {
     private func seed(_ server: String, token: String, agent: String) -> [Todo] {
         let me = (call(server, token, "GET", "/v1/me") as? [String: Any])?["me"] as? [String: Any]
         let handle = me?["handle"] as? String ?? "james"
-        let channels = (call(server, token, "GET", "/v1/workspaces/ws_1/channels?limit=200") as? [String: Any])?["channels"] as? [[String: Any]] ?? []
-        let general = (channels.first { $0["name"] as? String == "general" } ?? channels.first)?["id"] as? String ?? "ch_1"
+        let oldChannels = (call(server, token, "GET", "/v1/workspaces/ws_1/channels?limit=200") as? [String: Any])?["channels"] as? [[String: Any]] ?? []
+        let general = (oldChannels.first { $0["name"] as? String == "general" } ?? oldChannels.first)?["id"] as? String ?? "ch_1"
         let asked = waiting(server, token: token).count, build = Int(Date().timeIntervalSince1970) % 1000
         for n in asked..<max(3, asked) {      // each its own build number, so a card's text names one post
             _ = call(server, agent, "POST", "/v1/workspaces/ws_1/threads",

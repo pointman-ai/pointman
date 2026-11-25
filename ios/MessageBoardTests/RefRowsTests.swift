@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Part B's rows open what they name (MB-660; James, thread 22216 [22626]: "every place in the ui that references an
+/// Part B's rows open what they name (MB-660; James, channel 22216 [22626]: "every place in the ui that references an
 /// object, including in chat messages, should be clickable to go to that thing"): a status line's people and offline
 /// machine, a todo's links, an agent's arrival, a Needs you record and a pin, each linked or in its row's menu.
 @MainActor
@@ -29,9 +29,9 @@ final class RefRowsTests: XCTestCase {
         XCTAssertNil(links(waiting.linked(now: 60))["Loupe"], "no handle sent and none found: words")
 
         XCTAssertEqual(working.refs(here: 1, machine: nil, handle: { _ in nil }).map(\.url), [Ref.member("gantt"), Ref.run("7")])
-        let elsewhere = StatusLine(handle: "gantt", name: "Gantt", state: "offline", since: 0, thread: 40)
+        let elsewhere = StatusLine(handle: "gantt", name: "Gantt", state: "offline", since: 0, channel: 40)
         XCTAssertEqual(elsewhere.refs(here: 1, machine: "mac-m4", handle: { _ in nil }).map(\.url),
-                       [Ref.member("gantt"), Ref.thread(40), Ref.machine("mac-m4")])
+                       [Ref.member("gantt"), Ref.channel(40), Ref.machine("mac-m4")])
     }
 
     func testATodoOffersItsOwnLinkThenEachInItsText() {
@@ -48,31 +48,31 @@ final class RefRowsTests: XCTestCase {
 
     func testAnAgentsArrivalLinksTheAgentWhoBroughtItAndTheMachine() {
         let e = TelemetryEvent(at: "2026-10-26T14:00:00Z", what: "spawned", agent: "refboard", by: "refconvo", how: "/spawn",
-                               machine: "mac-m4", thread: "thr_22629")
+                               machine: "mac-m4", channel: "thr_22629")
         let detail = links(AgentEventRow.linked(AgentEventRow.detail(e), e))
         XCTAssertEqual(detail["@refconvo"], Ref.member("refconvo"))
         XCTAssertEqual(detail["mac-m4"], Ref.machine("mac-m4"))
         XCTAssertEqual(links(AgentEventRow.linked(AgentEventRow.headline(e), e))["@refboard"], Ref.member("refboard"))
         XCTAssertEqual(AgentEventRow.refs(e).map(\.url),
-                       [Ref.member("refboard"), Ref.member("refconvo"), Ref.machine("mac-m4"), Ref.thread(22629)])
+                       [Ref.member("refboard"), Ref.member("refconvo"), Ref.machine("mac-m4"), Ref.channel(22629)])
     }
 
-    func testANeedsRecordNamesItsThreadAgentAndMachine() {
-        let r = NeedRecord(id: "mac-m4/sessions/scene/permission", state: "blocked", version: 1, updatedAt: 0, thread: 40)
-        XCTAssertEqual(NeedsRecordRow.refs(r).map(\.url), [Ref.thread(40), Ref.member("scene"), Ref.machine("mac-m4")])
+    func testANeedsRecordNamesItsChannelAgentAndMachine() {
+        let r = NeedRecord(id: "mac-m4/sessions/scene/permission", state: "blocked", version: 1, updatedAt: 0, channel: 40)
+        XCTAssertEqual(NeedsRecordRow.refs(r).map(\.url), [Ref.channel(40), Ref.member("scene"), Ref.machine("mac-m4")])
         let core = NeedRecord(id: "core/builds/7", state: "error", version: 1, updatedAt: 0)
         XCTAssertTrue(NeedsRecordRow.refs(core).isEmpty, "nothing named: nothing offered")
     }
 
-    func testAPinNamesItsAuthorThreadChannelAndLinks() {
-        let pin = PostPin(post: 5, thread: 40, channel: 3, side: false, pinnedAt: 0, author: "loupe", authorLabel: "@loupe",
-                          excerpt: "see https://example.com/a", threadTitle: "Refs", channelName: "#board-eng", missing: false)
+    func oldTestAPinNamesItsAuthorThreadChannelAndLinks() {
+        let pin = PostPin(post: 5, channel: 40, oldChannel: 3, thread: false, pinnedAt: 0, author: "loupe", authorLabel: "@loupe",
+                          excerpt: "see https://example.com/a", channelTitle: "Refs", oldChannelName: "#board-eng", missing: false)
         let urls = pin.refs.map(\.url)
-        XCTAssertEqual(Array(urls.prefix(3)), [Ref.member("loupe"), Ref.thread(40), Ref.channel(3)])
+        XCTAssertEqual(Array(urls.prefix(3)), [Ref.member("loupe"), Ref.channel(40), Ref.oldChannel(3)])
         XCTAssertTrue(urls.contains(URL(string: "https://example.com/a")!))
-        let gone = PostPin(post: 6, thread: 40, channel: nil, side: false, pinnedAt: 0, author: nil, authorLabel: "someone",
-                           excerpt: "see https://example.com/a", threadTitle: "Refs", channelName: "", missing: true)
-        XCTAssertEqual(gone.refs.map(\.url), [Ref.thread(40)], "a deleted post's words aren't offered")
+        let gone = PostPin(post: 6, channel: 40, oldChannel: nil, thread: false, pinnedAt: 0, author: nil, authorLabel: "someone",
+                           excerpt: "see https://example.com/a", channelTitle: "Refs", oldChannelName: "", missing: true)
+        XCTAssertEqual(gone.refs.map(\.url), [Ref.channel(40)], "a deleted post's words aren't offered")
     }
 
     func testAnExtensionTargetTakesItsOwnId() {

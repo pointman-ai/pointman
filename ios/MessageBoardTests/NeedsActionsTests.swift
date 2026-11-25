@@ -4,7 +4,7 @@ import UserNotifications
 import XCTest
 @testable import MessageBoard
 
-/// Mark Complete and Dismiss on Needs-you items (MB-616; James, thread 649 [18966]): each act's call (a post's done
+/// Mark Complete and Dismiss on Needs-you items (MB-616; James, channel 649 [18966]): each act's call (a post's done
 /// with its reason; a done record's seen; any other record's dismiss), the Undo window before it, a failure putting it
 /// back with core's words, a core without dismiss, and the banners' actions.
 @MainActor
@@ -221,7 +221,7 @@ final class NeedsActionsTests: XCTestCase {
 
     // MARK: where it shows
 
-    /// A post's own menu in a thread offers the acts only while it's in your Needs you.
+    /// A post's own menu in a channel offers the acts only while it's in your Needs you.
     func testAPostsMenuOffersThemWhileItsInNeedsYou() async throws {
         let core = Core(records: Self.records)
         let model = try await makeModel(core)
@@ -266,14 +266,14 @@ final class NeedsActionsTests: XCTestCase {
         XCTAssertEqual(info["need"] as? String, record.id, "tapping it still opens Needs you")
     }
 
-    /// Tapping a record's banner opens what it's about (MB-660): its button's board link (a terminal), else its thread;
+    /// Tapping a record's banner opens what it's about (MB-660): its button's board link (a terminal), else its channel;
     /// a web page stays on its button, and with neither it's Needs you still. Its acts' keys stay.
     func testABannerOpensWhatItsAbout() {
         var record = NeedRecord(id: "mac-m4/sessions/scene/permission", state: "blocked", version: 6, updatedAt: 1)
         XCTAssertNil(BackgroundRefresh.info(record)["link"])
         XCTAssertNil(BackgroundRefresh.info(record)["thread_id"], "Needs you")
         XCTAssertEqual(BackgroundRefresh.info(record)["need"] as? String, record.id)
-        record.thread = 649
+        record.channel = 649
         XCTAssertEqual(BackgroundRefresh.info(record)["thread_id"] as? Int, 649)
         record.action = NeedAction(label: "Sign in", open: "https://github.com/login/device")
         XCTAssertNil(BackgroundRefresh.info(record)["link"], "a page opens from its button")

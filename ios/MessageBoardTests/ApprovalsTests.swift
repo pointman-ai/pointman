@@ -6,7 +6,7 @@ import UserNotifications
 import XCTest
 @testable import MessageBoard
 
-/// Approvals (thread 10562 [11205], [11221]): the card's hash and the signed payload are core's, byte for byte (the
+/// Approvals (channel 10562 [11205], [11221]): the card's hash and the signed payload are core's, byte for byte (the
 /// vector core's test checks too, tests/fixtures/approval_vector.json); an expired card, or one whose hash isn't the
 /// card's, is never signed; a member who isn't an owner never has one; Approve asks the owner's check, signs with
 /// this device's key and posts it; Deny asks nothing. The key is in memory here, never the Keychain.
@@ -398,7 +398,7 @@ final class ApprovalsTests: XCTestCase {
         XCTAssertTrue(ApprovalCard.outcome(approved).hasSuffix("1 call ran"))
     }
 
-    // MARK: read cards (PT-3, PT-9: thread 2800 [17141])
+    // MARK: read cards (PT-3, PT-9: channel 2800 [17141])
 
     /// r22's core hashes a read card with `kind` and `lasts` (approvals.card_sha256, dcf68bf6), and PT-10's with its
     /// `asker` too when it has one (382c0990, the same hash without one); these are their hashes, worked out with

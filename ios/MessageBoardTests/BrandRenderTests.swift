@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Brand v1 in the apps (James, thread 7991 [8899]; loupe's task [8906]): Today's rings, the loader and
+/// Brand v1 in the apps (James, channel 7991 [8899]; loupe's task [8906]): Today's rings, the loader and
 /// dot progress, light and dark, at the default and the largest text sizes. PNGs go to BRAND_RENDER_DIR
 /// (TEST_RUNNER_BRAND_RENDER_DIR), else the simulator's tmp folder; each path is printed ("render: …").
 /// The loader's frames (brand-loader-frames-…) make its GIF.
@@ -45,7 +45,7 @@ final class BrandRenderTests: XCTestCase {
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
         Directory.shared.learn(members: model.members)
-        model.channels = []
+        model.oldChannels = []
         return model
     }
 
@@ -98,8 +98,8 @@ final class BrandRenderTests: XCTestCase {
         }
     }
 
-    /// Twelve agents at the top of a thread stay inside the iPhone's width, at the default and the largest text sizes, and
-    /// render as presence-12-… (MB-863, James, 1018 [34871]: they ran past the thread's edge).
+    /// Twelve agents at the top of a channel stay inside the iPhone's width, at the default and the largest text sizes, and
+    /// render as presence-12-… (MB-863, James, 1018 [34871]: they ran past the channel's edge).
     func testRenderPresenceRowWithTwelveAgents() throws {
         let present = (1...12).map { i in
             Presence(handle: "agent\(i)", name: "agent\(i)", state: i <= 9 ? "active" : "watching", doing: "reading",
@@ -109,7 +109,7 @@ final class BrandRenderTests: XCTestCase {
         for (scheme, size) in looks {
             let renderer = ImageRenderer(content: PresenceRow(present: present).environment(model)
                 .environment(\.colorScheme, scheme).dynamicTypeSize(size))
-            renderer.proposedSize = ProposedViewSize(width: 358, height: nil)     // an iPhone's thread, less its margins
+            renderer.proposedSize = ProposedViewSize(width: 358, height: nil)     // an iPhone's channel, less its margins
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.uiImage)
             XCTAssertLessThanOrEqual(image.size.width, 358.5, "\(scheme) \(size)")
@@ -186,7 +186,7 @@ final class BrandRenderTests: XCTestCase {
         try render("brand-dots", sheet, width: 560, looks: [(.light, .large), (.dark, .large)])
     }
 
-    /// A pane's meters (rota's usage) as levels: only their share lit, in their tone, at 0, 58 and 100% (thread 1018 [9112]).
+    /// A pane's meters (rota's usage) as levels: only their share lit, in their tone, at 0, 58 and 100% (channel 1018 [9112]).
     func testRenderMeters() throws {
         let sheet = VStack(alignment: .leading, spacing: Space.m) {
             ForEach([(0, Tone.done), (0.58, Tone.warm), (1, Tone.needsYou)] as [(Double, Color)], id: \.0) { level, tone in

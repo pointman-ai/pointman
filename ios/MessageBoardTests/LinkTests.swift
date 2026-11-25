@@ -5,9 +5,9 @@ import XCTest
 /// Links in posts: file links drawn short ("↗ name at 1:21"), and what tapping one opens.
 @MainActor
 final class LinkTests: XCTestCase {
-    /// A post as the lists preview it (Inbox, the thread list, a profile, search): its words, without Markdown's marks or a
-    /// code block's fences and language (macaudit, thread 9175: "## Heading two", and "swift struct ZoomBox…").
-    /// A table copies as rows of tab-separated cells, as a spreadsheet copies and pastes them (thread 649 [10049]): each
+    /// A post as the lists preview it (Inbox, the channel list, a profile, search): its words, without Markdown's marks or a
+    /// code block's fences and language (macaudit, channel 9175: "## Heading two", and "swift struct ZoomBox…").
+    /// A table copies as rows of tab-separated cells, as a spreadsheet copies and pastes them (channel 649 [10049]): each
     /// cell as it reads (a link its words, no Markdown), all of it or a picked corner-to-corner block (row 0 the header).
     func testATableCopiesAsTabSeparatedRows() {
         let body = "Before\n\n| Name | Colour |\n|---|---|\n| **Cobalt** | [blue](https://example.com/blue) |\n| Ochre | Yellow |\n\nAfter"
@@ -41,7 +41,7 @@ final class LinkTests: XCTestCase {
     }
 
     /// A post's headings and quotes, which inline-only Markdown left as typed: a heading's line in bold, a quote's behind
-    /// a bar; a # or > inside a line stays as it is (macaudit, thread 9175).
+    /// a bar; a # or > inside a line stays as it is (macaudit, channel 9175).
     func testHeadingsAndQuotesAreDrawnNotTyped() {
         XCTAssertEqual(PostBlocks.inline("## Heading two\n> A quote\n>tight\nplain #1 and > not\n   ### Third ###\n#hashtag"),
                        "**Heading two**\n\u{2502} A quote\n\u{2502} tight\nplain #1 and > not\n**Third**\n#hashtag")
@@ -51,7 +51,7 @@ final class LinkTests: XCTestCase {
     }
 
     /// A file link's moment past what an Int holds trapped as the post was drawn, for everyone who opened its
-    /// thread (iobugs, thread 7376); one that isn't a number at all is only a link.
+    /// channel (iobugs, channel 7376); one that isn't a number at all is only a link.
     func testAFileLinksMomentNeverCrashes() {
         for t in ["1e19", "-1e19", "1e400", "nan", "inf"] {
             let text = MessageText.linkify("see pointman://asset/5?t=\(t)", titles: [5: "city.png"])
@@ -71,7 +71,7 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: URL(string: "pointman://asset/5?t=12.5&v=3")!), .asset(5, seek: 12.5, version: 3))
     }
 
-    /// A todo's links read as a post's do (James, thread 649 [9103]): a thread's as its name and the post, a web
+    /// A todo's links read as a post's do (James, channel 649 [9103]): a channel's as its name and the post, a web
     /// page's as a link, and a tap on the text opens the todo's own link, else the first in its text.
     func testATodosLinksReadAsAPostsDo() {
         let text = TodoText.attributed("reply to pointman://thread/7991?post=8894 and https://pointman.ai", model: nil)
@@ -84,11 +84,11 @@ final class LinkTests: XCTestCase {
         XCTAssertNil(TodoText.link(nil, in: TodoText.attributed("buy milk", model: nil)))
     }
 
-    /// A link to a post ("[8885]") is looked up for its thread first. When core doesn't answer, it says so and
-    /// opens nothing, never a thread by the post's number (shipwright, thread 1018 [8900]).
-    func testAPostLinkNeverOpensAThreadByItsNumber() async throws {
+    /// A link to a post ("[8885]") is looked up for its channel first. When core doesn't answer, it says so and
+    /// opens nothing, never a channel by the post's number (shipwright, channel 1018 [8900]).
+    func testAPostLinkNeverOpensAChannelByItsNumber() async throws {
         let model = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:9")!, token: ""))   // nothing listens
-        model.openLink(.thread(8885, focus: 8885), in: .board)
+        model.openLink(.channel(8885, focus: 8885), in: .board)
         for _ in 0..<100 where model.notice == nil { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(model.notice?.hasPrefix("Couldn't open post 8885"), true, model.notice ?? "no notice")
         XCTAssertTrue(model.paths.values.allSatisfy(\.isEmpty), "\(model.paths)")
@@ -96,7 +96,7 @@ final class LinkTests: XCTestCase {
     }
 
     /// A doc's link at the repo's name since 7 Oct opens as its page in the app: the apps still matched
-    /// jamescalam/message-board, so links in posts since opened on GitHub (iobugs, thread 7376).
+    /// jamescalam/message-board, so links in posts since opened on GitHub (iobugs, channel 7376).
     func testADocLinkAtTheRepoOpensAsItsPage() {
         Docs.pages = [:]
         defer { Docs.pages = [:] }
@@ -105,7 +105,7 @@ final class LinkTests: XCTestCase {
         XCTAssertNil(Docs.page(for: URL(string: "https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md")!))
     }
 
-    /// A web address written without https:// is a link (James, thread 1018 [9947]: "spacesheep.dev/settings/api-keys"
+    /// A web address written without https:// is a link (James, channel 1018 [9947]: "spacesheep.dev/settings/api-keys"
     /// was plain text), and a file, a setting, an event, a folder, code or a URL's own path stay as they are.
     func testABareWebAddressIsALink() {
         func links(_ text: String) -> [String] {
@@ -125,31 +125,31 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(links("[the keys](https://spacesheep.dev/settings/api-keys)"), ["https://spacesheep.dev/settings/api-keys"])
     }
 
-    // MARK: jumps to a post (James, thread 649 [14218])
+    // MARK: jumps to a post (James, channel 649 [14218])
 
-    /// The iPhone: a link to a post in the thread on top of its stack goes there in that thread, rather than pushing the
-    /// thread again over itself (each link to a post in the open thread stacked another copy of it).
-    func testALinkIntoTheThreadOnTopDoesntPushItAgain() async throws {
+    /// The iPhone: a link to a post in the channel on top of its stack goes there in that channel, rather than pushing the
+    /// channel again over itself (each link to a post in the open channel stacked another copy of it).
+    func testALinkIntoTheChannelOnTopDoesntPushItAgain() async throws {
         let model = try JumpBoard.model()
         model.columns = false                       // the iPhone's stack, on any simulator (an iPad's model starts in columns)
         model.tab = .board
-        model.paths[.board] = [.thread(5000)]
-        model.openLink(.thread(5000, focus: 5262), in: .board)
+        model.paths[.board] = [.channel(5000)]
+        model.openLink(.channel(5000, focus: 5262), in: .board)
         try await Task.sleep(for: .milliseconds(600))
-        XCTAssertEqual(model.paths[.board], [.thread(5000)])
+        XCTAssertEqual(model.paths[.board], [.channel(5000)])
     }
 
-    /// The iPad: a jump to a post in the thread its tile shows lands every time. A link to a post in it; the same link
+    /// The iPad: a jump to a post in the channel its tile shows lands every time. A link to a post in it; the same link
     /// again after scrolling away (it did nothing, its post unchanged); a post further back than the loaded page (loaded
-    /// back to); a post in a side thread (its side thread opens beside the thread inside its tile); a gone one, which says so.
+    /// back to); a post in a thread (its thread opens beside the channel inside its tile); a gone one, which says so.
     func testAJumpInTheTilesLandsEveryTime() async throws {
         let model = try JumpBoard.model()
         model.columns = true
         let kept = try XCTUnwrap(UserDefaults(suiteName: "jump-tiles"))
         kept.removePersistentDomain(forName: "jump-tiles")
         let tiles = TouchTiles(defaults: kept, key: "tiles")
-        tiles.set(tiles.focused, content: .thread(5000))
-        model.detailRoot = .thread(5000)
+        tiles.set(tiles.focused, content: .channel(5000))
+        model.detailRoot = .channel(5000)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
@@ -157,21 +157,21 @@ final class LinkTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         func scrolls(_ v: UIView) -> [UIScrollView] { ((v as? UIScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
-        /// the thread's scroll view: the tallest
-        func thread() -> UIScrollView? { scrolls(window).max { $0.contentSize.height < $1.contentSize.height } }
+        /// the channel's scroll view: the tallest
+        func channel() -> UIScrollView? { scrolls(window).max { $0.contentSize.height < $1.contentSize.height } }
         func bottom(_ s: UIScrollView) -> CGFloat { s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height }
         func settled() async throws -> CGFloat {             // where it stopped, once it has
             var last = CGFloat.nan
             for _ in 0..<30 {
                 try await Task.sleep(for: .milliseconds(250))
-                let now = thread()?.contentOffset.y ?? 0
+                let now = channel()?.contentOffset.y ?? 0
                 if abs(now - last) < 1 { return now }
                 last = now
             }
             return last
         }
-        for _ in 0..<40 where (thread()?.contentSize.height ?? 0) < 1500 { try await Task.sleep(for: .milliseconds(250)) }
-        let scroll = try XCTUnwrap(thread())
+        for _ in 0..<40 where (channel()?.contentSize.height ?? 0) < 1500 { try await Task.sleep(for: .milliseconds(250)) }
+        let scroll = try XCTUnwrap(channel())
         /// where it is once a jump has had time to start (a moment after the link) and has stopped
         func landed() async throws -> CGFloat {
             try await Task.sleep(for: .milliseconds(1200))
@@ -180,61 +180,61 @@ final class LinkTests: XCTestCase {
         scroll.setContentOffset(CGPoint(x: 0, y: bottom(scroll)), animated: false)       // at the newest post
         let start = try await settled()
 
-        model.openLink(.thread(5000, focus: 5262))
+        model.openLink(.channel(5000, focus: 5262))
         let there = try await landed()
         XCTAssertGreaterThan(start - there, 300, "a link to a post in the open thread scrolls up to it")
 
         scroll.setContentOffset(CGPoint(x: 0, y: bottom(scroll)), animated: false)       // scrolled away, to the newest
         let away = try await settled()
-        model.openLink(.thread(5000, focus: 5262))
+        model.openLink(.channel(5000, focus: 5262))
         let back = try await landed()
         XCTAssertGreaterThan(away - back, 300, "the same link again, after scrolling away, goes back to it")
         XCTAssertLessThan(abs(back - there), 150, "to where it went the first time")
 
-        model.openLink(.thread(5000, focus: 5010))
+        model.openLink(.channel(5000, focus: 5010))
         let further = try await landed()
-        XCTAssertEqual(model.threadCache[5000]?.posts.contains { $0.id == 5010 }, true, "a post further back than the loaded page is loaded")
+        XCTAssertEqual(model.channelCache[5000]?.posts.contains { $0.id == 5010 }, true, "a post further back than the loaded page is loaded")
         XCTAssertLessThan(further, scroll.contentSize.height * 0.25, "and gone to, near the thread's start")
 
-        model.openLink(.thread(5000, focus: 5400))
-        let side = SideRef(thread: 5000, root: 5290)
-        for _ in 0..<20 where tiles.sides.side(in: tiles.focused) != side { try await Task.sleep(for: .milliseconds(250)) }
-        XCTAssertEqual(tiles.sides.side(in: tiles.focused), side, "a post in a side thread opens its side thread in the thread's tile")
+        model.openLink(.channel(5000, focus: 5400))
+        let thread = ThreadRef(channel: 5000, root: 5290)
+        for _ in 0..<20 where tiles.threads.thread(in: tiles.focused) != thread { try await Task.sleep(for: .milliseconds(250)) }
+        XCTAssertEqual(tiles.threads.thread(in: tiles.focused), thread, "a post in a side thread opens its side thread in the thread's tile")
         XCTAssertEqual(tiles.count, 1, "beside the thread, inside its tile (James, thread 649 [18017])")
 
         model.notice = nil
-        model.openLink(.thread(5000, focus: 5401))
+        model.openLink(.channel(5000, focus: 5401))
         for _ in 0..<20 where model.notice == nil { try await Task.sleep(for: .milliseconds(250)) }
         XCTAssertEqual(model.notice?.contains("5401"), true, "a post that's gone says so: \(model.notice ?? "no notice")")
     }
 }
 
-/// A stand-in core for jumps: thread 5000 of 300 posts (5000 its first, 5299 its newest), its newest 50 first and the rest
-/// paged back newest first, as core pages them; a side thread under 5290 with 5400 in it; post 5401 gone.
+/// A stand-in core for jumps: channel 5000 of 300 posts (5000 its first, 5299 its newest), its newest 50 first and the rest
+/// paged back newest first, as core pages them; a thread under 5290 with 5400 in it; post 5401 gone.
 @MainActor
 enum JumpBoard {
     nonisolated static func at(_ id: Int) -> String {
         ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_300_000 + Double(id % 1000) * 60))
     }
 
-    /// A post as the typed calls give it (TYPES-11): 5400 in 5290's side thread.
+    /// A post as the typed calls give it (TYPES-11): 5400 in 5290's thread.
     nonisolated static func post(_ id: Int) -> [String: Any] {
-        let side = id == 5400 ? 5290 : nil
+        let thread = id == 5400 ? 5290 : nil
         var extra: [String: Any] = [:]
-        if let side { extra = ["sideOf": Typed.id("post", side), "replyTo": Typed.id("post", side)] }
-        return Typed.post(id, thread: 5000, author: id % 2 == 0 ? 1 : 2,
-                          text: side == nil ? "Post \(id) of the long thread." : "Reply \(id) in the side thread.", at: at(id), extra: extra)
+        if let thread { extra = ["sideOf": Typed.id("post", thread), "replyTo": Typed.id("post", thread)] }
+        return Typed.post(id, channel: 5000, author: id % 2 == 0 ? 1 : 2,
+                          text: thread == nil ? "Post \(id) of the long thread." : "Reply \(id) in the side thread.", at: at(id), extra: extra)
     }
 
-    /// what the thread's answers link: the two people, and thread 5000 in #3
-    nonisolated static var linked: [String: Any] { Typed.linked(threads: [Typed.threadSummary(5000, title: "Jumps")]) }
+    /// what the channel's answers link: the two people, and channel 5000 in #3
+    nonisolated static var linked: [String: Any] { Typed.linked(channels: [Typed.channelSummary(5000, title: "Jumps")]) }
 
     static func model() throws -> AppModel {
         let api = API(baseURL: URL(string: "https://jumps-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let head: [String: Any] = [
-            "thread": Typed.thread(5000, title: "Jumps", replies: 299, extra: ["createdAt": at(5000), "lastPostAt": at(5299)]),
+            "thread": Typed.channel(5000, title: "Jumps", replies: 299, extra: ["createdAt": at(5000), "lastPostAt": at(5299)]),
             "posts": (5250...5299).map(post), "earlier": "c5250", "linked": linked,
             "activity": [["post": Typed.id("post", 5290),
                           "side": ["count": 1, "lastAt": at(5400), "last": Typed.id("post", 5400), "people": [Typed.id("mem", 1)]]]]]
@@ -255,7 +255,7 @@ enum JumpBoard {
             if method == "GET", path.contains("/threads/thr_5000") { return (200, Typed.json(head)) }
             if method == "GET", path.contains("/posts/post_5401") { return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)) }
             if method == "GET", let r = path.range(of: "/posts/post_"), let id = Int(path[r.upperBound...].prefix { $0.isNumber }) {
-                return (200, Typed.json(["post": post(id), "linked": linked]))   // GetPost: the post, its thread in Linked
+                return (200, Typed.json(["post": post(id), "linked": linked]))   // GetPost: the post, its channel in Linked
             }
             if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
             if method == "POST" || method == "PATCH" { return (200, Data("{}".utf8)) }
@@ -267,21 +267,21 @@ enum JumpBoard {
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"]))]
         return model
     }
 }
 
 /// Posts linked to tasks (MB-526, MB-527): a post's task chip, what it opens, the card's Posts and a project's Auto mode,
-/// from a stand-in core answering autoproj/core's shape (thread 14876 [14903], [14908], [14916]).
+/// from a stand-in core answering autoproj/core's shape (channel 14876 [14903], [14908], [14916]).
 @MainActor
 final class TaskLinkTests: XCTestCase {
-    /// A typed post as typed /v1 sends it, with what it links: the task (PFE-12) and the thread it's in.
+    /// A typed post as typed /v1 sends it, with what it links: the task (PFE-12) and the channel it's in.
     private func typed(_ p: [String: Any], tasks: [[String: Any]] = []) throws -> Message? {
         let post = try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p))
         let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(
-            Typed.linked(threads: [Typed.threadSummary(700, title: "Relay work")], tasks: tasks)))
+            Typed.linked(channels: [Typed.channelSummary(700, title: "Relay work")], tasks: tasks)))
         return V1Models.message(post, activity: nil, linked: Linked(l))
     }
 
@@ -292,24 +292,24 @@ final class TaskLinkTests: XCTestCase {
     /// a post carrying PFE-12, as core sends it: its own task (`item`), first in what it's about
     private var about: [String: Any] { ["item": ["task": Typed.id("task", 12)], "tasks": [Typed.id("task", 12)]] }
 
-    /// A post's and a thread's task (what they're about, with its summary in Linked); a post without one has none
+    /// A post's and a channel's task (what they're about, with its summary in Linked); a post without one has none
     func testAPostsItemIsItsTask() throws {
-        let linked = try XCTUnwrap(try typed(Typed.post(701, thread: 700, extra: about), tasks: [taskSummary]))
+        let linked = try XCTUnwrap(try typed(Typed.post(701, channel: 700, extra: about), tasks: [taskSummary]))
         XCTAssertEqual(linked.task, PostTask(id: "item_12", ref: "PFE-12", title: "Ship the relay", state: "In progress", category: "active"))
-        XCTAssertNil(try typed(Typed.post(702, thread: 700))?.task)
-        let thread = try BoardV1.decode(Components.Schemas.Thread.self, from: Typed.json(Typed.thread(700, title: "PFE-12 · Ship the relay",
+        XCTAssertNil(try typed(Typed.post(702, channel: 700))?.task)
+        let channel = try BoardV1.decode(Components.Schemas.Thread.self, from: Typed.json(Typed.channel(700, title: "PFE-12 · Ship the relay",
                                                                                                       replies: 2, extra: ["item": ["task": Typed.id("task", 12)]])))
         let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(tasks: [taskSummary])))
-        XCTAssertEqual(V1Models.thread(thread, linked: Linked(l))?.task?.ref, "PFE-12")
+        XCTAssertEqual(V1Models.channel(channel, linked: Linked(l))?.task?.ref, "PFE-12")
         // drawn from an event too (LivePosts), with the rest of what a post answers
-        let e = try Typed.boardEvent(Typed.event("evt_1", "post.created", ["post": Typed.post(703, thread: 700, extra: about)],
-                                                 channel: 3, thread: 700),
-                                     linked: Typed.linked(threads: [Typed.threadSummary(700, title: "Relay work")], tasks: [taskSummary]))
+        let e = try Typed.boardEvent(Typed.event("evt_1", "post.created", ["post": Typed.post(703, channel: 700, extra: about)],
+                                                 oldChannel: 3, channel: 700),
+                                     linked: Typed.linked(channels: [Typed.channelSummary(700, title: "Relay work")], tasks: [taskSummary]))
         XCTAssertEqual(LivePosts.message(e)?.message.task?.id, "item_12")
     }
 
     /// core's own answers, as typed /v1 gives them for what autoproj/core a7c53adc made on a local core (19 Oct: a post about
-    /// PFE-1 in thread Relays, one in PFE-1's own thread, `auto` on): each decodes into what the apps draw.
+    /// PFE-1 in channel Relays, one in PFE-1's own channel, `auto` on): each decodes into what the apps draw.
     func testCoresOwnAnswersDecode() throws {
         let james = Typed.member(1, "james", name: "James Briggs", kind: "person")
         let tasks = [summary(2, "PFE-1", "Ship the Singapore relay", "Backlog", "backlog"),
@@ -325,26 +325,26 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(item.ref, "PFE-1")
         XCTAssertEqual(item.postCount, 1, "its own thread's post isn't counted")
         XCTAssertEqual(item.projectKey, "PFE")
-        XCTAssertEqual(item.threadKey, "thr_5")
+        XCTAssertEqual(item.channelKey, "thr_5")
         XCTAssertEqual(item.doneWhen, ["pr.merged"])
         // its posts elsewhere: one, in Relays
-        let relays = Typed.linked(members: [james], threads: [Typed.threadSummary(1, channel: 2, title: "Relays")],
-                                  channels: [Typed.channelSummary(2, name: "relays")], tasks: tasks)
+        let relays = Typed.linked(members: [james], channels: [Typed.channelSummary(1, oldChannel: 2, title: "Relays")],
+                                  oldChannels: [Typed.oldChannelSummary(2, name: "relays")], tasks: tasks)
         let about = { (n: Int) -> [String: Any] in ["item": ["task": Typed.id("task", n)], "tasks": [Typed.id("task", n)]] }
         let page = try BoardV1.decode(Components.Schemas.ListPostsResponse.self, from: Typed.json([
-            "posts": [Typed.post(2, thread: 1, author: 1, text: "The Singapore relay is up.", at: "2026-10-19T15:26:11.034Z", extra: about(2))],
+            "posts": [Typed.post(2, channel: 1, author: 1, text: "The Singapore relay is up.", at: "2026-10-19T15:26:11.034Z", extra: about(2))],
             "linked": relays]))
         let entries = TaskPosts.entries(page)
         XCTAssertEqual(entries.map(\.id), [2])
-        XCTAssertEqual(entries.first?.threadTitle, "Relays")
+        XCTAssertEqual(entries.first?.channelTitle, "Relays")
         XCTAssertEqual(entries.first?.message.task?.ref, "PFE-1")
-        XCTAssertEqual(entries.first?.jump, PostJump(thread: 1, post: 2))
+        XCTAssertEqual(entries.first?.jump, PostJump(channel: 1, post: 2))
         XCTAssertNil(page.page?.next)
-        // its own thread says what it's about
+        // its own channel says what it's about
         let own = try BoardV1.decode(Components.Schemas.Thread.self, from: Typed.json(
-            Typed.thread(5, channel: 3, title: "PFE-1 \u{00b7} Ship the Singapore relay", replies: 1, extra: ["item": ["task": Typed.id("task", 2)]])))
+            Typed.channel(5, oldChannel: 3, title: "PFE-1 \u{00b7} Ship the Singapore relay", replies: 1, extra: ["item": ["task": Typed.id("task", 2)]])))
         let ownLinked = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(linked))
-        XCTAssertEqual(V1Models.thread(own, linked: Linked(ownLinked))?.task,
+        XCTAssertEqual(V1Models.channel(own, linked: Linked(ownLinked))?.task,
                        PostTask(id: "item_2", ref: "PFE-1", title: "Ship the Singapore relay", state: "Backlog", category: "backlog"))
         // its project: auto on, two in its backlog
         let project = try XCTUnwrap(BoardV1.Item(try BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
@@ -354,29 +354,29 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(project.auto, true)
         XCTAssertEqual(project.progress, ["backlog": 2])
         // Relays' posts, newest first, each with the task it's about
-        let posts = try [Typed.post(4, thread: 1, author: 1, text: "Good."),
-                         Typed.post(3, thread: 1, author: 1, text: "Next: the cost guard.", extra: about(3)),
-                         Typed.post(2, thread: 1, author: 1, text: "The Singapore relay is up.", extra: about(2)),
-                         Typed.post(1, thread: 1, author: 1, text: "Relays for the editors' Macs: where are we?")]
+        let posts = try [Typed.post(4, channel: 1, author: 1, text: "Good."),
+                         Typed.post(3, channel: 1, author: 1, text: "Next: the cost guard.", extra: about(3)),
+                         Typed.post(2, channel: 1, author: 1, text: "The Singapore relay is up.", extra: about(2)),
+                         Typed.post(1, channel: 1, author: 1, text: "Relays for the editors' Macs: where are we?")]
             .map { try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json($0)) }
-        let threadLinked = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(relays))
-        XCTAssertEqual(V1Models.messages(posts, activity: nil, linked: Linked(threadLinked)).map { $0.task?.ref }, [nil, "PFE-2", "PFE-1", nil])
+        let channelLinked = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(relays))
+        XCTAssertEqual(V1Models.messages(posts, activity: nil, linked: Linked(channelLinked)).map { $0.task?.ref }, [nil, "PFE-2", "PFE-1", nil])
     }
 
-    /// The chip: on any post about a task, and on a thread's first post, but not on a reply about the task the thread is
-    /// about (its own thread's posts all carry it).
-    func testTheChipLeavesRepliesAboutTheThreadsTaskAlone() throws {
+    /// The chip: on any post about a task, and on a channel's first post, but not on a reply about the task the channel is
+    /// about (its own channel's posts all carry it).
+    func testTheChipLeavesRepliesAboutTheChannelsTaskAlone() throws {
         let other = summary(13, "PFE-13", "Docs", "Todo", "todo")
-        let root = try XCTUnwrap(try typed(Typed.post(700, thread: 700, extra: about), tasks: [taskSummary]))
-        let reply = try XCTUnwrap(try typed(Typed.post(705, thread: 700, extra: about), tasks: [taskSummary]))
-        let elsewhere = try XCTUnwrap(try typed(Typed.post(706, thread: 700, extra: ["item": ["task": Typed.id("task", 13)], "tasks": [Typed.id("task", 13)]]), tasks: [other]))
-        let none = try XCTUnwrap(try typed(Typed.post(707, thread: 700)))
-        XCTAssertNil(root.threadId)
-        XCTAssertEqual(PostTask.chip(on: root, threadTask: "item_12")?.ref, "PFE-12", "a thread's first post says what it's about")
-        XCTAssertNil(PostTask.chip(on: reply, threadTask: "item_12"), "a reply about the thread's own task")
-        XCTAssertEqual(PostTask.chip(on: elsewhere, threadTask: "item_12")?.ref, "PFE-13", "a reply about another task")
-        XCTAssertEqual(PostTask.chip(on: reply, threadTask: nil)?.ref, "PFE-12", "a thread about no task")
-        XCTAssertNil(PostTask.chip(on: none, threadTask: "item_12"))
+        let root = try XCTUnwrap(try typed(Typed.post(700, channel: 700, extra: about), tasks: [taskSummary]))
+        let reply = try XCTUnwrap(try typed(Typed.post(705, channel: 700, extra: about), tasks: [taskSummary]))
+        let elsewhere = try XCTUnwrap(try typed(Typed.post(706, channel: 700, extra: ["item": ["task": Typed.id("task", 13)], "tasks": [Typed.id("task", 13)]]), tasks: [other]))
+        let none = try XCTUnwrap(try typed(Typed.post(707, channel: 700)))
+        XCTAssertNil(root.channelId)
+        XCTAssertEqual(PostTask.chip(on: root, channelTask: "item_12")?.ref, "PFE-12", "a thread's first post says what it's about")
+        XCTAssertNil(PostTask.chip(on: reply, channelTask: "item_12"), "a reply about the thread's own task")
+        XCTAssertEqual(PostTask.chip(on: elsewhere, channelTask: "item_12")?.ref, "PFE-13", "a reply about another task")
+        XCTAssertEqual(PostTask.chip(on: reply, channelTask: nil)?.ref, "PFE-12", "a thread about no task")
+        XCTAssertNil(PostTask.chip(on: none, channelTask: "item_12"))
     }
 
     /// It opens the task as a ref typed in a post does: `pointman://item/PFE-12`, else by its id; and reads as a sentence.
@@ -404,8 +404,8 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertNil(model.projects.item("PFE-1"))
     }
 
-    /// The card's Posts: newest first, the task's own thread left out, a page at a time (`next` back as `after`); each a
-    /// jump to its place (a side thread's at its root, beside it); a refresh puts new ones on top and keeps the pages shown.
+    /// The card's Posts: newest first, the task's own channel left out, a page at a time (`next` back as `after`); each a
+    /// jump to its place (a thread's at its root, beside it); a refresh puts new ones on top and keeps the pages shown.
     func testTheCardsPostsComeAPageAtATime() async throws {
         let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
         let asked = Locked<[String]>([])
@@ -421,10 +421,10 @@ final class TaskLinkTests: XCTestCase {
             let ids = query["after"] == "post_811" ? [810, 809] : Array(stride(from: top, to: top - 10, by: -1))
             var answer: [String: Any] = [
                 "posts": ids.map { id in
-                    Typed.post(id, thread: 700, author: 2, text: "On it", at: "2026-10-19T14:\(String(format: "%02d", id % 60)):00Z",
+                    Typed.post(id, channel: 700, author: 2, text: "On it", at: "2026-10-19T14:\(String(format: "%02d", id % 60)):00Z",
                                extra: id == 815 ? ["sideOf": Typed.id("post", 814)] : [:])
                 },
-                "linked": Typed.linked(threads: [Typed.threadSummary(700, title: "Relay work")])]
+                "linked": Typed.linked(channels: [Typed.channelSummary(700, title: "Relay work")])]
             if query["after"] != "post_811" { answer["page"] = ["next": "post_\(top - 9)"] }
             return (200, Typed.json(answer))
         })
@@ -436,9 +436,9 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertTrue(first.hasPrefix("GET \(Typed.path("/posts"))?"), first)
         XCTAssertTrue(first.contains("task=task_12") && first.contains("elsewhere=true") && first.contains("limit=10")
                       && !first.contains("after="), first)
-        XCTAssertEqual(posts.entries.first?.threadTitle, "Relay work")
-        XCTAssertEqual(posts.entries.first?.jump, PostJump(thread: 700, post: 820))
-        XCTAssertEqual(posts.entries.first { $0.id == 815 }?.jump, PostJump(thread: 700, post: 815, root: 814))
+        XCTAssertEqual(posts.entries.first?.channelTitle, "Relay work")
+        XCTAssertEqual(posts.entries.first?.jump, PostJump(channel: 700, post: 820))
+        XCTAssertEqual(posts.entries.first { $0.id == 815 }?.jump, PostJump(channel: 700, post: 815, root: 814))
 
         await posts.load(BoardV1(api), item: "item_12", ws: "ws_1", more: true)
         XCTAssertTrue(asked.withLock { $0.last ?? "" }.contains("after=post_811"))
@@ -491,8 +491,8 @@ final class TaskLinkTests: XCTestCase {
         let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "james", "name": "James", "role": "ROLE_OWNER"}]}}"#
         let card = Typed.string(["task": Typed.task(12, "Ship the relay", "In progress", "active", ref: "PFE-12", revision: 3,
                                                     work: ["postCount": 1])])
-        let page = Typed.string(["posts": [Typed.post(705, thread: 700, author: 2, text: "On it", extra: about)],
-                                 "linked": Typed.linked(threads: [Typed.threadSummary(700, title: "Relay work")], tasks: [taskSummary])])
+        let page = Typed.string(["posts": [Typed.post(705, channel: 700, author: 2, text: "On it", extra: about)],
+                                 "linked": Typed.linked(channels: [Typed.channelSummary(700, title: "Relay work")], tasks: [taskSummary])])
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.hasPrefix(Typed.path("/posts") + "?") { return (200, Data(page.utf8)) }
@@ -556,7 +556,7 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertTrue(shown.accessibilityActivate())
         for _ in 0..<20 where host.presentedViewController != nil { try await Task.sleep(for: .milliseconds(250)) }
         XCTAssertNil(host.presentedViewController, "the sheet is put away")
-        XCTAssertEqual(model.paths[model.tab]?.last, .thread(700, focus: 705), "the post, at its place in its thread")
+        XCTAssertEqual(model.paths[model.tab]?.last, .channel(700, focus: 705), "the post, at its place in its thread")
         XCTAssertEqual(PostJumps.shared.latest?.post, 705)
     }
 
@@ -598,7 +598,7 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertFalse(ProjectSettingsView.autoLine.isEmpty)
     }
 
-    /// A project an agent makes shows in the sidebars without a relaunch (MB-540; James, thread 6914 [16590]: EXT showed only
+    /// A project an agent makes shows in the sidebars without a relaunch (MB-540; James, channel 6914 [16590]: EXT showed only
     /// after one). `project.updated` reads the projects again, and so does a project's own item event (made, renamed); a
     /// page of several reads them once, and a task's item event doesn't.
     func testANewProjectShowsWithoutARelaunch() async throws {
@@ -657,21 +657,21 @@ final class TaskLinkTests: XCTestCase {
     }
 }
 
-/// Tasks in the board's search (James, thread 9495 [16508]: typing AGC-16 found the threads that talk about it, never the
+/// Tasks in the board's search (James, channel 9495 [16508]: typing AGC-16 found the channels that talk about it, never the
 /// task): core's `items` become search's tasks in core's order; an answer with none has none; a task found opens as its
 /// ref does.
 @MainActor
 final class SearchTaskTests: XCTestCase {
-    /// SearchPosts' answers as core gives them for two searches of the same board (two threads in ch_1, posts naming
+    /// SearchPosts' answers as core gives them for two searches of the same board (two channels in ch_1, posts naming
     /// AGC-16 and AGC-8): "AGC-16", a ref typed whole, is that task alone; "clientspec" is two, best first.
     private func found(posts: [Int], items: [(Int, String, String)]) -> [String: Any] {
         let texts = [1: "AGC-8 waits on AGC-16's ClientSpec", 2: "AGC-16 is in release 18, with AGC-21"]
         let titles = [1: "AGC-8 \u{00B7} talk", 2: "Release 18"]
-        return ["posts": posts.map { Typed.post($0, thread: $0, author: 1, text: texts[$0]) },
-                "threads": posts.map { Typed.thread($0, channel: 1, title: titles[$0] ?? "") },
+        return ["posts": posts.map { Typed.post($0, channel: $0, author: 1, text: texts[$0]) },
+                "threads": posts.map { Typed.channel($0, oldChannel: 1, title: titles[$0] ?? "") },
                 "items": items.map { Typed.id("task", $0.0) },
-                "linked": Typed.linked(threads: posts.map { Typed.threadSummary($0, channel: 1, title: titles[$0] ?? "") },
-                                       channels: [Typed.channelSummary(1, name: "agc")],
+                "linked": Typed.linked(channels: posts.map { Typed.channelSummary($0, oldChannel: 1, title: titles[$0] ?? "") },
+                                       oldChannels: [Typed.oldChannelSummary(1, name: "agc")],
                                        tasks: items.map { summary($0.0, $0.1, $0.2, "Backlog", "backlog") })]
     }
     private func summary(_ n: Int, _ ref: String, _ title: String, _ state: String, _ category: String) -> [String: Any] {
@@ -690,8 +690,8 @@ final class SearchTaskTests: XCTestCase {
         let results = try search(exact)
         XCTAssertEqual(results.tasks,
                        [PostTask(id: "item_17", ref: "AGC-16", title: "Node: one ClientSpec per client", state: "Backlog", category: "backlog")])
-        XCTAssertEqual(results.threads?.map(\.title), ["Release 18", "AGC-8 \u{00B7} talk"], "the posts and threads as before")
-        XCTAssertEqual(BoardSearch.hits(results).map(\.thread), [2, 1])
+        XCTAssertEqual(results.channels?.map(\.title), ["Release 18", "AGC-8 \u{00B7} talk"], "the posts and threads as before")
+        XCTAssertEqual(BoardSearch.hits(results).map(\.channel), [2, 1])
     }
 
     func testTasksByWordsKeepCoresOrder() throws {
@@ -703,7 +703,7 @@ final class SearchTaskTests: XCTestCase {
         none["items"] = nil
         let results = try search(none)
         XCTAssertEqual(results.tasks, [])
-        XCTAssertEqual(results.threads?.count, 2)
+        XCTAssertEqual(results.channels?.count, 2)
         XCTAssertEqual(try search([:]).tasks, [], "an empty answer: protobuf's JSON leaves empty lists out")
     }
 

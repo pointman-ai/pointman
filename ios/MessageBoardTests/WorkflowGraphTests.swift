@@ -481,7 +481,7 @@ final class WorkflowGraphTests: XCTestCase {
     func testDetailsLinkWhatTheyName() {
         XCTAssertEqual(WorkflowValueLinks.url("run_813"), Ref.run("run_813"))
         XCTAssertEqual(WorkflowValueLinks.url("post_21401")?.absoluteString, "pointman://message/21401")
-        XCTAssertEqual(WorkflowValueLinks.url("thr_17856"), Ref.thread(17856))
+        XCTAssertEqual(WorkflowValueLinks.url("thr_17856"), Ref.channel(17856))
         XCTAssertNil(WorkflowValueLinks.url("flow_3"))                  // refflow's workflow chips have those
         XCTAssertNil(WorkflowValueLinks.url("run_x"))
         let joined = WorkflowValueLinks.linked("← j.merged: run_813 · @loupe asked run_814")
