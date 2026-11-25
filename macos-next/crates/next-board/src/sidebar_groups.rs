@@ -8,7 +8,7 @@
 
 use serde_json::{Value, json};
 
-use crate::{Channel, is_dm};
+use crate::{Channel, Group, is_dm};
 
 /// what core takes of a group's or a channel's name
 pub const LONGEST_NAME: usize = 200;
@@ -16,20 +16,13 @@ pub const LONGEST_NAME: usize = 200;
 /// (the spec's Questions 1).
 pub const ACTIVE_SECS: i64 = 7 * 24 * 3600;
 
-/// One of your groups (pb::Group).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Group {
-    /// grp_12
-    pub id: String,
-    pub name: String,
-    /// its channels' ids (ch_12), in your order
-    pub channels: Vec<String>,
-    pub folded: bool,
+/// A group's channels' ids (ch_12), in your order.
+pub fn ids(g: &Group) -> impl DoubleEndedIterator<Item = &str> {
+    g.channels.iter().map(|c| c.id.as_str())
 }
 
-/// A group as core gives it.
-pub fn of(g: &crate::pb::Group) -> Group {
-    Group { id: g.id.clone(), name: g.name.clone(), channels: g.channels.iter().map(|c| c.id.clone()).collect(), folded: g.folded }
+fn to_ref(id: &str) -> crate::pb::ChannelRef {
+    crate::pb::ChannelRef { id: id.to_string(), ..Default::default() }
 }
 
 /// Where a channel goes: a group (None: in none), after a channel there (None: first).
@@ -41,7 +34,7 @@ pub struct Spot {
 
 /// The group a channel is in.
 pub fn group_of<'a>(groups: &'a [Group], channel: &str) -> Option<&'a Group> {
-    groups.iter().find(|g| g.channels.iter().any(|c| c == channel))
+    groups.iter().find(|g| ids(g).any(|c| c == channel))
 }
 
 /// A name as typed, trimmed: refused when empty or too long.
@@ -58,18 +51,18 @@ pub fn checked(typed: &str, what: &str) -> Result<String, String> {
 
 /// The end of a group, for a channel that isn't there (or moves there): after its last other channel.
 pub fn end_of(groups: &[Group], group: &str, channel: &str) -> Spot {
-    let last = groups.iter().find(|g| g.id == group).and_then(|g| g.channels.iter().rev().find(|c| *c != channel)).cloned();
+    let last = groups.iter().find(|g| g.id == group).and_then(|g| ids(g).rev().find(|c| *c != channel)).map(str::to_string);
     Spot { group: Some(group.to_string()), after: last }
 }
 
 /// MoveChannel as core does it: out of the group it's in, into `spot`.
 pub fn place(groups: &mut [Group], channel: &str, spot: &Spot) {
     for g in groups.iter_mut() {
-        g.channels.retain(|c| c != channel);
+        g.channels.retain(|c| c.id != channel);
     }
     let Some(g) = spot.group.as_deref().and_then(|id| groups.iter_mut().find(|g| g.id == id)) else { return };
-    let at = spot.after.as_deref().and_then(|a| g.channels.iter().position(|c| c == a)).map_or(0, |i| i + 1);
-    g.channels.insert(at, channel.to_string());
+    let at = spot.after.as_deref().and_then(|a| ids(g).position(|c| c == a)).map_or(0, |i| i + 1);
+    g.channels.insert(at, to_ref(channel));
 }
 
 /// Move Up (-1) or Down (1) among the channels shown (`present`), past a group's edge into the next: up from a group's
@@ -77,20 +70,21 @@ pub fn place(groups: &mut [Group], channel: &str, spot: &Spot) {
 /// the last group's; up from the plain list to the end of the last group. The plain list is newest first, so down there
 /// does nothing. None: it doesn't move.
 pub fn step(groups: &[Group], channel: &str, by: i32, present: &[String]) -> Option<Spot> {
-    let Some(g) = groups.iter().position(|g| g.channels.iter().any(|c| c == channel)) else {
+    let Some(g) = groups.iter().position(|g| ids(g).any(|c| c == channel)) else {
         return (by < 0).then(|| groups.last()).flatten().map(|g| end_of(groups, &g.id, channel));
     };
     let group = &groups[g];
-    let shown: Vec<&String> = group.channels.iter().filter(|c| present.contains(c) || *c == channel).collect();
+    let all: Vec<&str> = ids(group).collect();
+    let shown: Vec<&str> = all.iter().copied().filter(|c| *c == channel || present.iter().any(|p| p == c)).collect();
     let at = shown.iter().position(|c| *c == channel)? as i32;
     let to = at + by;
     if (0..shown.len() as i32).contains(&to) {
         // up: after the one before the one it passes, as the whole list has them (one not shown keeps its place)
         let after = if by > 0 {
-            Some(shown[to as usize].clone())
+            Some(shown[to as usize].to_string())
         } else {
-            let passed = group.channels.iter().position(|c| c == shown[to as usize])?;
-            group.channels[..passed].iter().rev().find(|c| *c != channel).cloned()
+            let passed = all.iter().position(|c| *c == shown[to as usize])?;
+            all[..passed].iter().rev().find(|c| **c != channel).map(|c| c.to_string())
         };
         return Some(Spot { group: Some(group.id.clone()), after });
     }
@@ -243,17 +237,13 @@ impl crate::FixtureBoard {
         Ok(())
     }
 
-    pub(crate) fn fixture_create_group(&mut self, name: &str, channel: Option<&str>) -> Result<(), String> {
+    pub(crate) fn fixture_create_group(&mut self, name: &str) -> Result<Group, String> {
         let name = checked(name, "group")?;
         self.sidebar.made += 1;
-        let id = format!("grp_{}", 900 + self.sidebar.made);
-        let channel = channel.map(str::to_string);
-        self.group_change(format!("CreateGroup {name}"), GROUP_REFUSED, move |groups| {
-            groups.push(Group { id: id.clone(), name, ..Default::default() });
-            if let Some(c) = channel {
-                place(groups, &c, &Spot { group: Some(id), after: None });
-            }
-        })
+        let made = Group { id: format!("grp_{}", 900 + self.sidebar.made), name: name.clone(), ..Default::default() };
+        let kept = made.clone();
+        self.group_change(format!("CreateGroup {name}"), GROUP_REFUSED, move |groups| groups.push(kept))?;
+        Ok(made)
     }
 
     pub(crate) fn fixture_rename_group(&mut self, group: &str, name: &str) -> Result<(), String> {
@@ -281,9 +271,10 @@ impl crate::FixtureBoard {
         self.group_change(format!("UpdateGroup {group} after={}", after.unwrap_or("")), GROUP_MOVE_REFUSED, |groups| place_group(groups, group, after))
     }
 
-    pub(crate) fn fixture_move_channel(&mut self, channel: &str, spot: &Spot) -> Result<(), String> {
-        let act = format!("MoveChannel {channel} group={} after={}", spot.group.as_deref().unwrap_or(""), spot.after.as_deref().unwrap_or(""));
-        self.group_change(act, MOVE_REFUSED, |groups| place(groups, channel, spot))
+    pub(crate) fn fixture_move_channel(&mut self, channel: &str, group: Option<&str>, after: Option<&str>) -> Result<(), String> {
+        let spot = Spot { group: group.map(str::to_string), after: after.map(str::to_string) };
+        let act = format!("MoveChannel {channel} group={} after={}", group.unwrap_or(""), after.unwrap_or(""));
+        self.group_change(act, MOVE_REFUSED, |groups| place(groups, channel, &spot))
     }
 
     pub(crate) fn fixture_rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {
@@ -319,7 +310,7 @@ impl crate::FixtureBoard {
         c.joined = false;
         self.sidebar.browse.insert(0, c);
         for g in self.groups.iter_mut() {
-            g.channels.retain(|x| x != channel);
+            g.channels.retain(|x| x.id != channel);
         }
         self.changes += 1;
         self.answer(format!("LeaveChannel {channel}"), None, LEAVE_REFUSED);
@@ -360,7 +351,7 @@ mod tests {
     use super::*;
 
     fn g(id: &str, channels: &[&str]) -> Group {
-        Group { id: id.into(), name: id.into(), channels: channels.iter().map(|c| c.to_string()).collect(), folded: false }
+        Group { id: id.into(), name: id.into(), channels: channels.iter().map(|c| to_ref(c)).collect(), ..Default::default() }
     }
 
     fn spot(group: Option<&str>, after: Option<&str>) -> Option<Spot> {
@@ -389,10 +380,10 @@ mod tests {
         let up = step(&gs, "ch_3", -1, &present).unwrap();
         assert_eq!(Some(up.clone()), spot(Some("a"), None));
         place(&mut gs, "ch_3", &up);
-        assert_eq!(gs[0].channels, ["ch_3", "ch_1", "ch_2"]);
+        assert_eq!(ids(&gs[0]).collect::<Vec<_>>(), ["ch_3", "ch_1", "ch_2"]);
         let down = step(&gs, "ch_3", 1, &present).unwrap();
         place(&mut gs, "ch_3", &down);
-        assert_eq!(gs[0].channels, ["ch_1", "ch_3", "ch_2"]);
+        assert_eq!(ids(&gs[0]).collect::<Vec<_>>(), ["ch_1", "ch_3", "ch_2"]);
     }
 
     #[test]
