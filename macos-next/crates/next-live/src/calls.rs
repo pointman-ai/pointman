@@ -179,7 +179,7 @@ fn left(s: &Shared, c: &Client, id: &str) {
 
 /// The thread's live call as core has it now (ListCalls {thread, live}).
 fn live_in(c: &Client, thread: &str) -> Result<Vec<Call>, Box<E>> {
-    let v: Value = crate::call_as(c, "ListCalls", json!({"thread": {"id": thread}, "live": true}))?;
+    let v: Value = crate::call_as(c, "ListCalls", json!({"channel": {"id": thread}, "live": true}))?;
     Ok(v["calls"].as_array().into_iter().flatten().filter_map(|c| serde_json::from_value(c.clone()).ok()).collect())
 }
 
@@ -195,7 +195,7 @@ pub(crate) fn start(shared: &Shared, thread: &str, agents: &[String]) {
         Start::Start => {
             let (thread, agents) = (thread.to_string(), agents.to_vec());
             on_writer(shared, move |s, c| {
-                let req = json!({"thread": {"id": thread}, "agents": agents.iter().map(|a| json!({"id": a})).collect::<Vec<_>>()});
+                let req = json!({"channel": {"id": thread}, "agents": agents.iter().map(|a| json!({"id": a})).collect::<Vec<_>>()});
                 let started = match ask(c, "StartCall", req) {
                     Ok(call) => call,
                     // one live call a thread: that one, as core has it now
@@ -524,7 +524,7 @@ fn open_pane(shared: &Arc<Shared>, client: &Client, call: &Call) -> Result<(), S
                          "sealedKey": sealed, "openId": open_id, "signed": signed.json()});
     let thread = calls::thread_of(call);
     if !thread.is_empty() {
-        req["context"] = json!({"thread": {"id": thread}});
+        req["context"] = json!({"channel": {"id": thread}});
     }
     let made: Value = futures::executor::block_on(client.call("CreatePane", &req)).map_err(|e| e.to_string())?;
     let pane = made["pane"]["id"].as_str().filter(|i| !i.is_empty()).ok_or("Core's answer had no pane.")?.to_string();

@@ -58,7 +58,7 @@ pub(crate) struct Traces {
 
 /// The frame that names the threads core streams run events for (stream.proto's TracesHeldFrame).
 pub(crate) fn held_frame(threads: &[String]) -> Value {
-    json!({"tracesHeld": {"threads": threads.iter().map(|t| json!({"id": t})).collect::<Vec<_>>()}})
+    json!({"tracesHeld": {"channels": threads.iter().map(|t| json!({"id": t})).collect::<Vec<_>>()}})
 }
 
 /// A thread's newest page: as loaded (None: no agent work in it), or asked for, and none yet.
@@ -209,7 +209,7 @@ fn page_before(client: &Client, thread: &str, until: i64) -> Result<Option<pb::W
 
 /// `GetTrace {thread, since, until}`: the thread's work then; None when there's none.
 fn get(client: &Client, thread: &str, since: Option<i64>, until: Option<i64>) -> Result<Option<pb::WaterfallView>, String> {
-    let mut req = json!({"thread": {"id": thread}});
+    let mut req = json!({"channel": {"id": thread}});
     if let Some(s) = since {
         req["since"] = json!(stamp(s));
     }
