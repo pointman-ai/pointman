@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Your todos' history (docs/dev/today.md, "Todos"; thread 7945): the days you had todos, newest first, older
+// Your todos' history (docs/dev/today.md, "Todos"; channel 7945): the days you had todos, newest first, older
 // ones read a page at a time; and a day's todos as they were, done ones ticked and the ones left open not.
 // Read-only. A sheet on the iPhone and the iPad (the days, then a day); on the Mac the days beside the day
 // picked, by keyboard (James, 5179 [5994]): ↑/↓ or ←/→ through the days, Esc back. Shared with the Mac.

@@ -4,13 +4,13 @@ import Foundation
 // saved to core so the iPad and an agent see the same, and read back when they change it. The tiles
 // split in two (first, second); core's splits take up to 8, so a longer row becomes nested halves
 // with the room shared out evenly. Core's layout has no ids: a layout read back keeps the panels it
-// can match (same content, in reading order), so an open terminal or thread stays open and a panel
+// can match (same content, in reading order), so an open terminal or channel stays open and a panel
 // that moved glides there instead of being drawn anew. Shared with the Mac.
 
 enum PanelLayoutBridge {
     /// How to open a panel's content again, as core's layout says it (never what's open in it now).
     static func spec(_ c: PanelContent?, terminal: (String) -> TerminalTarget? = { _ in nil }) -> PaneLayout.Spec {
-        guard let c else { return .thread(nil) }
+        guard let c else { return .channel(nil) }
         let made = computed(c, terminal: terminal)
         // what core added to it (`opened_by` on an agent's pane) stays while the panel still shows the same
         // thing, so a layout read back matches it and nothing is opened again (shipwright, 5179 [5451])
@@ -25,9 +25,9 @@ enum PanelLayoutBridge {
 
     private static func computed(_ c: PanelContent, terminal: (String) -> TerminalTarget?) -> PaneLayout.Spec {
         switch c.kind {
-        case .thread:
-            var spec = PaneLayout.Spec.thread(c.thread.map { "thr_\($0)" })
-            if let root = c.root { spec.raw["root"] = .string("post_\(root)") }   // a side thread's (docs/dev/replies.md)
+        case .channel:
+            var spec = PaneLayout.Spec.channel(c.channel.map { "ch_\($0)" })
+            if let root = c.root { spec.raw["thread"] = .string("post_\(root)") }   // a thread's (docs/dev/replies.md)
             return spec
         case .terminal:
             if let s = c.session, let target = terminal(s) { return terminalSpec(target) }
@@ -51,13 +51,13 @@ enum PanelLayoutBridge {
             if let a = c.asset { r["asset"] = .string("asset_\(a)") }
             if let v = c.version { r["version"] = .number(Double(v)) }
             if let t = c.title { r["title"] = .string(t) }
-            if let th = c.thread { r["thread"] = .string("thr_\(th)") }       // swipe through its thread's files
+            if let th = c.channel { r["channel"] = .string("ch_\(th)") }       // swipe through its channel's files
             if let s = c.seek { r["seek"] = .number(s) }
             return PaneLayout.Spec(r)
         case .page:
             var r: [String: JSONValue] = ["kind": .string("page")]
             if let u = c.url { r["url"] = .string(u) }
-            if let th = c.thread { r["thread"] = .string("thr_\(th)") }
+            if let th = c.channel { r["channel"] = .string("ch_\(th)") }
             return PaneLayout.Spec(r)
         case .profile:
             return PaneLayout.Spec(["kind": .string("profile"), "handle": .string(c.handle ?? "")])
@@ -66,7 +66,7 @@ enum PanelLayoutBridge {
         case .attachments:
             return PaneLayout.Spec(["kind": .string("attachments"), "message": .string("post_\(c.message ?? 0)")])
         case .pane:
-            return c.pane ?? .thread(nil)
+            return c.pane ?? .channel(nil)
         }
     }
 
@@ -79,7 +79,7 @@ enum PanelLayoutBridge {
         var t: [String: JSONValue] = ["kind": .string(target.kind.rawValue), "machine": .string(target.machine)]
         if let h = target.handle { t["agent"] = agentRef(h) }        // its member's id, its handle to show (TYPES-20)
         if let f = target.folder { t["folder"] = .string(f) }
-        if let d = target.driver { t["driver"] = .string(d) }               // an agent's pane (thread 7347)
+        if let d = target.driver { t["driver"] = .string(d) }               // an agent's pane (channel 7347)
         if let c = target.command { t["command"] = .string(c) }             // the program it starts (EXT-16)
         var same = terminalTarget(old)
         same?.paneRef = target.paneRef
@@ -100,7 +100,7 @@ enum PanelLayoutBridge {
                       command: t["command"]?.string)
     }
 
-    /// An agent as a layout keeps it (TYPES-20; shipwright, thread 24392 [24509]: "store the id, show the name"): its
+    /// An agent as a layout keeps it (TYPES-20; shipwright, channel 24392 [24509]: "store the id, show the name"): its
     /// member's id, and its handle now to show.
     static func agentRef(_ handle: String) -> JSONValue {
         var ref: [String: JSONValue] = ["name": .string(handle)]
@@ -123,7 +123,7 @@ enum PanelLayoutBridge {
         return (handle, Directory.shared.member(handle) == nil)
     }
 
-    /// A layout pane as a panel's content. A thread with none named is a panel asking what goes in it.
+    /// A layout pane as a panel's content. A channel with none named is a panel asking what goes in it.
     /// Whatever core says beyond what the panel shows (who opened it) is kept with it.
     static func content(_ s: PaneLayout.Spec) -> PanelContent? {
         guard var c = mapped(s) else { return nil }
@@ -137,9 +137,9 @@ enum PanelLayoutBridge {
             raw[key]?.string.flatMap { Int($0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0) } ?? raw[key]?.int
         }
         switch s.kind {
-        case "thread":
-            guard let thread = number("thread", "thr_") else { return nil }
-            return number("root", "post_").map { .side(thread, root: $0) } ?? .thread(thread)
+        case "channel":
+            guard let channel = number("channel", "ch_") else { return nil }
+            return number("thread", "post_").map { .thread(channel, root: $0) } ?? .channel(channel)
         case "terminal":
             return PanelContent(kind: .terminal, pane: s)
         case "inbox":                               // a list that isn't one reads as the inbox (and is kept, as `pane`)
@@ -149,7 +149,7 @@ enum PanelLayoutBridge {
         case "project":
             return raw["roadmap"] == .bool(true) ? .roadmap : .project(raw["project"]?.string)
         case "asset":
-            return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, thread: number("thread", "thr_"),
+            return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, channel: number("channel", "ch_"),
                                 asset: number("asset", "asset_"), version: raw["version"]?.int, title: raw["title"]?.string,
                                 seek: raw["seek"]?.double)
         case "profile":
@@ -159,9 +159,9 @@ enum PanelLayoutBridge {
         case "attachments":
             return number("message", "post_").map(PanelContent.attachments(of:)) ?? PanelContent(kind: .pane, pane: s)
         case "page":
-            return PanelContent(kind: .page, thread: number("thread", "thr_"), url: raw["url"]?.string)
+            return PanelContent(kind: .page, channel: number("channel", "ch_"), url: raw["url"]?.string)
         case "extension" where raw["extension"]?.string == "github" && raw["open"]?.string == "view":
-            // github's view pane is gone (0.6.0; James, Github thread 8446): a layout that has one opens its link as a page
+            // github's view pane is gone (0.6.0; James, Github channel 8446): a layout that has one opens its link as a page
             if case .object(let t)? = raw["target"], let url = t["url"]?.string { return PanelContent(kind: .page, url: url) }
             return PanelContent(kind: .pane, pane: s)
         case "extension" where raw["extension"]?.string == "rota" && raw["open"]?.string == "accounts":

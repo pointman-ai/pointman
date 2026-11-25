@@ -269,7 +269,7 @@ final class CallSound: CallSoundIO {
         source = node
     }
 
-    /// The source node's render block, made off the main actor: the sound card calls it on its own thread.
+    /// The source node's render block, made off the main actor: the sound card calls it on its own channel.
     nonisolated private static func voices(_ format: AVAudioFormat, _ box: CallJitterBox) -> AVAudioSourceNode {
         AVAudioSourceNode(format: format) { _, _, frames, list -> OSStatus in
             let buffers = UnsafeMutableAudioBufferListPointer(list)

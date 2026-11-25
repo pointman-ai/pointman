@@ -5,7 +5,7 @@ import XCTest
 @testable import MessageBoard
 
 /// Link to Task… on a post (MB-536): the three calls LinkPost, UnlinkPost and SuggestTasks as they're sent and answered,
-/// the answered post in the thread cache and the open thread's events, core's refusals in its words, which tasks Unlink
+/// the answered post in the channel cache and the open channel's events, core's refusals in its words, which tasks Unlink
 /// offers (not one the words name), the picker's rows, and its finder (debounced search, "Finding tasks…" after 400 ms).
 @MainActor
 final class LinkTaskTests: XCTestCase {
@@ -13,32 +13,32 @@ final class LinkTaskTests: XCTestCase {
 
     func testLinkPostSendsThePostAndTaskAndAnswersThePostWithItsTasks() async throws {
         let (model, core) = try await board("link")
-        let post = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        let post = try XCTUnwrap(model.channelCache[900]?.posts.first)
         XCTAssertEqual(post.tasks.map(\.ref), [])
         await model.link(post, to: PostTask(id: "item_3", ref: "MB-3", title: "Relay logs", state: "Todo", category: "todo"))
         XCTAssertEqual(core.sent(), [#"POST \#(Typed.path("/posts/post_5:link")) {"post":{"id":"post_5"},"task":{"name":"MB-3"}}"#])
         XCTAssertEqual(model.notice, "Linked to MB-3")
-        XCTAssertEqual(model.threadCache[900]?.posts.first?.tasks.map(\.ref), ["MB-3"])     // its chip shows at once
-        XCTAssertEqual(model.edited[900]?.first?.tasks.map(\.ref), ["MB-3"])                // and in the open thread
+        XCTAssertEqual(model.channelCache[900]?.posts.first?.tasks.map(\.ref), ["MB-3"])     // its chip shows at once
+        XCTAssertEqual(model.edited[900]?.first?.tasks.map(\.ref), ["MB-3"])                // and in the open channel
     }
 
     func testUnlinkPostAnswersThePostWithoutIt() async throws {
         let (model, core) = try await board("unlink", given: ["MB-3"])
-        let post = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        let post = try XCTUnwrap(model.channelCache[900]?.posts.first)
         XCTAssertEqual(post.tasks.map(\.ref), ["MB-3"])
         await model.unlink(post, from: try XCTUnwrap(post.tasks.first))
         XCTAssertEqual(core.sent(), [#"POST \#(Typed.path("/posts/post_5:unlink")) {"post":{"id":"post_5"},"task":{"name":"MB-3"}}"#])
         XCTAssertEqual(model.notice, "Unlinked MB-3")
-        XCTAssertEqual(model.threadCache[900]?.posts.first?.tasks.map(\.ref), [])
+        XCTAssertEqual(model.channelCache[900]?.posts.first?.tasks.map(\.ref), [])
     }
 
     /// A task the words name is core's 409: its words are the notice, the post as it was.
     func testARefusalShowsInCoresWordsWhereItHappened() async throws {
         let (model, _) = try await board("refused", words: "see MB-2", given: [])
-        let post = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        let post = try XCTUnwrap(model.channelCache[900]?.posts.first)
         await model.unlink(post, from: PostTask(id: "item_2", ref: "MB-2", title: "Watch the relay", state: "Todo", category: "todo"))
         XCTAssertEqual(model.notice, "Couldn't unlink MB-2: its words name it: edit the post instead")
-        XCTAssertEqual(model.threadCache[900]?.posts.first?.tasks.map(\.ref), ["MB-2"])
+        XCTAssertEqual(model.channelCache[900]?.posts.first?.tasks.map(\.ref), ["MB-2"])
     }
 
     func testSuggestTasksAnswersTheTasksWithWhy() async throws {
@@ -47,7 +47,7 @@ final class LinkTaskTests: XCTestCase {
         let got = try await BoardV1(api).suggestTasks("post_5", limit: 5, in: "ws_1")
         XCTAssertEqual(core.sent(), [#"POST \#(Typed.path("/tasks:suggest")) {"limit":5,"post":{"id":"post_5"}}"#])
         XCTAssertEqual(got.map(\.task.ref), ["MB-1", "MB-3"])
-        XCTAssertEqual(got.map(\.why), ["names the relay", "same thread"])
+        XCTAssertEqual(got.map(\.why), ["names the relay", "same channel"])
         XCTAssertEqual(got.first?.task.id, "item_1")
     }
 
@@ -61,39 +61,38 @@ final class LinkTaskTests: XCTestCase {
     /// Core's answer to link has no activity: the cached post keeps its reactions and what its words name.
     func testLinkKeepsWhatTheAnswerDoesNotCarry() async throws {
         let (model, _) = try await board("keeps")
-        var post = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        var post = try XCTUnwrap(model.channelCache[900]?.posts.first)
         post.named = ["MB-9"]
         post.reactions = [Reaction(emoji: "\u{1F44D}", count: 1, handles: ["james"], mine: false)]
-        model.threadCache[900] = ThreadDetail(thread: try XCTUnwrap(model.threadCache[900]).thread, posts: [post])
+        model.channelCache[900] = ChannelDetail(channel: try XCTUnwrap(model.channelCache[900]).channel, posts: [post])
         await model.link(post, to: PostTask(id: "item_3", ref: "MB-3", title: "Relay logs", state: "Todo", category: "todo"))
-        let after = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        let after = try XCTUnwrap(model.channelCache[900]?.posts.first)
         XCTAssertEqual(after.tasks.map(\.ref), ["MB-3"])
         XCTAssertEqual(after.named, ["MB-9"])
         XCTAssertEqual(after.reactions.count, 1)
         XCTAssertEqual(model.edited[900]?.first?.named, ["MB-9"])
     }
 
-    /// A thread's first post has no threadId (its thread is its own id): its chip shows at once too.
-    func testLinkOnAThreadsFirstPostShowsItsChipAtOnce() async throws {
+    /// A post with its channel's own number (an old channel's first): its chip shows at once too.
+    func testLinkOnAChannelsFirstPostShowsItsChipAtOnce() async throws {
         let (model, _) = try await board("first")
-        let posted = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        let posted = try XCTUnwrap(model.channelCache[900]?.posts.first)
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(posted)) as? [String: Any])
-        json.removeValue(forKey: "threadId")
-        json["id"] = 900        // a thread's first post is its thread's own id
+        json["id"] = 900        // an old channel's first post has its channel's number
         let first = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
-        XCTAssertNil(first.threadId)
-        model.threadCache[900] = ThreadDetail(thread: try XCTUnwrap(model.threadCache[900]).thread, posts: [first])
+        XCTAssertEqual(first.channelId, first.id)
+        model.channelCache[900] = ChannelDetail(channel: try XCTUnwrap(model.channelCache[900]).channel, posts: [first])
         var answered = first
         answered.items = [PostTask(id: "item_3", ref: "MB-3", title: "Relay logs", state: "Todo", category: "todo")]
         model.put(answered, was: first)
-        XCTAssertEqual(model.threadCache[900]?.posts.first?.tasks.map(\.ref), ["MB-3"])
+        XCTAssertEqual(model.channelCache[900]?.posts.first?.tasks.map(\.ref), ["MB-3"])
         XCTAssertEqual(model.edited[900]?.first?.tasks.map(\.ref), ["MB-3"])
     }
 
     /// Unlink MB-12 for each task it was given, none for one its words name.
     func testUnlinkOffersOnlyTheTasksItWasGiven() async throws {
         let (model, _) = try await board("offers", words: "see MB-2", given: ["MB-2", "MB-3"])
-        let post = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        let post = try XCTUnwrap(model.channelCache[900]?.posts.first)
         XCTAssertEqual(model.unlinkable(post).map(\.ref), ["MB-3"])
     }
 
@@ -108,7 +107,7 @@ final class LinkTaskTests: XCTestCase {
             let activity = try BoardV1.decode(Components.Schemas.PostActivity.self, from: Typed.json(
                 ["post": ["id": "post_6"], "refs": [["block": ["id": "block_\(block)"], "start": 0, "end": 4, "written": "MB-3",
                                                       "object": ["task": ["id": "task_3"]], "state": "STATE_OPEN"]]] as [String: Any]))
-            return try XCTUnwrap(V1Models.message(typed, activity: activity, linked: linked, channel: 3))
+            return try XCTUnwrap(V1Models.message(typed, activity: activity, linked: linked))
         }
         let second = try post([Typed.text("Done.", block: 601), Typed.text("MB-3 is live", block: 602)], block: 602)
         XCTAssertEqual(second.body, "Done.")
@@ -118,7 +117,7 @@ final class LinkTaskTests: XCTestCase {
         XCTAssertEqual(afterHeading.body, "")
         XCTAssertEqual(model.unlinkable(afterHeading).map(\.ref), [])
         // a task only given, written nowhere, keeps its Unlink
-        let given = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        let given = try XCTUnwrap(model.channelCache[900]?.posts.first)
         XCTAssertEqual(model.unlinkable(given).map(\.ref), ["MB-3"])
     }
 
@@ -217,7 +216,7 @@ final class LinkTaskTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let (model, _) = try await board("render", wide: true)
-        let post = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        let post = try XCTUnwrap(model.channelCache[900]?.posts.first)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         for (name, typed) in [("suggestions", ""), ("searching", "relay")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
@@ -252,18 +251,14 @@ final class LinkTaskTests: XCTestCase {
         let model = AppModel(api: api)
         _ = try await model.workspaceID(BoardV1(api))
         let post = try XCTUnwrap(V1Models.message(try BoardV1.decode(Components.Schemas.Post.self, from: Typed.json(core.post())),
-                                                  activity: nil, linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(core.linked))),
-                                                  channel: 3))
-        let thread = try API.decoder.decode(ForumThread.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 900, "channel_id": 3, "title": "UI/UX", "author": ["id": 1, "handle": "james", "name": "James", "kind": "human"],
-            "created_at": 1.0, "kind": "thread", "last_post_at": 2.0, "reply_count": 1, "unread": 0, "mentions": 0, "preview": "",
-            "attachments": [], "attachment_count": 0] as [String: Any]))
-        model.threadCache[900] = ThreadDetail(thread: thread, posts: [post])
+                                                  activity: nil, linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(core.linked)))))
+        let channel = Channel(id: 900, kind: "channel", title: "UI/UX", createdAt: 1, lastPostAt: 1, joined: true)
+        model.channelCache[900] = ChannelDetail(channel: channel, posts: [post])
         return (model, core)
     }
 }
 
-/// The stand-in core's post 5 in thread 900 (MB-1 to MB-3 its tasks), the calls sent, and what link, unlink, suggest and search answer.
+/// The stand-in core's post 5 in channel 900 (MB-1 to MB-3 its tasks), the calls sent, and what link, unlink, suggest and search answer.
 final class LinkCore: @unchecked Sendable {
     private let state = Locked<(given: [String], sent: [String])>(([], []))
     let words: String
@@ -317,7 +312,7 @@ final class LinkCore: @unchecked Sendable {
         case Typed.path("/tasks:suggest"):
             state.withLock { $0.sent.append("POST \(path) \(body)") }
             return (200, ["suggestions": [["task": ["id": "task_1"], "score": 0.9, "why": "names the relay"],
-                                          ["task": ["id": "task_3"], "score": 0.4, "why": "same thread"]], "linked": linked])
+                                          ["task": ["id": "task_3"], "score": 0.4, "why": "same channel"]], "linked": linked])
         case Typed.path("/posts:search"):
             return (200, ["posts": [Any](), "items": [["id": "task_3"]] + (wide ? [["id": "task_801"], ["id": "task_44"]] : []), "linked": linked])
         default:

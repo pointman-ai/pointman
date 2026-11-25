@@ -1,8 +1,8 @@
 import SwiftUI
 
-// Part-written posts, kept wherever you type until they're sent (James, thread 649 [2420]): a
-// thread's reply box, a new thread's title and text, a task card's first comment. They live on this
-// device (UserDefaults), so leaving the thread, switching windows or quitting the app loses nothing;
+// Part-written posts, kept wherever you type until they're sent (James, channel 649 [2420]): a
+// channel's reply box, a new channel's title and text, a task card's first comment. They live on this
+// device (UserDefaults), so leaving the channel, switching windows or quitting the app loses nothing;
 // sending empties the box, which clears its draft. Drafts left untouched for 30 days go. Shared with
 // the Mac.
 
@@ -10,13 +10,23 @@ enum Drafts {
     private static let key = "drafts"
     private static let keepFor: TimeInterval = 30 * 86_400
 
-    /// The draft kept for a place ("thread-649", "new-thread-title"), or "".
+    /// The draft kept for a place, or "": a channel's is "thread-649" and a thread's "side-1170" (its first post), as an
+    /// app from before the flatter board keeps them, so a part-written post is there whichever app opens next.
     static func text(_ place: String) -> String {
         (all()[place]?["text"] as? String) ?? ""
     }
 
+    static func place(channel: Int) -> String { "thread-\(channel)" }
+    static func place(thread root: Int) -> String { "side-\(root)" }
+
+    /// The other place a DM's thread is kept in: it was a thread of its own, with the root's number, before the DMs with
+    /// the same people became one channel. Not the DM's oldest, whose number the DM's own box has (flatter-board.md, "Old
+    /// DMs merge"); nor a channel's thread, whose root was never one. Ids come from one sequence, so no other channel has
+    /// a post's number.
+    static func before(thread root: Int, in channel: Int, dm: Bool) -> String? { dm && root != channel ? place(channel: root) : nil }
+
     /// Keeps what's typed for a place; empty forgets it, and so does a secret's value (`/secrets add NAME value`
-    /// pasted whole), which the reply box seals at once and never keeps (James, thread 7431 [13773]).
+    /// pasted whole), which the reply box seals at once and never keeps (James, channel 7431 [13773]).
     static func save(_ text: String, _ place: String) {
         var drafts = all()
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || SecretCommand.holdsValue(text) {
@@ -37,12 +47,13 @@ enum Drafts {
 
 extension View {
     /// Brings back this place's draft when the box shows (if it's empty) and keeps every change.
-    func keepsDraft(_ text: Binding<String>, place: String) -> some View {
-        modifier(KeepsDraft(text: text, place: place))
+    /// `also`: another place it's kept in (a DM's thread, which was a thread of its own before DMs became one channel).
+    func keepsDraft(_ text: Binding<String>, place: String, also: String? = nil) -> some View {
+        modifier(KeepsDraft(text: text, place: place, also: also))
     }
 
     /// The files added to this place's draft (pasted, dropped or picked) stay with it while you're
-    /// elsewhere in the app, still uploading (James, thread 649 [2809]; MB-179). They're kept in
+    /// elsewhere in the app, still uploading (James, channel 649 [2809]; MB-179). They're kept in
     /// memory (AppModel.draftFiles), so quitting the app lets them go; the words stay.
     func keepsDraftFiles(_ pending: Binding<[PendingUpload]>, place: String) -> some View {
         modifier(KeepsDraftFiles(pending: pending, place: place))
@@ -66,13 +77,18 @@ private struct KeepsDraftFiles: ViewModifier {
 private struct KeepsDraft: ViewModifier {
     @Binding var text: String
     let place: String
+    var also: String?
 
     func body(content: Content) -> some View {
         content
-            .task(id: place) {                         // a new place (another thread in the same view): its own draft
-                let kept = Drafts.text(place)
+            .task(id: place) {                         // a new place (another channel in the same view): its own draft
+                var kept = Drafts.text(place)
+                if kept.isEmpty, let also { kept = Drafts.text(also) }
                 if text.isEmpty, !kept.isEmpty { text = kept }
             }
-            .onChange(of: text) { _, now in Drafts.save(now, place) }
+            .onChange(of: text) { _, now in
+                Drafts.save(now, place)
+                if let also { Drafts.save(now, also) }
+            }
     }
 }

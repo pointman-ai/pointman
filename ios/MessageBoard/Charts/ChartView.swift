@@ -89,7 +89,7 @@ struct ChartCard: View {
     }
 }
 
-// MARK: - colours: the spec names roles, the theme picks hues (James, thread 649 [2246])
+// MARK: - colours: the spec names roles, the theme picks hues (James, channel 649 [2246])
 
 enum ChartTheme {
     /// The theme's series hues, its accent first (Looks.swift, Hues.series).

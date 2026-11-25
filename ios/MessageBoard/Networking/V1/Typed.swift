@@ -131,7 +131,6 @@ extension BoardV1 {
 /// the Directory, so a post's author draws with their picture as before.
 struct Linked {
     let members: [String: Components.Schemas.MemberSummary]
-    let threads: [String: Components.Schemas.ThreadSummary]
     let channels: [String: Components.Schemas.ChannelSummary]
     let posts: [String: Components.Schemas.PostSummary]
     let tasks: [String: Components.Schemas.TaskSummary]
@@ -151,7 +150,6 @@ struct Linked {
             Dictionary((list ?? []).compactMap { x in id(x).map { ($0, x) } }, uniquingKeysWith: { first, _ in first })
         }
         members = byId(l?.members) { $0.id }
-        threads = byId(l?.threads) { $0.id }
         channels = byId(l?.channels) { $0.id }
         posts = byId(l?.posts) { $0.id }
         tasks = byId(l?.tasks) { $0.id }
@@ -174,32 +172,30 @@ struct Linked {
                                             members: all(\.members), milestones: all(\.milestones), needRecords: all(\.needRecords),
                                             panes: all(\.panes), posts: all(\.posts), projects: all(\.projects), runs: all(\.runs),
                                             secrets: all(\.secrets), sprints: all(\.sprints), tasks: all(\.tasks),
-                                            terminals: all(\.terminals), threads: all(\.threads), workflowRuns: all(\.workflowRuns),
+                                            terminals: all(\.terminals), workflowRuns: all(\.workflowRuns),
                                             workflows: all(\.workflows)))
     }
 
     static let none = Linked(nil)
 
     /// These summaries with what an answer holds whole added: core links only what an answer doesn't carry in full
-    /// (convert.linked's `found - present`), so GetThread's own thread, a search's threads and a page's own posts aren't
-    /// in its Linked, though a post names its thread and a reply the post it answers.
-    func holding(threads more: [Components.Schemas.Thread] = [], posts held: [Components.Schemas.Post] = []) -> Linked {
+    /// (convert.linked's `found - present`), so GetChannel's own channel, a search's channels and a page's own posts aren't
+    /// in its Linked, though a post names its channel and a reply the post it answers.
+    func holding(channels more: [Components.Schemas.Channel] = [], posts held: [Components.Schemas.Post] = []) -> Linked {
         guard !more.isEmpty || !held.isEmpty else { return self }
         func preview(_ p: Components.Schemas.Post) -> String? { (p.blocks ?? []).lazy.compactMap { $0.text?.markdown }.first }
         return Linked(Components.Schemas.Linked(
             approvals: refs?.approvals, calls: refs?.calls,
-            channels: Array(channels.values), epics: Array(epics.values), extensions: refs?.extensions,
+            channels: Array(channels.values) + more.map { .init(id: $0.id, kind: $0.kind, name: $0.name) }, epics: Array(epics.values), extensions: refs?.extensions,
             files: fileVersions.values.flatMap { $0 }, initiatives: refs?.initiatives, jobs: refs?.jobs, machines: refs?.machines,
             members: Array(members.values), milestones: refs?.milestones, needRecords: refs?.needRecords, panes: refs?.panes,
-            posts: Array(posts.values) + held.map { .init(author: $0.author, createdAt: $0.createdAt, id: $0.id, preview: preview($0), thread: $0.thread) },
+            posts: Array(posts.values) + held.map { .init(author: $0.author, channel: $0.channel, createdAt: $0.createdAt, id: $0.id, preview: preview($0)) },
             projects: Array(projects.values), runs: refs?.runs, secrets: refs?.secrets, sprints: refs?.sprints, tasks: Array(tasks.values),
             terminals: refs?.terminals,
-            threads: Array(threads.values) + more.map { .init(channel: $0.channel, id: $0.id, title: $0.title) },
             workflowRuns: Array(workflowRuns.values), workflows: Array(workflows.values)))
     }
 
     func member(_ id: Components.Schemas.MemberRef?) -> Components.Schemas.MemberSummary? { id?.id.flatMap { members[$0] } }
-    func thread(_ id: Components.Schemas.ThreadRef?) -> Components.Schemas.ThreadSummary? { id?.id.flatMap { threads[$0] } }
     func channel(_ id: Components.Schemas.ChannelRef?) -> Components.Schemas.ChannelSummary? { id?.id.flatMap { channels[$0] } }
     func post(_ id: Components.Schemas.PostRef?) -> Components.Schemas.PostSummary? { id?.id.flatMap { posts[$0] } }
     func task(_ id: Components.Schemas.TaskRef?) -> Components.Schemas.TaskSummary? { id?.id.flatMap { tasks[$0] } }

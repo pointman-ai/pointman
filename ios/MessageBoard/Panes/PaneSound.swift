@@ -202,7 +202,7 @@ struct SoundClock {
 /// scheduled one after another, so a frame that came late still plays in its place. Run dry, it fills up again;
 /// more than `most` ahead of what's heard (a burst after a stall), what comes is dropped until it catches up.
 /// The engine is touched only on that queue: it notes where playing has got every 20 ms, and the clock other
-/// threads read goes from that note.
+/// channels read goes from that note.
 final class SoundPlayer: SoundOutput, @unchecked Sendable {
     static var jitter: Double = 0.15
     static var most: Double = 0.5

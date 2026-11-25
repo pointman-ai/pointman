@@ -1,7 +1,7 @@
 import Foundation
 import OpenAPIRuntime
 
-// The engagement log on API v1 (core's engage.py; James, thread 9495: search and recsys): a visit to a thread
+// The engagement log on API v1 (core's engage.py; James, thread 9495: search and recsys): a visit to a channel
 // or a task opens when it comes on screen, saying where it was opened from, and closes when it goes, with how
 // long it was on screen and whether it was read to the end. What core counts ranks search. Screens don't call
 // these: Support/Engagements.swift does, once per visit. Shared with the Mac.
@@ -12,12 +12,12 @@ extension BoardV1 {
         case mention, search, list, push, link, other
     }
 
-    /// A visit starts: `subject` is a thread (`thr_12`) or a task (`item_412`, or its ref `MB-14`). Core answers
+    /// A visit starts: `subject` is a channel (`ch_12`) or a task (`item_412`, or its ref `MB-14`). Core answers
     /// with the visit's id, for its close.
     func openEngagement(_ subject: String, from source: EngageSource, query: String?, in ws: String) async throws -> String {
         var body = Components.Schemas.CreateEngagementRequest(query: query, source: Self.enumValue(source.rawValue, "SOURCE_"))
-        if subject.hasPrefix("thr_") {
-            body.thread = .init(subject)
+        if subject.hasPrefix("ch_") {
+            body.channel = .init(subject)
         } else if let n = Self.number(subject), subject.hasPrefix("item_") {
             body.task = .init(n)
         } else {

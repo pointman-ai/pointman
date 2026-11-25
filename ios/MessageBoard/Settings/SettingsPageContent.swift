@@ -3,7 +3,7 @@ import SwiftUI
 import UserNotifications
 #endif
 
-/// One Settings page's sections, the same on the Mac and on iOS (thread 649 [9176]; the before → after table is
+/// One Settings page's sections, the same on the Mac and on iOS (channel 649 [9176]; the before → after table is
 /// in board-docs/settings/proposal.md). The Mac draws them beside its sidebar, iOS on a page pushed from its list.
 struct SettingsPageContent: View {
     let page: SettingsPage
@@ -179,7 +179,7 @@ struct GeneralSection: View {
             let settings = model.config ?? AppConfig()
             let pick = { (open: AppConfig.LinksOpen) in model.saveConfig { _ in [AppConfig.linksKey: .string(open.rawValue)] } }
             Picker(selection: Binding(get: { settings.linksOpen }, set: pick)) {
-                Text("A pane beside the thread").tag(AppConfig.LinksOpen.pane)
+                Text("A pane beside the channel").tag(AppConfig.LinksOpen.pane)
                 Text("Your browser").tag(AppConfig.LinksOpen.browser)
             } label: { SettingName("Open web links in", settings.file(AppConfig.linksKey)) }
             .settingStop(SettingsItem.links.id, change: { by in
@@ -217,7 +217,7 @@ struct NotificationsSection: View {
     var body: some View {
         Section {
             #if os(macOS)
-            Toggle("Banners for mentions, DMs and replies in your threads", isOn: $on)
+            Toggle("Banners for mentions, DMs and replies in threads you follow", isOn: $on)
                 .onChange(of: on) { _, on in Notifier.enabled = on }
                 .settingStop(SettingsItem.notifications.id, activate: { on.toggle() })
                 .accessibilityIdentifier("general-notifications")
@@ -265,7 +265,7 @@ struct NotificationsSection: View {
 // MARK: - Keys
 
 #if os(macOS)
-/// Settings › Keys › Reply box: vim keys in the Mac's reply box (`app.compose.vim`; James, thread 649 [6925]).
+/// Settings › Keys › Reply box: vim keys in the Mac's reply box (`app.compose.vim`; James, channel 649 [6925]).
 struct ReplyBoxSection: View {
     @Environment(AppModel.self) private var model
 
@@ -289,7 +289,7 @@ struct ReplyBoxSection: View {
 
 // MARK: - Privacy & Security
 
-/// How long a workspace keeps its agents' runs' words (MB-680; James, thread 23172 [23403]): 30 days, 90, a year or
+/// How long a workspace keeps its agents' runs' words (MB-680; James, channel 23172 [23403]): 30 days, 90, a year or
 /// for good (0). Core keeps `Workspace.traceDays`; any other number it holds shows as its days, among the choices.
 enum TraceKeep {
     static let choices = [30, 90, 365, 0]
@@ -314,7 +314,7 @@ enum TraceKeep {
         return (choices + [days]).sorted { length($0) < length($1) }
     }
 
-    /// ← and → on the Mac: the next choice shorter or longer, stopping at either end (loupe, thread 23172 [23644]: a
+    /// ← and → on the Mac: the next choice shorter or longer, stopping at either end (loupe, channel 23172 [23644]: a
     /// held key never sweeps round into the shortest).
     static func stepped(_ days: Int, by: Int) -> Int {
         let all = choices(with: days)
@@ -374,7 +374,7 @@ final class TraceKeepState {
     }
 
     /// The shorter time confirmed: the one the alert showed, passed in, since closing the alert clears `asking`
-    /// before the confirm's task runs (loupe, thread 23172 [23769]).
+    /// before the confirm's task runs (loupe, channel 23172 [23769]).
     func confirm(_ new: Int, api: API?, model: AppModel) async {
         guard new == asking || asking == nil, canChange else { return }
         asking = nil

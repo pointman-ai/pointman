@@ -38,7 +38,7 @@ final class PaneHubTests: XCTestCase {
     override func tearDown() {
         PaneHub.parkFor = .seconds(2)
         // a hub's reader keeps it alive while its socket is open, and its retry kept opening rota every 15 s
-        // after the test (configurate, thread 5827 [6974])
+        // after the test (configurate, channel 5827 [6974])
         sockets.forEach { $0.close() }
         sockets = []
     }
@@ -113,14 +113,14 @@ final class PaneHubTests: XCTestCase {
             asked.append(r)
             return PaneOpened(id: "pane_\(asked.count)", extension: r.ext, state: "opening", format: .blocks)
         })
-        hub.context(PaneContext(thread: "thr_4159"))
+        hub.context(PaneContext(channel: "ch_4159"))
         _ = try await hub.open(Self.request)
-        XCTAssertEqual(asked.first?.context.thread, "thr_4159")
+        XCTAssertEqual(asked.first?.context.channel, "ch_4159")
         sockets[0].push(PaneFrames.opened("pane_1", "blocks"))
         try await Task.sleep(for: .milliseconds(50))
-        hub.context(PaneContext(thread: "thr_5179"))
+        hub.context(PaneContext(channel: "ch_5179"))
         let sent = sockets[0].sent.last { $0.paneCtl?.context != nil }
-        XCTAssertEqual(sent?.paneCtl?.context?.context?.thread?.id, "thr_5179")
+        XCTAssertEqual(sent?.paneCtl?.context?.context?.channel?.id, "ch_5179")
     }
 
     func testAFrameBeforeTheOpensAnswerWaitsForIt() async throws {
@@ -177,7 +177,7 @@ final class PaneHubTests: XCTestCase {
 
     /// The same view asked for twice in one slot, its opens waking in either order: the pane is one open and
     /// is never closed. When the older ask woke first it found its slot taken by the newer one and closed the
-    /// pane on core, which the newer then put in the slot, closed (flaky under load; iobugs, thread 7376).
+    /// pane on core, which the newer then put in the slot, closed (flaky under load; iobugs, channel 7376).
     func testTwoAsksForOneViewInASlotNeverCloseIt() async throws {
         for round in 0..<12 {
             opens = 0
@@ -258,9 +258,9 @@ final class PaneHubTests: XCTestCase {
     /// What the person is looking at, as CreatePane and the stream's `context` carry it: ids as messages, the agent
     /// and the item by name, nothing for what isn't in front.
     func testTheContextAsCoreTakesIt() throws {
-        let c = PaneContext(thread: "thr_4159", item: "MB-321", agent: "scene", post: "post_7", file: "file_3")
+        let c = PaneContext(channel: "ch_4159", item: "MB-321", agent: "scene", post: "post_7", file: "file_3")
         let json = try JSONSerialization.jsonObject(with: BoardV1.protoEncoder.encode(c.typed)) as? NSDictionary
-        XCTAssertEqual(json, ["thread": ["id": "thr_4159"], "item": ["name": "MB-321"], "agent": ["name": "scene"], "post": ["id": "post_7"],
+        XCTAssertEqual(json, ["channel": ["id": "ch_4159"], "item": ["name": "MB-321"], "agent": ["name": "scene"], "post": ["id": "post_7"],
                               "file": ["id": "file_3"]] as NSDictionary)
         XCTAssertEqual(try BoardV1.protoEncoder.encode(PaneContext(item: "MB-321").typed), Data(#"{"item":{"name":"MB-321"}}"#.utf8))
     }

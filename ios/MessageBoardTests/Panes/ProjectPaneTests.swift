@@ -89,7 +89,7 @@ final class ProjectPaneTests: XCTestCase {
     }
 }
 
-/// Archiving a board (MB-537; James, thread 2141 [16315], [16335]): `archived_at` read, and the apps' calls against a
+/// Archiving a board (MB-537; James, channel 2141 [16315], [16335]): `archived_at` read, and the apps' calls against a
 /// stand-in core: archive, the archived list, restore, an agent's refusal in core's words, and an older core, which
 /// leaves Archive out of the menus.
 @MainActor

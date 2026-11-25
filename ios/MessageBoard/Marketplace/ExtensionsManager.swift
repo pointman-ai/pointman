@@ -2,9 +2,9 @@ import SwiftUI
 import Observation
 import os
 
-// The extensions manager, as VS Code's (James, thread 9921 [12540]): what the workspace has installed, each with its
+// The extensions manager, as VS Code's (James, channel 9921 [12540]): what the workspace has installed, each with its
 // icon, version, machines and any update; typing searches the marketplace, whose results take the list's place, each
-// Installed, Update or Install, and clearing the search brings the installed list back (thread 9921 [21896]: never both
+// Installed, Update or Install, and clearing the search brings the installed list back (channel 9921 [21896]: never both
 // lists at once). Browse shows the marketplace without words, only when asked. Each one's page says what it can do
 // before you install it. A panel kind on the Mac and in Settings › Agents & Extensions; on the iPad and iPhone from
 // Settings and the + menu's panes. Opened by `pointman://extensions/{publisher}/{id}` (the website's Open in Pointman)
@@ -71,7 +71,7 @@ struct ExtensionsManager: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-            // a community extension's Install, or one core said is unverified: its warning first (James, thread 9921
+            // a community extension's Install, or one core said is unverified: its warning first (James, channel 9921
             // [12616]); Install Anyway sends allow_unverified. An alert, as the sidebar's Delete: on the Mac a
             // confirmationDialog's buttons take no Return. Here, not beside Remove's: one alert to a view
             .alert(shop.asking.map { "Install \($0.card.name) from an unverified publisher?" } ?? "", isPresented: Binding(
@@ -86,7 +86,7 @@ struct ExtensionsManager: View {
             }
         }
         // as they are now, each time it shows and when the app comes back to the front with it open: a release out
-        // since it last asked (James, thread 9921 [14478]: resolve 0.3.0 here, 0.4.1 in core and on the machine)
+        // since it last asked (James, channel 9921 [14478]: resolve 0.3.0 here, 0.4.1 in core and on the machine)
         .task { await reload() }
         .onReceive(NotificationCenter.default.publisher(for: AppActivity.becameActive)) { _ in Task { await reload() } }
         // one installed since (here or elsewhere): its publisher's cards, for its icon
@@ -159,7 +159,7 @@ struct ExtensionsManager: View {
         }
     }
 
-    /// What's installed, or, searching, the marketplace's results: never both (James, thread 9921 [21896]).
+    /// What's installed, or, searching, the marketplace's results: never both (James, channel 9921 [21896]).
     @ViewBuilder private var rowsList: some View {
         if shop.isSearching {
             results
@@ -737,7 +737,7 @@ struct StandingTag: View {
 }
 
 /// Official ones "Official" with Pointman's mark, verified "✓ Verified"; community ones none (as pointman.ai/extensions
-/// says them: loupe, thread 9921 [12591]).
+/// says them: loupe, channel 9921 [12591]).
 struct TierBadge: View {
     @Environment(\.colorScheme) private var scheme
     let tier: Marketplace.Tier
@@ -812,8 +812,8 @@ struct ExtensionIcon: View {
 }
 
 // The client mark belongs to its extension, never inferred from a model or an agent's name.
-// Shared by Mac, iPad and iPhone avatars, including the compact side-thread faces (MB-706). It takes the star's place
-// (MB-742; James, thread 649 [28153]): its circle while the logo loads, then the logo in it, no star under it; `star`
+// Shared by Mac, iPad and iPhone avatars, including the compact thread faces (MB-706). It takes the star's place
+// (MB-742; James, channel 649 [28153]): its circle while the logo loads, then the logo in it, no star under it; `star`
 // once the logo can't be had (no card, no icon, offline, not an image), never an empty circle for good.
 struct ClientAvatarBadge<Star: View>: View {
     @Environment(AppModel.self) private var model: AppModel?

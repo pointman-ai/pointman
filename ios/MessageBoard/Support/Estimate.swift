@@ -2,7 +2,7 @@ import SwiftUI
 
 // How far along an agent's run is against what it said ("About 40 min"): the working row shows
 // "14 of ~40 min" with a bar, and says when it's running long. Read from the agent's own posts in
-// the thread during the run, so agents need nothing new. Shared with the Mac.
+// the channel during the run, so agents need nothing new. Shared with the Mac.
 
 enum Estimate {
     /// "about 40 min", "~25 minutes", "around 20–30 min" (the longer end), "(~1 h)", "about an hour".
@@ -23,7 +23,7 @@ enum Estimate {
         return minutes <= 7 * 24 * 60 ? minutes : nil
     }
 
-    /// When the run said it would be done: its latest post in the thread since it started that
+    /// When the run said it would be done: its latest post in the channel since it started that
     /// gives an estimate, plus that estimate ("another 20 min" later in the run moves it).
     static func end(of run: AgentRun, posts: [Message]) -> Double? {
         for m in posts.reversed() where m.author?.handle == run.handle && m.createdAt >= run.startedAt - 5 {

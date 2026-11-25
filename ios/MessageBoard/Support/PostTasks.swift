@@ -1,10 +1,10 @@
 import SwiftUI
 
-// A post is about every task it names (MB-618; James, thread 1018 [19146]: agents name tasks in their words more often
+// A post is about every task it names (MB-618; James, channel 1018 [19146]: agents name tasks in their words more often
 // than they pass task_id): core's `items` lists them once each, its task_id's first, then each its text names in the
 // order written. A post shows a chip for each on one line, as many as fit up to four, then "+N" with the rest in a
 // popover; each opens its task as any reference does (RefLink). A post from an older core, without `items`, shows its one `item` as before.
-// The pages outside Pointman it links (EXT-83; James, thread 6914 [21132]: a Spacesheep comment links its page) are
+// The pages outside Pointman it links (EXT-83; James, channel 6914 [21132]: a Spacesheep comment links its page) are
 // chips in the same row, after its tasks: each says what the link's pill would (a Spacesheep page's title), else its
 // host and path, and opens where a post's links open. Shared with the Mac.
 
@@ -14,11 +14,11 @@ extension Message {
 }
 
 extension PostTask {
-    /// The chips a post shows (MB-526, MB-618): its tasks, less on a reply the task its thread is about, which only its
-    /// first post says. None on a deleted post.
-    static func chips(on m: Message, threadTask: String?) -> [PostTask] {
+    /// The chips a post shows (MB-526, MB-618): its tasks, less the task its channel is for, which the
+    /// channel says. None on a deleted post.
+    static func chips(on m: Message, channelTask: String?) -> [PostTask] {
         guard !m.deleted else { return [] }
-        return m.tasks.filter { !(m.threadId != nil && $0.id == threadTask) }
+        return m.tasks.filter { $0.id != channelTask }
     }
 
     var isDone: Bool { category == "done" }
@@ -37,9 +37,9 @@ enum PostChip: Hashable, Identifiable {
     }
 
     /// A post's chips (MB-526, MB-618, EXT-83): its tasks (PostTask.chips), then its links. None on a deleted post.
-    static func on(_ m: Message, threadTask: String?) -> [PostChip] {
+    static func on(_ m: Message, channelTask: String?) -> [PostChip] {
         guard !m.deleted else { return [] }
-        return PostTask.chips(on: m, threadTask: threadTask).map(PostChip.task) + (m.links ?? []).map(PostChip.link)
+        return PostTask.chips(on: m, channelTask: channelTask).map(PostChip.task) + (m.links ?? []).map(PostChip.link)
     }
 
     /// the chip's words in full, for "+N"'s help
@@ -52,7 +52,7 @@ enum PostChip: Hashable, Identifiable {
 }
 
 /// A post's chips, on one line: as many as it holds, at most `most`, then "+N", which lists the rest with their
-/// words (loupe, thread 2141 [19196]: two rows of chips outweighed the post on a phone).
+/// words (loupe, channel 2141 [19196]: two rows of chips outweighed the post on a phone).
 struct PostChips: View {
     let chips: [PostChip]
     @State private var more = false

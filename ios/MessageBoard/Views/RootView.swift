@@ -66,7 +66,7 @@ struct RootView: View {
         .lookScheme()                                 // inside the app's tint: a theme's own shade wins
         .tint(Color("AccentColor"))
         // links inside messages (messageboard://asset/…) open in the app, in the current tab; web links too
-        // unless they open in your browser (app.links.open; James, thread 5404 [7152])
+        // unless they open in your browser (app.links.open; James, channel 5404 [7152])
         .environment(\.openURL, OpenURLAction { url in
             if SignInWindow.isSignIn(url, board: model.api?.baseURL) {   // a sign-in page: the system's sign-in window (MB-820)
                 Task { await SignInWindow.open(url, session: webSession, model: model) }
@@ -117,7 +117,7 @@ struct RootView: View {
             return .handled
         })
         .fullScreenCover(item: $reading) { SafariView(url: $0.url).ignoresSafeArea() }
-        // a sign-in's page goes once its value is stored (James, Rota thread 8028)
+        // a sign-in's page goes once its value is stored (James, Rota channel 8028)
         .onReceive(NotificationCenter.default.publisher(for: .signInDone)) { note in
             guard let link = note.object as? String else { return }
             if reading?.url.absoluteString == link { reading = nil }
@@ -129,10 +129,10 @@ struct RootView: View {
         .modifier(ArchiveConfirm())                       // "Archive MB?", from Projects' long-press (MB-537)
         .modifier(LinkTaskAsks())                         // Link to Task…'s picker on a post (MB-536)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
-        .modifier(CallStartSheet())                       // Start a Call… from a thread row's menu (VOICE-16)
+        .modifier(CallStartSheet())                       // Start a Call… from a channel row's menu (VOICE-16)
     }
 
-    /// A web page in the app: in a page tile beside the thread on the iPad, over everything on the iPhone.
+    /// A web page in the app: in a page tile beside the channel on the iPad, over everything on the iPhone.
     private func read(_ url: URL) {
         if model.columns { withAnimation(.snappy(duration: 0.2)) { tiles.openPage(url) } } else { reading = ReadingLink(url: url) }
     }
@@ -162,7 +162,7 @@ struct MainTabs: View {
     @State private var moreNav = MoreNav()
 
     /// One column, the iPhone's tabs and panes: a compact window, or accessibility text sizes, where a 240–340 pt
-    /// sidebar can't hold the text (GTM-27). Else the iPad's three columns, with the selected thread kept.
+    /// sidebar can't hold the text (GTM-27). Else the iPad's three columns, with the selected channel kept.
     static func usesStack(sizeClass: UserInterfaceSizeClass?, typeSize: DynamicTypeSize) -> Bool {
         sizeClass != .regular || typeSize.isAccessibilitySize
     }
@@ -213,7 +213,7 @@ struct MainTabs: View {
             // the board, the machines and the badges at launch, in one request with the rest of the first
             // screen (launchAnswer); from then on core's events keep them current (followEvents): the
             // channels, members, nodes and Needs you too, so nothing is asked on a timer (it was the board
-            // every 60 s and the machines every 3 minutes; ionet, thread 7376)
+            // every 60 s and the machines every 3 minutes; ionet, channel 7376)
             await model.preferFallback()
             _ = await model.launchAnswer()
         }
@@ -231,8 +231,8 @@ struct MainTabs: View {
             }
         }
         // what you're looking at goes to every pane, and with each open
-        .onChange(of: model.detailRoot?.threadID, initial: true) { _, thread in
-            model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }))
+        .onChange(of: model.detailRoot?.channelID, initial: true) { _, channel in
+            model.paneHubFor?.hub.context(PaneContext(channel: channel.map { "ch_\($0)" }))
         }
         // the panes beside the Board: the content moves to the card in front, and a swipe that made it taps
         .environment(cards)
@@ -247,7 +247,7 @@ struct MainTabs: View {
         .frontSheets(model, on: model.listSheet == nil)        // else from the list's sheet, as a view shows one sheet
     }
 
-    /// Your tabs (app.sidebar.items; James, thread 9921 [12929]), in your order: by default Today, Needs you, Extensions
+    /// Your tabs (app.sidebar.items; James, channel 9921 [12929]), in your order: by default Today, Needs you, Extensions
     /// and the Board. Past five, the first four and our own More with the rest (TabSlot): iOS's More put its navigation
     /// bar over each tab's own stack, two back buttons on every page under it (MB-743).
     private var tabs: some View {
@@ -435,7 +435,7 @@ struct TabList: View {
         case .extensions:
             ExtensionsList()
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
-        case .board: BoardView()
+        case .board: HomeView()
         case .inbox: InboxView()
         case .projects: ProjectsView()
         case .mac: MachinesView()
@@ -445,7 +445,7 @@ struct TabList: View {
     }
 }
 
-/// The extensions manager as a list of its own (James, thread 9921 [12920]): the iPhone's tab, or its sheet. On the iPad
+/// The extensions manager as a list of its own (James, channel 9921 [12920]): the iPhone's tab, or its sheet. On the iPad
 /// it's a tile (TouchTiles.openExtensions).
 struct ExtensionsList: View {
     var body: some View {
@@ -471,18 +471,17 @@ struct RouteView: View {
     let route: Route
     var body: some View {
         switch route {
-        case .asset(let id, let seek, let version, let thread):
-            if let thread {
-                AssetPager(threadId: thread, assetId: id, version: version, seek: seek,
-                           known: model.threadMedia[thread] ?? [])
+        case .asset(let id, let seek, let version, let channel):
+            if let channel {
+                AssetPager(channelId: channel, assetId: id, version: version, seek: seek,
+                           known: model.channelMedia[channel] ?? [])
             }
             else { AssetDetailView(assetId: id, initialSeek: seek, initialVersion: version) }
         case .folder(let path): FileBrowserView(path: path)
         case .requests: RequestsView()
         case .profile(let handle): ProfileView(handle: handle)
-        case .channel(let id, let focus): CategoryView(channelId: id, focus: focus)
-        case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
-        case .side(let thread, let root): SideThreadView(thread: thread, root: root)
+        case .channel(let id, let focus): ChannelView(channelId: id, focus: focus)
+        case .thread(let channel, let root, _): ThreadView(channel: channel, root: root)
         case .message(let id): MessageAttachmentsView(messageId: id)
         case .doc(let url): SafariView(url: url).ignoresSafeArea()
         case .project(let key, _): ProjectScreen(key: key, open: { model.open(.item($0)) })
@@ -492,7 +491,7 @@ struct RouteView: View {
         case .machine(let name): MachinePartsPage(machine: model.machine(ofNode: name))
         case .workflow(let workflow, let run): WorkflowLinkPage(workflow: workflow, run: run)
         // where these live opens instead (AppModel.open, follow): never pushed
-        case .run, .ext, .pane, .call, .job, .approval, .needs, .terminal, .secret: EmptyView()
+        case .post, .run, .ext, .pane, .call, .job, .approval, .needs, .terminal, .secret: EmptyView()
         }
     }
 }
