@@ -145,6 +145,15 @@ enum RefText {
     }
 }
 
+extension View {
+    /// A row's words, when the row itself opens what they're about: their links are drawn, and a tap on one is the row's (a link
+    /// took it, and opened a profile or a web page). What they name is in the row's menu. A clear shape takes the words' taps in
+    /// their place: with nothing there, the author's name or face beside them did.
+    func linksUntapped() -> some View {
+        allowsHitTesting(false).background { Color.clear.contentShape(Rectangle()) }
+    }
+}
+
 /// Names in a card's line that open what they name (MB-660), as PeopleLinks does for people: each the first time it's
 /// there, after the one before it; a name with no link stays words.
 enum RefLinks {
