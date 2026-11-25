@@ -833,10 +833,14 @@ impl Root {
             self.row_menu_run(&menu, run, &words, window, cx);
         }
         forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
-        // a workflow link's workflow: its panel first, then, once the list has come, the workflow in it
+        // a workflow link's workflow: its panel first, then, once the list has come, the workflow in it; its panel closed
+        // meanwhile, it's let go
         if let Some((_, open @ false)) = self.lists.workflow.as_mut() {
             *open = true;
             self.open_side_panel(super::sidebar::SidePanel::Workflows, window, cx);
+        }
+        if self.lists.workflow.is_some() && self.workflows_view().is_none() {
+            self.lists.workflow = None;
         }
         if let Some((name, _)) = self.lists.workflow.clone()
             && let Some(v) = self.workflows_view()

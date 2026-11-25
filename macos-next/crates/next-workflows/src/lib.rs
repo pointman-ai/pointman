@@ -426,9 +426,8 @@ impl WorkflowsView {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.board.borrow_mut().refresh();
         self.board.borrow_mut().reload_workflows();
-        self.rows = self.board.borrow().workflows();
         let open = self.open.as_ref().map(|o| (o.name.clone(), o.page));
-        self.refilter();
+        self.read_rows();
         if let Some((name, page)) = open
             && let Some(w) = self.rows.iter().find(|w| w.name == name).cloned()
         {
@@ -445,7 +444,7 @@ impl WorkflowsView {
         let at = self.cursor;
         let keep = self.selected().map(|w| w.name.clone());
         self.rows = self.board.borrow().workflows();
-        self.refilter();
+        self.refilter(keep.clone());
         if keep.is_some() && self.selected().map(|w| &w.name) != keep.as_ref() {
             self.cursor = at.min(self.shown.len().saturating_sub(1));
         }
@@ -512,13 +511,15 @@ impl WorkflowsView {
         let text = self.search.read(cx).value().to_string();
         if text != self.searched {
             self.searched = text;
-            self.refilter();
+            let keep = self.selected().map(|w| w.name.clone());
+            self.refilter(keep);
             cx.notify();
         }
     }
 
-    fn refilter(&mut self) {
-        let keep = self.selected().map(|w| w.name.clone());
+    /// The rows the search finds, the keys on `keep` (read before the rows changed: till here, `shown` is the old ones'
+    /// places), else on the first.
+    fn refilter(&mut self, keep: Option<String>) {
         self.shown = (0..self.rows.len()).filter(|i| w::found(&self.rows[*i], &self.searched)).collect();
         self.cursor = keep.and_then(|n| self.shown.iter().position(|i| self.rows[*i].name == n)).unwrap_or(0);
         // the same number of rows (a write shown or put back): kept where it was, its rows measured, so the one with the

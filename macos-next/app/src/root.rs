@@ -3570,11 +3570,12 @@ impl Root {
     }
 
     /// The Files screen, once it's been shown.
-    /// The Workflows panels' views, the focused panel's first.
+    /// The Workflows panels' views, the focused panel's first: those open, not one closed and kept for Reopen.
     pub fn workflows_views(&self) -> Vec<Entity<next_workflows::WorkflowsView>> {
         let view = |p: &panels::Panel| if let panels::Panel::Workflows(v) = p { Some(v.clone()) } else { None };
         let mut all: Vec<_> = self.panels.focused_panel().and_then(view).into_iter().collect();
-        all.extend(self.panels.held.values().filter_map(view).filter(|v| all.first() != Some(v)).collect::<Vec<_>>());
+        let open = self.panels.tiles.leaves().into_iter().filter_map(|t| t.content.key().and_then(|k| self.panels.held.get(&k)));
+        all.extend(open.filter_map(view).filter(|v| all.first() != Some(v)).collect::<Vec<_>>());
         all
     }
 
