@@ -216,14 +216,14 @@ fn the_page_says_each_machine_and_opens_its_panes(cx: &mut TestAppContext) {
     assert_eq!(*said.borrow(), [ManagerEvent::OpenPane(spec.as_object().unwrap().clone())]);
 }
 
-/// The row with `title` and its first button, as drawn.
+/// The row with `title` and its first button, as drawn: the button with its border, which its rect is inside of.
 fn row_and_button(v: &Entity<ManagerView>, cx: &mut VisualTestContext, title: &str) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
     cx.run_until_parked();
     v.read_with(cx, |v, cx| {
         let mut ix = 0;
         for (i, l) in v.lines(cx).into_iter().enumerate() {
             match l {
-                Line::Row { title: t, .. } if t == title => return (v.rects.borrow()[&(A_LINE0 + i as u64)], v.rects.borrow()[&(A_BUTTON0 + ix)]),
+                Line::Row { title: t, .. } if t == title => return (v.rects.borrow()[&(A_LINE0 + i as u64)], v.rects.borrow()[&(A_BUTTON0 + ix)].dilate(px(1.))),
                 Line::Actions(b) | Line::Row { buttons: b, .. } => ix += b.len() as u64,
                 _ => {}
             }
