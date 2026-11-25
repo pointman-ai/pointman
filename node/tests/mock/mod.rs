@@ -1028,6 +1028,13 @@ fn answer(
         }
         return Some((Duration::ZERO, 201, json!({"post": post})));
     }
+    // a post (GetPost): in ch_5, any id but post_404, which there isn't
+    if let Some(id) = path.strip_prefix("/v1/workspaces/ws_1/posts/").filter(|_| method == "GET") {
+        if id == "post_404" {
+            return Some((Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "no such post"}})));
+        }
+        return Some((Duration::ZERO, 200, json!({"post": {"id": id, "channel": {"id": "ch_5"}}})));
+    }
     // a message, as core's GET /v1/node/messages/{id} answers (with a ✅ on it): any id but 404, which there isn't
     if let Some(id) =
         path.strip_prefix("/api/messages/").and_then(|n| n.parse::<i64>().ok()).filter(|_| method == "GET")
