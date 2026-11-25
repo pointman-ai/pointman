@@ -443,7 +443,7 @@ struct AssetDetailView: View {
                 }
             }
             if let asset {
-                Button { postingToChannel = true } label: { Label("Share to a channel…", systemImage: "bubble.left.and.bubble.right") }
+                Button { postingToChannel = true } label: { Label("Share to a channel…", systemImage: Replies.channelSymbol) }
                 if asset.kind == "timeline", let tl = version?.timeline {
                     Button { Task { await request("resolve_render", ["timeline": .string(tl.name)], "Render queued on the Mac") } } label: {
                         Label("Render a fresh preview", systemImage: "arrow.clockwise")

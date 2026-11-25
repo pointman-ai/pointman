@@ -187,7 +187,7 @@ struct NeedsYouRow: View {
         let m = item.message
         var out: [RefTarget] = []
         if let a = m.author { out.append(.member(a.handle, name: a.name)) }
-        out.append(.channel(item.channel.id, title: item.channel.title))
+        out.append(.channel(item.channel.id, title: item.channel.title, dm: item.channel.isDM))
         return out + RefTargets.links(inPost: m.body)
     }
 }
