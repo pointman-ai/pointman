@@ -94,7 +94,7 @@ final class NeedsActionsUITests: XCTestCase {
                 let link = row(words).links.element(boundBy: i), name = link.label, f = link.frame
                 let at = f.height > 30 ? CGPoint(x: f.maxX - 20, y: f.minY + 10) : CGPoint(x: f.midX, y: f.midY)
                 app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.x, dy: at.y)).tap()
-                XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'Thread'")).firstMatch.waitForExistence(timeout: 8),
+                XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'Thread ·'")).firstMatch.waitForExistence(timeout: 8),
                               "\(words): a tap on \(name) at \(at) opens the thread")
             }
         }
