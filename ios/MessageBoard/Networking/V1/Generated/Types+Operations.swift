@@ -12438,6 +12438,143 @@ internal enum Operations {
             }
         }
     }
+    /// A thread you follow is done (and read): it's off your unread follows until something new comes.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/follows:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows:complete/post(completeFollow)`.
+    internal enum CompleteFollow {
+        internal static let id: Swift.String = "completeFollow"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/follows:complete/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/follows:complete/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.CompleteFollow.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/follows:complete/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CompleteFollow.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CompleteFollow.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.CompleteFollow.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/follows:complete/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/follows:complete/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.CompleteFollowRequest)
+            }
+            internal var body: Operations.CompleteFollow.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.CompleteFollow.Input.Path,
+                headers: Operations.CompleteFollow.Input.Headers = .init(),
+                body: Operations.CompleteFollow.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/follows:complete/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/follows:complete/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.CompleteFollowResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.CompleteFollowResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.CompleteFollow.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.CompleteFollow.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// CompleteFollowResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows:complete/post(completeFollow)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.CompleteFollow.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.CompleteFollow.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Ask for the board's GitHub App to be made: core sends its owner a one-time link in a DM. Once per core.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/github/apps:offer`.

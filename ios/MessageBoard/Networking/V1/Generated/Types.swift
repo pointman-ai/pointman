@@ -451,6 +451,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/follows/{post.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/{post.id}/delete(deleteFollow)`.
     func deleteFollow(_ input: Operations.DeleteFollow.Input) async throws -> Operations.DeleteFollow.Output
+    /// A thread you follow is done (and read): it's off your unread follows until something new comes.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/follows:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows:complete/post(completeFollow)`.
+    func completeFollow(_ input: Operations.CompleteFollow.Input) async throws -> Operations.CompleteFollow.Output
     /// Ask for the board's GitHub App to be made: core sends its owner a one-time link in a DM. Once per core.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/github/apps:offer`.
@@ -2389,6 +2394,21 @@ extension APIProtocol {
         try await deleteFollow(Operations.DeleteFollow.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// A thread you follow is done (and read): it's off your unread follows until something new comes.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/follows:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows:complete/post(completeFollow)`.
+    internal func completeFollow(
+        path: Operations.CompleteFollow.Input.Path,
+        headers: Operations.CompleteFollow.Input.Headers = .init(),
+        body: Operations.CompleteFollow.Input.Body
+    ) async throws -> Operations.CompleteFollow.Output {
+        try await completeFollow(Operations.CompleteFollow.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Ask for the board's GitHub App to be made: core sends its owner a one-time link in a DM. Once per core.

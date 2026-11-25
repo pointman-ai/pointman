@@ -24,6 +24,7 @@ filter:
     - clearNeedsYou
     - closeEngagement
     - closePane
+    - completeFollow
     - connectGithubInstallations
     - controlPane
     - createApp
