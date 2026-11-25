@@ -87,7 +87,9 @@ final class MessageBoardUITests: XCTestCase {
         }
         setSidebarItems(testedTabs, server: server, token: token)
         let app = XCUIApplication()
-        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token] + extra
+        // a channel opens on the launch's tab: Home, which is a tab before the app has heard of the tabs set above
+        let home = extra.contains("-DailiesChannel") && !extra.contains("-DailiesTab") ? ["-DailiesTab", "board"] : []
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token] + home + extra
         app.launch()
         return app
     }
@@ -203,7 +205,7 @@ final class MessageBoardUITests: XCTestCase {
             let row = app.descendants(matching: .any)["sidebar-board"].firstMatch
             if row.waitForExistence(timeout: 15) { row.tap() }
         }
-        XCTAssertTrue(app.descendants(matching: .any)["browse-channels"].firstMatch.waitForExistence(timeout: 15), "your channels")
+        XCTAssertTrue(app.buttons["board-add"].firstMatch.waitForExistence(timeout: 15), "your channels")
     }
 
     /// Opens a channel of yours from Home, by its name.
