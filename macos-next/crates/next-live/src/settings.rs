@@ -422,7 +422,8 @@ mod tests {
     /// that wait (a side thread's reply opened nothing: VEL-95). Here the 25th channel's threads take 3 s.
     #[test]
     fn where_a_post_is_comes_while_the_first_loads_other_channels_still_load() {
-        let (url, _seen) = next_device::stand_in::core_parallel(|method, path, _| {
+        let loads = std::sync::atomic::AtomicUsize::new(0);
+        let (url, _seen) = next_device::stand_in::core_parallel(move |method, path, _| {
             let route = path.split('?').next().unwrap();
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
@@ -431,11 +432,12 @@ mod tests {
                         (1..=25).map(|i| json!({"id": format!("ch_{i}"), "kind": "KIND_CHANNEL", "name": format!("c{i:02}")})).collect();
                     (200, json!({"channels": channels}))
                 }
-                ("GET", r) if r.ends_with("/threads") => {
-                    if path.contains("grp_25") {
+                // slow once the first load is in: the loader's lists, read again, are behind it
+                ("GET", "/v1/workspaces/ws_1/projects") => {
+                    if loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
                         std::thread::sleep(Duration::from_secs(3));
                     }
-                    (200, json!({"threads": []}))
+                    (200, json!({"projects": []}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts/post_77") => {
                     (200, json!({"post": {"id": "post_77", "channel": {"id": "ch_9"}, "inThread": {"id": "post_70"}}}))
@@ -445,10 +447,11 @@ mod tests {
         });
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
+        b.shared.want(crate::Want::Lists);
         let asked = Instant::now();
         assert_eq!(b.post_channel("post_77"), None, "not known yet: asked");
         until("GetPost's answer", || b.post_channel("post_77").is_some());
-        assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}: behind the slow channel", asked.elapsed());
+        assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}: behind the slow lists", asked.elapsed());
         assert_eq!(b.post_channel("post_77").as_deref(), Some("ch_9"));
         assert_eq!(b.post_in_thread("post_77").as_deref(), Some("post_70"), "and the side thread it's in");
     }

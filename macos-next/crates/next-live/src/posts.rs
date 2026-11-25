@@ -550,8 +550,7 @@ mod tests {
             };
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]})),
                 ("GET", "/v1/workspaces/ws_1/posts") => {
                     let mut posts = vec![decision(c.answered.load(Ordering::SeqCst)),
                         json!({"id": "post_2", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "second"}}]})];
@@ -620,8 +619,7 @@ mod tests {
         let (url, seen) = core(c.clone());
         let b = LiveBoard::open(&url, "tok").with_writes(writes);
         until("the first load", || b.loaded());
-        b.threads("grp_2");
-        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        until("your channels", || b.channels().len() == 1);
         b.posts("ch_9");
         until("the thread's posts", || b.posts("ch_9").len() == 3);
         (b, seen, c)
@@ -814,8 +812,7 @@ mod tests {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]})),
                 ("GET", r) if r.ends_with("/nodes") => (200, json!({"nodes": [
                     {"id": "node_3", "name": "m4", "online": true, "machine": {"id": "machine_1", "name": "mac-m4"}},
                     {"id": "node_7", "name": "air", "online": true, "machine": {"id": "machine_16530", "name": "jamess-macbook-air"}}]})),
@@ -847,8 +844,7 @@ mod tests {
         // VEL-105: the owner's check passes at once here (a test of its own cancels it)
         let b = LiveBoard::open(&url, "tok").with_writes(writes).with_owner_check(Arc::new(|_: &str| Ok(())));
         until("the first load", || b.loaded());
-        b.threads("grp_2");
-        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        until("your channels", || b.channels().len() == 1);
         b.posts("ch_9");
         until("the thread's posts", || b.posts("ch_9").len() == 3);
         until("the nodes", || b.nodes().len() >= 2);

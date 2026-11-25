@@ -12,13 +12,13 @@ use serde_json::{Value, json};
 
 type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
 
-fn thread(id: &str, channel: &str, title: &str, unread: i32, mentions: i32, at: &str) -> Value {
-    json!({"id": id, "channel": {"id": channel}, "title": title, "unread": unread, "mentions": mentions,
-           "lastPostAt": at, "replies": 1, "startedBy": {"id": "mem_2", "name": "velocity"}})
+fn channel(id: &str, name: &str, unread: i32, mentions: i32, at: &str) -> Value {
+    json!({"id": id, "kind": "KIND_CHANNEL", "name": name, "unread": unread, "mentions": mentions, "joined": true,
+           "lastPostAt": at, "postCount": 2, "createdBy": {"id": "mem_2", "name": "velocity"}})
 }
 
 fn post(id: &str, thread: &str, text: &str, at: &str) -> Value {
-    json!({"id": id, "thread": {"id": thread}, "author": {"id": "mem_2", "name": "velocity"}, "createdAt": at,
+    json!({"id": id, "channel": {"id": thread}, "author": {"id": "mem_2", "name": "velocity"}, "createdAt": at,
            "blocks": [{"id": format!("block_{id}"), "text": {"markdown": text}}]})
 }
 
@@ -33,19 +33,13 @@ fn answer(method: &str, path: &str, body: &str) -> Value {
         let text = req["blocks"][0]["text"]["markdown"].as_str().unwrap_or("");
         return json!({"post": post("post_900", "ch_1", text, "2026-11-07T09:00:00Z")});
     }
-    if route.ends_with("/channels") {
-        return json!({"channels": [
-            {"id": "grp_1", "kind": "KIND_CHANNEL", "name": "general", "lastPostAt": "2026-11-05T10:00:00Z"},
-            {"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity", "unread": 2, "mentions": 1,
-             "lastPostAt": "2026-11-07T08:00:00Z"}]});
+    if route.ends_with("/groups") {
+        return json!({"groups": [{"id": "grp_2", "name": "pm-velocity", "channels": [{"id": "ch_1"}, {"id": "ch_2"}], "folded": true}]});
     }
-    if route.ends_with("/threads") {
-        return if query.contains("grp_2") {
-            json!({"threads": [thread("ch_1", "grp_2", "Planning", 2, 1, "2026-11-07T08:00:00Z"),
-                               thread("ch_2", "grp_2", "Updates", 0, 0, "2026-11-07T09:30:00Z")]})
-        } else {
-            json!({"threads": [thread("ch_3", "grp_1", "Welcome", 0, 0, "2026-11-05T10:00:00Z")]})
-        };
+    if route.ends_with("/channels") {
+        return json!({"channels": [channel("ch_3", "Welcome", 0, 0, "2026-11-05T10:00:00Z"),
+                                   channel("ch_1", "Planning", 2, 1, "2026-11-07T08:00:00Z"),
+                                   channel("ch_2", "Updates", 0, 0, "2026-11-07T09:30:00Z")]});
     }
     if route.ends_with("/posts") {
         let mut posts = vec![post("post_1", "ch_1", "Start.", "2026-11-07T07:00:00Z"), post("post_2", "ch_1", "On it.", "2026-11-07T08:00:00Z")];
@@ -145,11 +139,12 @@ fn it_reads_a_board_and_sends_a_reply() {
     assert_eq!(board.me(), "james");
     // newest activity first
     let channels = board.channels();
-    assert_eq!(channels.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["grp_2", "grp_1"]);
-    // a channel's threads, newest first
-    let threads = board.threads("grp_2");
-    assert_eq!(threads.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Updates", "Planning"]);
-    assert_eq!(board.threads("grp_1")[0].id, "ch_3");
+    assert_eq!(channels.iter().map(next_board::title).collect::<Vec<_>>(), ["Updates", "Planning", "Welcome"]);
+    assert_eq!(board.channel("ch_3").map(|c| next_board::title(&c)).as_deref(), Some("Welcome"));
+    // your groups, each with its channels in your order
+    until("your groups", || !board.groups().is_empty());
+    let g = &board.groups()[0];
+    assert_eq!((g.name.as_str(), g.folded, g.channels.len()), ("pm-velocity", true, 2));
     assert_eq!(board.projects()[0].key, "VEL");
     assert_eq!(board.panes()[0].title.as_deref(), Some("Linear"));
     // the inbox and Needs you are threads the board knows
@@ -172,14 +167,14 @@ fn it_reads_a_board_and_sends_a_reply() {
     let posted = seen.lock().unwrap().iter().find(|(m, p, _)| m == "POST" && p.ends_with("/posts")).cloned().unwrap();
     let body: Value = serde_json::from_str(&posted.2).unwrap();
     assert_eq!(body["blocks"][0]["text"]["markdown"], "Thanks.");
-    assert_eq!(body["thread"]["id"], "ch_1");
+    assert_eq!(body["channel"]["id"], "ch_1");
     assert_eq!(posted.1, "/v1/workspaces/ws_1/posts");
     // reading zeroes its counts here at once and tells core; what's waiting on you stays, as core keeps it (VEL-160)
     board.read("ch_1");
     assert_eq!(board.counts().needs_you, 1);
     assert_eq!(board.needs_you()[0].id, "ch_1");
-    assert_eq!(board.threads("grp_2").iter().find(|t| t.id == "ch_1").unwrap().unread, 0);
-    assert_eq!(board.channels().iter().find(|c| c.id == "grp_2").unwrap().mentions, 0);
+    let planning = board.channel("ch_1").unwrap();
+    assert_eq!((planning.unread, planning.mentions), (0, 0));
     until("core hearing it", || seen.lock().unwrap().iter().any(|(m, p, _)| m != "GET" && p.contains("ch_1") && p != "/v1/workspaces/ws_1/posts"));
 }
 

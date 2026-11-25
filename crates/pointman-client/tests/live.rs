@@ -20,8 +20,8 @@ fn reads_me_and_threads_and_the_events_start() {
         // typed, and as plain JSON
         let me: pb::GetMeResponse = client.call("GetMe", &pb::GetMeRequest::default()).await.unwrap();
         assert!(!me.me.id.is_empty(), "{me:?}");
-        let threads: Value = client.call("ListThreads", &serde_json::json!({"page": {"limit": 3}})).await.unwrap();
-        assert!(threads["threads"].is_array(), "{threads}");
+        let channels: Value = client.call("ListChannels", &serde_json::json!({"page": {"limit": 3}})).await.unwrap();
+        assert!(channels["channels"].is_array(), "{channels}");
         // the stream connects and hello is welcomed: nothing may come, but an error would
         let mut events = Box::pin(client.events(None));
         let waited = futures::future::select(events.next(), Box::pin(futures_timer_free_sleep())).await;
