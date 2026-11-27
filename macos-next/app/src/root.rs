@@ -4802,6 +4802,37 @@ mod tests {
         });
     }
 
+    /// VEL-197: a row opened in the Inbox stays in its list, read, as core keeps it: j goes on from it to the next row,
+    /// not back to the first.
+    #[gpui::test]
+    fn j_goes_on_from_a_row_read_in_the_inbox(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (third, fourth) = root.update_in(cx, |r, window, cx| {
+            assert!(r.run("go.inbox", window, cx));
+            let rows: Vec<String> = r.items.iter().filter_map(|i| i.thread.clone()).collect();
+            assert!(rows.len() >= 4 && r.items.len() == rows.len(), "four threads or more in the Inbox: {rows:?}");
+            assert!(r.items[2].unread > 0, "the third row unread before it's opened");
+            r.open_item(2);
+            r.area = Area::List;
+            window.focus(&r.focus);
+            (rows[2].clone(), rows[3].clone())
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        look_again(&root, cx);
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            let row = r.items.iter().position(|i| i.thread.as_deref() == Some(third.as_str()));
+            assert_eq!(row, Some(2), "read, it's still the Inbox's third row");
+            assert_eq!(r.items[2].unread, 0, "read: no dot");
+            assert_eq!((r.current_thread().as_deref(), r.item_ix), (Some(third.as_str()), Some(2)), "open, and picked in the list");
+        });
+        assert!(press(&root, cx, "j"));
+        root.read_with(cx, |r, _| assert_eq!(r.current_thread().as_deref(), Some(fourth.as_str()), "j: the next row"));
+    }
+
     /// Reloaded with no thread open, the Inbox opens none: its first one would be read though nobody had picked it.
     #[gpui::test]
     fn reload_opens_no_thread_in_the_inbox(cx: &mut TestAppContext) {
