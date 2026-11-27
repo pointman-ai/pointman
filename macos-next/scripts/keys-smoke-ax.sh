@@ -428,7 +428,7 @@ to_a_channel() {
 }
 
 # Opens the Inbox, the keys in its list: the sample's channels with something new. Its first one opens, and is read; it
-# keeps its row, as reading doesn't move the fixture board's version and so the list isn't made again.
+# keeps its row, read, as core's Inbox keeps a read item until its next answer (the fixture board does the same).
 to_the_inbox() {
     key "shift+cmd+i" "opt+cmd+2"
     [[ "$(threads_list)" == "Inbox: "* ]]
