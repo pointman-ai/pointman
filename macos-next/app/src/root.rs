@@ -669,6 +669,10 @@ impl Root {
             self.panels_place = Some(self.place.clone());
         }
         let again = self.panels_place.as_ref() == Some(&place);
+        // VEL-199: gone somewhere else, a kept panel still waiting no longer holds that place's first thread back
+        if self.panels.reopen_in.as_ref() != Some(&place) {
+            self.panels.reopen_in = None;
+        }
         self.items = self.place_items(&place);
         self.place = place;
         self.items_list.reset(self.items.len());
@@ -847,8 +851,11 @@ impl Root {
             // (VEL-95; in the Inbox, VEL-183)
             self.kept = open_item;
         }
-        // a channel opened before core had said what it is (a link's): it's here now
-        if open.is_none() && matches!(self.place, Place::Channel(_)) && !self.items.is_empty() {
+        // a channel opened before core had said what it is (a link's): it's here now. Not while a kept panel waits for its
+        // own thread (VEL-142's `reopen`) on the place it waited from: no thread is open then either, and that place's
+        // first one would take its panel (VEL-199). Gone somewhere since, it opens as ever
+        let waiting = self.panels.reopen.is_some() && self.panels.reopen_in.as_ref() == Some(&self.place);
+        if open.is_none() && !waiting && matches!(self.place, Place::Channel(_)) && !self.items.is_empty() {
             self.open_item(0);
         }
         if let Some(id) = open {
@@ -4688,10 +4695,11 @@ mod tests {
     #[gpui::test]
     fn a_thread_read_in_the_inbox_stays_open_and_keeps_its_keys(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
-        let board = next_board::fixture();
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
-        let thread = read_in_the_inbox(&root, cx);
+        let thread = read_in_the_inbox(&root, &fixture, cx);
         let last = board.borrow().posts(&thread).len() - 1;
         assert!(last > 0, "posts to step through");
         assert!(press(&root, cx, "k"), "k: its newest, picked first or stepped from");
@@ -4707,15 +4715,19 @@ mod tests {
     fn a_side_thread_stays_open_in_a_thread_read_in_the_inbox(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         use next_board::Board as _;
-        let mut post = String::new();
-        let board = next_board::fixture_with(|b| {
-            // the window reads Planning, Today's first, as it opens: Updates is the Inbox's first then
-            post = b.posts("ch_17421").last().expect("a post").id.clone();
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let post = {
+            let mut b = fixture.borrow_mut();
+            // Planning, Today's first, which the window reads as it opens, isn't in the Inbox: Updates is its first
+            b.leave_inbox("ch_28818");
+            let post = b.posts("ch_17421").last().expect("a post").id.clone();
             b.add_side("ch_17421", &post, 2, "james", |i| format!("reply {i}"));
-        });
+            post
+        };
+        let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
-        // opened, its side thread inside, before the board's next looked at: the read takes it out of the list then
+        // opened, its side thread inside, before the board's next looked at: core's answer takes it out of the list then
         let thread = root.update_in(cx, |r, window, cx| {
             assert!(r.run("go.inbox", window, cx) && r.run("list.first", window, cx));
             let thread = r.current_thread().expect("the Inbox's first thread");
@@ -4724,6 +4736,7 @@ mod tests {
             thread
         });
         cx.update(|window, cx| window.draw(cx).clear());
+        fixture.borrow_mut().leave_inbox(&thread);
         look_again(&root, cx);
         cx.update(|window, cx| window.draw(cx).clear());
         root.read_with(cx, |r, _| {
@@ -4746,16 +4759,19 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         use next_board::Board as _;
         let mut posts = std::collections::HashMap::new();
-        let board = next_board::fixture_with(|b| {
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        {
+            let mut b = fixture.borrow_mut();
             for t in b.inbox() {
                 let post = b.posts(&t.id).last().expect("a post").id.clone();
                 b.add_side(&t.id, &post, 2, "james", |i| format!("reply {i}"));
                 posts.insert(t.id, post);
             }
-        });
+        }
+        let board: next_board::SharedBoard = fixture.clone();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
-        let thread = read_in_the_inbox(&root, cx);
+        let thread = read_in_the_inbox(&root, &fixture, cx);
         let post = posts[&thread].clone();
         root.update_in(cx, |r, window, cx| r.open_side(&thread, &post, None, panels::SidePlace::Inside, false, window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
@@ -4808,6 +4824,39 @@ mod tests {
         });
     }
 
+    /// VEL-197: a row opened in the Inbox stays in its list, read, as core keeps it: j goes on from it to the next row,
+    /// not back to the first. The one before the last, so there's a next row whether or not the thread the window read
+    /// as it opened is still in the list.
+    #[gpui::test]
+    fn j_goes_on_from_a_row_read_in_the_inbox(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (ix, opened, next) = root.update_in(cx, |r, window, cx| {
+            assert!(r.run("go.inbox", window, cx));
+            let rows: Vec<String> = r.items.iter().filter_map(|i| i.thread.clone()).collect();
+            assert!(rows.len() >= 3 && r.items.len() == rows.len(), "three threads or more in the Inbox: {rows:?}");
+            let ix = rows.len() - 2;
+            assert!(r.items[ix].unread > 0, "unread before it's opened");
+            r.open_item(ix);
+            r.area = Area::List;
+            window.focus(&r.focus);
+            (ix, rows[ix].clone(), rows[ix + 1].clone())
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        look_again(&root, cx);
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            let row = r.items.iter().position(|i| i.thread.as_deref() == Some(opened.as_str()));
+            assert_eq!(row, Some(ix), "read, it's still in its row");
+            assert_eq!(r.items[ix].unread, 0, "read: no dot");
+            assert_eq!((r.current_thread().as_deref(), r.item_ix), (Some(opened.as_str()), Some(ix)), "open, and picked in the list");
+        });
+        assert!(press(&root, cx, "j"));
+        root.read_with(cx, |r, _| assert_eq!(r.current_thread().as_deref(), Some(next.as_str()), "j: the next row"));
+    }
+
     /// Reloaded with no thread open, the Inbox opens none: its first one would be read though nobody had picked it.
     #[gpui::test]
     fn reload_opens_no_thread_in_the_inbox(cx: &mut TestAppContext) {
@@ -4828,7 +4877,7 @@ mod tests {
 
     /// The Inbox's first thread opened from its list, and the board looked at once it's read: it has left the list and is
     /// open still.
-    fn read_in_the_inbox(root: &gpui::Entity<Root>, cx: &mut gpui::VisualTestContext) -> String {
+    fn read_in_the_inbox(root: &gpui::Entity<Root>, fixture: &std::cell::RefCell<next_board::FixtureBoard>, cx: &mut gpui::VisualTestContext) -> String {
         let thread = root.update_in(cx, |r, window, cx| {
             assert!(r.run("go.inbox", window, cx) && r.run("list.first", window, cx));
             r.area = Area::Thread;
@@ -4836,6 +4885,7 @@ mod tests {
             r.current_thread().expect("the Inbox's first thread")
         });
         cx.update(|window, cx| window.draw(cx).clear());
+        fixture.borrow_mut().leave_inbox(&thread);
         look_again(&root, cx);
         cx.update(|window, cx| window.draw(cx).clear());
         root.read_with(cx, |r, _| {
@@ -4845,8 +4895,8 @@ mod tests {
         thread
     }
 
-    /// The window looks at the board again after a read. A live board's read moves its version; the fixture's doesn't, so
-    /// a change elsewhere does.
+    /// The window looks at the board again after a read, as core's next answer comes in: a change elsewhere, and the
+    /// board looked at.
     fn look_again(root: &gpui::Entity<Root>, cx: &mut gpui::VisualTestContext) {
         root.update(cx, |r, cx| {
             r.board.borrow_mut().create_channel("elsewhere", None).unwrap();
