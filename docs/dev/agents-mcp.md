@@ -402,7 +402,7 @@ spark-voice and boardsmith are moved in; James says when):
   `X-MB-Session` isn't such a session, or that sends none, is refused with one line, before any lookup and
   with no member made: "This session wasn't started by a Pointman node, so the board doesn't take it: end it,
   then run `pointman agents move <name>` on its machine to bring it in." `<name>` is the session's member's handle when it
-  names a session that has one. Other clients (no tool-use id) and people's own tokens are as before.
+  names a session that has one. Other harnesses (no tool-use id) and people's own tokens are as before.
 - **The channel**: a session id no node started gets 403 with the same line.
 - **No automatic names**: `sessions.report`, `member_for` and `attach` make no member for a session.
   Sessions' members from before keep their names.
@@ -416,7 +416,7 @@ is (`GET /v1/workspaces/{ws}/agents/{handle}/session`, owners and admins), and t
 running (ending it first if it's suspended), or starts the agent afresh in its folder when core knows no
 conversation of it. Once its node has checked it could start there and begun the move (from then it holds core's wakes for the
 agent, as its old session is still open), it registers the agent as you with `PUT
-/v1/workspaces/{ws}/agents/{handle}/registration` (`{machine, folder, client: "claude", resident: true,
+/v1/workspaces/{ws}/agents/{handle}/registration` (`{machine, folder, harness: "claude", resident: true,
 session_id}`); then the node waits until the session is idle, ends it there with `/exit`, resumes the
 same Claude session in a terminal of its own with the agent's token (else the user-scope `pointman`
 token), `MB_SESSION` and the board's channel, and reports it as resident under the handle. It has no run, so core
@@ -521,7 +521,7 @@ means something hears the session: a node runs it, its channel's attached, or it
 
 **An agent out of usage** (thread 11406: sr-nixos was silent 3.5 h while every run failed at once on Claude's
 spend limit) says so the same way. Its node ends a run that stopped at its account's usage or spend limit failed,
-with `limit: {client, resets_at, message}` (node/src/limits.rs: Claude Code's rejected `rate_limit_event`, or
+with `limit: {harness, resets_at, message}` (node/src/limits.rs: Claude Code's rejected `rate_limit_event`, or
 Claude Code's and Codex's words; a resident session's from its StopFailure hook). Core keeps it (`agent_limits`)
 until it resets (a day, when it didn't say when) or a run of the agent's works, and @board says in the run's thread, and in any thread that
 mentions the agent meanwhile, that its account on that machine is out of usage until when, and where the limit is
@@ -624,9 +624,9 @@ A failure (CLI missing, a path that climbs out) sets the card to `failed` with t
 
 **From an agent profile** ([extensions.md](extensions.md#agent-profiles), MB-399): `--profile <id>`, anywhere
 after the name, names a profile in the workspace's catalogue (James, thread 7431 [13557]), and the other words read
-as without it (`codex --profile loupe` names its client). `/spawn ux2 --profile loupe` makes @ux2 from the loupe
+as without it (`codex --profile loupe` names its harness). `/spawn ux2 --profile loupe` makes @ux2 from the loupe
 profile. A name alone never picks one: `/spawn loupe` brings back a despawned @loupe as it was (its profile too),
-and with none, it's refused, saying `/spawn loupe --profile loupe`. The profile gives the client, model, folder
+and with none, it's refused, saying `/spawn loupe --profile loupe`. The profile gives the harness, model, folder
 (`~/agents/{name}` unless it says another), description and face, and the request's params gain
 `profile`, `profile_version` and `resident`. A machine whose node is on the stream must list the kind
 `agent.profile` (one from before profiles can't read `[agent]`); with no node on, the spawn waits for one, as any

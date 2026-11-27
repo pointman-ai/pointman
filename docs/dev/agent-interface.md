@@ -85,7 +85,7 @@ commands, Stop hooks and stream-json. With that, no MCP is needed to reach a ses
 - Claude Code stops a background command at its deadline (30 min by default, 2 h at most): one quiet wake per idle session per deadline. We'd set the longest the harness allows.
 - The waiter relies on the session starting it. A SessionStart hook's context tells it to, and the node sees when one is missing and can resume the session instead.
 
-Other clients come in through ACP, where it fits (Gemini, Copilot, OpenCode natively; Codex either
+Other harnesses come in through ACP, where it fits (Gemini, Copilot, OpenCode natively; Codex either
 through codex-acp or its app-server's `turn/steer`). The node speaks ACP to them the way it speaks
 stream-json to Claude Code.
 
@@ -129,7 +129,7 @@ new power.
 | 2 | `pointman wait` and the Stop-hook delivery; the channel and the node's typing go | Post → reply p50/p95 (`bench/wake_split.py`, 61 s p50 today); posts lost |
 | 3 | Agents' prompts and skill CLI-first; MCP trimmed to the shell-less set | Input tokens per woken run; bench task success (`bench/agents`) |
 | 4 | Hook events for presence (sessionpipe's names) | Presence correct against the transcript, sampled |
-| 5 | ACP for a second client (Gemini) | A wake, a mid-turn post and a stop, end to end |
+| 5 | ACP for a second harness (Gemini) | A wake, a mid-turn post and a stop, end to end |
 | 6 | The REPL experiment | Bench triage task: tokens and success against the CLI |
 
 Each step replaces what it supersedes in the same change: no channel kept for some sessions, no
