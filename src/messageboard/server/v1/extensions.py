@@ -298,9 +298,7 @@ def extension_package(ext: str, request: Request, version: str | None = None,
         if version:
             raise ApiError(409, "node_too_old", f"{ext} {version} needs a node {got.manifest.extension.node}: update "
                                                 "this one first", more={"node": got.manifest.extension.node})
-        runs = [v for v in extension_releases.versions(c, member_id=p.member_id).get(ext, [])
-                if _runs(request, _version(c, p, ext, v).manifest)]
-        got = _version(c, p, ext, runs[0]) if runs else None
+        got = next((e for e in _readable(c, p, ext) if _runs(request, e.manifest)), None)
     if got is None and version and (held := _held(c, p, ext, version)):
         raise ApiError(409, "pending_approval" if held == "pending" else "refused",
                        f"{ext} {version} waits for an owner to approve its upgrade" if held == "pending" else
@@ -327,15 +325,23 @@ def extension_package(ext: str, request: Request, version: str | None = None,
         "Content-Disposition": f'attachment; filename="{name}.tar.gz"'})
 
 
-def _runs(request: Request, m) -> bool:
-    """Whether the asking node runs a release, by its `node` range; a caller that doesn't say (an app)
-    takes any."""
+def _node(request: Request) -> str | None:
+    """The asking node's version, from its User-Agent (`pointman/0.6.0`); None for a caller that doesn't say (an app)."""
     said = re.fullmatch(r"pointman/(\d+\.\d+\.\d+)", request.headers.get("user-agent", ""))
-    return said is None or m.works_with(said[1])
+    return said and said[1]
 
 
-def _version(c: sqlite3.Connection, p, ext: str, version: str):
-    return extension_releases.catalogue(c, member_id=p.member_id, only=(ext, version))[ext]
+def _runs(request: Request, m) -> bool:
+    """Whether the asking node runs a release, by its `node` range; a caller that doesn't say takes any."""
+    return (v := _node(request)) is None or m.works_with(v)
+
+
+def _readable(c: sqlite3.Connection, p, ext: str):
+    """Each approved release of `ext`, newest first, as the catalogue reads it: one whose stored manifest core's
+    checks have since tightened is left out, as `catalogue()` leaves it out."""
+    for v in extension_releases.versions(c, member_id=p.member_id).get(ext, []):
+        if (e := extension_releases.catalogue(c, member_id=p.member_id, only=(ext, v)).get(ext)) is not None:
+            yield e
 
 
 def _held(c: sqlite3.Connection, p, ext: str, version: str) -> str | None:
@@ -352,11 +358,16 @@ def extension_versions(ext: str, request: Request, p=Depends(caller), c: sqlite3
     its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does. `pending`: an agent profile's versions
     newer than those that wait for an owner's OK (upgrades.py), newest first, each {version, added: {dependencies,
     rules, capabilities}, persona_changed}; one an owner turned down isn't there, nor one the asking node doesn't run
-    (its `node` range: the package's)."""
-    got = [v for v in extension_releases.versions(c, member_id=p.member_id).get(ext, [])
-           if _runs(request, _version(c, p, ext, v).manifest)]      # only those the asking node runs (AGC-94)
-    if not got or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
+    (its `node` range: the package's), nor one whose stored manifest core can no longer read. A node that runs none
+    of them is a 409, `node_too_old`, that says which node they need."""
+    readable = list(_readable(c, p, ext))
+    if not readable or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
+    got = [e.manifest.extension.version for e in readable if _runs(request, e.manifest)]  # the node's (AGC-94)
+    if not got:
+        need = readable[0].manifest.extension.node
+        raise ApiError(409, "node_too_old", f"every version of {ext} needs pointman {need}; this node is "
+                                            f"{_node(request)}", more={"node": need})
     return {"id": ext, "versions": got, "pending": upgrades.pending(c, member_id=p.member_id).get(ext, [])}
 
 

@@ -425,6 +425,56 @@ def test_the_catalogue_reads_the_newest_first_and_says_a_left_out_one_once(gh, c
     assert said == ["extensions: rota 0.5.0", "extensions: rota 0.6.0"], said
 
 
+def test_a_node_gets_only_the_versions_it_runs(gh):
+    """AGC-94: a node says its version in its User-Agent (`pointman/0.5.0`), and a release whose `[extension] node`
+    leaves it out isn't served to it: neither listed nor the newest package; asked for by name, a 409 that says
+    why. A caller that doesn't say (an app) is served every version, as before."""
+    c, james, mac = gh["client"], gh["james"], gh["env"]["mac"]
+    gh["fake"].releases["pointman-ai/mb-rota"]["v0.7.0"] = {
+        **rota_files("0.7.0"), "extension.toml": rota_files("0.7.0")["extension.toml"].replace(
+            'node = ">=0.1,<1"', 'node = ">=0.6"')}
+    for tag in ("v0.6.0", "v0.7.0"):
+        assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": tag},
+                      headers=james).status_code == 201
+    old, new = {**mac, "User-Agent": "pointman/0.5.0"}, {**mac, "User-Agent": "pointman/0.6.0"}
+    assert versions(c, mac, "rota") == versions(c, new, "rota") == approved("0.7.0", "0.6.0")
+    assert versions(c, old, "rota") == approved("0.6.0")
+    assert c.get("/v1/extensions/rota/package", headers=mac).headers["x-mb-version"] == "0.7.0"
+    assert c.get("/v1/extensions/rota/package", headers=new).headers["x-mb-version"] == "0.7.0"
+    assert c.get("/v1/extensions/rota/package", headers=old).headers["x-mb-version"] == "0.6.0"
+    r = c.get("/v1/extensions/rota/package?version=0.7.0", headers=old)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "node_too_old", r.text
+    assert c.get("/v1/extensions/rota/package?version=0.7.0", headers=new).status_code == 200
+    # every version needs a newer node: the list says so, rather than "not found"
+    conn = db.connect(gh["env"]["data"] / "board.db")
+    conn.execute("DELETE FROM extension_releases WHERE ext = 'rota' AND version = '0.6.0'")
+    r = c.get("/v1/packages/rota/versions", headers=old)
+    assert r.status_code == 409 and "every version of rota needs pointman >=0.6; this node is 0.5.0" in r.text, r.text
+    assert versions(c, new, "rota") == approved("0.7.0")
+
+
+def test_a_release_core_can_no_longer_read_is_left_out_of_its_versions(gh):
+    """AGC-94 (review of PR 237): an old release whose stored manifest core's checks have since refused, beside one
+    it reads, isn't listed, and an old node's fallback to the newest it runs passes it by, rather than a 500."""
+    c, james, mac = gh["client"], gh["james"], gh["env"]["mac"]
+    gh["fake"].releases["pointman-ai/mb-rota"]["v0.7.0"] = {
+        **rota_files("0.7.0"), "extension.toml": rota_files("0.7.0")["extension.toml"].replace(
+            'node = ">=0.1,<1"', 'node = ">=0.6"')}
+    for tag in ("v0.5.0", "v0.6.0", "v0.7.0"):
+        gh["fake"].releases["pointman-ai/mb-rota"].setdefault(tag, rota_files(tag[1:]))
+        assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": tag},
+                      headers=james).status_code == 201
+    conn = db.connect(gh["env"]["data"] / "board.db")
+    conn.execute("UPDATE extension_releases SET manifest = 'not a manifest', sha256 = ? "
+                 "WHERE ext = 'rota' AND version = '0.6.0'", ("a" * 64,))
+    old = {**mac, "User-Agent": "pointman/0.5.0"}
+    assert versions(c, mac, "rota") == approved("0.7.0", "0.5.0")
+    assert versions(c, old, "rota") == approved("0.5.0")
+    r = c.get("/v1/extensions/rota/package", headers=old)
+    assert r.status_code == 200 and r.headers["x-mb-version"] == "0.5.0", r.text
+    assert c.get("/v1/extensions/rota/package?version=0.6.0", headers=old).status_code == 404
+
+
 def test_an_owner_adds_one_by_its_name(gh):
     """`pointman add rota` (James, thread 2255 [3341]): only a name, and core finds its mb-<name> repo on
     an account the workspace installed the App on."""
