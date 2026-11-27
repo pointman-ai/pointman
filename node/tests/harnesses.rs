@@ -134,11 +134,11 @@ async fn pm_add_codex_installs_the_nodes_own_copy_and_core_hears_it() {
             Some("done"),
             Some(
                 "Codex CLI 0.150.0 installed on studio, OpenAI's release build, in \
-                 ~/.local/share/message-board/clients/codex"
+                 ~/.local/share/message-board/harnesses/codex"
             )
         )
     );
-    let prefix = dir.path("home/.local/share/message-board/clients/codex");
+    let prefix = dir.path("home/.local/share/message-board/harnesses/codex");
     assert_eq!(std::fs::read_to_string(prefix.join("bin/codex")).unwrap(), "#!/bin/sh\necho stand-in\n");
     // core heard before the job's end
     assert_eq!(

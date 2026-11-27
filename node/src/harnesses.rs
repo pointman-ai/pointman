@@ -7,7 +7,7 @@
 //!   fully installable without needing prerequisites"), each from its vendor and checked against the sha-256 they
 //!   publish ([`Source`]): Claude Code is Anthropic's native build, set up by its own `claude install`; Codex CLI is
 //!   OpenAI's release binary; Gemini CLI, only on npm, installs with the node's own Node.js (pinned here), never the
-//!   machine's npm. The node's copies live in `~/.local/share/message-board/clients/<name>`, beside its extensions
+//!   machine's npm. The node's copies live in `~/.local/share/message-board/harnesses/<name>`, beside its extensions
 //!   (Claude's in ~/.local/bin, where it updates itself, with a mark there that the node put it). `pm upgrade` moves
 //!   one to its newest; `pm remove` takes away what the node put there and nothing else. A harness the person installed
 //!   themselves shows as installed, and is never updated or removed from here (health's update does it the way it was
@@ -90,7 +90,7 @@ const ASK: Duration = Duration::from_secs(60);
 /// Node.js for harnesses only on npm (Gemini CLI): this version's official build, each sha-256 from its SHASUMS256.txt.
 const NODE_JS: &str = "v24.22.1";
 
-/// The file in the node's copy that says the version of a release binary, and the mark in `clients/claude` that the
+/// The file in the node's copy that says the version of a release binary, and the mark in `harnesses/claude` that the
 /// node ran Claude's own installer (its version).
 const VERSION: &str = "version";
 const NATIVE: &str = "native";
@@ -116,9 +116,19 @@ pub fn add_hint(name: &str, machine: &str) -> String {
     format!("`pm add {name} --nodes {machine}` installs it")
 }
 
-/// Where the node keeps its own copies: `clients/` beside its extensions.
+/// Where the node keeps its own copies: `harnesses/` beside its extensions.
 pub fn dir_in(home: &Path) -> PathBuf {
-    home.join(".local/share/message-board/clients")
+    home.join(".local/share/message-board/harnesses")
+}
+
+/// Remove in 0.7. Move the installed programs once, without replacing an existing directory.
+pub fn move_program_directory(home: &Path) -> std::io::Result<()> {
+    let dest = dir_in(home);
+    let old = dest.with_file_name("clients");
+    if old.is_dir() && dest.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        std::fs::rename(old, dest)?;
+    }
+    Ok(())
 }
 
 /// This machine as Node.js names its builds: `darwin-arm64`.
@@ -1079,6 +1089,23 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
     use serde_json::json;
 
     #[test]
+    fn program_directory_moves_only_when_destination_is_absent() {
+        let s = scratch("move-programs");
+        let old = dir_in(&s.home).with_file_name("clients");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("program"), "old").unwrap();
+        move_program_directory(&s.home).unwrap();
+        let dest = dir_in(&s.home);
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(dest.join("program")).unwrap(), "old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("program"), "another").unwrap();
+        move_program_directory(&s.home).unwrap();
+        assert_eq!(std::fs::read_to_string(old.join("program")).unwrap(), "another");
+        assert_eq!(std::fs::read_to_string(dest.join("program")).unwrap(), "old");
+    }
+
+    #[test]
     fn the_node_installs_codex_from_openai_s_release_and_reports_it() {
         let s = scratch("install");
         assert_eq!(installed(&s), [], "nothing here yet");
@@ -1089,7 +1116,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let said = install(&s, "codex", "nixos").unwrap();
         assert_eq!(
             said,
-            "Codex CLI 0.150.0 installed on nixos, OpenAI's release build, in ~/.local/share/message-board/clients/codex"
+            "Codex CLI 0.150.0 installed on nixos, OpenAI's release build, in ~/.local/share/message-board/harnesses/codex"
         );
         // the release's program, as the node's own copy
         assert_eq!(std::fs::read_to_string(s.ours("codex")).unwrap(), "#!/bin/sh\necho codex 0.150.0\n");
@@ -1173,7 +1200,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let said = install(&s, "gemini", "nixos").unwrap();
         assert_eq!(
             said,
-            "Gemini CLI 0.62.0 installed on nixos, from npm with the node's own Node.js, in ~/.local/share/message-board/clients/gemini"
+            "Gemini CLI 0.62.0 installed on nixos, from npm with the node's own Node.js, in ~/.local/share/message-board/harnesses/gemini"
         );
         let node = s.runtimes().join("node");
         let prefix = s.dir.join("gemini");
@@ -1224,7 +1251,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         };
         let url = format!("file://{}/{{goplatform}}.json", sources.display());
         publish("1.5.14", b"#!/bin/sh\necho one\n", None);
-        let at = "~/.local/share/message-board/clients/antigravity";
+        let at = "~/.local/share/message-board/harnesses/antigravity";
         assert_eq!(
             updater(&s, &c, &url, "antigravity", "nixos").unwrap(),
             format!("Antigravity CLI 1.5.14 installed on nixos, from its maker's update manifest, in {at}")
@@ -1267,7 +1294,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let said = pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap();
         assert_eq!(
             said,
-            "Mistral Vibe 3.1.0 installed on studio, from PyPI with the node's own uv, in ~/.local/share/message-board/clients/vibe"
+            "Mistral Vibe 3.1.0 installed on studio, from PyPI with the node's own uv, in ~/.local/share/message-board/harnesses/vibe"
         );
         let folder = s.dir.join("vibe");
         let at = |d: &str| folder.join(d).display().to_string();
@@ -1464,7 +1491,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let installs: Vec<String> = [a.1, b.1].into_iter().flatten().collect();
         assert_eq!(
             installs,
-            ["Codex CLI 0.150.0 installed on air, OpenAI's release build, in ~/.local/share/message-board/clients/codex"]
+            ["Codex CLI 0.150.0 installed on air, OpenAI's release build, in ~/.local/share/message-board/harnesses/codex"]
         );
         assert!(heard.has_changed().unwrap(), "what's installed is looked at again, and health reports");
         // there now: nothing downloaded

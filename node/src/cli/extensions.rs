@@ -1019,54 +1019,33 @@ fn is_profile(root: &Path) -> bool {
     Manifest::load(root).is_ok_and(|m| m.agent.is_some())
 }
 
-/// The installed harness releases the startup migration needs to replace.
-pub(crate) fn legacy_harnesses(dir: &Path, state: &Path) -> Vec<(String, String)> {
-    crate::extensions::turned_on(dir, &state.join("extensions"), &[]).into_iter().filter_map(|id| {
-        let detect = |dir: &Path, id: &str| {
-            let root = crate::behaviors::find(dir, id)?;
-            if root == dir.join(id) {
-                return None; // never replace a development copy
-            }
-            let manifest: toml::Table = std::fs::read_to_string(root.join("extension.toml")).ok()?.parse().ok()?;
-            if manifest.contains_key("client") && !manifest.contains_key("harness") {
-                return root.file_name()?.to_str().map(str::to_string);
-            }
-            None
-        };
-        let previous = crate::guarded::extension(dir, &id, detect).flatten()?;
-        Some((id, previous))
-    }).collect()
-}
-
-/// Replace old releases once core has heard this node's version.
-pub(crate) fn upgrade_legacy_harnesses(
-    server: &str,
-    token: &str,
-    dir: &Path,
-    state: &Path,
-    upgrades: Vec<(String, String)>,
-) {
+/// Replace refused release manifests before the node advertises its jobs. Core selects a release
+/// compatible with the version in Raw's User-Agent, and from_core checks it before putting it in place.
+pub(crate) fn upgrade_refused_extensions(server: &str, token: &str, dir: &Path, state: &Path) {
     let wanted = requirements(state);
-    for (id, previous) in upgrades {
-        if crate::behaviors::find(dir, &id).is_some_and(|root| crate::harnessmanifest::is_harness(&root)) {
-            continue; // an install job already replaced it
-        }
+    for id in crate::extensions::turned_on(dir, &state.join("extensions"), &[]) {
+        let refused = |dir: &Path, id: &str| {
+            let root = crate::behaviors::find(dir, id)?;
+            if root == dir.join(id) || Manifest::load(&root).is_ok() {
+                return None;
+            }
+            root.file_name()?.to_str().filter(|v| version::valid(v)).map(str::to_string)
+        };
+        let Some(previous) = crate::guarded::extension(dir, &id, refused).flatten() else { continue };
         let upgrade = || -> Result<()> {
             let raw = Raw::new(server, token)?;
             let pick = resolve(&raw, &id, wanted.get(&id).map(String::as_str))?;
-            let (got, _) = from_core_checked(&raw, &id, dir, state, pick.as_deref(), |path, version| {
+            let (got, _) = from_core_checked(&raw, &id, dir, state, pick.as_deref(), |_, version| {
                 if !version::cmp(version, &previous).is_gt() {
                     bail!("core has no newer release");
                 }
-                let manifest = std::fs::read_to_string(path.join("extension.toml"))?;
-                crate::harnessmanifest::Manifest::parse(&manifest).map_err(anyhow::Error::msg)?;
                 Ok(())
             })?;
-            tracing::info!("{id}: upgraded harness {previous} → {}", got.version());
+            tracing::info!("{id}: upgraded extension {previous} → {}", got.version());
             Ok(())
         };
         if let Err(e) = upgrade() {
-            tracing::warn!("{id}: couldn't upgrade its harness: {e:#}");
+            tracing::warn!("{id}: couldn't upgrade its refused manifest: {e:#}");
         }
     }
     crate::harnessmanifest::forget();
@@ -1146,12 +1125,6 @@ fn from_core_checked(
         }
         if got.version() != got_version {
             bail!("the package is {id} {}, not {got_version}", got.version());
-        }
-        if let Some(range) = &got.extension.node {
-            let node = crate::proto::VERSION;
-            if version::in_range(node, range) != Some(true) {
-                bail!("{id} {got_version} needs node {range}; this is {node}");
-            }
         }
         check(&tmp, &got_version)?;
         if let Some(cmd) = runs_binary(&got) {

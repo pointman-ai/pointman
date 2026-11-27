@@ -1078,7 +1078,7 @@ fn upgrade_installs_a_harnesses_program_from_its_new_package() {
         core.set("GET /v1/packages/toyb/versions", approved(all));
         core.set("GET /v1/extensions/toyb/package", bytes(pack(&manifest, "toyb"), v, "x.tar.gz"));
     };
-    let ours = m.dir.join("home/.local/share/message-board/clients/toyb/bin/toyb");
+    let ours = m.dir.join("home/.local/share/message-board/harnesses/toyb/bin/toyb");
     release("0.1.1", &["0.1.1"], "old");
     let (code, out, err) = m.pointman(&["add", "toyb", "--nodes", "studio"]);
     assert_eq!(code, 0, "{out}{err}");

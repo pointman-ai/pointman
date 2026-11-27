@@ -127,7 +127,6 @@ struct State {
     /// What the node takes, said in `hello` and `update`; `offered` counts its changes.
     offer: Offer,
     offered: u64,
-    upgrading_harnesses: bool,
     /// Where `term` and `term_ctl` frames from core go (the terminals), once someone takes them.
     terminals: Option<mpsc::UnboundedSender<Value>>,
     /// Where `pane` and `pane_ctl` frames go (the extensions' panes).
@@ -145,19 +144,6 @@ struct State {
     refused: Option<Refused>,
     /// Where `notes` and `syncs` frames go: what the extensions read from core changed (extensions, VEL-9).
     changes: Option<mpsc::UnboundedSender<Changed>>,
-}
-
-impl State {
-    fn wire_offer(&self) -> std::borrow::Cow<'_, Offer> {
-        if !self.upgrading_harnesses {
-            return std::borrow::Cow::Borrowed(&self.offer);
-        }
-        let mut offer = self.offer.clone();
-        offer.kinds.retain(|k| {
-            !matches!(k.as_str(), "agent.wake" | "spawn" | crate::profiles::KIND | crate::harnesses::INSTALL_KIND)
-        });
-        std::borrow::Cow::Owned(offer)
-    }
 }
 
 /// What a `vault` frame does ([`Stream::on_vault_frames`]).
@@ -293,8 +279,7 @@ impl Stream {
     pub(crate) fn hello(&self, name: &str, machine: &str) -> (String, u64) {
         let hosted = self.hosted.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
         let st = self.state.lock().unwrap();
-        let offer = st.wire_offer();
-        let mut hello = Hello::new(name, machine, &offer);
+        let mut hello = Hello::new(name, machine, &st.offer);
         hello.calls = hosted;
         hello.run_steps = self.run_steps.lock().unwrap().iter().copied().collect();
         (encode(pb::NodeHelloFrame::from(&hello)), st.offered)
@@ -436,24 +421,8 @@ impl Stream {
             st.offer.harnesses = c;
         }
         let sent = self.offer_changed(&mut st);
-        let offer = st.wire_offer().into_owned();
-        info!("now taking {:?}{}", offer.kinds, if sent { "" } else { " (core hears at the next connect)" });
-        (offer, sent)
-    }
-
-    pub fn hold_harness_upgrade(&self) {
-        self.state.lock().unwrap().upgrading_harnesses = true;
-    }
-
-    pub fn upgrading_harnesses(&self) -> bool {
-        self.state.lock().unwrap().upgrading_harnesses
-    }
-
-    pub fn finish_harness_upgrade(&self, harnesses: Vec<crate::harnesses::Installed>) {
-        let mut st = self.state.lock().unwrap();
-        st.upgrading_harnesses = false;
-        st.offer.harnesses = harnesses;
-        self.offer_changed(&mut st);
+        info!("now taking {:?}{}", st.offer.kinds, if sent { "" } else { " (core hears at the next connect)" });
+        (st.offer.clone(), sent)
     }
 
     /// What the node says of its machine's settings changed (nodesettings.rs, MB-782): core hears at once, in an
@@ -467,7 +436,7 @@ impl Stream {
     /// The offer changed: counted, so a connection whose hello said an older one hears it, and sent if one is up.
     fn offer_changed(&self, st: &mut State) -> bool {
         st.offered += 1;
-        let frame = encode(pb::UpdateFrame::from(&Update::new(&st.wire_offer())));
+        let frame = encode(pb::UpdateFrame::from(&Update::new(&st.offer)));
         let n = frame.len();
         let sent = st.tx.as_ref().is_some_and(|tx| tx.send(frame).is_ok());
         if sent {
@@ -585,7 +554,7 @@ impl Stream {
         let mut st = self.state.lock().unwrap();
         self.queued.store(0, Ordering::Relaxed);
         if st.offered != said {
-            let frame = encode(pb::UpdateFrame::from(&Update::new(&st.wire_offer())));
+            let frame = encode(pb::UpdateFrame::from(&Update::new(&st.offer)));
             self.queued.fetch_add(frame.len(), Ordering::Relaxed);
             let _ = tx.send(frame);
         }
@@ -1269,27 +1238,6 @@ mod tests {
         let (_, sent) = s.change_offer(OfferChange { kinds: Some(vec![]), ..Default::default() });
         assert!(sent);
         assert_eq!(rx.try_recv().unwrap(), r#"{"update":{"offer":{}}}"#);
-    }
-
-    #[test]
-    fn hello_and_updates_hold_wakes_until_harness_upgrade_finishes() {
-        let kinds = || vec!["node_ping".into(), "agent.wake".into(), "spawn".into()];
-        let s = Stream::new(Offer { kinds: kinds(), ..Default::default() });
-        s.hold_harness_upgrade();
-        let (hello, said) = s.hello("studio", "studio");
-        let hello = Stream::today_for_test(&hello);
-        assert_eq!(hello["version"], crate::proto::VERSION);
-        assert_eq!(hello["kinds"], json!(["node_ping"]));
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        s.attach(tx, said);
-        s.change_offer(OfferChange { kinds: Some(kinds()), ..Default::default() });
-        assert_eq!(Stream::today_for_test(&rx.try_recv().unwrap())["kinds"], json!(["node_ping"]));
-        s.finish_harness_upgrade(vec![crate::harnesses::Installed {
-            id: "toy".into(), version: "1.0.0".into(), how: "pointman".into(),
-        }]);
-        let update = Stream::today_for_test(&rx.try_recv().unwrap());
-        assert_eq!(update["kinds"], json!(["node_ping", "agent.wake", "spawn"]));
-        assert_eq!(update["harnesses"][0]["id"], "toy");
     }
 
     #[tokio::test]

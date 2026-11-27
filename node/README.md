@@ -275,7 +275,7 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
 - **Harnesses aren't in it** (James, thread 10399 [10869]): a wake runs on any harness installed here
   (`src/harnesses.rs`): the claude `--claude-bin` names, the person's own (PATH, Homebrew, `~/.local/bin`,
   Claude's own installer), else the node's copy from `pm add codex` (npm's package in
-  `~/.local/share/message-board/clients/<name>`). One that isn't installed is refused with
+  `~/.local/share/message-board/harnesses/<name>`). One that isn't installed is refused with
   `pm add <harness> --nodes <machine>`. The node tells core which it has in its hello and updates
   (`harnesses`), so core knows which spawns and wakes the node can take.
 - **Each harness is its spec** (AGC-16, `src/harnessspec.rs`): Claude Code's (`src/claude.rs`), Codex CLI's

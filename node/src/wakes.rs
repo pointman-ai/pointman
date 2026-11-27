@@ -2144,9 +2144,6 @@ impl Waker {
     /// owner-only when `write`; else only its path) and its command line. Reads files, so it runs off the
     /// runtime's threads.
     fn configure(&self, wake: Wake, write: bool, token_later: bool) -> Result<Configured, String> {
-        if self.stream.upgrading_harnesses() {
-            return Err("this node is installing its harness updates".into());
-        }
         let mut wake = wake;
         let allow = Allow::load(&self.opts.allow_file)?;
         let folder = agent_folder(&wake.folder)?;

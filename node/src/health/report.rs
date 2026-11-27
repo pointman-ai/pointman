@@ -883,12 +883,14 @@ pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
         let m = match manifest(extensions_dir, &id) {
             Some(Ok(m)) => m,
             Some(Err(e)) => {
-                if let Some(key) = e.downcast_ref::<crate::extensions::manifest::UnknownManifestKey>() {
-                    out.push(Part::new(format!("extension/{id}"), "extension")
-                        .name(&key.name)
-                        .state("failing")
-                        .why(Some(key.to_string())));
-                }
+                let (name, why) = match e.downcast_ref::<crate::extensions::manifest::UnknownManifestKey>() {
+                    Some(key) => (key.name.as_str(), key.to_string()),
+                    None => (id.as_str(), format!("{e:#}")),
+                };
+                out.push(Part::new(format!("extension/{id}"), "extension")
+                    .name(name)
+                    .state("failing")
+                    .why(Some(why)));
                 continue;
             }
             None => continue,
@@ -1382,6 +1384,10 @@ mod tests {
                 format!("[extension]\nid = \"{table}\"\nname = \"Named {table}\"\nversion = \"0.1.0\"\n[{table}]\nunknown = true\n"),
             ).unwrap();
         }
+        let root = ext.join("root/0.1.0");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("extension.toml"),
+            "[extension]\nid = \"root\"\nname = \"Named root\"\nversion = \"0.1.0\"\n[unrecognized]\n").unwrap();
         let parts = h.check(false).await;
         for table in ["agent", "behavior", "sessions"] {
             let part = parts.iter().find(|p| p["id"] == format!("extension/{table}")).unwrap();
@@ -1389,6 +1395,9 @@ mod tests {
             assert_eq!(part["name"], format!("Named {table}"), "{part}");
             assert_eq!(part["why"], format!("Named {table}: unknown manifest key {table}.unknown"), "{part}");
         }
+        let root = parts.iter().find(|p| p["id"] == "extension/root").unwrap();
+        assert_eq!(root["state"], "failing", "{root}");
+        assert_eq!(root["why"], "Named root: unknown manifest key unrecognized", "{root}");
         assert!(crate::behaviors::installed(&ext, &h.o.extension_state).is_empty());
         assert!(crate::profiles::load(&ext, &h.o.extension_state, "agent").unwrap_err().contains("agent.unknown"));
     }

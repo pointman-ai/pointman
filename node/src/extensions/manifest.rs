@@ -1,6 +1,6 @@
 //! An extension's `extension.toml`, as much of it as the node uses (docs/dev/extensions.md). Core's
 //! catalogue checks every manifest strictly (manifest.py) before a node ever sees it, so here
-//! unknown fields outside the agent tables are let through.
+//! validate the root keys and the tables that decide how agents run.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -21,16 +21,25 @@ pub(crate) struct UnknownManifestKey {
 
 impl std::fmt::Display for UnknownManifestKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: unknown manifest key {}.{}", self.name, self.table, self.key)
+        write!(f, "{}: unknown manifest key ", self.name)?;
+        if !self.table.is_empty() {
+            write!(f, "{}.", self.table)?;
+        }
+        f.write_str(&self.key)
     }
 }
 
 impl std::error::Error for UnknownManifestKey {}
 
-/// Check agent tables even for readers that need only one part of the manifest.
+/// Check manifest keys even for readers that need only one part of the manifest.
 pub(crate) fn parse_checked<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
     let manifest: toml::Table = toml::from_str(text)?;
     const TABLES: &[(&str, &[&str])] = &[
+        (
+            "",
+            &["extension", "run", "detect", "permissions", "settings", "commands", "tools", "events", "files", "mcp",
+              "links", "behavior", "harness", "agent", "dependencies", "sessions", "credentials", "panels", "panes", "today"],
+        ),
         ("behavior", &["skill", "harnesses", "files"]),
         ("sessions", &["harnesses", "env", "path"]),
         (
@@ -39,8 +48,8 @@ pub(crate) fn parse_checked<T: serde::de::DeserializeOwned>(text: &str) -> Resul
         ),
     ];
     for &(table, keys) in TABLES {
-        let Some(key) = manifest.get(table).and_then(toml::Value::as_table)
-            .and_then(|fields| fields.keys().find(|k| !keys.contains(&k.as_str()))) else { continue };
+        let fields = if table.is_empty() { Some(&manifest) } else { manifest.get(table).and_then(toml::Value::as_table) };
+        let Some(key) = fields.and_then(|fields| fields.keys().find(|k| !keys.contains(&k.as_str()))) else { continue };
         let extension = manifest.get("extension");
         let name = ["name", "id"]
             .iter()
@@ -85,6 +94,8 @@ pub struct Manifest {
     pub mcp: Option<toml::Value>,
     #[serde(default)]
     pub behavior: Option<toml::Value>,
+    #[serde(default)]
+    harness: Option<toml::Value>,
     /// An agent profile's (AP1, MB-399): its persona and defaults for agents spawned from it (profiles.rs).
     #[serde(default)]
     pub agent: Option<toml::Value>,
@@ -340,6 +351,15 @@ impl Manifest {
         }
         if !super::version::valid(&m.extension.version) {
             bail!("{:?} isn't a version", m.extension.version);
+        }
+        if let Some(range) = &m.extension.node {
+            let node = crate::proto::VERSION;
+            if super::version::in_range(node, range) != Some(true) {
+                bail!("{} {} needs node {range}; this is {node}", m.id(), m.version());
+            }
+        }
+        if m.harness.is_some() {
+            crate::harnessmanifest::Manifest::parse(&text).map_err(anyhow::Error::msg)?;
         }
         Ok(m)
     }
