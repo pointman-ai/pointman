@@ -4082,6 +4082,10 @@ impl Board for FixtureBoard {
         // VEL-160: what's waiting on you stays, as core keeps it: reading a thread zeroes its counts only
         self.needs_kept();
         if let Some(t) = self.channels.iter_mut().find(|t| t.id == thread) {
+            // VEL-197 probe: only the version line, as a live board's read moves its version
+            if t.unread > 0 || t.mentions > 0 {
+                self.changes += 1;
+            }
             t.unread = 0;
             t.mentions = 0;
         }
