@@ -145,6 +145,15 @@ enum RefText {
     }
 }
 
+extension View {
+    /// A row's words, when the row itself opens what they're about: their links are drawn, and a tap on one is the row's (a link
+    /// took it, and opened a profile or a web page). What they name is in the row's menu. A clear shape takes the words' taps in
+    /// their place: with nothing there, the author's name or face beside them did.
+    func linksUntapped() -> some View {
+        allowsHitTesting(false).background { Color.clear.contentShape(Rectangle()) }
+    }
+}
+
 /// Names in a card's line that open what they name (MB-660), as PeopleLinks does for people: each the first time it's
 /// there, after the one before it; a name with no link stays words.
 enum RefLinks {
@@ -216,7 +225,7 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .task: "checklist"
         case .member: "person.crop.circle"
-        case .channel: "bubble.left.and.bubble.right"
+        case .channel: Replies.channelSymbol
         case .thread: "text.bubble"
         case .post: "text.bubble"
         case .file: "doc"
@@ -401,10 +410,10 @@ struct RefTarget: Hashable {
         return RefTarget(name.map { $0.isEmpty ? at : $0 } ?? at, Ref.member(handle), symbol: RefKind.member.glyph)
     }
 
-    /// a channel, by its title; a DM by its people's names
-    static func channel(_ id: Int, title: String?) -> RefTarget {
+    /// a channel, by its title; a DM by its people's names, with a message's bubble where the caller knows it's one
+    static func channel(_ id: Int, title: String?, dm: Bool = false) -> RefTarget {
         RefTarget(title.map { $0.isEmpty ? "channel \(id)" : "“\($0)”" } ?? "channel \(id)", Ref.channel(id),
-                  symbol: RefKind.channel.glyph)
+                  symbol: dm ? "bubble.left" : RefKind.channel.glyph)
     }
 }
 
