@@ -329,6 +329,15 @@ async fn refused_extensions_upgrade_before_the_first_wake() {
         dir.path("ext/guide/0.1.0/extension.toml"),
         guide.replace("0.2.0", "0.1.0").replace(">=0.6,<1", ">=0.1,<1").replace("harnesses =", "clients ="),
     ).unwrap();
+    // The host skips the failed 0.3 and the out-of-range 0.4, leaving the legacy 0.1 to upgrade.
+    for version in ["0.3.0", "0.4.0"] {
+        let root = dir.path(&format!("ext/guide/{version}"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("extension.toml"), guide.replace("0.2.0", version)).unwrap();
+    }
+    std::fs::create_dir_all(dir.path("state/extensions")).unwrap();
+    std::fs::write(dir.path("state/extensions/requirements.json"), r#"{"guide": ">=0.1,<0.4"}"#).unwrap();
+    std::fs::write(dir.path("state/extensions/failed.json"), r#"{"guide": {"0.3.0": "failed before restart"}}"#).unwrap();
     let program = dir.path("home/.local/share/message-board/clients/toy/bin/toy");
     std::fs::write(
         &program,
@@ -341,6 +350,10 @@ async fn refused_extensions_upgrade_before_the_first_wake() {
     let mut core = Mock::start(Opts::default()).await;
     let front = Front::start(core.addr).await;
     front.set("GET /v1/extensions/toy/package", served_package("0.2.0", packed(&[("extension.toml", manifest)])));
+    front.set("GET /v1/packages/guide/versions", answer(json!({"versions": [
+        {"version": "0.4.0", "state": "STATE_APPROVED"},
+        {"version": "0.2.0", "state": "STATE_APPROVED"}
+    ]})));
     front.set("GET /v1/extensions/guide/package", served_package("0.2.0",
         packed(&[("extension.toml", guide), ("SKILL.md", "Check twice.")])));
     let tools = dir.path("tools");
@@ -365,6 +378,9 @@ async fn refused_extensions_upgrade_before_the_first_wake() {
                 && agent.as_deref() == Some("pointman/0.6.0")
         }), "{requests:?}");
     }
+    assert!(requests.iter().any(|(request, _)| {
+        request.starts_with("GET /v1/extensions/guide/package?") && request.ends_with("&version=0.2.0")
+    }), "{requests:?}");
 
     let wake = json!({"run_id": 800, "handle": "scout", "channel": 9, "folder": dir.path("work"),
         "harness": "toy", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},

@@ -1023,9 +1023,11 @@ fn is_profile(root: &Path) -> bool {
 /// compatible with the version in Raw's User-Agent, and from_core checks it before putting it in place.
 pub(crate) fn upgrade_refused_extensions(server: &str, token: &str, dir: &Path, state: &Path) {
     let wanted = requirements(state);
-    for id in crate::extensions::turned_on(dir, &state.join("extensions"), &[]) {
-        let refused = |dir: &Path, id: &str| {
-            let root = crate::behaviors::find(dir, id)?;
+    let ext_state = state.join("extensions");
+    for id in crate::extensions::turned_on(dir, &ext_state, &[]) {
+        let ext_state = ext_state.clone();
+        let refused = move |dir: &Path, id: &str| {
+            let root = crate::extensions::root_in(dir, &ext_state, id)?;
             if root == dir.join(id) || Manifest::load(&root).is_ok() {
                 return None;
             }

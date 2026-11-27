@@ -521,7 +521,8 @@ pub fn turned_on(dir: &Path, state: &Path, configured: &[String]) -> Vec<String>
     out
 }
 
-fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
+/// The installed candidate for the host, before reading its manifest.
+pub(crate) fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
     let base = dir.join(id);
     if base.join("extension.toml").exists() {
         return Some(base);
