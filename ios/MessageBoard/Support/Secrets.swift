@@ -317,6 +317,11 @@ struct SecretSheet: View {
     @State private var pane: PaneRequest?
     /// Save the Sign-in's key (form.save_sign_in): Save, as its button would
     @State private var signInSave = 0
+    #if os(macOS)
+    /// the form's keys (keys.toml's form.*) while it's up (formKey), for events in its own window only (`home`)
+    @State private var monitor: Any?
+    @State private var home = WorkflowWindow()
+    #endif
 
     private var canStore: Bool {
         if let form = draft.form?.form {
@@ -418,13 +423,22 @@ struct SecretSheet: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Tone.warm.opacity(0.5)))
         .onExitCommand { cancel() }
-        .formKeys(formKey)
+        .background(WorkflowWindowReader(into: home))
+        .onAppear { monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [home] e in
+            // only its own window's: a monitor a closed form left behind takes nothing
+            guard let w = home.window, w.isVisible, e.window === w else { return e }
+            return formKey(e) ? nil : e
+        } }
+        .onDisappear(perform: stopKeys)
         .accessibilityIdentifier("secret-form")
     }
 
-    /// A value's keys act on this form's rows while its cursor is in it; Save while Sign in yourself's page
+    /// The form's keys (keys.toml's form.*) that take ⌘ or ⌃, typing in a field too: a local monitor, as the workflow
+    /// editor's are. A value's keys act on this form's rows while its cursor is in it; Save while Sign in yourself's page
     /// is open beside it, where the cursor is. True when it took the key.
-    private func formKey(_ id: String) -> Bool {
+    private func formKey(_ e: NSEvent) -> Bool {
+        guard !e.modifierFlags.intersection([.command, .control]).isEmpty,
+              case .act(let id) = Keys.shared.pressed(in: "form", e) else { return false }
         switch id {
         case "form.add_value":
             guard hasCursor, draft.rows?.canAdd == true else { return false }
@@ -441,6 +455,11 @@ struct SecretSheet: View {
         default: return false
         }
         return true
+    }
+
+    private func stopKeys() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
     }
     #endif
 
@@ -1234,40 +1253,6 @@ struct SignInPaneView: View {
 }
 #endif
 
-#if os(macOS)
-/// A form's keys (keys.toml's form.*) that take ⌘ or ⌃, typing in a field too: a local monitor, as the workflow editor's
-/// are, for events in its own window only. `act` says whether it took the key.
-private struct FormKeys: ViewModifier {
-    let act: (String) -> Bool
-    @State private var monitor: Any?
-    @State private var home = WorkflowWindow()
-
-    func body(content: Content) -> some View {
-        content
-            .background(WorkflowWindowReader(into: home))
-            .onAppear { monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [home] e in
-                // only its own window's: a monitor a closed form left behind takes nothing
-                guard let w = home.window, w.isVisible, e.window === w, !e.modifierFlags.intersection([.command, .control]).isEmpty,
-                      case .act(let id) = Keys.shared.pressed(in: "form", e) else { return e }
-                return act(id) ? nil : e
-            } }
-            .onDisappear {
-                if let monitor { NSEvent.removeMonitor(monitor) }
-                monitor = nil
-            }
-    }
-}
-
-extension View {
-    func formKeys(_ act: @escaping (String) -> Bool) -> some View { modifier(FormKeys(act: act)) }
-}
-#endif
-
-extension Notification.Name {
-    /// Return on the Mac's selected post, for its form's Continue (MB-935): `object` is its id.
-    static let askedFormKey = Notification.Name("askedFormKey")
-}
-
 /// An agent's form (ask_secret, MB-67/68; MB-935): its title, why, and Continue, which opens it (AskedForm) and stores it
 /// as the answer to this request. Core then gives the agent access and replies to wake it. Once stored, the card says who
 /// added it, and whoever did can Change it: a new version, its fields empty.
@@ -1305,21 +1290,8 @@ struct SecretRequestCard: View {
             .padding(10)
             .frame(maxWidth: 520, alignment: .leading)
             .statusCard(open ? Tone.warm : Tone.done, quiet: !open)
-            #if os(macOS)
-            if let form {                                   // in place, so the rest of the app stays free
-                AskedForm(typed: form, request: request) { self.form = nil }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            #endif
         }
-        #if os(macOS)
-        .animation(.easeOut(duration: 0.15), value: form == nil)
-        .onReceive(NotificationCenter.default.publisher(for: .askedFormKey)) { note in
-            if note.object as? Int == message.id { show() }
-        }
-        #else
         .sheet(item: $form) { AskedForm(typed: $0, request: request) { form = nil } }
-        #endif
     }
 
     private func button(_ label: String) -> some View {
@@ -1328,9 +1300,6 @@ struct SecretRequestCard: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityLabel("\(label): \(request.shown)")
             .accessibilityIdentifier("secret-request-\(label.lowercased())")
-            #if os(macOS)
-            .help(label == "Continue" ? "Continue (↩ on the selected post)" : "Store a new version")
-            #endif
     }
 
     private func show() {

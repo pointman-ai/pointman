@@ -1,8 +1,8 @@
 import SwiftUI
 
 // An agent's asked form (ask_secret; MB-935, James's pick A, channel 649 [76830]): its card's Continue opens one large
-// field per value, its label above it, and "When to use" last, a note agents read. Cancel · title · Done. A sheet on the
-// phone; on the Mac in place under its card. `/secrets add` and an extension's `add` keep SecretSheet. Shared with the Mac.
+// field per value, its label above it, and "When to use" last, a note agents read. Cancel · title · Done. A sheet, on
+// iPhone and iPad. `/secrets add` and an extension's `add` keep SecretSheet.
 
 /// What's typed in an agent's form, and how storing it goes, kept by its post (AppModel.askedForms): closed before Done, it
 /// opens as it was until the app quits. In memory only, never saved: the values are secrets.
@@ -94,35 +94,15 @@ struct AskedForm: View {
     @FocusState private var focus: String?
 
     var body: some View {
-        #if os(macOS)
-        VStack(spacing: 0) {
-            HStack(spacing: Space.m) {
-                Button("Cancel", action: close).help("Cancel (Esc)").accessibilityIdentifier("asked-cancel")
-                Text(request.shown).font(.headline).lineLimit(1).frame(maxWidth: .infinity)
-                doneButton.inkButton().help(Keys.shared.hint("Done", "form.done"))
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            Divider()
-            fields
-        }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).stroke(Tone.warm.opacity(0.5)))
-        .frame(maxWidth: 520)
-        .onExitCommand(perform: close)
-        .formKeys { id in
-            guard id == "form.done", focus != nil else { return false }
-            done()
-            return true
-        }
-        .accessibilityIdentifier("asked-form")
-        #else
         NavigationStack {
             VStack(spacing: 0) {
                 trouble.padding(.horizontal, Space.l)    // above what scrolls, so it's seen from any field
                 ScrollView { fields }.scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle(request.shown)
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: close).keyboardShortcut(.cancelAction).accessibilityIdentifier("asked-cancel")
@@ -130,7 +110,6 @@ struct AskedForm: View {
                 ToolbarItem(placement: .confirmationAction) { doneButton.keyboardShortcut(.return, modifiers: .command) }
             }
         }
-        #endif
     }
 
     @ViewBuilder private var doneButton: some View {
@@ -147,9 +126,6 @@ struct AskedForm: View {
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: Space.l) {
-            #if os(macOS)
-            trouble
-            #endif
             ForEach(typed.fields, id: \.name, content: field)
             Text(request.sealedLine).font(.caption).foregroundStyle(.secondary)
             labelled("When to use (optional, 300 characters)", "", spoken: "When to use, optional, 300 characters",
@@ -160,11 +136,6 @@ struct AskedForm: View {
             Text("Agents read this, and it's posted in the thread. It isn't sealed.").font(.caption).foregroundStyle(.secondary)
                 .padding(.top, Space.xs - Space.l)
                 .accessibilityHidden(true)
-            #if os(macOS)
-            Text(["Tab next field", Keys.shared.label("form.done").isEmpty ? nil : "\(Keys.shared.label("form.done")) done", "Esc cancel"]
-                .compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.tertiary)
-            #endif
         }
         .disabled(typed.saving)
         .padding(Space.l)
