@@ -49,7 +49,7 @@ apps' private commands send. One that acts in a channel takes `--channel ch_N` o
 | `agent <name> [add\|remove <ext> \| notes <text> \| profile <id\|none>]` | `/agent <name> …` | An agent's extensions, notes and profile (owners, admins) |
 | `member list` · `machine list\|approve\|reject\|rename` | `/member list` · `/machine …` | People and agents; machines' keys (owners, admins) |
 | (none: in an app only) | `/member add\|remove` · `/token …` · `/pair` | A new member's or device's token, or a pairing: never made from a machine (James, thread 7431 [13870]) |
-| `add <ext>[==version] [--nodes a,b]` | `/add <ext>[==version] [--nodes a,b]` · tool `install_extension` | An extension, a client, or an MCP server (`--url`, `--command`); agents' tools install only what the catalogue has (MB-586) |
+| `add <ext>[==version] [--nodes a,b]` | `/add <ext>[==version] [--nodes a,b]` · tool `install_extension` | An extension, a harness, or an MCP server (`--url`, `--command`); agents' tools install only what the catalogue has (MB-586) |
 | `remove <ext> [--nodes a,b]` (tool `uninstall_extension`) · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
 | `sign-in <name> [--nodes a,b]` | `/sign-in <name> [--nodes a,b]` | An MCP server's or core extension's sign-in link |
 | `core ext list\|remove <id>` | `/ext list\|remove <id>` | The workspace's catalogue (the one place the words differ) |
@@ -308,7 +308,7 @@ pointman add rota --nodes mac-m4,nixos   # onto each of those, a line each
 pointman add 'rota>=0.4,<1'          # and keep it to that range
 pointman add rota@latest             # let the range go
 pointman add github                  # runs in core: prints its sign-in link
-pointman add codex                   # a client agents run on: its newest, on every node that hasn't got it
+pointman add codex                   # a harness agents run on: its newest, on every node that hasn't got it
 pointman add codex --nodes nixos     # only there
 pointman upgrade                     # every extension here, within its range, then the node
 pointman upgrade rota                # just one
@@ -375,10 +375,10 @@ pointman remove codex                # the copy `add` installed; one you install
 - **For development,** `pointman add ~/src/pointman-rota` installs a folder you have (a clone) on this
   machine. Run it again after an edit.
 
-#### Clients: Claude Code, Codex CLI, Gemini CLI
+#### Harnesses: Claude Code, Codex CLI, Gemini CLI
 
 The programs agents run on are extensions too (James, thread 10399 [10869]), so `pointman add codex` is all it
-takes to spawn Codex agents. There's no list of allowed clients to edit: a node runs agents on any client it has.
+takes to spawn Codex agents. There's no list of allowed harnesses to edit: a node runs agents on any harness it has.
 
 - **`pointman add codex`** installs the newest Codex CLI on every node that hasn't got one, and on a node that
   joins later; `--nodes nixos` only there. The machine needs nothing first: Claude Code is Anthropic's native build,
@@ -391,18 +391,18 @@ takes to spawn Codex agents. There's no list of allowed clients to edit: a node 
 - **One you installed yourself** (Homebrew, Claude's own installer, npm, nix) counts as installed. `add` leaves it
   as it is, `upgrade` doesn't touch it, and `remove` never takes it away.
 - **`pointman upgrade`** moves the copies `add` installed to their newest, before the other extensions.
-- **`pointman list --nodes mac-m4`** shows each client there: `added` (by `pointman add`) or `yours`, and how you
+- **`pointman list --nodes mac-m4`** shows each harness there: `added` (by `pointman add`) or `yours`, and how you
   installed it.
-- **Spawning or moving an agent installs its client** (James, thread 13661 [14115], [14116]): no client is
-  preinstalled. A node that installs a missing one itself (it takes `client.install`) does that before the spawn
+- **Spawning or moving an agent installs its harness** (James, thread 13661 [14115], [14116]): no harness is
+  preinstalled. A node that installs a missing one itself (it takes `harness.install`) does that before the spawn
   or wake goes on. A node that doesn't refuses the spawn at once, with the fix:
 
   ```text
   nixos doesn't have Codex CLI: `pm add codex --nodes nixos` installs it, then spawn again
   ```
 
-  There, an agent already in place whose client went is held, its posts kept, and the thread is told the same.
-  It hears them once the client's back. Gemini CLI installs, but agents don't run on it yet.
+  There, an agent already in place whose harness went is held, its posts kept, and the thread is told the same.
+  It hears them once the harness's back. Gemini CLI installs, but agents don't run on it yet.
 - **An old `clients = ["claude"]`** in node-allow.toml does nothing now. The node's log and `pointman allow` say so:
   take the line out.
 
@@ -471,7 +471,7 @@ Nothing was changed (--dry-run).
 ### `pointman list`
 
 ```bash
-pointman list                 # the workspace's: each extension, client and MCP server, where it runs, ready or needs signing in
+pointman list                 # the workspace's: each extension, harness and MCP server, where it runs, ready or needs signing in
 pointman list --nodes studio  # that node's, as core last heard (this one's in full)
 ```
 
@@ -510,7 +510,7 @@ pointman despawn thumbs                                          # no more sessi
 ```
 
 A new agent says what it runs (`claude` or `codex`; `gemini` comes with the ACP host, AGC-35) or `--profile`, the
-agent profile it's from (AP1; a flag since thread 7431 [13557]: the profile's client and model, unless you name
+agent profile it's from (AP1; a flag since thread 7431 [13557]: the profile's harness and model, unless you name
 others), which node (this one by default) and its folder (default `~/agents/<name>`). One brought back keeps its
 own type, machine and folder unless you name others. When the agent runs on this machine, `spawn` then opens Claude Code as
 that agent in your terminal, with the MCP servers its runs get here: the workspace's granted it, from core
@@ -576,7 +576,7 @@ Restarts since the node started:
 **`pointman agents export <name> [folder] [--publisher ACCOUNT] [--id ID]`** writes an agent as the repo of an agent
 profile (MB-400; [extensions.md](extensions.md#agent-profiles)), in a new or empty folder (`./pointman-<id>` when
 none's given):
-- `extension.toml`: `[agent]` with its client, model and `resident`. Its behaviours and the workspace's MCP servers it has go in
+- `extension.toml`: `[agent]` with its harness, model and `resident`. Its behaviours and the workspace's MCP servers it has go in
   `[dependencies]` (a behaviour is node-wide, so it only needs installing there), and its permission rules in
   `[permissions]`.
   `folder` stays the default, with a comment saying where the agent works now.
@@ -1118,7 +1118,7 @@ at most, one live per machine.
   own: a double fork, `setsid script -q /dev/null pm &`, or a new Terminal window. So the card names what asked (its
   command line, terminal, pid and the time), and your approval is the check.
 - macOS keeps its own programs' environments (`/bin/zsh`, `login`) to itself, so those are passed over; `pm` and
-  the agents' clients are read.
+  the agents' harnesses are read.
 
 Agents applying project files as you use agent.toml's `projects_token`: a `projects` token, which core refuses
 for everything else.

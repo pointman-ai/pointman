@@ -35,7 +35,7 @@ summary = "Read and ask who knows, push back, stop on surprises, small diffs, on
 
 [behavior]
 skill = "SKILL.md"
-clients = ["claude", "codex", "gemini"]
+harnesses = ["claude", "codex", "gemini"]
 ```
 
 No `[run]` and no `platforms`. `SKILL.md` keeps the standard format, so the same file works as an
@@ -73,7 +73,7 @@ persona between core's prompt and the behaviours, its skills folder the way a be
 given, and its `[permissions] rules`. A profile isn't node-wide: only its own agents get it
 ([extensions.md](extensions.md#agent-profiles-on-the-node)).
 
-**Why the wake prompt.** It's the only text every run gets, on every client. Claude Code's
+**Why the wake prompt.** It's the only text every run gets, on every harness. Claude Code's
 `--append-system-prompt` is fixed when a session starts, and a new one is ignored on `--resume`
 (patchbay tested it, 2484 [2512]). Our wakes resume each thread's session.
 
