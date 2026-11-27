@@ -518,7 +518,7 @@ async fn a_shared_client_and_its_tokens_go_through_core() {
     assert_eq!(answers[4]["error"]["data"], json!({"code": "invalid_grant"}), "{answers}");
     for n in [5, 6] {
         let refused = &answers[n]["error"];
-        let said = "demo may not use a shared \"github\" harness: none of its sign-in forms names it";
+        let said = "demo may not use a shared \"github\" client: none of its sign-in forms names it";
         assert_eq!(refused["message"], said, "{answers}");
         assert!(refused.get("data").is_none(), "{answers}");
     }
