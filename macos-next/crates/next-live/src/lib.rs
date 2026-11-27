@@ -2180,7 +2180,7 @@ impl Board for LiveBoard {
         }
     }
 
-    /// Zeroes its counts here at once, and tells core. Needs you keeps it (VEL-160).
+    /// Zeroes its counts here at once, and tells core. Needs you keeps it (VEL-160), and so does the Inbox (VEL-197).
     fn read(&mut self, thread: &str) {
         {
             let mut st = self.shared.state.lock().unwrap();
@@ -2192,7 +2192,8 @@ impl Board for LiveBoard {
                 c.unread = 0;
                 c.mentions = 0;
             }
-            st.inbox.retain(|id| id != thread);
+            // VEL-197: it stays in the Inbox, read, as core's ListInbox keeps it: core's next answer says when it leaves,
+            // so the row you opened doesn't leave the list under you
             // VEL-160: Needs you stays as core has it: a decision waits until it's answered or Done, not until its
             // thread's read (core's waiting(), Swift's needsYou); a needs_you.changed reads it again
         }
@@ -4280,6 +4281,28 @@ mod tests {
         assert!(asked.len() >= 3 && asked[1].contains("after=ch_200") && asked[2].contains("after=ch_400"), "{asked:?}");
         assert_eq!(b.inbox().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["ch_440", "ch_900"], "the inbox, after the channels");
         assert!(!b.channels().iter().any(|c| c.id == "ch_900"), "not one of yours");
+    }
+
+    /// VEL-197: a thread read stays in the Inbox, read, until core's next answer says otherwise: core's ListInbox keeps
+    /// read items, so the row you opened doesn't leave the list under you.
+    #[test]
+    fn a_thread_read_stays_in_the_inbox_till_core_says_otherwise() {
+        let (url, _) = next_device::stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [
+                {"id": "ch_2", "kind": "KIND_CHANNEL", "name": "Two", "unread": 3},
+                {"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Three", "unread": 1}]})),
+            ("GET", r) if r.contains("inbox") => {
+                (200, json!({"items": [{"post": {"id": "post_1", "channel": {"id": "ch_2"}}}, {"post": {"id": "post_2", "channel": {"id": "ch_3"}}}]}))
+            }
+            _ => (200, json!({})),
+        });
+        let mut b = LiveBoard::open(&url, "tok");
+        wait_for("the first load", || b.loaded());
+        let rows = |b: &LiveBoard| b.inbox().iter().map(|t| (t.id.clone(), t.unread)).collect::<Vec<_>>();
+        assert_eq!(rows(&b), [("ch_2".to_string(), 3), ("ch_3".to_string(), 1)], "both unread");
+        b.read("ch_2");
+        assert_eq!(rows(&b), [("ch_2".to_string(), 0), ("ch_3".to_string(), 1)], "read, it's still in the Inbox");
     }
 
     /// A channel that isn't in your list is asked for once (GetChannel) when something needs it, and one core won't give

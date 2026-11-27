@@ -4871,8 +4871,8 @@ mod tests {
         thread
     }
 
-    /// The window looks at the board again after a read. A live board's read moves its version; the fixture's doesn't, so
-    /// a change elsewhere does.
+    /// The window looks at the board again after a read, as core's next answer comes in: a change elsewhere, and the
+    /// board looked at.
     fn look_again(root: &gpui::Entity<Root>, cx: &mut gpui::VisualTestContext) {
         root.update(cx, |r, cx| {
             r.board.borrow_mut().create_channel("elsewhere", None).unwrap();

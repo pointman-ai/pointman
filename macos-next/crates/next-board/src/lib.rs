@@ -2227,6 +2227,8 @@ pub struct FixtureBoard {
     pub tasks_failing: usize,
     /// threads core's next answer no longer has in the Inbox (`leave_inbox`)
     inbox_left: Vec<String>,
+    /// threads read here that were in the Inbox: core's ListInbox keeps a read item, read, so they stay in it (VEL-197)
+    inbox_read: Vec<String>,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -2554,7 +2556,7 @@ impl FixtureBoard {
             .collect();
         let context = vec![("ch_28818".to_string(), response_of(PLANNING)), ("ch_17421".to_string(), response_of(UPDATES)),
             ("ch_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0, inbox_left: vec![],
+        FixtureBoard { channels, groups, projects, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0, inbox_left: vec![], inbox_read: vec![],
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -3170,7 +3172,7 @@ impl Board for FixtureBoard {
     }
 
     fn inbox(&self) -> Vec<Thread> {
-        self.channels.iter().filter(|t| t.unread > 0 && !self.inbox_left.contains(&t.id)).map(|t| t.clone()).collect()
+        self.channels.iter().filter(|t| (t.unread > 0 || self.inbox_read.contains(&t.id)) && !self.inbox_left.contains(&t.id)).map(|t| t.clone()).collect()
     }
 
     fn needs_you(&self) -> Vec<Thread> {
@@ -4082,6 +4084,13 @@ impl Board for FixtureBoard {
         // VEL-160: what's waiting on you stays, as core keeps it: reading a thread zeroes its counts only
         self.needs_kept();
         if let Some(t) = self.channels.iter_mut().find(|t| t.id == thread) {
+            // VEL-197: read, it stays in the Inbox as core keeps it, and the board has changed, as a live one's read says
+            if t.unread > 0 || t.mentions > 0 {
+                if t.unread > 0 && !self.inbox_read.contains(&t.id) {
+                    self.inbox_read.push(t.id.clone());
+                }
+                self.changes += 1;
+            }
             t.unread = 0;
             t.mentions = 0;
         }
