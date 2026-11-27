@@ -377,7 +377,7 @@ def move(conn) -> dict[str, dict]:
         t = time.monotonic()
         seen, done, bad = fn(conn)
         out[name] = {"seen": seen, "moved": done, "bad": bad, "seconds": round(time.monotonic() - t, 3)}
-        if done or bad:
+        if (done or bad) and not DRY:
             log.warning("TYPES-20, AGC-94: %s: %d rows moved, %d left (%d looked at, %.1f s)", name, done, bad,
                         seen, out[name]["seconds"])
     return out
