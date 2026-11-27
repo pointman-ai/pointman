@@ -95,6 +95,10 @@ final class ChannelScroll {
     /// Earlier posts are going in above.
     func prepend() { prepending = seen }
 
+    /// The bottom of the posts is on screen (the visit's read to the end, Support/Engagements.swift), `fromEnd` points
+    /// above the end of the scroll view's content, below its bars: the 9 pt margin after the last post (MB-994).
+    static func endShown(fromEnd: CGFloat) -> Bool { fromEnd <= 9.5 }
+
     /// The scroll view moved or its content changed size: where to scroll to, once earlier posts have
     /// gone in (as far down as they take).
     func moved(to now: Seen) -> CGFloat? {
