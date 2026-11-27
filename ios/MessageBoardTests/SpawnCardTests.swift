@@ -12,11 +12,11 @@ final class SpawnCardTests: XCTestCase {
     }
 
     func testASpawnPostCarriesItsCard() throws {
-        let m = try post(["agent": Typed.id("mem", 7), "client": "codex", "machine": ["name": "studio"], "folder": "~/Documents/x",
+        let m = try post(["agent": Typed.id("mem", 7), "harness": "codex", "machine": ["name": "studio"], "folder": "~/Documents/x",
                           "state": "STATE_READY", "task": "Check the tests"])
         XCTAssertEqual(m.kind, "spawn")
         let card = try XCTUnwrap(m.spawn)
-        // TYPES-11: the Spawn block has no label yet (its client's words and model, "Codex CLI"): the card says its client
+        // TYPES-11: the Spawn block has no label yet (its harness's words and model, "Codex CLI"): the card says its harness
         XCTAssertEqual(card, SpawnInfo(handle: "helper", type: "codex", label: nil, machine: "studio",
                                        dir: "~/Documents/x", status: "ready", by: "loupe", note: nil, task: "Check the tests"))
     }

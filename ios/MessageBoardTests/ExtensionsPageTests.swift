@@ -24,29 +24,29 @@ final class ExtensionsPageTests: XCTestCase {
         URLProtocol.unregisterClass(ExtensionsPageIndex.self)
         ExtensionsProbe.on = false
         ExtensionsProbe.seen = nil
-        ClientBadgeCatalogue.shared = ClientBadgeCatalogue()
-        ClientBadgeImages.shared = ClientBadgeImages()
+        HarnessBadgeCatalogue.shared = HarnessBadgeCatalogue()
+        HarnessBadgeImages.shared = HarnessBadgeImages()
     }
 
-    // MARK: client avatar badges (MB-706, MB-742)
+    // MARK: harness avatar badges (MB-706, MB-742)
 
     /// The chain a post's face follows (MB-742), from core's answer to the logo's bytes, with a stand-in marketplace:
-    /// the author's client from its member in `linked` → the workspace's client extension → its publisher's card → the
+    /// the author's harness from its member in `linked` → the workspace's harness extension → its publisher's card → the
     /// card's icon → the image.
-    func testClientBadgeChainFromAPostsAuthorToItsLogo() async throws {
+    func testHarnessBadgeChainFromAPostsAuthorToItsLogo() async throws {
         let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(members: [
-            Typed.james, Typed.member(5, "patchgpt").merging(["clientExtension": ["id": "codex"]]) { $1 }]))))
+            Typed.james, Typed.member(5, "patchgpt").merging(["harness": ["id": "codex"]]) { $1 }]))))
         let post = try BoardV1.decode(Components.Schemas.Post.self, from: Typed.json(Typed.post(901, author: 5)))
         let author = try XCTUnwrap(V1Models.messages([post], activity: nil, linked: linked).first?.author)
-        let client = try XCTUnwrap(ClientAvatarBadge.client(author), "core's clientExtension is the author's client")
-        XCTAssertEqual(client, "codex")
+        let harness = try XCTUnwrap(HarnessBadge.harness(author), "core's harness is the author's harness")
+        XCTAssertEqual(harness, "codex")
 
         let model = try await workspaceModel()
-        XCTAssertEqual(model.extensions?.first { $0.id == client }?.kind, "client")
-        let catalogue = ClientBadgeCatalogue(cards: MarketplaceStore(client: ExtensionsPageIndex.client))
+        XCTAssertEqual(model.extensions?.first { $0.id == harness }?.kind, "harness")
+        let catalogue = HarnessBadgeCatalogue(cards: MarketplaceStore(client: ExtensionsPageIndex.client))
         await catalogue.load(model)
-        XCTAssertTrue(ExtensionsPageIndex.publishers().contains("/v1/marketplace/publishers/pointman-ai"), "the clients' publisher is asked")
-        let url = try XCTUnwrap(ClientAvatarBadge.url(catalogue.icon(for: client, in: model.extensions)))
+        XCTAssertTrue(ExtensionsPageIndex.publishers().contains("/v1/marketplace/publishers/pointman-ai"), "the harnesses' publisher is asked")
+        let url = try XCTUnwrap(HarnessBadge.url(catalogue.icon(for: harness, in: model.extensions)))
         XCTAssertEqual(url.path, "/v1/marketplace/icons/pointman-ai/codex.png")
 
         let fetched = await Self.standInImages().data(url)
@@ -58,17 +58,17 @@ final class ExtensionsPageTests: XCTestCase {
         #endif
     }
 
-    /// On screen, an agent's face with a client asks for its catalogue and then its logo by itself (MB-742: the logo's
+    /// On screen, an agent's face with a harness asks for its catalogue and then its logo by itself (MB-742: the logo's
     /// task sat on a Group that was empty until the logo loaded, and SwiftUI never runs a task on an empty Group, so no
     /// face ever asked and every agent kept the star).
-    func testAnAgentsFaceOnScreenLoadsItsClientsLogo() async throws {
-        let version = UUID().uuidString        // a logo no other test has drawn (ClientAvatarBadge keeps those drawn)
-        ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: Self.clientsMarketplace(["codex"], version: version))
-        ClientBadgeImages.shared = Self.standInImages()
+    func testAnAgentsFaceOnScreenLoadsItsHarnessesLogo() async throws {
+        let version = UUID().uuidString        // a logo no other test has drawn (HarnessBadge keeps those drawn)
+        HarnessBadgeCatalogue.shared = HarnessBadgeCatalogue(cards: Self.harnessesMarketplace(["codex"], version: version))
+        HarnessBadgeImages.shared = Self.standInImages()
         let model = try await workspaceModel()
         ExtensionsPageIndex.reset()
         let agent = Member(id: 5, handle: "patchgpt", name: "PatchGPT", kind: "agent", description: nil, lastSeen: nil, wake: nil,
-                           client: "codex")
+                           harness: "codex")
         let shown = try host(Avatar(member: agent, size: 36), model: model, size: CGSize(width: 60, height: 60))
         defer { shown.close() }
         let logo = "/v1/marketplace/icons/pointman-ai/codex.png?v=\(version)"
@@ -76,21 +76,21 @@ final class ExtensionsPageTests: XCTestCase {
 
         // and once it has it, the logo stays: never the star
         let star = StarSeen()
-        let badge = try host(ClientAvatarBadge(client: "codex", size: 36) { star.view }, model: model, size: CGSize(width: 60, height: 60))
+        let badge = try host(HarnessBadge(harness: "codex", size: 36) { star.view }, model: model, size: CGSize(width: 60, height: 60))
         defer { badge.close() }
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(star.seen, "a logo that loads takes the star's place for good")
     }
 
-    /// A logo that can't be had shows the star, not an empty circle for good (loupe, channel 649 [28183]): a client the
+    /// A logo that can't be had shows the star, not an empty circle for good (loupe, channel 649 [28183]): a harness the
     /// marketplace has no card for, and a card whose logo isn't there (404).
     func testAFaceWhoseLogoCantBeHadShowsTheStar() async throws {
         let model = try await workspaceModel()
-        for (cards, why) in [(Self.clientsMarketplace([]), "no card"), (Self.clientsMarketplace(["codex"], type: "gif"), "the logo 404s")] {
-            ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: cards)
-            ClientBadgeImages.shared = Self.standInImages()
+        for (cards, why) in [(Self.harnessesMarketplace([]), "no card"), (Self.harnessesMarketplace(["codex"], type: "gif"), "the logo 404s")] {
+            HarnessBadgeCatalogue.shared = HarnessBadgeCatalogue(cards: cards)
+            HarnessBadgeImages.shared = Self.standInImages()
             let star = StarSeen()
-            let shown = try host(ClientAvatarBadge(client: "codex", size: 36) { star.view }, model: model, size: CGSize(width: 60, height: 60))
+            let shown = try host(HarnessBadge(harness: "codex", size: 36) { star.view }, model: model, size: CGSize(width: 60, height: 60))
             try await waitFor({ star.seen }, seconds: 10)
             XCTAssertTrue(star.seen, why)
             shown.close()
@@ -104,18 +104,18 @@ final class ExtensionsPageTests: XCTestCase {
     }
 
     // MARK: renders (TEST_RUNNER_CLIENTLOGO_RENDER_DIR=<dir>, and TEST_RUNNER_CLIENTLOGO_ICONS_DIR=<dir> with the
-    // marketplace's own <client>.png for real logos): a channel's posts by agents on Claude, Codex and OpenCode, one on
-    // no client, and a person, by day and by night
+    // marketplace's own <harness>.png for real logos): a channel's posts by agents on Claude, Codex and OpenCode, one on
+    // no harness, and a person, by day and by night
 
     #if os(iOS)
-    func testRenderAChannelOfAgentsOnTheirClients() async throws {
+    func testRenderAChannelOfAgentsOnTheirHarnesses() async throws {
         guard let dir = ProcessInfo.processInfo.environment["CLIENTLOGO_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
             throw XCTSkip("CLIENTLOGO_RENDER_DIR not set")
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         for (look, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
-            ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: Self.clientsMarketplace(["claude", "codex", "opencode"]))
-            ClientBadgeImages.shared = Self.standInImages()
+            HarnessBadgeCatalogue.shared = HarnessBadgeCatalogue(cards: Self.harnessesMarketplace(["claude", "codex", "opencode"]))
+            HarnessBadgeImages.shared = Self.standInImages()
             let model = try Self.renderModel()
             let kept = try XCTUnwrap(UserDefaults(suiteName: "touch-clientlogo"))
             kept.removePersistentDomain(forName: "touch-clientlogo")
@@ -140,8 +140,8 @@ final class ExtensionsPageTests: XCTestCase {
         }
     }
 
-    /// Channel 649 with posts by James, @loupe (Claude), @patchgpt (Codex), @opencoder (OpenCode) and @scene (no client),
-    /// the workspace's three clients installed; no core.
+    /// Channel 649 with posts by James, @loupe (Claude), @patchgpt (Codex), @opencoder (OpenCode) and @scene (no harness),
+    /// the workspace's three harnesses installed; no core.
     private static func renderModel() throws -> AppModel {
         let model = AppModel()
         let now = Date().timeIntervalSince1970
@@ -149,9 +149,9 @@ final class ExtensionsPageTests: XCTestCase {
             try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
         }
         let james: [String: Any] = ["id": 9, "handle": "james", "name": "James", "kind": "human"]
-        func agent(_ id: Int, _ handle: String, _ name: String, _ client: String?) -> [String: Any] {
+        func agent(_ id: Int, _ handle: String, _ name: String, _ harness: String?) -> [String: Any] {
             var a: [String: Any] = ["id": id, "handle": handle, "name": name, "kind": "agent"]
-            if let client { a["client"] = client }
+            if let harness { a["harness"] = harness }
             return a
         }
         let loupe = agent(4, "loupe", "Loupe", "claude"), patch = agent(5, "patchgpt", "PatchGPT", "codex")
@@ -161,9 +161,9 @@ final class ExtensionsPageTests: XCTestCase {
         Directory.shared.learn(members: model.members)
         model.extensions = try Typed.extensions("""
         {"extensions": [
-          {"id": "claude", "name": "Claude Code", "version": "0.3.1", "source": {"repo": "pointman-ai/pointman-claude"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
-          {"id": "codex", "name": "Codex CLI", "version": "0.2.1", "source": {"repo": "pointman-ai/pointman-codex"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
-          {"id": "opencode", "name": "OpenCode", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-opencode"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]}]}
+          {"id": "claude", "name": "Claude Code", "version": "0.3.1", "source": {"repo": "pointman-ai/pointman-claude"}, "kind": "KIND_HARNESS", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
+          {"id": "codex", "name": "Codex CLI", "version": "0.2.1", "source": {"repo": "pointman-ai/pointman-codex"}, "kind": "KIND_HARNESS", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
+          {"id": "opencode", "name": "OpenCode", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-opencode"}, "kind": "KIND_HARNESS", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]}]}
         """)
         model.channels = [Channel(id: 649, kind: "channel", title: "UI/UX", createdAt: 1, lastPostAt: 1, joined: true)]
         func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) throws -> Message {
@@ -183,13 +183,13 @@ final class ExtensionsPageTests: XCTestCase {
     }
     #endif
 
-    /// A marketplace whose pointman-ai publisher has `clients`' cards, each icon at the stand-in index (`version`: a
+    /// A marketplace whose pointman-ai publisher has `harnesses`' cards, each icon at the stand-in index (`version`: a
     /// logo URL of its own).
     /// (`type`: the icon's; the stand-in index answers 404 for any but png)
-    private static func clientsMarketplace(_ clients: [String], version: String = UUID().uuidString,
+    private static func harnessesMarketplace(_ harnesses: [String], version: String = UUID().uuidString,
                                            type: String = "png") -> MarketplaceStore {
-        let cards = clients.map { id -> [String: Any] in
-            ["id": id, "publisher": "pointman-ai", "name": id, "repo": "pointman-ai/pointman-\(id)", "kind": "client", "kinds": ["client"],
+        let cards = harnesses.map { id -> [String: Any] in
+            ["id": id, "publisher": "pointman-ai", "name": id, "repo": "pointman-ai/pointman-\(id)", "kind": "harness", "kinds": ["harness"],
              "icon": "\(ExtensionsPageIndex.base.absoluteString)/v1/marketplace/icons/pointman-ai/\(id).\(type)?v=\(version)"]
         }
         let body = Typed.json(["publisher": "pointman-ai", "extensions": cards])
@@ -199,53 +199,53 @@ final class ExtensionsPageTests: XCTestCase {
     }
 
     /// The logos' cache, fetching from the stand-in index.
-    private static func standInImages() -> ClientBadgeImages {
+    private static func standInImages() -> HarnessBadgeImages {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ExtensionsPageIndex.self]
-        return ClientBadgeImages(session: URLSession(configuration: config))
+        return HarnessBadgeImages(session: URLSession(configuration: config))
     }
 
-    func testClientBadgesUseExtensionIdsOnlyForAgents() {
-        for client in ["claude", "codex", "gemini", "grok", "zcode", "custom-client"] {
+    func testHarnessBadgesUseExtensionIdsOnlyForAgents() {
+        for harness in ["claude", "codex", "gemini", "grok", "zcode", "custom-harness"] {
             func member(_ kind: String) -> Member {
                 Member(id: 12, handle: "helper", name: "Helper", kind: kind, description: nil,
-                       lastSeen: nil, wake: nil, client: client)
+                       lastSeen: nil, wake: nil, harness: harness)
             }
-            XCTAssertEqual(ClientAvatarBadge.client(member("agent")), client)
-            XCTAssertNil(ClientAvatarBadge.client(member("person")))
-            XCTAssertNil(ClientAvatarBadge.client(member("robot")))
+            XCTAssertEqual(HarnessBadge.harness(member("agent")), harness)
+            XCTAssertNil(HarnessBadge.harness(member("person")))
+            XCTAssertNil(HarnessBadge.harness(member("robot")))
         }
-        XCTAssertNil(ClientAvatarBadge.client(nil))
+        XCTAssertNil(HarnessBadge.harness(nil))
         let missing = Member(id: 12, handle: "helper", name: "Helper", kind: "agent", description: nil,
                              lastSeen: nil, wake: nil)
-        XCTAssertNil(ClientAvatarBadge.client(missing))
+        XCTAssertNil(HarnessBadge.harness(missing))
     }
 
-    func testClientBadgeURLsKeepTheCatalogueContentVersion() {
+    func testHarnessBadgeURLsKeepTheCatalogueContentVersion() {
         let icon = "https://example.com/icon.png?v=blob-sha"
-        XCTAssertEqual(ClientAvatarBadge.url(icon)?.absoluteString, icon)
+        XCTAssertEqual(HarnessBadge.url(icon)?.absoluteString, icon)
         for invalid in ["", "/icon.png", "file:///icon.png", "data:image/png;base64,eA==", "https:"] {
-            XCTAssertNil(ClientAvatarBadge.url(invalid))
+            XCTAssertNil(HarnessBadge.url(invalid))
         }
     }
 
-    func testClientBadgeUsesTheInstalledClientsMarketplaceIcon() async throws {
+    func testHarnessBadgeUsesTheInstalledHarnessesMarketplaceIcon() async throws {
         let model = try await workspaceModel()
         let store = MarketplaceStore(client: ExtensionsPageIndex.client)
-        let catalogue = ClientBadgeCatalogue(cards: store)
+        let catalogue = HarnessBadgeCatalogue(cards: store)
         await catalogue.load(model)
         XCTAssertEqual(catalogue.icon(for: "codex", in: model.extensions),
                        ExtensionsPageIndex.base.absoluteString + "/v1/marketplace/icons/pointman-ai/codex.png")
         XCTAssertNil(catalogue.icon(for: "missing", in: model.extensions))
-        // An MCP server with the same id must never acquire a client's mark.
+        // An MCP server with the same id must never acquire a harness's mark.
         let server = BoardV1.Extension(id: "codex", name: "Server", version: "", kind: "mcp")
         XCTAssertNil(catalogue.icon(for: "codex", in: [server]))
     }
 
-    func testClientBadgeCacheCoalescesFacesAndSeparatesVersions() async throws {
+    func testHarnessBadgeCacheCoalescesFacesAndSeparatesVersions() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ExtensionsPageIndex.self]
-        let cache = ClientBadgeImages(session: URLSession(configuration: config))
+        let cache = HarnessBadgeImages(session: URLSession(configuration: config))
         let first = ExtensionsPageIndex.base.appendingPathComponent("badge.png").appending(queryItems: [.init(name: "v", value: "one")])
         let next = ExtensionsPageIndex.base.appendingPathComponent("badge.png").appending(queryItems: [.init(name: "v", value: "two")])
         async let a = cache.data(first)
@@ -304,7 +304,7 @@ final class ExtensionsPageTests: XCTestCase {
         try await waitFor { store.answered?.tiers == [.community] }
         XCTAssertEqual(store.cards.map(\.id), ["kanji", "pomodoro"])
         store.query.tiers = []
-        store.query.kind = "client"
+        store.query.kind = "harness"
         XCTAssertTrue(store.isSearching)
         store.query.kind = nil
         XCTAssertFalse(store.isSearching)
@@ -313,7 +313,7 @@ final class ExtensionsPageTests: XCTestCase {
                                                      "/v1/marketplace/extensions?tier=community"])
     }
 
-    /// Installed ones' cards come from their publishers', once each until a refresh: by id, a client's too, never an MCP
+    /// Installed ones' cards come from their publishers', once each until a refresh: by id, a harness's too, never an MCP
     /// server made here that shares a card's id; one the index has no icon for draws its monogram.
     func testInstalledOnesCardsComeFromTheirPublishers() async throws {
         let list = try Typed.extensions(Self.workspace)
@@ -324,7 +324,7 @@ final class ExtensionsPageTests: XCTestCase {
         func named(_ id: String) throws -> BoardV1.Extension { try XCTUnwrap(list.first { $0.id == id }) }
         XCTAssertEqual(store.card(for: try named("cam"))?.icon, "https://extpage.invalid/v1/marketplace/icons/pointman-ai/cam.png")
         XCTAssertEqual(store.card(for: try named("darksky"))?.path, "lumen-dev/darksky")
-        XCTAssertEqual(store.card(for: try named("codex"))?.kind, "client", "a client's card, by id")
+        XCTAssertEqual(store.card(for: try named("codex"))?.kind, "harness", "a harness's card, by id")
         XCTAssertNil(store.card(for: try named("linear")), "an MCP server made here isn't the marketplace's Linear")
         let resolve = try XCTUnwrap(store.card(for: try named("resolve")))
         XCTAssertNil(resolve.icon, "the index has none: its monogram")
@@ -427,7 +427,7 @@ final class ExtensionsPageTests: XCTestCase {
     // MARK: the workspace
 
     /// Camera and Rota on both machines (Rota a release behind on one), Dark Sky from another publisher, DaVinci Resolve
-    /// (no icon in the index), Codex CLI (a client), an MCP server named like the marketplace's Linear, and Pomodoro only
+    /// (no icon in the index), Codex CLI (a harness), an MCP server named like the marketplace's Linear, and Pomodoro only
     /// in the catalogue (not installed).
     static let workspace = """
     {"extensions": [
@@ -435,7 +435,7 @@ final class ExtensionsPageTests: XCTestCase {
       {"id": "rota", "name": "Rota", "version": "0.13.0", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.13.0", "state": "running"}]},
       {"id": "darksky", "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "1.2.0", "state": "running"}]},
       {"id": "resolve", "name": "DaVinci Resolve", "version": "0.10.0", "source": {"repo": "pointman-ai/pointman-resolve"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.10.0", "state": "running"}]},
-      {"id": "codex", "name": "Codex CLI", "version": "0.2.0", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "installed"}]},
+      {"id": "codex", "name": "Codex CLI", "version": "0.2.0", "kind": "KIND_HARNESS", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "installed"}]},
       {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
       {"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "source": {"repo": "jdoe/pointman-pomodoro"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}]}
     """
@@ -538,7 +538,7 @@ final class ExtensionsPageIndex: URLProtocol {
         card("pointman-ai", "rota", "Rota", "0.13.0", "official", "process", true, "Claude accounts taken in turns, with a pane of who's resting."),
         card("pointman-ai", "resolve", "DaVinci Resolve", "0.10.0", "official", "process", false, "Edits in Resolve's timeline, planned and undoable."),
         card("pointman-ai", "screen", "Screen", "0.4.0", "official", "process", true, "Screenshots and a live pane of this machine's screen."),
-        card("pointman-ai", "codex", "Codex CLI", "0.2.0", "official", "client", true, "OpenAI's coding agent, for agents to run on."),
+        card("pointman-ai", "codex", "Codex CLI", "0.2.0", "official", "harness", true, "OpenAI's coding agent, for agents to run on."),
         card("pointman-ai", "linear", "Linear", "0.5.0", "official", "process", true, "Linear's issues as boards, and their links as pills."),
         card("lumen-dev", "darksky", "Dark Sky", "1.2.0", "verified", "process", true, "Tonight's sky where your machines are."),
         card("kat-codes", "kanji", "Kanji", "0.1.1", "community", "process", true, "A kanji a day, in a pane by your channel."),

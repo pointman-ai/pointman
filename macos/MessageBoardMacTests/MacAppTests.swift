@@ -2381,7 +2381,7 @@ final class DiskCacheTests: XCTestCase {
 /// Machines' fixes (MachineParts.swift; James, thread 1018 [3579], patchbay's [3594]): a fix's job
 /// finds its row, so its progress and words show there rather than a spinner that never stops.
 final class UpkeepTests: XCTestCase {
-    private func need(_ machine: String, _ part: String, kind: String = "client", _ actions: [String] = ["update"]) throws -> PartNeed {
+    private func need(_ machine: String, _ part: String, kind: String = "harness", _ actions: [String] = ["update"]) throws -> PartNeed {
         let json = #"{"id": "\#(part)", "kind": "\#(kind)", "state": "STATE_OK", "needs": ["ACTION_UPDATE"]}"#
         let part = try XCTUnwrap(BoardV1.Part(try BoardV1.decode(Components.Schemas.HealthPart.self, from: Data(json.utf8)), linked: .none))
         return PartNeed(machine: machine, part: part, actions: actions)
@@ -2393,10 +2393,10 @@ final class UpkeepTests: XCTestCase {
 
     @MainActor func testAJobFindsItsRow() throws {
         let mac = "M4 Max MacBook Pro 128GB RAM"
-        let sheep = try need(mac, "mcp/spacesheep", kind: "mcp", ["auth"]), claude = try need(mac, "client/claude")
+        let sheep = try need(mac, "mcp/spacesheep", kind: "mcp", ["auth"]), claude = try need(mac, "harness/claude")
         XCTAssertEqual(UpkeepModel.row(for: job(mac, "mcp/spacesheep"), in: [sheep, claude])?.id, sheep.id)
         // the job names the machine by its node: its part still finds the row
-        XCTAssertEqual(UpkeepModel.row(for: job("mac", "client/claude"), in: [sheep, claude])?.id, claude.id)
+        XCTAssertEqual(UpkeepModel.row(for: job("mac", "harness/claude"), in: [sheep, claude])?.id, claude.id)
         // no part at all: the only row asked
         XCTAssertEqual(UpkeepModel.row(for: job("mac", nil), in: [sheep])?.id, sheep.id)
         XCTAssertNil(UpkeepModel.row(for: job("mac", nil), in: [sheep, claude]))
@@ -3204,26 +3204,26 @@ final class AgentSettingsTests: XCTestCase {
     private var scene: BoardV1.Agent {
         get throws {
             try agent(#"""
-            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": {"name": "studio"}, "folder": "~/Documents/youtube/scene", "clientExtension": {"id": "claude"}, "model": "opus", "tools": "TOOLS_ALL", "resident": false, "limits": {"maxDuration": "0s", "maxBudgetUsd": 0.0, "maxRunsPerHour": 0}, "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}
+            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": {"name": "studio"}, "folder": "~/Documents/youtube/scene", "harness": {"id": "claude"}, "model": "opus", "tools": "TOOLS_ALL", "resident": false, "limits": {"maxDuration": "0s", "maxBudgetUsd": 0.0, "maxRunsPerHour": 0}, "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}
             """#)
         }
     }
 
     func testOpenCodeLabelsAndModelComeFromTheCatalogue() throws {
-        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_CLIENT"},{"id":"other","name":"Other client","kind":"KIND_CLIENT"},{"id":"unrelated","name":"Not a client","kind":"KIND_MCP"}]}"#)
-        XCTAssertEqual(AgentSettings.clients(in: catalogue, current: "opencode").map(\.id), ["opencode", "other"])
-        XCTAssertEqual(AgentSettings.client("opencode", catalogue: catalogue), "OpenCode")
-        XCTAssertEqual(AgentSettings.client("other", catalogue: catalogue), "Other client")
-        XCTAssertEqual(AgentSettings.client("unrelated", catalogue: catalogue), "unrelated")
-        XCTAssertEqual(AgentSettings.client("opencode"), "opencode", "keep the id while loading")
-        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","clientExtension":{"id":"opencode"},"model":"zai-coding-plan/glm-5.3"}"#.utf8))
+        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_HARNESS"},{"id":"other","name":"Other harness","kind":"KIND_HARNESS"},{"id":"unrelated","name":"Not a harness","kind":"KIND_MCP"}]}"#)
+        XCTAssertEqual(AgentSettings.harnesses(in: catalogue, current: "opencode").map(\.id), ["opencode", "other"])
+        XCTAssertEqual(AgentSettings.harness("opencode", catalogue: catalogue), "OpenCode")
+        XCTAssertEqual(AgentSettings.harness("other", catalogue: catalogue), "Other harness")
+        XCTAssertEqual(AgentSettings.harness("unrelated", catalogue: catalogue), "unrelated")
+        XCTAssertEqual(AgentSettings.harness("opencode"), "opencode", "keep the id while loading")
+        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","harness":{"id":"opencode"},"model":"zai-coding-plan/glm-5.3"}"#.utf8))
         let agent = try XCTUnwrap(BoardV1.Agent(raw, linked: .none))
         XCTAssertEqual(AgentSettings.rows(agent, catalogue: catalogue).first { $0.0 == "Runs in" }?.1,
                        "OpenCode · model zai-coding-plan/glm-5.3")
         let profile = AgentProfile(id: "helper", name: "Helper", version: "1", description: nil,
-                                   clients: ["opencode", "other"], client: "opencode", model: "zai-coding-plan/glm-5.3")
+                                   harnesses: ["opencode", "other"], harness: "opencode", model: "zai-coding-plan/glm-5.3")
         XCTAssertEqual(ExtensionList.runsIn(profile, catalogue: catalogue),
-                       "OpenCode (zai-coding-plan/glm-5.3), or Other client")
+                       "OpenCode (zai-coding-plan/glm-5.3), or Other harness")
     }
 
     func testSpawnOffersOpenCodeProviderModelAndCompletesItsWholeValue() throws {
@@ -3237,57 +3237,57 @@ final class AgentSettingsTests: XCTestCase {
                                             prefixes: nil, choicesBy: nil), arg])
         XCTAssertEqual(CommandInput.takingFirst("/spawn helper opencode:zai", commands: [cmd], profiles: []),
                        "/spawn helper \(choice)")
-        XCTAssertEqual(AgentSettings.clientExtension("opencode"), "opencode")
-        let member = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"opencode"}}"#.utf8))
-        XCTAssertEqual(V1Models.member(member).client, "opencode")
+        XCTAssertEqual(AgentSettings.harnessExtension("opencode"), "opencode")
+        let member = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","harness":{"id":"opencode"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(member).harness, "opencode")
     }
 
-    func testSpawnVariantAndIconsUseTheClientCatalogue() throws {
+    func testSpawnVariantAndIconsUseTheHarnessCatalogue() throws {
         let choice = "opencode:zai-coding-plan/glm-5.3#high"
         let arg = BoardCommand.Arg(name: "type", hint: nil, choices: [choice], optional: true, rest: nil,
                                    prefixes: nil, choicesBy: nil)
         let cmd = BoardCommand(name: "spawn", usage: "/spawn <type>", summary: "Start", args: [arg])
         XCTAssertEqual(CommandInput.takingFirst("/spawn opencode:zai", commands: [cmd], profiles: []), "/spawn \(choice)")
-        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_CLIENT"},{"id":"unrelated","name":"Not a client","kind":"KIND_MCP"}]}"#)
-        XCTAssertEqual(CommandInput.clientExtension(choice, arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
-        XCTAssertEqual(CommandInput.clientExtension("opencode", arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
-        XCTAssertNil(CommandInput.clientExtension("unrelated", arg: "type", in: cmd, catalogue: catalogue))
-        XCTAssertNil(CommandInput.clientExtension(choice, arg: "folder", in: cmd, catalogue: catalogue))
-        XCTAssertNil(CommandInput.clientExtension(choice, arg: "type", in: cmd, catalogue: []))
+        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_HARNESS"},{"id":"unrelated","name":"Not a harness","kind":"KIND_MCP"}]}"#)
+        XCTAssertEqual(CommandInput.harnessExtension(choice, arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
+        XCTAssertEqual(CommandInput.harnessExtension("opencode", arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
+        XCTAssertNil(CommandInput.harnessExtension("unrelated", arg: "type", in: cmd, catalogue: catalogue))
+        XCTAssertNil(CommandInput.harnessExtension(choice, arg: "folder", in: cmd, catalogue: catalogue))
+        XCTAssertNil(CommandInput.harnessExtension(choice, arg: "type", in: cmd, catalogue: []))
     }
 
-    func testClientChoicesComeFromTheCatalogueAndKeepTheCurrentValue() throws {
-        let list = try Typed.extensions(#"{"extensions":[{"id":"grok","name":"Grok Build","kind":"KIND_CLIENT"},{"id":"custom","name":"A custom client","kind":"KIND_CLIENT"},{"id":"linear","name":"Linear","kind":"KIND_MCP"}]}"#)
-        let choices = AgentSettings.clients(in: list, current: "grok")
+    func testHarnessChoicesComeFromTheCatalogueAndKeepTheCurrentValue() throws {
+        let list = try Typed.extensions(#"{"extensions":[{"id":"grok","name":"Grok Build","kind":"KIND_HARNESS"},{"id":"custom","name":"A custom harness","kind":"KIND_HARNESS"},{"id":"linear","name":"Linear","kind":"KIND_MCP"}]}"#)
+        let choices = AgentSettings.harnesses(in: list, current: "grok")
         XCTAssertEqual(choices.map(\.id), ["custom", "grok"])
-        XCTAssertEqual(choices.map(\.name), ["A custom client", "Grok Build"])
-        XCTAssertEqual(AgentSettings.clients(in: [], current: "claude").map(\.id), ["claude"])
-        XCTAssertEqual(AgentSettings.clients(in: list, current: "removed").map(\.id), ["custom", "grok", "removed"])
+        XCTAssertEqual(choices.map(\.name), ["A custom harness", "Grok Build"])
+        XCTAssertEqual(AgentSettings.harnesses(in: [], current: "claude").map(\.id), ["claude"])
+        XCTAssertEqual(AgentSettings.harnesses(in: list, current: "removed").map(\.id), ["custom", "grok", "removed"])
     }
 
-    func testClientReferencesDecodeAndUpdateWithoutAnEnum() throws {
-        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","clientExtension":{"id":"grok"}}"#.utf8))
+    func testHarnessReferencesDecodeAndUpdateWithoutAnEnum() throws {
+        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","harness":{"id":"grok"}}"#.utf8))
         let agent = try XCTUnwrap(BoardV1.Agent(raw, linked: .none))
-        XCTAssertEqual(agent.client, "grok")
-        let request = BoardV1.AgentChanges(client: "custom-client").request("helper")
-        XCTAssertEqual(request.changes?.clientExtension?.id, "custom-client")
-        XCTAssertEqual(request.updateMask, "clientExtension")
+        XCTAssertEqual(agent.harness, "grok")
+        let request = BoardV1.AgentChanges(harness: "custom-harness").request("helper")
+        XCTAssertEqual(request.changes?.harness?.id, "custom-harness")
+        XCTAssertEqual(request.updateMask, "harness")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         let changes = try XCTUnwrap(json["changes"] as? [String: Any])
-        XCTAssertEqual(changes["clientExtension"] as? [String: String], ["id": "custom-client"])
-        let member = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"grok"}}"#.utf8))
-        XCTAssertEqual(V1Models.member(member).client, "grok")
-        let summary = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"custom-client"}}"#.utf8))
-        XCTAssertEqual(V1Models.member(summary).client, "custom-client")
+        XCTAssertEqual(changes["harness"] as? [String: String], ["id": "custom-harness"])
+        let member = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","harness":{"id":"grok"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(member).harness, "grok")
+        let summary = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","harness":{"id":"custom-harness"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(summary).harness, "custom-harness")
         let person = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_2","handle":"james","kind":"KIND_PERSON"}"#.utf8))
-        XCTAssertNil(V1Models.member(person).client)
+        XCTAssertNil(V1Models.member(person).harness)
     }
 
-    func testSpawnAcceptsNewCatalogueClientChoicesFromCore() throws {
-        let arg = BoardCommand.Arg(name: "type", hint: nil, choices: ["grok", "grok:fast", "custom-client"],
+    func testSpawnAcceptsNewCatalogueHarnessChoicesFromCore() throws {
+        let arg = BoardCommand.Arg(name: "type", hint: nil, choices: ["grok", "grok:fast", "custom-harness"],
                                    optional: true, rest: nil, prefixes: nil, choicesBy: nil)
-        XCTAssertEqual(CommandInput.choices(for: arg, partial: ""), ["grok", "grok:fast", "custom-client"])
-        XCTAssertEqual(CommandInput.choices(for: arg, partial: "cu"), ["custom-client"])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: ""), ["grok", "grok:fast", "custom-harness"])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: "cu"), ["custom-harness"])
         XCTAssertEqual(CommandInput.choices(for: arg, partial: "", within: ["grok"]), ["grok", "grok:fast"])
     }
 
@@ -3303,10 +3303,10 @@ final class AgentSettingsTests: XCTestCase {
 
     func testOnlyWhatChangedIsSent() throws {
         let a = try scene
-        XCTAssertNil(AgentSettings.changes(from: a, machine: "studio", folder: "~/Documents/youtube/scene", client: "claude",
+        XCTAssertNil(AgentSettings.changes(from: a, machine: "studio", folder: "~/Documents/youtube/scene", harness: "claude",
                                            model: "opus", mcp: "all", resident: false, minutes: 0, runsPerHour: 0, budget: 0))
         let c = try XCTUnwrap(AgentSettings.changes(from: a, machine: "studio", folder: " ~/Documents/youtube/scene ",
-                                                    client: "claude", model: "opus", mcp: "all", resident: true,
+                                                    harness: "claude", model: "opus", mcp: "all", resident: true,
                                                     minutes: 0, runsPerHour: 0, budget: 0))
         XCTAssertEqual(c.resident, true)
         XCTAssertNil(c.folder)                                           // the same folder, give or take spaces
@@ -3619,7 +3619,7 @@ final class SyntaxTests: XCTestCase {
         XCTAssertEqual(json["true"], .keyword)
         let toml = kinds("[behavior]\nclients = [\"claude\"] # only\n", .toml)
         XCTAssertEqual(toml["[behavior]"], .type)
-        XCTAssertEqual(toml["clients"], .key)
+        XCTAssertEqual(toml["harnesses"], .key)
         XCTAssertEqual(toml["# only"], .comment)
         let sql = kinds("SELECT id FROM secrets WHERE item = 'K' -- the latest", .sql)
         XCTAssertEqual(sql["SELECT"], .keyword)
