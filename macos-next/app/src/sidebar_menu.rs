@@ -2,7 +2,7 @@
 //! channel's rename and archive are core's, for everyone; leaving one is yours.
 //!   - a channel's row right-clicked: Mark Channel Read while it has something new, Rename Channel…, Leave Channel,
 //!     Archive Channel…, then Move to ▸, then Move Up and Down. Move to opens beside it (its hover, → or ↩): a field,
-//!     the keys in it, then the other groups in the sidebar's order (8 rows, the rest a scroll away), No Group while
+//!     the keys in it, then the other groups in the sidebar's order (8½ rows, the rest a scroll away), No Group while
 //!     it's in one, New Group…; typing narrows them (Link to Task's matcher), and one matching none offers New Group
 //!     “<typed>”. ↑↓ move, ↩ moves the channel and closes both, ← or Esc closes it, Esc again the menu (VEL-198)
 //!   - a group's heading right-clicked: Rename Group…, Delete Group…, Move Up, Move Down
@@ -33,9 +33,9 @@ pub const A_MOVE_TO: u64 = 9_770;
 const A_MOVE_FIELD: u64 = 9_771;
 const A_MOVE_ROW0: u64 = 9_772;
 const MOVE_ROWS: u64 = 28;
-/// a row's height (at least 24 px to hit), and the most group rows shown before the rest scroll
+/// a row's height (at least 24 px to hit), and the group rows shown: the half row says more scroll, as macOS menus
 const ROW_H: f32 = 26.;
-const TALL: f32 = 8.;
+const TALL: f32 = 8.5;
 use crate::sidebar::{Place, Row};
 
 /// The actions this module does for Root::run.
@@ -434,7 +434,7 @@ impl Root {
     }
 
     /// Move to's submenu while it's open, for its row in the row menu (thread_writes.rs) to draw beside it, as React's
-    /// six beside a post menu's: the field, the groups (8 rows, the rest a scroll away), a line, No Group and New Group….
+    /// six beside a post menu's: the field, the groups (8½ rows, the rest a scroll away), a line, No Group and New Group….
     pub(super) fn move_to_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (Some(channel), Some(m)) = (self.moving(), self.lists.move_to.clone()) else { return None };
         let p = next_theme::palette(cx).clone();
