@@ -139,6 +139,8 @@ final class ChannelPagesTests: XCTestCase {
         XCTAssertTrue(ChannelScroll.endShown(fromEnd: 9))         // the last post's bottom, just on screen
         XCTAssertFalse(ChannelScroll.endShown(fromEnd: 10))
         XCTAssertFalse(ChannelScroll.endShown(fromEnd: 400))
+        XCTAssertTrue(ChannelScroll.endShown(fromEnd: 0, margin: 0))    // a task with no comments: its last line's bottom
+        XCTAssertFalse(ChannelScroll.endShown(fromEnd: 1, margin: 0))
     }
 
     func testWaitingOnTheScrollViewEndsOffScreen() async {
@@ -329,5 +331,66 @@ final class ChannelEndTests: XCTestCase {
         let all = heights.values.reduce(into: Set<Int>()) { $0.formUnion($1) }
         for (fromEnd, seen) in heights.sorted(by: { $0.key < $1.key }) { print("CHANNEL-END", fromEnd, "pt from the end:", seen.sorted()) }
         XCTAssertEqual(all.count, 1, "the posts' height moved: \(all.sorted())")
+    }
+}
+
+/// A task with no comments yet keeps its height whether the end below it is drawn or not (MB-996), as a channel's posts
+/// do (`ChannelEndTests`). Its 1 pt end marker was the lazy stack's last row, read by its onAppear and onDisappear.
+@MainActor
+final class TaskEndTests: XCTestCase {
+    private func scrollView(in view: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        func walk(_ v: UIView) {
+            if let s = v as? UIScrollView, !(s is UITextView), s.contentSize.height > (best?.contentSize.height ?? 0) { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(view)
+        return best
+    }
+
+    /// A task about two screens long, with no channel yet, from what the app has (no server).
+    private func model() throws -> AppModel {
+        let text = "The dashboards for the meetup are ready to read, with the numbers from last week beside this week's. "
+        let task = Typed.task(1, "Read the meetup's dashboards", "In progress", "active", ref: "MB-1",
+                              work: ["body": String(repeating: text, count: 40)])
+        let item = try XCTUnwrap(BoardV1.Item(BoardV1.decode(Components.Schemas.Task.self, from: Typed.json(task)), linked: Linked(nil)))
+        XCTAssertNil(ProjectItemView.number(item.channelKey))
+        let model = AppModel()
+        model.me = Member(id: 2, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        model.projects.took(item)
+        return model
+    }
+
+    /// At each spot in the last 100 pt, the task's room shrinks as a sheet's and the keyboard's do and grows back; its
+    /// height is read after each layout. It must be the same height throughout.
+    func testTheTaskKeepsItsHeightAsTheRoomChangesNearTheEnd() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.windowLevel = .alert + 1
+        let kept = UserDefaults(suiteName: "task-end") ?? .standard
+        kept.removePersistentDomain(forName: "task-end")
+        window.rootViewController = UIHostingController(rootView: NavigationStack { ProjectItemView(id: "MB-1") }
+            .environment(try model()).environment(TouchTiles(defaults: kept, key: "tiles")))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0..<5 { try await Task.sleep(for: .milliseconds(100)) }
+        let s = try XCTUnwrap(scrollView(in: window))
+        func settle() { window.layoutIfNeeded(); CATransaction.flush() }
+        XCTAssertGreaterThan(s.contentSize.height, 1200, "the task is longer than the room")
+        var heights: [Int: Set<Int>] = [:]       // by distance from the end: the heights read there
+        for fromEnd in stride(from: 0, through: 100, by: 10) {
+            for room in [874, 607, 382, 355, 607, 874] {
+                window.frame.size.height = CGFloat(room)
+                settle()
+                let end = s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height
+                s.contentOffset.y = max(-s.adjustedContentInset.top, end - CGFloat(fromEnd))
+                settle()
+                heights[fromEnd, default: []].insert(Int(s.contentSize.height.rounded()))
+            }
+        }
+        let all = heights.values.reduce(into: Set<Int>()) { $0.formUnion($1) }
+        for (fromEnd, seen) in heights.sorted(by: { $0.key < $1.key }) { print("TASK-END", fromEnd, "pt from the end:", seen.sorted()) }
+        XCTAssertEqual(all.count, 1, "the task's height moved: \(all.sorted())")
     }
 }
