@@ -1,16 +1,16 @@
-//! Clients that ship as an extension (AGC-17, thread 16150): the extension's `[client]` (manifest v2) says how the node
+//! Harnesses that ship as an extension (AGC-17, thread 16150): the extension's `[harness]` (manifest v2) says how the node
 //! installs it, how it signs in, its command line, how MCP servers and instructions reach it and its words for a usage
-//! limit, and [`ManifestClient`] is its spec (clientspec.rs) from that, so a new client is an extension rather than a
+//! limit, and [`ManifestHarness`] is its spec (harnessspec.rs) from that, so a new harness is an extension rather than a
 //! node release. How its runs talk ([`Protocol`]) is code the node has; the rest is data.
 //!
-//! - **Which:** each extension installed here with a `[client]` whose id isn't a built-in client's (theirs is their
+//! - **Which:** each extension installed here with a `[harness]` whose id isn't a built-in harness's (theirs is their
 //!   spec's; tests/fixtures/extensions describes them in the same words, and a test checks they agree). Looked at again
 //!   when asked, at most every [`AGAIN`].
 //! - **Runs:** `text` (its answer is what it prints; the prompt an argument or its input) and `claude-stream` (Claude
 //!   Code's stream-json in and out, so its steps show as Claude Code's do). `codex-exec` is Codex CLI's own, and `acp`
-//!   waits for the node's ACP host (AGC-35): a client on those is known here and installed, but not run.
+//!   waits for the node's ACP host (AGC-35): a harness on those is known here and installed, but not run.
 //! - **Its own home** per agent (`home_env`), where its MCP config and instructions file go: in the node's state
-//!   folder, `homes/<client>/<agent>`. Its sign-in in that home is AGC-19's.
+//!   folder, `homes/<harness>/<agent>`. Its sign-in in that home is AGC-19's.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -24,8 +24,8 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::clients::{Client, Source};
-use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
+use crate::harnesses::{Harness, Source};
+use crate::harnessspec::{Check, HarnessSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
 
 /// How long what's installed is taken as known before it's looked at again.
 const AGAIN: Duration = Duration::from_secs(2);
@@ -33,7 +33,7 @@ const AGAIN: Duration = Duration::from_secs(2);
 mod opencode;
 mod vibe;
 
-/// The platforms a download names its builds by (clients.rs's `node_platform`).
+/// The platforms a download names its builds by (harnesses.rs's `node_platform`).
 const PLATFORMS: [&str; 4] = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
 
 /// The node's permission modes (wakes.rs PERMISSION_MODES).
@@ -48,7 +48,7 @@ fn placeholders(s: &str) -> Vec<String> {
     RE.get_or_init(|| Regex::new(r"\{([a-z_]+)\}").unwrap()).captures_iter(s).map(|c| c[1].to_string()).collect()
 }
 
-/// An extension's `[client]`, as docs/dev/extensions.md has it.
+/// An extension's `[harness]`, as docs/dev/extensions.md has it.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -56,7 +56,7 @@ pub struct Manifest {
     pub npm: Option<String>,
     pub binaries: Vec<String>,
     pub protocol: Protocol,
-    /// whether its agents can join a voice call ([`ClientSpec::live`])
+    /// whether its agents can join a voice call ([`HarnessSpec::live`])
     #[serde(default)]
     pub live: bool,
     #[serde(default)]
@@ -117,7 +117,7 @@ pub struct SignInTable {
     #[serde(default)]
     pub files: Vec<String>,
     /// The JSON field, dotted, whose change in a file is a new sign-in (agy: `token.refresh_token`): only then is it
-    /// shared with the client's other machines (signin_share.rs). None: any change.
+    /// shared with the harness's other machines (signin_share.rs). None: any change.
     #[serde(default)]
     pub key: Option<String>,
 }
@@ -130,7 +130,7 @@ pub enum PromptVia {
     Stdin,
 }
 
-/// A client-owned vault key, injected at run start rather than saved in launch metadata.
+/// A harness-owned vault key, injected at run start rather than saved in launch metadata.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Key {
@@ -189,7 +189,7 @@ pub struct Mcp {
     pub rename: BTreeMap<String, String>,
     #[serde(default)]
     pub drop: Vec<String>,
-    /// Required client settings beside its MCP table, merged into its private config.
+    /// Required harness settings beside its MCP table, merged into its private config.
     #[serde(default)]
     pub settings: Map<String, Value>,
 }
@@ -264,56 +264,56 @@ fn possessive(re: &str) -> bool {
     false
 }
 
-/// A file in the client's home: a path inside it, as manifest.py's `_inside` has it, never `..` or from the root.
+/// A file in the harness's home: a path inside it, as manifest.py's `_inside` has it, never `..` or from the root.
 fn inside(s: &str) -> bool {
     matches(r"^[A-Za-z0-9_./-]+$", s) && !s.split('/').any(|p| matches!(p, "" | "." | ".."))
 }
 
 impl Manifest {
-    /// `[client]` from an extension.toml's text, checked.
+    /// `[harness]` from an extension.toml's text, checked.
     pub fn parse(text: &str) -> Result<Manifest, String> {
         #[derive(Deserialize)]
         struct File {
-            client: Option<Manifest>,
+            harness: Option<Manifest>,
         }
         let f: File = toml::from_str(text).map_err(|e| e.message().to_string())?;
-        let m = f.client.ok_or("no [client]")?;
+        let m = f.harness.ok_or("no [harness]")?;
         m.check()?;
         Ok(m)
     }
 
-    /// What docs/dev/extensions.md says of `[client]`, each refused with why.
+    /// What docs/dev/extensions.md says of `[harness]`, each refused with why.
     pub fn check(&self) -> Result<(), String> {
         let env_name = |s: &str| matches(r"^[A-Z][A-Z0-9_]{0,63}$", s);
         let package = |s: &str| matches(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$", s);
         if let Some(npm) = self.npm.as_deref().filter(|n| !package(n)) {
-            return Err(format!("client.npm: {npm:?} isn't an npm package"));
+            return Err(format!("harness.npm: {npm:?} isn't an npm package"));
         }
         if self.binaries.is_empty() || self.binaries.len() > 4 {
-            return Err("client.binaries: 1 to 4 program names".into());
+            return Err("harness.binaries: 1 to 4 program names".into());
         }
         if let Some(b) = self.binaries.iter().find(|b| !matches(r"^[a-z0-9][a-z0-9._-]{0,63}$", b)) {
-            return Err(format!("client.binaries: {b:?} isn't a program's name"));
+            return Err(format!("harness.binaries: {b:?} isn't a program's name"));
         }
         if let Some(h) = self.home_env.as_deref().filter(|h| !env_name(h)) {
-            return Err(format!("client.home_env: {h:?} isn't an environment variable's name"));
+            return Err(format!("harness.home_env: {h:?} isn't an environment variable's name"));
         }
         if self.protocol == Protocol::OpencodeStream && self.home_env.as_deref() != Some("HOME") {
-            return Err("client.home_env: opencode-stream requires an isolated HOME".into());
+            return Err("harness.home_env: opencode-stream requires an isolated HOME".into());
         }
         if self.live && self.protocol != Protocol::ClaudeStream {
-            return Err("client.live: a live session takes words mid-turn, as protocol = \"claude-stream\" does".into());
+            return Err("harness.live: a live session takes words mid-turn, as protocol = \"claude-stream\" does".into());
         }
         if self.api_keys.len() > 16 {
-            return Err("client.api_keys: 16 at most".into());
+            return Err("harness.api_keys: 16 at most".into());
         }
         if let Some(k) = self.api_keys.iter().find(|k| !env_name(k)) {
-            return Err(format!("client.api_keys: {k:?} isn't an environment variable's name"));
+            return Err(format!("harness.api_keys: {k:?} isn't an environment variable's name"));
         }
         let i = &self.install;
         let only = |what: &str, has: bool, wanted: bool| match (has, wanted) {
-            (false, true) => Err(format!("client.install.{what}: needed to install from {:?}", i.from)),
-            (true, false) => Err(format!("client.install.{what}: not for installs from {:?}", i.from)),
+            (false, true) => Err(format!("harness.install.{what}: needed to install from {:?}", i.from)),
+            (true, false) => Err(format!("harness.install.{what}: not for installs from {:?}", i.from)),
             _ => Ok(()),
         };
         only("package", i.package.is_some(), matches!(i.from, InstallFrom::Npm | InstallFrom::Pypi))?;
@@ -322,104 +322,104 @@ impl Manifest {
         only("url", i.url.is_some(), matches!(i.from, InstallFrom::Binary | InstallFrom::Updater))?;
         only("sha256", !i.sha256.is_empty(), i.from == InstallFrom::Binary)?;
         if let Some(p) = i.package.as_deref().filter(|p| i.from == InstallFrom::Npm && !package(p)) {
-            return Err(format!("client.install.package: {p:?} isn't an npm package"));
+            return Err(format!("harness.install.package: {p:?} isn't an npm package"));
         }
         if let Some(p) = i
             .package
             .as_deref()
             .filter(|p| i.from == InstallFrom::Pypi && !matches(r"^[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$", p))
         {
-            return Err(format!("client.install.package: {p:?} isn't a PyPI package"));
+            return Err(format!("harness.install.package: {p:?} isn't a PyPI package"));
         }
         if let Some(r) = i.repo.as_deref().filter(|r| !matches(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", r)) {
-            return Err(format!("client.install.repo: {r:?} isn't owner/name"));
+            return Err(format!("harness.install.repo: {r:?} isn't owner/name"));
         }
         if let Some(a) = i.asset.as_deref().filter(|a| {
             a.contains('/') || (i.from == InstallFrom::Release && !a.contains("{triple}") && !a.contains("{platform}"))
         }) {
-            return Err(format!("client.install.asset: {a:?} names a file, with {{triple}} or {{platform}} in it"));
+            return Err(format!("harness.install.asset: {a:?} names a file, with {{triple}} or {{platform}} in it"));
         }
         if let Some(a) =
             i.asset.as_deref().filter(|a| i.from == InstallFrom::Updater && !matches(r"^[A-Za-z0-9._-]{1,64}$", a))
         {
-            return Err(format!("client.install.asset: {a:?} is the program's name in the .tar.gz"));
+            return Err(format!("harness.install.asset: {a:?} is the program's name in the .tar.gz"));
         }
         // https from a catalogue; a file a development copy names, here
         let wanted = if i.from == InstallFrom::Updater { "{goplatform}" } else { "{platform}" };
         if let Some(u) = i.url.as_deref().filter(|u| {
             !u.contains(wanted) || !(u.starts_with("https://") || u.starts_with("file:///")) || u.contains(' ')
         }) {
-            return Err(format!("client.install.url: {u:?} is an https link with {wanted} in it"));
+            return Err(format!("harness.install.url: {u:?} is an https link with {wanted} in it"));
         }
         for (p, sha) in &i.sha256 {
             if !PLATFORMS.contains(&p.as_str()) {
-                return Err(format!("client.install.sha256: {p:?} isn't one of {}", PLATFORMS.join(", ")));
+                return Err(format!("harness.install.sha256: {p:?} isn't one of {}", PLATFORMS.join(", ")));
             }
             if !matches(r"^[0-9a-f]{64}$", sha) {
-                return Err(format!("client.install.sha256.{p}: 64 hex digits"));
+                return Err(format!("harness.install.sha256.{p}: 64 hex digits"));
             }
         }
         if let Some(s) = &self.sign_in {
             if s.how.trim().is_empty() || s.how.len() > 80 {
-                return Err("client.sign_in.how: what a person runs, 80 characters at most".into());
+                return Err("harness.sign_in.how: what a person runs, 80 characters at most".into());
             }
             if s.check.as_ref().is_some_and(|c| c.len() > 8) {
-                return Err("client.sign_in.check: 8 arguments at most".into());
+                return Err("harness.sign_in.check: 8 arguments at most".into());
             }
             if s.files.iter().any(|f| !inside(f)) {
-                return Err("client.sign_in.files: paths inside its home".into());
+                return Err("harness.sign_in.files: paths inside its home".into());
             }
             if s.key.as_ref().is_some_and(|k| !matches(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,7}$", k)) {
-                return Err("client.sign_in.key: a JSON field, dotted (token.refresh_token)".into());
+                return Err("harness.sign_in.key: a JSON field, dotted (token.refresh_token)".into());
             }
         }
         if let Some(r) = &self.run {
             if r.args.len() > 32 {
-                return Err("client.run.args: 32 at most".into());
+                return Err("harness.run.args: 32 at most".into());
             }
             for a in &r.args {
                 for name in placeholders(a) {
                     if PLACEHOLDERS.contains(&name.as_str()) && *a != format!("{{{name}}}") {
-                        return Err(format!("client.run.args: {{{name}}} is a whole item, not part of {a:?}"));
+                        return Err(format!("harness.run.args: {{{name}}} is a whole item, not part of {a:?}"));
                     }
                     if !PLACEHOLDERS.contains(&name.as_str()) && name != "home" {
-                        return Err(format!("client.run.args: {a:?}: {{{name}}} isn't a placeholder"));
+                        return Err(format!("harness.run.args: {a:?}: {{{name}}} isn't a placeholder"));
                     }
                 }
             }
             if self.home_env.is_none() && r.args.iter().any(|a| a.contains("{home}")) {
-                return Err("client.run.args: {home} is its home: say which env var names it (home_env)".into());
+                return Err("harness.run.args: {home} is its home: say which env var names it (home_env)".into());
             }
             if r.env.len() > 32 {
-                return Err("client.run.env: 32 at most".into());
+                return Err("harness.run.env: 32 at most".into());
             }
             for (key, value) in &r.env {
                 if !env_name(key) || value.contains('\0') || placeholders(value).iter().any(|p| p != "home") {
                     return Err(
-                        "client.run.env: environment variable names and values with only {home}, without NUL".into()
+                        "harness.run.env: environment variable names and values with only {home}, without NUL".into()
                     );
                 }
                 if value.contains("{home}") && self.home_env.is_none() {
-                    return Err("client.run.env: {home} needs client.home_env".into());
+                    return Err("harness.run.env: {home} needs harness.home_env".into());
                 }
             }
             for (what, g) in
                 [("model", &r.model), ("add_dir", &r.add_dir), ("new_session", &r.new_session), ("resume", &r.resume)]
             {
-                group(&format!("client.run.{what}"), g, 4)?;
+                group(&format!("harness.run.{what}"), g, 4)?;
             }
             for (mode, words) in &r.permissions {
                 if !MODES.contains(&mode.as_str()) {
-                    return Err(format!("client.run.permissions: {mode:?} isn't one of {}", MODES.join(", ")));
+                    return Err(format!("harness.run.permissions: {mode:?} isn't one of {}", MODES.join(", ")));
                 }
                 if words.len() > 8 {
-                    return Err(format!("client.run.permissions.{mode}: 8 words at most"));
+                    return Err(format!("harness.run.permissions.{mode}: 8 words at most"));
                 }
             }
             let prompt = r.args.iter().any(|a| a == "{prompt}");
             match (self.protocol, r.prompt) {
                 (Protocol::ClaudeStream, _) if prompt => {
-                    return Err("client.run.args: claude-stream takes its prompt on its input, so no {prompt}".into())
+                    return Err("harness.run.args: claude-stream takes its prompt on its input, so no {prompt}".into())
                 }
                 (
                     Protocol::GrokStream
@@ -429,7 +429,7 @@ impl Manifest {
                     | Protocol::AgyStream,
                     PromptVia::Stdin,
                 ) => {
-                    return Err("client.run.prompt: this stream client takes its prompt in argv".into());
+                    return Err("harness.run.prompt: this stream harness takes its prompt in argv".into());
                 }
                 (
                     Protocol::Text
@@ -439,8 +439,8 @@ impl Manifest {
                     | Protocol::VibeStream
                     | Protocol::AgyStream,
                     PromptVia::Arg,
-                ) if !prompt => return Err("client.run.args: {prompt}, where the prompt goes".into()),
-                (_, PromptVia::Stdin) if prompt => return Err("client.run.args: no {prompt}: it goes on stdin".into()),
+                ) if !prompt => return Err("harness.run.args: {prompt}, where the prompt goes".into()),
+                (_, PromptVia::Stdin) if prompt => return Err("harness.run.args: no {prompt}: it goes on stdin".into()),
                 _ => {}
             }
         }
@@ -449,10 +449,10 @@ impl Manifest {
                 self.protocol,
                 Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream | Protocol::VibeStream
             ) {
-                return Err("client.key: only per-turn text/Grok/ZCode/Vibe protocols support vault delivery".into());
+                return Err("harness.key: only per-turn text/Grok/ZCode/Vibe protocols support vault delivery".into());
             }
             if !matches(r"^[a-z][a-z0-9_]{1,31}\.key$", &k.secret) {
-                return Err("client.key.secret: its own client.key".into());
+                return Err("harness.key.secret: its own harness.key".into());
             }
             match (&k.env, &k.file, &k.env_file, &k.path) {
                 (Some(env), None, None, None) if env_name(env) && k.settings.is_empty() => {}
@@ -462,69 +462,69 @@ impl Manifest {
                         && env_name(env)
                         && path.starts_with('/')
                         && self.home_env.is_some() => {}
-                _ => return Err("client.key: env, or an isolated JSON file + env_file + JSON Pointer path".into()),
+                _ => return Err("harness.key: env, or an isolated JSON file + env_file + JSON Pointer path".into()),
             }
         }
         let needs_home = |what: &str| match self.home_env {
             Some(_) => Ok(()),
-            None => Err(format!("{what}: in its own home, so client.home_env names it")),
+            None => Err(format!("{what}: in its own home, so harness.home_env names it")),
         };
         if let Some(m) = &self.mcp {
-            group("client.mcp.args", &m.args, 4)?;
+            group("harness.mcp.args", &m.args, 4)?;
             let named = |via: McpWay| if via == McpWay::Flag { "flag" } else { "config-file" };
             let needs = |key: &str, has: bool, via: McpWay| match (m.via == via, has) {
-                (true, false) => Err(format!("client.mcp: via = \"{}\" needs {key}", named(via))),
-                (false, true) => Err(format!("client.mcp: {key} is only for via = \"{}\"", named(via))),
+                (true, false) => Err(format!("harness.mcp: via = \"{}\" needs {key}", named(via))),
+                (false, true) => Err(format!("harness.mcp: {key} is only for via = \"{}\"", named(via))),
                 _ => Ok(()),
             };
             needs("args", given(&m.args).is_some(), McpWay::Flag)?;
             needs("file", m.file.is_some(), McpWay::ConfigFile)?;
             needs("key", m.key.is_some(), McpWay::ConfigFile)?;
             if m.via == McpWay::ConfigFile {
-                needs_home("client.mcp.file")?;
+                needs_home("harness.mcp.file")?;
                 match m.file.as_deref() {
                     Some(f) if inside(f) && (f.ends_with(".json") || f.ends_with(".toml")) => {}
-                    _ => return Err("client.mcp.file: a .json or .toml in its home".into()),
+                    _ => return Err("harness.mcp.file: a .json or .toml in its home".into()),
                 }
                 if !m
                     .key
                     .as_deref()
                     .is_some_and(|k| (1..=64).contains(&k.len()) && k.split('.').all(|part| !part.is_empty()))
                 {
-                    return Err("client.mcp.key: the table its servers go under, 64 characters at most".into());
+                    return Err("harness.mcp.key: the table its servers go under, 64 characters at most".into());
                 }
             }
             if !m.settings.is_empty() && m.via != McpWay::ConfigFile {
-                return Err("client.mcp.settings: only for via = \"config-file\"".into());
+                return Err("harness.mcp.settings: only for via = \"config-file\"".into());
             }
             if m.via == McpWay::None && (!m.rename.is_empty() || !m.drop.is_empty()) {
-                return Err("client.mcp: rename and drop are for servers that reach it (flag or config-file)".into());
+                return Err("harness.mcp: rename and drop are for servers that reach it (flag or config-file)".into());
             }
         }
         if let Some(ins) = &self.instructions {
-            group("client.instructions.args", &ins.args, 4)?;
+            group("harness.instructions.args", &ins.args, 4)?;
             match (ins.via == InstructionsVia::Flag, given(&ins.args).is_some()) {
-                (true, false) => return Err("client.instructions: via = \"flag\" needs args".into()),
-                (false, true) => return Err("client.instructions: args is only for via = \"flag\"".into()),
+                (true, false) => return Err("harness.instructions: via = \"flag\" needs args".into()),
+                (false, true) => return Err("harness.instructions: args is only for via = \"flag\"".into()),
                 _ => {}
             }
             match (ins.via == InstructionsVia::File, ins.file.as_deref()) {
-                (true, Some(f)) if inside(f) => needs_home("client.instructions.file")?,
-                (true, _) => return Err("client.instructions.file: a file in its home".into()),
-                (false, Some(_)) => return Err("client.instructions: file is only for via = \"file\"".into()),
+                (true, Some(f)) if inside(f) => needs_home("harness.instructions.file")?,
+                (true, _) => return Err("harness.instructions.file: a file in its home".into()),
+                (false, Some(_)) => return Err("harness.instructions: file is only for via = \"file\"".into()),
                 (false, None) => {}
             }
         }
         if let Some(l) = &self.limits {
             if l.words.len() > 16 {
-                return Err("client.limits.words: 16 at most".into());
+                return Err("harness.limits.words: 16 at most".into());
             }
             if let Some(w) = l.words.iter().find(|w| Regex::new(w).is_err()) {
-                return Err(format!("client.limits.words: {w:?} isn't a regex"));
+                return Err(format!("harness.limits.words: {w:?} isn't a regex"));
             }
             if let Some(w) = l.words.iter().find(|w| possessive(w)) {
                 return Err(format!(
-                    "client.limits.words: {w:?}: no possessive repeats (the node reads them otherwise)"
+                    "harness.limits.words: {w:?}: no possessive repeats (the node reads them otherwise)"
                 ));
             }
         }
@@ -540,9 +540,9 @@ fn leak_all(v: &[String]) -> &'static [&'static str] {
     Box::leak(v.iter().map(|s| leak(s)).collect::<Vec<_>>().into_boxed_slice())
 }
 
-/// A client an extension describes: its spec.
-pub struct ManifestClient {
-    client: &'static Client,
+/// A harness an extension describes: its spec.
+pub struct ManifestHarness {
+    harness: &'static Harness,
     m: Manifest,
     /// The extensions folder it's installed in.
     dir: PathBuf,
@@ -553,10 +553,10 @@ pub struct ManifestClient {
     words: Vec<Regex>,
 }
 
-impl ManifestClient {
-    /// The client an extension's manifest says, installed in `dir` (its extensions folder). Built-in clients and
+impl ManifestHarness {
+    /// The harness an extension's manifest says, installed in `dir` (its extensions folder). Built-in harnesses and
     /// `native` installs are the node's own code, so never one of these.
-    pub fn new(dir: &Path, text: &str) -> Result<ManifestClient, String> {
+    pub fn new(dir: &Path, text: &str) -> Result<ManifestHarness, String> {
         #[derive(Deserialize)]
         struct Ext {
             id: String,
@@ -570,18 +570,18 @@ impl ManifestClient {
         if !crate::behaviors::valid_id(&ext.id) {
             return Err(format!("{:?} isn't an extension's id", ext.id));
         }
-        if crate::clientspec::BUILT_IN.iter().any(|s| s.client().name == ext.id) {
+        if crate::harnessspec::BUILT_IN.iter().any(|s| s.harness().name == ext.id) {
             return Err(format!("{} is built into the node", ext.id));
         }
         let m = Manifest::parse(text)?;
         if m.key.as_ref().is_some_and(|k| k.secret != format!("{}.key", ext.id)) {
-            return Err("client.key.secret must belong to this client".into());
+            return Err("harness.key.secret must belong to this harness".into());
         }
         let i = &m.install;
         let source = match i.from {
             InstallFrom::Native => {
                 return Err(
-                    "install.from = \"native\" is a client's own installer: the node has Claude Code's only".into()
+                    "install.from = \"native\" is a harness's own installer: the node has Claude Code's only".into()
                 )
             }
             InstallFrom::Npm => Source::Npm { package: leak(i.package.as_deref().unwrap_or_default()) },
@@ -605,7 +605,7 @@ impl ManifestClient {
                 ),
             },
         };
-        let client = Box::leak(Box::new(Client {
+        let harness = Box::leak(Box::new(Harness {
             name: leak(&ext.id),
             npm: leak(m.npm.as_deref().unwrap_or_default()),
             label: leak(&ext.name),
@@ -621,8 +621,8 @@ impl ManifestClient {
             .filter_map(|x| x.file.clone())
             .chain(m.key.iter().filter_map(|k| k.file.clone()))
             .collect();
-        Ok(ManifestClient {
-            client,
+        Ok(ManifestHarness {
+            harness,
             how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
             check: sign_in.and_then(|s| s.check).filter(|c| !c.is_empty()).map(|c| leak_all(&c)),
             keys: leak_all(
@@ -646,10 +646,10 @@ impl ManifestClient {
         })
     }
 
-    /// Its own home for an agent: `homes/<client>/<agent>` in the node's state folder, made owner-only.
+    /// Its own home for an agent: `homes/<harness>/<agent>` in the node's state folder, made owner-only.
     #[cfg(unix)]
     fn home(&self, state: &Path, handle: &str) -> Result<PathBuf, String> {
-        let home = state.join("homes").join(self.client.name).join(handle);
+        let home = state.join("homes").join(self.harness.name).join(handle);
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         Ok(home)
@@ -658,12 +658,12 @@ impl ManifestClient {
     /// Windows: an agent's home is owner-only, which isn't there yet (MB-361).
     #[cfg(windows)]
     fn home(&self, state: &Path, handle: &str) -> Result<PathBuf, String> {
-        let home = state.join("homes").join(self.client.name).join(handle);
+        let home = state.join("homes").join(self.harness.name).join(handle);
         Err(crate::compat::not_yet(&format!("making {} owner-only", home.display())).to_string())
     }
 
     fn command_in(&self, s: &Session<'_>, machine_home: &Path, data: &Path) -> Result<CommandLine, String> {
-        let label = self.client.label;
+        let label = self.harness.label;
         let run = self.m.run.as_ref().ok_or_else(|| format!("{label}'s manifest doesn't say how it runs"))?;
         if !self.runs() {
             return Err(format!("{label} agents don't run on nodes yet"));
@@ -744,7 +744,7 @@ impl ManifestClient {
         // Vibe can't start a session under core's id: a resume is of Vibe's own for it, or a new one
         if self.m.protocol == Protocol::VibeStream {
             let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
-            crate::clientstream::vibe::woken(&mut argv, flag, &wake.session_id)?;
+            crate::harnessstream::vibe::woken(&mut argv, flag, &wake.session_id)?;
         }
         let mut env: BTreeMap<String, String> =
             run.env.iter().map(|(k, v)| (k.clone(), v.replace("{home}", &home_said))).collect();
@@ -764,8 +764,8 @@ impl ManifestClient {
                 .ok_or_else(|| format!("{label} session pairing requires an absolute isolated home"))?
                 .join(folder);
             let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
-            crate::clientstream::sessions::woken(&dir, &mut argv, flag, &wake.session_id)?;
-            // Node-owned: the keeper must pair in the same folder, regardless of the client's storage setting.
+            crate::harnessstream::sessions::woken(&dir, &mut argv, flag, &wake.session_id)?;
+            // Node-owned: the keeper must pair in the same folder, regardless of the harness's storage setting.
             env.insert("POINTMAN_ZCODE_SESSIONS".into(), dir.to_string_lossy().into_owned());
         }
         if self.m.protocol == Protocol::OpencodeStream {
@@ -844,7 +844,7 @@ fn merge_settings(into: &mut Value, settings: &Value) {
     }
 }
 
-/// A file in a client's home, its folders made owner-only.
+/// A file in a harness's home, its folders made owner-only.
 #[cfg(unix)]
 fn write_in(home: &Path, file: &str, text: &str) -> Result<(), String> {
     let path = home.join(file);
@@ -884,9 +884,9 @@ fn with_value(words: &[String], value: &str) -> Vec<String> {
     words.iter().map(|w| w.replace("{value}", value)).collect()
 }
 
-impl ClientSpec for ManifestClient {
-    fn client(&self) -> &'static Client {
-        self.client
+impl HarnessSpec for ManifestHarness {
+    fn harness(&self) -> &'static Harness {
+        self.harness
     }
 
     fn sign_in(&self) -> SignIn {
@@ -897,11 +897,11 @@ impl ClientSpec for ManifestClient {
         self.m.sign_in.as_ref().filter(|s| !s.files.is_empty()).map(|s| (s.files.as_slice(), s.key.as_deref()))
     }
 
-    fn client_key(&self) -> Option<&Key> {
+    fn harness_key(&self) -> Option<&Key> {
         self.m.key.as_ref()
     }
 
-    fn apply_client_key(
+    fn apply_harness_key(
         &self,
         state: &Path,
         handle: &str,
@@ -911,31 +911,31 @@ impl ClientSpec for ManifestClient {
             return Ok(Vec::new());
         };
         if !matches(r"^[a-z0-9][a-z0-9_-]{0,63}$", handle) {
-            return Err("client key delivery requires a valid agent handle".into());
+            return Err("harness key delivery requires a valid agent handle".into());
         }
         if value.is_some_and(|v| v.trim().is_empty() || v.contains('\0')) {
-            return Err("client key must be nonempty text without NUL".into());
+            return Err("harness key must be nonempty text without NUL".into());
         }
         if let Some(env) = &key.env {
             return Ok(value.map(|v| vec![(env.clone(), v.to_string())]).unwrap_or_default());
         }
         // Only the node owns this file; manual vendor-login configuration remains separate.
-        let home = state.join("homes").join(self.client.name).join(handle);
+        let home = state.join("homes").join(self.harness.name).join(handle);
         let file = key.file.as_deref().unwrap_or_default();
         let path = home.join(file);
         let mut parent = state.to_path_buf();
-        let relative = path.strip_prefix(state).map_err(|_| "client key path must stay in its home")?;
+        let relative = path.strip_prefix(state).map_err(|_| "harness key path must stay in its home")?;
         for part in relative.components() {
             parent.push(part);
             if std::fs::symlink_metadata(&parent).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err("client key path must not contain symbolic links".into());
+                return Err("harness key path must not contain symbolic links".into());
             }
         }
         let Some(value) = value else {
             match std::fs::remove_file(path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err("could not remove the managed client key file".into()),
+                Err(_) => return Err("could not remove the managed harness key file".into()),
             }
             return Ok(Vec::new());
         };
@@ -943,9 +943,9 @@ impl ClientSpec for ManifestClient {
         let mut config = Value::Object(key.settings.clone());
         let slot = config
             .pointer_mut(key.path.as_deref().unwrap_or_default())
-            .ok_or("client.key.path must name a value in client.key.settings")?;
+            .ok_or("harness.key.path must name a value in harness.key.settings")?;
         *slot = Value::String(value.to_string());
-        write_in(&home, file, &config.to_string()).map_err(|_| "could not write the managed client key file")?;
+        write_in(&home, file, &config.to_string()).map_err(|_| "could not write the managed harness key file")?;
         Ok(vec![(key.env_file.clone().unwrap_or_default(), path.to_string_lossy().into_owned())])
     }
 
@@ -1020,7 +1020,7 @@ impl ClientSpec for ManifestClient {
                 | Protocol::VibeStream
                 | Protocol::AgyStream
         )
-        .then(|| Err(format!("run {run} has finished its turn: {} takes posts at its next wake", self.client.label)))
+        .then(|| Err(format!("run {run} has finished its turn: {} takes posts at its next wake", self.harness.label)))
     }
 
     fn keep(&self, logs: &Path, run: i64, argv: &[String]) -> i32 {
@@ -1033,9 +1033,9 @@ impl ClientSpec for ManifestClient {
             | Protocol::ZcodeStream
             | Protocol::OpencodeStream
             | Protocol::VibeStream
-            | Protocol::AgyStream => crate::clientstream::keep(logs, run, argv, self.m.protocol),
+            | Protocol::AgyStream => crate::harnessstream::keep(logs, run, argv, self.m.protocol),
             Protocol::CodexExec | Protocol::Acp => {
-                crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", self.client.label))
+                crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", self.harness.label))
             }
         }
     }
@@ -1049,7 +1049,7 @@ impl ClientSpec for ManifestClient {
             | Protocol::ZcodeStream
             | Protocol::OpencodeStream
             | Protocol::VibeStream
-            | Protocol::AgyStream => crate::clientstream::events(self.m.protocol, line),
+            | Protocol::AgyStream => crate::harnessstream::events(self.m.protocol, line),
             Protocol::Acp => Vec::new(),
         }
     }
@@ -1068,7 +1068,7 @@ impl ClientSpec for ManifestClient {
     }
 
     fn agent_home(&self, state: &Path, handle: &str) -> Option<PathBuf> {
-        self.m.home_env.as_ref().map(|_| state.join("homes").join(self.client.name).join(handle))
+        self.m.home_env.as_ref().map(|_| state.join("homes").join(self.harness.name).join(handle))
     }
 
     fn home_secrets(&self) -> &'static [&'static str] {
@@ -1122,7 +1122,7 @@ pub fn keep_text(logs: &Path, run: i64, argv: &[String], stdin: bool) -> i32 {
     let mut said = String::new();
     if let Some(stdout) = child.stdout.take() {
         // a line at a time, whatever bytes it has: a line that isn't UTF-8 is never where reading stops, or the
-        // client's next write would meet a closed pipe and its run end early (cairn, thread 16150 [16430])
+        // harness's next write would meet a closed pipe and its run end early (cairn, thread 16150 [16430])
         let mut reader = std::io::BufReader::new(stdout);
         let mut bytes = Vec::new();
         while reader.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
@@ -1163,12 +1163,12 @@ pub fn keep_text(_logs: &Path, run: i64, _argv: &[String], _stdin: bool) -> i32 
 struct Known {
     dir: Option<PathBuf>,
     at: Option<Instant>,
-    clients: Vec<&'static ManifestClient>,
+    harnesses: Vec<&'static ManifestHarness>,
     /// Each one's manifest as read, so one that hasn't changed is the same spec.
     texts: BTreeMap<String, String>,
 }
 
-static KNOWN: Mutex<Known> = Mutex::new(Known { dir: None, at: None, clients: Vec::new(), texts: BTreeMap::new() });
+static KNOWN: Mutex<Known> = Mutex::new(Known { dir: None, at: None, harnesses: Vec::new(), texts: BTreeMap::new() });
 
 /// Where the node's extensions are: its own folder (the node says at start), else this machine's (the CLI).
 pub fn set_dir(dir: &Path) {
@@ -1179,16 +1179,16 @@ pub fn set_dir(dir: &Path) {
     }
 }
 
-/// Whether the extension unpacked at `root` has a `[client]` table (AGC-76): the manifest parsed, not searched for text.
-pub fn is_client(root: &Path) -> bool {
+/// Whether the extension unpacked at `root` has a `[harness]` table (AGC-76): the manifest parsed, not searched for text.
+pub fn is_harness(root: &Path) -> bool {
     #[derive(Deserialize)]
     struct File {
-        client: Option<toml::Value>,
+        harness: Option<toml::Value>,
     }
     std::fs::read_to_string(root.join("extension.toml"))
         .ok()
         .and_then(|t| toml::from_str::<File>(&t).ok())
-        .is_some_and(|f| f.client.is_some())
+        .is_some_and(|f| f.harness.is_some())
 }
 
 /// Forget what's installed, so the next [`installed`] reads the folder again, not within [`AGAIN`]: after an install.
@@ -1196,7 +1196,7 @@ pub fn forget() {
     KNOWN.lock().unwrap().at = None;
 }
 
-/// Each extension in `dir` whose manifest has a `[client]`, by id, its folder read with a limit (guarded.rs; the node
+/// Each extension in `dir` whose manifest has a `[harness]`, by id, its folder read with a limit (guarded.rs; the node
 /// asks for these before its socket, and on 22 Oct one linked into ~/Documents held that up for 4 h 47 min): None for
 /// one whose folder hasn't answered.
 fn manifests(dir: &Path) -> Vec<(String, Option<String>)> {
@@ -1215,7 +1215,7 @@ fn manifests(dir: &Path) -> Vec<(String, Option<String>)> {
                 std::fs::read_to_string(root.join("extension.toml")).ok()
             };
             match crate::guarded::extension(dir, &id, read) {
-                Some(Some(text)) => text.contains("[client").then_some((id, Some(text))),
+                Some(Some(text)) => text.contains("[harness").then_some((id, Some(text))),
                 Some(None) => None,
                 None => Some((id, None)),
             }
@@ -1223,11 +1223,11 @@ fn manifests(dir: &Path) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// The clients installed here as extensions, each the newest version installed.
-pub fn installed() -> Vec<&'static dyn ClientSpec> {
+/// The harnesses installed here as extensions, each the newest version installed.
+pub fn installed() -> Vec<&'static dyn HarnessSpec> {
     let mut k = KNOWN.lock().unwrap();
     if k.at.is_none_or(|at| at.elapsed() >= AGAIN) {
-        // a test reads no machine's extensions unless it names a folder (set_dir): the Mac it runs on has clients of
+        // a test reads no machine's extensions unless it names a folder (set_dir): the Mac it runs on has harnesses of
         // its own installed (grok, opencode and zcode on mac-m4 since AGC-76), as MB-710's health tests read its home
         let dir = k.dir.clone().unwrap_or_else(|| {
             if cfg!(test) {
@@ -1242,28 +1242,28 @@ pub fn installed() -> Vec<&'static dyn ClientSpec> {
             // one whose folder hasn't answered stays as it was last read
             let Some(text) = text.or_else(|| k.texts.get(&id).cloned()) else { continue };
             let same = k.texts.get(&id) == Some(&text);
-            let kept = same.then(|| k.clients.iter().find(|c| c.client.name == id).copied()).flatten();
-            let client = match kept {
+            let kept = same.then(|| k.harnesses.iter().find(|c| c.harness.name == id).copied()).flatten();
+            let harness = match kept {
                 Some(c) => Some(c),
                 None if same => None, // refused already, and said so
-                None => match ManifestClient::new(&dir, &text) {
+                None => match ManifestHarness::new(&dir, &text) {
                     Ok(c) => Some(&*Box::leak(Box::new(c))),
                     Err(why) => {
-                        tracing::warn!("extension {id}: its [client] isn't one the node runs: {why}");
+                        tracing::warn!("extension {id}: its [harness] isn't one the node runs: {why}");
                         None
                     }
                 },
             };
-            if let Some(c) = client {
+            if let Some(c) = harness {
                 now.push(c);
             }
             texts.insert(id, text);
         }
-        k.clients = now;
+        k.harnesses = now;
         k.texts = texts;
         k.at = Some(Instant::now());
     }
-    k.clients.iter().map(|c| *c as &'static dyn ClientSpec).collect()
+    k.harnesses.iter().map(|c| *c as &'static dyn HarnessSpec).collect()
 }
 
 #[cfg(unix)]
@@ -1271,10 +1271,10 @@ pub fn installed() -> Vec<&'static dyn ClientSpec> {
 mod tests {
     use super::*;
 
-    const TOY: &str = "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\n\n[client]\n\
+    const TOY: &str = "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\n\n[harness]\n\
         binaries = [\"toy\", \"toy-cli\"]\nprotocol = \"text\"\nhome_env = \"TOY_HOME\"\napi_keys = [\"TOY_API_KEY\"]\n\
-        [client.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
-        [client.run]\nargs = [\"-p\", \"{prompt}\", \"{model}\", \"{mcp}\", \"{instructions}\"]\n\
+        [harness.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
+        [harness.run]\nargs = [\"-p\", \"{prompt}\", \"{model}\", \"{mcp}\", \"{instructions}\"]\n\
         model = [\"--model\", \"{value}\"]\n";
 
     fn with(extra: &str) -> Result<Manifest, String> {
@@ -1296,14 +1296,14 @@ mod tests {
                 &format!("args = {args}\nresume = [\"--resume\", \"{{value}}\"]"),
             );
         for (case, storage) in [("absent", ""), ("moved", "ZCODE_STORAGE_DIR = \"{home}/moved-storage\"\n")] {
-            let text = format!("{base}\n[client.run.env]\n{storage}POINTMAN_ZCODE_SESSIONS = \"/wrong\"\n");
-            let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+            let text = format!("{base}\n[harness.run.env]\n{storage}POINTMAN_ZCODE_SESSIONS = \"/wrong\"\n");
+            let harness = ManifestHarness::new(Path::new("/ext"), &text).unwrap();
             let line = || {
                 let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":case,"channel":9,
-                    "folder":"/w","client":"toy","permission_mode":"auto",
+                    "folder":"/w","harness":"toy","permission_mode":"auto",
                     "session":{"id":core,"how":"resume"},"prompt":"Check this."}))
                 .unwrap();
-                client
+                harness
                     .command_in(
                         &Session {
                             wake: &wake,
@@ -1325,7 +1325,7 @@ mod tests {
             let pairing = first.env.iter().find(|(k, _)| k == "POINTMAN_ZCODE_SESSIONS").unwrap().1.clone();
             assert_ne!(pairing, "/wrong");
             assert_eq!(
-                crate::clientstream::keep_with_environment(
+                crate::harnessstream::keep_with_environment(
                     &state,
                     1,
                     &first.argv,
@@ -1338,7 +1338,7 @@ mod tests {
             let second = line();
             assert!(second.argv.windows(2).any(|a| a == ["--resume", own]));
             assert_eq!(
-                crate::clientstream::keep_with_environment(
+                crate::harnessstream::keep_with_environment(
                     &state,
                     2,
                     &second.argv,
@@ -1353,7 +1353,7 @@ mod tests {
             {
                 let run = 3 + offset as i64;
                 assert_eq!(
-                    crate::clientstream::keep_with_environment(
+                    crate::harnessstream::keep_with_environment(
                         &state,
                         run,
                         &second.argv,
@@ -1372,13 +1372,13 @@ mod tests {
     }
 
     #[test]
-    fn stream_clients_take_prompts_in_argv_and_have_no_live_session() {
+    fn stream_harnesses_take_prompts_in_argv_and_have_no_live_session() {
         for protocol in ["grok-stream", "zcode-stream", "opencode-stream", "vibe-stream"] {
             let text = TOY.replace("protocol = \"text\"", &format!("protocol = \"{protocol}\""));
             let text = if protocol == "opencode-stream" { text.replace("TOY_HOME", "HOME") } else { text };
-            let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
-            assert!(client.runs() && !client.resident() && !client.live());
-            let text = text.replace("[client.run]", "[client.run]\nprompt = \"stdin\"").replace("\"{prompt}\", ", "");
+            let harness = ManifestHarness::new(Path::new("/ext"), &text).unwrap();
+            assert!(harness.runs() && !harness.resident() && !harness.live());
+            let text = text.replace("[harness.run]", "[harness.run]\nprompt = \"stdin\"").replace("\"{prompt}\", ", "");
             assert!(Manifest::parse(&text).unwrap_err().contains("takes its prompt in argv"));
         }
     }
@@ -1390,16 +1390,16 @@ mod tests {
             .replace("args = [\"-p\", \"{prompt}\", \"{model}\", \"{mcp}\", \"{instructions}\"]",
                 "args = [\"run\", \"--standalone\", \"--format\", \"json\", \"{session}\", \"--auto\", \"{model}\", \"{prompt}\"]")
             .replace("model = [\"--model\", \"{value}\"]", "model = [\"-m\", \"{value}\"]\nnew_session = [\"--session\", \"{value}\"]\nresume = [\"--session\", \"{value}\"]");
-        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+        let harness = ManifestHarness::new(Path::new("/ext"), &text).unwrap();
         let state = std::env::temp_dir().join(format!("pointman-opencode-command-{}", std::process::id()));
         let data = state.join("machine-data");
         let id = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
         for how in ["new", "resume"] {
             let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"tester","channel":9,
-                "folder":"/w","client":"toy","model":"zai-coding-plan/glm-5.3",
+                "folder":"/w","harness":"toy","model":"zai-coding-plan/glm-5.3",
                 "session":{"id":id,"how":how},"prompt":"Check this."}))
             .unwrap();
-            let line = client
+            let line = harness
                 .command_in(
                     &Session {
                         wake: &wake,
@@ -1434,7 +1434,7 @@ mod tests {
             let env: BTreeMap<_, _> = line.env.into_iter().collect();
             assert_eq!(env["XDG_DATA_HOME"], data.to_string_lossy());
             assert_eq!(env["HOME"], state.join("homes/toy/tester").to_string_lossy());
-            assert!(client.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
+            assert!(harness.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
         }
         let _ = std::fs::remove_dir_all(state);
     }
@@ -1446,42 +1446,42 @@ id = "vibe"
 name = "Mistral Vibe"
 version = "0.1.0"
 
-[client]
+[harness]
 binaries = ["vibe"]
 protocol = "vibe-stream"
 home_env = "HOME"
 api_keys = ["MISTRAL_API_KEY"]
 
-[client.install]
+[harness.install]
 from = "pypi"
 package = "mistral-vibe"
 
-[client.sign_in]
+[harness.sign_in]
 how = "/vibe add"
 
-[client.key]
+[harness.key]
 secret = "vibe.key"
 env = "MISTRAL_API_KEY"
 
-[client.run]
+[harness.run]
 prompt = "arg"
 args = ["-p", "{prompt}", "--output", "streaming", "--output-dir", "{home}/.vibe/run", "--trust", "{session}", "{model}", "{permissions}", "{add_dirs}"]
 resume = ["--resume", "{value}"]
 model = ["--model", "{value}"]
 add_dir = ["--add-dir", "{value}"]
 
-[client.run.env]
+[harness.run.env]
 VIBE_HOME = "{home}/.vibe"
 
-[client.run.permissions]
+[harness.run.permissions]
 default = ["--agent", "auto-approve"]
 auto = ["--agent", "auto-approve"]
 
-[client.instructions]
+[harness.instructions]
 via = "file"
 file = ".vibe/AGENTS.md"
 
-[client.mcp]
+[harness.mcp]
 via = "config-file"
 file = ".vibe/config.toml"
 key = "mcp_servers"
@@ -1490,14 +1490,14 @@ settings = { enable_auto_update = false, enable_update_checks = false }
 
     #[test]
     fn vibe_installs_from_pypi_and_takes_its_key_by_env() {
-        let client = ManifestClient::new(Path::new("/ext"), VIBE).unwrap();
-        assert_eq!(client.client().source, Source::Pypi { package: "mistral-vibe" });
-        assert!(client.runs() && !client.live());
-        assert_eq!(client.client_key().and_then(|k| k.env.as_deref()), Some("MISTRAL_API_KEY"));
-        assert!(client.not_inherited().contains(&"MISTRAL_API_KEY"));
+        let harness = ManifestHarness::new(Path::new("/ext"), VIBE).unwrap();
+        assert_eq!(harness.harness().source, Source::Pypi { package: "mistral-vibe" });
+        assert!(harness.runs() && !harness.live());
+        assert_eq!(harness.harness_key().and_then(|k| k.env.as_deref()), Some("MISTRAL_API_KEY"));
+        assert!(harness.not_inherited().contains(&"MISTRAL_API_KEY"));
         let state = std::env::temp_dir().join(format!("pointman-vibe-key-{}", std::process::id()));
         assert_eq!(
-            client.apply_client_key(&state, "vibes", Some("k")).unwrap(),
+            harness.apply_harness_key(&state, "vibes", Some("k")).unwrap(),
             vec![("MISTRAL_API_KEY".to_string(), "k".to_string())]
         );
         // PyPI's names aren't npm's: capitals and dots are fine, a slash or a version isn't
@@ -1512,7 +1512,7 @@ settings = { enable_auto_update = false, enable_update_checks = false }
 
     #[test]
     fn vibe_runs_a_wake_headless_resumes_its_own_session_and_keeps_its_end_in_its_home() {
-        let client = ManifestClient::new(Path::new("/ext"), VIBE).unwrap();
+        let harness = ManifestHarness::new(Path::new("/ext"), VIBE).unwrap();
         let state = std::env::temp_dir().join(format!("pointman-vibe-command-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state);
         let home = state.join("homes/vibe/vibes");
@@ -1520,10 +1520,10 @@ settings = { enable_auto_update = false, enable_update_checks = false }
         let (core, id) = ("03f34556-0441-5571-bee2-32bf433ad907", "d6b3268a-9bcc-754f-d11e-5cac6d663ca2");
         let line = |how: &str, mode: &str| {
             let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"vibes","channel":9,
-                "folder":"/w","client":"vibe","model":"devstral-2","permission_mode":mode,
+                "folder":"/w","harness":"vibe","model":"devstral-2","permission_mode":mode,
                 "session":{"id":core,"how":how},"prompt":"Check this."}))
             .unwrap();
-            client.command_in(
+            harness.command_in(
                 &Session {
                     wake: &wake,
                     bin: Path::new("/bin/vibe"),
@@ -1545,7 +1545,7 @@ settings = { enable_auto_update = false, enable_update_checks = false }
         assert_eq!(new.argv, [&head[..], &tail].concat());
         // no run has said Vibe's session for core's yet: a resume starts a new one, never `--resume <core's id>`
         assert_eq!(line("resume", "auto").unwrap().argv, [&head[..], &tail].concat());
-        crate::clientstream::vibe::keep_own(&home.join(".vibe/run"), id).unwrap();
+        crate::harnessstream::vibe::keep_own(&home.join(".vibe/run"), id).unwrap();
         let resumed = line("resume", "auto").unwrap();
         assert_eq!(resumed.argv, [&head[..], &["--resume", id], &tail].concat());
         let env: BTreeMap<_, _> = resumed.env.into_iter().collect();
@@ -1560,7 +1560,7 @@ settings = { enable_auto_update = false, enable_update_checks = false }
         for mode in ["acceptEdits", "plan"] {
             assert!(line("new", mode).err().is_some_and(|e| e.contains("choose default or auto")), "{mode}");
         }
-        assert!(client.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
+        assert!(harness.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
         let _ = std::fs::remove_dir_all(state);
     }
 
@@ -1571,40 +1571,40 @@ id = "antigravity"
 name = "Antigravity CLI"
 version = "0.1.0"
 
-[client]
+[harness]
 binaries = ["agy"]
 protocol = "agy-stream"
 home_env = "HOME"
 api_keys = ["GEMINI_API_KEY"]
 
-[client.install]
+[harness.install]
 from = "updater"
 url = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{goplatform}.json"
 asset = "antigravity"
 
-[client.sign_in]
+[harness.sign_in]
 how = "agy, once, in a terminal on the machine"
 files = [".gemini/antigravity-cli/antigravity-oauth-token"]
 
-[client.run]
+[harness.run]
 prompt = "arg"
 args = ["-p", "{prompt}", "--output-format", "stream-json", "{session}", "{model}", "{permissions}", "{add_dirs}"]
 resume = ["--conversation", "{value}"]
 model = ["--model", "{value}"]
 add_dir = ["--add-dir", "{value}"]
 
-[client.run.env]
+[harness.run.env]
 AGY_CLI_DISABLE_AUTO_UPDATE = "true"
 
-[client.run.permissions]
+[harness.run.permissions]
 default = ["--dangerously-skip-permissions"]
 auto = ["--dangerously-skip-permissions"]
 
-[client.instructions]
+[harness.instructions]
 via = "file"
 file = ".gemini/GEMINI.md"
 
-[client.mcp]
+[harness.mcp]
 via = "config-file"
 file = ".gemini/config/mcp_config.json"
 key = "mcpServers"
@@ -1614,9 +1614,9 @@ drop = ["type"]
 
     #[test]
     fn antigravity_installs_from_its_update_manifest_and_resumes_its_own_conversation() {
-        let client = ManifestClient::new(Path::new("/ext"), AGY).unwrap();
+        let harness = ManifestHarness::new(Path::new("/ext"), AGY).unwrap();
         assert_eq!(
-            client.client().source,
+            harness.harness().source,
             Source::Updater {
                 url:
                     "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{goplatform}.json",
@@ -1629,10 +1629,10 @@ drop = ["type"]
         let (core, own) = ("03f34556-0441-5571-bee2-32bf433ad907", "c3b6a1f0-1111-4222-8333-444455556666");
         let line = |how: &str, mode: &str| {
             let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"agy1","channel":9,
-                "folder":"/w","client":"antigravity","model":"gemini-3.1-pro","permission_mode":mode,
+                "folder":"/w","harness":"antigravity","model":"gemini-3.1-pro","permission_mode":mode,
                 "session":{"id":core,"how":how},"prompt":"Check this."}))
             .unwrap();
-            client.command_in(
+            harness.command_in(
                 &Session {
                     wake: &wake,
                     bin: Path::new("/bin/agy"),
@@ -1655,7 +1655,7 @@ drop = ["type"]
         assert_eq!(line("new", "default").unwrap().argv, [&head[..], &tail].concat());
         // no run has said Antigravity's conversation for core's session yet: a new one, never core's id
         assert_eq!(line("resume", "auto").unwrap().argv, [&head[..], &tail].concat());
-        crate::clientstream::sessions::keep_own(&home.join(".gemini/pointman-sessions"), own).unwrap();
+        crate::harnessstream::sessions::keep_own(&home.join(".gemini/pointman-sessions"), own).unwrap();
         let resumed = line("resume", "auto").unwrap();
         assert_eq!(resumed.argv, [&head[..], &["--conversation", own], &tail].concat());
         let env: BTreeMap<_, _> = resumed.env.into_iter().collect();
@@ -1674,7 +1674,7 @@ drop = ["type"]
         for mode in ["acceptEdits", "plan"] {
             assert!(line("new", mode).err().is_some_and(|e| e.contains("choose default or auto")), "{mode}");
         }
-        assert!(client.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
+        assert!(harness.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
         let _ = std::fs::remove_dir_all(state);
     }
 
@@ -1693,7 +1693,7 @@ drop = ["type"]
 
     #[test]
     fn vibe_servers_are_a_named_list_and_an_old_grant_goes() {
-        let client = ManifestClient::new(Path::new("/ext"), VIBE).unwrap();
+        let harness = ManifestHarness::new(Path::new("/ext"), VIBE).unwrap();
         let home = std::env::temp_dir().join(format!("mb-vibe-config-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".vibe")).unwrap();
         let path = home.join(".vibe/config.toml");
@@ -1704,7 +1704,7 @@ drop = ["type"]
         .unwrap();
         let servers =
             json!({"pointman": {"url": "http://127.0.0.1:19090/mcp", "headers": {"Authorization": "Bearer t"}}});
-        client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &servers).unwrap();
+        harness.write_mcp(&home, harness.m.mcp.as_ref().unwrap(), &servers).unwrap();
         let got: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(got["active_model"].as_str(), Some("chosen"));
         assert_eq!(got["enable_update_checks"].as_bool(), Some(false));
@@ -1719,14 +1719,14 @@ drop = ["type"]
     fn mcp_updates_preserve_config_but_remove_old_server_grants() {
         let text = TOY.to_string()
             + r#"
-[client.mcp]
+[harness.mcp]
 via = "config-file"
 file = "config.json"
 key = "mcp.servers"
 settings = { features = { mcp = true } }
 "#;
-        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
-        let home = std::env::temp_dir().join(format!("mb-client-config-{}", std::process::id()));
+        let harness = ManifestHarness::new(Path::new("/ext"), &text).unwrap();
+        let home = std::env::temp_dir().join(format!("mb-harness-config-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let path = home.join("config.json");
         std::fs::write(
@@ -1735,14 +1735,14 @@ settings = { features = { mcp = true } }
         )
         .unwrap();
         let servers = json!({"pointman": {"url": "https://board.example/mcp"}});
-        client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &servers).unwrap();
+        harness.write_mcp(&home, harness.m.mcp.as_ref().unwrap(), &servers).unwrap();
         let got: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(got["model"], "chosen");
         assert_eq!(got["features"], json!({"other": true, "mcp": true}));
         assert_eq!(got["mcp"]["servers"], servers);
         let bad = "{incomplete";
         std::fs::write(&path, bad).unwrap();
-        assert!(client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &servers).is_err());
+        assert!(harness.write_mcp(&home, harness.m.mcp.as_ref().unwrap(), &servers).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -1751,66 +1751,66 @@ settings = { features = { mcp = true } }
     fn toml_mcp_updates_keep_auth_and_clear_revoked_grants() {
         let text = TOY.to_string()
             + r#"
-[client.mcp]
+[harness.mcp]
 via = "config-file"
 file = ".vendor/config.toml"
 key = "mcp_servers"
 settings = { compat = { claude = { mcps = false } } }
 "#;
-        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
-        let home = std::env::temp_dir().join(format!("mb-client-toml-{}", std::process::id()));
+        let harness = ManifestHarness::new(Path::new("/ext"), &text).unwrap();
+        let home = std::env::temp_dir().join(format!("mb-harness-toml-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".vendor")).unwrap();
         let path = home.join(".vendor/config.toml");
         std::fs::write(&path, "model = 'chosen'\n[auth]\nprovider = 'login'\n[mcp_servers.revoked]\nurl = 'old'\n")
             .unwrap();
-        client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &json!({})).unwrap();
+        harness.write_mcp(&home, harness.m.mcp.as_ref().unwrap(), &json!({})).unwrap();
         let got: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(got["model"].as_str(), Some("chosen"));
         assert_eq!(got["auth"]["provider"].as_str(), Some("login"));
         assert_eq!(got["compat"]["claude"]["mcps"].as_bool(), Some(false));
         assert!(got["mcp_servers"].as_table().unwrap().is_empty());
         std::fs::write(&path, "invalid = [").unwrap();
-        assert!(client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &json!({})).is_err());
+        assert!(harness.write_mcp(&home, harness.m.mcp.as_ref().unwrap(), &json!({})).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid = [");
         let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
-    fn managed_client_keys_are_private_isolated_rotated_and_removed() {
+    fn managed_harness_keys_are_private_isolated_rotated_and_removed() {
         let text = TOY.to_string()
             + r#"
-[client.key]
+[harness.key]
 secret = "toy.key"
 file = ".vendor/pointman.json"
 env_file = "VENDOR_PROVIDER_FILE"
 path = "/providers/0/apiKey"
 settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
 "#;
-        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
-        let state = std::env::temp_dir().join(format!("mb-client-key-{}", std::process::id()));
+        let harness = ManifestHarness::new(Path::new("/ext"), &text).unwrap();
+        let state = std::env::temp_dir().join(format!("mb-harness-key-{}", std::process::id()));
         let home = state.join("homes/toy/one");
         let manual = home.join(".vendor/manual.json");
         std::fs::create_dir_all(manual.parent().unwrap()).unwrap();
         std::fs::write(&manual, "manual login").unwrap();
-        assert!(client.apply_client_key(&state, "one", None).unwrap().is_empty());
-        let env = client.apply_client_key(&state, "one", Some("first-fixture-key")).unwrap();
+        assert!(harness.apply_harness_key(&state, "one", None).unwrap().is_empty());
+        let env = harness.apply_harness_key(&state, "one", Some("first-fixture-key")).unwrap();
         let file = home.join(".vendor/pointman.json");
         assert_eq!(env, [("VENDOR_PROVIDER_FILE".into(), file.to_string_lossy().into_owned())]);
         let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(read()["providers"][0]["apiKey"], "first-fixture-key");
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!state.join("homes/toy/two/.vendor/pointman.json").exists());
-        client.apply_client_key(&state, "one", Some("rotated-fixture-key")).unwrap();
+        harness.apply_harness_key(&state, "one", Some("rotated-fixture-key")).unwrap();
         assert_eq!(read()["providers"][0]["apiKey"], "rotated-fixture-key");
-        assert!(client.home_secrets().contains(&".vendor/pointman.json"));
-        client.apply_client_key(&state, "one", None).unwrap();
+        assert!(harness.home_secrets().contains(&".vendor/pointman.json"));
+        harness.apply_harness_key(&state, "one", None).unwrap();
         assert!(!file.exists());
         assert_eq!(std::fs::read_to_string(&manual).unwrap(), "manual login");
         let outside = state.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::remove_dir_all(home.join(".vendor")).unwrap();
         std::os::unix::fs::symlink(&outside, home.join(".vendor")).unwrap();
-        assert!(client.apply_client_key(&state, "one", Some("never-written")).is_err());
+        assert!(harness.apply_harness_key(&state, "one", Some("never-written")).is_err());
         assert!(!outside.join("pointman.json").exists());
         let _ = std::fs::remove_dir_all(state);
     }
@@ -1825,12 +1825,12 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
         let toy = |from: &str, to: &str| TOY.replace(from, to);
         refused(&toy("protocol = \"text\"", "protocol = \"text\"\ncolour = \"red\""), "unknown field");
         refused(&toy("protocol = \"text\"", "protocol = \"telepathy\""), "unknown variant");
-        refused(&toy("protocol = \"text\"", "protocol = \"text\"\nlive = true"), "client.live");
+        refused(&toy("protocol = \"text\"", "protocol = \"text\"\nlive = true"), "harness.live");
         refused(&toy("protocol = \"text\"", "protocol = \"text\"\nlive = \"yes\""), "invalid type");
         refused(&toy("[\"toy\", \"toy-cli\"]", "[\"Toy CLI\"]"), "isn't a program's name");
-        refused(&toy("\"TOY_HOME\"", "\"toy-home\""), "client.home_env");
-        refused(&toy("package = \"@toy/cli\"\n", ""), "client.install.package: needed");
-        refused(&toy("from = \"npm\"", "from = \"release\""), "client.install.package: not for");
+        refused(&toy("\"TOY_HOME\"", "\"toy-home\""), "harness.home_env");
+        refused(&toy("package = \"@toy/cli\"\n", ""), "harness.install.package: needed");
+        refused(&toy("from = \"npm\"", "from = \"release\""), "harness.install.package: not for");
         refused(
             &toy(
                 "from = \"npm\"\npackage = \"@toy/cli\"",
@@ -1857,57 +1857,57 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
         refused(&toy("\"-p\", \"{prompt}\"", "\"-p\""), "{prompt}, where the prompt goes");
         refused(&toy("[\"--model\", \"{value}\"]", "[\"--model\"]"), "{value}");
         refused(
-            &format!("{TOY}[client.mcp]\nvia = \"config-file\"\nfile = \"../x.json\"\nkey = \"servers\"\n"),
-            "client.mcp.file",
+            &format!("{TOY}[harness.mcp]\nvia = \"config-file\"\nfile = \"../x.json\"\nkey = \"servers\"\n"),
+            "harness.mcp.file",
         );
         refused(
             &format!(
-                "{}[client.mcp]\nvia = \"config-file\"\nfile = \"m.json\"\nkey = \"s\"\n",
+                "{}[harness.mcp]\nvia = \"config-file\"\nfile = \"m.json\"\nkey = \"s\"\n",
                 toy("home_env = \"TOY_HOME\"\n", "")
             ),
-            "client.home_env names it",
+            "harness.home_env names it",
         );
-        refused(&format!("{TOY}[client.mcp]\nvia = \"flag\"\n"), "via = \"flag\" needs args");
-        refused(&format!("{TOY}[client.mcp]\nvia = \"none\"\ndrop = [\"type\"]\n"), "rename and drop");
+        refused(&format!("{TOY}[harness.mcp]\nvia = \"flag\"\n"), "via = \"flag\" needs args");
+        refused(&format!("{TOY}[harness.mcp]\nvia = \"none\"\ndrop = [\"type\"]\n"), "rename and drop");
         refused(
             &toy("\"{instructions}\"]", "\"{instructions}\", \"--cwd={home}\"]")
                 .replace("home_env = \"TOY_HOME\"\n", ""),
             "{home} is its home",
         );
-        refused(&format!("{TOY}[client.limits]\nwords = [\"(unclosed\"]\n"), "isn't a regex");
-        refused(&format!("{TOY}[client.run.permissions]\nyolo = [\"--yolo\"]\n"), "isn't one of");
-        // a built-in client's id, or a client's own installer, is the node's code
+        refused(&format!("{TOY}[harness.limits]\nwords = [\"(unclosed\"]\n"), "isn't a regex");
+        refused(&format!("{TOY}[harness.run.permissions]\nyolo = [\"--yolo\"]\n"), "isn't one of");
+        // a built-in harness's id, or a harness's own installer, is the node's code
         let dir = Path::new("/x");
-        assert!(ManifestClient::new(dir, &toy("id = \"toy\"", "id = \"codex\""))
+        assert!(ManifestHarness::new(dir, &toy("id = \"toy\"", "id = \"codex\""))
             .err()
             .unwrap()
             .contains("built into the node"));
         let native = toy("from = \"npm\"\npackage = \"@toy/cli\"", "from = \"native\"");
-        assert!(ManifestClient::new(dir, &native).err().unwrap().contains("own installer"));
+        assert!(ManifestHarness::new(dir, &native).err().unwrap().contains("own installer"));
     }
 
     #[test]
     fn its_command_line_is_its_args_with_the_wakes_words_in() {
-        let isolated = TOY.replace("[client.run]", "[client.run]\nenv = { VENDOR_HOME = \"{home}/.vendor\" }");
+        let isolated = TOY.replace("[harness.run]", "[harness.run]\nenv = { VENDOR_HOME = \"{home}/.vendor\" }");
         let toy = format!(
-            "{isolated}[client.mcp]\nvia = \"config-file\"\nfile = \"mcp.toml\"\nkey = \"mcp_servers\"\n\
+            "{isolated}[harness.mcp]\nvia = \"config-file\"\nfile = \"mcp.toml\"\nkey = \"mcp_servers\"\n\
              rename = {{ headers = \"http_headers\" }}\ndrop = [\"type\"]\n\
-             [client.instructions]\nvia = \"flag\"\nargs = [\"--system\", \"{{value}}\"]\n\
-             [client.limits]\nwords = [\"(?i)toy quota\"]\n"
+             [harness.instructions]\nvia = \"flag\"\nargs = [\"--system\", \"{{value}}\"]\n\
+             [harness.limits]\nwords = [\"(?i)toy quota\"]\n"
         );
-        let c = ManifestClient::new(Path::new("/ext"), &toy).unwrap();
+        let c = ManifestHarness::new(Path::new("/ext"), &toy).unwrap();
         assert_eq!(
-            (c.client().name, c.client().label, c.client().binaries),
+            (c.harness().name, c.harness().label, c.harness().binaries),
             ("toy", "Toy CLI", &["toy", "toy-cli"][..])
         );
-        assert_eq!(c.client().source, Source::Npm { package: "@toy/cli" });
+        assert_eq!(c.harness().source, Source::Npm { package: "@toy/cli" });
         assert!(c.runs() && !c.resident() && !c.hooks() && !c.live() && c.mcp() == McpVia::Home);
         assert_eq!(c.not_inherited(), ["TOY_API_KEY"]);
         assert!(c.said_limit("Your TOY QUOTA is spent") && !c.said_limit("boom"));
-        let state = std::env::temp_dir().join(format!("mb-clientmanifest-{}", std::process::id()));
+        let state = std::env::temp_dir().join(format!("mb-harnessmanifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state);
         let wake = crate::wakes::parse_wake(&json!({"run_id": 1, "handle": "toyer", "channel": 9, "folder": "/w",
-            "client": "toy", "model": "big", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
+            "harness": "toy", "model": "big", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
             "prompt": "-Hi.\n\nCheck twice."}))
         .unwrap();
         let servers = json!({"pointman": {"type": "stdio", "command": "pm"}, "docs": {"type": "http", "url": "u", "headers": {"A": "b"}}});
@@ -1947,29 +1947,29 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
     }
 
     #[test]
-    fn a_client_whose_manifest_says_live_can_join_a_call_once_it_runs() {
+    fn a_harness_whose_manifest_says_live_can_join_a_call_once_it_runs() {
         let stream = TOY
             .replace("protocol = \"text\"", "protocol = \"claude-stream\"\nlive = true")
             .replace("\"-p\", \"{prompt}\", ", "");
-        let c = ManifestClient::new(Path::new("/ext"), &stream).unwrap();
+        let c = ManifestHarness::new(Path::new("/ext"), &stream).unwrap();
         assert!(c.runs() && c.live());
         // with no command line the node can't run it, so it can't join one either
-        let unrun = stream.split("[client.run]").next().unwrap().to_string();
-        let c = ManifestClient::new(Path::new("/ext"), &unrun).unwrap();
+        let unrun = stream.split("[harness.run]").next().unwrap().to_string();
+        let c = ManifestHarness::new(Path::new("/ext"), &unrun).unwrap();
         assert!(!c.runs() && !c.live());
-        assert!(!ManifestClient::new(Path::new("/ext"), TOY).unwrap().live(), "not unless it says so");
+        assert!(!ManifestHarness::new(Path::new("/ext"), TOY).unwrap().live(), "not unless it says so");
     }
 
-    /// The same lines core refuses (tests/test_clients.py), from the same file: what core takes, the node runs.
+    /// The same lines core refuses (tests/test_harnesses.py), from the same file: what core takes, the node runs.
     #[test]
     fn the_node_refuses_what_core_refuses() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/client_manifest_refusals.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/harness_manifest_refusals.json");
         let cases: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let dir = Path::new("/ext");
-        assert!(ManifestClient::new(dir, cases["accepted"].as_str().unwrap()).is_ok());
+        assert!(ManifestHarness::new(dir, cases["accepted"].as_str().unwrap()).is_ok());
         for case in cases["refused"].as_array().unwrap() {
             let text = case["manifest"].as_str().unwrap();
-            assert!(ManifestClient::new(dir, text).is_err(), "the node takes {}", case["case"]);
+            assert!(ManifestHarness::new(dir, text).is_err(), "the node takes {}", case["case"]);
         }
     }
 
@@ -2009,13 +2009,13 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
         assert!(text_events("plain").is_empty());
     }
 
-    /// The catalogue's entries for the built-in clients (pointman-ai/pointman-<name>, copied in tests/fixtures/extensions)
-    /// say in manifest v2 what their specs do, so a client described as data and one in code say it alike.
+    /// The catalogue's entries for the built-in harnesses (pointman-ai/pointman-<name>, copied in tests/fixtures/extensions)
+    /// say in manifest v2 what their specs do, so a harness described as data and one in code say it alike.
     #[test]
-    fn the_catalogue_describes_the_built_in_clients_as_their_specs_are() {
+    fn the_catalogue_describes_the_built_in_harnesses_as_their_specs_are() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/extensions");
-        for spec in crate::clientspec::BUILT_IN {
-            let c = spec.client();
+        for spec in crate::harnessspec::BUILT_IN {
+            let c = spec.harness();
             let m = Manifest::parse(&std::fs::read_to_string(root.join(c.name).join("extension.toml")).unwrap())
                 .unwrap_or_else(|e| panic!("{}: {e}", c.name));
             assert_eq!(m.binaries, c.binaries, "{}", c.name);
@@ -2034,12 +2034,12 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
                         (InstallFrom::Release, Some(repo), Some(asset))
                     )
                 }
-                Source::Binary { .. } => panic!("{}: no built-in client downloads", c.name),
-                Source::Pypi { .. } => panic!("{}: no built-in client is on PyPI", c.name),
-                Source::Updater { .. } => panic!("{}: no built-in client has an update manifest", c.name),
+                Source::Binary { .. } => panic!("{}: no built-in harness downloads", c.name),
+                Source::Pypi { .. } => panic!("{}: no built-in harness is on PyPI", c.name),
+                Source::Updater { .. } => panic!("{}: no built-in harness has an update manifest", c.name),
             }
             let s = spec.sign_in();
-            let table = m.sign_in.as_ref().unwrap_or_else(|| panic!("{}: [client.sign_in]", c.name));
+            let table = m.sign_in.as_ref().unwrap_or_else(|| panic!("{}: [harness.sign_in]", c.name));
             assert_eq!(table.how, s.how, "{}", c.name);
             let check: Option<Vec<&str>> = table.check.as_ref().map(|c| c.iter().map(String::as_str).collect());
             match s.check {
@@ -2066,7 +2066,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
     /// (macOS asking about ~/Documents, here a look still out) is passed over at once, and the others are read.
     #[test]
     fn a_folder_that_does_not_answer_is_passed_over_and_the_others_read() {
-        let dir = std::env::temp_dir().join(format!("mb-clientmanifest-held-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mb-harnessmanifest-held-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (id, text) in
             [("toy", TOY.to_string()), ("stuck", TOY.replace("\"toy\"", "\"stuck\"")), ("plain", String::new())]
@@ -2086,7 +2086,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
         let got = manifests(&dir);
         assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
         let said: Vec<(&str, bool)> = got.iter().map(|(id, text)| (id.as_str(), text.is_some())).collect();
-        assert_eq!(said, [("stuck", false), ("toy", true)], "plain has no [client]");
+        assert_eq!(said, [("stuck", false), ("toy", true)], "plain has no [harness]");
         answer.send(()).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

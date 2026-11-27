@@ -1,13 +1,13 @@
-//! Clients as extensions (James, thread 10399 [10869]): core's `extension.install` of codex has the node install its
+//! Harnesses as extensions (James, thread 10399 [10869]): core's `extension.install` of codex has the node install its
 //! own copy, OpenAI's release binary (James, thread 13661 [14112]: nothing needed on the machine first), and core
-//! hears it in an update; `extension.remove` takes it away. A stand-in release (`$POINTMAN_CLIENT_SOURCES`) and a
+//! hears it in an update; `extension.remove` takes it away. A stand-in release (`$POINTMAN_HARNESS_SOURCES`) and a
 //! scratch home only: nothing is downloaded, and nothing outside the scratch folder is touched.
 mod mock;
 
 use mock::{Ctl, Mock, Node, Opts, Scratch, TOKEN};
 use serde_json::{json, Value};
 
-/// This machine as release binaries on GitHub name it (clients.rs, release_triple).
+/// This machine as release binaries on GitHub name it (harnesses.rs, release_triple).
 fn triple() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "aarch64-apple-darwin",
@@ -43,8 +43,7 @@ fn setup(dir: &Scratch) {
     }
     codex_release(dir);
     std::fs::write(dir.path("agent.toml"), format!("extensions_dir = \"{}\"\n", dir.path("ext").display())).unwrap();
-    // an allowlist from before: its clients do nothing, and the node says so
-    std::fs::write(dir.path("allow.toml"), "clients = [\"claude\"]\n").unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
 }
 
 fn start(dir: &Scratch, core: &Mock) -> Node {
@@ -68,13 +67,13 @@ fn start(dir: &Scratch, core: &Mock) -> Node {
             ("HOME", &dir.path("home")),
             ("POINTMAN_AGENT_STATE", &dir.path("state")),
             ("POINTMAN_EXTENSIONS_SDK", &dir.path("sdk")),
-            ("POINTMAN_CLIENT_SOURCES", &dir.path("sources")),
+            ("POINTMAN_HARNESS_SOURCES", &dir.path("sources")),
         ],
     )
 }
 
 /// A job sent to the node, and how it ended (its report's body), with the `update` frames that came while it ran:
-/// the node tells core its clients before it reports the job.
+/// the node tells core its harnesses before it reports the job.
 async fn job(
     core: &mut Mock,
     node: &Node,
@@ -105,19 +104,19 @@ async fn job(
     (ended.unwrap_or_else(|| panic!("no end for {kind}:\n{}", node.log_text())), updates)
 }
 
-fn last_clients(updates: &[Value]) -> Value {
-    updates.iter().rev().map(|u| u["clients"].clone()).next().unwrap_or(Value::Null)
+fn last_harnesses(updates: &[Value]) -> Value {
+    updates.iter().rev().map(|u| u["harnesses"].clone()).next().unwrap_or(Value::Null)
 }
 
 #[tokio::test]
 async fn pm_add_codex_installs_the_nodes_own_copy_and_core_hears_it() {
-    let dir = Scratch::new("clients");
+    let dir = Scratch::new("harnesses");
     setup(&dir);
     let mut core = Mock::start(Opts::default()).await;
     let node = start(&dir, &core);
     let (_, hello, _, ctl) = core.hello(10.0).await.unwrap_or_else(|| panic!("no hello:\n{}", node.log_text()));
-    // none here yet, and it says so (an older node leaves `clients` out)
-    assert_eq!(hello["clients"], json!([]), "{hello}");
+    // none here yet, and it says so (an older node leaves `harnesses` out)
+    assert_eq!(hello["harnesses"], json!([]), "{hello}");
     // the apps' installs are taken once its extensions are up
     let takes = |f: &Value| f["kinds"].as_array().is_some_and(|k| k.iter().any(|k| k == "extension.install"));
     core.wait(10.0, |e| match e {
@@ -143,16 +142,16 @@ async fn pm_add_codex_installs_the_nodes_own_copy_and_core_hears_it() {
     assert_eq!(std::fs::read_to_string(prefix.join("bin/codex")).unwrap(), "#!/bin/sh\necho stand-in\n");
     // core heard before the job's end
     assert_eq!(
-        last_clients(&updates),
+        last_harnesses(&updates),
         json!([{"id": "codex", "version": "0.150.0", "how": "pointman"}]),
         "{updates:?}"
     );
 
-    // a version isn't something a client keeps to
+    // a version isn't something a harness keeps to
     let (refused, _) =
         job(&mut core, &node, &ctl, 802, "extension.install", json!({"id": "codex", "want": ">=1"})).await;
     assert_eq!(refused["status"], "failed");
-    assert_eq!(refused["message"], "a client is installed at its newest: `pm add codex`, with no version");
+    assert_eq!(refused["message"], "a harness is installed at its newest: `pm add codex`, with no version");
 
     // removed: its folder goes, and core hears it's gone
     let (gone, updates) = job(&mut core, &node, &ctl, 803, "extension.remove", json!({"id": "codex"})).await;
@@ -161,9 +160,6 @@ async fn pm_add_codex_installs_the_nodes_own_copy_and_core_hears_it() {
         (Some("done"), Some("Codex CLI is gone from studio"))
     );
     assert!(!prefix.exists());
-    assert_eq!(last_clients(&updates), json!([]), "{updates:?}");
+    assert_eq!(last_harnesses(&updates), json!([]), "{updates:?}");
 
-    // the old allowlist's clients line, said once in the node's log
-    let log = node.log_text();
-    assert!(log.contains("`clients = [\"claude\"]` in") && log.contains("does nothing now"), "{log}");
 }

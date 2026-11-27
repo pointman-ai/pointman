@@ -14,7 +14,7 @@
         "--mcp-config",
         "$DIR/agents-mcp/kinny.json"
       ],
-      "client": "kin",
+      "harness": "kin",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,

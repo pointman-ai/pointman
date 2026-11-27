@@ -4,7 +4,7 @@
 //! the fixes asked from the apps (`health.fix`, {part, action}).
 //!
 //! - **Parts:** `node` (this pointman-node: core's build for its platform, or another), its resident sessions, the
-//!   coding clients (clients.rs), the extensions and what each reports under itself
+//!   coding harnesses (harnesses.rs), the extensions and what each reports under itself
 //!   (extensions/mod.rs), the behaviours, and the MCP servers and connectors (mcp.rs).
 //! - **Fixes** never run a command from core: the node knows how. Updating and restarting are core's to ask for
 //!   (James, thread 649 [12181]: no allowlist); a sign-in only makes a link or says how.
@@ -29,7 +29,7 @@ use tracing::{info, warn};
 
 use super::appswap::{self, AppSwap};
 use super::common::{self, short, Env, Fixed, Part, ACTIONS};
-use super::{accounts, clients, mcp, NODE_PART, SESSIONS_PART};
+use super::{accounts, harnesses, mcp, NODE_PART, SESSIONS_PART};
 use crate::extensions::Extensions;
 use crate::jobparams;
 use crate::jobs::Outcome;
@@ -83,7 +83,7 @@ pub struct Options {
     pub state_dir: PathBuf,
     pub wake_toml: PathBuf,
     pub claude: Option<PathBuf>,
-    /// Where the clients, brew and npm are found, and nowhere else (tests: no real claude runs).
+    /// Where the harnesses, brew and npm are found, and nowhere else (tests: no real claude runs).
     pub tools: Option<PathBuf>,
     pub claude_json: PathBuf,
     /// Codex's config.toml and Gemini's settings.json, whose MCP servers are parts too (tests: a scratch folder's, never
@@ -238,8 +238,8 @@ impl Health {
                 }
             }
         });
-        // a client installed or removed here (`pm add`, or a spawn's or wake's: clients.rs): reported again
-        let (me, mut installs) = (self.clone(), crate::clients::watch_installs());
+        // a harness installed or removed here (`pm add`, or a spawn's or wake's: harnesses.rs): reported again
+        let (me, mut installs) = (self.clone(), crate::harnesses::watch_installs());
         tokio::spawn(async move {
             while installs.changed().await.is_ok() {
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -289,8 +289,8 @@ impl Health {
             claude,
             cli: Arc::new(move |n: &str| match &tools {
                 Some(t) => Some(t.join(n)).filter(|p| p.exists()),
-                // a client as wakes find it, the node's own copy too (clients.rs)
-                None if crate::clients::named(n).is_some() => crate::clients::Search::here(None).find(n),
+                // a harness as wakes find it, the node's own copy too (harnesses.rs)
+                None if crate::harnesses::named(n).is_some() => crate::harnesses::Search::here(None).find(n),
                 None => common::find_cli(n, &h),
             }),
             claude_json: self.o.claude_json.clone(),
@@ -299,9 +299,9 @@ impl Health {
             folders: vec![], // agent_folders(), off the runtime's threads
             runner: self.runner.clone(),
             registry: self.registry.clone(),
-            clients: match &self.o.tools {
-                Some(t) => crate::clients::Search::only(t.clone(), None),
-                None => crate::clients::Search::here(None),
+            harnesses: match &self.o.tools {
+                Some(t) => crate::harnesses::Search::only(t.clone(), None),
+                None => crate::harnesses::Search::here(None),
             },
             home,
         }
@@ -343,19 +343,19 @@ impl Health {
         let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
         let (profiles, machine) = (self.o.missing_profiles.lock().unwrap().clone(), self.o.machine.clone());
         let workspace = self.o.workspace_mcp.clone();
-        let (clients, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
+        let (harnesses, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
             let mut behaviors = behavior_parts(&dir, &state);
             behaviors.extend(profile_parts(&dir, &state, &machine, &profiles));
-            let (clients, login) = clients::parts_and_login(&env);
+            let (harnesses, login) = harnesses::parts_and_login(&env);
             let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
             let mut servers = mcp::parts(&env);
             servers.extend(workspace.map(|w| w()).unwrap_or_default());
-            (clients, behaviors, servers, seen)
+            (harnesses, behaviors, servers, seen)
         })
         .await
         .unwrap_or_default();
-        out.extend(clients.iter().map(Part::value));
+        out.extend(harnesses.iter().map(Part::value));
         let account = accounts::default_part(seen.login.as_ref(), seen.heard.as_ref(), &self.o.machine);
         out.extend(account.map(|p| p.value()));
         *self.accounts.lock().unwrap() = seen;
@@ -568,9 +568,9 @@ impl Health {
             return super::fix(&json!({"part": pid, "action": action}).to_string(), m)
                 .map(|v| (short(&Value::from(v.message), 300).unwrap_or_else(|| format!("{action} done for {pid}")), None));
         }
-        if let Some(name) = pid.strip_prefix("client/") {
+        if let Some(name) = pid.strip_prefix("harness/") {
             let (env, name, action) = (self.env(), name.to_string(), action.to_string());
-            return tokio::task::spawn_blocking(move || clients::fix(&env, &name, &action, &|| 0))
+            return tokio::task::spawn_blocking(move || harnesses::fix(&env, &name, &action, &|| 0))
                 .await
                 .map_err(|e| e.to_string())?;
         }
@@ -1298,7 +1298,7 @@ mod tests {
         assert_eq!((&back["parts"][1]["for"], &back["parts"][1]["want"]), (&json!("james"), &json!(">=0.3,<1")));
         assert_eq!(
             back["parts"][2],
-            json!({"id": "client/codex", "kind": "client", "parent": "node", "state": "unknown"})
+            json!({"id": "harness/codex", "kind": "harness", "parent": "node", "state": "unknown"})
         );
 
         let out = h.perform(&raw("health.fix", crate::jobs::fixture_params("health.fix"))).await;

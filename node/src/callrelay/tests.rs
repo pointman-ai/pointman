@@ -318,7 +318,7 @@ async fn the_agent_s_node_runs_the_session_and_relays_it() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(local.did().len(), 4);
 
-    let local = Arc::new(Local0 { refuse: Some("@irohnix's client can't join a call".into()), ..Default::default() });
+    let local = Arc::new(Local0 { refuse: Some("@irohnix's harness can't join a call".into()), ..Default::default() });
     let core = Core0::new(true);
     let relay = Relay::new(core.clone(), local.clone());
     relay.clone().take(from_core(json!({"op": "join"})));
@@ -326,7 +326,7 @@ async fn the_agent_s_node_runs_the_session_and_relays_it() {
     assert_eq!(
         core.sent()[0],
         json!({"t": "call_relay", "call": "call_2", "agent": "irohnix", "op": "left", "seq": 0, "reason": "refused",
-               "error": "@irohnix's client can't join a call"})
+               "error": "@irohnix's harness can't join a call"})
     );
 }
 

@@ -16,11 +16,11 @@ use std::sync::{
 
 use serde_json::{json, Map, Value};
 
-use crate::clients::{Client, Source};
-use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
+use crate::harnesses::{Harness, Source};
+use crate::harnessspec::{Check, HarnessSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
 use crate::wakes::{self, Wake};
 
-pub static CLIENT: Client = Client {
+pub static HARNESS: Harness = Harness {
     name: "codex",
     npm: "@openai/codex",
     label: "Codex CLI",
@@ -28,16 +28,16 @@ pub static CLIENT: Client = Client {
     binaries: &["codex"],
 };
 
-/// Codex CLI, as a client the node runs agents on (clientspec.rs): OpenAI's release binary, a run per wake as
+/// Codex CLI, as a harness the node runs agents on (harnessspec.rs): OpenAI's release binary, a run per wake as
 /// `codex exec --json` with its own home per agent ([`setup`]), posts queued for the same thread resumed ([`keep`]).
 pub struct Codex;
 
 /// The env a Codex run carries for its keeper: the Pointman session its thread is kept under.
 const SESSION: &str = "POINTMAN_CODEX_SESSION";
 
-impl ClientSpec for Codex {
-    fn client(&self) -> &'static Client {
-        &CLIENT
+impl HarnessSpec for Codex {
+    fn harness(&self) -> &'static Harness {
+        &HARNESS
     }
 
     fn sign_in(&self) -> SignIn {
@@ -142,7 +142,7 @@ pub type Run = (Vec<String>, Vec<(String, String)>);
 /// A separate Codex home per agent: its own board identity and sessions, using this machine's
 /// subscription login. Tokens stay in an owner-only config, never in the command line. User-wide
 /// MCP servers are imported only for `mcp = all`; the agent's Pointman server always replaces them. `bin`: the
-/// codex its wake found (clients.rs).
+/// codex its wake found (harnesses.rs).
 #[cfg(unix)]
 pub fn setup(bin: &Path, state: &Path, wake: &Wake, servers: &Value) -> Result<Run, String> {
     let home = Codex.agent_home(state, &wake.handle).ok_or("no Codex home")?;

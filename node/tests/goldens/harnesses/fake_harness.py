@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-# A stand-in coding client for tests/client_goldens.rs, copied into a test's bin/ as `claude` and as `codex`.
+# A stand-in coding harness for tests/harness_goldens.rs, copied into a test's bin/ as `claude` and as `codex`.
 #
 # - Notes how it was started in bin/calls.jsonl: its name, argv, folder and whole environment.
 # - Replays the recorded stream bin/plan.json names for this start (one per start, in order) to stdout.
 # - What it's given goes in bin/inputs.jsonl: codex's prompt (stdin, read to its end, as `codex exec -` does);
 #   claude's stream-json lines, one at each `{"#": "read"}` and the rest once its stream is over, until the node
 #   closes its input.
-# - A line that's a JSON string is printed as plain text (a text client's answer); `{"#": "stderr", "text": …}` goes
+# - A line that's a JSON string is printed as plain text (a text harness's answer); `{"#": "stderr", "text": …}` goes
 #   to stderr.
 # - `{"#": "gate"}` waits for bin/gate (and takes it away): the test makes one once the node has reported the
 #   step before it, so no two steps run together. `{"#": "open?"}` notes whether its input is still open half a
@@ -25,7 +25,7 @@ name = pathlib.Path(sys.argv[0]).name
 calls = bin / "calls.jsonl"
 n = len(calls.read_text().splitlines()) if calls.exists() else 0
 with calls.open("a") as f:
-    f.write(json.dumps({"client": name, "args": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ)}) + "\n")
+    f.write(json.dumps({"harness": name, "args": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ)}) + "\n")
 stream = json.loads((bin / "plan.json").read_text())[n]
 
 
@@ -42,7 +42,7 @@ for raw in open(stream):
     if not raw:
         continue
     line = json.loads(raw)
-    if isinstance(line, str):  # a plain text line, as a text client prints its answer
+    if isinstance(line, str):  # a plain text line, as a text harness prints its answer
         print(line, flush=True)
         continue
     step = line.get("#")

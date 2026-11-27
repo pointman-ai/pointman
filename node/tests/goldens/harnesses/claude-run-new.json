@@ -157,7 +157,7 @@
         "--model",
         "opus"
       ],
-      "client": "claude",
+      "harness": "claude",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,

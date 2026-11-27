@@ -139,7 +139,7 @@
         "--resume",
         "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d"
       ],
-      "client": "claude",
+      "harness": "claude",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,
@@ -149,7 +149,7 @@
         "GEMINI_API_KEY": null,
         "GOOGLE_API_KEY": null,
         "GOOGLE_GENAI_USE_VERTEXAI": null,
-        "MB_RUN_CLIENT": "claude",
+        "MB_RUN_HARNESS": "claude",
         "MB_RUN_ID": "6",
         "MB_RUN_LOGS": "$DIR/runs",
         "MB_RUN_PERSON": "",
@@ -205,7 +205,7 @@
       "cost_usd": null,
       "error": "You've hit your weekly limit · resets Oct 17, 8am (Europe/Rome)",
       "limit": {
-        "client": "claude",
+        "harness": "claude",
         "message": "You've hit your weekly limit · resets Oct 17, 8am (Europe/Rome)",
         "resets_at": 1790000000
       },

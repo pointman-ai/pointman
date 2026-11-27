@@ -272,21 +272,20 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
   ignored.
 - **How it runs is the node's own, never core's** (`--allow-file`, `~/.config/pointman/node-allow.toml`):
   `permission_mode` and `allowed_tools`, read for every wake, so an edit counts at once.
-- **Clients aren't in it** (James, thread 10399 [10869]): a wake runs on any client installed here
-  (`src/clients.rs`): the claude `--claude-bin` names, the person's own (PATH, Homebrew, `~/.local/bin`,
+- **Harnesses aren't in it** (James, thread 10399 [10869]): a wake runs on any harness installed here
+  (`src/harnesses.rs`): the claude `--claude-bin` names, the person's own (PATH, Homebrew, `~/.local/bin`,
   Claude's own installer), else the node's copy from `pm add codex` (npm's package in
   `~/.local/share/message-board/clients/<name>`). One that isn't installed is refused with
-  `pm add <client> --nodes <machine>`. The node tells core which it has in its hello and updates
-  (`clients`), so core refuses those spawns and wakes itself. An old `clients = [...]` does nothing,
-  and the node's log and `pointman allow` say so.
-- **Each client is its spec** (AGC-16, `src/clientspec.rs`): Claude Code's (`src/claude.rs`), Codex CLI's
+  `pm add <harness> --nodes <machine>`. The node tells core which it has in its hello and updates
+  (`harnesses`), so core knows which spawns and wakes the node can take.
+- **Each harness is its spec** (AGC-16, `src/harnessspec.rs`): Claude Code's (`src/claude.rs`), Codex CLI's
   (`src/codex.rs`) and Gemini CLI's (`src/gemini.rs`) say where the node gets it, its sign-in check, its
   command line and environment, what its stream says as common events (started, tool use, message, limit,
   result and cost), how its session resumes, how MCP servers reach it (the node's config file, or its own
   home) and what it can do (resident sessions, hooks, telemetry, carrying on after a failure). Nothing
-  else asks which client it is; a built-in one is its spec and a line in `clientspec::BUILT_IN`, and any other ships as
-  an extension whose `[client]` says it (AGC-17, `src/clientmanifest.rs`).
-  `tests/client_goldens.rs` pins each client's command line, environment, MCP config and input, and the
+  else asks which harness it is; a built-in one is its spec and a line in `harnessspec::BUILT_IN`, and any other ships as
+  an extension whose `[harness]` says it (AGC-17, `src/harnessmanifest.rs`).
+  `tests/harness_goldens.rs` pins each harness's command line, environment, MCP config and input, and the
   steps and end the node makes of recorded streams (`POINTMAN_GOLDEN_UPDATE=1` writes them again).
 - **argv is built here, from checked fields only**, as `wake.py`'s `start()` builds it for claude.
   Any field that doesn't pass refuses the whole wake, so a refused flag never reaches argv.
@@ -318,7 +317,7 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
     working, or after 30 s idle without being seen working (`wake.py`'s grace).
   - Failed with the reason when the command is refused, or when the session closes before it
     worked (after 5 s).
-  - Failed with `limit` (`{client, resets_at, message}`, limits.rs) when a usage limit stopped its turn (its
+  - Failed with `limit` (`{harness, resets_at, message}`, limits.rs) when a usage limit stopped its turn (its
     StopFailure): it goes idle as if done. A `claude -p` or Codex run that stops at its account's limit ends
     the same way, so core says the agent is out of usage until then (thread 11406).
   - An `agent.prompt` for a run that's going on gives it another turn, done when that one is.

@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::clientspec::{Event, Outcome};
+use crate::harnessspec::{Event, Outcome};
 
 /// The run's `--output-dir`, where Vibe writes its end and the node pairs its sessions.
 pub fn output_dir(argv: &[String]) -> Option<PathBuf> {

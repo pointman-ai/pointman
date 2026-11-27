@@ -23,10 +23,10 @@ limit. The error captures are unavailable-model failures, not auth/limit samples
 The files contain no command line, stderr, process exit status, or effective
 configuration; those facts cannot be inferred from JSONL alone.
 
-`node/tests/client_goldens.rs` replays s1/s2 through the shared fake client to
+`node/tests/harness_goldens.rs` replays s1/s2 through the shared fake harness to
 check two wakes in the captured session, the new/resume command lines, and
 summaries `OK` / `walnut`. No artificial step or synchronization gate is inserted.
-`node/src/clientstream/opencode.rs` checks all six captures in the decoder and
+`node/src/harnessstream/opencode.rs` checks all six captures in the decoder and
 through the actual process keeper with a simulated clean process exit. The
 successful captures require the keeper's existing completed-text fallback;
 the decoder alone does not invent a terminal event. The explicit no-route

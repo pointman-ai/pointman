@@ -64,6 +64,7 @@ pub struct Ext {
     #[serde(default)]
     pub name: String,
     pub version: String,
+    pub node: Option<String>,
 }
 
 /// One of its `[dependencies]`, as manifest.py's Dependency: a uv-style `version` range, `optional` (else a
@@ -158,7 +159,7 @@ pub struct EventDecl {
 #[derive(Deserialize, Debug, Clone)]
 pub struct Sessions {
     #[serde(default = "claude_only")]
-    pub clients: Vec<String>,
+    pub harnesses: Vec<String>,
     #[serde(default)]
     pub env: Vec<String>,
     /// folders of its own state folder that go first on a run's PATH (`app/bin`, MB-708): PATH itself is never an
@@ -509,7 +510,7 @@ mod tests {
         assert!(m.binary() && m.runs_here());
         assert!(m.command("rota.status").is_some() && m.command("rota.swap").is_none());
         assert_eq!(m.command("rota.status").unwrap().params_schema(), Some(serde_json::json!({"type": "object"})));
-        assert_eq!(m.sessions.unwrap().clients, ["claude"]);
+        assert_eq!(m.sessions.unwrap().harnesses, ["claude"]);
     }
 
     #[test]
@@ -776,7 +777,7 @@ mod tests {
         assert!(m.runs_here() && !m.guidance_only() && m.behavior.is_some());
         // a profile's tables are let through, the ones only core reads yet too
         let m = manifest(
-            "[agent]\npersona = \"AGENT.md\"\nclients = [\"claude\"]\nskills = \"skills\"\n\
+            "[agent]\npersona = \"AGENT.md\"\nharnesses = [\"claude\"]\nskills = \"skills\"\n\
              [agent.wakes]\nchannels = [\"design\"]\n\
              [dependencies]\nopendesign = { version = \">=0.1,<1\", why = \"makes the designs\" }\n\
              [permissions]\nrules = [\"Bash(npm run build:*)\"]\ncapabilities = [\"projects\"]\n",

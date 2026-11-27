@@ -2,7 +2,7 @@
 //! on mac-m4's own login, a Team plan's, had its board channel turned off by its org's policy, and agents'
 //! posts went unheard).
 //!
-//! - **Its own login** (`claude auth status --json`, asked once a check with clients.rs's): signed in, on
+//! - **Its own login** (`claude auth status --json`, asked once a check with harnesses.rs's): signed in, on
 //!   which plan (`subscriptionType`) and org (`orgName`). On a Team or Enterprise plan the org decides whether
 //!   channels work, so the newest channel log of a session on this login says whether they do
 //!   (claude_logs.rs): `account/default` fails with the fix when the org's policy turned them off.
@@ -79,7 +79,7 @@ pub fn default_part(login: Option<&Login>, heard: Option<&Evidence>, machine: &s
     };
     let p = Part::new("account/default", "account").name(name).version(login.plan.clone());
     if !login.logged_in {
-        // client/claude asks for the sign-in itself
+        // harness/claude asks for the sign-in itself
         return Some(p.state("unknown").why(Some(format!("not signed in on {machine}"))));
     }
     if !login.org_decides() {

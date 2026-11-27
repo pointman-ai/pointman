@@ -273,7 +273,7 @@ pub fn fixture(root: &Path, id: &str, extra: &str, skills: bool) {
         root.join("extension.toml"),
         format!(
             "[extension]\nid = \"{id}\"\nname = \"{id}\"\nversion = \"0.3.0\"\npublisher = \"pointman-ai\"\n\
-             summary = \"x\"\n\n[agent]\nclients = [\"claude\"]\ndescription = \"Designs things.\"\n{extra}\n\
+             summary = \"x\"\n\n[agent]\nharnesses = [\"claude\"]\ndescription = \"Designs things.\"\n{extra}\n\
              [dependencies]\nopendesign = {{ version = \">=0.1,<1\", why = \"makes the designs\" }}\n\
              [permissions]\nrules = [\"Bash(npm run build:*)\", \"Bash(*)\"]\n"
         ),

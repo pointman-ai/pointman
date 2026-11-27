@@ -4,7 +4,7 @@
 //! - **spawn** (a /spawn post): the agent's folder, any absolute one, made if it isn't there (James, thread 649
 //!   [12181]: no list of folders), and its own board token in `<agents_dir>/<handle>.token`, where wakes find it.
 //!   Then core's `ready` says hello to it in the thread, and closes the job itself: the node doesn't
-//!   report it again. Core keeps the agent's type, model and folder for its wakes, so there's no
+//!   report it again. Core keeps the agent's harness, model and folder for its wakes, so there's no
 //!   wake.toml here. One from a profile (AP1, MB-399) needs it installed here, as its wakes read it
 //!   (profiles.rs); otherwise it fails before the folder is made (`profile_missing`).
 //! - **rename_agent** (its update_me handle): the token file follows it to the new name; its MCP configs go,
@@ -25,7 +25,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use tracing::info;
 
-use crate::clients::{self, label};
+use crate::harnesses::{self, label};
 use crate::jobparams;
 use crate::jobs::{Outcome, FINISHED_IN_CORE};
 use crate::proto::Command;
@@ -52,9 +52,9 @@ fn board_handle(h: &str) -> bool {
 }
 
 pub struct Options {
-    /// Where a spawn's client is found (clients.rs), as wakes find it.
-    pub clients: clients::Search,
-    /// This machine, as `pm add <client> --nodes` names it when its client isn't installed.
+    /// Where a spawn's harness is found (harnesses.rs), as wakes find it.
+    pub harnesses: harnesses::Search,
+    /// This machine, as `pm add <harness> --nodes` names it when its harness isn't installed.
     pub machine: String,
     /// Where agents' token files are (the waker's `agents_dir`).
     pub agents_dir: PathBuf,
@@ -96,7 +96,7 @@ impl Spawns {
                 };
                 let profile = p.profile.as_option().map(|r| r.id.as_str()).filter(|id| !id.is_empty());
                 let from = profile.map(|id| (id, p.profile_version.as_deref()));
-                self.spawn(cmd.id, &p.agent.name, p.r#type.as_deref(), &p.dir, from).await
+                self.spawn(cmd.id, &p.agent.name, p.harness.as_deref(), &p.dir, from).await
             }
             "despawn" => match jobparams::params::<DespawnParams>(&cmd.params) {
                 Ok(p) => self.despawn(&p.agent.name).await,
@@ -122,8 +122,8 @@ impl Spawns {
         if !sessions::valid_handle(handle) {
             return failed(format!("{handle:?} isn't a handle this node runs"));
         }
-        let kind = kind.unwrap_or(crate::clientspec::DEFAULT);
-        if let Err(why) = crate::clientspec::runnable(kind) {
+        let kind = kind.unwrap_or(crate::harnessspec::DEFAULT);
+        if let Err(why) = crate::harnessspec::runnable(kind) {
             return failed(why);
         }
         // its profile, as its wakes will read it: none here, and nothing is made
@@ -175,10 +175,10 @@ impl Spawns {
         Outcome { status: FINISHED_IN_CORE, message: format!("@{handle} is ready"), result: None }
     }
 
-    /// The agent's folder, made, once the node can run its kind here: its client installed, by the node first when
-    /// the machine hasn't got it (clients.rs, `ensure`).
+    /// The agent's folder, made, once the node can run its kind here: its harness installed, by the node first when
+    /// the machine hasn't got it (harnesses.rs, `ensure`).
     fn make_folder(&self, kind: &str, dir: &str) -> Result<PathBuf, String> {
-        clients::ensure(&self.opts.clients, kind, &self.opts.machine)?;
+        harnesses::ensure(&self.opts.harnesses, kind, &self.opts.machine)?;
         if dir.trim().is_empty() {
             return Err("the spawn doesn't say which folder".into());
         }
@@ -203,9 +203,9 @@ impl Spawns {
             }
         }
         if moved {
-            // a client's own home for the agent (Codex's) goes with it, without the files that hold its old token
+            // a harness's own home for the agent (Codex's) goes with it, without the files that hold its old token
             let state = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir);
-            for spec in crate::clientspec::all() {
+            for spec in crate::harnessspec::all() {
                 let (Some(from), Some(to)) = (spec.agent_home(state, old), spec.agent_home(state, new)) else {
                     continue;
                 };
@@ -218,7 +218,7 @@ impl Spawns {
                         }
                         Err(e) => tracing::warn!(
                             "rename: couldn't keep @{old}'s {} history as @{new}: {e}",
-                            spec.client().label
+                            spec.harness().label
                         ),
                     }
                 }
@@ -280,9 +280,9 @@ impl Spawns {
     /// the same (`<handle>-x.json`) stays.
     fn drop_mcp_configs(&self, handle: &str) {
         let _ = std::fs::remove_file(self.opts.mcp_dir.join(format!("{handle}.json")));
-        // a client's own home for the agent (Codex's sessions) stays for a respawn; what holds the board token goes
+        // a harness's own home for the agent (Codex's sessions) stays for a respawn; what holds the board token goes
         let state = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir);
-        for spec in crate::clientspec::all() {
+        for spec in crate::harnessspec::all() {
             if let Some(home) = spec.agent_home(state, handle) {
                 for f in spec.home_secrets() {
                     let _ = std::fs::remove_file(home.join(f));
@@ -409,7 +409,7 @@ mod tests {
         let d = scratch("fixtures");
         let s = Spawns::new(
             Options {
-                clients: clients::Search::here(None),
+                harnesses: harnesses::Search::here(None),
                 machine: "studio".into(),
                 agents_dir: d.join("agents"),
                 mcp_dir: d.join("mcp"),
@@ -453,7 +453,7 @@ mod tests {
         }
         let s = Spawns::new(
             Options {
-                clients: clients::Search::here(None),
+                harnesses: harnesses::Search::here(None),
                 machine: "studio".into(),
                 agents_dir: d.join("agents"),
                 mcp_dir: mcp.clone(),
