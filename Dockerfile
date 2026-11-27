@@ -3,7 +3,8 @@
 
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
 # (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/, themes/, keys/, settings/, the
-# extensions' SDK or the API's descriptors change; its dependencies only when node's Cargo.toml or Cargo.lock do.
+# extensions' SDK or the API's descriptors change; its dependencies only when node's Cargo.toml, Cargo.lock
+# or those descriptors do.
 # Compiled on the builder's own platform for the image's, with zig as its musl C compiler and linker, by Debian's
 # rustc: on an Apple silicon Mac, Alpine's rustc (musl's allocator) under Rosetta spent 3 h 28 min on the pointman
 # crate alone, mostly in the VM's kernel; the whole image takes 8-10 min on Actions' 4 cores (FLOW-93).
@@ -35,6 +36,9 @@ ENV RUSTFLAGS="-C link-arg=-pie" CARGO_BUILD_JOBS=8
 # every dependency built in a layer of its own, so a release that changes keys, settings, themes or node's code
 # finds it in the cache and builds only the pointman crate (MB-640: 33 min on Actions' 4 cores, rebuilding all 570)
 COPY crates ./crates
+# the API's descriptors, which the types and the commands from the .proto files come from (TYPES-4). Before the cook:
+# it builds crates/pointman-types, whose build.rs reads them, so a change to them builds the dependencies again
+COPY src/pointman/descriptors.pb ./src/pointman/descriptors.pb
 COPY --from=planner /build/recipe.json /build/recipe.json
 RUN mkdir -p node && cd node && cargo chef cook --release --locked --zigbuild --target "$(cat /target)" \
     --recipe-path /build/recipe.json
@@ -46,9 +50,6 @@ COPY keys ./keys
 COPY settings ./settings
 # the Python extensions' SDK, which the binary builds in and writes out for them (node/src/extensions/sdk.rs)
 COPY src/messageboard/extensions/sdk ./src/messageboard/extensions/sdk
-# the API's descriptors, which the binary's types and its commands from the .proto files come from (node/build.rs,
-# TYPES-4)
-COPY src/pointman/descriptors.pb ./src/pointman/descriptors.pb
 COPY node ./node
 RUN cd node && cargo zigbuild --release --locked --target "$(cat /target)" \
     && mkdir -p /out && cp "target/$(cat /target)/release/pointman" "/out/pointman-$(cut -d- -f1 /target)-linux"
