@@ -109,7 +109,7 @@ struct MacView: View {
                         Label("Permissions", systemImage: "lock.shield")
                     }
                 } footer: {
-                    Text("The node, Claude Code and the other clients, extensions and MCP servers, with what needs an update or a sign-in.")
+                    Text("The node, Claude Code and the other harnesses, extensions and MCP servers, with what needs an update or a sign-in.")
                 }
             }
             resolveSection

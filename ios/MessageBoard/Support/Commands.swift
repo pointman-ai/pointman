@@ -12,7 +12,7 @@ struct CommandSuggestions: View {
     @Binding var text: String
     @State private var commands: [BoardCommand]?
     @State private var loadedAt = Date.distantPast
-    @State private var clientCards = MarketplaceStore()
+    @State private var harnessCards = MarketplaceStore()
     /// how tall the list of commands gets before it scrolls: four and a half rows
     @ScaledMetric(relativeTo: .subheadline) private var listCap: CGFloat = 260
 
@@ -127,10 +127,10 @@ struct CommandSuggestions: View {
         let arg = cmd.args.indices.contains(index) ? cmd.args[index] : nil
         let choices = arg.map {
             CommandInput.choices(for: $0, partial: partial, earlier: earlier, except: CommandInput.profileWords(cmd, index: index, allProfiles),
-                                 within: CommandInput.profileClients(cmd, index: index, earlier: earlier, allProfiles))
+                                 within: CommandInput.profileHarnesses(cmd, index: index, earlier: earlier, allProfiles))
         } ?? []
-        let clients = choices.compactMap {
-            CommandInput.clientExtension($0, arg: arg?.name, in: cmd, catalogue: model.extensions ?? [])
+        let harnesses = choices.compactMap {
+            CommandInput.harnessExtension($0, arg: arg?.name, in: cmd, catalogue: model.extensions ?? [])
         }
         // a flag's start typed ("--pr"), or past the arguments: the flag is what's being typed
         let flagTyped = arg == nil || (!partial.isEmpty && !flags.isEmpty && choices.isEmpty && profiles.isEmpty)
@@ -143,9 +143,9 @@ struct CommandSuggestions: View {
                         ForEach(choices, id: \.self) { choice in
                             Button { pick(choice, cmd: cmd, index: index) } label: {
                                 HStack(spacing: 5) {
-                                    if let ext = CommandInput.clientExtension(choice, arg: arg?.name, in: cmd,
+                                    if let ext = CommandInput.harnessExtension(choice, arg: arg?.name, in: cmd,
                                                                              catalogue: model.extensions ?? []) {
-                                        ExtensionIcon(ext, card: clientCards.card(for: ext), size: 16)
+                                        ExtensionIcon(ext, card: harnessCards.card(for: ext), size: 16)
                                     }
                                     Text(CommandInput.label(choice)).font(.subheadline)
                                 }
@@ -183,10 +183,10 @@ struct CommandSuggestions: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
-        // Only the client/model chips on screen need catalogue cards; the composer exists even before "/".
-        .task(id: clients) {
-            guard !clients.isEmpty else { return }
-            await clientCards.loadOwned(clients)
+        // Only the harness/model chips on screen need catalogue cards; the composer exists even before "/".
+        .task(id: harnesses) {
+            guard !harnesses.isEmpty else { return }
+            await harnessCards.loadOwned(harnesses)
         }
     }
 
@@ -514,7 +514,7 @@ enum CommandInput {
 
     /// What to offer for an argument: its choices (for the machine picked, when they depend on
     /// it), matched by the start of the whole value or of any part of it, the first five; a command's verbs all
-    /// (`verbArgs`). `within`: only these clients and their models (`claude`, `claude:opus`).
+    /// (`verbArgs`). `within`: only these harnesses and their models (`claude`, `claude:opus`).
     static func choices(for arg: BoardCommand.Arg, partial: String, earlier: [String: String] = [:],
                         except: Set<String> = [], within: Set<String>? = nil) -> [String] {
         var all = arg.choices ?? []
@@ -533,12 +533,12 @@ enum CommandInput {
         return Array(offered.prefix(verbArgs.contains(arg.name) ? offered.count : shown))
     }
 
-    /// A spawn client or model choice takes its icon from that client's extension.
-    static func clientExtension(_ choice: String, arg: String?, in cmd: BoardCommand,
+    /// A spawn harness or model choice takes its icon from that harness's extension.
+    static func harnessExtension(_ choice: String, arg: String?, in cmd: BoardCommand,
                                 catalogue: [BoardV1.Extension]) -> BoardV1.Extension? {
         guard cmd.name == "spawn", arg == "type" else { return nil }
         let id = String(choice.split(separator: ":", maxSplits: 1).first ?? "")
-        return catalogue.first { ExtensionList.isClient($0) && $0.id == id }
+        return catalogue.first { ExtensionList.isHarness($0) && $0.id == id }
     }
 
     /// What a choice names, when it's an object that opens (MB-660), as core's menu has them: someone (an @handle, or
@@ -561,13 +561,13 @@ enum CommandInput {
     /// sixth, list, out). Folders, machines, names and people stop at `shown`, the likeliest first.
     static let verbArgs: Set<String> = ["verb", "action"]
 
-    /// /spawn's type once `--profile` names a profile this app knows: only its clients (core refuses another), so its
-    /// type chips are those and their models. Nil otherwise (an id it doesn't know, or no clients listed): all of them.
-    static func profileClients(_ cmd: BoardCommand, index: Int, earlier: [String: String], _ all: [AgentProfile]) -> Set<String>? {
+    /// /spawn's type once `--profile` names a profile this app knows: only its harnesses (core refuses another), so its
+    /// type chips are those and their models. Nil otherwise (an id it doesn't know, or no harnesses listed): all of them.
+    static func profileHarnesses(_ cmd: BoardCommand, index: Int, earlier: [String: String], _ all: [AgentProfile]) -> Set<String>? {
         guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "type",
-              let id = earlier["profile"]?.lowercased(), let p = all.first(where: { $0.id.lowercased() == id }), !p.clients.isEmpty
+              let id = earlier["profile"]?.lowercased(), let p = all.first(where: { $0.id.lowercased() == id }), !p.harnesses.isEmpty
         else { return nil }
-        return Set(p.clients)
+        return Set(p.harnesses)
     }
 
     /// After /spawn's `--profile`: the workspace's agent profiles core offers there (MB-403), those whose id matches what's
@@ -590,7 +590,7 @@ enum CommandInput {
         switch typing(text, commands: commands) {
         case .arg(let cmd, let index, let partial, let earlier):
             let first = choices(for: cmd.args[index], partial: partial, earlier: earlier, except: profileWords(cmd, index: index, all),
-                                within: profileClients(cmd, index: index, earlier: earlier, all)).first
+                                within: profileHarnesses(cmd, index: index, earlier: earlier, all)).first
                 ?? profiles(cmd, index: index, partial: partial, in: all).first?.id
             if let first { return picking(first, in: text, cmd: cmd, index: index) }
             return flags(cmd, index: index, partial: partial, earlier: earlier).first.map { naming($0, in: text) }

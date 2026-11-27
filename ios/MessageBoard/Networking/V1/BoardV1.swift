@@ -270,7 +270,7 @@ struct BoardV1 {
         }
     }
 
-    /// How an agent runs (core's registry): its machine, folder, client, model, tools, whether it's
+    /// How an agent runs (core's registry): its machine, folder, harness, model, tools, whether it's
     /// resident, its limits, and where those came from.
     func agent(_ handle: String, in ws: String) async throws -> Agent {
         switch try await client.getAgent(path: .init(workspace_id: ws, agent_id: handle)) {
@@ -282,7 +282,7 @@ struct BoardV1 {
     }
 
     /// Changes how an agent runs (owners and admins; audited). Only the fields given change (the update's mask);
-    /// the agent's machine still checks every wake against its own allowed folders and clients.
+    /// the agent's machine still checks every wake against its own allowed folders and harnesses.
     func editAgent(_ handle: String, in ws: String, _ changes: AgentChanges) async throws -> Agent {
         switch try await client.updateAgent(path: .init(workspace_id: ws, agent_id: handle), body: .json(changes.request(handle))) {
         case .ok(let ok):
@@ -301,8 +301,8 @@ struct BoardV1 {
         var description: String?
         var machine: String?
         var folder: String?
-        /// The client extension’s catalogue id.
-        var client: String?
+        /// The harness extension’s catalogue id.
+        var harness: String?
         var model: String?
         /// its tools: `board` (the board's only) or `all` (every connector)
         var mcp: String?
@@ -332,7 +332,7 @@ struct BoardV1 {
 
     /// What an edit changes: only the fields set (the update's mask); an empty `notes` clears them.
     struct AgentChanges: Hashable, Sendable {
-        var client: String?
+        var harness: String?
         var folder: String?
         var limits: AgentLimits?
         var machine: String?
@@ -874,7 +874,7 @@ extension BoardV1.Agent {
     init?(_ a: Components.Schemas.Agent?, linked: Linked) {
         guard let a, let handle = a.handle else { return nil }
         self.init(id: a.id ?? "", handle: handle, name: a.name ?? handle, description: a.description,
-                  machine: MachineNames.shared.key(a.machine), folder: a.folder, client: a.clientExtension?.id, model: a.model,
+                  machine: MachineNames.shared.key(a.machine), folder: a.folder, harness: a.harness?.id, model: a.model,
                   mcp: BoardV1.word(a.tools, "TOOLS_"), resident: a.resident,
                   limits: a.limits.map { l in
                       BoardV1.AgentLimits(maxBudgetUsd: l.maxBudgetUsd, maxMinutes: BoardV1.minutes(l.maxDuration),
@@ -900,7 +900,7 @@ extension BoardV1.AgentChanges {
         }
         set(machine, "machine") { a.machine = .init($0) }
         set(folder, "folder") { a.folder = $0 }
-        set(client, "clientExtension") { a.clientExtension = .init($0) }
+        set(harness, "harness") { a.harness = .init($0) }
         set(model, "model") { a.model = $0 }
         set(mcp, "tools") { a.tools = BoardV1.enumValue($0, "TOOLS_") }
         set(resident, "resident") { a.resident = $0 }
