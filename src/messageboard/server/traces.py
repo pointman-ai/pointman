@@ -315,7 +315,7 @@ class Run:
         turn.last = max(turn.last, t)
         c = r["parent_call"]
         cx = self._cx(turn, c)
-        # its model call: the client's request id; without one (an older node), the context's turn to speak
+        # its model call: the harness's request id; without one (an older node), the context's turn to speak
         key = r["request"] or f"~{cx['gen']}"
         if cx["llm"] is not None and cx["req"] is not None and cx["req"] != key:
             self._close(cx)

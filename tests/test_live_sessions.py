@@ -13,7 +13,7 @@ from tests.fake_waker import general, kept, on_node, post, world  # noqa: F401  
 from tests.test_harnesses import FULL
 from tests.test_server import make_token
 
-ANSWER = {"run_id", "handle", "channel", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers",
+ANSWER = {"run_id", "handle", "channel", "folder", "harness", "model", "mcp", "session", "behaviors", "mcp_servers",
           "mcp_records", "permissions", "profile", "notes", "missing", "voice", "voice_speed", "prompt"}
 
 
@@ -60,7 +60,7 @@ def test_a_node_starts_an_agents_live_session_in_a_call(world):
     got = r.json()
     # agent.wake's params but `resident`, with its voice; its prompt is the call's primer (VOICE-49)
     assert set(got) == ANSWER, set(got) ^ ANSWER
-    assert (got["handle"], got["channel"], got["folder"], got["client"], got["model"], got["mcp"]) == \
+    assert (got["handle"], got["channel"], got["folder"], got["harness"], got["model"], got["mcp"]) == \
         ("scene", ch, "~/scene-project", "claude", None, "board")
     assert (got["behaviors"], got["notes"], got["profile"], got["permissions"]) == (["karpathy"], "Keep it short.",
                                                                                      None, [])
@@ -200,20 +200,20 @@ def test_only_in_a_channel_the_calls_person_can_see(world):
     assert active(http, james)[0][2] == "In a call in a DM"
 
 
-def test_only_an_agent_whose_client_can_go_live(world):
+def test_only_an_agent_whose_harness_can_go_live(world):
     http, james, mac, data = (world[k] for k in ("http", "james", "mac", "data"))
     on_node(data, "scene", "studio", "~/scene-project", harness="codex")
     ch = general(http, james)
     refused(live(http, mac, "scene", call_pane(data), ch), 409, "conflict",
             "@scene runs on Codex CLI, which can't take words mid-turn, so it can't join a call")
     assert active(http, james) == []
-    # the node's built-in clients as its code says; any other as its manifest in the catalogue does, with a command
+    # the node's built-in harnesses as its code says; any other as its manifest in the catalogue does, with a command
     # line to run it by
     put_in_catalogue(data / "board.db", {"extension.toml": FULL.replace(
         'protocol = "text"', 'protocol = "claude-stream"\nlive = true').replace(', "{prompt}"]', "]")})
     conn = db.connect(data / "board.db")
     try:
-        assert [spawning.live_client(conn, None, 1, c) for c in ("claude", None, "codex", "gemini", "aider", "nope")] \
+        assert [spawning.live_harness(conn, None, 1, c) for c in ("claude", None, "codex", "gemini", "aider", "nope")] \
             == [True, True, False, False, True, False]
     finally:
         conn.close()

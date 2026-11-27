@@ -673,7 +673,7 @@ def test_b_cant_spawn_on_as_machine(walls, a_machine):
     put_in_catalogue(walls["data"] / "board.db", extension_releases.folder_files(FIXTURES / "claude"), 2)
     cx = db.connect(walls["data"] / "board.db")
     try:
-        if "claude" not in agent_registry.clients(cx, 2):
+        if "claude" not in agent_registry.harnesses(cx, 2):
             raise Setup("B has no usable client for the spawn wall")
     finally:
         cx.close()

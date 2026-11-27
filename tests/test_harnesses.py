@@ -197,7 +197,7 @@ def test_core_accepts_a_harness_manifest_only_when_the_node_runs_it():
 
 
 def test_where_the_prompt_goes_agrees_with_args():
-    """As the node checks (clientspec, thread 16150 [16310]): claude-stream's prompt is stream-json on its input and
+    """As the node checks (harnessspec, thread 16150 [16310]): claude-stream's prompt is stream-json on its input and
     so is a stdin one, so neither has {prompt} in its args; a text harness's prompt as an argument must have one."""
     stdin = FULL.replace("[harness.run]\n", '[harness.run]\nprompt = "stdin"\n', 1)
     no_prompt = ', "{prompt}"]', "]"
@@ -239,7 +239,7 @@ def test_a_config_file_and_home_need_home_env():
 
 def test_the_catalogue_s_three_harnesses_are_v2():
     """tests/fixtures/extensions: what pointman-ai/pointman-{claude,codex,gemini} release, each describing the node's
-    built-in harness (node/src/clientspec)."""
+    built-in harness (node/src/harnessspec)."""
     root = Path(__file__).parent / "fixtures" / "extensions"
     claude, codex, gemini = (manifest.load(root / name).harness for name in ("claude", "codex", "gemini"))
     assert (claude.npm, claude.binaries, claude.protocol, claude.home_env, claude.api_keys) == \

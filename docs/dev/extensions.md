@@ -190,7 +190,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `name`, `summary` | yes | What the apps show |
 | | `version` | yes | Semver. A node runs one version of each extension at a time |
 | | `publisher` | yes | Who publishes it: a GitHub account's name, letters, digits and hyphens (`pointman-ai`) |
-| | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension |
+| | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension, and core doesn't serve it the release: a package or versions request from a node (its `User-Agent: pointman/<version>`) gets only the versions whose range it's in |
 | | `platforms` | if it has `run` | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
 | | `avatar` | no | Its robot account's face (EXT-85): a PNG, JPEG or WebP in its repo, at most 1 MB, square is best. Core reads it from the repo's files when it takes the release (so a compiled one's builds needn't carry it), keeps it as a 512 px WebP, and refuses a release whose avatar is missing or isn't an image. The robot takes it when it's made, and at once when a later release brings a new one (a release an owner adds by hand: at the robot's next post) |
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |

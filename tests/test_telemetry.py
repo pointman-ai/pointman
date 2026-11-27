@@ -100,7 +100,7 @@ def test_each_machines_newest_sample_is_kept_for_otel(tmp_path, monkeypatch):
         assert telemetry.latest["studio"] == {"t": now + 60, "cpu": 45, "disk": 62}
 
 
-@pytest.mark.parametrize("group_by", ["agent", "model", "client", "machine", "total"])
+@pytest.mark.parametrize("group_by", ["agent", "model", "harness", "machine", "total"])
 def test_usage_time_series_rank_each_metric_over_the_whole_period(env, monkeypatch, group_by):  # noqa: F811
     """Seven groups change rank between days and between metrics; Other keeps all remaining usage."""
     from collections import defaultdict
@@ -123,7 +123,7 @@ def test_usage_time_series_rank_each_metric_over_the_whole_period(env, monkeypat
                        "input": i * 1_000_000, "active_seconds": i * 600 + 60}
                 usage.record(conn, f"machine{i}", [row])
                 label = {"agent": f"@agent{i}" if i < 6 else "offboard (not on the board)",
-                         "model": model, "client": row["tool"], "machine": f"machine{i}", "total": "total"}[group_by]
+                         "model": model, "harness": row["tool"], "machine": f"machine{i}", "total": "total"}[group_by]
                 at = datetime.fromtimestamp(row["hour"], timezone.utc).strftime("%Y-%m-%d")
                 for metric, value in (("output", row["output"]), ("active_seconds", row["active_seconds"]),
                                       ("api_usd", prices.api_usd(model, row["input"], row["output"], 0, 0) or 0)):
@@ -198,7 +198,7 @@ def test_grouped_today_preserves_timezone_quarters_and_boundary_usage(env, monke
 
 def test_legacy_telemetry_selector_defaults_to_agent_and_rejects_unknown(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    for group_by in (None, "agent", "model", "client", "machine", "total"):
+    for group_by in (None, "agent", "model", "harness", "machine", "total"):
         r = c.get("/api/telemetry", headers=james, params={} if group_by is None else {"group_by": group_by})
         assert r.status_code == 200, r.text
         spec = next(p["spec"] for p in r.json()["panels"] if p["panel"] == "tokens_by_day")
@@ -220,7 +220,7 @@ def test_time_series_ties_and_other_name_do_not_lose_groups(env, monkeypatch):  
         for name in ("z", "e", "d", "c", "b", "a", "Other"):
             usage.record(conn, "studio", [{"session_id": name, "tool": name, "hour": time.time(),
                                            "model": "unknown", "output": 1}])
-        board = telemetry.board(conn, group_by="client")
+        board = telemetry.board(conn, group_by="harness")
         spec = next(p["spec"] for p in board["panels"] if p["panel"] == "tokens_by_day")
         assert [r[1] for r in spec["data"]["rows"]] == ["Other", "a", "b", "c", "d", "Other (remaining)"]
         assert [r[-1] for r in spec["data"]["rows"]] == [1, 1, 1, 1, 1, 2]

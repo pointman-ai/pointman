@@ -49,7 +49,7 @@ ENV = r"^[A-Z][A-Z0-9_]{0,63}$"
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 # What Python's re takes and the node's (Rust's regex crate) doesn't, so a harness's limit words the node can't read are
 # refused here too (cairn, thread 16150 [16430]): lookaround, backreferences, atomic groups, conditionals, comment
-# groups, possessive repeats and \Z. tests/fixtures/client_manifest_refusals.json has each, for both sides.
+# groups, possessive repeats and \Z. tests/fixtures/harness_manifest_refusals.json has each, for both sides.
 NOT_RUST_RE = re.compile(r"(?<!\\)(?:\\\\)*(?:\((?:\?(?:<?[=!]|>|P=|\(|#))|\\[1-9]|\\[gk]<|\\Z|[*+?}]\+)")
 RUN_PLACEHOLDERS = {"prompt", "permissions", "model", "add_dirs", "session", "mcp", "instructions"}
 # what a profile's agents may do beyond an agent's own (docs/dev/extensions.md, "Agent profiles")
@@ -389,7 +389,7 @@ class Agent(_Strict):
 
     @field_validator("harnesses")
     @classmethod
-    def _clients(cls, v: list[str]) -> list[str]:
+    def _harnesses(cls, v: list[str]) -> list[str]:
         _unique(v, "harness")
         return v
 
@@ -703,7 +703,7 @@ class Harness(_Strict):
     """A harness agents run on (the `harness` kind: James, thread 10399 [10869]): Claude Code, Codex CLI, Gemini
     CLI. A node runs any it has, the person's own install or the copy `pm add` put in the node's folder, and tells core
     which (the stream's `harnesses`), so a spawn or wake for one a node hasn't got is refused in core. v2 (AGC-17) says
-    how a node installs it, signs it in and runs it; the node's built-in harnesses are code (node/src/clientspec), which
+    how a node installs it, signs it in and runs it; the node's built-in harnesses are code (node/src/harnessspec), which
     their entries describe."""
     npm: str | None = Field(default=None, pattern=NPM, description="npm's package, where its newest version is said "
                                                                    "(health, the catalogue)")

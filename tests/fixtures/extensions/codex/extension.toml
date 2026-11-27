@@ -1,6 +1,6 @@
 # Codex CLI: a harness agents run on (kind `harness`; James, thread 10399 [10869]). `pm add codex` installs it on
 # every node that has none, from OpenAI's release on GitHub; one a person installed stays theirs. [harness] v2
-# (AGC-17) describes the node's built-in Codex (node/src/clientspec), which must agree with it.
+# (AGC-17) describes the node's built-in Codex (node/src/harnessspec), which must agree with it.
 # Format: docs/dev/extensions.md.
 
 [extension]

@@ -381,11 +381,11 @@ def test_a_workspace_from_the_folders_days_gets_the_repos_releases_once(m, monke
     health = {p["id"]: p for p in m.c.get("/v1/workspaces/ws_1/health", headers=m.james).json()["health"][0]["parts"]}
     assert health["extension/spacesheep"]["latest"] == "0.2.1" and \
         health["extension/spacesheep"]["needs"] == ["ACTION_UPDATE"]
-    # a client's package is served like any other (AGC-76): the node unpacks its manifest, then installs the program
+    # a harness's package is served like any other (AGC-76): the node unpacks its manifest, then installs the program
     r = m.c.get("/v1/extensions/codex/package", headers=m.mac)
     assert r.status_code == 200 and r.headers["x-mb-version"] == "0.2.0", r.text
     got, dest = fetch_package(m.c, m.mac, "codex", tmp_path / "client")
-    assert got.client is not None and (dest / "extension.toml").exists()
+    assert got.harness is not None and (dest / "extension.toml").exists()
 
     # once: again, GitHub isn't asked; one an owner takes out stays out; a workspace made later gets them
     asked = len(m.gh.anonymous)

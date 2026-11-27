@@ -7,7 +7,7 @@ import json
 from messageboard.server import db
 from messageboard.typed import storedrefs
 from pointman.v1 import blocks_pb2, extensions_pb2
-from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
+from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_harnesses import FULL
 from tests.test_types20_stored import moved
 
@@ -35,13 +35,8 @@ def test_a_manifest_keeps_its_lines_and_only_its_names_move():
 
 
 def test_an_old_boards_rows_move_once_and_a_dry_run_writes_nothing(env):  # noqa: F811
-    c, james = env["client"], env["james"]
-    post = c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", json={"body": "Spawning"},
-                  headers=james).json()
     conn = db.connect(env["data"] / "board.db")
     try:
-        conn.execute("INSERT INTO post_blocks (message_id, parent_id, slot, position, family, body) "
-                     "VALUES (?, NULL, '', 1, 'spawn', ?)", (post["id"], '{"spawn":{"client":"codex"}}'))
         wake, spawn, install = (conn.execute(
             "INSERT INTO requests (kind, params, created_at, updated_at) VALUES (?, ?, 0, 0) RETURNING id",
             (k, json.dumps(p, separators=(",", ":")))).fetchone()["id"]
@@ -61,8 +56,7 @@ def test_an_old_boards_rows_move_once_and_a_dry_run_writes_nothing(env):  # noqa
         assert dry["requests.params"]["moved"] == 3 and dry["audit.detail"]["moved"] == 1
         assert conn.execute("SELECT kind FROM requests WHERE id = ?", (install,)).fetchone()["kind"] == "client.install"
 
-        assert moved(conn, "post_blocks.body")[1] == 1
-        assert moved(conn, "requests.params") == (0, 0, 0)          # moved by the walk just before
+        assert moved(conn, "requests.params") == (3, 3, 0)
         params = {r["id"]: json.loads(r["params"]) for r in conn.execute("SELECT id, params FROM requests")}
         assert params[wake] == {"handle": "scene", "harness": "codex"}
         assert params[spawn] == {"handle": "ux2", "harness": "codex", "dir": "~"}
@@ -70,8 +64,6 @@ def test_an_old_boards_rows_move_once_and_a_dry_run_writes_nothing(env):  # noqa
             "harness.install"
         assert json.loads(conn.execute("SELECT detail FROM audit WHERE action = 'secret.store'").fetchone()["detail"]) \
             == {"harness": "codex"}
-        body = conn.execute("SELECT body FROM post_blocks WHERE family = 'spawn'").fetchone()["body"]
-        assert json.loads(body) == {"spawn": {"harness": "codex"}}
         if row:
             assert conn.execute("SELECT manifest FROM extension_releases WHERE id = ?", (row["id"],)).fetchone()[0] == FULL
         assert all(v["moved"] == 0 for v in storedrefs.move(conn).values())   # the next start: nothing

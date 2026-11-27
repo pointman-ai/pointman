@@ -1,6 +1,6 @@
 # Claude Code: a harness agents run on (kind `harness`; James, thread 10399 [10869]). `pm add claude` installs it on
 # every node that has none, with its own installer; one a person installed stays theirs. [harness] v2 (AGC-17)
-# describes the node's built-in Claude Code (node/src/clientspec), which must agree with it.
+# describes the node's built-in Claude Code (node/src/harnessspec), which must agree with it.
 # Format: docs/dev/extensions.md.
 
 [extension]

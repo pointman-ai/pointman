@@ -167,7 +167,7 @@ def test_a_node_updates_another_but_never_signs_in_for_a_person(gh):  # noqa: F8
         return c.post(f"{W}/health:fix", headers=h, json={"fixes": [
             {"machine": MACHINES["studio"], "part": part, "action": f"ACTION_{action.upper()}"}]})
 
-    r = fix(loft, "client/claude", "update")
+    r = fix(loft, "harness/claude", "update")
     assert r.status_code == 200, r.text
     job = r.json()["jobs"][0]["job"]["id"]
     assert c.get(f"{W}/jobs/{job}", headers=loft).json()["job"]["kind"] == "health.fix"
@@ -201,7 +201,7 @@ def test_guests_agents_and_other_workspaces_nodes_cant(gh):  # noqa: F811
     assert c.post(ws, json={"repo": "rota"}, headers=james).status_code == 201
     studio = node_token(data, "studio")
     c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=studio)
-    fix = {"fixes": [{"machine": MACHINES["studio"], "part": "client/claude", "action": "ACTION_UPDATE"}]}
+    fix = {"fixes": [{"machine": MACHINES["studio"], "part": "harness/claude", "action": "ACTION_UPDATE"}]}
 
     def refused(h) -> list[int]:
         return [c.post(ws, json={"repo": "rota"}, headers=h).status_code,

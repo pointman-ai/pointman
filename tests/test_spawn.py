@@ -60,12 +60,12 @@ def test_parse():
         spawning.parse("/despawn a b")
 
 
-@pytest.mark.parametrize("client", ["vim", "gemini-cli", "newvendor:model"])
-@pytest.mark.parametrize("clients", [[], ["claude", "codex", "gemini"]])
-def test_unknown_client_words_reach_catalogue_validation(client, clients):
-    assert spawning.parse(f"/spawn helper {client} studio ~/work", machines=["studio"],
-                          harnesses=clients) == (
-        "spawn", "helper", client, "studio", "~/work", None)
+@pytest.mark.parametrize("harness", ["vim", "gemini-cli", "newvendor:model"])
+@pytest.mark.parametrize("harnesses", [[], ["claude", "codex", "gemini"]])
+def test_unknown_harness_words_reach_catalogue_validation(harness, harnesses):
+    assert spawning.parse(f"/spawn helper {harness} studio ~/work", machines=["studio"],
+                          harnesses=harnesses) == (
+        "spawn", "helper", harness, "studio", "~/work", None)
 
 
 def test_a_known_machine_still_follows_a_respawn_without_a_client():
@@ -86,7 +86,7 @@ def test_catalogue_clients_and_known_models_fill_the_spawn_menu(monkeypatch):
         INSERT INTO usage VALUES ('claude', 'claude-native', 99), ('codex', 'codex-native', 98),
                                  ('gemini', 'gemini-native', 97), ('missingclient', 'hidden', 96);
     """)
-    monkeypatch.setattr(agent_registry, 'clients', lambda conn, workspace_id: {
+    monkeypatch.setattr(agent_registry, 'harnesses', lambda conn, workspace_id: {
         'claude': 'Claude Code', 'codex': 'Codex CLI', 'gemini': 'Gemini CLI'})
     monkeypatch.setattr(spawning.db, 'now', lambda: 100)
     try:
@@ -122,7 +122,7 @@ def test_slash_spawn_in_a_channel_makes_an_agent_that_wakes(world):
     assert member["kind"] == "KIND_AGENT"
     # mistakes are errors, not posts
     for bad, why in (("/spawn thumbs codex", "already exists"),
-                     ("/spawn other vim", "client 'vim' isn't a client extension in the workspace's catalogue"),
+                     ("/spawn other vim", "harness 'vim' isn't a harness extension in the workspace's catalogue"),
                      ("/spawn other codex laptop", "no machine called 'laptop'"), ("/spawn Bad!Name codex", "handle")):
         r = c.post(f"/api/channels/{ch}/messages", json={"body": bad}, headers=james)
         assert r.status_code == 400 and why in r.json()["detail"], bad
@@ -140,7 +140,7 @@ def test_slash_spawn_in_a_channel_makes_an_agent_that_wakes(world):
     assert cmd["ready"]["message_id"] == posts[-1]["id"]
     wake = node.take("agent.wake")
     p = wake["params"]
-    assert (wake["machine"], p["handle"], p["channel"], p["folder"], p["client"]) == (
+    assert (wake["machine"], p["handle"], p["channel"], p["folder"], p["harness"]) == (
         "studio", "thumbs", ch, "~/agents/thumbs", "codex")
     assert f"[{posts[-1]['id']}]" in p["prompt"]
 
@@ -157,7 +157,7 @@ def test_a_spawn_names_its_model(world):
     assert r.status_code == 400 and "model" in r.json()["detail"]
     node.take("spawn")
     p = node.take("agent.wake")["params"]
-    assert (p["handle"], p["client"], p["model"]) == ("scout", "codex", "o4-mini")
+    assert (p["handle"], p["harness"], p["model"]) == ("scout", "codex", "o4-mini")
 
 
 def spawn_card(text: str, handle: str, label: str) -> bool:
@@ -173,7 +173,7 @@ def test_spawn_over_mcp(world):
     assert not err and spawn_card(text, "cx", "Codex CLI"), text
     node.take("spawn")
     p = node.take("agent.wake")["params"]
-    assert (p["handle"], p["client"]) == ("cx", "codex")
+    assert (p["handle"], p["harness"]) == ("cx", "codex")
 
 
 GEMINI = "studio doesn't have gemini: `pm add gemini --nodes studio` installs it, then spawn again"
@@ -191,11 +191,11 @@ def test_a_catalogue_client_still_needs_its_node(world):
     assert not err and GEMINI in didnt_run(world, james), text
     r = c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn gem gemini-cli"}, headers=james)
     assert r.status_code == 400 and r.json()["detail"] == (
-        "client 'gemini-cli' isn't a client extension in the workspace's catalogue (pm add gemini-cli)")
+        "harness 'gemini-cli' isn't a harness extension in the workspace's catalogue (pm add gemini-cli)")
     assert not any(m["handle"] == "gem" for m in members(c, james)), "no member"
     node.quiet(0.3)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
+    assert cmds["spawn"]["usage"] == "/spawn <name> [harness] [machine] [~/folder] [--profile <profile>]"
     assert "gemini" in cmds["spawn"]["args"][1]["choices"]
 
 
@@ -355,7 +355,7 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     c, james, ch = world["c"], world["james"], world["ch"]
     c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn thumbs codex"}, headers=james)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
+    assert cmds["spawn"]["usage"] == "/spawn <name> [harness] [machine] [~/folder] [--profile <profile>]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
     # every catalogue client, then the clients' model suggestions (full names join once a machine runs them)
     assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
@@ -568,12 +568,12 @@ def test_ready_says_where_an_agent_wakes_as_the_rust_node_keeps_no_wake_toml(wor
     def registry() -> tuple:
         conn = db.connect(world["data"] / "board.db")
         a = {a["handle"]: a for a in waking.resident_agents(conn, every=True)}["scout"]
-        return a["machine"], a["folder"], a["client"], a["model"], a["resident"]
+        return a["machine"], a["folder"], a["harness"], a["model"], a["resident"]
 
     c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn scout claude:haiku studio ~/work/scout"}, headers=james)
     hello = set_up()
     p = node.take("agent.wake")["params"]
-    assert (p["handle"], p["folder"], p["client"], p["model"]) == ("scout", "~/work/scout", "claude", "haiku")
+    assert (p["handle"], p["folder"], p["harness"], p["model"]) == ("scout", "~/work/scout", "claude", "haiku")
     assert f"[{hello}]" in p["prompt"]
     assert registry() == ("studio", "~/work/scout", "claude", "haiku", False)
     # brought back somewhere else: the /spawn's folder, its other settings as they were
@@ -750,7 +750,7 @@ def test_v1_posts_carry_the_spawn_card(world):
     spawn = card(post)
     helper = c.get(f"{BASE}/members/@helper", headers=james).json()["member"]["id"]
     james_id = c.get(f"{BASE}/members/@james", headers=james).json()["member"]["id"]
-    assert spawn == {"agent": {"id": helper, "name": "helper"}, "client": "codex", "label": spawn["label"], "machine": spawn["machine"],
+    assert spawn == {"agent": {"id": helper, "name": "helper"}, "harness": "codex", "label": spawn["label"], "machine": spawn["machine"],
                      "folder": "~/work/helper", "state": "STATE_SPAWNING", "task": "write the docs"}
     assert spawn["label"] and post["author"] == {"id": james_id, "name": "james"}
     assert all(card(p) is None for id_, p in posts().items() if id_ != f"post_{mid}")
