@@ -135,7 +135,7 @@ async fn a_spawn_in_a_relative_folder_or_of_another_type_is_refused() {
         ("failed", "Gemini CLI agents don't run on nodes yet: they run claude, codex")
     );
 
-    send(&ctl, 49, "spawn", json!({"handle": "scout", "type": "not-here", "dir": "~/agents/scout"}));
+    send(&ctl, 49, "spawn", json!({"handle": "scout", "harness": "not-here", "dir": "~/agents/scout"}));
     assert_eq!(
         ended(&core, 49, &node).await,
         ("failed".into(), "no harness called not-here here: `pm add not-here`".into())

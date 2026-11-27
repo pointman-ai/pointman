@@ -543,7 +543,7 @@ async fn a_shared_client_and_its_tokens_go_through_core() {
     *shared.lock().unwrap() = json!({"down": true});
     let done = sign_in_job(&mut core, &ctl, &node, 603, "redirect").await;
     assert_eq!(done["status"], "failed", "{done}");
-    assert_eq!(done["message"], "the shared google harness: api.pointman.ai didn't answer", "{done}");
+    assert_eq!(done["message"], "the shared google client: api.pointman.ai didn't answer", "{done}");
     let answers = posts_job(&mut core, &ctl, &node, 612, only_shared_client).await;
     assert_eq!(answers[0]["error"]["data"], json!({"code": "upstream"}), "{answers}");
 
