@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn a_written_sign_in_is_whole_and_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("pm-signin-share-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join(".gemini/antigravity-cli/antigravity-oauth-token");
@@ -336,7 +336,7 @@ mod tests {
     /// (gone from the vault, the same sign-in still here), nothing goes up again.
     #[tokio::test]
     async fn a_wake_stores_a_new_sign_in_takes_a_newer_one_and_keeps_to_a_revoke() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("pm-signin-sync-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (home, state) = (dir.join("home"), dir.join("state"));

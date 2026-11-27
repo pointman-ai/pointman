@@ -6,6 +6,8 @@
 //! MB-355); and a resumable job its extension stopped goes back in the queue. What needs ffmpeg says so and
 //! passes without it.
 
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::{Path, PathBuf};
