@@ -388,7 +388,7 @@ enum V1Models {
         }
         return SecretRequest(name: r.name ?? "", why: r.why ?? "", by: linked.member(ask.asker)?.handle ?? "",
                              status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle,
-                             fields: fields?.isEmpty == false ? fields : nil)
+                             fields: fields?.isEmpty == false ? fields : nil, title: r.title)
     }
 
     /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block: who spawned it is the post's
