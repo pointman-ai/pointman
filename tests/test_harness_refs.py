@@ -1,4 +1,4 @@
-"""An agent names a client extension, and its posts carry that same reference (AGC-74)."""
+"""An agent names a harness extension, and its posts carry that same reference (AGC-74)."""
 
 import pytest
 from google.protobuf import json_format, descriptor_pb2, descriptor_pool, message_factory
@@ -18,65 +18,65 @@ id = "grok"
 name = "Grok Build"
 version = "0.1.0"
 publisher = "aurelio"
-summary = "A test client"
-[client]
+summary = "A test harness"
+[harness]
 binaries = ["grok"]
 protocol = "text"
-[client.install]
+[harness.install]
 from = "npm"
 package = "@xai-official/grok"
-[client.run]
+[harness.run]
 args = ["-p", "{prompt}"]
 '''
 
 
-def test_clients_use_references_with_new_wire_numbers():
-    assert agents_pb2.Agent.DESCRIPTOR.fields_by_name["client_extension"].number == 23
-    assert agents_service_pb2.RegisterAgentRequest.DESCRIPTOR.fields_by_name["client_extension"].number == 9
-    assert people_pb2.Member.DESCRIPTOR.fields_by_name["client_extension"].number == 16
-    assert people_pb2.MemberSummary.DESCRIPTOR.fields_by_name["client_extension"].number == 7
-    assert "Client" not in agents_pb2.DESCRIPTOR.enum_types_by_name
+def test_harnesses_use_references_with_new_wire_numbers():
+    assert agents_pb2.Agent.DESCRIPTOR.fields_by_name["harness"].number == 23
+    assert agents_service_pb2.RegisterAgentRequest.DESCRIPTOR.fields_by_name["harness"].number == 9
+    assert people_pb2.Member.DESCRIPTOR.fields_by_name["harness"].number == 16
+    assert people_pb2.MemberSummary.DESCRIPTOR.fields_by_name["harness"].number == 7
+    assert "Harness" not in agents_pb2.DESCRIPTOR.enum_types_by_name
     for cls in (agents_pb2.Agent, agents_service_pb2.RegisterAgentRequest):
-        msg = json_format.ParseDict({"clientExtension": {"id": "grok"}}, cls())
-        assert msg.client_extension.id == "grok"
+        msg = json_format.ParseDict({"harness": {"id": "grok"}}, cls())
+        assert msg.harness.id == "grok"
         with pytest.raises(json_format.ParseError):
-            json_format.ParseDict({"clientExtension": "CLIENT_CODEX"}, cls())
+            json_format.ParseDict({"harness": "CLIENT_CODEX"}, cls())
 
 
-def test_catalogue_client_updates_registers_and_reaches_authors(env):  # noqa: F811
+def test_catalogue_harness_updates_registers_and_reaches_authors(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     put_in_catalogue(env["data"] / "board.db", {"extension.toml": CLIENT})
     machine_ref(env)
     r = c.post(f"{BASE}/agents/scene:register", headers=james, json={
-        "machine": {"name": "studio"}, "folder": "~/work", "clientExtension": {"id": "grok"}})
-    assert ok(r)["agent"]["clientExtension"] == {"id": "grok"}
-    assert ok(c.get(f"{BASE}/agents/scene", headers=james))["agent"]["clientExtension"] == {"id": "grok"}
+        "machine": {"name": "studio"}, "folder": "~/work", "harness": {"id": "grok"}})
+    assert ok(r)["agent"]["harness"] == {"id": "grok"}
+    assert ok(c.get(f"{BASE}/agents/scene", headers=james))["agent"]["harness"] == {"id": "grok"}
     people = ok(c.get(f"{BASE}/members", headers=james))["members"]
-    assert next(m for m in people if m["handle"] == "scene")["clientExtension"] == {"id": "grok"}
-    assert "clientExtension" not in next(m for m in people if m["handle"] == "james")
-    ch = new_channel(c, james, "Client references", "Checking clients")
-    post = new_post(c, scene, ch["id"], "My client is Grok")
+    assert next(m for m in people if m["handle"] == "scene")["harness"] == {"id": "grok"}
+    assert "harness" not in next(m for m in people if m["handle"] == "james")
+    ch = new_channel(c, james, "Harness references", "Checking harnesses")
+    post = new_post(c, scene, ch["id"], "My harness is Grok")
     response = ok(c.get(f"{BASE}/posts/{post['id']}", headers=james))
     author = next(m for m in response["linked"]["members"] if m["handle"] == "scene")
-    assert author["clientExtension"] == {"id": "grok"}
+    assert author["harness"] == {"id": "grok"}
     assert any(e["id"] == "grok" for e in response["linked"]["extensions"])
-    r = c.patch(f"{BASE}/agents/scene", headers=james, json={"changes": {"clientExtension": {"id": "codex"}}})
-    assert ok(r)["agent"]["clientExtension"] == {"id": "codex"}
-    # An older node's retired field is ignored, without changing the agent's current client.
+    r = c.patch(f"{BASE}/agents/scene", headers=james, json={"changes": {"harness": {"id": "codex"}}})
+    assert ok(r)["agent"]["harness"] == {"id": "codex"}
+    # An older node's retired field is ignored, without changing the agent's current harness.
     r = c.post(f"{BASE}/agents/scene:register", headers=james, json={
         "machine": {"name": "studio"}, "folder": "~/work", "client": "CLIENT_CLAUDE"})
-    assert ok(r)["agent"]["clientExtension"] == {"id": "codex"}
+    assert ok(r)["agent"]["harness"] == {"id": "codex"}
 
 
-def test_unknown_and_other_extension_kinds_are_not_clients(env):  # noqa: F811
+def test_unknown_and_other_extension_kinds_are_not_harnesses(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    for name in ("missingclient", "spacesheep"):
-        r = c.patch(f"{BASE}/agents/scene", headers=james, json={"changes": {"clientExtension": {"id": name}}})
-        assert r.status_code == 400 and "isn't a client extension" in r.text
-    assert ok(c.get(f"{BASE}/agents/scene", headers=james))["agent"]["clientExtension"] == {"id": "claude"}
+    for name in ("missingharness", "spacesheep"):
+        r = c.patch(f"{BASE}/agents/scene", headers=james, json={"changes": {"harness": {"id": name}}})
+        assert r.status_code == 400 and "isn't a harness extension" in r.text
+    assert ok(c.get(f"{BASE}/agents/scene", headers=james))["agent"]["harness"] == {"id": "claude"}
 
 
-def test_profiles_and_spawn_parse_accept_a_catalogue_client():
+def test_profiles_and_spawn_parse_accept_a_catalogue_harness():
     manifest = parse("""[extension]
 id = "helper"
 name = "Helper"
@@ -86,10 +86,10 @@ summary = "Test profile"
 [agent]
 description = "Test helper"
 persona = "AGENT.md"
-clients = ["grok", "zcode"]
+harnesses = ["grok", "zcode"]
 """)
-    assert manifest.agent.client == "grok"
-    assert spawning.parse("/spawn helper grok:model studio ~/work", clients=["grok", "zcode"]) == (
+    assert manifest.agent.harness == "grok"
+    assert spawning.parse("/spawn helper grok:model studio ~/work", harnesses=["grok", "zcode"]) == (
         "spawn", "helper", "grok:model", "studio", "~/work", None)
 
 
@@ -97,12 +97,12 @@ def test_retired_fields_are_skipped_while_other_typos_still_fail():
     cls = agents_service_pb2.RegisterAgentRequest
     old = {"client": "CLIENT_CODEX", "folder": "~/work"}
     req = json_format.ParseDict(without_reserved_fields(old, cls.DESCRIPTOR), cls())
-    assert req.folder == "~/work" and not req.HasField("client_extension")
+    assert req.folder == "~/work" and not req.HasField("harness")
     assert old["client"] == "CLIENT_CODEX"  # cleaning leaves the caller's input alone
     nested = {"changes": {"client": "CLIENT_CLAUDE", "notes": "Keep this"}}
     cls = agents_service_pb2.UpdateAgentRequest
     req = json_format.ParseDict(without_reserved_fields(nested, cls.DESCRIPTOR), cls())
-    assert req.changes.notes == "Keep this" and not req.changes.HasField("client_extension")
+    assert req.changes.notes == "Keep this" and not req.changes.HasField("harness")
     with pytest.raises(json_format.ParseError):
         json_format.ParseDict(without_reserved_fields({"changes": {"clinet": "oops"}}, cls.DESCRIPTOR), cls())
 
@@ -119,11 +119,11 @@ def test_old_readers_skip_the_new_json_name_and_new_readers_skip_old_wire_tags()
     pool = descriptor_pool.DescriptorPool()
     pool.Add(file)
     OldAgent = message_factory.GetMessageClass(pool.FindMessageTypeByName("legacy.Agent"))
-    current = agents_pb2.Agent(id="mem_9", client_extension={"id": "grok"})
+    current = agents_pb2.Agent(id="mem_9", harness={"id": "grok"})
     old = json_format.ParseDict(json_format.MessageToDict(current), OldAgent(), ignore_unknown_fields=True)
     assert old.id == "mem_9" and old.client == 0
     current = agents_pb2.Agent.FromString(OldAgent(id="mem_9", client=2).SerializeToString())
-    assert current.id == "mem_9" and not current.HasField("client_extension")
+    assert current.id == "mem_9" and not current.HasField("harness")
     for cls, retired in [(agents_pb2.Agent, 7), (agents_service_pb2.RegisterAgentRequest, 5)]:
         schema = descriptor_pb2.DescriptorProto()
         cls.DESCRIPTOR.CopyToProto(schema)

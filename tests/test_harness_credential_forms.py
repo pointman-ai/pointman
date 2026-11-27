@@ -1,4 +1,4 @@
-"""Process-free client forms, with a fake catalogue and a small SQL store.
+"""Process-free harness forms, with a fake catalogue and a small SQL store.
 
 These tests exercise core's queries and typed output without a Postgres service. Manifest validation
 is covered separately: the fake catalogue supplies already-validated models, as it does in production.
@@ -54,13 +54,13 @@ def store(monkeypatch):
     form = manifest.Credential(id="key", title="API key", item="codex.key", help="Paste your API key")
     command = manifest.Command(kind="codex.add", title="Add API key", params={"type": "object"},
                                slash="add", form="key")
-    client = base.model_copy(update={"credentials": [form], "commands": [command]})
-    catalogue = {"codex": SimpleNamespace(manifest=client),
-                 "rota": SimpleNamespace(manifest=SimpleNamespace(client=None))}
+    harness = base.model_copy(update={"credentials": [form], "commands": [command]})
+    catalogue = {"codex": SimpleNamespace(manifest=harness),
+                 "rota": SimpleNamespace(manifest=SimpleNamespace(harness=None))}
     monkeypatch.setattr(extension_releases, "catalogue",
                         lambda conn, *, workspace_id: catalogue if workspace_id == 1 else {})
-    monkeypatch.setattr(ext_commands, "manifests", lambda *a: {"codex": client})
-    yield c, client
+    monkeypatch.setattr(ext_commands, "manifests", lambda *a: {"codex": harness})
+    yield c, harness
     c.close()
 
 
@@ -77,9 +77,9 @@ def item(c, ident, name, *, machine=1, workspace=1, status="ready", expires=None
         c.execute("INSERT INTO secret_seals VALUES (?, ?, 'opaque')", (ident, machine))
 
 
-def test_client_health_enables_form_commands_and_vault_following(store):
+def test_harness_health_enables_form_commands_and_vault_following(store):
     c, _ = store
-    health(c, "client/codex")
+    health(c, "harness/codex")
     item(c, 1, "codex.key")
     assert ext_commands.machines_with(c, 1, "codex") == ["studio"]
     assert ext_vault.machines_for_item(c, "codex.key") == {"studio"}
@@ -90,9 +90,9 @@ def test_client_health_enables_form_commands_and_vault_following(store):
         ext_commands.run(c, None, None, "/codex add", channel_id=1, workspace_id=1)
 
 
-def test_arbitrary_client_health_does_not_authorize_extension_secrets(store):
+def test_arbitrary_harness_health_does_not_authorize_extension_secrets(store):
     c, _ = store
-    health(c, "client/rota", "client/unknown")
+    health(c, "harness/rota", "harness/unknown")
     assert ext_commands.machines_with(c, 1, "rota") == []
     assert ext_commands.machines_with(c, 1, "unknown") == []
     item(c, 1, "rota.work")
@@ -101,9 +101,9 @@ def test_arbitrary_client_health_does_not_authorize_extension_secrets(store):
     assert ext_commands.machines_with(c, 1, "rota") == ["studio"]
 
 
-def test_vault_client_access_keeps_namespace_and_node_binding(store, monkeypatch):
+def test_vault_harness_access_keeps_namespace_and_node_binding(store, monkeypatch):
     c, _ = store
-    health(c, "client/codex", "client/rota")
+    health(c, "harness/codex", "harness/rota")
     p = SimpleNamespace(token_id=7, token_kind="node", member_id=8)
     assert secrets._for_extension(c, p, "studio", "codex") == ("studio", 1)
     for ext in ("rota", "unknown"):
@@ -113,15 +113,15 @@ def test_vault_client_access_keeps_namespace_and_node_binding(store, monkeypatch
     # Use the real binding check and the strict policy, with just audit persistence faked.
     monkeypatch.setattr(node_binding, "enforcing", lambda: True)
     monkeypatch.setattr(node_binding.audit, "by", lambda *a, **k: None)
-    health(c, "client/codex", machine=2)
+    health(c, "harness/codex", machine=2)
     with pytest.raises(ApiError) as e:
         secrets._for_extension(c, p, "nixos", "codex")
     assert e.value.status == 403
 
 
-def test_node_vault_lists_only_the_clients_own_namespace(store, monkeypatch):
+def test_node_vault_lists_only_the_harnesses_own_namespace(store, monkeypatch):
     c, _ = store
-    health(c, "client/codex", "client/rota")
+    health(c, "harness/codex", "harness/rota")
     item(c, 1, "codex.key")
     item(c, 2, "rota.work")
     item(c, 3, "codex.elsewhere", machine=2)
@@ -139,17 +139,17 @@ def test_node_vault_lists_only_the_clients_own_namespace(store, monkeypatch):
 
 
 def test_catalogue_forms_reach_typed_nodes_without_a_running_host(store):
-    c, client = store
-    health(c, "client/codex", "client/unknown")
-    forms = people.client_extensions(c, 1, "studio", {"codex": client})
+    c, harness = store
+    health(c, "harness/codex", "harness/unknown")
+    forms = people.harness_extensions(c, 1, "studio", {"codex": harness})
     out = people.node_extensions(None, {}, forms)
     assert len(out) == 1 and out[0]["state"] == "installed"
     (n,) = people.nodes_out(c, SimpleNamespace(streams=None), 1)
     typed = node_pb(c, n)
     (form,) = typed.extensions[0].credentials
     assert form.id == "key" and form.secret.name == "codex.key" and form.needed == 1 and form.have == 0
-    assert people.client_extensions(c, 2, "studio", {"codex": client}) == []
-    assert people.client_extensions(c, 1, "nixos", {"codex": client}) == []
+    assert people.harness_extensions(c, 2, "studio", {"codex": harness}) == []
+    assert people.harness_extensions(c, 1, "nixos", {"codex": harness}) == []
     # Catalogue forms replace stale host forms, without mutating the stream's dictionaries.
     stream = {"extensions": [{"id": "codex", "credentials": [{"id": "old"}]}]}
     merged = people.node_extensions(stream, {}, forms)
@@ -160,32 +160,32 @@ def test_catalogue_forms_reach_typed_nodes_without_a_running_host(store):
 @pytest.mark.parametrize("variant,expected", [("ready", 1), ("expired", 0), ("revoked", 0), ("reading", 0),
                                              ("elsewhere", 0), ("unsealed", 0), ("newer_expired", 0)])
 def test_form_counts_only_usable_items_sealed_to_this_machine(store, variant, expected):
-    c, client = store
-    health(c, "client/codex")
+    c, harness = store
+    health(c, "harness/codex")
     item(c, 1, "codex.key", expires=db.now() - 10 if variant == "expired" else None,
          revoked=1 if variant == "revoked" else None, status="reading" if variant == "reading" else "ready",
          machine=2 if variant == "elsewhere" else None if variant == "unsealed" else 1)
     if variant == "newer_expired":
         c.execute("INSERT INTO secrets VALUES (2, 1, 2, 'ready', ?)", (db.now() - 10,))
     item(c, 3, "other.key")
-    (ext,) = people.client_extensions(c, 1, "studio", {"codex": client})
+    (ext,) = people.harness_extensions(c, 1, "studio", {"codex": harness})
     assert ext["credentials"][0]["have"] == expected
 
 
 def test_a_labelled_key_counts_toward_its_fixed_form(store):
     # `/codex add work` seals codex.key.work, the item `/secrets add codex.key.work` makes (EXT-115)
-    c, client = store
-    health(c, "client/codex")
+    c, harness = store
+    health(c, "harness/codex")
     item(c, 1, "codex.key.work")
     item(c, 2, "codex.keyring")
     item(c, 3, "codex.key.")
     item(c, 4, "codex.key.my_key")    # a label no session hook can name: sealed, it'd never be used, so it isn't counted
-    (ext,) = people.client_extensions(c, 1, "studio", {"codex": client})
+    (ext,) = people.harness_extensions(c, 1, "studio", {"codex": harness})
     assert ext["credentials"][0]["have"] == 1
     item(c, 5, "codex.key")
-    (ext,) = people.client_extensions(c, 1, "studio", {"codex": client})
+    (ext,) = people.harness_extensions(c, 1, "studio", {"codex": harness})
     assert ext["credentials"][0]["have"] == 2
-    form = client.credentials[0]
+    form = harness.credentials[0]
     names = ("codex.key", "codex.key.work", "codex.key.work-2", "codex.key.a.b", "codex.key.my_key", "codex.keys",
              "rota.key.work")
     assert [form.matches(n) for n in names] == [True, True, True, False, False, False, False]
@@ -193,7 +193,7 @@ def test_a_labelled_key_counts_toward_its_fixed_form(store):
 
 def test_every_form_verb_takes_a_label_in_the_menu(store):
     c, _ = store
-    health(c, "client/codex")
+    health(c, "harness/codex")
     (command,) = ext_commands.listing(None, c, 1)
     assert [a["name"] for a in command["args"]] == ["verb", "name"]
     assert command["args"][1]["optional"] and command["args"][1]["verbs"] == ["add"]
@@ -201,9 +201,9 @@ def test_every_form_verb_takes_a_label_in_the_menu(store):
     assert rota.matches("rota.work") and rota.matches("rota.my_key") and not rota.matches("rota.")
 
 
-def test_client_add_does_not_echo_accidentally_supplied_key_words(store, monkeypatch):
+def test_harness_add_does_not_echo_accidentally_supplied_key_words(store, monkeypatch):
     c, _ = store
-    health(c, "client/codex")
+    health(c, "harness/codex")
     def no_parse(*args):
         pytest.fail("private-form input must not reach argument parsing")
     monkeypatch.setattr(ext_commands, "_params", no_parse)
@@ -212,11 +212,11 @@ def test_client_add_does_not_echo_accidentally_supplied_key_words(store, monkeyp
     assert "fixture-secret-value" not in str(caught.value)
 
 
-def test_nodes_without_client_health_do_not_read_the_catalogue(store, monkeypatch):
+def test_nodes_without_harness_health_do_not_read_the_catalogue(store, monkeypatch):
     c, _ = store
     health(c, "extension/rota")
     def unexpected(*args, **kwargs):
-        raise AssertionError("a node without client health does not need the client catalogue")
+        raise AssertionError("a node without harness health does not need the harness catalogue")
     monkeypatch.setattr(extension_releases, "catalogue", unexpected)
     queries = []
     c.set_trace_callback(queries.append)
@@ -225,19 +225,19 @@ def test_nodes_without_client_health_do_not_read_the_catalogue(store, monkeypatc
 
 
 def test_multiple_nodes_share_one_catalogue_read(store, monkeypatch):
-    c, client = store
+    c, harness = store
     c.executescript("""
         INSERT INTO tokens VALUES (9, 'linux', 10, 'node');
         INSERT INTO workspace_members VALUES (10, 1);
         INSERT INTO agents VALUES ('linux', 0, '{"hostname":"nixos"}');
         INSERT INTO node_machines VALUES (9, 2, 0);
     """)
-    health(c, "client/codex", machine=1)
-    health(c, "client/codex", machine=2)
+    health(c, "harness/codex", machine=1)
+    health(c, "harness/codex", machine=2)
     calls = []
     def catalogue(conn, *, workspace_id):
         calls.append(workspace_id)
-        return {'codex': SimpleNamespace(manifest=client)}
+        return {'codex': SimpleNamespace(manifest=harness)}
     monkeypatch.setattr(extension_releases, "catalogue", catalogue)
     assert len(people.nodes_out(c, SimpleNamespace(streams=None), 1)) == 2
     assert calls == [1]

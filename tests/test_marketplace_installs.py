@@ -370,7 +370,7 @@ def test_a_workspace_from_the_folders_days_gets_the_repos_releases_once(m, monke
     scene = {p["handle"]: p["id"] for p in r.json()["linked"]["members"]}["scene"]
     assert listed["spacesheep"]["kind"] == "KIND_BEHAVIOUR" and listed["spacesheep"]["scope"] == {"all": True}
     assert listed["spacesheep"]["agents"] == [{"id": scene, "name": "scene"}] and listed["spacesheep"]["state"] == "STATE_READY"
-    assert listed["codex"]["kind"] == "KIND_CLIENT" and listed["codex"]["scope"] == {"all": True}
+    assert listed["codex"]["kind"] == "KIND_HARNESS" and listed["codex"]["scope"] == {"all": True}
     # and `pointman upgrade` on a node with 0.2.0 moves it to 0.2.1: the newest version, its package and node health
     assert versions(m.c, m.mac, "spacesheep") == approved("0.2.1")
     got, dest = fetch_package(m.c, m.mac, "spacesheep", tmp_path / "installed")

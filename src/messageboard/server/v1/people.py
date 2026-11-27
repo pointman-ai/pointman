@@ -350,9 +350,9 @@ def get_workspace(w: Workspace = Depends(workspace)):
 MEMBER_SELECT = f"""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role,
                           m.session_id, m.session_status, m.cwd, {names.machine_named('m.machine_id')},
                           pm.handle AS parent_handle, m.unlock_all, m.extension, m.shown,
-                          {agent_registry.member_client_columns()}
+                          {agent_registry.member_harness_columns()}
                    FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
-                   {agent_registry.member_client_joins()}
+                   {agent_registry.member_harness_joins()}
                    LEFT JOIN members pm ON pm.id = m.parent_id
                    WHERE m.despawned_at IS NULL"""
 
@@ -477,7 +477,7 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
             who=r["handle"] or r["name"] or r["session_id"][:8], agent=bool(r["handle"]), ram_mb=r["ram_mb"],
             procs=r["procs"], top=[tuple(t) for t in json.loads(r["top"] or "[]")], scratch_mb=r["scratch_mb"],
             scratch_partial=bool(r["scratch_partial"]), seen_at=iso(r["seen_at"])))
-    clients = None       # most reads have no key clients; don't read the catalogue for those
+    harnesses = None       # most reads have no key harnesses; don't read the catalogue for those
     out = []
     for r in c.execute(f"""SELECT t.id, t.name, a.last_seen, a.info, mc.name AS machine, k.opens, h.parts AS health_parts, host.name AS health_machine
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
@@ -497,11 +497,11 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
         name = machine if machine and sessions.MACHINE_NAME.fullmatch(machine) else r["name"]
         parts = (core_db.loads(r["health_parts"], []) or []) if machine == r["health_machine"] else []
         forms = []
-        if any(isinstance(p, dict) and str(p.get("id", "")).startswith("client/") for p in parts):
-            if clients is None:
-                clients = {i: e.manifest for i, e in extension_releases.catalogue(c, workspace_id=workspace_id).items()
-                           if e.manifest.client is not None and e.manifest.credentials}
-            forms = client_extensions(c, workspace_id, machine, clients, parts=parts)
+        if any(isinstance(p, dict) and str(p.get("id", "")).startswith("harness/") for p in parts):
+            if harnesses is None:
+                harnesses = {i: e.manifest for i, e in extension_releases.catalogue(c, workspace_id=workspace_id).items()
+                           if e.manifest.harness is not None and e.manifest.credentials}
+            forms = harness_extensions(c, workspace_id, machine, harnesses, parts=parts)
         out.append(NodeOut(id=encode("node", r["id"]), name=name, machine=machine,
                            platform=info.get("platform"), version=(s and s["version"]) or info.get("version"),
                            online=bool(s) or bool(r["last_seen"] and now - r["last_seen"] < ONLINE_SECONDS),
@@ -615,18 +615,18 @@ def _credentials(raw) -> list[dict]:
     return out
 
 
-def client_extensions(c, workspace_id: int, machine: str | None, clients: dict, *, parts=None) -> list[dict]:
-    """A process-free client's forms, from the workspace catalogue, only where health says it is installed.
+def harness_extensions(c, workspace_id: int, machine: str | None, harnesses: dict, *, parts=None) -> list[dict]:
+    """A process-free harness's forms, from the workspace catalogue, only where health says it is installed.
     Counts include only live items sealed to this machine; core never opens their values."""
-    if not machine or not clients:
+    if not machine or not harnesses:
         return []
     if parts is None:
         row = c.execute("""SELECT h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
                            WHERE h.workspace_id = ? AND mc.name = ?""", (workspace_id, machine)).fetchone()
         parts = core_db.loads(row["parts"], []) if row else []
-    installed = {p["id"].removeprefix("client/"): p for p in parts or []
-                 if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"].startswith("client/")}
-    if not installed.keys() & clients.keys():
+    installed = {p["id"].removeprefix("harness/"): p for p in parts or []
+                 if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"].startswith("harness/")}
+    if not installed.keys() & harnesses.keys():
         return []
     items = [r["name"] for r in c.execute("""SELECT DISTINCT i.name FROM vault_items i
                 JOIN secrets s ON s.item_id = i.id AND s.status = 'ready'
@@ -639,15 +639,15 @@ def client_extensions(c, workspace_id: int, machine: str | None, clients: dict, 
     return [{"id": i, "version": installed[i].get("version"), "state": "installed",
              "credentials": [{**f.model_dump(), "have": sum(f.matches(name) for name in items)}
                              for f in m.credentials]}
-            for i, m in clients.items() if i in installed]
+            for i, m in harnesses.items() if i in installed]
 
 
-def node_extensions(s: dict | None, info: dict, clients: list[dict] | None = None) -> list[dict]:
+def node_extensions(s: dict | None, info: dict, harnesses: list[dict] | None = None) -> list[dict]:
     """What a node runs (`pointman nodes`, the Machines page): its extensions as it said on the stream,
     then the Python node's from its heartbeat, each {id, version, state}, with `credentials` when it has
     forms for a person to fill in. The stream says only {id, version, state}, so one there takes its forms
-    from the heartbeat (rota, since the Rust node runs it: thread 1018 [4458]). Installed clients get
-    catalogue-backed forms from `client_extensions`, since they have no extension host."""
+    from the heartbeat (rota, since the Rust node runs it: thread 1018 [4458]). Installed harnesses get
+    catalogue-backed forms from `harness_extensions`, since they have no extension host."""
     out = [dict(e) for e in s.get("extensions") or []] if s else []
     have = {e.get("id"): e for e in out}
     for e in info.get("extensions") or []:
@@ -663,8 +663,8 @@ def node_extensions(s: dict | None, info: dict, clients: list[dict] | None = Non
             ext["credentials"] = forms
         out.append(ext)
         have[e["id"]] = ext
-    for e in clients or []:
-        # Catalogue metadata wins for clients even if an old heartbeat still lists an extension host.
+    for e in harnesses or []:
+        # Catalogue metadata wins for harnesses even if an old heartbeat still lists an extension host.
         if e["id"] in have:
             have[e["id"]]["credentials"] = _credentials(e.get("credentials"))
         else:

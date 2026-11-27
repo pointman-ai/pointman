@@ -620,7 +620,7 @@ class Ask(_message.Message):
     def __init__(self, state: _Optional[_Union[Ask.State, str]] = ..., asker: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., decides: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., answer: _Optional[_Union[Ask.Answer, _Mapping]] = ..., choice: _Optional[_Union[Ask.Choice, _Mapping]] = ..., permission: _Optional[_Union[Ask.Permission, _Mapping]] = ..., secret: _Optional[_Union[Ask.Secret, _Mapping]] = ..., question: _Optional[_Union[Ask.Question, _Mapping]] = ...) -> None: ...
 
 class Spawn(_message.Message):
-    __slots__ = ("agent", "client", "machine", "folder", "state", "task", "note", "label")
+    __slots__ = ("agent", "harness", "machine", "folder", "state", "task", "note", "label")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[Spawn.State]
@@ -636,7 +636,7 @@ class Spawn(_message.Message):
     STATE_DESPAWNED: Spawn.State
     STATE_SETUP: Spawn.State
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
@@ -644,14 +644,14 @@ class Spawn(_message.Message):
     NOTE_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     agent: _refs_pb2.MemberRef
-    client: str
+    harness: str
     machine: _refs_pb2.MachineRef
     folder: str
     state: Spawn.State
     task: str
     note: str
     label: str
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., state: _Optional[_Union[Spawn.State, str]] = ..., task: _Optional[str] = ..., note: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., harness: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., state: _Optional[_Union[Spawn.State, str]] = ..., task: _Optional[str] = ..., note: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
 
 class Input(_message.Message):
     __slots__ = ("checklist", "actions", "form", "credential")

@@ -16,7 +16,7 @@ def test_provider_model_names_reach_the_spawn_and_settings(model):
     protovalidate.validate(agents_service_pb2.RegisterAgentRequest(
         workspace={"id": "ws_1"}, agent={"name": "helper"}, machine={"name": "mac-m4"},
         folder="~/work", model=model))
-    assert spawning.parse(f"/spawn helper opencode:{model} mac-m4 ~/work", clients=["opencode"]) == (
+    assert spawning.parse(f"/spawn helper opencode:{model} mac-m4 ~/work", harnesses=["opencode"]) == (
         "spawn", "helper", f"opencode:{model}", "mac-m4", "~/work", None)
 
 

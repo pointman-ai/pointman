@@ -1,0 +1,82 @@
+{
+  "about": "AGC-17 (thread 16150 [16430]): a harness manifest core accepts must be one the node runs, so each of these is refused by both: tests/test_harnesses.py and node/src/clientmanifest.rs read this file. `accepted` passes both.",
+  "accepted": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n",
+  "refused": [
+    {
+      "case": "a lookahead in limits.words",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"quota(?= spent)\"]\n"
+    },
+    {
+      "case": "a negative lookahead",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"quota(?! left)\"]\n"
+    },
+    {
+      "case": "a lookbehind",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?<=your )quota\"]\n"
+    },
+    {
+      "case": "a negative lookbehind",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?<!no )quota\"]\n"
+    },
+    {
+      "case": "a backreference",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(quota) \\\\1\"]\n"
+    },
+    {
+      "case": "a named backreference",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?P<q>quota) (?P=q)\"]\n"
+    },
+    {
+      "case": "an atomic group",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?>quota)\"]\n"
+    },
+    {
+      "case": "a possessive repeat",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"quota+ spent*+\"]\n"
+    },
+    {
+      "case": "a conditional",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(no )?(?(1)quota|limit)\"]\n"
+    },
+    {
+      "case": "a comment group",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"quota(?#the word)\"]\n"
+    },
+    {
+      "case": "\\Z for the end",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"spent\\\\Z\"]\n"
+    },
+    {
+      "case": "an asset in a folder",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"release\"\nrepo = \"toy/cli\"\nasset = \"dist/toy-{triple}.tar.gz\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n"
+    },
+    {
+      "case": "a url with a space",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"binary\"\nurl = \"https://toy.example/{platform}/toy cli\"\nsha256 = { darwin-arm64 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" }\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n"
+    },
+    {
+      "case": "native for a harness that isn't Claude Code",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"native\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n"
+    },
+    {
+      "case": "five words for mcp.args",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n\n[harness.mcp]\nvia = \"flag\"\nargs = [\"--mcp\", \"{value}\", \"a\", \"b\", \"c\"]\n"
+    },
+    {
+      "case": "five words for instructions.args",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n\n[harness.instructions]\nvia = \"flag\"\nargs = [\"--system\", \"{value}\", \"a\", \"b\", \"c\"]\n"
+    },
+    {
+      "case": "a blank sign_in.how",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"   \"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n"
+    },
+    {
+      "case": "live on a protocol that can't take words mid-turn",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\nlive = true\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n"
+    },
+    {
+      "case": "live that isn't true or false",
+      "manifest": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\nlive = \"yes\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n"
+    }
+  ]
+}

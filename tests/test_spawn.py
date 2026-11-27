@@ -38,7 +38,7 @@ def test_parse():
         "spawn", "thumbs", "codex", "M4 Max MacBook", None, None)
     assert spawning.parse("/spawn thumbs claude") == ("spawn", "thumbs", "claude", None, None, None)
     # a handle as shown is quoted (MB-948)
-    assert spawning.parse('/spawn "Atlas [Grokbot]" grokbot mac-m4 ~/', clients=["grokbot"]) == (
+    assert spawning.parse('/spawn "Atlas [Grokbot]" grokbot mac-m4 ~/', harnesses=["grokbot"]) == (
         "spawn", "Atlas [Grokbot]", "grokbot", "mac-m4", "~/", None)
     # a last part starting with ~ or / is its folder (machine names never do)
     assert spawning.parse("/spawn docs claude M4 Max ~/Documents/message-board") == (
@@ -64,7 +64,7 @@ def test_parse():
 @pytest.mark.parametrize("clients", [[], ["claude", "codex", "gemini"]])
 def test_unknown_client_words_reach_catalogue_validation(client, clients):
     assert spawning.parse(f"/spawn helper {client} studio ~/work", machines=["studio"],
-                          clients=clients) == (
+                          harnesses=clients) == (
         "spawn", "helper", client, "studio", "~/work", None)
 
 

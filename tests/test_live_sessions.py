@@ -10,7 +10,7 @@ from messageboard.server import board, db, names, spawning
 from messageboard.typed import jobparams
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import general, kept, on_node, post, world  # noqa: F401  (world is a fixture)
-from tests.test_clients import FULL
+from tests.test_harnesses import FULL
 from tests.test_server import make_token
 
 ANSWER = {"run_id", "handle", "channel", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers",
@@ -202,7 +202,7 @@ def test_only_in_a_channel_the_calls_person_can_see(world):
 
 def test_only_an_agent_whose_client_can_go_live(world):
     http, james, mac, data = (world[k] for k in ("http", "james", "mac", "data"))
-    on_node(data, "scene", "studio", "~/scene-project", client="codex")
+    on_node(data, "scene", "studio", "~/scene-project", harness="codex")
     ch = general(http, james)
     refused(live(http, mac, "scene", call_pane(data), ch), 409, "conflict",
             "@scene runs on Codex CLI, which can't take words mid-turn, so it can't join a call")

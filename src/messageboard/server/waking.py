@@ -53,7 +53,7 @@ CHANNEL_GRACE = 10
 # much each call: 98% of mac-m4's tokens were cache reads, at a median 365k a call ([23766])
 ROTATE_AT = 200_000
 
-SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
+SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder, s.harness, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
                      s.permissions, s.profile, s.notes, s.resident
               FROM agent_settings s JOIN members m ON m.id = s.member_id AND m.kind = 'agent'"""
 
@@ -61,7 +61,7 @@ SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder,
 def _settings(r) -> dict:
     limits = db.loads(r["limits"], {}) or {}
     return {"handle": r["handle"], "machine": r["machine"], "folder": r["folder"], "resident": bool(r["resident"]),
-            "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
+            "harness": r["harness"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
             "idle_minutes": limits.get("idle_minutes", 30),
             "max_runs_per_hour": limits.get("max_runs_per_hour") or RUNS_PER_HOUR,
             "behaviors": db.loads(r["behaviors"], []) or [],
@@ -70,7 +70,7 @@ def _settings(r) -> dict:
 
 
 def resident_agents(conn, every: bool = False) -> list[dict]:
-    """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
+    """The registry's resident agents (agent_registry.py): {handle, machine, folder, harness, model, mcp,
     idle_minutes, max_runs_per_hour, behaviors, profile, notes, resident}; with `every`, the others too (for a node
     taking RUNS). How long an idle session stays is the registry's limit, else 30 minutes. The permission mode
     and the tools allowed without asking aren't core's at all: the node sets them."""
@@ -154,12 +154,12 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
 
 def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
     """The agents core wakes now: their machine has a node on the stream taking agent.wake, either they're
-    resident or that node takes RUNS too, and it has their client installed (spawning.missing_client; an agent
-    whose client isn't there keeps its posts until it is, and unheard.py says why). `agents` from
+    resident or that node takes RUNS too, and it has their harness installed (spawning.missing_harness; an agent
+    whose harness isn't there keeps its posts until it is, and unheard.py says why). `agents` from
     resident_agents(conn, every=True)."""
     return {a["handle"]: a for a in agents
             if "agent.wake" in (k := kinds_on(a.get("machine"))) and (a.get("resident", True) or RUNS in k)
-            and not spawning.missing_client(a.get("machine"), a.get("client"))}
+            and not spawning.missing_harness(a.get("machine"), a.get("harness"))}
 
 
 # the request kinds the stream nodes on a machine take now (app.py sets it to Streams.kinds_on), for wakeable()
@@ -213,7 +213,7 @@ def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str
 def outgrown(conn, session_id: str | None) -> bool:
     """Whether a session has grown past ROTATE_AT: the last of its runs that said its context (its node, at the run's
     end) ended above it (MB-684). A `claude -p` run says it, and a resident session's run since MB-897 (its node reads
-    its transcript); a session whose client doesn't carries on as before."""
+    its transcript); a session whose harness doesn't carries on as before."""
     if not session_id:
         return False
     row = conn.execute("""SELECT context_tokens FROM agent_runs WHERE session_id = ? AND context_tokens IS NOT NULL
@@ -230,7 +230,7 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, channel: i
     workspace = audit.workspace_of(conn, member_id)
     return ({"person": person} if person else {}) | {
         "run_id": run, "handle": handle, "channel": channel, "folder": a.get("folder"),
-        "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
+        "harness": a.get("harness") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
         # no permission mode or tools allowed without asking: those are the node's alone
         # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
         "session": {"id": session[0], "how": session[1]},

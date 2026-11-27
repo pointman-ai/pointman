@@ -25,7 +25,7 @@ ID = r"^[a-z][a-z0-9_]{1,31}$"
 # core's own commands to a node are jobs named <family>.<verb>, as an extension's are (server/terminals.CORE_KINDS,
 # v1/jobs.HIDDEN, the node's own kinds), so no extension takes a family's name: none of its commands is one of them,
 # and its slash verbs and buttons never send one (EXT-96)
-RESERVED_IDS = {"agent", "agents", "call", "client", "credential", "device", "docs", "extension", "file", "health", "mcp",
+RESERVED_IDS = {"agent", "agents", "call", "credential", "device", "docs", "extension", "file", "harness", "health", "mcp",
                 "pane", "permission", "secret", "session", "terminal", "workflow"}
 RESERVED_PREFIXES = ("oauth_", "secret_")      # core's older kinds, with no dot: secret_read, secret_save
 # a GitHub account's name (letters, digits and hyphens: pointman-ai), or one from before, with _ in it
@@ -39,15 +39,15 @@ OutputKind = Literal["image", "video", "sequence", "model", "page", "audio", "do
 # What a link's pill can show, in the order an integration's [[links]] gives (James, thread 868
 # [1948]). Also what the apps already draw: a new part is a change to the apps, never to an integration.
 LinkPart = Literal["state", "number", "sha", "title", "checks", "lines", "repo"]
-# the client extensions an agent runs on (the `client` kind), by id
-ClientId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,31}$")]
-# a client's (its [client] table: docs/dev/extensions.md, "Clients are extensions")
-ClientPlatform = Literal["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
+# the harness extensions an agent runs on (the `harness` kind), by id
+HarnessId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,31}$")]
+# a harness's (its [harness] table: docs/dev/extensions.md, "Harnesses are extensions")
+HarnessPlatform = Literal["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
 NPM = r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"    # an npm package's name: @openai/codex
 PYPI = r"^[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$"    # a PyPI package's name: mistral-vibe
 ENV = r"^[A-Z][A-Z0-9_]{0,63}$"
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
-# What Python's re takes and the node's (Rust's regex crate) doesn't, so a client's limit words the node can't read are
+# What Python's re takes and the node's (Rust's regex crate) doesn't, so a harness's limit words the node can't read are
 # refused here too (cairn, thread 16150 [16430]): lookaround, backreferences, atomic groups, conditionals, comment
 # groups, possessive repeats and \Z. tests/fixtures/client_manifest_refusals.json has each, for both sides.
 NOT_RUST_RE = re.compile(r"(?<!\\)(?:\\\\)*(?:\((?:\?(?:<?[=!]|>|P=|\(|#))|\\[1-9]|\\[gk]<|\\Z|[*+?}]\+)")
@@ -323,8 +323,8 @@ class Behavior(_Strict):
     editing rules: James, thread 10399 [14550]): it stays a process, and its guidance goes into wakes the same way."""
     skill: str = Field(default="SKILL.md", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$",
                        description="the file in the package with the guidance, frontmatter first")
-    clients: list[ClientId] = Field(default=["claude", "codex", "gemini"], min_length=1,
-                                                                 description="the agents' clients it's written for")
+    harnesses: list[HarnessId] = Field(default=["claude", "codex", "gemini"], min_length=1,
+                                                                 description="the agents' harnesses it's written for")
     files: list[str] = Field(default=[], description="other files or folders in the package that agents read when a "
                                                      "task needs them (references/), named in the skill by relative path")
 
@@ -371,10 +371,10 @@ class Agent(_Strict):
     persona: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$",
                          description="the file in the package with the persona: job, voice, rules (frontmatter "
                                      "optional)")
-    clients: list[ClientId] = Field(min_length=1, description="the clients (their extensions' ids) it's written for")
-    client: ClientId | None = Field(default=None, description="the client it spawns on; none: the first of clients")
+    harnesses: list[HarnessId] = Field(min_length=1, description="the harnesses (their extensions' ids) it's written for")
+    harness: HarnessId | None = Field(default=None, description="the harness it spawns on; none: the first of harnesses")
     model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:\[\]/-]{1,100}$",
-                              description="the model it spawns on; none: its client's own default")
+                              description="the model it spawns on; none: its harness's own default")
     description: str = Field(min_length=1, max_length=600, description="the agent's profile on the board")
     avatar: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(png|jpe?g|webp)$",
                                description="its face, an image in the package")
@@ -387,10 +387,10 @@ class Agent(_Strict):
     resident: bool = Field(default=False, description="its agents live in an open session")
     wakes: Wakes = Wakes()
 
-    @field_validator("clients")
+    @field_validator("harnesses")
     @classmethod
     def _clients(cls, v: list[str]) -> list[str]:
-        _unique(v, "client")
+        _unique(v, "harness")
         return v
 
     @field_validator("avatar", "skills", "memory")
@@ -408,10 +408,10 @@ class Agent(_Strict):
 
     @model_validator(mode="after")
     def _default(self) -> Agent:
-        if self.client is None:
-            self.client = self.clients[0]
-        elif self.client not in self.clients:
-            raise ValueError(f"agent.client: {self.client} must be one of its clients")
+        if self.harness is None:
+            self.harness = self.harnesses[0]
+        elif self.harness not in self.harnesses:
+            raise ValueError(f"agent.harness: {self.harness} must be one of its harnesses")
         return self
 
     def folder_for(self, handle: str) -> str:
@@ -442,8 +442,8 @@ def _words(v: list[str] | None, where: str) -> list[str] | None:
     return v
 
 
-class ClientInstall(_Strict):
-    """How a node installs a client with nothing else on the machine (AGC-17; James, thread 13661 [14112])."""
+class HarnessInstall(_Strict):
+    """How a node installs a harness with nothing else on the machine (AGC-17; James, thread 13661 [14112])."""
     from_: Literal["native", "release", "npm", "binary", "pypi", "updater"] = Field(
         alias="from", description="native: its own installer (Claude Code's only, code in the node); release: a GitHub "
                                   "release binary, checked against GitHub's sha-256; npm: with the node's own Node.js; "
@@ -459,21 +459,21 @@ class ClientInstall(_Strict):
     url: str | None = Field(default=None, pattern=r"^https://", description="a binary: where, {platform} in it; an "
                                                                             "updater: its manifest, {goplatform} in "
                                                                             "it (darwin_arm64)")
-    sha256: dict[ClientPlatform, str] | None = Field(default=None, min_length=1,
+    sha256: dict[HarnessPlatform, str] | None = Field(default=None, min_length=1,
                                                      description="a binary: each platform's sha-256, 64 hex")
 
     @model_validator(mode="after")
-    def _asset_url(self) -> ClientInstall:
+    def _asset_url(self) -> HarnessInstall:
         updater = self.from_ == "updater"
         if self.asset is not None and ("/" in self.asset or (
                 not updater and not any(p in self.asset for p in ("{triple}", "{platform}")))):
-            raise ValueError("client.install.asset: the release's asset, a file's name with {triple} or {platform} in it: "
+            raise ValueError("harness.install.asset: the release's asset, a file's name with {triple} or {platform} in it: "
                              "codex-{triple}.tar.gz")
         if self.asset is not None and updater and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.asset):
-            raise ValueError("client.install.asset: the program's name in the updater's .tar.gz")
+            raise ValueError("harness.install.asset: the program's name in the updater's .tar.gz")
         wanted = "{goplatform}" if updater else "{platform}"
         if self.url is not None and (wanted not in self.url or " " in self.url):
-            raise ValueError(f"client.install.url: an https:// link with {wanted} in it, and no spaces")
+            raise ValueError(f"harness.install.url: an https:// link with {wanted} in it, and no spaces")
         return self
 
     @field_validator("sha256")
@@ -481,27 +481,27 @@ class ClientInstall(_Strict):
     def _shas(cls, v: dict | None) -> dict | None:
         for platform, sha in (v or {}).items():
             if not re.fullmatch(r"[0-9a-f]{64}", sha):
-                raise ValueError(f"client.install.sha256.{platform}: a sha-256 is 64 hex digits, lowercase")
+                raise ValueError(f"harness.install.sha256.{platform}: a sha-256 is 64 hex digits, lowercase")
         return v
 
     @model_validator(mode="after")
-    def _from(self) -> ClientInstall:
+    def _from(self) -> HarnessInstall:
         needs = {"native": (), "release": ("repo", "asset"), "npm": ("package",), "binary": ("url", "sha256"),
                  "pypi": ("package",), "updater": ("url", "asset")}
         if self.package is not None and not re.fullmatch(PYPI if self.from_ == "pypi" else NPM, self.package):
             which = "a PyPI" if self.from_ == "pypi" else "an npm"
-            raise ValueError(f"client.install.package: {self.package!r} isn't {which} package")
+            raise ValueError(f"harness.install.package: {self.package!r} isn't {which} package")
         for key in ("package", "repo", "asset", "url", "sha256"):
             given = getattr(self, key) is not None
             if key in needs[self.from_] and not given:
-                raise ValueError(f'client.install: from = "{self.from_}" needs {key}')
+                raise ValueError(f'harness.install: from = "{self.from_}" needs {key}')
             if given and key not in needs[self.from_]:
-                raise ValueError(f'client.install: {key} is only for from = '
+                raise ValueError(f'harness.install: {key} is only for from = '
                                  + " or ".join(f'"{f}"' for f, keys in needs.items() if key in keys))
         return self
 
 
-class ClientSignIn(_Strict):
+class HarnessSignIn(_Strict):
     how: str = Field(min_length=1, max_length=80, description="what a person runs on its machine: codex login")
     check: list[str] = Field(default=[], max_length=8, description="signed in when `<program> <check…>` exits 0; "
                                                                    "none: it can't say")
@@ -510,31 +510,31 @@ class ClientSignIn(_Strict):
     key: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,7}$",
                             max_length=128, description="the JSON field, dotted, in each of `files` that changes only "
                             "when a person signs in again (token.refresh_token): the node shares a file with the "
-                            "client's other machines only when it changes. None: any change")
+                            "harness's other machines only when it changes. None: any change")
 
     @field_validator("files")
     @classmethod
     def _files(cls, v: list[str]) -> list[str]:
-        return [_client_path(f, "client.sign_in.files") for f in v]
+        return [_harness_path(f, "harness.sign_in.files") for f in v]
 
     @field_validator("how")
     @classmethod
     def _how(cls, v: str) -> str:
         if not v.strip():
-            raise ValueError("client.sign_in.how: what a person runs, not blank")
+            raise ValueError("harness.sign_in.how: what a person runs, not blank")
         return v
 
 
-class ClientPermissions(_Strict):
-    """The node's permission mode in the client's words."""
+class HarnessPermissions(_Strict):
+    """The node's permission mode in the harness's words."""
     auto: list[str] = Field(default=[], max_length=8)
     default: list[str] = Field(default=[], max_length=8)
     acceptEdits: list[str] = Field(default=[], max_length=8)
     plan: list[str] = Field(default=[], max_length=8)
 
 
-class ClientRun(_Strict):
-    """Its command line, for a node to run a client it hasn't got built in."""
+class HarnessRun(_Strict):
+    """Its command line, for a node to run a harness it hasn't got built in."""
     args: list[str] = Field(max_length=32, description="its arguments after its program; placeholders, each a whole "
                                                        "item: {prompt} {permissions} {model} {add_dirs} {session} "
                                                        "{mcp} {instructions}; an item may also hold {home}")
@@ -546,16 +546,16 @@ class ClientRun(_Strict):
     resume: list[str] = Field(default=[], max_length=4, description="what {session} becomes to resume one")
     env: dict[str, str] = Field(default={}, max_length=32,
                                 description="explicit run environment; {home} is the agent's isolated home")
-    permissions: ClientPermissions = ClientPermissions()
+    permissions: HarnessPermissions = HarnessPermissions()
 
     @field_validator("env")
     @classmethod
     def _env(cls, values: dict[str, str]) -> dict[str, str]:
         for key, value in values.items():
             if not re.fullmatch(ENV, key):
-                raise ValueError("client.run.env: keys must be environment variable names")
+                raise ValueError("harness.run.env: keys must be environment variable names")
             if "\x00" in value or any(name != "home" for name in PLACEHOLDER.findall(value)):
-                raise ValueError("client.run.env: values may contain only {home}, without NUL")
+                raise ValueError("harness.run.env: values may contain only {home}, without NUL")
         return values
 
     @field_validator("args")
@@ -564,25 +564,25 @@ class ClientRun(_Strict):
         for item in v:
             for name in PLACEHOLDER.findall(item):
                 if name in RUN_PLACEHOLDERS and item != f"{{{name}}}":
-                    raise ValueError(f"client.run.args: {{{name}}} is a whole item, not part of {item!r}")
+                    raise ValueError(f"harness.run.args: {{{name}}} is a whole item, not part of {item!r}")
                 if name not in RUN_PLACEHOLDERS and name != "home":
-                    raise ValueError(f"client.run.args: {item!r}: {{{name}}} isn't a placeholder (" +
+                    raise ValueError(f"harness.run.args: {item!r}: {{{name}}} isn't a placeholder (" +
                                      " ".join(f"{{{n}}}" for n in sorted(RUN_PLACEHOLDERS)) + " {home})")
         return v
 
     @field_validator("model", "add_dir", "new_session", "resume")
     @classmethod
     def _value(cls, v: list[str], info) -> list[str]:
-        return _words(v, f"client.run.{info.field_name}")
+        return _words(v, f"harness.run.{info.field_name}")
 
     @model_validator(mode="after")
-    def _stdin(self) -> ClientRun:
+    def _stdin(self) -> HarnessRun:
         if self.prompt == "stdin" and "{prompt}" in self.args:
-            raise ValueError('client.run: prompt = "stdin" goes on its input, so args has no {prompt}')
+            raise ValueError('harness.run: prompt = "stdin" goes on its input, so args has no {prompt}')
         return self
 
 
-class ClientMcp(_Strict):
+class HarnessMcp(_Strict):
     """How the node's MCP servers reach its runs."""
     via: Literal["flag", "config-file", "none"]
     args: list[str] | None = Field(default=None, max_length=4,
@@ -591,47 +591,47 @@ class ClientMcp(_Strict):
     file: str | None = Field(default=None, description="config-file: a .json or .toml in its home")
     key: str | None = Field(default=None, min_length=1, max_length=64,
                             description="config-file: the table its servers go under: mcp_servers")
-    settings: dict = Field(default={}, description="config-file: required client settings merged beside its MCP table")
+    settings: dict = Field(default={}, description="config-file: required harness settings merged beside its MCP table")
     rename: dict[str, str] = Field(default={}, description='a server\'s keys in its words: headers = "http_headers"')
     drop: list[str] = Field(default=[], description='keys it doesn\'t take: ["type"]')
 
     @field_validator("args")
     @classmethod
     def _value(cls, v: list[str] | None) -> list[str] | None:
-        return _words(v, "client.mcp.args")
+        return _words(v, "harness.mcp.args")
 
     @field_validator("file")
     @classmethod
     def _file(cls, v: str | None) -> str | None:
         if v is not None and not v.endswith((".json", ".toml")):
-            raise ValueError("client.mcp.file: a .json or .toml in its home")
-        return v if v is None else _client_path(v, "client.mcp.file")
+            raise ValueError("harness.mcp.file: a .json or .toml in its home")
+        return v if v is None else _harness_path(v, "harness.mcp.file")
 
     @model_validator(mode="after")
-    def _via(self) -> ClientMcp:
+    def _via(self) -> HarnessMcp:
         for key, via in (("args", "flag"), ("file", "config-file"), ("key", "config-file")):
             if self.via == via and not getattr(self, key):
-                raise ValueError(f'client.mcp: via = "{via}" needs {key}')
+                raise ValueError(f'harness.mcp: via = "{via}" needs {key}')
             if self.via != via and getattr(self, key) is not None:
-                raise ValueError(f'client.mcp: {key} is only for via = "{via}"')
+                raise ValueError(f'harness.mcp: {key} is only for via = "{via}"')
         if self.key is not None and any(not part for part in self.key.split(".")):
-            raise ValueError("client.mcp.key: a table path without empty parts")
+            raise ValueError("harness.mcp.key: a table path without empty parts")
         if self.settings and self.via != "config-file":
-            raise ValueError('client.mcp.settings: only for via = "config-file"')
+            raise ValueError('harness.mcp.settings: only for via = "config-file"')
         if self.via == "none" and (self.rename or self.drop):
-            raise ValueError('client.mcp: rename and drop are for servers that reach it '
+            raise ValueError('harness.mcp: rename and drop are for servers that reach it '
                              '(via = "flag" or "config-file")')
         return self
 
 
-def _client_path(path: str, where: str) -> str:
+def _harness_path(path: str, where: str) -> str:
     if (not re.fullmatch(r"[A-Za-z0-9_./-]+", path)
             or any(part in ("", ".", "..") for part in path.split("/"))):
         raise ValueError(f"{where}: a relative path inside its home")
     return path
 
 
-class ClientInstructions(_Strict):
+class HarnessInstructions(_Strict):
     """Where the node's guidance for its runs goes (persona, notes, behaviours)."""
     via: Literal["prompt", "flag", "file"]
     args: list[str] | None = Field(default=None, max_length=4, description="flag: what {instructions} becomes")
@@ -640,24 +640,24 @@ class ClientInstructions(_Strict):
     @field_validator("args")
     @classmethod
     def _value(cls, v: list[str] | None) -> list[str] | None:
-        return _words(v, "client.instructions.args")
+        return _words(v, "harness.instructions.args")
 
     @field_validator("file")
     @classmethod
     def _file(cls, v: str | None) -> str | None:
-        return v if v is None else _client_path(v, "client.instructions.file")
+        return v if v is None else _harness_path(v, "harness.instructions.file")
 
     @model_validator(mode="after")
-    def _via(self) -> ClientInstructions:
+    def _via(self) -> HarnessInstructions:
         for key, via in (("args", "flag"), ("file", "file")):
             if self.via == via and not getattr(self, key):
-                raise ValueError(f'client.instructions: via = "{via}" needs {key}')
+                raise ValueError(f'harness.instructions: via = "{via}" needs {key}')
             if self.via != via and getattr(self, key) is not None:
-                raise ValueError(f'client.instructions: {key} is only for via = "{via}"')
+                raise ValueError(f'harness.instructions: {key} is only for via = "{via}"')
         return self
 
 
-class ClientLimits(_Strict):
+class HarnessLimits(_Strict):
     words: list[str] = Field(max_length=16, description="its words for its account's usage limit, beside the node's "
                                                         "own: regular expressions")
 
@@ -668,16 +668,16 @@ class ClientLimits(_Strict):
             try:
                 re.compile(w)
             except re.error as e:
-                raise ValueError(f"client.limits.words: {w!r} isn't a regular expression: {e}") from None
+                raise ValueError(f"harness.limits.words: {w!r} isn't a regular expression: {e}") from None
             if found := NOT_RUST_RE.search(w):
-                raise ValueError(f"client.limits.words: {w!r}: the node's regexes have no {found.group(0)!r} "
+                raise ValueError(f"harness.limits.words: {w!r}: the node's regexes have no {found.group(0)!r} "
                                  "(lookaround, backreferences, atomic groups, conditionals, comments, possessive "
                                  "repeats, \\Z)")
         return v
 
 
-class ClientKey(_Strict):
-    """A client-owned vault key, delivered only when its agent's run starts."""
+class HarnessKey(_Strict):
+    """A harness-owned vault key, delivered only when its agent's run starts."""
     secret: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}\.key$")
     env: str | None = Field(default=None, pattern=ENV)
     file: str | None = None
@@ -686,24 +686,24 @@ class ClientKey(_Strict):
     settings: dict = Field(default={})
 
     @model_validator(mode="after")
-    def _delivery(self) -> ClientKey:
+    def _delivery(self) -> HarnessKey:
         if self.env is not None:
             if self.file is not None or self.env_file is not None or self.path is not None or self.settings:
-                raise ValueError("client.key: env or file delivery, not both")
+                raise ValueError("harness.key: env or file delivery, not both")
         elif self.file is not None and self.env_file is not None and self.path is not None:
-            _client_path(self.file, "client.key.file")
+            _harness_path(self.file, "harness.key.file")
             if not self.file.endswith(".json") or not self.path.startswith("/"):
-                raise ValueError("client.key: a JSON file and JSON Pointer path")
+                raise ValueError("harness.key: a JSON file and JSON Pointer path")
         else:
-            raise ValueError("client.key: env, or file + env_file + path")
+            raise ValueError("harness.key: env, or file + env_file + path")
         return self
 
 
-class Client(_Strict):
-    """A coding client agents run on (the `client` kind: James, thread 10399 [10869]): Claude Code, Codex CLI, Gemini
+class Harness(_Strict):
+    """A harness agents run on (the `harness` kind: James, thread 10399 [10869]): Claude Code, Codex CLI, Gemini
     CLI. A node runs any it has, the person's own install or the copy `pm add` put in the node's folder, and tells core
-    which (the stream's `clients`), so a spawn or wake for one a node hasn't got is refused in core. v2 (AGC-17) says
-    how a node installs it, signs it in and runs it; the node's built-in clients are code (node/src/clientspec), which
+    which (the stream's `harnesses`), so a spawn or wake for one a node hasn't got is refused in core. v2 (AGC-17) says
+    how a node installs it, signs it in and runs it; the node's built-in harnesses are code (node/src/clientspec), which
     their entries describe."""
     npm: str | None = Field(default=None, pattern=NPM, description="npm's package, where its newest version is said "
                                                                    "(health, the catalogue)")
@@ -722,59 +722,59 @@ class Client(_Strict):
     api_keys: list[Annotated[str, Field(pattern=ENV)]] = Field(
         default=[], max_length=16, description="its vendor's keys, by env name: never passed to a run (runs are on its "
                                                "own login)")
-    install: ClientInstall
-    key: ClientKey | None = None
-    sign_in: ClientSignIn | None = None
-    run: ClientRun | None = Field(default=None, description="its command line: optional here; a node needs it to run "
-                                                            "a client it hasn't got built in")
-    mcp: ClientMcp = ClientMcp(via="none")
-    instructions: ClientInstructions = ClientInstructions(via="prompt")
-    limits: ClientLimits | None = None
+    install: HarnessInstall
+    key: HarnessKey | None = None
+    sign_in: HarnessSignIn | None = None
+    run: HarnessRun | None = Field(default=None, description="its command line: optional here; a node needs it to run "
+                                                            "a harness it hasn't got built in")
+    mcp: HarnessMcp = HarnessMcp(via="none")
+    instructions: HarnessInstructions = HarnessInstructions(via="prompt")
+    limits: HarnessLimits | None = None
 
     @model_validator(mode="after")
-    def _home(self) -> Client:
+    def _home(self) -> Harness:
         if self.protocol == "opencode-stream" and self.home_env != "HOME":
-            raise ValueError("client.home_env: opencode-stream requires an isolated HOME")
+            raise ValueError("harness.home_env: opencode-stream requires an isolated HOME")
         if self.home_env is None:
             if self.key and self.key.file:
-                raise ValueError("client.key.file: requires home_env")
+                raise ValueError("harness.key.file: requires home_env")
             if self.mcp.via == "config-file":
-                raise ValueError('client.mcp: via = "config-file" is a file in its home: say which env var names it '
+                raise ValueError('harness.mcp: via = "config-file" is a file in its home: say which env var names it '
                                  "(home_env)")
             if self.instructions.via == "file":
-                raise ValueError('client.instructions: via = "file" is a file in its home: say which env var names it '
+                raise ValueError('harness.instructions: via = "file" is a file in its home: say which env var names it '
                                  "(home_env)")
             if self.run and any("{home}" in item for item in [*self.run.args, *self.run.env.values()]):
-                raise ValueError("client.run.args: {home} is its home: say which env var names it (home_env)")
+                raise ValueError("harness.run.args: {home} is its home: say which env var names it (home_env)")
         return self
 
     @model_validator(mode="after")
-    def _live(self) -> Client:
+    def _live(self) -> Harness:
         if self.live and self.protocol != "claude-stream":
-            raise ValueError('client.live: a live session takes words mid-turn, as protocol = "claude-stream" does')
+            raise ValueError('harness.live: a live session takes words mid-turn, as protocol = "claude-stream" does')
         return self
 
     @model_validator(mode="after")
-    def _prompt(self) -> Client:
+    def _prompt(self) -> Harness:
         if self.key and self.protocol not in ("text", "grok-stream", "zcode-stream", "vibe-stream"):
-            raise ValueError("client.key: only per-turn text/Grok/ZCode/Vibe protocols support vault delivery")
+            raise ValueError("harness.key: only per-turn text/Grok/ZCode/Vibe protocols support vault delivery")
         if self.run is None:
             return self
         if self.protocol == "claude-stream" and "{prompt}" in self.run.args:
-            raise ValueError('client.run.args: protocol = "claude-stream" takes its prompt as stream-json on its '
+            raise ValueError('harness.run.args: protocol = "claude-stream" takes its prompt as stream-json on its '
                              "input, so no {prompt}")
         if self.protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream", "agy-stream"):
             if self.run.prompt != "arg":
-                raise ValueError("client.run.prompt: this stream client takes its prompt in argv")
+                raise ValueError("harness.run.prompt: this stream harness takes its prompt in argv")
             if "{prompt}" not in self.run.args:
-                raise ValueError("client.run.args: {prompt}, where the prompt goes")
+                raise ValueError("harness.run.args: {prompt}, where the prompt goes")
         if self.protocol == "text" and self.run.prompt == "arg" and "{prompt}" not in self.run.args:
-            raise ValueError('client.run.args: protocol = "text" with prompt = "arg" needs {prompt}, where the prompt '
+            raise ValueError('harness.run.args: protocol = "text" with prompt = "arg" needs {prompt}, where the prompt '
                              "goes")
         return self
 
 
-# A label after a fixed credential item (grok.key.work, EXT-115): the one a session hook names a client's key by,
+# A label after a fixed credential item (grok.key.work, EXT-115): the one a session hook names a harness's key by,
 # SessionPrepareResponse.key_label's pattern, which the node and the apps keep too.
 KEY_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 
@@ -877,8 +877,8 @@ class Sessions(_Strict):
     """Hooks into the agent runs its node starts (thread 2255, MB-39): asked before each run what to add
     to its environment (`session.prepare`), and told how the run ended and how its account's limits
     stood (`session.ended`). Rota picks the Claude account each run uses this way."""
-    clients: list[ClientId] = Field(default=["claude"], min_length=1,
-                                                                 description="the clients whose runs it hears about")
+    harnesses: list[HarnessId] = Field(default=["claude"], min_length=1,
+                                                                 description="the harnesses whose runs it hears about")
     env: list[str] = Field(min_length=1, description="the environment variables it may set on a run "
                                                      "(CLAUDE_CODE_OAUTH_TOKEN); the node drops any other")
     path: list[str] = Field(default_factory=list, max_length=4,
@@ -937,7 +937,7 @@ class Manifest(_Strict):
     mcp: Mcp | None = None
     links: list[Link] = []
     behavior: Behavior | None = None
-    client: Client | None = None
+    harness: Harness | None = None
     agent: Agent | None = Field(default=None, description="an agent profile: who an agent is and what it runs on")
     dependencies: dict[str, Dependency] = Field(default={}, description="other extensions it needs, by id")
     sessions: Sessions | None = None
@@ -948,9 +948,9 @@ class Manifest(_Strict):
 
     @property
     def service(self) -> bool:
-        """Runs in core, not on a node (GitHub): nothing to install or start. A behaviour, a client or a profile
+        """Runs in core, not on a node (GitHub): nothing to install or start. A behaviour, a harness or a profile
         has no process either, but it's installed on nodes."""
-        return self.run is None and self.behavior is None and self.client is None and self.agent is None
+        return self.run is None and self.behavior is None and self.harness is None and self.agent is None
 
     @property
     def guidance_only(self) -> bool:
@@ -977,11 +977,11 @@ class Manifest(_Strict):
     @model_validator(mode="after")
     def _names(self) -> Manifest:
         ext = self.extension.id
-        client_forms = (self.client is not None and self.client.key is not None
+        harness_forms = (self.harness is not None and self.harness.key is not None
                         and all(c.form for c in self.commands)
                         and all(not c.sign_in for c in self.credentials))
-        process_commands = self.commands and not client_forms
-        process_credentials = self.credentials and not client_forms
+        process_commands = self.commands and not harness_forms
+        process_credentials = self.credentials and not harness_forms
         if self.run is None and (process_commands or self.tools or self.events or self.mcp or self.sessions
                                  or process_credentials or self.panels or self.panes):
             raise ValueError("commands, tools, events, an MCP server, sessions, credentials, panels and panes need a "
@@ -1003,22 +1003,22 @@ class Manifest(_Strict):
                 raise ValueError(f"credentials {c.id}: its item must be {ext}.<name>")
             if not self.permissions.allows_secret(c.item.replace("{label}", "x")):
                 raise ValueError(f"credentials {c.id}: permissions.secrets must cover {c.item}")
-        if self.client and self.client.key:
-            key = self.client.key
+        if self.harness and self.harness.key:
+            key = self.harness.key
             if key.secret != f"{ext}.key" or not self.permissions.allows_secret(key.secret):
-                raise ValueError("client.key.secret: its own <client>.key, declared in permissions.secrets")
+                raise ValueError("harness.key.secret: its own <harness>.key, declared in permissions.secrets")
         # links are only how the apps draw its service's links (Spacesheep's pages), so a behaviour may have them; a
         # process with [run] may carry a [behavior], and its files then (thread 10399 [14550])
         if self.guidance_only and self.files:
             raise ValueError("a behaviour is guidance only: no files (or add [run]: a process may carry a [behavior])")
-        if self.client is not None and (self.run or self.behavior or self.files or self.links or self.permissions.rules
+        if self.harness is not None and (self.run or self.behavior or self.files or self.links or self.permissions.rules
                                         or self.settings.get("properties")):
-            raise ValueError("a client stands alone: no [run], [behavior], files, links, rules or settings beside it")
-        if self.client is not None and self.client.install.from_ == "native" and ext != "claude":
-            raise ValueError('client.install: from = "native" is a client\'s own installer, which the node has for '
+            raise ValueError("a harness stands alone: no [run], [behavior], files, links, rules or settings beside it")
+        if self.harness is not None and self.harness.install.from_ == "native" and ext != "claude":
+            raise ValueError('harness.install: from = "native" is a harness\'s own installer, which the node has for '
                              "Claude Code only")
-        if self.agent is not None and (self.run or self.behavior or self.client or self.links or self.files):
-            raise ValueError("a profile is an agent: no [run], [behavior], [client], links or files")
+        if self.agent is not None and (self.run or self.behavior or self.harness or self.links or self.files):
+            raise ValueError("a profile is an agent: no [run], [behavior], [harness], links or files")
         for dep in self.dependencies:
             if not re.fullmatch(ID, dep) or dep == ext:
                 raise ValueError(f"dependencies: {dep!r} must be another extension's id")

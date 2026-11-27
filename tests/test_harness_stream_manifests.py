@@ -1,11 +1,11 @@
-"""Pure manifest contracts for isolated turn-at-a-time stream clients."""
+"""Pure manifest contracts for isolated turn-at-a-time stream harnesses."""
 import pytest
 
-from messageboard.extensions.manifest import Client, ClientInstall, ClientMcp, ClientInstructions, ClientRun
+from messageboard.extensions.manifest import Harness, HarnessInstall, HarnessMcp, HarnessInstructions, HarnessRun
 
 
-def client(**changes):
-    return Client.model_validate({
+def harness(**changes):
+    return Harness.model_validate({
         "binaries": ["vendor"], "protocol": "grok-stream", "home_env": "HOME",
         "install": {"from": "release", "repo": "vendor/cli", "asset": "vendor-{platform}.tar.gz"},
         "run": {"args": ["-p", "{prompt}"], "env": {"VENDOR_HOME": "{home}/.vendor"}},
@@ -14,9 +14,9 @@ def client(**changes):
     })
 
 
-def test_stream_clients_have_explicit_isolated_paths():
+def test_stream_harnesses_have_explicit_isolated_paths():
     for protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream", "agy-stream"):
-        c = client(protocol=protocol)
+        c = harness(protocol=protocol)
         assert c.run.env["VENDOR_HOME"] == "{home}/.vendor"
         assert c.mcp.key == "mcp.servers"
 
@@ -24,30 +24,30 @@ def test_stream_clients_have_explicit_isolated_paths():
 @pytest.mark.parametrize("path", ["/abs/config.json", "../config.json", ".vendor/../config.json", "./config.json", ".vendor//config.json"])
 def test_hidden_config_paths_still_cannot_escape_home(path):
     with pytest.raises(ValueError):
-        ClientMcp(via="config-file", file=path, key="servers")
+        HarnessMcp(via="config-file", file=path, key="servers")
     with pytest.raises(ValueError):
-        ClientInstructions(via="file", file=path)
+        HarnessInstructions(via="file", file=path)
 
 
 @pytest.mark.parametrize("env", [{"BAD-NAME": "x"}, {"VENDOR_HOME": "{folder}"}, {"VENDOR_HOME": "a\0b"}])
 def test_run_environment_names_and_placeholders_are_checked(env):
     with pytest.raises(ValueError):
-        ClientRun(args=["{prompt}"], env=env)
+        HarnessRun(args=["{prompt}"], env=env)
 
 
 def test_home_placeholder_needs_an_isolated_home():
     with pytest.raises(ValueError, match="home_env"):
-        client(home_env=None, mcp={"via": "none"}, instructions={"via": "prompt"})
+        harness(home_env=None, mcp={"via": "none"}, instructions={"via": "prompt"})
 
 
 def test_streams_require_an_argv_prompt():
     for protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream", "agy-stream"):
         with pytest.raises(ValueError):
-            client(protocol=protocol, run={"args": [], "prompt": "stdin"})
+            harness(protocol=protocol, run={"args": [], "prompt": "stdin"})
 
 
 def test_opencode_keeps_machine_sign_in_and_cannot_accept_a_vault_key():
-    c = client(protocol="opencode-stream", home_env="HOME",
+    c = harness(protocol="opencode-stream", home_env="HOME",
                run={"args": ["run", "--standalone", "--format", "json", "{session}", "{model}", "{prompt}"],
                     "new_session": ["--session", "{value}"], "resume": ["--session", "{value}"],
                     "model": ["--model", "{value}"],
@@ -55,23 +55,23 @@ def test_opencode_keeps_machine_sign_in_and_cannot_accept_a_vault_key():
     assert c.key is None
     assert c.run.new_session == c.run.resume == ["--session", "{value}"]
     with pytest.raises(ValueError, match="isolated HOME"):
-        client(protocol="opencode-stream", home_env="XDG_CONFIG_HOME")
-    with pytest.raises(ValueError, match="client.key"):
-        client(protocol="opencode-stream", key={"secret": "vendor.key", "env": "VENDOR_KEY"})
+        harness(protocol="opencode-stream", home_env="XDG_CONFIG_HOME")
+    with pytest.raises(ValueError, match="harness.key"):
+        harness(protocol="opencode-stream", key={"secret": "vendor.key", "env": "VENDOR_KEY"})
     with pytest.raises(ValueError, match="live"):
-        client(protocol="opencode-stream", live=True)
+        harness(protocol="opencode-stream", live=True)
     with pytest.raises(ValueError, match="prompt"):
-        client(protocol="opencode-stream", run={"args": ["run"]})
+        harness(protocol="opencode-stream", run={"args": ["run"]})
 
 
 def test_both_release_asset_platform_conventions_work():
     for asset in ("vendor-{platform}.tar.gz", "vendor-{triple}.tar.gz"):
-        assert ClientInstall.model_validate({"from": "release", "repo": "vendor/cli", "asset": asset}).asset == asset
+        assert HarnessInstall.model_validate({"from": "release", "repo": "vendor/cli", "asset": asset}).asset == asset
 
 
 def test_key_delivery_has_one_destination_and_requires_isolation():
-    from messageboard.extensions.manifest import ClientKey
-    assert ClientKey(secret="grok.key", env="XAI_API_KEY").env == "XAI_API_KEY"
+    from messageboard.extensions.manifest import HarnessKey
+    assert HarnessKey(secret="grok.key", env="XAI_API_KEY").env == "XAI_API_KEY"
     for values in (
         {"secret": "grok.key"},
         {"secret": "grok.key", "env": "bad-name"},
@@ -79,29 +79,29 @@ def test_key_delivery_has_one_destination_and_requires_isolation():
         {"secret": "grok.key", "file": "../key.json", "env_file": "CONFIG", "path": "/key"},
     ):
         with pytest.raises(ValueError):
-            ClientKey.model_validate(values)
+            HarnessKey.model_validate(values)
     with pytest.raises(ValueError, match="home_env"):
-        client(home_env=None, run={"args": ["{prompt}"]}, mcp={"via": "none"}, instructions={"via": "prompt"},
+        harness(home_env=None, run={"args": ["{prompt}"]}, mcp={"via": "none"}, instructions={"via": "prompt"},
                key={"secret": "vendor.key", "file": "key.json", "env_file": "CONFIG", "path": "/key"})
 
 
-def test_client_forms_need_only_their_own_declared_key():
+def test_harness_forms_need_only_their_own_declared_key():
     from messageboard.extensions.manifest import parse, ManifestError
     source = '''[extension]
 id="vendor"
 name="Vendor"
 version="0.1.0"
 publisher="aurelio"
-summary="A client"
-[client]
+summary="A harness"
+[harness]
 binaries=["vendor"]
 protocol="text"
-[client.install]
+[harness.install]
 from="npm"
 package="vendor"
-[client.run]
+[harness.run]
 args=["{prompt}"]
-[client.key]
+[harness.key]
 secret="vendor.key"
 env="VENDOR_KEY"
 [permissions]
@@ -120,7 +120,7 @@ params={type="object"}
     assert parse(source).commands[0].form == "key"
     for bad in (source.replace('secret="vendor.key"', 'secret="other.key"'),
                 source.replace('secrets=["vendor.key"]', 'secrets=[]'),
-                source.replace('[client.key]\nsecret="vendor.key"\nenv="VENDOR_KEY"\n', ''),
+                source.replace('[harness.key]\nsecret="vendor.key"\nenv="VENDOR_KEY"\n', ''),
                 source.replace('form="key"', ''),
                 source + '\n[[commands]]\nkind="vendor.run"\ntitle="Run"\nparams={type="object"}\n',
                 source.replace('item="vendor.key"', 'item="vendor.key"\nsign_in=true')):
@@ -129,7 +129,7 @@ params={type="object"}
 
 
 def test_vibe_installs_from_pypi_and_takes_its_key_by_env():
-    c = client(protocol="vibe-stream", install={"from": "pypi", "package": "mistral-vibe"},
+    c = harness(protocol="vibe-stream", install={"from": "pypi", "package": "mistral-vibe"},
                key={"secret": "vibe.key", "env": "MISTRAL_API_KEY"},
                run={"args": ["-p", "{prompt}", "--output-dir", "{home}/.vibe/run", "{session}"],
                     "resume": ["--resume", "{value}"], "env": {"VIBE_HOME": "{home}/.vibe"}},
@@ -138,31 +138,31 @@ def test_vibe_installs_from_pypi_and_takes_its_key_by_env():
     assert c.install.from_ == "pypi" and c.install.package == "mistral-vibe"
     assert c.key.env == "MISTRAL_API_KEY"
     with pytest.raises(ValueError, match="live"):
-        client(protocol="vibe-stream", live=True)
+        harness(protocol="vibe-stream", live=True)
 
 
 @pytest.mark.parametrize("package, ok", [("mistral-vibe", True), ("Mistral_Vibe.cli", True), ("@mistral/vibe", False),
                                          ("mistral-vibe==3.1.0", False), ("-vibe", False)])
 def test_pypi_package_names_are_pypis_not_npms(package, ok):
     if ok:
-        assert ClientInstall.model_validate({"from": "pypi", "package": package}).package == package
+        assert HarnessInstall.model_validate({"from": "pypi", "package": package}).package == package
     else:
         with pytest.raises(ValueError, match="PyPI package"):
-            ClientInstall.model_validate({"from": "pypi", "package": package})
+            HarnessInstall.model_validate({"from": "pypi", "package": package})
     with pytest.raises(ValueError, match="needs package"):
-        ClientInstall.model_validate({"from": "pypi"})
+        HarnessInstall.model_validate({"from": "pypi"})
 
 
 def test_npm_package_names_are_still_checked():
     with pytest.raises(ValueError, match="npm package"):
-        ClientInstall.model_validate({"from": "npm", "package": "Not An Npm Name"})
+        HarnessInstall.model_validate({"from": "npm", "package": "Not An Npm Name"})
 
 
 UPDATER = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{goplatform}.json"
 
 
 def test_antigravity_installs_from_its_update_manifest():
-    c = client(protocol="agy-stream", install={"from": "updater", "url": UPDATER, "asset": "antigravity"},
+    c = harness(protocol="agy-stream", install={"from": "updater", "url": UPDATER, "asset": "antigravity"},
                run={"args": ["-p", "{prompt}", "--output-format", "stream-json", "{session}"],
                     "resume": ["--conversation", "{value}"]},
                mcp={"via": "config-file", "file": ".gemini/config/mcp_config.json", "key": "mcpServers"},
@@ -172,9 +172,9 @@ def test_antigravity_installs_from_its_update_manifest():
     assert c.sign_in.files == [".gemini/antigravity-cli/antigravity-oauth-token"]
     assert c.sign_in.key == "token.refresh_token"
     with pytest.raises(ValueError, match="sign_in.files"):
-        client(sign_in={"how": "agy", "files": ["../.ssh/id_ed25519"]})
+        harness(sign_in={"how": "agy", "files": ["../.ssh/id_ed25519"]})
     with pytest.raises(ValueError, match="key"):
-        client(sign_in={"how": "agy", "files": ["t"], "key": "token[0]"})
+        harness(sign_in={"how": "agy", "files": ["t"], "key": "token[0]"})
 
 
 @pytest.mark.parametrize("install, error", [
@@ -186,4 +186,4 @@ def test_antigravity_installs_from_its_update_manifest():
 ])
 def test_an_update_manifest_names_its_link_and_program(install, error):
     with pytest.raises(ValueError, match=error):
-        ClientInstall.model_validate(install)
+        HarnessInstall.model_validate(install)

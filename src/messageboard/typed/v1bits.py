@@ -57,12 +57,12 @@ def members(c: sqlite3.Connection, handles) -> tuple[dict[str, refs_pb2.MemberRe
         return {}, []
     have = answer.rows()     # those the answer read already (answer.py)
     known = {h: r for h, r in (have.by_handle(wanted) if have else {}).items()
-             if r["kind"] != "agent" or "client_extension" in r.keys()}
+             if r["kind"] != "agent" or "harness" in r.keys()}
     from ..server import agent_registry
     rest = [h for h in wanted if h not in known]
     rows = [*known.values(), *(c.execute(
-        f"SELECT m.id, m.handle, m.name, m.kind, {agent_registry.member_client_columns()} FROM members m "
-        f"{agent_registry.member_client_joins()} WHERE m.handle IN ({','.join('?' * len(rest))})",
+        f"SELECT m.id, m.handle, m.name, m.kind, {agent_registry.member_harness_columns()} FROM members m "
+        f"{agent_registry.member_harness_joins()} WHERE m.handle IN ({','.join('?' * len(rest))})",
         rest).fetchall() if rest else [])]
     ids, out = {}, []
     for r in rows:
@@ -70,8 +70,8 @@ def members(c: sqlite3.Connection, handles) -> tuple[dict[str, refs_pb2.MemberRe
         ids[r["handle"]] = mid
         out.append(people_pb2.MemberSummary(id=mid.id, handle=r["handle"], name=r["name"] or r["handle"],
                                             kind=member_kind(r["kind"])))
-        if r["kind"] == "agent" and (client := r["client_extension"]):
-            out[-1].client_extension.id = client
+        if r["kind"] == "agent" and (harness := r["harness"]):
+            out[-1].harness.id = harness
     return ids, out
 
 
