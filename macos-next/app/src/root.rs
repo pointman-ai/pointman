@@ -4809,6 +4809,39 @@ mod tests {
         });
     }
 
+    /// VEL-197: a row opened in the Inbox stays in its list, read, as core keeps it: j goes on from it to the next row,
+    /// not back to the first. The one before the last, so there's a next row whether or not the thread the window read
+    /// as it opened is still in the list.
+    #[gpui::test]
+    fn j_goes_on_from_a_row_read_in_the_inbox(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (ix, opened, next) = root.update_in(cx, |r, window, cx| {
+            assert!(r.run("go.inbox", window, cx));
+            let rows: Vec<String> = r.items.iter().filter_map(|i| i.thread.clone()).collect();
+            assert!(rows.len() >= 3 && r.items.len() == rows.len(), "three threads or more in the Inbox: {rows:?}");
+            let ix = rows.len() - 2;
+            assert!(r.items[ix].unread > 0, "unread before it's opened");
+            r.open_item(ix);
+            r.area = Area::List;
+            window.focus(&r.focus);
+            (ix, rows[ix].clone(), rows[ix + 1].clone())
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        look_again(&root, cx);
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            let row = r.items.iter().position(|i| i.thread.as_deref() == Some(opened.as_str()));
+            assert_eq!(row, Some(ix), "read, it's still in its row");
+            assert_eq!(r.items[ix].unread, 0, "read: no dot");
+            assert_eq!((r.current_thread().as_deref(), r.item_ix), (Some(opened.as_str()), Some(ix)), "open, and picked in the list");
+        });
+        assert!(press(&root, cx, "j"));
+        root.read_with(cx, |r, _| assert_eq!(r.current_thread().as_deref(), Some(next.as_str()), "j: the next row"));
+    }
+
     /// Reloaded with no thread open, the Inbox opens none: its first one would be read though nobody had picked it.
     #[gpui::test]
     fn reload_opens_no_thread_in_the_inbox(cx: &mut TestAppContext) {
@@ -4847,8 +4880,8 @@ mod tests {
         thread
     }
 
-    /// The window looks at the board again after a read. A live board's read moves its version; the fixture's doesn't, so
-    /// a change elsewhere does.
+    /// The window looks at the board again after a read, as core's next answer comes in: a change elsewhere, and the
+    /// board looked at.
     fn look_again(root: &gpui::Entity<Root>, cx: &mut gpui::VisualTestContext) {
         root.update(cx, |r, cx| {
             r.board.borrow_mut().create_channel("elsewhere", None).unwrap();
