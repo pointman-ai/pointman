@@ -213,7 +213,7 @@ def test_only_an_agent_whose_client_can_go_live(world):
         'protocol = "text"', 'protocol = "claude-stream"\nlive = true').replace(', "{prompt}"]', "]")})
     conn = db.connect(data / "board.db")
     try:
-        assert [spawning.live_client(conn, None, 1, c) for c in ("claude", None, "codex", "gemini", "aider", "nope")] \
+        assert [spawning.live_harness(conn, None, 1, c) for c in ("claude", None, "codex", "gemini", "aider", "nope")] \
             == [True, True, False, False, True, False]
     finally:
         conn.close()

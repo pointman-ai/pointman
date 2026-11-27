@@ -97,7 +97,7 @@ def token(req: types.OauthTokenRequest) -> types.OauthTokenResponse:
 def test_the_shared_client_and_its_tokens_come_through_the_node(ext_root):
     fakes = {"oauth.shared_client": client, "oauth.token": token}
     with StandInNode(ext_root, methods=fakes) as node:
-        got = node.call("gcal.try", {"what": "client", "provider": "google"})
+        got = node.call("gcal.try", {"what": "harness", "provider": "google"})
         assert got == {"got": {"shared": True, "clientId": "1234-abc.apps.googleusercontent.com", "redirectUri": CLOUD}}
         got = node.call("gcal.try", {"what": "token", "provider": "google", "code": "c-ok", "back": CLOUD})
         assert got == {"got": {"accessToken": "at-1", "expiresIn": "3599", "tokenType": "Bearer", "scope": "calendar",
@@ -123,13 +123,13 @@ def test_cores_refusal_keeps_its_code(ext_root):
 def test_a_core_with_no_shared_client_says_so(ext_root):
     none = {"oauth.shared_client": lambda req: types.OauthSharedClientResponse(shared=False)}
     with StandInNode(ext_root, methods=none) as node:
-        assert node.call("gcal.try", {"what": "client", "provider": "google"}) == {"got": {}}
+        assert node.call("gcal.try", {"what": "harness", "provider": "google"}) == {"got": {}}
 
 
 def test_a_provider_no_form_names_is_refused_before_anything_is_asked(ext_root):
     fakes = {"oauth.shared_client": client, "oauth.token": token}
     with StandInNode(ext_root, methods=fakes) as node:
-        for ask in ({"what": "client", "provider": "github"}, {"what": "token", "provider": "github",
+        for ask in ({"what": "harness", "provider": "github"}, {"what": "token", "provider": "github",
                                                                "refresh_token": "rt-1"}):
             got = node.call("gcal.try", ask)
             said = 'gcal may not use a shared "github" client: none of its sign-in forms names it'

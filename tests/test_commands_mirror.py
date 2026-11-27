@@ -468,7 +468,7 @@ def test_permission_rules_through_its_node_and_a_request_as_a_card(core):  # noq
 
 
 PARTS = [{"id": "node", "kind": "node", "version": "0.1.0", "state": "ok"},
-         {"id": "client/claude", "kind": "client", "name": "claude", "version": "2.1.2", "latest": "2.1.4",
+         {"id": "harness/claude", "kind": "harness", "name": "claude", "version": "2.1.2", "latest": "2.1.4",
           "state": "ok", "needs": ["update"], "why": "2.1.2 → 2.1.4"}]
 
 

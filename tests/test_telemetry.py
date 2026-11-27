@@ -220,7 +220,7 @@ def test_time_series_ties_and_other_name_do_not_lose_groups(env, monkeypatch):  
         for name in ("z", "e", "d", "c", "b", "a", "Other"):
             usage.record(conn, "studio", [{"session_id": name, "tool": name, "hour": time.time(),
                                            "model": "unknown", "output": 1}])
-        board = telemetry.board(conn, group_by="client")
+        board = telemetry.board(conn, group_by="harness")
         spec = next(p["spec"] for p in board["panels"] if p["panel"] == "tokens_by_day")
         assert [r[1] for r in spec["data"]["rows"]] == ["Other", "a", "b", "c", "d", "Other (remaining)"]
         assert [r[-1] for r in spec["data"]["rows"]] == [1, 1, 1, 1, 1, 2]

@@ -447,7 +447,7 @@ summary = "Knows things."
 
 [agent]
 persona = "AGENT.md"
-clients = ["claude"]
+harnesses = ["claude"]
 description = "Knows things."
 memory = "memory"
 """

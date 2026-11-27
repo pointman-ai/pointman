@@ -95,7 +95,7 @@ def test_no_extension_takes_the_name_of_one_of_cores_own_kinds(tmp_path):
     from messageboard.server import terminals
     from messageboard.server.v1.jobs import HIDDEN
 
-    for family in (*HIDDEN, *terminals.CORE_KINDS, "call.", "client.", "credential.", "docs.", "extension.", "file.",
+    for family in (*HIDDEN, *terminals.CORE_KINDS, "call.", "harness.", "credential.", "docs.", "extension.", "file.",
                    "health.", "mcp."):
         ext = family.removesuffix(".") if family.endswith(".") else f"{family}x"
         with pytest.raises((manifest.ManifestError, ValueError), match="core's own"):

@@ -19,10 +19,10 @@ from tests.stream_wire import opened
 
 V1 = "/v1/workspaces/ws_1"
 
-AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "client": "claude", "model": None,
+AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "harness": "claude", "model": None,
          "mcp": "board", "idle_minutes": 30, "max_runs_per_hour": 12, "behaviors": ["karpathy"]}
 HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
-         "kinds": ["agent.wake", "agent.prompt", "agent.stop"], "clients": [{"id": "claude", "version": "", "how": "cask"}]}
+         "kinds": ["agent.wake", "agent.prompt", "agent.stop"], "harnesses": [{"id": "claude", "version": "", "how": "cask"}]}
 
 
 @pytest.fixture
@@ -583,7 +583,7 @@ def test_a_mention_refused_because_the_session_is_stuck_on_a_question_is_said(co
 
 # Claude Code's words as sr-nixos's runs failed (thread 11406), and when it resets: 06:00 UTC, two days on
 RESETS = (int(time.time()) // 86400 + 2) * 86400 + 6 * 3600
-LIMIT = {"client": "claude", "resets_at": float(RESETS),
+LIMIT = {"harness": "claude", "resets_at": float(RESETS),
          "message": "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit "
                     "claude.ai/admin-settings/usage · your weekly limit resets Oct 17, 8am (Europe/Rome)"}
 UNTIL = time.strftime("until %a %-d %b 06:00 UTC", time.gmtime(RESETS))      # "until Sat 17 Oct 06:00 UTC"
@@ -696,7 +696,7 @@ def test_a_limits_reset_time_is_kept_only_when_sane_and_its_words_never_mention_
     unheard.limited(conn, run, {**LIMIT, "resets_at": now + 3600})
     assert unheard.limits(conn, now)[scene]["resets_at"] == now + 3600
     # the client's words: a phrase only of letters, and a client core knows, else neither
-    said = unheard._out_of_usage("scene", {"client": "claude", "message": "You've hit your @james limit"}, "studio")
+    said = unheard._out_of_usage("scene", {"harness": "claude", "message": "You've hit your @james limit"}, "studio")
     assert "@james" not in said and "(it hit" not in said and "its Claude account" in said
     said = unheard._out_of_usage("scene", {"client": "`@james`", "message": "You've hit your weekly limit"}, "studio")
     assert "@james" not in said and "its account on studio is out of usage (it hit its weekly limit)" in said

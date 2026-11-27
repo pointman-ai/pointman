@@ -33,14 +33,14 @@ def test_catalogue_clients_offer_only_recent_provider_models(monkeypatch):
             ('opencode', 'bad model', 94),
             ('missingclient', 'hidden/model', 93);
     """)
-    monkeypatch.setattr(agent_registry, "clients", lambda conn, workspace_id: {"opencode": "OpenCode"})
+    monkeypatch.setattr(agent_registry, "harnesses", lambda conn, workspace_id: {"opencode": "OpenCode"})
     monkeypatch.setattr(spawning.db, "now", lambda: 100)
     try:
         assert spawning.type_choices(c) == ["opencode", "opencode:zai-coding-plan/glm-5.3",
                                             "opencode:zai-coding-plan/glm-5.3#high", "opencode:other/model-v2"]
         c.execute("DELETE FROM usage")
         assert spawning.type_choices(c) == ["opencode"], "unused clients have no board-wide model default"
-        monkeypatch.setattr(agent_registry, "clients", lambda conn, workspace_id: {"codex": "Codex CLI"})
+        monkeypatch.setattr(agent_registry, "harnesses", lambda conn, workspace_id: {"codex": "Codex CLI"})
         assert spawning.type_choices(c) == ["codex"], "absent clients contribute no suggestions"
     finally:
         c.close()
