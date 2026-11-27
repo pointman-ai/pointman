@@ -88,8 +88,8 @@ message GetTelemetryRequest {
   optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 90}];
   // Your time zone: minutes east of UTC.
   optional int32 tz = 3 [(buf.validate.field).int32 = {gte: -840, lte: 840}];
-  // Time-series breakdown: agent (default), model, client (the reported tool), machine or total.
-  optional string group_by = 4 [(buf.validate.field).string = {in: ["agent", "model", "client", "machine", "total"]}];
+  // Time-series breakdown: agent (default), model, harness (the reported tool), machine or total.
+  optional string group_by = 4 [(buf.validate.field).string = {in: ["agent", "model", "harness", "machine", "total"]}];
 }
 
 message GetTelemetryResponse {

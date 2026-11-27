@@ -166,8 +166,8 @@ message RegisterAgentRequest {
   MachineRef machine = 3 [(buf.validate.field).required = true];
   // Its folder there: an absolute path, or ~/….
   string folder = 4 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
-  // The client it runs on; unset: as it was, else Claude Code.
-  optional ExtensionRef client_extension = 9;
+  // The harness it runs on; unset: as it was, else Claude Code.
+  optional ExtensionRef harness = 9;
   // The model it runs on.
   optional string model = 6 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/#-]{1,100}$"];
   // It lives in an open session in its node, instead of a run per wake.

@@ -58,7 +58,7 @@ service ExtensionProcessService {
   // A call pane's microphone: one packet, in order.
   rpc PaneMic(PaneMicRequest) returns (google.protobuf.Empty);
 
-  // An agent's run is starting with a client its [sessions] names: what to add to its environment, within 10 s. One
+  // An agent's run is starting with a harness its [sessions] names: what to add to its environment, within 10 s. One
   // that fails or is slow changes nothing.
   rpc SessionPrepare(SessionPrepareRequest) returns (SessionPrepareResponse);
   // That run ended.
@@ -491,16 +491,16 @@ message SessionPrepareRequest {
   pointman.v1.RunRef run = 1;
   // The agent.
   pointman.v1.MemberRef agent = 2;
-  // Its client: claude, codex, gemini…
-  string client = 3;
+  // Its harness: claude, codex, gemini…
+  string harness = 3;
   // The folder it runs in.
   string folder = 4;
   optional string model = 5;
   // The connectors its run has.
   repeated string connectors = 6;
-  // Which of the client's sealed keys this machine holds, for `key_label` to pick from (EXT-113): the label of each
-  // `<client.key.secret>.<label>`, and "" for `<client.key.secret>` itself. Names only, so a hook can pick a key
-  // without being able to open one. Empty for a client with no vault key.
+  // Which of the harness's sealed keys this machine holds, for `key_label` to pick from (EXT-113): the label of each
+  // `<harness.key.secret>.<label>`, and "" for `<harness.key.secret>` itself. Names only, so a hook can pick a key
+  // without being able to open one. Empty for a harness with no vault key.
   repeated string key_labels = 7;
 }
 
@@ -509,8 +509,8 @@ message SessionPrepareResponse {
   map<string, string> env = 1;
   // The account it chose, for the run's log.
   optional string account = 2 [(buf.validate.field).string.max_len = 64];
-  // Which of the client's sealed keys the run uses (EXT-113): the node reads the vault item `<client.key.secret>.<label>`
-  // instead of `<client.key.secret>`. A label is [a-z0-9-], at most 32. Only the key's item changes; the hook still
+  // Which of the harness's sealed keys the run uses (EXT-113): the node reads the vault item `<harness.key.secret>.<label>`
+  // instead of `<harness.key.secret>`. A label is [a-z0-9-], at most 32. Only the key's item changes; the hook still
   // can't set the key itself.
   optional string key_label = 3 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9-]{0,31}$"];
 }
@@ -518,7 +518,7 @@ message SessionPrepareResponse {
 message SessionEndedRequest {
   pointman.v1.RunRef run = 1;
   pointman.v1.MemberRef agent = 2;
-  string client = 3;
+  string harness = 3;
   // The account SessionPrepare chose.
   optional string account = 4;
   Status status = 5;
@@ -973,7 +973,7 @@ message AgentsSessionsResponse {
 message AgentSessionOnMachine {
   pointman.v1.MemberRef agent = 1;
   // Unset: not woken since the node began keeping them.
-  optional string client = 2;
+  optional string harness = 2;
   // What the node resumes it with.
   string session_id = 3;
   reserved 4;
