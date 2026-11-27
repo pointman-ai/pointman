@@ -69,8 +69,12 @@ fn header(name: &str, size: usize) -> Vec<u8> {
 
 /// demo's package, as core packs one: its files in a .tar.gz.
 fn package(version: &str, script: &str) -> Vec<u8> {
+    packed(&[("extension.toml", &manifest(version)), ("demo.py", script)])
+}
+
+fn packed(files: &[(&str, &str)]) -> Vec<u8> {
     let mut tar = vec![];
-    for (path, data) in [("extension.toml", manifest(version)), ("demo.py", script.to_string())] {
+    for (path, data) in files {
         tar.extend(header(path, data.len()));
         tar.extend(data.as_bytes());
         tar.resize(tar.len().div_ceil(512) * 512, 0);
@@ -102,7 +106,10 @@ fn answer(v: Value) -> Resp {
 
 /// The package as core serves it: its hash and version in headers.
 fn served(version: &str, script: &str) -> Resp {
-    let body = package(version, script);
+    served_package(version, package(version, script))
+}
+
+fn served_package(version: &str, body: Vec<u8>) -> Resp {
     Resp {
         status: 200,
         headers: vec![("X-MB-SHA256".into(), sha(&body)), ("X-MB-Version".into(), version.into())],
@@ -115,7 +122,7 @@ fn served(version: &str, script: &str) -> Resp {
 struct Front {
     url: String,
     routes: Arc<Mutex<HashMap<String, Resp>>>,
-    got: Arc<Mutex<Vec<String>>>,
+    got: Arc<Mutex<Vec<(String, Option<String>)>>>,
 }
 
 impl Front {
@@ -139,7 +146,7 @@ impl Front {
 
     /// What was asked over HTTP since the last look: "GET /v1/…?…" each.
     fn calls(&self) -> Vec<String> {
-        self.got.lock().unwrap().drain(..).collect()
+        self.got.lock().unwrap().drain(..).map(|(request, _)| request).collect()
     }
 }
 
@@ -147,7 +154,7 @@ async fn serve(
     mut tcp: TcpStream,
     stream: SocketAddr,
     routes: Arc<Mutex<HashMap<String, Resp>>>,
-    got: Arc<Mutex<Vec<String>>>,
+    got: Arc<Mutex<Vec<(String, Option<String>)>>>,
 ) {
     let mut head = vec![];
     let mut buf = [0u8; 4096];
@@ -174,7 +181,9 @@ async fn serve(
     let end = text.find("\r\n\r\n").map(|i| i + 4).unwrap_or(head.len());
     let mut drop_head = vec![0u8; end];
     let _ = tcp.read_exact(&mut drop_head).await;
-    got.lock().unwrap().push(format!("{method} {path}"));
+    let agent = text.lines().filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.eq_ignore_ascii_case("user-agent")).map(|(_, value)| value.trim().to_string());
+    got.lock().unwrap().push((format!("{method} {path}"), agent));
     let key = format!("{method} {}", path.split('?').next().unwrap_or(""));
     let resp = routes.lock().unwrap().get(&key).cloned().unwrap_or_else(|| Resp {
         status: 404,
@@ -292,6 +301,80 @@ async fn socket_op(path: &Path, op: Value) -> Value {
     let mut lines = BufReader::new(r).lines();
     let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line()).await.unwrap().unwrap().unwrap();
     serde_json::from_str(&line).unwrap()
+}
+
+#[tokio::test]
+async fn refused_extensions_upgrade_before_the_first_wake() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Scratch::new("harness-up");
+    setup(&dir, "", Some(""));
+    for path in ["ext/toy/0.1.0", "ext/guide/0.1.0", "tools", "agents", "work",
+        "home/.local/share/message-board/clients/toy/bin"] {
+        std::fs::create_dir_all(dir.path(path)).unwrap();
+    }
+    let manifest =
+        "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.2.0\"\nnode = \">=0.6,<1\"\n\
+         [harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\
+         [harness.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
+         [harness.run]\nargs = [\"run\", \"{prompt}\"]\n";
+    std::fs::write(
+        dir.path("ext/toy/0.1.0/extension.toml"),
+        manifest.replace("0.2.0", "0.1.0").replace(">=0.6,<1", ">=0.1,<1").replace("[harness", "[client"),
+    )
+    .unwrap();
+    let guide = "[extension]\nid = \"guide\"\nname = \"Guide\"\nversion = \"0.2.0\"\nnode = \">=0.6,<1\"\n\
+        [behavior]\nharnesses = [\"toy\"]\n";
+    std::fs::write(
+        dir.path("ext/guide/0.1.0/extension.toml"),
+        guide.replace("0.2.0", "0.1.0").replace(">=0.6,<1", ">=0.1,<1").replace("harnesses =", "clients ="),
+    ).unwrap();
+    let program = dir.path("home/.local/share/message-board/clients/toy/bin/toy");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = run ] || exit 1\n[ -f ../ext/toy/0.2.0/extension.toml ] && [ -f ../ext/guide/0.2.0/extension.toml ] || exit 2\necho woke >> wakes\nprintf 'ready\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.path("agents/scout.token"), "agent-board-token-0123\n").unwrap();
+
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    front.set("GET /v1/extensions/toy/package", served_package("0.2.0", packed(&[("extension.toml", manifest)])));
+    front.set("GET /v1/extensions/guide/package", served_package("0.2.0",
+        packed(&[("extension.toml", guide), ("SKILL.md", "Check twice.")])));
+    let tools = dir.path("tools");
+    let agents = dir.path("agents");
+    let node = start_with(
+        &dir,
+        &front,
+        &["--kinds", "agent.wake", "--health-tools", tools.to_str().unwrap(), "--agents-dir", agents.to_str().unwrap()],
+    );
+    let (_, hello, _, ctl) = core.hello(10.0).await.unwrap_or_else(|| panic!("no hello:\n{}", node.log_text()));
+    assert_eq!(hello["version"], "0.6.0", "{hello}");
+    assert!(takes(&hello, "agent.wake"), "{hello}");
+    assert_eq!(hello["harnesses"][0]["id"], "toy", "{hello}");
+    assert_eq!(std::fs::read_to_string(dir.path("ext/toy/0.2.0/extension.toml")).unwrap(), manifest);
+    assert_eq!(std::fs::read_to_string(dir.path("ext/guide/0.2.0/extension.toml")).unwrap(), guide);
+    assert!(!program.exists());
+    assert!(dir.path("home/.local/share/message-board/harnesses/toy/bin/toy").is_file());
+    let requests = front.got.lock().unwrap().clone();
+    for id in ["guide", "toy"] {
+        assert!(requests.iter().any(|(request, agent)| {
+            request.starts_with(&format!("GET /v1/extensions/{id}/package?"))
+                && agent.as_deref() == Some("pointman/0.6.0")
+        }), "{requests:?}");
+    }
+
+    let wake = json!({"run_id": 800, "handle": "scout", "channel": 9, "folder": dir.path("work"),
+        "harness": "toy", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
+        "prompt": "Wake once.", "resident": false});
+    let done = job(&mut core, &ctl, &node, 800, "agent.wake", wake).await;
+    assert_eq!(done.0, "done", "{done:?}\n{}", node.log_text());
+    let run = core.call(10.0, |f| f["path"] == "/v1/node/runs/800" && f["body"]["status"].is_string()).await;
+    let run = run.unwrap_or_else(|| panic!("no run end:\n{}", node.log_text()));
+    assert_eq!(run["body"]["status"], "done", "{run}");
+    assert_eq!(std::fs::read_to_string(dir.path("work/wakes")).unwrap(), "woke\n");
 }
 
 #[tokio::test]

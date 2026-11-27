@@ -21,7 +21,7 @@ pub struct AddArgs {
     pub name: String,
     /// Left out, it's asked for (not shown) or read from a pipe
     pub value: Option<String>,
-    /// A whole file instead of a value, kept as the file it is (a client's sign-in, say)
+    /// A whole file instead of a value, kept as the file it is (a harness's sign-in, say)
     #[arg(long, conflicts_with = "value")]
     pub file: Option<std::path::PathBuf>,
     /// An agent that may use it (again for more)

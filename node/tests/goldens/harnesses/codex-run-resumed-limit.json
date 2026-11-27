@@ -15,7 +15,7 @@
         "22222222-3333-4444-5555-666666666666",
         "-"
       ],
-      "client": "codex",
+      "harness": "codex",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,
@@ -26,7 +26,7 @@
         "GEMINI_API_KEY": null,
         "GOOGLE_API_KEY": null,
         "GOOGLE_GENAI_USE_VERTEXAI": null,
-        "MB_RUN_CLIENT": "codex",
+        "MB_RUN_HARNESS": "codex",
         "MB_RUN_ID": "501",
         "MB_RUN_PERSON": "",
         "MB_RUN_PERSON_FILE": "$DIR/run-person/astra",
@@ -92,7 +92,7 @@
       "cost_usd": null,
       "error": "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again later.",
       "limit": {
-        "client": "codex",
+        "harness": "codex",
         "message": "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again later.",
         "resets_at": null
       },

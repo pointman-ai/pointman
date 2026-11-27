@@ -17,7 +17,7 @@
         "gpt-5-codex",
         "-"
       ],
-      "client": "codex",
+      "harness": "codex",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,
@@ -28,7 +28,7 @@
         "GEMINI_API_KEY": null,
         "GOOGLE_API_KEY": null,
         "GOOGLE_GENAI_USE_VERTEXAI": null,
-        "MB_RUN_CLIENT": "codex",
+        "MB_RUN_HARNESS": "codex",
         "MB_RUN_ID": "500",
         "MB_RUN_PERSON": "",
         "MB_RUN_PERSON_FILE": "$DIR/run-person/astra",
@@ -55,7 +55,7 @@
         "11111111-2222-3333-4444-555555555555",
         "-"
       ],
-      "client": "codex",
+      "harness": "codex",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,
@@ -66,7 +66,7 @@
         "GEMINI_API_KEY": null,
         "GOOGLE_API_KEY": null,
         "GOOGLE_GENAI_USE_VERTEXAI": null,
-        "MB_RUN_CLIENT": "codex",
+        "MB_RUN_HARNESS": "codex",
         "MB_RUN_ID": "500",
         "MB_RUN_PERSON": "",
         "MB_RUN_PERSON_FILE": "$DIR/run-person/astra",

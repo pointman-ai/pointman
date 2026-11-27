@@ -1,4 +1,4 @@
-//! Turn-at-a-time client streams. Keep the vendor's NDJSON and decode only its documented events.
+//! Turn-at-a-time harness streams. Keep the vendor's NDJSON and decode only its documented events.
 
 use std::io::{BufRead, Write};
 #[cfg(unix)]
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::clientspec::{Event, Outcome, Protocol};
+use crate::harnessspec::{Event, Outcome, Protocol};
 
 pub mod agy;
 pub mod grok;
@@ -37,7 +37,7 @@ fn vendor_events(protocol: Protocol, line: &str) -> Vec<Event> {
     }
 }
 
-/// These clients take the prompt in argv and finish a turn before taking more posts.
+/// These harnesses take the prompt in argv and finish a turn before taking more posts.
 /// OpenCode 2.2.1 can repair completed text from its transcript without a final step.
 /// Only a clean exit with completed text from the requested session accepts that path.
 /// Vibe's end is the `export.json` it writes in its `--output-dir` on every exit, read once it has exited.
@@ -317,7 +317,7 @@ fn keep_with_pairing(
     if code != 0 || terminal.is_none() || read_error.is_some() {
         let why = read_error.unwrap_or_else(|| {
             if code == 0 {
-                "client ended without a terminal result; its stream format may have changed".into()
+                "harness ended without a terminal result; its stream format may have changed".into()
             } else {
                 let log = std::fs::read_to_string(path("log")).unwrap_or_default();
                 let tail = log.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
@@ -616,12 +616,12 @@ mod tests {
     }
 
     #[test]
-    fn a_keeper_failure_is_a_terminal_error_for_either_client() {
-        let line = r#"{"type":"pointman.result","is_error":true,"result":"client exited 1"}"#;
+    fn a_keeper_failure_is_a_terminal_error_for_either_harness() {
+        let line = r#"{"type":"pointman.result","is_error":true,"result":"harness exited 1"}"#;
         for protocol in [Protocol::GrokStream, Protocol::ZcodeStream, Protocol::OpencodeStream, Protocol::VibeStream] {
             assert_eq!(
                 events(protocol, line),
-                vec![Event::Result(Outcome { error: true, text: "client exited 1".into(), cost: None, session: None })]
+                vec![Event::Result(Outcome { error: true, text: "harness exited 1".into(), cost: None, session: None })]
             );
         }
     }

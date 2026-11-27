@@ -23,11 +23,11 @@ mod calls; // VOICE-16: the calls this node hosts
 mod claude;
 mod claude_logs;
 mod cli;
-mod clients;
-mod clientmanifest;
-mod clientstream;
-mod clientspec;
-mod signin_share; // AGC-93: a client's sign-in, shared by every machine it's on, through the vault
+mod harnesses;
+mod harnessmanifest;
+mod harnessstream;
+mod harnessspec;
+mod signin_share; // AGC-93: a harness's sign-in, shared by every machine it's on, through the vault
 mod compat; // MB-359: what differs between Unix and Windows
 mod config;
 mod codex;
@@ -186,10 +186,10 @@ enum Cmd {
         logs: PathBuf,
         #[arg(long)]
         run: i64,
-        /// Its client, whose spec keeps it (clientspec.rs).
+        /// Its harness, whose spec keeps it (harnessspec.rs).
         #[arg(long)]
-        client: String,
-        /// The extensions folder, for a client that's an extension (clientmanifest.rs).
+        harness: String,
+        /// The extensions folder, for a harness that's an extension (harnessmanifest.rs).
         #[arg(long)]
         extensions: Option<PathBuf>,
         #[arg(last = true)]
@@ -250,11 +250,11 @@ enum Cmd {
     /// Same as /spawn: a new agent, or a despawned one brought back; one on this node opens here (was node open)
     Spawn {
         name: String,
-        /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it works,
+        /// A new agent's harness (one brought back keeps its own); which node [default: this one]; where it works,
         /// starting with ~ or / [default: ~/agents/<name>]
-        #[arg(value_name = "[client] [node] [~/folder]")]
+        #[arg(value_name = "[harness] [node] [~/folder]")]
         rest: Vec<String>,
-        /// The agent profile it's made from: its client and model, unless the type names others
+        /// The agent profile it's made from: its harness and model, unless the harness and model are given
         #[arg(long, value_name = "PROFILE")]
         profile: Option<String>,
         /// Which node, as a flag
@@ -322,18 +322,18 @@ enum Cmd {
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
     /// Add an extension, on every node or each --nodes names: `pointman add codex` is all agents need to run on
-    /// Codex CLI (claude, codex and gemini are clients, from their makers). One that runs in core (GitHub) signs in. Not in
+    /// Codex CLI (claude, codex and gemini are harnesses, from their makers). One that runs in core (GitHub) signs in. Not in
     /// the workspace's catalogue yet: an owner's add brings it in. With --url or --command, an MCP server (added
     /// again: changed)
     Add(cli::extensions::AddArgs),
     /// Move extensions to the newest version within their range (the old one runs until the new one has
-    /// started), and clients `pointman add` installed to their newest, then the node to the build core runs, and
+    /// started), and harnesses `pointman add` installed to their newest, then the node to the build core runs, and
     /// restart agents' sessions an earlier build of it started, each when it's next idle
     Upgrade(cli::extensions::UpgradeArgs),
-    /// Stop an extension, or remove a client `pointman add` installed, on every node or each --nodes names (the
-    /// catalogue keeps it; a client you installed yourself stays); an MCP server goes everywhere
+    /// Stop an extension, or remove a harness `pointman add` installed, on every node or each --nodes names (the
+    /// catalogue keeps it; a harness you installed yourself stays); an MCP server goes everywhere
     Remove(cli::extensions::RemoveArgs),
-    /// The workspace's extensions, clients and MCP servers, with the nodes that have each (--nodes: those nodes')
+    /// The workspace's extensions, harnesses and MCP servers, with the nodes that have each (--nodes: those nodes')
     List(cli::extensions::ListArgs),
     /// Sign in to an MCP server (OAuth) or an extension that runs in core, once for you, for every node or --nodes'
     SignIn {
@@ -1033,8 +1033,8 @@ fn main() -> Result<()> {
                 event => std::process::exit(hooks::run(event, &socket)),
             }
         }
-        Cmd::RunKeep { logs, run, client, extensions, argv } => {
-            std::process::exit(runs::keep(&logs, run, &client, extensions.as_deref(), &argv))
+        Cmd::RunKeep { logs, run, harness, extensions, argv } => {
+            std::process::exit(runs::keep(&logs, run, &harness, extensions.as_deref(), &argv))
         }
         Cmd::TermKeep {
             dir,
@@ -1092,9 +1092,6 @@ fn allow(a: AllowArgs) -> Result<()> {
             None => println!("{} needs a signature for shell, keys and answer once a device is trusted", file.display()),
         }
     }
-    if let Some(line) = wakes::old_clients_line(&file) {
-        println!("{line}");
-    }
     Ok(())
 }
 
@@ -1114,7 +1111,7 @@ async fn run(a: RunArgs) -> Result<()> {
         }
     }
     let extensions_dir = config::extensions_dir(a.config.as_deref());
-    clientmanifest::set_dir(&extensions_dir); // the clients installed there as extensions
+    harnessmanifest::set_dir(&extensions_dir); // the harnesses installed there as extensions
     // --direct-listen (tests) replaces agent.toml's port: an address, or off
     let trust_offline = config::trust_offline(a.config.as_deref());
     let (direct_listen, direct_port) = match a.direct_listen.as_deref() {
@@ -1153,20 +1150,27 @@ async fn run(a: RunArgs) -> Result<()> {
         kinds.push(profiles::KIND.into());
     }
     if kinds.iter().any(|k| matches!(k.trim(), "spawn" | "agent.wake")) {
-        // and installs the client a spawn or wake needs first, where the machine hasn't got it (clients.rs): core
-        // lets those through to it
-        kinds.push(clients::INSTALL_KIND.into());
+        // A spawn or wake can install the harness it needs.
+        kinds.push(harnesses::INSTALL_KIND.into());
     }
+    let (server, token, dir) = (cfg.server.clone(), cfg.token.clone(), extensions_dir.clone());
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = harnesses::move_program_directory(&config::home()) {
+            warn!("moving the node's harness programs: {e}");
+        }
+        cli::extensions::upgrade_refused_extensions(&server, &token, &dir, &extensions::default_state_dir());
+    })
+    .await?;
     let base_kinds = stream::clean_kinds(kinds.into_iter().chain(added_kinds.clone()));
-    // the coding clients installed here, in the hello: core refuses a spawn or wake for one that isn't (clients.rs);
+    // the coding harnesses installed here, in the hello: core refuses a spawn or wake for one that isn't (harnesses.rs);
     // wakes and spawns find them the same way
     let given_claude = a.claude_bin.as_ref().map(|p| config::expand(p));
-    let client_search = match &a.health_tools {
-        Some(t) => clients::Search::only(config::expand(t), given_claude),
-        None => clients::Search::here(given_claude),
+    let harness_search = match &a.health_tools {
+        Some(t) => harnesses::Search::only(config::expand(t), given_claude),
+        None => harnesses::Search::here(given_claude),
     };
     let offer =
-        proto::Offer { kinds: base_kinds.clone(), clients: clients::installed(&client_search), ..Default::default() };
+        proto::Offer { kinds: base_kinds.clone(), harnesses: harnesses::installed(&harness_search), ..Default::default() };
     let url = config::stream_url(&cfg.server)?;
     let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
     let (token, server) = (cfg.token.clone(), cfg.server.clone());
@@ -1247,10 +1251,7 @@ async fn run(a: RunArgs) -> Result<()> {
     // and its Claude Code sessions' own telemetry, through a relay on the loopback
     otlp::start(stream.clone(), machine_name.clone(), socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home));
     let allow_file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
-    clients::follow(stream.clone(), client_search.clone());
-    if let Some(line) = wakes::old_clients_line(&allow_file) {
-        warn!("{line}");
-    }
+    harnesses::follow(stream.clone(), harness_search.clone());
     if base_kinds.iter().any(|k| k == "spawn") {
         // every node's own folder for agents, there from its first start (James, thread 1018 [6064])
         if let Err(e) = wakes::ensure_agents_home() {
@@ -1274,7 +1275,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let waker = wakes::Waker::new(
         wakes::Options {
             allow_file: allow_file.clone(),
-            clients: client_search.clone(),
+            harnesses: harness_search.clone(),
             board,
             relay: wakes::Relay { exe: std::env::current_exe()?, socket: socket_path.clone(), machine },
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
@@ -1292,7 +1293,7 @@ async fn run(a: RunArgs) -> Result<()> {
     // a despawn closes the agent's session through the waker
     let spawns = spawns::Spawns::new(
         spawns::Options {
-            clients: client_search.clone(),
+            harnesses: harness_search.clone(),
             machine: machine_name.clone(),
             agents_dir,
             mcp_dir: wakes::mcp_dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
@@ -1345,8 +1346,8 @@ async fn run(a: RunArgs) -> Result<()> {
         );
         x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
         x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
-        x.set_clients(client_search.clone()); // and install clients from their makers (pm add codex)
-        x.set_client_home_root(socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home));
+        x.set_harnesses(harness_search.clone()); // and install harnesses from their makers (pm add codex)
+        x.set_harness_home_root(socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home));
         x.set_core_url(&server);
         // and agents.sessions the agents the waker woke (thread 6914)
         let (woken, wake_toml) = (waker.clone(), cli::setup::wake_path());

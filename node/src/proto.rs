@@ -73,9 +73,9 @@ pub struct TodaySection {
 pub struct Offer {
     pub kinds: Vec<String>,
     pub extensions: Vec<Extension>,
-    /// The coding clients installed here (clients.rs), which its agents can run on. Always sent, so core tells a node
+    /// The coding harnesses installed here (harnesses.rs), which its agents can run on. Always sent, so core tells a node
     /// with none from one from before it reported them.
-    pub clients: Vec<crate::clients::Installed>,
+    pub harnesses: Vec<crate::harnesses::Installed>,
     /// Its node.toml and what keeping the machine awake comes to (nodesettings.rs, MB-782); None before the keeper's
     /// first look.
     pub report: Option<SettingsReport>,
@@ -100,7 +100,7 @@ pub struct Hello<'a> {
     pub version: &'a str,
     pub kinds: &'a [String],
     pub extensions: &'a [Extension],
-    pub clients: &'a [crate::clients::Installed],
+    pub harnesses: &'a [crate::harnesses::Installed],
     pub report: Option<&'a SettingsReport>,
     /// The calls it hosts now (VOICE-16): core ends its machine's other live calls.
     pub calls: Vec<String>,
@@ -117,7 +117,7 @@ impl<'a> Hello<'a> {
             version: VERSION,
             kinds: &offer.kinds,
             extensions: &offer.extensions,
-            clients: &offer.clients,
+            harnesses: &offer.harnesses,
             report: offer.report.as_ref(),
             calls: vec![],
             run_steps: vec![],
@@ -129,7 +129,7 @@ impl<'a> Hello<'a> {
 pub struct Update<'a> {
     pub kinds: &'a [String],
     pub extensions: &'a [Extension],
-    pub clients: &'a [crate::clients::Installed],
+    pub harnesses: &'a [crate::harnesses::Installed],
     pub report: Option<&'a SettingsReport>,
 }
 
@@ -138,7 +138,7 @@ impl<'a> Update<'a> {
         Update {
             kinds: &offer.kinds,
             extensions: &offer.extensions,
-            clients: &offer.clients,
+            harnesses: &offer.harnesses,
             report: offer.report.as_ref(),
         }
     }
@@ -185,9 +185,9 @@ pub struct OfferChange {
     pub kinds: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extensions: Option<Vec<Extension>>,
-    /// The node's own look at its clients (clients.rs), never a socket's word.
+    /// The node's own look at its harnesses (harnesses.rs), never a socket's word.
     #[serde(skip)]
-    pub clients: Option<Vec<crate::clients::Installed>>,
+    pub harnesses: Option<Vec<crate::harnesses::Installed>>,
 }
 
 #[cfg(test)]
@@ -230,7 +230,7 @@ mod tests {
                 state: "running".into(),
                 today: vec![],
             }],
-            clients: vec![crate::clients::Installed {
+            harnesses: vec![crate::harnesses::Installed {
                 id: "codex".into(),
                 version: "0.154.0".into(),
                 how: "pointman".into(),
@@ -241,7 +241,7 @@ mod tests {
             wire(UpdateFrame::from(&Update::new(&offer))),
             serde_json::json!({"update": {"offer": {"kinds": ["node_ping", "resolve_render"],
                                "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
-                               "clients": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]}}})
+                               "harnesses": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]}}})
         );
         let section = TodaySection {
             id: "accounts".into(),

@@ -7,7 +7,7 @@
 
 use serde_json::{json, Value};
 
-use crate::clientspec::{Event, Outcome, Protocol};
+use crate::harnessspec::{Event, Outcome, Protocol};
 
 pub fn events(line: &str) -> Vec<Event> {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
@@ -160,7 +160,7 @@ mod tests {
                         && info.get("response").is_none()));
                 let Event::Limit { info } = &out[0] else { unreachable!() };
                 let limit = crate::limits::of_run("opencode", Some("Please retry"), Some(info), 0).unwrap();
-                assert_eq!(limit.client, "opencode");
+                assert_eq!(limit.harness, "opencode");
                 assert_eq!(limit.resets_at, None, "a retry delay is not an account reset time");
             } else {
                 assert_eq!(out.len(), 1);
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_unknown_or_other_client_events_do_not_fake_success() {
+    fn malformed_unknown_or_other_harness_events_do_not_fake_success() {
         for line in [
             "",
             "noise",
@@ -189,26 +189,26 @@ mod tests {
             r#"{"type":"step_finish","sessionID":"s","part":{"type":"step-finish"}}"#,
             r#"{"type":"text","sessionID":"s","part":{"type":"text","text":4}}"#,
             r#"{"type":"error","error":{"message":"missing type"}}"#,
-            r#"{"type":"result","is_error":false,"result":"another client"}"#,
+            r#"{"type":"result","is_error":false,"result":"another harness"}"#,
         ] {
             assert!(events(line).is_empty(), "{line}");
         }
     }
 
     const CAPTURES: [(&str, &str, &str, bool); 6] = [
-        ("run3", include_str!("../../tests/goldens/clients/streams/opencode-run3.jsonl"), "hi", false),
-        ("run4", include_str!("../../tests/goldens/clients/streams/opencode-run4.jsonl"), "hi", false),
-        ("s1", include_str!("../../tests/goldens/clients/streams/opencode-s1.jsonl"), "OK", false),
-        ("s2", include_str!("../../tests/goldens/clients/streams/opencode-s2.jsonl"), "walnut", false),
+        ("run3", include_str!("../../tests/goldens/harnesses/streams/opencode-run3.jsonl"), "hi", false),
+        ("run4", include_str!("../../tests/goldens/harnesses/streams/opencode-run4.jsonl"), "hi", false),
+        ("s1", include_str!("../../tests/goldens/harnesses/streams/opencode-s1.jsonl"), "OK", false),
+        ("s2", include_str!("../../tests/goldens/harnesses/streams/opencode-s2.jsonl"), "walnut", false),
         (
             "e1",
-            include_str!("../../tests/goldens/clients/streams/opencode-e1.jsonl"),
+            include_str!("../../tests/goldens/harnesses/streams/opencode-e1.jsonl"),
             "Model unavailable: zai-coding-plan/no-such-model",
             true,
         ),
         (
             "e2",
-            include_str!("../../tests/goldens/clients/streams/opencode-e2.jsonl"),
+            include_str!("../../tests/goldens/harnesses/streams/opencode-e2.jsonl"),
             "Model unavailable: nosuchprovider/x",
             true,
         ),

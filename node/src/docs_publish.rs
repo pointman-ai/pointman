@@ -257,9 +257,9 @@ impl Publisher {
                 c.env("PATH", path);
             }
         }
-        // started again while Linux says it's "Text file busy" (clients::start_async; MB-580)
+        // started again while Linux says it's "Text file busy" (harnesses::start_async; MB-580)
         let output = async {
-            crate::clients::start_async(c.stdout(Stdio::piped()).stderr(Stdio::piped())).await?.wait_with_output().await
+            crate::harnesses::start_async(c.stdout(Stdio::piped()).stderr(Stdio::piped())).await?.wait_with_output().await
         };
         let out = match tokio::time::timeout(wait, output).await {
             Err(_) => return Err(format!("spacesheep {verb} took over {} s", wait.as_secs())),
@@ -348,9 +348,9 @@ async fn run(argv: &[&str], cwd: Option<&Path>, timeout: Duration) -> Result<Str
             }
         }
     }
-    // started again while Linux says it's "Text file busy" (clients::start_async; MB-580)
+    // started again while Linux says it's "Text file busy" (harnesses::start_async; MB-580)
     let output = async {
-        crate::clients::start_async(c.stdout(Stdio::piped()).stderr(Stdio::piped())).await?.wait_with_output().await
+        crate::harnesses::start_async(c.stdout(Stdio::piped()).stderr(Stdio::piped())).await?.wait_with_output().await
     };
     let out = match tokio::time::timeout(timeout, output).await {
         Err(_) => return Err(format!("{} failed: it took over {} s", argv[0], timeout.as_secs())),

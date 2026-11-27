@@ -1,6 +1,6 @@
 //! An extension's `extension.toml`, as much of it as the node uses (docs/dev/extensions.md). Core's
 //! catalogue checks every manifest strictly (manifest.py) before a node ever sees it, so here
-//! unknown fields are let through: a newer manifest still runs on an older node.
+//! validate the root keys and the tables that decide how agents run.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -10,6 +10,55 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::proto::TodaySection;
+
+/// An unknown key in a table that changes what an agent runs with.
+#[derive(Debug)]
+pub(crate) struct UnknownManifestKey {
+    pub name: String,
+    table: &'static str,
+    key: String,
+}
+
+impl std::fmt::Display for UnknownManifestKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: unknown manifest key ", self.name)?;
+        if !self.table.is_empty() {
+            write!(f, "{}.", self.table)?;
+        }
+        f.write_str(&self.key)
+    }
+}
+
+impl std::error::Error for UnknownManifestKey {}
+
+/// Check manifest keys even for readers that need only one part of the manifest.
+pub(crate) fn parse_checked<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
+    let manifest: toml::Table = toml::from_str(text)?;
+    const TABLES: &[(&str, &[&str])] = &[
+        (
+            "",
+            &["extension", "run", "detect", "permissions", "settings", "commands", "tools", "events", "files", "mcp",
+              "links", "behavior", "harness", "agent", "dependencies", "sessions", "credentials", "panels", "panes", "today"],
+        ),
+        ("behavior", &["skill", "harnesses", "files"]),
+        ("sessions", &["harnesses", "env", "path"]),
+        (
+            "agent",
+            &["persona", "harnesses", "harness", "model", "description", "avatar", "skills", "memory", "folder", "resident", "wakes"],
+        ),
+    ];
+    for &(table, keys) in TABLES {
+        let fields = if table.is_empty() { Some(&manifest) } else { manifest.get(table).and_then(toml::Value::as_table) };
+        let Some(key) = fields.and_then(|fields| fields.keys().find(|k| !keys.contains(&k.as_str()))) else { continue };
+        let extension = manifest.get("extension");
+        let name = ["name", "id"]
+            .iter()
+            .find_map(|key| extension?.get(*key)?.as_str().filter(|s| !s.is_empty()))
+            .unwrap_or("extension");
+        return Err(UnknownManifestKey { name: name.into(), table, key: key.clone() }.into());
+    }
+    Ok(toml::Value::Table(manifest).try_into()?)
+}
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Manifest {
@@ -45,6 +94,8 @@ pub struct Manifest {
     pub mcp: Option<toml::Value>,
     #[serde(default)]
     pub behavior: Option<toml::Value>,
+    #[serde(default)]
+    harness: Option<toml::Value>,
     /// An agent profile's (AP1, MB-399): its persona and defaults for agents spawned from it (profiles.rs).
     #[serde(default)]
     pub agent: Option<toml::Value>,
@@ -64,6 +115,7 @@ pub struct Ext {
     #[serde(default)]
     pub name: String,
     pub version: String,
+    pub node: Option<String>,
 }
 
 /// One of its `[dependencies]`, as manifest.py's Dependency: a uv-style `version` range, `optional` (else a
@@ -158,7 +210,7 @@ pub struct EventDecl {
 #[derive(Deserialize, Debug, Clone)]
 pub struct Sessions {
     #[serde(default = "claude_only")]
-    pub clients: Vec<String>,
+    pub harnesses: Vec<String>,
     #[serde(default)]
     pub env: Vec<String>,
     /// folders of its own state folder that go first on a run's PATH (`app/bin`, MB-708): PATH itself is never an
@@ -293,12 +345,21 @@ impl Manifest {
     pub fn load(root: &Path) -> Result<Manifest> {
         let path = root.join("extension.toml");
         let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-        let m: Manifest = toml::from_str(&text).with_context(|| format!("{} isn't a manifest", path.display()))?;
+        let m: Manifest = parse_checked(&text).with_context(|| format!("{} isn't a manifest", path.display()))?;
         if !crate::behaviors::valid_id(&m.extension.id) {
             bail!("{:?} isn't an extension id", m.extension.id);
         }
         if !super::version::valid(&m.extension.version) {
             bail!("{:?} isn't a version", m.extension.version);
+        }
+        if let Some(range) = &m.extension.node {
+            let node = crate::proto::VERSION;
+            if super::version::in_range(node, range) != Some(true) {
+                bail!("{} {} needs node {range}; this is {node}", m.id(), m.version());
+            }
+        }
+        if m.harness.is_some() {
+            crate::harnessmanifest::Manifest::parse(&text).map_err(anyhow::Error::msg)?;
         }
         Ok(m)
     }
@@ -509,7 +570,7 @@ mod tests {
         assert!(m.binary() && m.runs_here());
         assert!(m.command("rota.status").is_some() && m.command("rota.swap").is_none());
         assert_eq!(m.command("rota.status").unwrap().params_schema(), Some(serde_json::json!({"type": "object"})));
-        assert_eq!(m.sessions.unwrap().clients, ["claude"]);
+        assert_eq!(m.sessions.unwrap().harnesses, ["claude"]);
     }
 
     #[test]
@@ -776,7 +837,7 @@ mod tests {
         assert!(m.runs_here() && !m.guidance_only() && m.behavior.is_some());
         // a profile's tables are let through, the ones only core reads yet too
         let m = manifest(
-            "[agent]\npersona = \"AGENT.md\"\nclients = [\"claude\"]\nskills = \"skills\"\n\
+            "[agent]\npersona = \"AGENT.md\"\nharnesses = [\"claude\"]\nskills = \"skills\"\n\
              [agent.wakes]\nchannels = [\"design\"]\n\
              [dependencies]\nopendesign = { version = \">=0.1,<1\", why = \"makes the designs\" }\n\
              [permissions]\nrules = [\"Bash(npm run build:*)\"]\ncapabilities = [\"projects\"]\n",

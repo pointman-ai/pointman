@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::clientspec::{Event, Outcome};
+use crate::harnessspec::{Event, Outcome};
 
 pub fn events(line: &str) -> Vec<Event> {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };

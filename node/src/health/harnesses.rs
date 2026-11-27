@@ -1,14 +1,14 @@
-//! The coding clients' parts (health.py's `client_parts` and `_fix_client`): claude, codex and gemini,
-//! each `client/<name>`, with its version, the newest out, and whether it's signed in.
+//! The coding harnesses' parts (health.py's `harness_parts` and `_fix_harness`): claude, codex and gemini,
+//! each `harness/<name>`, with its version, the newest out, and whether it's signed in.
 //!
-//! - **Version:** an npm-installed client's from its package.json (Gemini takes ~30 s to start), else
+//! - **Version:** an npm-installed harness's from its package.json (Gemini takes ~30 s to start), else
 //!   its `--version` line.
 //! - **Newest:** from where it was installed (a Homebrew cask or formula, npm); Claude's own installer
 //!   and anything else from npm; nothing for nix.
 //! - **Signed in:** `claude auth status --json`, `codex login status`; gemini has no way to ask.
-//! - **Fixes:** update the way it was installed (the node's own copy from `pm add` where it is, clients.rs); auth
+//! - **Fixes:** update the way it was installed (the node's own copy from `pm add` where it is, harnesses.rs); auth
 //!   only says where to sign in; restart puts away claude's idle resident sessions, since each run starts its own
-//!   client.
+//!   harness.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -19,16 +19,16 @@ use serde_json::{json, Value};
 
 use super::accounts::Login;
 use super::common::{argv, newer, short, version_in, Env, Fixed, Part, RunError};
-use crate::clientspec::Check;
+use crate::harnessspec::Check;
 
-/// How long a client has to say its version or whether it's signed in.
+/// How long a harness has to say its version or whether it's signed in.
 const ASK: Duration = Duration::from_secs(30);
 /// How long an update may take.
 const UPDATE: Duration = Duration::from_secs(900);
 
 /// How each signs in, run on its machine (health.py's SIGN_IN; its spec says).
 fn sign_in(name: &str) -> &str {
-    crate::clientspec::named(name).map_or(name, |s| s.sign_in().how)
+    crate::harnessspec::named(name).map_or(name, |s| s.sign_in().how)
 }
 
 /// Where a program really is, its links followed (os.path.realpath).
@@ -36,7 +36,7 @@ fn real(path: &Path) -> String {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
 }
 
-/// How a client was installed, from where its program really is: ("cask", token), ("formula", name),
+/// How a harness was installed, from where its program really is: ("cask", token), ("formula", name),
 /// ("npm", package), ("native", None) for Claude's own installer, ("nix", None) or ("other", None).
 pub fn installed_how(path: &Path) -> (&'static str, Option<String>) {
     static RE: OnceLock<[Regex; 3]> = OnceLock::new();
@@ -59,7 +59,7 @@ pub fn installed_how(path: &Path) -> (&'static str, Option<String>) {
     }
 }
 
-/// An npm-installed client's version, from its package.json, without starting it.
+/// An npm-installed harness's version, from its package.json, without starting it.
 pub fn npm_version(path: &Path, pkg: &str) -> Option<String> {
     let real = real(path);
     let dir = format!("/node_modules/{pkg}/");
@@ -68,7 +68,7 @@ pub fn npm_version(path: &Path, pkg: &str) -> Option<String> {
     short(&serde_json::from_str::<Value>(&text).ok()?["version"], 64)
 }
 
-/// What checking a client finds, before asking whether it's signed in.
+/// What checking a harness finds, before asking whether it's signed in.
 struct Seen {
     path: PathBuf,
     version: Option<String>,
@@ -77,7 +77,7 @@ struct Seen {
     why: Vec<String>,
 }
 
-/// A client's program here, when there is one.
+/// A harness's program here, when there is one.
 fn installed(env: &Env, name: &str) -> Option<PathBuf> {
     env.find(name).filter(|p| p.exists())
 }
@@ -104,7 +104,7 @@ fn look(env: &Env, name: &str) -> Option<Seen> {
     if version.is_none() && state == "ok" {
         state = "unknown";
     }
-    let npm = crate::clients::named(name).map_or("", |c| c.npm);
+    let npm = crate::harnesses::named(name).map_or("", |c| c.npm);
     let latest = match how {
         "native" | "other" => env.registry.latest("npm", npm),
         "nix" => None,
@@ -124,20 +124,20 @@ fn claude_login(env: &Env, path: &Path) -> Option<Login> {
 /// vendor, or how the person installed theirs.
 fn from(env: &Env, name: &str, path: &Path) -> String {
     let how = installed_how(path).0;
-    match crate::clients::named(name) {
+    match crate::harnesses::named(name) {
         // a copy `pm add` made with npm before the node had its own Node.js
-        Some(c) if env.clients.is_ours(path) && how == "npm" && !matches!(c.source, crate::clients::Source::Npm { .. }) => {
+        Some(c) if env.harnesses.is_ours(path) && how == "npm" && !matches!(c.source, crate::harnesses::Source::Npm { .. }) => {
             "from npm, installed by the node".into()
         }
-        Some(c) if env.clients.is_ours(path) => format!("from {}", crate::clients::source_said(c)),
+        Some(c) if env.harnesses.is_ours(path) => format!("from {}", crate::harnesses::source_said(c)),
         _ if how == "other" => "installed by hand".into(),
-        _ => format!("from {}", crate::clients::how_said(how)),
+        _ => format!("from {}", crate::harnesses::how_said(how)),
     }
 }
 
 /// None when it can't say (and gemini never can), as its spec checks.
 fn signed_in(env: &Env, name: &str, path: &Path, login: &mut Option<Login>) -> Option<bool> {
-    match crate::clientspec::named(name)?.sign_in().check {
+    match crate::harnessspec::named(name)?.sign_in().check {
         Check::ClaudeAuth => {
             *login = claude_login(env, path);
             login.as_ref().map(|l| l.logged_in)
@@ -160,7 +160,7 @@ fn part(env: &Env, name: &str, login: &mut Option<Login>) -> Option<Part> {
     }
     why.push(from(env, name, &path));
     Some(
-        Part::new(format!("client/{name}"), "client")
+        Part::new(format!("harness/{name}"), "harness")
             .name(name)
             .version(version)
             .latest(latest)
@@ -170,7 +170,7 @@ fn part(env: &Env, name: &str, login: &mut Option<Login>) -> Option<Part> {
     )
 }
 
-/// `client/claude`, `client/codex`, `client/gemini`: each one installed here.
+/// `harness/claude`, `harness/codex`, `harness/gemini`: each one installed here.
 #[cfg(test)]
 pub fn parts(env: &Env) -> Vec<Part> {
     parts_and_login(env).0
@@ -180,7 +180,7 @@ pub fn parts(env: &Env) -> Vec<Part> {
 /// (None without claude, or when it couldn't say), for accounts.rs.
 pub fn parts_and_login(env: &Env) -> (Vec<Part>, Option<Login>) {
     let mut login = None;
-    let parts = crate::clients::all().filter_map(|c| part(env, c.name, &mut login)).collect();
+    let parts = crate::harnesses::all().filter_map(|c| part(env, c.name, &mut login)).collect();
     (parts, login)
 }
 
@@ -188,20 +188,20 @@ fn sessions(n: usize) -> String {
     format!("{n} open session{}", if n == 1 { "" } else { "s" })
 }
 
-/// `health.fix` for `client/<name>` (or `<name>`): update, auth or restart. `renew` puts away the open
+/// `health.fix` for `harness/<name>` (or `<name>`): update, auth or restart. `renew` puts away the open
 /// resident sessions (to resume on a new claude) and says how many.
 pub fn fix(env: &Env, name: &str, action: &str, renew: &dyn Fn() -> usize) -> Fixed {
-    let name = name.strip_prefix("client/").unwrap_or(name);
+    let name = name.strip_prefix("harness/").unwrap_or(name);
     let m = &env.machine;
-    if crate::clients::named(name).is_none() {
-        return Err(format!("{m} has no part \"client/{name}\""));
+    if crate::harnesses::named(name).is_none() {
+        return Err(format!("{m} has no part \"harness/{name}\""));
     }
     let path = installed(env, name).ok_or_else(|| format!("{name} isn't installed on {m}"))?;
     match action {
         "auth" => Ok((format!("Sign in on {m}: run `{}` there", sign_in(name)), Some(json!({"on_machine": m})))),
         "restart" => {
             // its resident sessions, put away to resume on the new one
-            let n = if crate::clientspec::named(name).is_some_and(|s| s.resident()) { renew() } else { 0 };
+            let n = if crate::harnessspec::named(name).is_some_and(|s| s.resident()) { renew() } else { 0 };
             if n == 0 {
                 return Err(format!(
                     "{name} has nothing running to restart: each run starts its own, so an update counts from the next run"
@@ -220,11 +220,11 @@ fn update(env: &Env, name: &str, path: &Path, renew: &dyn Fn() -> usize) -> Fixe
     let (how, pkg) = installed_how(path);
     let pkg = pkg.unwrap_or_default();
     let before = look(env, name).ok_or_else(|| format!("{name} isn't installed on {m}"))?;
-    // the node's own copy (`pm add`, clients.rs) from its vendor again, where it is: never with the machine's npm or
+    // the node's own copy (`pm add`, harnesses.rs) from its vendor again, where it is: never with the machine's npm or
     // brew, nor into npm's global folder
-    if Path::new(&real(path)).starts_with(real(&env.clients.dir)) {
-        let mine = crate::clients::Search { path: vec![], usual: vec![], claude: None, ..env.clients.clone() };
-        crate::clients::upgrade(&mine, name, m)?;
+    if Path::new(&real(path)).starts_with(real(&env.harnesses.dir)) {
+        let mine = crate::harnesses::Search { path: vec![], usual: vec![], claude: None, ..env.harnesses.clone() };
+        crate::harnesses::upgrade(&mine, name, m)?;
         return updated(env, name, before.version, renew);
     }
     let cmd = match how {
@@ -257,8 +257,8 @@ fn updated(env: &Env, name: &str, before: Option<String>, renew: &dyn Fn() -> us
         return Ok((format!("{name} stays at {}: nothing newer could be installed yet", v(&after)), None));
     }
     let mut said = format!("{name} {} → {} on {m}", v(&before), v(&after));
-    // resident sessions keep the client they started with: idle ones go, to resume on this one
-    let n = if crate::clientspec::named(name).is_some_and(|s| s.resident()) { renew() } else { 0 };
+    // resident sessions keep the harness they started with: idle ones go, to resume on this one
+    let n = if crate::harnessspec::named(name).is_some_and(|s| s.resident()) { renew() } else { 0 };
     if n > 0 {
         said += &format!("; {} put away, to resume on it", sessions(n));
     }
@@ -293,7 +293,7 @@ mod tests {
 
     /// Like the Mac: claude and codex from Homebrew casks, gemini from npm, brew and npm on PATH.
     fn machine(tag: &str, runner: Arc<dyn Runner>) -> Env {
-        let mut env = test_env(&format!("clients-{tag}"), runner, &["brew", "npm"], latest());
+        let mut env = test_env(&format!("harnesses-{tag}"), runner, &["brew", "npm"], latest());
         env.claude = Some(link(&env, "opt/homebrew/Caskroom/claude-code@latest/2.1.284/claude", "claude"));
         link(&env, "opt/homebrew/Caskroom/codex/0.154.0/bin/codex", "codex");
         let pkg = env.home.join("opt/homebrew/lib/node_modules/@google/gemini-cli");
@@ -315,8 +315,8 @@ mod tests {
     }
 
     #[test]
-    fn how_a_client_was_installed() {
-        let env = test_env("clients-how", Arc::new(Fake::new(&[])), &[], json!({}));
+    fn how_a_harness_was_installed() {
+        let env = test_env("harnesses-how", Arc::new(Fake::new(&[])), &[], json!({}));
         let at = |real: &str, name: &str| installed_how(&link(&env, real, name));
         let cask = at("opt/homebrew/Caskroom/claude-code@latest/2.1.284/claude", "a");
         assert_eq!(cask, ("cask", Some("claude-code@latest".into())));
@@ -338,22 +338,22 @@ mod tests {
     }
 
     #[test]
-    fn a_check_says_each_client_s_version_and_what_it_needs() {
+    fn a_check_says_each_harness_s_version_and_what_it_needs() {
         let fake = Arc::new(Fake::new(&SIGNED_IN));
         let env = machine("check", fake.clone());
         let got = by_id(parts(&env));
         assert_eq!(got.len(), 3);
         assert_eq!(
-            got["client/claude"].value(),
-            json!({"id": "client/claude", "kind": "client", "name": "claude", "parent": null,
+            got["harness/claude"].value(),
+            json!({"id": "harness/claude", "kind": "harness", "name": "claude", "parent": null,
                    "version": "2.1.284", "latest": "2.1.289", "state": "ok", "needs": ["update"],
                    "why": "2.1.289 is out; from a Homebrew cask", "for": null})
         );
         // a cask's version, without its build suffix
-        let codex = &got["client/codex"];
+        let codex = &got["harness/codex"];
         assert_eq!((codex.version.as_deref(), codex.latest.as_deref()), (Some("0.154.0"), Some("0.154.0")));
         assert_eq!((codex.needs.len(), codex.why.as_deref()), (0, Some("from a Homebrew cask")));
-        let gemini = &got["client/gemini"];
+        let gemini = &got["harness/gemini"];
         assert_eq!((gemini.version.as_deref(), gemini.latest.as_deref()), (Some("0.3.2"), Some("0.62.0")));
         assert_eq!(gemini.needs, ["update"]);
         // npm's version without starting it, and gemini can't say whether it's signed in
@@ -364,10 +364,10 @@ mod tests {
     }
 
     #[test]
-    fn only_installed_clients_are_parts() {
+    fn only_installed_harnesses_are_parts() {
         let fake = Arc::new(Fake::new(&SIGNED_IN));
-        let mut env = test_env("clients-none", fake.clone(), &["codex"], latest());
-        assert_eq!(parts(&env).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["client/codex"]);
+        let mut env = test_env("harnesses-none", fake.clone(), &["codex"], latest());
+        assert_eq!(parts(&env).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["harness/codex"]);
         assert_eq!(fake.calls(), ["codex --version", "codex login status"]);
         env.claude = Some(env.home.join("bin/gone"));
         assert_eq!(parts(&env).len(), 1, "a claude that isn't there isn't a part");
@@ -375,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn a_client_signed_out_needs_a_sign_in_on_its_machine() {
+    fn a_harness_signed_out_needs_a_sign_in_on_its_machine() {
         let fake = Arc::new(Fake::new(&[
             ("claude --version", 0, "2.1.284 (Claude Code)"),
             ("claude auth status --json", 1, r#"{"loggedIn": false}"#),
@@ -384,40 +384,40 @@ mod tests {
         ]));
         let env = machine("signed-out", fake);
         let got = by_id(parts(&env));
-        let claude = &got["client/claude"];
+        let claude = &got["harness/claude"];
         assert_eq!(claude.needs, ["update", "auth"]);
         assert_eq!(
             claude.why.as_deref(),
             Some("2.1.289 is out; not signed in: run `claude auth login` on studio; from a Homebrew cask")
         );
-        assert_eq!(got["client/codex"].needs, ["auth"]);
+        assert_eq!(got["harness/codex"].needs, ["auth"]);
         assert_eq!(
-            got["client/codex"].why.as_deref(),
+            got["harness/codex"].why.as_deref(),
             Some("not signed in: run `codex login` on studio; from a Homebrew cask")
         );
-        assert_eq!(got["client/gemini"].needs, ["update"], "gemini can't say");
+        assert_eq!(got["harness/gemini"].needs, ["update"], "gemini can't say");
 
-        let (msg, result) = fix(&env, "client/claude", "auth", &|| 0).unwrap();
+        let (msg, result) = fix(&env, "harness/claude", "auth", &|| 0).unwrap();
         assert_eq!(msg, "Sign in on studio: run `claude auth login` there");
         assert_eq!(result, Some(json!({"on_machine": "studio"})));
         assert_eq!(fix(&env, "codex", "auth", &|| 0).unwrap().0, "Sign in on studio: run `codex login` there");
     }
 
     #[test]
-    fn a_client_that_doesnt_answer() {
+    fn a_harness_that_doesnt_answer() {
         let mut fake = Fake::new(&[("claude auth status --json", 0, "not json"), ("codex login status", 0, "")]);
         fake.answers.push(("claude --version".into(), Err(RunError::TimedOut)));
         fake.answers.push(("codex --version".into(), Err(RunError::Failed("Permission denied".into()))));
         let env = machine("silent", Arc::new(fake));
         let got = by_id(parts(&env));
         // no version, so nothing to compare; and it can't tell whether it's signed in
-        let claude = &got["client/claude"];
+        let claude = &got["harness/claude"];
         assert_eq!((claude.state.as_str(), claude.version.as_deref()), ("unknown", None));
         assert_eq!(
             (claude.needs.len(), claude.why.as_deref()),
             (0, Some("didn't say its version in 30 s; from a Homebrew cask"))
         );
-        let codex = &got["client/codex"];
+        let codex = &got["harness/codex"];
         assert_eq!(
             (codex.state.as_str(), codex.why.as_deref()),
             ("failing", Some("can't run ~/bin/codex: Permission denied; from a Homebrew cask"))
@@ -451,9 +451,9 @@ mod tests {
     }
 
     #[test]
-    fn updating_a_client_uses_how_it_was_installed() {
+    fn updating_a_harness_uses_how_it_was_installed() {
         let (runner, env) = upgrades("update");
-        let (msg, result) = fix(&env, "client/claude", "update", &|| 0).unwrap();
+        let (msg, result) = fix(&env, "harness/claude", "update", &|| 0).unwrap();
         assert_eq!(msg, "claude 2.1.284 → 2.1.289 on studio");
         assert_eq!(result, Some(json!({"version": "2.1.289"})));
         // its version before and after, and no sign-in check
@@ -461,7 +461,7 @@ mod tests {
             runner.fake.calls(),
             ["claude --version", "brew upgrade --cask claude-code@latest", "claude --version"]
         );
-        assert!(fix(&env, "client/claude", "restart", &|| 0).unwrap_err().contains("nothing running to restart"));
+        assert!(fix(&env, "harness/claude", "restart", &|| 0).unwrap_err().contains("nothing running to restart"));
     }
 
     #[test]
@@ -504,11 +504,11 @@ mod tests {
 
     #[test]
     fn the_node_s_own_copy_is_updated_from_its_vendor_never_with_the_machine_s_npm() {
-        // `pm add gemini` put it in the node's folder (clients.rs): the node updates it there with its own Node.js
+        // `pm add gemini` put it in the node's folder (harnesses.rs): the node updates it there with its own Node.js
         // (here with nowhere to download that from), never with npm on this machine
         let fake = Arc::new(Fake::new(&SIGNED_IN));
-        let env = test_env("clients-ours", fake.clone(), &["npm"], latest());
-        let prefix = crate::clients::dir_in(&env.home).join("gemini");
+        let env = test_env("harnesses-ours", fake.clone(), &["npm"], latest());
+        let prefix = crate::harnesses::dir_in(&env.home).join("gemini");
         let pkg = prefix.join("lib/node_modules/@google/gemini-cli");
         std::fs::create_dir_all(&pkg).unwrap();
         std::fs::write(pkg.join("package.json"), r#"{"version": "0.3.2"}"#).unwrap();
@@ -516,7 +516,7 @@ mod tests {
         std::fs::create_dir_all(prefix.join("bin")).unwrap();
         std::os::unix::fs::symlink(pkg.join("index.js"), prefix.join("bin/gemini")).unwrap();
         std::os::unix::fs::symlink(prefix.join("bin/gemini"), env.home.join("bin/gemini")).unwrap();
-        let gemini = by_id(parts(&env)).remove("client/gemini").unwrap();
+        let gemini = by_id(parts(&env)).remove("harness/gemini").unwrap();
         assert_eq!(
             gemini.why.as_deref(),
             Some("0.62.0 is out; from npm on the node's own Node.js, installed by the node")
@@ -536,7 +536,7 @@ mod tests {
             ("claude --version", 0, "2.1.284 (Claude Code)"),
             ("claude update", 0, "Already up to date"),
         ]));
-        let mut env = test_env("clients-by-hand", fake.clone(), &[], latest());
+        let mut env = test_env("harnesses-by-hand", fake.clone(), &[], latest());
         let codex = link(&env, "usr/local/codex", "codex");
         let err = fix(&env, "codex", "update", &|| 0).unwrap_err();
         assert_eq!(err, format!("update codex by hand on studio: it's installed at {}", real(&codex)));
@@ -548,7 +548,7 @@ mod tests {
             .starts_with("update codex by hand on studio: it's installed at"));
         // Claude's own installer updates it, and its newest is npm's
         env.claude = Some(link(&env, ".local/share/claude/versions/2.1.284", "claude"));
-        assert_eq!(by_id(parts(&env))["client/claude"].latest.as_deref(), Some("2.1.290"));
+        assert_eq!(by_id(parts(&env))["harness/claude"].latest.as_deref(), Some("2.1.290"));
         assert_eq!(
             fix(&env, "claude", "update", &|| 0).unwrap().0,
             "claude stays at 2.1.284: nothing newer could be installed yet"
@@ -557,12 +557,12 @@ mod tests {
     }
 
     #[test]
-    fn only_clients_and_actions_it_knows() {
+    fn only_harnesses_and_actions_it_knows() {
         let env = machine("unknown", Arc::new(Fake::new(&SIGNED_IN)));
         assert_eq!(
             fix(&env, "claude", "rm -rf /", &|| 0).unwrap_err(),
             "no action \"rm -rf /\": update, auth or restart"
         );
-        assert_eq!(fix(&env, "client/aider", "update", &|| 0).unwrap_err(), "studio has no part \"client/aider\"");
+        assert_eq!(fix(&env, "harness/aider", "update", &|| 0).unwrap_err(), "studio has no part \"harness/aider\"");
     }
 }

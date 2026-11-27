@@ -15,7 +15,7 @@ SHELL = "the system's: a terminal's shell when the account names none"
 LANG = "the system's: passed on to terminals and resident sessions (`en_US.UTF-8` when unset) and extensions"
 LC_ALL = "the system's: passed on to extensions"
 TMPDIR = "the system's: passed on to terminals, resident sessions and extensions"
-TZ = "the system's: the zone a client's usage-limit reset time is in (limits.rs), else /etc/localtime's"
+TZ = "the system's: the zone a harness's usage-limit reset time is in (limits.rs), else /etc/localtime's"
 PYTHONUTF8 = "passed on to Python extensions"
 INVOCATION_ID = "set by systemd: the node runs as a service"
 XPC_SERVICE_NAME = "set by launchd: the node runs as a service"
@@ -547,18 +547,18 @@ doc = "The process that counts as the Pointman app being open on this machine (t
 source = "node/src/extensions/panes.rs"
 
 [[group.setting]]
-key = "POINTMAN_CLIENTS_IN"
+key = "POINTMAN_HARNESSES_IN"
 type = "path"
 default_doc = "PATH, Homebrew's and the usual folders, then the node's own copies"
 doc = "Where claude, codex and gemini are looked for, and nowhere else (tests): what `pointman list` shows and what `pointman add` sees installed."
-source = "node/src/clients.rs"
+source = "node/src/harnesses.rs"
 
 [[group.setting]]
-key = "POINTMAN_CLIENT_SOURCES"
+key = "POINTMAN_HARNESS_SOURCES"
 type = "path"
-default_doc = "each client's maker: Anthropic's native builds, OpenAI's releases on GitHub, nodejs.org"
-doc = "A folder of stand-ins the node installs clients from, in place of their makers (tests): `claude/` laid out as Anthropic's releases, `codex.json` as GitHub's answer, `node.tar.gz` and its `node.tar.gz.sha256`."
-source = "node/src/clients.rs"
+default_doc = "each harness's maker: Anthropic's native builds, OpenAI's releases on GitHub, nodejs.org"
+doc = "A folder of stand-ins the node installs harnesses from, in place of their makers (tests): `claude/` laid out as Anthropic's releases, `codex.json` as GitHub's answer, `node.tar.gz` and its `node.tar.gz.sha256`."
+source = "node/src/harnesses.rs"
 
 [[group.setting]]
 key = "POINTMAN_UV"
@@ -650,7 +650,7 @@ key = "XDG_DATA_HOME"
 type = "path"
 default = "~/.local/share"
 doc = "Where OpenCode keeps its sign-in: an OpenCode agent's runs get a private HOME and config but keep this data folder."
-source = "node/src/clientmanifest.rs"
+source = "node/src/harnessmanifest.rs"
 
 [[group.setting]]
 key = "XDG_BIN_HOME"

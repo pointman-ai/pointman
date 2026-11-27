@@ -1,8 +1,8 @@
-//! Golden tests for the coding clients the node runs agents on (AGC-16, thread 16150): for Claude Code and Codex CLI,
+//! Golden tests for the coding harnesses the node runs agents on (AGC-16, thread 16150): for Claude Code and Codex CLI,
 //! what each run is started with (its command line, environment, folder, MCP config, Codex's home and config.toml,
 //! what goes in on its input) and what the node makes of its stream (each step core hears, and how the run ended),
-//! pinned in tests/goldens/clients/<case>.json. The node runs a stand-in (tests/goldens/clients/fake_client.py) that
-//! replays recorded streams (streams/*.jsonl), never a real client, and its HOME is the scratch folder's.
+//! pinned in tests/goldens/harnesses/<case>.json. The node runs a stand-in (tests/goldens/harnesses/fake_harness.py) that
+//! replays recorded streams (streams/*.jsonl), never a real harness, and its HOME is the scratch folder's.
 //!
 //! The files say what the node does today: one that changes is a change in behaviour. `POINTMAN_GOLDEN_UPDATE=1`
 //! writes them again from what the node does now.
@@ -42,16 +42,16 @@ const API_KEYS: [&str; 7] = [
 const NOISE: [&str; 9] = ["_", "PWD", "OLDPWD", "SHLVL", "LC_CTYPE", "SDKROOT", "CPATH", "LIBRARY_PATH", "MANPATH"];
 
 fn goldens() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/clients")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/harnesses")
 }
 
-/// The stand-in, run by this test's own python3 by its whole path: the PATH the node gives a client may have none
+/// The stand-in, run by this test's own python3 by its whole path: the PATH the node gives a harness may have none
 /// (NixOS's: irohnix, thread 16150 [16453]).
 fn stand_in() -> String {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let python = std::env::split_paths(&path).map(|d| d.join("python3")).find(|p| p.is_file());
-    let python = python.expect("python3 on the test's PATH, for the stand-in client");
-    let text = std::fs::read_to_string(goldens().join("fake_client.py")).unwrap();
+    let python = python.expect("python3 on the test's PATH, for the stand-in harness");
+    let text = std::fs::read_to_string(goldens().join("fake_harness.py")).unwrap();
     text.replacen("#!/usr/bin/env python3", &format!("#!{}", python.display()), 1)
 }
 
@@ -72,15 +72,15 @@ struct Setup<'a> {
     handle: &'a str,
     /// node-allow.toml
     allow: &'a str,
-    /// The recorded stream each start of a client replays, in order.
+    /// The recorded stream each start of a harness replays, in order.
     plan: &'a [&'a str],
-    /// Behaviours installed in the node: one for every client with files (`--add-dir`), one for Codex only.
+    /// Behaviours installed in the node: one for every harness with files (`--add-dir`), one for Codex only.
     behaviours: bool,
     /// ~/.codex/config.toml, and an auth.json beside it
     codex_home: Option<&'a str>,
     /// The node's own flags besides these tests'.
     flags: &'a [&'a str],
-    /// Clients that are extensions (AGC-17): each id, its extension.toml and its program, which the stand-in plays.
+    /// Harnesses that are extensions (AGC-17): each id, its extension.toml and its program, which the stand-in plays.
     manifests: &'a [(&'a str, &'a str, &'a str)],
 }
 
@@ -126,7 +126,7 @@ impl Case {
         if s.behaviours {
             for (id, behaviour, skill) in [
                 ("careful", "[behavior]\nfiles = [\"refs\"]\n", "---\nname: careful\n---\nCheck twice."),
-                ("codexonly", "[behavior]\nclients = [\"codex\"]\n", "Codex only."),
+                ("codexonly", "[behavior]\nharnesses = [\"codex\"]\n", "Codex only."),
             ] {
                 let root = dir.path(&format!("extensions/{id}/0.1.0"));
                 std::fs::create_dir_all(root.join("refs")).unwrap();
@@ -145,13 +145,13 @@ impl Case {
         let mut env: Vec<(&str, PathBuf)> = vec![
             ("HOME", dir.path("home")),
             ("CODEX_HOME", dir.path("home/.codex")),
-            ("POINTMAN_CLIENTS_IN", dir.path("bin")),
+            ("POINTMAN_HARNESSES_IN", dir.path("bin")),
             ("POINTMAN_CODEX_SESSION", PathBuf::from("from-the-nodes-own-env")),
             // Claude Code's own folder in the scratch one: a resume looks there for its conversation open elsewhere
             ("CLAUDE_CONFIG_DIR", dir.path("home/.claude")),
         ];
-        env.extend(API_KEYS.map(|k| (k, PathBuf::from("must-not-reach-a-client"))));
-        // a client that's an extension says its own (AGC-17's toy): only its runs go without it
+        env.extend(API_KEYS.map(|k| (k, PathBuf::from("must-not-reach-a-harness"))));
+        // a harness that's an extension says its own (AGC-17's toy): only its runs go without it
         if s.tag == "opencode-wakes" {
             env.push(("XDG_DATA_HOME", dir.path("machine-data")));
         }
@@ -179,7 +179,7 @@ impl Case {
         let node = Node::start_with_env(&dir, &core.url(), TOKEN, &flags, &pairs);
         // the node's environment, as mock.rs starts it
         let mut base: BTreeMap<String, String> = std::env::vars().collect();
-        // POINTMAN_VIEW: an agent session runs with it off (PT-4), and the goldens record that a client gets it (MB-578)
+        // POINTMAN_VIEW: an agent session runs with it off (PT-4), and the goldens record that a harness gets it (MB-578)
         for k in ["XPC_SERVICE_NAME", "INVOCATION_ID", "MB_AGENT_CONFIG", "MB_AGENT_STATE", "POINTMAN_VIEW"] {
             base.remove(k);
         }
@@ -272,7 +272,7 @@ impl Case {
                 for k in self.env.keys().filter(|k| !env.contains_key(*k) && !noise(k)) {
                     changed.insert(k.clone(), Value::Null);
                 }
-                json!({"client": c["client"], "args": args, "cwd": c["cwd"], "env": changed})
+                json!({"harness": c["harness"], "args": args, "cwd": c["cwd"], "env": changed})
             })
             .collect()
     }
@@ -376,8 +376,8 @@ fn path_of(path: &str) -> String {
     path.split(':').filter(|d| !nix(d)).collect::<Vec<_>>().join(":")
 }
 
-fn wake(handle: &str, run: i64, client: &str, work: &Path, session: (&str, &str), prompt: &str) -> Value {
-    json!({"run_id": run, "handle": handle, "channel": 2800, "folder": work, "client": client,
+fn wake(handle: &str, run: i64, harness: &str, work: &Path, session: (&str, &str), prompt: &str) -> Value {
+    json!({"run_id": run, "handle": handle, "channel": 2800, "folder": work, "harness": harness,
            "session": {"id": session.0, "how": session.1}, "prompt": prompt, "resident": false})
 }
 
@@ -569,30 +569,30 @@ async fn claude_resident_session_new() {
     c.check("claude-resident-new", json!({"wake": woke, "session": session, "mcp": mcp, "stop": stopped}));
 }
 
-/// A text client that ships as an extension (AGC-17): `toy`, all of it from its manifest's `[client]`.
+/// A text harness that ships as an extension (AGC-17): `toy`, all of it from its manifest's `[harness]`.
 const TOY: &str = r#"[extension]
 id = "toy"
 name = "Toy CLI"
 version = "0.1.0"
 publisher = "aurelio"
-summary = "A stand-in coding client that prints its answer."
+summary = "A stand-in coding harness that prints its answer."
 
-[client]
+[harness]
 binaries = ["toy"]
 protocol = "text"
 home_env = "TOY_HOME"
 api_keys = ["TOY_API_KEY"]
 
-[client.install]
+[harness.install]
 from = "binary"
 url = "https://toy.example/{platform}/toy"
 sha256 = { darwin-arm64 = "6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5" }
 
-[client.sign_in]
+[harness.sign_in]
 how = "toy login"
 check = ["auth", "status"]
 
-[client.run]
+[harness.run]
 args = ["run", "{permissions}", "{model}", "{add_dirs}", "{session}", "{instructions}", "--home={home}", "{prompt}"]
 model = ["--model", "{value}"]
 add_dir = ["--read", "{value}"]
@@ -600,54 +600,54 @@ new_session = ["--session", "{value}"]
 resume = ["--continue", "{value}"]
 permissions = { auto = ["--yes"], plan = ["--plan"] }
 
-[client.mcp]
+[harness.mcp]
 via = "config-file"
 file = "mcp.json"
 key = "servers"
 rename = { headers = "http_headers" }
 drop = ["type"]
 
-[client.instructions]
+[harness.instructions]
 via = "flag"
 args = ["--system", "{value}"]
 
-[client.limits]
+[harness.limits]
 words = ["(?i)toy quota spent"]
 "#;
 
-/// A client on Claude Code's stream-json that ships as an extension (AGC-17): `kin`.
+/// A harness on Claude Code's stream-json that ships as an extension (AGC-17): `kin`.
 const KIN: &str = r#"[extension]
 id = "kin"
 name = "Kin Code"
 version = "0.1.0"
 publisher = "aurelio"
-summary = "A stand-in coding client that speaks Claude Code's stream-json."
+summary = "A stand-in coding harness that speaks Claude Code's stream-json."
 
-[client]
+[harness]
 binaries = ["kin"]
 protocol = "claude-stream"
 
-[client.install]
+[harness.install]
 from = "npm"
 package = "kin-code"
 
-[client.run]
+[harness.run]
 args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "{model}", "{session}", "{mcp}"]
 prompt = "stdin"
 model = ["--model", "{value}"]
 new_session = ["--session-id", "{value}"]
 resume = ["--resume", "{value}"]
 
-[client.mcp]
+[harness.mcp]
 via = "flag"
 args = ["--mcp-config", "{value}"]
 "#;
 
-/// A text client that's an extension (AGC-17): its command line from `run.args`, the node's permission mode, model,
+/// A text harness that's an extension (AGC-17): its command line from `run.args`, the node's permission mode, model,
 /// folders, session and guidance in its words, its own home with its MCP config, its API key kept out, its answer as
 /// what it printed, and its own words for its usage limit.
 #[tokio::test]
-async fn manifest_text_client_runs_as_its_manifest_says() {
+async fn manifest_text_harness_runs_as_its_manifest_says() {
     let mut c = Case::start(Setup {
         tag: "gold-toy",
         handle: "toyer",
@@ -678,10 +678,10 @@ async fn manifest_text_client_runs_as_its_manifest_says() {
     c.check("manifest-text", got);
 }
 
-/// A client on Claude Code's stream-json that's an extension (AGC-17): its command line from `run.args`, the node's
+/// A harness on Claude Code's stream-json that's an extension (AGC-17): its command line from `run.args`, the node's
 /// MCP file by its flag, and its stream read as Claude Code's is, step for step.
 #[tokio::test]
-async fn manifest_claude_stream_client_runs_as_claude_code_reads() {
+async fn manifest_claude_stream_harness_runs_as_claude_code_reads() {
     let mut c = Case::start(Setup {
         tag: "gold-kin",
         handle: "kinny",
@@ -725,14 +725,14 @@ async fn manifest_opencode_runs_once_per_wake_and_resumes_its_own_session() {
 id = "opencode"
 name = "OpenCode"
 version = "0.1.0"
-[client]
+[harness]
 binaries = ["opencode"]
 protocol = "opencode-stream"
 home_env = "HOME"
-[client.install]
+[harness.install]
 from = "npm"
 package = "opencode-fixture"
-[client.run]
+[harness.run]
 args = ["run", "--standalone", "--format", "json", "{session}", "--auto", "{model}", "{prompt}"]
 model = ["-m", "{value}"]
 new_session = ["--session", "{value}"]
@@ -796,21 +796,21 @@ async fn manifest_vibe_runs_once_per_wake_resumes_its_session_and_ends_from_its_
 id = "vibe"
 name = "Mistral Vibe"
 version = "0.1.0"
-[client]
+[harness]
 binaries = ["vibe"]
 protocol = "vibe-stream"
 home_env = "HOME"
 api_keys = ["MISTRAL_API_KEY"]
-[client.install]
+[harness.install]
 from = "pypi"
 package = "vibe-fixture"
-[client.run]
+[harness.run]
 args = ["-p", "{prompt}", "--output", "streaming", "--output-dir", "{home}/.vibe/run", "--trust", "{session}", "{model}", "{permissions}"]
 resume = ["--resume", "{value}"]
 model = ["--model", "{value}"]
-[client.run.env]
+[harness.run.env]
 VIBE_HOME = "{home}/.vibe"
-[client.run.permissions]
+[harness.run.permissions]
 default = ["--agent", "auto-approve"]
 auto = ["--agent", "auto-approve"]
 "#;

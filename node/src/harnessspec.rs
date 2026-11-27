@@ -1,12 +1,12 @@
-//! One spec per coding client agents run on (AGC-16, thread 16150): everything the node does differently for Claude
-//! Code, Codex CLI or Gemini CLI, it asks that client's [`ClientSpec`], never `client == "claude"`. A client built into
-//! the node is its spec and a line in [`BUILT_IN`]; any other ships as an extension whose `[client]` says it (AGC-17,
-//! clientmanifest.rs), and is the same trait read from that.
+//! One spec per coding harness agents run on (AGC-16, thread 16150): everything the node does differently for Claude
+//! Code, Codex CLI or Gemini CLI, it asks that harness's [`HarnessSpec`], never `harness == "claude"`. A harness built into
+//! the node is its spec and a line in [`BUILT_IN`]; any other ships as an extension whose `[harness]` says it (AGC-17,
+//! harnessmanifest.rs), and is the same trait read from that.
 //!
-//! - **A trait, not a table:** a client's command line, the config it reads and its stream are code (Codex's
+//! - **A trait, not a table:** a harness's command line, the config it reads and its stream are code (Codex's
 //!   config.toml, Claude Code's `--settings`, Codex's turn-at-a-time keeper), so a table would hold functions anyway.
-//!   A client described by data (AGC-17's manifest) is one more implementation of it, and nothing that asks can tell.
-//! - **What it owns:** where the node gets it and its program's names ([`ClientSpec::client`]), its sign-in check, its
+//!   A harness described by data (AGC-17's manifest) is one more implementation of it, and nothing that asks can tell.
+//! - **What it owns:** where the node gets it and its program's names ([`HarnessSpec::harness`]), its sign-in check, its
 //!   command line and environment for a run and a resident session, what its stream says as common [`Event`]s, how
 //!   its session resumes, how MCP servers reach it ([`McpVia`]), its permission mode (in its command line), its limits,
 //!   and what it can do: resident sessions with the board's channel, Claude Code's hooks, telemetry, carrying on.
@@ -15,47 +15,47 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::clients::{Client, Search};
+use crate::harnesses::{Harness, Search};
 use crate::wakes::Wake;
 
-/// The client an agent runs on when nothing says which (a core from before clients, agent.toml without a `type`).
+/// The harness an agent runs on when no harness is specified.
 pub const DEFAULT: &str = "claude";
 
-/// The clients built into the node, by their specs.
-pub static BUILT_IN: [&dyn ClientSpec; 3] = [&crate::claude::Claude, &crate::codex::Codex, &crate::gemini::Gemini];
+/// The harnesses built into the node, by their specs.
+pub static BUILT_IN: [&dyn HarnessSpec; 3] = [&crate::claude::Claude, &crate::codex::Codex, &crate::gemini::Gemini];
 
-/// Every client the node knows: the built-in ones, then each installed here as an extension with a `[client]`.
-pub fn all() -> Vec<&'static dyn ClientSpec> {
-    BUILT_IN.iter().copied().chain(crate::clientmanifest::installed()).collect()
+/// Every harness the node knows: the built-in ones, then each installed here as an extension with a `[harness]`.
+pub fn all() -> Vec<&'static dyn HarnessSpec> {
+    BUILT_IN.iter().copied().chain(crate::harnessmanifest::installed()).collect()
 }
 
-pub fn named(name: &str) -> Option<&'static dyn ClientSpec> {
+pub fn named(name: &str) -> Option<&'static dyn HarnessSpec> {
     BUILT_IN
         .iter()
         .copied()
-        .find(|s| s.client().name == name)
-        .or_else(|| crate::clientmanifest::installed().into_iter().find(|s| s.client().name == name))
+        .find(|s| s.harness().name == name)
+        .or_else(|| crate::harnessmanifest::installed().into_iter().find(|s| s.harness().name == name))
 }
 
-/// Resolve an installed client extension or a built-in spec. Unknown ids name the command that adds them.
-pub fn resolve(name: &str) -> Result<&'static dyn ClientSpec, String> {
-    named(name).ok_or_else(|| format!("no client called {name} here: `pm add {name}`"))
+/// Resolve an installed harness extension or a built-in spec. Unknown ids name the command that adds them.
+pub fn resolve(name: &str) -> Result<&'static dyn HarnessSpec, String> {
+    named(name).ok_or_else(|| format!("no harness called {name} here: `pm add {name}`"))
 }
 
 /// A spawn or wake needs a spec whose protocol this node can run.
-pub fn runnable(name: &str) -> Result<&'static dyn ClientSpec, String> {
+pub fn runnable(name: &str) -> Result<&'static dyn HarnessSpec, String> {
     let spec = resolve(name)?;
     if !spec.runs() {
         return Err(format!(
             "{} agents don't run on nodes yet: they run {}",
-            spec.client().label,
-            crate::clients::runs().join(", ")
+            spec.harness().label,
+            crate::harnesses::runs().join(", ")
         ));
     }
     Ok(spec)
 }
 
-/// How a client's runs talk, which is code in the node: the rest of a client can be data (clientmanifest.rs).
+/// How a harness's runs talk, which is code in the node: the rest of a harness can be data (harnessmanifest.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Protocol {
@@ -113,7 +113,7 @@ impl Protocol {
 mod protocol_tests {
     use super::Protocol;
     #[test]
-    fn opencode_native_session_is_stable_and_reversible_without_changing_other_clients() {
+    fn opencode_native_session_is_stable_and_reversible_without_changing_other_harnesses() {
         let id = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
         let native = Protocol::OpencodeStream.native_session(id);
         assert_eq!(native, format!("ses_{id}"));
@@ -124,18 +124,18 @@ mod protocol_tests {
     }
 }
 
-/// How MCP servers reach a client's sessions.
+/// How MCP servers reach a harness's sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpVia {
     /// The node's MCP config for the agent (`mcp/<handle>.json`, owner-only, wakes.rs), named on its command line.
     File,
-    /// Its own config in the agent's own home ([`ClientSpec::agent_home`]), which its spec writes.
+    /// Its own config in the agent's own home ([`HarnessSpec::agent_home`]), which its spec writes.
     Home,
     /// None: the node doesn't run it.
     None,
 }
 
-/// How a person signs a client in, and how health asks whether it is.
+/// How a person signs a harness in, and how health asks whether it is.
 pub struct SignIn {
     /// What to run on its machine: `codex login`.
     pub how: &'static str,
@@ -151,10 +151,10 @@ pub enum Check {
     ClaudeAuth,
 }
 
-/// What the node made ready for one of an agent's sessions, for its client to start it with.
+/// What the node made ready for one of an agent's sessions, for its harness to start it with.
 pub struct Session<'a> {
     pub wake: &'a Wake,
-    /// Its program (clients.rs).
+    /// Its program (harnesses.rs).
     pub bin: &'a Path,
     /// The node's own state folder.
     pub state_dir: &'a Path,
@@ -162,10 +162,10 @@ pub struct Session<'a> {
     pub servers: &'a Value,
     /// The node's MCP config file for it ([`McpVia::File`]).
     pub mcp_file: Option<&'a Path>,
-    /// The node's `--settings` for it, and whether it's kept to its MCP config alone ([`ClientSpec::hooks`]).
+    /// The node's `--settings` for it, and whether it's kept to its MCP config alone ([`HarnessSpec::hooks`]).
     pub settings: Option<(&'a Value, bool)>,
     /// The prompt as core sent it, before the node added its guidance (persona, notes, behaviours) after it, and that
-    /// guidance: the wake's prompt is both, for a client that takes its instructions with the prompt.
+    /// guidance: the wake's prompt is both, for a harness that takes its instructions with the prompt.
     pub asked: &'a str,
     pub guidance: &'a str,
 }
@@ -178,7 +178,7 @@ pub struct CommandLine {
     pub prompt: Option<String>,
 }
 
-/// What a client's stream says, whichever client it is.
+/// What a harness's stream says, whichever harness it is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Its session began, with the id it gave it (Claude Code's session, Codex's thread).
@@ -188,7 +188,7 @@ pub enum Event {
     /// A step: a tool it uses, in a few words when it has them ("working on X").
     ToolUse { activity: Option<String> },
     /// It asks to use a tool.
-    #[allow(dead_code)] // no client asks in a run yet: Claude Code's come by its hooks, and Codex is told never to
+    #[allow(dead_code)] // no harness asks in a run yet: Claude Code's come by its hooks, and Codex is told never to
     PermissionRequest { tool: String },
     /// Its account's limits as it reported them (Claude Code's `rate_limit_event`).
     Limit { info: Value },
@@ -248,17 +248,17 @@ impl Outcome {
     }
 }
 
-/// One coding client: what the node does with it that isn't what it does with every other.
-pub trait ClientSpec: Sync {
+/// One coding harness: what the node does with it that isn't what it does with every other.
+pub trait HarnessSpec: Sync {
     /// Its name (the agent type, and its program's), npm's package for it, what it's called and where the node
-    /// gets it (clients.rs).
-    fn client(&self) -> &'static Client;
+    /// gets it (harnesses.rs).
+    fn harness(&self) -> &'static Harness;
 
-    /// A client-owned key, opened at each run start. Values never belong in saved launch metadata.
-    fn client_key(&self) -> Option<&crate::clientmanifest::Key> {
+    /// A harness-owned key, opened at each run start. Values never belong in saved launch metadata.
+    fn harness_key(&self) -> Option<&crate::harnessmanifest::Key> {
         None
     }
-    fn apply_client_key(
+    fn apply_harness_key(
         &self,
         _state: &Path,
         _handle: &str,
@@ -286,7 +286,7 @@ pub trait ClientSpec: Sync {
         None
     }
 
-    /// What a run never takes from the node's own environment: its vendor's API keys (runs are on the client's own
+    /// What a run never takes from the node's own environment: its vendor's API keys (runs are on the harness's own
     /// login), and what the node gives each agent's runs itself.
     fn not_inherited(&self) -> &'static [&'static str] {
         &[]
@@ -342,8 +342,8 @@ pub trait ClientSpec: Sync {
     /// How MCP servers reach it.
     fn mcp(&self) -> McpVia;
 
-    /// How its runs talk. The catalogue's entries for the built-in clients are checked against it
-    /// (clientmanifest.rs's tests); the ACP host (AGC-35) is what takes `acp`.
+    /// How its runs talk. The catalogue's entries for the built-in harnesses are checked against it
+    /// (harnessmanifest.rs's tests); the ACP host (AGC-35) is what takes `acp`.
     #[cfg_attr(not(test), allow(dead_code))]
     fn protocol(&self) -> Protocol;
 
@@ -352,16 +352,16 @@ pub trait ClientSpec: Sync {
         false
     }
 
-    /// The extensions folder its manifest is in, for a client that isn't built in: its keeper reads it there.
+    /// The extensions folder its manifest is in, for a harness that isn't built in: its keeper reads it there.
     fn manifest_dir(&self) -> Option<&Path> {
         None
     }
 
-    /// Its command line and environment for a session: as a resident session starts ([`ClientSpec::run_argv`] makes
+    /// Its command line and environment for a session: as a resident session starts ([`HarnessSpec::run_argv`] makes
     /// a run's from it). Its permission mode is in it, from the wake's.
     fn command(&self, s: &Session<'_>) -> Result<CommandLine, String>;
 
-    /// A headless run's command line, from [`ClientSpec::command`]'s.
+    /// A headless run's command line, from [`HarnessSpec::command`]'s.
     fn run_argv(&self, argv: Vec<String>) -> Vec<String> {
         argv
     }
@@ -383,9 +383,9 @@ pub trait ClientSpec: Sync {
     /// What one line of its run's output says.
     fn events(&self, line: &str) -> Vec<Event>;
 
-    /// A live session's command line, from its run's ([`ClientSpec::run_argv`]): its words as they stream, the system
+    /// A live session's command line, from its run's ([`HarnessSpec::run_argv`]): its words as they stream, the system
     /// prompt's addition in `system_file` (taken afresh on a resumed session) and its `effort`. None: it can't join a
-    /// call ([`ClientSpec::live`]).
+    /// call ([`HarnessSpec::live`]).
     fn live_argv(&self, _run: Vec<String>, _system_file: Option<&Path>, _effort: Option<&str>) -> Option<Vec<String>> {
         None
     }
@@ -437,7 +437,7 @@ pub trait ClientSpec: Sync {
     }
 
     /// The agent's own home for it (Codex's), where it keeps the agent's sessions: kept through a despawn and
-    /// renamed with the agent; its [`ClientSpec::home_secrets`] go then.
+    /// renamed with the agent; its [`HarnessSpec::home_secrets`] go then.
     fn agent_home(&self, _state: &Path, _handle: &str) -> Option<PathBuf> {
         None
     }

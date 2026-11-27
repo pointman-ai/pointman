@@ -94,7 +94,7 @@ def extension(root: Path, ext_id: str, toml: str, files: dict[str, str]) -> None
 def behaviour(root: Path, ext_id: str, name: str, version: str) -> None:
     extension(root, ext_id,
               f'[extension]\nid = "{ext_id}"\nname = "{name}"\nversion = "{version}"\npublisher = "pointman-ai"\n'
-              f'summary = "{name}, for the e2e."\n\n[behavior]\nskill = "SKILL.md"\nclients = ["claude"]\n',
+              f'summary = "{name}, for the e2e."\n\n[behavior]\nskill = "SKILL.md"\nharnesses = ["claude"]\n',
               {"SKILL.md": f"---\nname: {ext_id}\n---\n\n{name}'s guidance.\n"})
 
 
@@ -110,7 +110,7 @@ def main() -> None:
     behaviour(exts, "figma", "Figma", "0.1.0")
     extension(exts, "loupe",
               '[extension]\nid = "loupe"\nname = "Loupe"\nversion = "0.3.0"\npublisher = "pointman-ai"\n'
-              'summary = "A designer."\n\n[agent]\npersona = "AGENT.md"\nclients = ["claude"]\n'
+              'summary = "A designer."\n\n[agent]\npersona = "AGENT.md"\nharnesses = ["claude"]\n'
               'description = "Designs things."\nresident = false\n\n'
               '[dependencies]\nopendesign = { version = ">=0.1,<1", why = "makes the designs" }\n'
               'figma = { optional = true, why = "reads your files" }\n',
@@ -118,7 +118,7 @@ def main() -> None:
     behaviour(exts, "penpot", "Penpot", "0.1.0")
     extension(exts, "lens",
               '[extension]\nid = "lens"\nname = "Lens"\nversion = "0.1.0"\npublisher = "pointman-ai"\n'
-              'summary = "A reviewer."\n\n[agent]\npersona = "AGENT.md"\nclients = ["claude"]\n'
+              'summary = "A reviewer."\n\n[agent]\npersona = "AGENT.md"\nharnesses = ["claude"]\n'
               'description = "Reviews things."\nresident = false\n\n'
               '[dependencies]\npenpot = { why = "draws the mockups" }\n',
               {"AGENT.md": "# Lens\n\nYou review.\n"})

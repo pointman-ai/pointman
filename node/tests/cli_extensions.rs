@@ -260,8 +260,8 @@ impl Machine {
             .env("TMPDIR", self.dir.join("tmp"))
             .env("POINTMAN_AGENT_CONFIG", self.dir.join("agent.toml"))
             .env("POINTMAN_AGENT_STATE", self.dir.join("state"))
-            // clients only from bin/, never this computer's own Homebrew ones
-            .env("POINTMAN_CLIENTS_IN", self.dir.join("bin"))
+            // harnesses only from bin/, never this computer's own Homebrew ones
+            .env("POINTMAN_HARNESSES_IN", self.dir.join("bin"))
             .env("POINTMAN_UV_FROM", self.uv_from())
             .output()
             .unwrap();
@@ -332,18 +332,18 @@ fn package(id: &str, name: &str, version: &str, extra: &str) -> Vec<u8> {
     pack(&manifest, id)
 }
 
-/// A client extension's package: a `[client]` and no `[run]` (AGC-17).
-fn client_package(id: &str, name: &str, version: &str) -> Vec<u8> {
-    pack(&client_manifest(id, name, version), id)
+/// A harness extension's package: a `[harness]` and no `[run]` (AGC-17).
+fn harness_package(id: &str, name: &str, version: &str) -> Vec<u8> {
+    pack(&harness_manifest(id, name, version), id)
 }
 
-/// A client's extension.toml: its program from npm's @toy/cli.
-fn client_manifest(id: &str, name: &str, version: &str) -> String {
+/// A harness's extension.toml: its program from npm's @toy/cli.
+fn harness_manifest(id: &str, name: &str, version: &str) -> String {
     format!(
         "[extension]\nid = \"{id}\"\nname = \"{name}\"\nversion = \"{version}\"\npublisher = \"aurelio\"\nsummary = \"x\"\n\n\
-         [client]\nbinaries = [\"{id}\"]\nprotocol = \"text\"\nhome_env = \"TOY_HOME\"\napi_keys = [\"TOY_API_KEY\"]\n\
-         [client.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
-         [client.run]\nargs = [\"-p\", \"{{prompt}}\", \"{{model}}\", \"{{mcp}}\", \"{{instructions}}\"]\n\
+         [harness]\nbinaries = [\"{id}\"]\nprotocol = \"text\"\nhome_env = \"TOY_HOME\"\napi_keys = [\"TOY_API_KEY\"]\n\
+         [harness.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
+         [harness.run]\nargs = [\"-p\", \"{{prompt}}\", \"{{model}}\", \"{{mcp}}\", \"{{instructions}}\"]\n\
          model = [\"--model\", \"{{value}}\"]\n"
     )
 }
@@ -421,7 +421,7 @@ fn add_list_and_upgrade_from_cores_package() {
         m.ok(&["list", "--nodes", "studio"]),
         format!(
             "  {:<14} {:<10} {:<9} {:<12} up to date\n  {:<14} {:<10} {:<9} {:<12} installed by hand\n",
-            "demo", "0.2.0", "process", "on", "claude", "?", "client", "yours"
+            "demo", "0.2.0", "process", "on", "claude", "?", "harness", "yours"
         )
     );
 
@@ -626,7 +626,7 @@ fn a_held_profile_upgrade_is_approved_by_the_upgrade() {
     std::fs::write(
         root.join("extension.toml"),
         "[extension]\nid = \"loupe\"\nname = \"Loupe\"\nversion = \"0.3.0\"\npublisher = \"pointman-ai\"\n\
-         summary = \"A designer.\"\n\n[agent]\nclients = [\"claude\"]\ndescription = \"Designs things.\"\n",
+         summary = \"A designer.\"\n\n[agent]\nharnesses = [\"claude\"]\ndescription = \"Designs things.\"\n",
     )
     .unwrap();
     std::fs::write(root.join("AGENT.md"), "# Loupe\n").unwrap();
@@ -964,13 +964,13 @@ fn add_says_what_its_dependencies_need() {
     assert_eq!(m.ok(&["add", "rota"]), "Rota 0.6.0 added on studio and mac\n");
 }
 
-/// A client the workspace's catalogue hasn't got (taken out, or never put in): `pointman add codex` brings in its
+/// A harness the workspace's catalogue hasn't got (taken out, or never put in): `pointman add codex` brings in its
 /// pointman-codex repo's release first, as `pointman add rota` does rota's, then sends the jobs (thread 9921
 /// [12842]). One the catalogue has goes straight to the jobs.
 #[test]
-fn add_brings_a_client_into_the_catalogue_first() {
+fn add_brings_a_harness_into_the_catalogue_first() {
     let core = Core::start();
-    let m = Machine::new("client", &core, false);
+    let m = Machine::new("harness", &core, false);
     core.set("GET /v1/packages", packages(&[("rota", "Rota", "0.6.0")]));
     core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/nodes", nodes(&[("studio", true), ("mac", true)]));
@@ -1005,17 +1005,17 @@ fn add_brings_a_client_into_the_catalogue_first() {
     assert!(!calls.contains(&"POST /v1/workspaces/ws_1/extensions".to_string()), "{calls:?}");
 }
 
-/// A client that isn't built in (AGC-76): core serves its package, the node unpacks its manifest (a `[client]` and no
-/// `[run]`), so the client is known here (`clients::named`), then goes on to the program, which the person already has
+/// A harness that isn't built in (AGC-76): core serves its package, the node unpacks its manifest (a `[harness]` and no
+/// `[run]`), so the harness is known here (`harnesses::named`), then goes on to the program, which the person already has
 /// in bin/ and keeps. Added or upgraded again, it's core's package again, so a new manifest reaches the node (AGC-86).
 #[test]
-fn add_installs_a_clients_extension_then_its_program() {
+fn add_installs_a_harnesses_extension_then_its_program() {
     let core = Core::start();
-    let m = Machine::new("clientpkg", &core, false);
+    let m = Machine::new("harnesspkg", &core, false);
     core.set("GET /v1/packages", packages(&[("toyc", "Toy CLI", "0.1.0")]));
     core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/packages/toyc/versions", approved(&["0.1.0"]));
-    core.set("GET /v1/extensions/toyc/package", bytes(client_package("toyc", "Toy CLI", "0.1.0"), "0.1.0", "x.tar.gz"));
+    core.set("GET /v1/extensions/toyc/package", bytes(harness_package("toyc", "Toy CLI", "0.1.0"), "0.1.0", "x.tar.gz"));
     let program = m.dir.join("bin/toyc");
     std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1032,7 +1032,7 @@ fn add_installs_a_clients_extension_then_its_program() {
     let release = |v: &str, all: &[&str]| {
         core.set("GET /v1/packages", packages(&[("toyc", "Toy CLI", v)]));
         core.set("GET /v1/packages/toyc/versions", approved(all));
-        core.set("GET /v1/extensions/toyc/package", bytes(client_package("toyc", "Toy CLI", v), v, "x.tar.gz"));
+        core.set("GET /v1/extensions/toyc/package", bytes(harness_package("toyc", "Toy CLI", v), v, "x.tar.gz"));
     };
     release("0.1.1", &["0.1.0", "0.1.1"]);
     let (code, out, err) = m.pointman(&["add", "toyc", "--nodes", "studio"]);
@@ -1049,12 +1049,12 @@ fn add_installs_a_clients_extension_then_its_program() {
     assert!(m.dir.join("installed/toyc/0.1.2/extension.toml").exists());
 }
 
-/// A client whose newer package gets its program from somewhere else: `pointman upgrade` installs the program the new
+/// A harness whose newer package gets its program from somewhere else: `pointman upgrade` installs the program the new
 /// manifest names, after the package, not the old one's before it (AGC-86).
 #[test]
-fn upgrade_installs_a_clients_program_from_its_new_package() {
+fn upgrade_installs_a_harnesses_program_from_its_new_package() {
     let core = Core::start();
-    let m = Machine::new("clientsrc", &core, false);
+    let m = Machine::new("harnesssrc", &core, false);
     core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "darwin-arm64",
@@ -1073,12 +1073,12 @@ fn upgrade_installs_a_clients_program_from_its_new_package() {
             sha(program.as_bytes())
         );
         let manifest =
-            client_manifest("toyb", "Toy Binary", v).replace("from = \"npm\"\npackage = \"@toy/cli\"", &install);
+            harness_manifest("toyb", "Toy Binary", v).replace("from = \"npm\"\npackage = \"@toy/cli\"", &install);
         core.set("GET /v1/packages", packages(&[("toyb", "Toy Binary", v)]));
         core.set("GET /v1/packages/toyb/versions", approved(all));
         core.set("GET /v1/extensions/toyb/package", bytes(pack(&manifest, "toyb"), v, "x.tar.gz"));
     };
-    let ours = m.dir.join("home/.local/share/message-board/clients/toyb/bin/toyb");
+    let ours = m.dir.join("home/.local/share/message-board/harnesses/toyb/bin/toyb");
     release("0.1.1", &["0.1.1"], "old");
     let (code, out, err) = m.pointman(&["add", "toyb", "--nodes", "studio"]);
     assert_eq!(code, 0, "{out}{err}");
@@ -1129,7 +1129,7 @@ fn lists_the_workspace_and_other_nodes() {
             "studio:",
             "claude",
             "?",
-            "client",
+            "harness",
             "yours",
             "installed",
             "by",
@@ -1146,10 +1146,10 @@ fn lists_the_workspace_and_other_nodes() {
         ]
     );
     assert!(core.got.lock().unwrap().iter().all(|g| g.auth == format!("Bearer {TOKEN}"))); // the node's own token
-                                                                                           // nothing added, but this machine's claude (bin/claude, yours) is a client agents run on
+                                                                                           // nothing added, but this machine's claude (bin/claude, yours) is a harness agents run on
     assert_eq!(
         m.ok(&["list", "--nodes", "studio"]),
-        format!("  {:<14} {:<10} {:<9} {:<12} installed by hand\n", "claude", "?", "client", "yours")
+        format!("  {:<14} {:<10} {:<9} {:<12} installed by hand\n", "claude", "?", "harness", "yours")
     );
 }
 

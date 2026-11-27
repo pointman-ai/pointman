@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use crate::clientspec::{Event, Outcome};
+use crate::harnessspec::{Event, Outcome};
 
 /// Its words for an account's quota or credits running out, or a rate limit: Google's own status names included.
 const LIMIT: [&str; 6] =

@@ -1,21 +1,20 @@
-//! The coding clients agents run on, as extensions (James, thread 10399 [10869]: "I don't see why we would have an
-//! allow list … the clients should be treated as extensions, so `pm add codex` should be all we need there"):
+//! The coding harnesses agents run on, as extensions (James, thread 10399 [10869]: "I don't see why we would have an
+//! allow list … the harnesses should be treated as extensions, so `pm add codex` should be all we need there"):
 //!
-//! - **A node runs any client it has.** Its program is found where a person's own install puts it (PATH, Homebrew,
-//!   ~/.local/bin, Claude's own installer), else in the node's own copy. node-allow.toml has no say: its old
-//!   `clients = [...]` does nothing now, and the node says so when it starts.
+//! - **A node runs any harness it has.** Its program is found where a person's own install puts it (PATH, Homebrew,
+//!   ~/.local/bin, Claude's own installer), else in the node's own copy.
 //! - **The node installs one with nothing else on the machine** (James, thread 13661 [14112]: "everything should be
 //!   fully installable without needing prerequisites"), each from its vendor and checked against the sha-256 they
 //!   publish ([`Source`]): Claude Code is Anthropic's native build, set up by its own `claude install`; Codex CLI is
 //!   OpenAI's release binary; Gemini CLI, only on npm, installs with the node's own Node.js (pinned here), never the
-//!   machine's npm. The node's copies live in `~/.local/share/message-board/clients/<name>`, beside its extensions
+//!   machine's npm. The node's copies live in `~/.local/share/message-board/harnesses/<name>`, beside its extensions
 //!   (Claude's in ~/.local/bin, where it updates itself, with a mark there that the node put it). `pm upgrade` moves
-//!   one to its newest; `pm remove` takes away what the node put there and nothing else. A client the person installed
+//!   one to its newest; `pm remove` takes away what the node put there and nothing else. A harness the person installed
 //!   themselves shows as installed, and is never updated or removed from here (health's update does it the way it was
 //!   installed, when someone asks).
-//! - **On demand:** a spawn or wake for a client the machine hasn't got installs it first ([`ensure`]), and the node
+//! - **On demand:** a spawn or wake for a harness the machine hasn't got installs it first ([`ensure`]), and the node
 //!   says it does in its hello ([`INSTALL_KIND`]), so core lets those through rather than refusing them.
-//! - **Core hears which** in the stream's hello and update (`clients`, each `{id, version, how}`), looked at again
+//! - **Core hears which** in the stream's hello and update (`harnesses`, each `{id, version, how}`), looked at again
 //!   every [`EVERY`] and at once after an install or removal here, and node health reports again.
 
 use std::io::Read;
@@ -33,7 +32,7 @@ use crate::fetch;
 use crate::proto::OfferChange;
 use crate::stream::Stream;
 
-/// Where a client comes from when the node installs it (a manifest's `[client.install]`, clientmanifest.rs).
+/// Where a harness comes from when the node installs it (a manifest's `[harness.install]`, harnessmanifest.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     /// Anthropic's native build, its sha-256 from their manifest, set up by its own `claude install`: linked from
@@ -53,10 +52,10 @@ pub enum Source {
     Updater { url: &'static str, asset: &'static str },
 }
 
-/// A coding client: its name (the agent type), npm's package for it (its version's source for health and the
+/// A coding harness: its name (the agent type), npm's package for it (its version's source for health and the
 /// catalogue; "" for none), what it's called, where the node gets it and its program's names, looked for in this
-/// order (the first is what the node installs it as). Each is its spec's (clientspec.rs).
-pub struct Client {
+/// order (the first is what the node installs it as). Each is its spec's (harnessspec.rs).
+pub struct Harness {
     pub name: &'static str,
     pub npm: &'static str,
     pub label: &'static str,
@@ -64,22 +63,22 @@ pub struct Client {
     pub binaries: &'static [&'static str],
 }
 
-/// Every client a node can have, by its spec (clientspec.rs; each workspace's catalogue has one entry each, from
+/// Every harness a node can have, by its spec (harnessspec.rs; each workspace's catalogue has one entry each, from
 /// pointman-ai/pointman-<name>; tests/fixtures/extensions has a copy).
-pub fn all() -> impl Iterator<Item = &'static Client> {
-    crate::clientspec::all().into_iter().map(|s| s.client())
+pub fn all() -> impl Iterator<Item = &'static Harness> {
+    crate::harnessspec::all().into_iter().map(|s| s.harness())
 }
 
-/// The clients a node runs agents on, as their specs say (Gemini CLI's agents don't run on nodes yet).
+/// The harnesses a node runs agents on, as their specs say (Gemini CLI's agents don't run on nodes yet).
 pub fn runs() -> Vec<&'static str> {
-    crate::clientspec::all().into_iter().filter(|s| s.runs()).map(|s| s.client().name).collect()
+    crate::harnessspec::all().into_iter().filter(|s| s.runs()).map(|s| s.harness().name).collect()
 }
 
-/// The kind in the node's hello that says a spawn or wake for a client it hasn't got installs it first ([`ensure`]):
+/// The kind in the node's hello that says a spawn or wake for a harness it hasn't got installs it first ([`ensure`]):
 /// no job of its own (as `agent.profile`).
-pub const INSTALL_KIND: &str = "client.install";
+pub const INSTALL_KIND: &str = "harness.install";
 
-/// How often what's installed is looked at again, for a client installed or removed by hand (or by `pm add` here).
+/// How often what's installed is looked at again, for a harness installed or removed by hand (or by `pm add` here).
 pub const EVERY: Duration = Duration::from_secs(10);
 
 /// How long npm, or Claude's own installer, may take to install or update one.
@@ -88,38 +87,48 @@ const NPM_WAIT: Duration = Duration::from_secs(900);
 /// How long a vendor has to say what its newest is.
 const ASK: Duration = Duration::from_secs(60);
 
-/// Node.js for clients only on npm (Gemini CLI): this version's official build, each sha-256 from its SHASUMS256.txt.
+/// Node.js for harnesses only on npm (Gemini CLI): this version's official build, each sha-256 from its SHASUMS256.txt.
 const NODE_JS: &str = "v24.22.1";
 
-/// The file in the node's copy that says the version of a release binary, and the mark in `clients/claude` that the
+/// The file in the node's copy that says the version of a release binary, and the mark in `harnesses/claude` that the
 /// node ran Claude's own installer (its version).
 const VERSION: &str = "version";
 const NATIVE: &str = "native";
 
-pub fn named(name: &str) -> Option<&'static Client> {
-    crate::clientspec::named(name).map(|s| s.client())
+pub fn named(name: &str) -> Option<&'static Harness> {
+    crate::harnessspec::named(name).map(|s| s.harness())
 }
 
-/// Whether `name` is a client built into the node (claude, codex, gemini): one that's only its program, from its maker.
-/// A client an extension adds (zcode, grok…) is also that extension's package, and adding or upgrading it again
+/// Whether `name` is a harness built into the node (claude, codex, gemini): one that's only its program, from its maker.
+/// A harness an extension adds (zcode, grok…) is also that extension's package, and adding or upgrading it again
 /// fetches core's newest package too, or its manifest stays the one first installed (AGC-86).
 pub fn built_in(name: &str) -> bool {
-    crate::clientspec::BUILT_IN.iter().any(|s| s.client().name == name)
+    crate::harnessspec::BUILT_IN.iter().any(|s| s.harness().name == name)
 }
 
-/// What a client is called: Codex CLI. Anything else as it is.
+/// What a harness is called: Codex CLI. Anything else as it is.
 pub fn label(name: &str) -> &str {
     named(name).map_or(name, |c| c.label)
 }
 
-/// What `pm add` says to run where a client is missing.
+/// What `pm add` says to run where a harness is missing.
 pub fn add_hint(name: &str, machine: &str) -> String {
     format!("`pm add {name} --nodes {machine}` installs it")
 }
 
-/// Where the node keeps its own copies: `clients/` beside its extensions.
+/// Where the node keeps its own copies: `harnesses/` beside its extensions.
 pub fn dir_in(home: &Path) -> PathBuf {
-    home.join(".local/share/message-board/clients")
+    home.join(".local/share/message-board/harnesses")
+}
+
+/// Remove in 0.7. Move the installed programs once, without replacing an existing directory.
+pub fn move_program_directory(home: &Path) -> std::io::Result<()> {
+    let dest = dir_in(home);
+    let old = dest.with_file_name("clients");
+    if old.is_dir() && dest.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        std::fs::rename(old, dest)?;
+    }
+    Ok(())
 }
 
 /// This machine as Node.js names its builds: `darwin-arm64`.
@@ -163,14 +172,14 @@ pub fn release_triple() -> Option<&'static str> {
     })
 }
 
-/// Where the node downloads clients from: each vendor's own, or stand-ins in a folder (tests).
+/// Where the node downloads harnesses from: each vendor's own, or stand-ins in a folder (tests).
 #[derive(Clone, Debug, Default)]
 pub struct Sources {
     /// Anthropic's releases of Claude Code's native build: `<claude>/latest`, `<claude>/<v>/manifest.json` and
     /// `<claude>/<v>/<platform>/claude`
     pub claude: String,
     /// Where a release binary's latest release is said, as GitHub's API gives it (its assets, each with its
-    /// sha-256): `<releases>/<repo>/releases/latest`, or a stand-in's `<releases>/<client>.json`
+    /// sha-256): `<releases>/<repo>/releases/latest`, or a stand-in's `<releases>/<harness>.json`
     pub releases: String,
     /// The node's own Node.js: its .tar.gz and the sha-256 it must have
     pub node: Option<(String, String)>,
@@ -186,7 +195,7 @@ impl Sources {
         }
     }
 
-    /// Stand-ins in `dir` (tests): `claude/` laid out as Anthropic's, `<client>.json` as GitHub's answer for its
+    /// Stand-ins in `dir` (tests): `claude/` laid out as Anthropic's, `<harness>.json` as GitHub's answer for its
     /// latest release (`codex.json`), and `node.tar.gz` with its sha-256 in `node.tar.gz.sha256`.
     pub fn stand_ins(dir: &Path) -> Sources {
         let url = |p: &str| format!("file://{}", dir.join(p).display());
@@ -194,8 +203,8 @@ impl Sources {
         Sources { claude: url("claude"), releases: url(""), node: sha.map(|s| (url("node.tar.gz"), s)) }
     }
 
-    /// Where a client's latest release on GitHub is said: "" when this node has nowhere to ask.
-    fn release(&self, c: &Client, repo: &str) -> String {
+    /// Where a harness's latest release on GitHub is said: "" when this node has nowhere to ask.
+    fn release(&self, c: &Harness, repo: &str) -> String {
         let base = self.releases.trim_end_matches('/');
         match base {
             "" => String::new(),
@@ -204,10 +213,10 @@ impl Sources {
         }
     }
 
-    /// This node's: `$POINTMAN_CLIENT_SOURCES`'s stand-ins when it's set, else the vendors' unless `tests` (where
-    /// clients are looked for only in a test's folder, and nothing is downloaded).
+    /// This node's: `$POINTMAN_HARNESS_SOURCES`'s stand-ins when it's set, else the vendors' unless `tests` (where
+    /// harnesses are looked for only in a test's folder, and nothing is downloaded).
     fn here(tests: bool) -> Sources {
-        match config::env("CLIENT_SOURCES") {
+        match config::env("HARNESS_SOURCES") {
             Some(dir) => Sources::stand_ins(&config::expand(Path::new(&dir))),
             None if tests => Sources::default(),
             None => Sources::vendors(),
@@ -215,7 +224,7 @@ impl Sources {
     }
 }
 
-/// Where a client's program is looked for here, and where it's installed from.
+/// Where a harness's program is looked for here, and where it's installed from.
 #[derive(Clone, Debug)]
 pub struct Search {
     /// PATH's folders, first.
@@ -227,15 +236,15 @@ pub struct Search {
     pub claude: Option<PathBuf>,
     /// The node's own copies (`<dir>/<name>/bin/<name>`), after the person's own.
     pub dir: PathBuf,
-    /// Where the node downloads a client it installs.
+    /// Where the node downloads a harness it installs.
     pub sources: Sources,
 }
 
 impl Search {
-    /// This machine's: its PATH, home and the node's own folder. With `$POINTMAN_CLIENTS_IN` (tests), that folder
+    /// This machine's: its PATH, home and the node's own folder. With `$POINTMAN_HARNESSES_IN` (tests), that folder
     /// only, as `--health-tools` is for the node.
     pub fn here(claude: Option<PathBuf>) -> Search {
-        if let Some(dir) = config::env("CLIENTS_IN") {
+        if let Some(dir) = config::env("HARNESSES_IN") {
             return Search::only(config::expand(Path::new(&dir)), claude);
         }
         let home = config::home();
@@ -250,21 +259,21 @@ impl Search {
         }
     }
 
-    /// The clients the node has its own copy of, by name.
+    /// The harnesses the node has its own copy of, by name.
     pub fn ours_here(&self) -> Vec<&'static str> {
-        let has = |c: &Client| self.ours(c.name).is_file() || (c.source == Source::Native && self.native_ours());
+        let has = |c: &Harness| self.ours(c.name).is_file() || (c.source == Source::Native && self.native_ours());
         all().filter(|c| has(c)).map(|c| c.name).collect()
     }
 
     /// Only programs in `dir` (`--health-tools`, tests): no PATH, no usual places, and the node's copies in
     /// `home`'s folder. The claude the node was given still counts. Nothing is downloaded but from
-    /// `$POINTMAN_CLIENT_SOURCES`'s stand-ins.
+    /// `$POINTMAN_HARNESS_SOURCES`'s stand-ins.
     pub fn only(dir: PathBuf, claude: Option<PathBuf>) -> Search {
         let home = config::home();
         Search { path: vec![dir], usual: vec![], dir: dir_in(&home), home, claude, sources: Sources::here(true) }
     }
 
-    /// The node's own copy of a client's program, whether or not it's there: its first program's name.
+    /// The node's own copy of a harness's program, whether or not it's there: its first program's name.
     pub fn ours(&self, name: &str) -> PathBuf {
         let program = named(name).and_then(|c| c.binaries.first().copied()).unwrap_or(name);
         self.dir.join(name).join("bin").join(program)
@@ -280,7 +289,7 @@ impl Search {
         self.home.join(".local/share/claude")
     }
 
-    /// The node's own Node.js and other runtimes: `runtimes/` beside its clients.
+    /// The node's own Node.js and other runtimes: `runtimes/` beside its harnesses.
     pub fn runtimes(&self) -> PathBuf {
         self.dir.parent().unwrap_or(&self.dir).join("runtimes")
     }
@@ -290,11 +299,11 @@ impl Search {
         self.dir.join("claude").join(NATIVE).is_file() && self.native_link().is_file()
     }
 
-    /// A client's program here: the one the node was given, the person's own (and where else its spec says), else
+    /// A harness's program here: the one the node was given, the person's own (and where else its spec says), else
     /// the node's copy.
     pub fn find(&self, name: &str) -> Option<PathBuf> {
-        let spec = crate::clientspec::named(name);
-        let programs = spec.map_or(&[][..], |s| s.client().binaries);
+        let spec = crate::harnessspec::named(name);
+        let programs = spec.map_or(&[][..], |s| s.harness().binaries);
         let programs: Vec<&str> = if programs.is_empty() { vec![name] } else { programs.to_vec() };
         let mut places: Vec<PathBuf> = spec.and_then(|s| s.given(self)).into_iter().collect();
         for program in &programs {
@@ -316,7 +325,7 @@ impl Search {
     }
 }
 
-/// A client found here, as core hears of it.
+/// A harness found here, as core hears of it.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Installed {
     pub id: String,
@@ -327,7 +336,7 @@ pub struct Installed {
     pub how: String,
 }
 
-/// Every client this machine has.
+/// Every harness this machine has.
 pub fn installed(search: &Search) -> Vec<Installed> {
     all()
         .filter_map(|c| {
@@ -335,7 +344,7 @@ pub fn installed(search: &Search) -> Vec<Installed> {
             let (how, version) = if search.is_ours(&path) {
                 ("pointman", our_version(search, c))
             } else {
-                (crate::health::clients::installed_how(&path).0, crate::health::clients::npm_version(&path, c.npm))
+                (crate::health::harnesses::installed_how(&path).0, crate::health::harnesses::npm_version(&path, c.npm))
             };
             Some(Installed { id: c.name.into(), version: version.unwrap_or_default(), how: how.into() })
         })
@@ -354,8 +363,8 @@ pub fn how_said(how: &str) -> &'static str {
     }
 }
 
-/// Where the node's own copy of a client came from, said: health shows it beside its version.
-pub fn source_said(c: &Client) -> String {
+/// Where the node's own copy of a harness came from, said: health shows it beside its version.
+pub fn source_said(c: &Harness) -> String {
     match c.source {
         Source::Native => "Anthropic's native build, installed by the node".into(),
         Source::Release { maker, .. } => format!("{maker}'s release build, installed by the node"),
@@ -374,19 +383,19 @@ fn tilde(p: &Path, home: &Path) -> String {
     }
 }
 
-/// Whether a client a wake or spawn asks for runs here: one the node runs agents on, installed. Its program.
+/// Whether a harness a wake or spawn asks for runs here: one the node runs agents on, installed. Its program.
 pub fn check(search: &Search, name: &str, machine: &str) -> Result<PathBuf, String> {
-    crate::clientspec::runnable(name)?;
+    crate::harnessspec::runnable(name)?;
     search
         .find(name)
         .ok_or_else(|| format!("{} isn't installed on {machine}: {}", label(name), add_hint(name, machine)))
 }
 
-/// A wake's or spawn's client, installed first when the machine hasn't got it (James, thread 13661 [14112]; loupe's
+/// A wake's or spawn's harness, installed first when the machine hasn't got it (James, thread 13661 [14112]; loupe's
 /// [14113]: on demand, so nothing is downloaded that isn't used): its program, and what installing it said, if it
 /// was. One at a time with any other install of it; one that came in the meantime is used.
 pub fn ensure(search: &Search, name: &str, machine: &str) -> Result<(PathBuf, Option<String>), String> {
-    let c = crate::clientspec::runnable(name)?.client();
+    let c = crate::harnessspec::runnable(name)?.harness();
     if let Some(p) = search.find(name) {
         return Ok((p, None));
     }
@@ -400,7 +409,7 @@ pub fn ensure(search: &Search, name: &str, machine: &str) -> Result<(PathBuf, Op
     Ok((p, Some(said)))
 }
 
-/// One install or removal at a time per client, the CLI's and the node's job alike: an exclusive lock on
+/// One install or removal at a time per harness, the CLI's and the node's job alike: an exclusive lock on
 /// `<dir>/.<name>.lock`, held until it's dropped.
 struct Lock(std::fs::File);
 
@@ -429,7 +438,7 @@ impl Drop for Lock {
 /// The version of the node's own copy, if there is one: a native build's from where its link goes
 /// (`~/.local/share/claude/versions/2.1.303`), a release binary's from the file beside it, npm's from its package.json
 /// (a copy from npm before the node had its own Node.js too).
-fn our_version(search: &Search, c: &Client) -> Option<String> {
+fn our_version(search: &Search, c: &Harness) -> Option<String> {
     if c.source == Source::Native && search.native_ours() {
         let real = std::fs::canonicalize(search.native_link()).ok()?;
         return real.file_name().map(|v| v.to_string_lossy().into_owned());
@@ -439,7 +448,7 @@ fn our_version(search: &Search, c: &Client) -> Option<String> {
         return None;
     }
     let written = std::fs::read_to_string(search.dir.join(c.name).join(VERSION)).ok();
-    written.map(|v| v.trim().to_string()).or_else(|| crate::health::clients::npm_version(&ours, c.npm))
+    written.map(|v| v.trim().to_string()).or_else(|| crate::health::harnesses::npm_version(&ours, c.npm))
 }
 
 /// Whether a vendor's word for its newest is a version: `2.1.303`.
@@ -454,7 +463,7 @@ fn is_version(v: &str) -> bool {
 }
 
 /// What an install says: installed, up to date, or from one version to another.
-fn said(c: &Client, machine: &str, before: Option<String>, after: Option<String>, from: &str) -> String {
+fn said(c: &Harness, machine: &str, before: Option<String>, after: Option<String>, from: &str) -> String {
     let v = |v: &Option<String>| v.clone().unwrap_or_else(|| "?".into());
     match before {
         None => format!("{} {} installed on {machine}, {from}", c.label, v(&after)),
@@ -463,18 +472,18 @@ fn said(c: &Client, machine: &str, before: Option<String>, after: Option<String>
     }
 }
 
-/// `pm add <client>` on this machine, or core's `extension.install` of one: the node's own copy, the newest from its
+/// `pm add <harness>` on this machine, or core's `extension.install` of one: the node's own copy, the newest from its
 /// vendor, unless the person has one of their own, which is left as it is. Installed again, it's updated. What to say.
 pub fn install(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = crate::clientspec::resolve(name)?.client();
+    let c = crate::harnessspec::resolve(name)?.harness();
     let _one = Lock::take(&search.dir, name)?;
     install_locked(search, c, machine)
 }
 
 /// [`install`], its lock held.
-fn install_locked(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
+fn install_locked(search: &Search, c: &Harness, machine: &str) -> Result<String, String> {
     if let Some(theirs) = search.find(c.name).filter(|p| !search.is_ours(p)) {
-        let how = crate::health::clients::installed_how(&theirs).0;
+        let how = crate::health::harnesses::installed_how(&theirs).0;
         return Ok(format!(
             "{} is on {machine} already ({}, {}): it's yours, so it's left as it is",
             c.label,
@@ -497,7 +506,7 @@ fn install_locked(search: &Search, c: &Client, machine: &str) -> Result<String, 
 /// Claude Code's native build, as Anthropic's install.sh gets it: the newest version, its sha-256 from that version's
 /// manifest, the build checked against it, then its own `claude install latest`, which puts it in
 /// ~/.local/share/claude and links ~/.local/bin/claude (and keeps it up to date from then on).
-fn native(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
+fn native(search: &Search, c: &Harness, machine: &str) -> Result<String, String> {
     let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
     let platform =
         claude_platform().ok_or_else(|| cant("Anthropic has no build of it for this kind of machine".into()))?;
@@ -543,7 +552,7 @@ fn native(search: &Search, c: &Client, machine: &str) -> Result<String, String> 
 /// the sha-256 GitHub gives it, its program as the node's copy and its version beside it.
 fn release(
     search: &Search,
-    c: &Client,
+    c: &Harness,
     (repo, asset, maker): (&str, &str, &str),
     machine: &str,
 ) -> Result<String, String> {
@@ -590,7 +599,7 @@ fn release(
 /// node's copy. Its version is the one it says it is, when it says.
 fn download(
     search: &Search,
-    c: &Client,
+    c: &Harness,
     url: &str,
     sha256: &[(&str, &str)],
     machine: &str,
@@ -625,7 +634,7 @@ fn go_platform() -> Option<&'static str> {
 /// Its maker's update manifest (a manifest's `updater`, Antigravity CLI's, as its install.sh reads it): this machine's
 /// newest version, its .tar.gz checked against the sha-512 the manifest gives, the program `asset` in it as the node's
 /// copy and its version beside it. The same version again is left as it is.
-fn updater(search: &Search, c: &Client, url: &str, asset: &str, machine: &str) -> Result<String, String> {
+fn updater(search: &Search, c: &Harness, url: &str, asset: &str, machine: &str) -> Result<String, String> {
     let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
     let platform = go_platform().ok_or_else(|| cant("its maker has no build of it for this kind of machine".into()))?;
     let answer = fetch::get(&url.replace("{goplatform}", platform), ASK).map_err(cant)?;
@@ -650,7 +659,7 @@ fn updater(search: &Search, c: &Client, url: &str, asset: &str, machine: &str) -
     Ok(said(c, machine, before, after, &format!("from its maker's update manifest, in {at}")))
 }
 
-/// The node's own Node.js ([`NODE_JS`]), for clients only on npm: downloaded and checked the first time one needs
+/// The node's own Node.js ([`NODE_JS`]), for harnesses only on npm: downloaded and checked the first time one needs
 /// it, into `runtimes/`. Its folder.
 pub fn own_node(search: &Search) -> Result<PathBuf, String> {
     let (url, sha) = search.sources.node.clone().ok_or("this node has nowhere to download Node.js from")?;
@@ -682,7 +691,7 @@ pub fn own_node(search: &Search) -> Result<PathBuf, String> {
 /// npm's package (Gemini CLI's), the newest, with the node's own Node.js: `npm install -g --prefix` into the
 /// node's folder, never npm's global one (a Homebrew cask's link is there already on a Mac, it can need root, and
 /// NixOS's is the read-only store), and never the machine's own npm.
-fn npm(search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
+fn npm(search: &Search, c: &Harness, package: &str, machine: &str) -> Result<String, String> {
     let node = own_node(search)
         .map_err(|e| format!("{} needs Node.js, which the node brings, and it couldn't on {machine}: {e}", c.label))?;
     let bin = node.join("bin");
@@ -706,25 +715,25 @@ fn npm(search: &Search, c: &Client, package: &str, machine: &str) -> Result<Stri
     Ok(said(c, machine, before, after, &format!("from npm with the node's own Node.js, in {at}")))
 }
 
-/// The Python a PyPI client's tool runs on: uv's own, never the machine's (Mistral Vibe pins 3.12).
+/// The Python a PyPI harness's tool runs on: uv's own, never the machine's (Mistral Vibe pins 3.12).
 const PYPI_PYTHON: &str = "3.12";
 
-/// A PyPI package (Mistral Vibe's), with the node's own uv: `uv tool install` into the client's folder, its
+/// A PyPI package (Mistral Vibe's), with the node's own uv: `uv tool install` into the harness's folder, its
 /// environment in `tools/`, its programs linked in `bin/`, and uv's own Python and cache for it in `python/` and
 /// `cache/`, so removing it takes everything with it. A person's uv tools, Python and cache are never touched.
 /// Installed again, it's the newest. Its version is what `uv tool list` says.
-fn pypi(search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
+fn pypi(search: &Search, c: &Harness, package: &str, machine: &str) -> Result<String, String> {
     let uv = config::find_uv()
         .ok_or_else(|| format!("{} needs uv, which the node brings, and there's none on {machine}", c.label))?;
     pypi_with(&uv, search, c, package, machine)
 }
 
 /// [`pypi`] with this uv.
-fn pypi_with(uv: &Path, search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
+fn pypi_with(uv: &Path, search: &Search, c: &Harness, package: &str, machine: &str) -> Result<String, String> {
     let uv = uv.to_string_lossy().into_owned();
     let before = our_version(search, c);
     let folder = search.dir.join(c.name);
-    // uv runs in the clients' folder (as npm does), there before the lock that makes it when called on its own
+    // uv runs in the harnesses' folder (as npm does), there before the lock that makes it when called on its own
     std::fs::create_dir_all(&folder).map_err(|e| format!("making {}: {e}", folder.display()))?;
     let env = [
         ("UV_TOOL_DIR", folder.join("tools")),
@@ -760,24 +769,24 @@ fn pypi_with(uv: &Path, search: &Search, c: &Client, package: &str, machine: &st
 /// `pm upgrade` of the node's own copy: its vendor's newest. One the person installed is theirs to update. What to
 /// say.
 pub fn upgrade(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = crate::clientspec::resolve(name)?.client();
+    let c = crate::harnessspec::resolve(name)?.harness();
     match search.find(name) {
         Some(p) if search.is_ours(&p) => install(search, name, machine),
         Some(theirs) => Ok(format!(
             "{} on {machine} is yours ({}, {}): left as it is",
             c.label,
-            how_said(crate::health::clients::installed_how(&theirs).0),
+            how_said(crate::health::harnesses::installed_how(&theirs).0),
             tilde(&theirs, &search.home)
         )),
         None => Err(format!("{} isn't installed on {machine}: {}", c.label, add_hint(name, machine))),
     }
 }
 
-/// `pm remove <client>`, or core's `extension.remove` of one: what the node put there taken away (its folder; for
+/// `pm remove <harness>`, or core's `extension.remove` of one: what the node put there taken away (its folder; for
 /// Claude Code, the native build its installer linked, but never ~/.claude, its settings and sign-in). One the person
 /// installed stays. What to say.
 pub fn remove(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = crate::clientspec::resolve(name)?.client();
+    let c = crate::harnessspec::resolve(name)?.harness();
     let _one = Lock::take(&search.dir, name)?;
     let folder = search.dir.join(name);
     let mut had = folder.exists();
@@ -797,7 +806,7 @@ pub fn remove(search: &Search, name: &str, machine: &str) -> Result<String, Stri
         changed();
     }
     let theirs = search.find(name).map(|p| {
-        let how = how_said(crate::health::clients::installed_how(&p).0);
+        let how = how_said(crate::health::harnesses::installed_how(&p).0);
         format!("{how}, {}", tilde(&p, &search.home))
     });
     Ok(match (had, theirs) {
@@ -831,20 +840,20 @@ pub async fn refresh(stream: &Stream, search: &Search) -> bool {
     let now = match tokio::task::spawn_blocking(move || installed(&s)).await {
         Ok(now) => now,
         Err(e) => {
-            warn!("looking for clients stopped: {e}");
+            warn!("looking for harnesses stopped: {e}");
             return false;
         }
     };
-    if now == stream.clients() {
+    if now == stream.harnesses() {
         return false;
     }
     let names: Vec<&str> = now.iter().map(|c| c.id.as_str()).collect();
-    info!("clients here now: {}", if names.is_empty() { "none".into() } else { names.join(", ") });
-    stream.change_offer(OfferChange { clients: Some(now), ..Default::default() });
+    info!("harnesses here now: {}", if names.is_empty() { "none".into() } else { names.join(", ") });
+    stream.change_offer(OfferChange { harnesses: Some(now), ..Default::default() });
     true
 }
 
-/// Looks again every [`EVERY`] for as long as the node runs, for a client installed or removed by hand, and at once
+/// Looks again every [`EVERY`] for as long as the node runs, for a harness installed or removed by hand, and at once
 /// after one installed or removed here (a spawn's or wake's, [`ensure`]).
 pub fn follow(stream: std::sync::Arc<Stream>, search: Search) {
     let mut installs = watch_installs();
@@ -870,7 +879,7 @@ fn run_path(first: Option<&Path>) -> String {
         .join(":")
 }
 
-/// An installer run with `path` as its PATH and `search`'s home as its HOME, in the node's own clients folder (never
+/// An installer run with `path` as its PATH and `search`'s home as its HOME, in the node's own harnesses folder (never
 /// the node's working folder, whose `.npmrc` npm would read, and which may be gone), its output kept, for at most
 /// `timeout`. Its last lines when it fails.
 fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Result<(), String> {
@@ -1009,7 +1018,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
     /// A scratch home with nothing on PATH, and the vendors' downloads as stand-ins in `<home>/sources`: Codex CLI's
     /// release 0.150.0, Claude Code's native 2.1.300, and a Node.js whose npm is [`NPM`].
     fn scratch(tag: &str) -> Search {
-        let home = std::env::temp_dir().join(format!("mbn-clients-{}-{tag}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("mbn-harnesses-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("npm")).unwrap();
         std::fs::write(home.join("npm/version"), "0.62.0").unwrap();
@@ -1080,6 +1089,23 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
     use serde_json::json;
 
     #[test]
+    fn program_directory_moves_only_when_destination_is_absent() {
+        let s = scratch("move-programs");
+        let old = dir_in(&s.home).with_file_name("clients");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("program"), "old").unwrap();
+        move_program_directory(&s.home).unwrap();
+        let dest = dir_in(&s.home);
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(dest.join("program")).unwrap(), "old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("program"), "another").unwrap();
+        move_program_directory(&s.home).unwrap();
+        assert_eq!(std::fs::read_to_string(old.join("program")).unwrap(), "another");
+        assert_eq!(std::fs::read_to_string(dest.join("program")).unwrap(), "old");
+    }
+
+    #[test]
     fn the_node_installs_codex_from_openai_s_release_and_reports_it() {
         let s = scratch("install");
         assert_eq!(installed(&s), [], "nothing here yet");
@@ -1090,7 +1116,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let said = install(&s, "codex", "nixos").unwrap();
         assert_eq!(
             said,
-            "Codex CLI 0.150.0 installed on nixos, OpenAI's release build, in ~/.local/share/message-board/clients/codex"
+            "Codex CLI 0.150.0 installed on nixos, OpenAI's release build, in ~/.local/share/message-board/harnesses/codex"
         );
         // the release's program, as the node's own copy
         assert_eq!(std::fs::read_to_string(s.ours("codex")).unwrap(), "#!/bin/sh\necho codex 0.150.0\n");
@@ -1109,7 +1135,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         // removed: its whole folder, and nothing else
         assert_eq!(remove(&s, "codex", "nixos").unwrap(), "Codex CLI is gone from nixos");
         assert!(!s.dir.join("codex").exists());
-        assert!(s.dir.is_dir(), "the clients folder stays");
+        assert!(s.dir.is_dir(), "the harnesses folder stays");
         assert_eq!(remove(&s, "codex", "nixos").unwrap(), "Codex CLI isn't on nixos");
         assert_eq!(installed(&s), []);
     }
@@ -1174,7 +1200,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let said = install(&s, "gemini", "nixos").unwrap();
         assert_eq!(
             said,
-            "Gemini CLI 0.62.0 installed on nixos, from npm with the node's own Node.js, in ~/.local/share/message-board/clients/gemini"
+            "Gemini CLI 0.62.0 installed on nixos, from npm with the node's own Node.js, in ~/.local/share/message-board/harnesses/gemini"
         );
         let node = s.runtimes().join("node");
         let prefix = s.dir.join("gemini");
@@ -1203,11 +1229,11 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
     }
 
     #[test]
-    fn an_update_manifest_client_is_its_newest_build_checked_against_its_sha512() {
+    fn an_update_manifest_harness_is_its_newest_build_checked_against_its_sha512() {
         use sha2::{Digest, Sha512};
         let s = scratch("updater");
         let sources = s.home.join("sources");
-        let c = Client {
+        let c = Harness {
             name: "antigravity",
             npm: "",
             label: "Antigravity CLI",
@@ -1225,7 +1251,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         };
         let url = format!("file://{}/{{goplatform}}.json", sources.display());
         publish("1.5.14", b"#!/bin/sh\necho one\n", None);
-        let at = "~/.local/share/message-board/clients/antigravity";
+        let at = "~/.local/share/message-board/harnesses/antigravity";
         assert_eq!(
             updater(&s, &c, &url, "antigravity", "nixos").unwrap(),
             format!("Antigravity CLI 1.5.14 installed on nixos, from its maker's update manifest, in {at}")
@@ -1246,7 +1272,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
     }
 
     #[test]
-    fn a_pypi_client_installs_with_the_node_s_uv_all_of_it_in_its_own_folder() {
+    fn a_pypi_harness_installs_with_the_node_s_uv_all_of_it_in_its_own_folder() {
         let s = scratch("pypi");
         let uv = s.home.join("node-uv/uv");
         // a stand-in uv: notes how it ran; `tool install` links the program, `tool list` says the version
@@ -1258,7 +1284,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
              && chmod 755 \"$UV_TOOL_BIN_DIR/vibe\" ;;\n  list) printf 'mistral-vibe v%s\\n- vibe\\n' \"$(cat \"$HOME/uv-version\")\" ;;\nesac\n",
         );
         std::fs::write(s.home.join("uv-version"), "3.1.0").unwrap();
-        let c = Client {
+        let c = Harness {
             name: "vibe",
             npm: "",
             label: "Mistral Vibe",
@@ -1268,7 +1294,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let said = pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap();
         assert_eq!(
             said,
-            "Mistral Vibe 3.1.0 installed on studio, from PyPI with the node's own uv, in ~/.local/share/message-board/clients/vibe"
+            "Mistral Vibe 3.1.0 installed on studio, from PyPI with the node's own uv, in ~/.local/share/message-board/harnesses/vibe"
         );
         let folder = s.dir.join("vibe");
         let at = |d: &str| folder.join(d).display().to_string();
@@ -1301,7 +1327,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
     }
 
     #[test]
-    fn a_client_the_person_installed_is_theirs() {
+    fn a_harness_the_person_installed_is_theirs() {
         let s = scratch("theirs");
         let at = theirs(&s, "codex");
         assert_eq!(installed(&s), [Installed { id: "codex".into(), version: "".into(), how: "cask".into() }]);
@@ -1361,7 +1387,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
     fn an_installer_just_written_runs_once_nothing_holds_it_open_for_writing() {
         // a child another thread forks holds the node's new program open for writing until its own exec; on Linux
         // the program can't run until then ("Text file busy"), so it's started again a moment later
-        let dir = std::env::temp_dir().join(format!("mbn-clients-{}-busy", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mbn-harnesses-{}-busy", std::process::id()));
         let program = dir.join("installer");
         executable(&program, "#!/bin/sh\nexit 0\n");
         let held = std::fs::OpenOptions::new().write(true).open(&program).unwrap();
@@ -1386,7 +1412,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let err = install(&s, "codex", "nixos").unwrap_err();
         assert!(err.starts_with("Codex CLI couldn't be downloaded on nixos: file://"), "{err}");
         assert!(err.ends_with(&format!("not {}: not used", "0".repeat(64))), "{err}");
-        assert!(installed(&s).is_empty(), "a failed install isn't a client");
+        assert!(installed(&s).is_empty(), "a failed install isn't a harness");
         // none for this machine, or no sha-256 at all
         answer["assets"][1]["name"] = json!("codex-elsewhere.tar.gz");
         std::fs::write(s.home.join("sources/codex.json"), answer.to_string()).unwrap();
@@ -1434,10 +1460,10 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
             install(&s2, "codex", "nixos").unwrap_err(),
             "Codex CLI couldn't be downloaded on nixos: this node has nowhere to download it from"
         );
-        assert_eq!(install(&s, "aider", "nixos").unwrap_err(), "no client called aider here: `pm add aider`");
+        assert_eq!(install(&s, "aider", "nixos").unwrap_err(), "no harness called aider here: `pm add aider`");
         // Wakes and spawns reject an unknown extension before attempting any download.
-        assert_eq!(check(&s, "aider", "nixos").unwrap_err(), "no client called aider here: `pm add aider`");
-        assert_eq!(ensure(&s, "aider", "nixos").unwrap_err(), "no client called aider here: `pm add aider`");
+        assert_eq!(check(&s, "aider", "nixos").unwrap_err(), "no harness called aider here: `pm add aider`");
+        assert_eq!(ensure(&s, "aider", "nixos").unwrap_err(), "no harness called aider here: `pm add aider`");
         assert_eq!(
             upgrade(&s, "codex", "nixos").unwrap_err(),
             "Codex CLI isn't installed on nixos: `pm add codex --nodes nixos` installs it"
@@ -1451,7 +1477,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
     }
 
     #[test]
-    fn a_spawn_or_wake_installs_its_client_first_once() {
+    fn a_spawn_or_wake_installs_its_harness_first_once() {
         let s = scratch("ensure");
         let mut heard = watch_installs();
         heard.borrow_and_update();
@@ -1465,7 +1491,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         let installs: Vec<String> = [a.1, b.1].into_iter().flatten().collect();
         assert_eq!(
             installs,
-            ["Codex CLI 0.150.0 installed on air, OpenAI's release build, in ~/.local/share/message-board/clients/codex"]
+            ["Codex CLI 0.150.0 installed on air, OpenAI's release build, in ~/.local/share/message-board/harnesses/codex"]
         );
         assert!(heard.has_changed().unwrap(), "what's installed is looked at again, and health reports");
         // there now: nothing downloaded
@@ -1497,7 +1523,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         assert!(is_version("2.1.303") && is_version("0.163.0") && is_version("1.2.3-beta.1"));
         assert!(!is_version("<html>") && !is_version("2.1") && !is_version("") && !is_version("2.1.3; rm -rf /"));
         let v = Sources::vendors();
-        let codex = v.release(&crate::codex::CLIENT, "openai/codex");
+        let codex = v.release(&crate::codex::HARNESS, "openai/codex");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             assert_eq!(claude_platform().as_deref(), Some("darwin-arm64"));
             assert_eq!(release_triple(), Some("aarch64-apple-darwin"));
@@ -1514,11 +1540,11 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
 
     /// The vendors' real downloads (~400 MB), into a scratch home: their answers' shapes and sha-256s as this file reads
     /// them, Claude's own installer under another HOME, and Gemini CLI on the node's own Node.js. Run by hand:
-    /// `cargo test --bin pointman clients::tests::the_vendors_real_builds -- --ignored --nocapture`.
+    /// `cargo test --bin pointman harnesses::tests::the_vendors_real_builds -- --ignored --nocapture`.
     #[test]
     #[ignore = "downloads from Anthropic, GitHub, nodejs.org and npm"]
     fn the_vendors_real_builds_install_into_a_scratch_home() {
-        let home = std::env::temp_dir().join(format!("mbn-clients-real-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("mbn-harnesses-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let s = Search {
@@ -1572,7 +1598,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
             let t: toml::Table = text.parse().unwrap();
             assert_eq!(t["extension"]["id"].as_str(), Some(c.name));
             assert_eq!(t["extension"]["name"].as_str(), Some(c.label));
-            assert_eq!(t["client"]["npm"].as_str(), Some(c.npm), "{}", c.name);
+            assert_eq!(t["harness"]["npm"].as_str(), Some(c.npm), "{}", c.name);
         }
     }
 }

@@ -347,9 +347,9 @@ pub struct Env {
     pub folders: Vec<PathBuf>,
     pub runner: Arc<dyn Runner>,
     pub registry: Arc<Registry>,
-    /// Where the node's own copies of clients are, and where it downloads them from (clients.rs): an update of one
+    /// Where the node's own copies of harnesses are, and where it downloads them from (harnesses.rs): an update of one
     /// goes there.
-    pub clients: crate::clients::Search,
+    pub harnesses: crate::harnesses::Search,
 }
 
 impl Env {
@@ -436,13 +436,13 @@ pub fn test_env(tag: &str, runner: Arc<dyn Runner>, tools: &[&str], latest: Valu
         runner,
         registry: Arc::new(Registry::new(Arc::new(move |url: &str| latest.get(url).cloned()))),
         // the node's copies in this home, and nothing to download them from
-        clients: crate::clients::Search {
+        harnesses: crate::harnesses::Search {
             path: vec![],
             usual: vec![],
-            dir: crate::clients::dir_in(&home),
+            dir: crate::harnesses::dir_in(&home),
             home: home.clone(),
             claude: None,
-            sources: crate::clients::Sources::default(),
+            sources: crate::harnesses::Sources::default(),
         },
         home,
     }
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn a_part_keeps_core_s_shape() {
-        let p = Part::new("client/claude", "client")
+        let p = Part::new("harness/claude", "harness")
             .name("claude")
             .version(Some("2.1.4".into()))
             .needs(&["auth", "update", "bogus", "update"])
@@ -462,7 +462,7 @@ mod tests {
             .why(Some(String::new()));
         assert_eq!(
             p.value(),
-            json!({"id": "client/claude", "kind": "client", "name": "claude", "parent": null, "version": "2.1.4",
+            json!({"id": "harness/claude", "kind": "harness", "name": "claude", "parent": null, "version": "2.1.4",
                    "latest": null, "state": "unknown", "needs": ["update", "auth"], "why": null, "for": null})
         );
         let mut kept = Part::new("extension/rota", "extension");

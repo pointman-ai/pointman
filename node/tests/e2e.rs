@@ -230,11 +230,11 @@ async fn a_cancelled_job_is_stopped_and_reported() {
 async fn update_changes_kinds_without_reconnecting() {
     let dir = Scratch::new("update");
     let mut core = Mock::start(Opts::default()).await;
-    // clients only from an empty folder and a home of its own (the node's own clients' folder is in it), so the
+    // harnesses only from an empty folder and a home of its own (the node's own harnesses' folder is in it), so the
     // update says none whatever this computer has
     let (none, home) = (dir.path("none"), dir.path("home"));
     std::fs::create_dir_all(&home).unwrap();
-    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &[], &[("POINTMAN_CLIENTS_IN", &none), ("HOME", &home)]);
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &[], &[("POINTMAN_HARNESSES_IN", &none), ("HOME", &home)]);
     let (c1, hello, _, ctl) = core.hello(5.0).await.unwrap();
     assert_eq!(hello["kinds"], json!(["node_ping"]));
     node.socket_ready().await;
@@ -256,7 +256,7 @@ async fn update_changes_kinds_without_reconnecting() {
         })
         .await
         .expect("an update frame");
-    assert_eq!(frame, (c1, json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": [], "clients": []})));
+    assert_eq!(frame, (c1, json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": [], "harnesses": []})));
 
     // the next hello says the new kinds
     ctl.send(Ctl::Close).unwrap();
