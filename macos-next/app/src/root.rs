@@ -1505,6 +1505,10 @@ impl Root {
         if self.post_menu_key(ks, cx) {
             return true;
         }
+        // a row's menu is open: ↑↓ ↩ → Esc are its, and what's typed is Move to's (thread_writes.rs, sidebar_menu.rs)
+        if self.row_menu_key(ks, window, cx) {
+            return true;
+        }
         // r waiting for its number: 1 to 6 react, Esc lets go (post_keys.rs)
         if self.react_key(ks, cx) {
             return true;

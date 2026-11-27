@@ -1,11 +1,14 @@
 //! Arranging the sidebar (MB-821): your groups of channels are yours alone, the same on every device (core's groups); a
 //! channel's rename and archive are core's, for everyone; leaving one is yours.
 //!   - a channel's row right-clicked: Mark Channel Read while it has something new, Rename Channel…, Leave Channel,
-//!     Archive Channel…, then Move to each other group, No Group while it's in one, New Group…, then Move Up and Down
+//!     Archive Channel…, then Move to ▸, then Move Up and Down. Move to opens beside it (its hover, → or ↩): a field,
+//!     the keys in it, then the other groups in the sidebar's order (8 rows, the rest a scroll away), No Group while
+//!     it's in one, New Group…; typing narrows them (Link to Task's matcher), and one matching none offers New Group
+//!     “<typed>”. ↑↓ move, ↩ moves the channel and closes both, ← or Esc closes it, Esc again the menu (VEL-198)
 //!   - a group's heading right-clicked: Rename Group…, Delete Group…, Move Up, Move Down
 //!   - the sidebar's keys on the row it's on (keys.toml's sidebar.*): N New Group (with that channel in it), R Rename,
 //!     dd or ⌫ leaves the channel, or deletes the group after asking (its channels go back to Channels), ⇧K ⇧J Move Up
-//!     and Down (past a group's edge into the next), M Move to Group (its menu), U Undo (the channel just left or
+//!     and Down (past a group's edge into the next), M Move to Group (its menu, Move to open), U Undo (the channel just left or
 //!     archived), @ the channel's next mention of you you haven't read
 //!   - a group's fold (F, Space, a click on its heading) is core's, so it's the same on every device
 //!
@@ -14,14 +17,25 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{Context, IntoElement, Pixels, Point, PromptLevel, Render, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, Pixels, Point, PromptLevel, Render, Rgba, ScrollHandle, Window, anchored, div, prelude::*, px};
 use next_board::sidebar_groups as sg;
 use next_board::Group;
-use next_theme::tokens::{Radius, Space, pt};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, alpha, pt};
+use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
+use next_ui::track;
 
 use super::sheets::Kind;
 use super::thread_writes::{RowMenu, Scope};
 use super::{A_SIDE_ROW, Root};
+
+/// Move to's submenu's node ids: the menu, its field, then its rows (the row menu's are 9_750..9_762)
+pub const A_MOVE_TO: u64 = 9_770;
+const A_MOVE_FIELD: u64 = 9_771;
+const A_MOVE_ROW0: u64 = 9_772;
+const MOVE_ROWS: u64 = 28;
+/// a row's height (at least 24 px to hit), and the most group rows shown before the rest scroll
+const ROW_H: f32 = 26.;
+const TALL: f32 = 8.;
 use crate::sidebar::{Place, Row};
 
 /// The actions this module does for Root::run.
@@ -69,26 +83,53 @@ pub enum Target {
     Group(String),
 }
 
-/// The groups a channel can move to, as its menu says them: "Move to Work", a name two groups share told apart by a
-/// number ("Move to Work (2)"); with each one's id.
-pub fn move_labels(groups: &[Group], its: Option<&str>) -> Vec<(String, String)> {
+/// Move to's submenu while it's open: what's typed, the row it's on, its groups' scroll.
+#[derive(Clone, Default)]
+pub struct MoveTo {
+    pub query: String,
+    pub at: usize,
+    pub scroll: ScrollHandle,
+}
+
+/// What a row of Move to does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    Group(String),
+    NoGroup,
+    /// New Group…: its name asked first
+    NewGroup,
+    /// New Group “<typed>”: made with that name
+    Named(String),
+}
+
+/// Move to's rows: the groups with every word typed in their names (any case, as Link to Task's picker), in the
+/// sidebar's order, the channel's own left out, a name two share told apart by a number ("Team (2)"); then No Group
+/// while it's in one, and New Group…. Typed, matching none: New Group “<typed>” alone.
+pub fn move_rows(groups: &[Group], its: Option<&str>, query: &str) -> Vec<(String, Pick)> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut seen: Vec<&str> = vec![];
     let mut out = vec![];
     for g in groups {
         let n = seen.iter().filter(|s| **s == g.name).count();
         seen.push(&g.name);
-        if its == Some(g.id.as_str()) {
-            continue;
+        let name = if n == 0 { g.name.clone() } else { format!("{} ({})", g.name, n + 1) };
+        if its != Some(g.id.as_str()) && words.iter().all(|w| name.to_lowercase().contains(w.as_str())) {
+            out.push((name, Pick::Group(g.id.clone())));
         }
-        let words = if n == 0 { format!("Move to {}", g.name) } else { format!("Move to {} ({})", g.name, n + 1) };
-        out.push((words, g.id.clone()));
     }
+    let typed = query.trim();
+    if out.is_empty() && !typed.is_empty() {
+        return vec![(format!("New Group \u{201c}{typed}\u{201d}"), Pick::Named(typed.to_string()))];
+    }
+    if its.is_some() {
+        out.push(("No Group".into(), Pick::NoGroup));
+    }
+    out.push(("New Group\u{2026}".into(), Pick::NewGroup));
     out
 }
 
-/// A channel's menu: its words, what they do, and whether a line goes over it. `unread`: it has something new; `groups`:
-/// your groups; `its`: the id of the one it's in.
-pub fn channel_items(unread: bool, groups: &[Group], its: Option<&str>) -> Vec<(String, &'static str, bool)> {
+/// A channel's menu: its words, what they do, and whether a line goes over it. `unread`: it has something new.
+pub fn channel_items(unread: bool) -> Vec<(String, &'static str, bool)> {
     let mut items = vec![];
     if unread {
         items.push(("Mark Channel Read".to_string(), "side.read", false));
@@ -96,16 +137,7 @@ pub fn channel_items(unread: bool, groups: &[Group], its: Option<&str>) -> Vec<(
     items.push(("Rename Channel\u{2026}".to_string(), "side.rename", unread));
     items.push(("Leave Channel".to_string(), "side.leave", false));
     items.push(("Archive Channel\u{2026}".to_string(), "side.archive", false));
-    let mut first = true;
-    for (words, _) in move_labels(groups, its) {
-        items.push((words, "side.to_group", first));
-        first = false;
-    }
-    if its.is_some() {
-        items.push(("No Group".to_string(), "side.no_group", first));
-        first = false;
-    }
-    items.push(("New Group\u{2026}".to_string(), "side.new_group", first));
+    items.push(("Move to".to_string(), "side.move_to", true));
     items.push(("Move Up".to_string(), "side.up", true));
     items.push(("Move Down".to_string(), "side.down", false));
     items
@@ -216,6 +248,7 @@ impl Root {
             ("sidebar.move_to", Some(Target::Channel(c))) => {
                 let at = self.side_row_point(self.cursor);
                 self.open_side_menu_for(Target::Channel(c), at, cx);
+                self.open_move_to();
                 true
             }
             _ => false,
@@ -263,19 +296,16 @@ impl Root {
     pub(super) fn side_menu_items(&self, scope: &Scope) -> Vec<(String, &'static str, bool)> {
         match scope {
             Scope::Channel(c) => {
-                let b = self.board.borrow();
-                let unread = b.channels().iter().find(|x| &x.id == c).is_some_and(|x| x.unread > 0 || x.mentions > 0);
-                let groups = b.groups();
-                let its = sg::group_of(&groups, c).map(|g| g.id.clone());
-                channel_items(unread, &groups, its.as_deref())
+                let unread = self.board.borrow().channels().iter().find(|x| &x.id == c).is_some_and(|x| x.unread > 0 || x.mentions > 0);
+                channel_items(unread)
             }
             Scope::Group(_) => group_items(),
             _ => vec![],
         }
     }
 
-    /// A channel's or a group's menu item, its words with it (Move to's group is in them).
-    pub(super) fn side_menu_run(&mut self, scope: &Scope, run: &str, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// A channel's or a group's menu item.
+    pub(super) fn side_menu_run(&mut self, scope: &Scope, run: &str, window: &mut Window, cx: &mut Context<Self>) {
         let target = match scope {
             Scope::Channel(c) => Target::Channel(c.clone()),
             Scope::Group(g) => Target::Group(g.clone()),
@@ -300,17 +330,6 @@ impl Root {
                 self.side_leave(c);
             }
             ("side.archive", Target::Channel(c)) => self.side_archive(c, window, cx),
-            ("side.to_group", Target::Channel(c)) => {
-                let groups = self.board.borrow().groups();
-                let its = sg::group_of(&groups, c).map(|g| g.id.clone());
-                if let Some((_, id)) = move_labels(&groups, its.as_deref()).into_iter().find(|(w, _)| w == words) {
-                    self.side_move_to(c, Some(&id));
-                }
-            }
-            ("side.no_group", Target::Channel(c)) => self.side_move_to(c, None),
-            ("side.new_group", Target::Channel(c)) => {
-                self.side_new_group(Some(c), window, cx);
-            }
             ("side.up", t) => {
                 self.side_step(t, -1);
             }
@@ -320,6 +339,215 @@ impl Root {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// Move to's submenu open beside its row, the highlight on it: its hover, → or ↩ on it, VoiceOver's press, M.
+    pub(super) fn open_move_to(&mut self) {
+        let Some(menu) = self.lists.menu.clone() else { return };
+        self.lists.hi = self.menu_items(&menu).iter().position(|(_, run, _)| *run == "side.move_to");
+        self.lists.move_to = self.lists.hi.map(|_| MoveTo::default());
+    }
+
+    /// The channel whose Move to is open.
+    fn moving(&self) -> Option<String> {
+        match &self.lists.menu {
+            Some(RowMenu { scope: Scope::Channel(c), .. }) if self.lists.move_to.is_some() => Some(c.clone()),
+            _ => None,
+        }
+    }
+
+    fn move_rows_now(&self) -> Vec<(String, Pick)> {
+        let (Some(c), Some(m)) = (self.moving(), self.lists.move_to.as_ref()) else { return vec![] };
+        let groups = self.board.borrow().groups();
+        let its = sg::group_of(&groups, &c).map(|g| g.id.clone());
+        move_rows(&groups, its.as_deref(), &m.query)
+    }
+
+    /// A Move to row picked: both menus close, and the channel moves (New Group's asks its name first).
+    pub(super) fn move_pick(&mut self, channel: &str, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        self.lists.menu = None;
+        self.lists.move_to = None;
+        match pick {
+            Pick::Group(g) => self.side_move_to(channel, Some(&g)),
+            Pick::NoGroup => self.side_move_to(channel, None),
+            Pick::NewGroup => {
+                self.side_new_group(Some(channel), window, cx);
+            }
+            Pick::Named(name) => {
+                if let Err(why) = self.rename_side(&format!("new-group:{channel}"), &name) {
+                    self.status = why;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// A key while Move to is open: what's typed narrows it, ↑↓ move, ↩ picks, ← or Esc close it; ⌘ keys go on.
+    pub(super) fn move_to_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (Some(channel), Some(mut m)) = (self.moving(), self.lists.move_to.clone()) else { return false };
+        if ks.modifiers.platform {
+            return false;
+        }
+        let rows = self.move_rows_now();
+        let n = rows.len().max(1);
+        match ks.key.as_str() {
+            "down" => m.at = (m.at + 1) % n,
+            "up" => m.at = (m.at + n - 1) % n,
+            "left" | "escape" => {
+                self.lists.move_to = None;
+                cx.notify();
+                return true;
+            }
+            "enter" => {
+                if let Some((_, pick)) = rows.into_iter().nth(m.at) {
+                    self.move_pick(&channel, pick, window, cx);
+                }
+                return true;
+            }
+            "backspace" => {
+                m.query.pop();
+                m.at = 0;
+            }
+            _ => {
+                let typed = ks.key_char.clone().unwrap_or_else(|| if ks.key.chars().count() == 1 { ks.key.clone() } else { String::new() });
+                if typed.is_empty() || typed.chars().any(char::is_control) || ks.modifiers.control || ks.modifiers.alt {
+                    return true;
+                }
+                m.query.push_str(&typed);
+                m.at = 0;
+            }
+        }
+        m.scroll.scroll_to_item(m.at);
+        self.lists.move_to = Some(m);
+        cx.notify();
+        true
+    }
+
+    /// Move to's submenu while it's open, for its row in the row menu (thread_writes.rs) to draw beside it, as React's
+    /// six beside a post menu's: the field, the groups (8 rows, the rest a scroll away), a line, No Group and New Group….
+    pub(super) fn move_to_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (Some(channel), Some(m)) = (self.moving(), self.lists.move_to.clone()) else { return None };
+        let p = next_theme::palette(cx).clone();
+        let rows = self.move_rows_now();
+        let groups = rows.iter().take_while(|(_, pick)| matches!(pick, Pick::Group(_))).count();
+        let (mut list, mut foot) = (vec![], vec![]);
+        for (i, (words, pick)) in rows.into_iter().enumerate() {
+            let c = channel.clone();
+            let row = div()
+                .id(("move-to-row", i))
+                .relative()
+                .child(track(&self.rects, A_MOVE_ROW0 + i as u64))
+                .flex_none()
+                .flex()
+                .items_center()
+                .h(pt(ROW_H))
+                .px(pt(Space::S))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .when(i == m.at, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .child(div().min_w_0().truncate().child(words))
+                .on_click(cx.listener(move |r, _, window, cx| r.move_pick(&c, pick.clone(), window, cx)));
+            if i < groups { list.push(row) } else { foot.push(row) }
+        }
+        let typed = m.query.trim();
+        let said = (groups == 0 && !typed.is_empty()).then(|| format!("No group matches \u{201c}{typed}\u{201d}"));
+        // Link to Task's field (link_task.rs), a row tall
+        let field = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(pt(Space::S))
+            .px(pt(Space::S))
+            .h(pt(ROW_H))
+            .mb(pt(Space::XS))
+            .rounded(pt(Radius::CHIP))
+            .bg(Rgba { a: 0.05, ..p.text })
+            .child(track(&self.rects, A_MOVE_FIELD))
+            .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Body.size(), next_reply::looks::tertiary(&p)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .when(!m.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(m.query.clone())))
+                    .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Body.size() + 2.)).bg(p.highlight))
+                    .when(m.query.is_empty(), |d| d.child(div().text_color(next_reply::looks::prompt(&p)).child("Find a group"))),
+            );
+        let menu = div()
+            .id("move-to-menu")
+            .occlude()
+            .relative()
+            .children(crate::terminals::Terminals::cover())
+            .child(track(&self.rects, A_MOVE_TO))
+            .w(pt(220.))
+            .p(pt(Space::XS))
+            .flex()
+            .flex_col()
+            .rounded(pt(Radius::CONTROL))
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.surface)
+            .shadow_md()
+            .text_color(p.text)
+            .child(field)
+            .when_some(said, |d, s| d.child(div().h(pt(ROW_H)).px(pt(Space::S)).flex().items_center().text_color(p.dim).child(div().min_w_0().truncate().child(s))))
+            .child(div().id("move-to-groups").flex().flex_col().max_h(pt(ROW_H * TALL)).overflow_y_scroll().track_scroll(&m.scroll).children(list))
+            .when(groups > 0, |d| d.child(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge)))
+            .children(foot);
+        // beside its row, a hair past its right edge, its field level with it; kept inside the window
+        let beside = anchored().offset(gpui::point(px(4.), px(-4.))).snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(menu);
+        Some(div().absolute().top_0().left(gpui::relative(1.)).child(beside).into_any_element())
+    }
+
+    /// Move to's nodes while it's open: a Menu of its field (with the focus) and its rows.
+    pub(super) fn move_to_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, kids: &mut Vec<NodeId>) -> Option<NodeId> {
+        let m = self.lists.move_to.as_ref().filter(|_| self.moving().is_some())?;
+        let rects = self.rects.borrow();
+        let placed = |n: &mut Node, id: u64| {
+            if let Some(b) = rects.get(&id) {
+                n.set_bounds(next_ui::arect(*b));
+            }
+        };
+        let mut field = Node::new(Role::SearchInput);
+        field.set_label("Find a group");
+        field.set_value(m.query.clone());
+        placed(&mut field, A_MOVE_FIELD);
+        nodes.push((NodeId(A_MOVE_FIELD), field));
+        let mut inside = vec![NodeId(A_MOVE_FIELD)];
+        for (i, (words, _)) in self.move_rows_now().into_iter().take(MOVE_ROWS as usize).enumerate() {
+            let id = A_MOVE_ROW0 + i as u64;
+            let mut n = Node::new(Role::MenuItem);
+            n.set_label(words);
+            n.set_selected(i == m.at);
+            n.add_action(A11yAction::Click);
+            placed(&mut n, id);
+            nodes.push((NodeId(id), n));
+            inside.push(NodeId(id));
+        }
+        let mut menu = Node::new(Role::Menu);
+        menu.set_label("Move to");
+        placed(&mut menu, A_MOVE_TO);
+        menu.set_children(inside);
+        nodes.push((NodeId(A_MOVE_TO), menu));
+        kids.push(NodeId(A_MOVE_TO));
+        Some(NodeId(A_MOVE_FIELD))
+    }
+
+    /// Whether `id` is one of Move to's rows, while it's open.
+    pub(super) fn is_move_to_row(&self, id: u64) -> bool {
+        self.moving().is_some() && (A_MOVE_ROW0..A_MOVE_ROW0 + MOVE_ROWS).contains(&id)
+    }
+
+    /// A Move to row pressed from the accessibility tree: picked on the next frame (New Group… needs the window). False:
+    /// not one of its rows.
+    pub(super) fn move_to_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let i = id.wrapping_sub(A_MOVE_ROW0);
+        let (Some(c), Some((_, pick))) = (self.moving(), self.move_rows_now().into_iter().take(MOVE_ROWS as usize).nth(i as usize)) else { return false };
+        self.lists.picked = Some((c, pick));
+        cx.notify();
+        true
     }
 
     /// A group's heading folded or unfolded, on every device of yours. False: there's no such group here.
@@ -552,22 +780,36 @@ mod tests {
         sg::group_of(&f.borrow().groups(), channel).map(|g| g.name.clone())
     }
 
-    fn side(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, i: usize, run: &str, words: &str) {
+    fn side(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, i: usize, run: &str) {
         let at = gpui::point(px(40.), px(100.));
         root.update(cx, |r, cx| r.open_side_menu(i, at, cx));
         let scope = root.read_with(cx, |r, _| r.lists.menu.clone()).expect("its menu").scope;
-        cx.update(|window, cx| root.update(cx, |r, cx| r.side_menu_run(&scope, run, words, window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.side_menu_run(&scope, run, window, cx)));
         draw(cx);
     }
 
-    /// New Group… from a channel's menu: its name is asked first; Save makes it, the channel in it.
+    /// Keys pressed the app's way (Root::on_key first); true: each was taken.
+    fn keys(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, keys: &str) -> bool {
+        let all = keys.split(' ').all(|k| cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&gpui::Keystroke::parse(k).unwrap(), window, cx))));
+        draw(cx);
+        all
+    }
+
+    /// M on a channel: its menu with Move to open, and Move to's rows.
+    fn move_to(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, i: usize) -> Vec<String> {
+        root.update(cx, |r, _| r.cursor = i);
+        cx.update(|window, cx| root.update(cx, |r, cx| r.run("sidebar.move_to", window, cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| r.move_rows_now().into_iter().map(|(w, _)| w).collect())
+    }
+
+    /// New Group… from Move to (↑ from the field wraps to it): its name is asked first; Save makes it, the channel in it.
     #[gpui::test]
     fn new_group_asks_its_name_and_puts_the_channel_in_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
         let (i, channel) = loose_channel(&root, cx, &fixture);
-        let words: Vec<String> = root.read_with(cx, |r, _| r.side_menu_items(&Scope::Channel(channel.clone())).into_iter().map(|(t, _, _)| t).collect());
-        assert!(words.contains(&"Rename Channel\u{2026}".to_string()) && words.contains(&"New Group\u{2026}".to_string()), "{words:?}");
-        side(&root, cx, i, "side.new_group", "New Group\u{2026}");
+        assert_eq!(move_to(&root, cx, i).last().map(String::as_str), Some("New Group\u{2026}"));
+        assert!(keys(&root, cx, "up enter"));
         assert_eq!(root.read_with(cx, |r, _| r.sheet_title()), "New group");
         assert_eq!(group_name(&fixture, &channel), None, "nothing made yet");
         let field = root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().fields[0].clone());
@@ -577,17 +819,56 @@ mod tests {
         assert_eq!(group_name(&fixture, &channel).as_deref(), Some("Ops"));
     }
 
-    /// Move to a group from its menu puts it at the group's end; No Group takes it out.
+    /// Move to: typing narrows the groups (any case), ↩ moves the channel to the group's end and closes both menus; in a
+    /// group, its own is left out and No Group takes it out; a name matching none offers New Group “…”, ↩ making it.
     #[gpui::test]
-    fn move_to_a_group_and_out_again(cx: &mut TestAppContext) {
+    fn move_to_filters_and_return_moves_the_channel(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
         let (i, channel) = loose_channel(&root, cx, &fixture);
-        side(&root, cx, i, "side.to_group", "Move to general");
+        assert_eq!(move_to(&root, cx, i), ["pm-velocity", "pm-pointman", "general", "random", "New Group\u{2026}"]);
+        let tree = root.read_with(cx, |r, cx| {
+            use next_ui::a11y::Screen;
+            r.fragment(cx)
+        });
+        assert_eq!(tree.focus, Some(NodeId(A_MOVE_FIELD)), "the field has the focus");
+        assert!(keys(&root, cx, "G e N"));
+        assert_eq!(root.read_with(cx, |r, _| r.move_rows_now().into_iter().map(|(w, _)| w).collect::<Vec<_>>()), ["general", "New Group\u{2026}"]);
+        assert!(keys(&root, cx, "enter"));
+        assert!(root.read_with(cx, |r, _| r.lists.menu.is_none() && r.lists.move_to.is_none()), "both closed");
         let last = fixture.borrow().groups().iter().find(|g| g.name == "general").and_then(|g| sg::ids(g).last().map(str::to_string));
         assert_eq!(last.as_deref(), Some(channel.as_str()), "at its end");
         let i = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.place() == Some(&Place::Channel(channel.clone())))).unwrap();
-        side(&root, cx, i, "side.no_group", "No Group");
+        assert_eq!(move_to(&root, cx, i), ["pm-velocity", "pm-pointman", "random", "No Group", "New Group\u{2026}"], "its own left out");
+        assert!(keys(&root, cx, "up up enter"));
         assert_eq!(group_name(&fixture, &channel), None);
+        let i = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.place() == Some(&Place::Channel(channel.clone())))).unwrap();
+        move_to(&root, cx, i);
+        assert!(keys(&root, cx, "o p s x backspace"));
+        assert_eq!(root.read_with(cx, |r, _| r.move_rows_now()), [("New Group \u{201c}ops\u{201d}".to_string(), Pick::Named("ops".into()))]);
+        assert!(keys(&root, cx, "enter"));
+        assert_eq!(group_name(&fixture, &channel).as_deref(), Some("ops"));
+    }
+
+    /// The menu's keys: ↓ to Move to, → opens it, ← closes it, ↩ opens it again; Esc closes it, Esc again the menu.
+    #[gpui::test]
+    fn move_to_opens_and_closes_from_the_keys(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let (i, channel) = loose_channel(&root, cx, &fixture);
+        root.update(cx, |r, cx| r.open_side_menu(i, gpui::point(px(40.), px(100.)), cx));
+        let at = root.read_with(cx, |r, _| r.side_menu_items(&Scope::Channel(channel.clone())).iter().position(|(_, run, _)| *run == "side.move_to")).unwrap();
+        let open = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, _| (r.lists.menu.is_some(), r.lists.move_to.is_some()));
+        assert!(keys(&root, cx, &vec!["down"; at + 1].join(" ")));
+        assert_eq!(root.read_with(cx, |r, _| r.lists.hi), Some(at));
+        assert!(keys(&root, cx, "right"));
+        assert_eq!(open(&root, cx), (true, true));
+        assert!(keys(&root, cx, "left"));
+        assert_eq!(open(&root, cx), (true, false));
+        assert!(keys(&root, cx, "enter"));
+        assert_eq!(open(&root, cx), (true, true));
+        assert!(keys(&root, cx, "escape"));
+        assert_eq!(open(&root, cx), (true, false));
+        assert!(keys(&root, cx, "escape"));
+        assert_eq!(open(&root, cx), (false, false));
     }
 
     /// A channel dropped on a group goes first in it, on a channel after that one; on Channels, out of its group.
@@ -621,7 +902,7 @@ mod tests {
     fn archive_channel_asks_then_u_restores_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
         let (i, channel) = loose_channel(&root, cx, &fixture);
-        side(&root, cx, i, "side.archive", "Archive Channel\u{2026}");
+        side(&root, cx, i, "side.archive");
         assert!(cx.has_pending_prompt(), "it asks first");
         cx.simulate_prompt_answer("Archive");
         draw(cx);
@@ -687,19 +968,18 @@ mod tests {
     }
 
     #[test]
-    fn a_channels_menu_has_its_groups_and_tells_two_of_a_name_apart() {
-        let groups = [g("grp_1", "Work"), g("grp_2", "Team"), g("grp_3", "Team")];
-        let words = |items: Vec<(String, &'static str, bool)>| items.into_iter().map(|(t, _, l)| (t, l)).collect::<Vec<_>>();
+    fn a_channels_menu_has_one_move_to_and_its_rows_narrow_and_tell_two_of_a_name_apart() {
         let s = |t: &str, l: bool| (t.to_string(), l);
         assert_eq!(
-            words(channel_items(true, &groups, Some("grp_1"))),
+            channel_items(true).into_iter().map(|(t, _, l)| (t, l)).collect::<Vec<_>>(),
             [s("Mark Channel Read", false), s("Rename Channel\u{2026}", true), s("Leave Channel", false), s("Archive Channel\u{2026}", false),
-             s("Move to Team", true), s("Move to Team (2)", false), s("No Group", false), s("New Group\u{2026}", false), s("Move Up", true), s("Move Down", false)]
+             s("Move to", true), s("Move Up", true), s("Move Down", false)]
         );
-        assert_eq!(move_labels(&groups, Some("grp_1")), [("Move to Team".to_string(), "grp_2".to_string()), ("Move to Team (2)".to_string(), "grp_3".to_string())]);
-        assert_eq!(
-            words(channel_items(false, &[], None)),
-            [s("Rename Channel\u{2026}", false), s("Leave Channel", false), s("Archive Channel\u{2026}", false), s("New Group\u{2026}", true), s("Move Up", true), s("Move Down", false)]
-        );
+        let groups = [g("grp_1", "Work"), g("grp_2", "Team"), g("grp_3", "Team"), g("grp_4", "semantic-router")];
+        let words = |its: Option<&str>, q: &str| move_rows(&groups, its, q).into_iter().map(|(w, _)| w).collect::<Vec<_>>();
+        assert_eq!(words(Some("grp_1"), ""), ["Team", "Team (2)", "semantic-router", "No Group", "New Group\u{2026}"]);
+        assert_eq!(words(None, " tEAm "), ["Team", "Team (2)", "New Group\u{2026}"], "any case; no No Group out of a group");
+        assert_eq!(move_rows(&groups, None, "router")[0], ("semantic-router".to_string(), Pick::Group("grp_4".into())));
+        assert_eq!(move_rows(&groups, Some("grp_1"), "work"), [("New Group \u{201c}work\u{201d}".to_string(), Pick::Named("work".into()))], "its own isn't a match");
     }
 }

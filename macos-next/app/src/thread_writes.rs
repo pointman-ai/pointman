@@ -120,8 +120,13 @@ pub struct RowMenu {
 pub struct Lists {
     /// the row menu, while it's open
     pub menu: Option<RowMenu>,
-    /// an item of it pressed through the accessibility tree, with its words: run on the next frame
-    pub deferred: Option<(RowMenu, &'static str, String)>,
+    /// an item of it pressed through the accessibility tree: run on the next frame
+    pub deferred: Option<(RowMenu, &'static str)>,
+    /// the item its keys are on (↑↓)
+    pub hi: Option<usize>,
+    /// a channel's Move to, while it's open, and a row of it pressed through the accessibility tree (sidebar_menu.rs)
+    pub move_to: Option<super::sidebar_menu::MoveTo>,
+    pub picked: Option<(String, super::sidebar_menu::Pick)>,
     /// ⇧↩'s thread, while core finds its next mention of you
     pub mention: Option<String>,
     /// what the sidebar's U brings back (sidebar_menu.rs)
@@ -526,7 +531,7 @@ impl Root {
     }
 
     /// A menu's items for what it's on, as the board has it now.
-    fn menu_items(&self, menu: &RowMenu) -> Vec<(String, &'static str, bool)> {
+    pub(super) fn menu_items(&self, menu: &RowMenu) -> Vec<(String, &'static str, bool)> {
         let own = |v: Vec<(&'static str, &'static str, bool)>| v.into_iter().map(|(t, r, l)| (t.to_string(), r, l)).collect::<Vec<_>>();
         match &menu.scope {
             Scope::Thread => own(self.row_menu_items(&menu.thread)),
@@ -829,8 +834,15 @@ impl Root {
     /// Each frame: an item pressed from the accessibility tree runs now; the menu's rects are drawn again below.
     /// ⇧↩'s mention, once core has found it, opens (or the status line says there's none).
     pub(super) fn row_menu_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((menu, run, words)) = self.lists.deferred.take() {
-            self.row_menu_run(&menu, run, &words, window, cx);
+        if let Some((menu, run)) = self.lists.deferred.take() {
+            self.row_menu_run(&menu, run, window, cx);
+        }
+        if let Some((channel, pick)) = self.lists.picked.take() {
+            self.move_pick(&channel, pick, window, cx);
+        }
+        // a menu closed (a click away, an item run) takes its highlight and Move to with it
+        if self.lists.menu.is_none() {
+            (self.lists.hi, self.lists.move_to) = (None, None);
         }
         forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
         // a workflow link's workflow: its panel first, then, once the list has come, the workflow in it; its panel closed
@@ -871,7 +883,7 @@ impl Root {
 
     /// Whether `id` is one of the open row menu's items, or the archived bar's Unarchive.
     pub(super) fn is_lists_press(&self, id: u64) -> bool {
-        (self.lists.menu.is_some() && (A_ROW_MENU + 1..A_ROW_MENU_END).contains(&id)) || id == A_UNARCHIVE
+        (self.lists.menu.is_some() && (A_ROW_MENU + 1..A_ROW_MENU_END).contains(&id)) || id == A_UNARCHIVE || self.is_move_to_row(id)
     }
 
     /// An item of the open row menu pressed from the accessibility tree: it closes, and the item runs on the next frame.
@@ -882,12 +894,22 @@ impl Root {
             self.unarchive(&thread, cx);
             return true;
         }
+        if self.is_move_to_row(id) {
+            return self.move_to_press(id, cx);
+        }
         let Some(menu) = self.lists.menu.take() else { return false };
-        let Some((words, run)) = self.menu_items(&menu).get(id.wrapping_sub(A_ROW_MENU + 1) as usize).map(|(t, r, _)| (t.clone(), *r)) else {
+        let Some(run) = self.menu_items(&menu).get(id.wrapping_sub(A_ROW_MENU + 1) as usize).map(|(_, r, _)| *r) else {
             self.lists.menu = Some(menu);
             return false;
         };
-        self.lists.deferred = Some((menu, run, words));
+        // Move to opens beside it, the menu staying
+        if run == "side.move_to" {
+            self.lists.menu = Some(menu);
+            self.open_move_to();
+            cx.notify();
+            return true;
+        }
+        self.lists.deferred = Some((menu, run));
         cx.notify();
         true
     }
@@ -938,7 +960,8 @@ impl Root {
         m.set_children(items);
         nodes.push((NodeId(A_ROW_MENU), m));
         kids.push(NodeId(A_ROW_MENU));
-        first
+        // Move to's, open: its field has the focus (sidebar_menu.rs)
+        self.move_to_nodes(nodes, kids).or(first)
     }
 
     /// A thread's archived line and whether you may unarchive it; None while it's open.
@@ -997,11 +1020,38 @@ impl Root {
         )
     }
 
-    fn row_menu_run(&mut self, menu: &RowMenu, run: &str, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// A key while a row's menu is open: ↑↓ move its highlight, ↩ runs that item (on Move to, as →, opens it beside),
+    /// Esc closes the menu; while Move to is open, the keys are its (sidebar_menu.rs). ⌘ keys go on.
+    pub(super) fn row_menu_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.lists.menu.clone() else { return false };
+        if self.lists.move_to.is_some() {
+            return self.move_to_key(ks, window, cx);
+        }
+        let items = self.menu_items(&menu);
+        let (n, hi) = (items.len(), self.lists.hi);
+        if n == 0 || ks.modifiers.number_of_modifiers() != 0 {
+            return false;
+        }
+        match ks.key.as_str() {
+            "down" => self.lists.hi = Some(hi.map_or(0, |i| (i + 1) % n)),
+            "up" => self.lists.hi = Some(hi.map_or(n - 1, |i| (i + n - 1) % n)),
+            "escape" => self.lists.menu = None,
+            "enter" | "right" => match hi.and_then(|i| items.get(i)) {
+                Some((_, "side.move_to", _)) => self.open_move_to(),
+                Some((_, run, _)) if ks.key == "enter" => self.row_menu_run(&menu, run, window, cx),
+                _ => return false,
+            },
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    fn row_menu_run(&mut self, menu: &RowMenu, run: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.lists.menu = None;
         // a sidebar row's (sidebar_menu.rs)
         if run.starts_with("side.") {
-            self.side_menu_run(&menu.scope, run, words, window, cx);
+            self.side_menu_run(&menu.scope, run, window, cx);
             return;
         }
         let thread = menu.thread.as_str();
@@ -1056,7 +1106,7 @@ impl Root {
             if line {
                 items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
             }
-            let (m, said) = (menu.clone(), title.clone());
+            let (m, sub) = (menu.clone(), run == "side.move_to");
             items.push(
                 div()
                     .id(("row-menu-item", i))
@@ -1067,9 +1117,26 @@ impl Root {
                     .rounded(pt(Radius::CHIP))
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .when(self.lists.hi == Some(i), |d| d.bg(alpha(p.accent, Fill::CHIP)))
                     .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
                     .child(title)
-                    .on_click(cx.listener(move |r, _, window, cx| r.row_menu_run(&m, run, &said, window, cx)))
+                    // Move to ›: its submenu beside it (sidebar_menu.rs)
+                    .when(sub, |d| d.flex().justify_between().gap(pt(Space::M)).child(div().text_color(p.dim).child("›")).children(self.move_to_element(cx)))
+                    // Move to opens while the pointer's on it, and closes on another item (an NSMenu's submenu)
+                    .on_hover(cx.listener(move |r, on: &bool, _, cx| {
+                        if *on && r.lists.move_to.is_some() != sub {
+                            if sub { r.open_move_to() } else { r.lists.move_to = None }
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |r, _, window, cx| {
+                        if sub {
+                            r.open_move_to();
+                            cx.notify();
+                        } else {
+                            r.row_menu_run(&m, run, window, cx);
+                        }
+                    }))
                     .into_any_element(),
             );
         }
@@ -1332,7 +1399,7 @@ mod tests {
         let words: Vec<&str> = root.read_with(cx, |r, _| r.row_menu_items(PLANNING).into_iter().map(|(t, _, _)| t).collect());
         assert!(words.contains(&"Mark Complete") && words.contains(&"Dismiss") && words.ends_with(&["Archive", "Copy Link"]), "{words:?}");
         let menu = root.read_with(cx, |r, _| r.lists.menu.clone()).unwrap();
-        cx.update(|window, cx| root.update(cx, |r, cx| r.row_menu_run(&menu, "row.complete", "Mark Complete", window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.row_menu_run(&menu, "row.complete", window, cx)));
         draw(cx);
         assert!(fixture.borrow().acts().iter().any(|a| a.starts_with("ClearNeedsYou") && a.ends_with("REASON_COMPLETE")), "{:?}", fixture.borrow().acts());
         assert!(fixture.borrow().asked_items().iter().all(|i| i.thread != PLANNING), "off Asked of you");
@@ -1488,7 +1555,7 @@ mod tests {
         let menu = root.read_with(cx, |r, _| r.lists.menu.clone()).expect("open");
         let words: Vec<String> = root.read_with(cx, |r, _| r.menu_items(&menu).into_iter().map(|(t, _, _)| t).collect());
         assert!(words.ends_with(&["Mark Complete".to_string(), "Dismiss".to_string()]), "{words:?}");
-        cx.update(|window, cx| root.update(cx, |r, cx| r.row_menu_run(&menu, "row.dismiss", "Dismiss", window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.row_menu_run(&menu, "row.dismiss", window, cx)));
         draw(cx);
         assert!(fixture.borrow().acts().iter().any(|a| *a == format!("DismissNeedRecord {} v{}", record.id, record.version)), "{:?}", fixture.borrow().acts());
         assert!(fixture.borrow().need_records().unwrap().iter().all(|r| r.id != record.id), "off Needs you");
