@@ -460,6 +460,59 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "secret-request-3-stored")
     }
 
+    /// An agent's form with several values, filled end to end (MB-935): Done with a required value empty says it's
+    /// needed; Cancel keeps what was typed; Done stores them and the card offers Change, which never reads a hidden
+    /// value back and stores new ones. TEST_RUNNER_DAILIES_FORM_THREAD: a channel with an open ask for a form titled
+    /// "Card for Zoom Pro" with NUMBER (hidden, "Card number"), EXPIRY (shown) and NAME (shown, optional), none of them
+    /// in the vault yet.
+    func testAskedFieldsE2E() throws {
+        guard let channel = env["DAILIES_FORM_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_FORM_THREAD") }
+        let app = try launch(["-DailiesChannel", channel])
+        let go = app.buttons["Continue: Card for Zoom Pro"].firstMatch
+        XCTAssertTrue(scroll(app, to: go), "the form's card has Continue")
+        shot(app, "asked-fields-1-card")
+        go.tap()
+        let number = app.secureTextFields["asked-field-NUMBER"].firstMatch
+        XCTAssertTrue(number.waitForExistence(timeout: 5), "the form opened")
+        sleep(1)
+        app.buttons["asked-done"].firstMatch.tap()
+        sleep(1)
+        shot(app, "asked-fields-2-needed")
+        XCTAssertEqual(number.label, "Card number, required, needed")
+        number.typeText("4242424242424242")
+        app.buttons["asked-cancel"].firstMatch.tap()
+        XCTAssertTrue(number.waitForNonExistence(timeout: 5), "Cancel closed it")
+        go.tap()
+        XCTAssertTrue(number.waitForExistence(timeout: 5))
+        XCTAssertEqual((number.value as? String)?.count, 16, "what was typed is kept")
+        let expiry = app.textFields["asked-field-EXPIRY"].firstMatch
+        expiry.tap()
+        expiry.typeText("08/29\n")             // Return goes on to the next field
+        sleep(1)
+        app.typeText("\n")                     // past the optional name, to When to use
+        sleep(1)
+        app.typeText("Zoom and event costs only")
+        sleep(1)
+        shot(app, "asked-fields-3-filled")
+        app.buttons["asked-done"].firstMatch.tap()
+        XCTAssertTrue(number.waitForNonExistence(timeout: 15), "stored, and the form closed")
+        let change = app.buttons["Change: Card for Zoom Pro"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 10), "the card offers Change")
+        sleep(2)
+        shot(app, "asked-fields-4-stored")
+        change.tap()
+        XCTAssertTrue(number.waitForExistence(timeout: 5))
+        XCTAssertNotEqual((number.value as? String)?.count, 16, "a hidden value is never read back")
+        number.tap()
+        number.typeText("5555")
+        expiry.tap()
+        expiry.typeText("09/30")
+        app.buttons["asked-done"].firstMatch.tap()
+        XCTAssertTrue(number.waitForNonExistence(timeout: 15), "the change is stored")
+        sleep(2)
+        shot(app, "asked-fields-5-changed")
+    }
+
     /// A part-written reply survives leaving the channel and quitting the app (James, 649 [2420]).
     func testDraftsKept() throws {
         func openCard(_ app: XCUIApplication) -> XCUIElement {
