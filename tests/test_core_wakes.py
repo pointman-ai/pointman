@@ -698,7 +698,7 @@ def test_a_limits_reset_time_is_kept_only_when_sane_and_its_words_never_mention_
     # the client's words: a phrase only of letters, and a client core knows, else neither
     said = unheard._out_of_usage("scene", {"harness": "claude", "message": "You've hit your @james limit"}, "studio")
     assert "@james" not in said and "(it hit" not in said and "its Claude account" in said
-    said = unheard._out_of_usage("scene", {"client": "`@james`", "message": "You've hit your weekly limit"}, "studio")
+    said = unheard._out_of_usage("scene", {"harness": "`@james`", "message": "You've hit your weekly limit"}, "studio")
     assert "@james" not in said and "its account on studio is out of usage (it hit its weekly limit)" in said
     conn.close()
 
@@ -1115,7 +1115,7 @@ def test_resident_agents_come_from_the_registry(tmp_path, monkeypatch):
     conn = db.connect(tmp_path / "board.db")
     ids = dict(conn.execute("SELECT handle, id FROM members WHERE handle IN ('scene', 'editor')").fetchall())
     for handle, resident in (("scene", 1), ("editor", 0)):
-        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, client, mcp, resident,
+        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, harness, mcp, resident,
                         limits, behaviors, source, updated_at)
                         VALUES (?, 1, {names.machine_number(conn, 'studio')}, '~/x', 'claude', 'board', ?, ?, '["karpathy"]', 'core', 1)""",
                      (ids[handle], resident, '{"max_runs_per_hour": 4}'))
@@ -1361,7 +1361,7 @@ def test_a_run_whose_agent_is_gone_is_ended_by_core(tmp_path, monkeypatch):
                         VALUES ('loft', 'Loft', 'agent', 'S-old', 0)""")                  # out of the registry
         conn.execute("INSERT INTO members (handle, name, kind, despawned_at, created_at) VALUES ('gone', 'Gone', 'agent', 5, 0)")
         ids = dict(conn.execute("SELECT handle, id FROM members WHERE handle IN ('loft', 'gone', 'scene')").fetchall())
-        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, client, mcp, resident,
+        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, harness, mcp, resident,
                         limits, behaviors, source, updated_at)
                         VALUES (?, 1, {names.machine_number(conn, 'studio')}, '~/x', 'claude', 'board', 1, '{{}}', '[]', 'core', 1)""",
                      (ids["scene"],))
