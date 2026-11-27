@@ -359,10 +359,10 @@ impl Health {
         let account = accounts::default_part(seen.login.as_ref(), seen.heard.as_ref(), &self.o.machine);
         out.extend(account.map(|p| p.value()));
         *self.accounts.lock().unwrap() = seen;
+        out.extend(behaviors.iter().map(Part::value));
         if let Some(x) = &self.o.extensions {
             out.extend(x.health_parts().await);
         }
-        out.extend(behaviors.iter().map(Part::value));
         out.extend(servers.iter().map(Part::value));
         // core refuses a report that names a part twice
         let mut seen = BTreeSet::new();
@@ -855,17 +855,19 @@ impl Health {
     }
 }
 
-/// An installed extension's manifest, its folder read with a limit: none for a folder that isn't one, can't be
-/// read, or doesn't answer (macOS asking about ~/Documents, MB-612; guarded.rs). Its link is never followed out here:
+/// An installed extension's manifest, its folder read with a limit: none for a folder that isn't one
+/// or doesn't answer (macOS asking about ~/Documents, MB-612; guarded.rs). Its link is never followed out here:
 /// `is_dir` on one would wait as the read does.
-fn manifest(extensions_dir: &Path, id: &str) -> Option<crate::extensions::manifest::Manifest> {
-    let read =
-        |dir: &Path, id: &str| crate::extensions::manifest::Manifest::load(&crate::behaviors::find(dir, id)?).ok();
+fn manifest(extensions_dir: &Path, id: &str) -> Option<anyhow::Result<crate::extensions::manifest::Manifest>> {
+    let read = |dir: &Path, id: &str| {
+        Some(crate::extensions::manifest::Manifest::load(&crate::behaviors::find(dir, id)?))
+    };
     crate::guarded::extension(extensions_dir, id, read).flatten()
 }
 
 /// Behaviours (thread 2484): each one installed here, kind `behavior`, ids `extension/<id>`. One not turned off
 /// is in every run here (James, thread 6914 [9835]); no agent asks for one, so none is ever missing.
+/// This scan also reports unknown agent table keys, before the host can supply a less specific failure.
 pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
     let on = crate::extensions::turned_on(extensions_dir, state, &[]);
     let mut ids: Vec<String> = std::fs::read_dir(extensions_dir)
@@ -873,12 +875,24 @@ pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
         .flatten()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.'))
+        .filter(|n| crate::behaviors::valid_id(n))
         .collect();
     ids.sort();
     let mut out = vec![];
     for id in ids {
-        let Some(m) = manifest(extensions_dir, &id) else { continue };
+        let m = match manifest(extensions_dir, &id) {
+            Some(Ok(m)) => m,
+            Some(Err(e)) => {
+                if let Some(key) = e.downcast_ref::<crate::extensions::manifest::UnknownManifestKey>() {
+                    out.push(Part::new(format!("extension/{id}"), "extension")
+                        .name(&key.name)
+                        .state("failing")
+                        .why(Some(key.to_string())));
+                }
+                continue;
+            }
+            None => continue,
+        };
         // a process's guidance isn't a part of its own: it's the extension's (health_parts)
         if !m.guidance_only() || m.id() != id {
             continue;
@@ -916,7 +930,7 @@ pub fn profile_parts(
     let on = crate::extensions::turned_on(extensions_dir, state, &[]);
     let (mut out, mut have) = (vec![], BTreeSet::new());
     for id in ids {
-        let Some(m) = manifest(extensions_dir, &id) else { continue };
+        let Some(Ok(m)) = manifest(extensions_dir, &id) else { continue };
         if m.agent.is_none() || m.id() != id {
             continue;
         }
@@ -1353,6 +1367,30 @@ mod tests {
         assert_eq!((got[0]["name"].clone(), got[0]["version"].clone()), (json!("Karpathy"), json!("0.2.0")));
         assert_eq!(got[1]["state"], "stopped");
         assert!(got[1]["why"].as_str().unwrap().contains("turned off here, so runs leave it out"));
+    }
+
+    #[tokio::test]
+    async fn unknown_agent_manifest_keys_fail_health_with_the_extension_name() {
+        let d = scratch("unknown-agent-manifest-key");
+        let h = health(&d);
+        let ext = d.join("extensions");
+        for table in ["agent", "behavior", "sessions"] {
+            let root = ext.join(table).join("0.1.0");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(
+                root.join("extension.toml"),
+                format!("[extension]\nid = \"{table}\"\nname = \"Named {table}\"\nversion = \"0.1.0\"\n[{table}]\nunknown = true\n"),
+            ).unwrap();
+        }
+        let parts = h.check(false).await;
+        for table in ["agent", "behavior", "sessions"] {
+            let part = parts.iter().find(|p| p["id"] == format!("extension/{table}")).unwrap();
+            assert_eq!(part["state"], "failing", "{part}");
+            assert_eq!(part["name"], format!("Named {table}"), "{part}");
+            assert_eq!(part["why"], format!("Named {table}: unknown manifest key {table}.unknown"), "{part}");
+        }
+        assert!(crate::behaviors::installed(&ext, &h.o.extension_state).is_empty());
+        assert!(crate::profiles::load(&ext, &h.o.extension_state, "agent").unwrap_err().contains("agent.unknown"));
     }
 
     #[tokio::test]

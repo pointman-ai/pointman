@@ -1576,6 +1576,11 @@ impl Extensions {
         self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions), harnesses: None })
     }
 
+    /// Serialize the startup package migration with extension install jobs and the host follower.
+    pub async fn lock_installs(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.moving.lock().await
+    }
+
     /// `pointman-node update`: the node's own kinds are these from now on. Its extensions' stay, and this
     /// and later offers start from these, not `--kinds` (ttydirect, thread 6653 [7869]).
     pub fn set_base_kinds(&self, kinds: Vec<String>) -> (Offer, bool) {
@@ -3156,7 +3161,7 @@ fn validate_harness_key(dir: &Path, state: &Path, harness: &str, name: &str) -> 
     }
     let root = root_in(dir, state, harness).ok_or_else(denied)?;
     let text = std::fs::read_to_string(root.join("extension.toml")).map_err(|_| denied())?;
-    let manifest: Manifest = toml::from_str(&text).map_err(|_| denied())?;
+    let manifest: Manifest = manifest::parse_checked(&text).map_err(|_| denied())?;
     let raw: toml::Value = toml::from_str(&text).map_err(|_| denied())?;
     let declaration =
         raw.get("harness").and_then(|c| c.get("key")).and_then(|k| k.get("secret")).and_then(toml::Value::as_str);

@@ -307,16 +307,14 @@ async fn a_gated_harness_release_is_installed_before_the_first_wake() {
     for path in ["ext/toy/0.1.0", "tools", "agents", "work"] {
         std::fs::create_dir_all(dir.path(path)).unwrap();
     }
-    let manifest = format!(
-        "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.2.0\"\nnode = \">={}\"\n\
+    let manifest =
+        "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.2.0\"\nnode = \">=0.6,<1\"\n\
          [harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\
          [harness.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
-         [harness.run]\nargs = [\"run\", \"{{prompt}}\"]\n",
-        env!("CARGO_PKG_VERSION")
-    );
+         [harness.run]\nargs = [\"run\", \"{prompt}\"]\n";
     std::fs::write(
         dir.path("ext/toy/0.1.0/extension.toml"),
-        manifest.replace("0.2.0", "0.1.0").replace("[harness", "[client"),
+        manifest.replace("0.2.0", "0.1.0").replace(">=0.6,<1", ">=0.1,<1").replace("[harness", "[client"),
     )
     .unwrap();
     let program = dir.path("tools/toy");
@@ -330,7 +328,7 @@ async fn a_gated_harness_release_is_installed_before_the_first_wake() {
 
     let mut core = Mock::start(Opts::default()).await;
     let front = Front::start(core.addr).await;
-    let body = packed(&[("extension.toml", &manifest)]);
+    let body = packed(&[("extension.toml", manifest)]);
     front.set(
         "GET /v1/extensions/toy/package",
         Resp { status: 200, headers: vec![("X-MB-SHA256".into(), sha(&body)), ("X-MB-Version".into(), "0.2.0".into())], body },
@@ -344,8 +342,12 @@ async fn a_gated_harness_release_is_installed_before_the_first_wake() {
         &["--kinds", "agent.wake", "--health-tools", tools.to_str().unwrap(), "--agents-dir", agents.to_str().unwrap()],
     );
     let (_, hello, _, ctl) = core.hello(10.0).await.unwrap_or_else(|| panic!("no hello:\n{}", node.log_text()));
-    assert!(takes(&hello, "agent.wake"), "{hello}");
-    assert_eq!(hello["harnesses"][0]["id"], "toy", "{hello}");
+    assert_eq!(hello["version"], "0.6.0", "{hello}");
+    assert!(!takes(&hello, "agent.wake"), "{hello}");
+    let offer = frame(&mut core, 10.0, |f| f["t"] == "update" && takes(f, "agent.wake"))
+        .await
+        .unwrap_or_else(|| panic!("never offered wakes:\n{}", node.log_text()));
+    assert_eq!(offer["harnesses"][0]["id"], "toy", "{offer}");
     assert_eq!(std::fs::read_to_string(dir.path("ext/toy/0.2.0/extension.toml")).unwrap(), manifest);
 
     let wake = json!({"run_id": 800, "handle": "scout", "channel": 9, "folder": dir.path("work"),

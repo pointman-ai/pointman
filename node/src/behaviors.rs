@@ -135,8 +135,8 @@ pub fn installed(dir: &Path, state: &Path) -> Vec<Installed> {
                 Some((std::fs::read_to_string(root.join("extension.toml")).ok()?, root))
             };
             let (text, root) = crate::guarded::extension(dir, &id, read).flatten()?;
-            let m: Manifest = toml::from_str(&text)
-                .map_err(|e| tracing::warn!("extension {id}: {} isn't a manifest: {e}", root.display()))
+            let m: Manifest = crate::extensions::manifest::parse_checked(&text)
+                .map_err(|e| tracing::warn!("extension {id}: {} isn't a manifest: {e:#}", root.display()))
                 .ok()?;
             (m.extension.id == id && m.agent.is_none()).then_some(())?;
             Some(Installed { id, root, behavior: m.behavior, rules: m.permissions.rules })

@@ -100,7 +100,8 @@ pub fn load(dir: &Path, state: &Path, id: &str) -> Result<Profile, String> {
         return Err(format!("{id} is turned off here (`pointman add {id}` turns it on)"));
     }
     let text = std::fs::read_to_string(root.join("extension.toml")).map_err(|e| format!("{id}: {e}"))?;
-    let m: Manifest = toml::from_str(&text).map_err(|_| format!("{id}'s extension.toml isn't a manifest"))?;
+    let m: Manifest = crate::extensions::manifest::parse_checked(&text)
+        .map_err(|e| format!("{id}'s extension.toml isn't a manifest: {e:#}"))?;
     if m.extension.id != id {
         return Err(format!("{}'s extension.toml is for {:?}", root.display(), m.extension.id));
     }

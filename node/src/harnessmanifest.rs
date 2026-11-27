@@ -276,7 +276,7 @@ impl Manifest {
         struct File {
             harness: Option<Manifest>,
         }
-        let f: File = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        let f: File = crate::extensions::manifest::parse_checked(text).map_err(|e| e.to_string())?;
         let m = f.harness.ok_or("no [harness]")?;
         m.check()?;
         Ok(m)

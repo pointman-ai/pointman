@@ -1019,12 +1019,9 @@ fn is_profile(root: &Path) -> bool {
     Manifest::load(root).is_ok_and(|m| m.agent.is_some())
 }
 
-/// Replace pre-rename harness releases before the node offers wakes. The old table identifies packages
-/// that need replacing. Only the new manifest can register a harness.
-pub(crate) fn upgrade_legacy_harnesses(server: &str, token: &str, dir: &Path, state: &Path) {
-    let wanted = requirements(state);
-    let upgrades = crate::extensions::turned_on(dir, &state.join("extensions"), &[]);
-    for id in upgrades {
+/// The installed harness releases the startup migration needs to replace.
+pub(crate) fn legacy_harnesses(dir: &Path, state: &Path) -> Vec<(String, String)> {
+    crate::extensions::turned_on(dir, &state.join("extensions"), &[]).into_iter().filter_map(|id| {
         let detect = |dir: &Path, id: &str| {
             let root = crate::behaviors::find(dir, id)?;
             if root == dir.join(id) {
@@ -1036,7 +1033,24 @@ pub(crate) fn upgrade_legacy_harnesses(server: &str, token: &str, dir: &Path, st
             }
             None
         };
-        let Some(Some(previous)) = crate::guarded::extension(dir, &id, detect) else { continue };
+        let previous = crate::guarded::extension(dir, &id, detect).flatten()?;
+        Some((id, previous))
+    }).collect()
+}
+
+/// Replace old releases once core has heard this node's version.
+pub(crate) fn upgrade_legacy_harnesses(
+    server: &str,
+    token: &str,
+    dir: &Path,
+    state: &Path,
+    upgrades: Vec<(String, String)>,
+) {
+    let wanted = requirements(state);
+    for (id, previous) in upgrades {
+        if crate::behaviors::find(dir, &id).is_some_and(|root| crate::harnessmanifest::is_harness(&root)) {
+            continue; // an install job already replaced it
+        }
         let upgrade = || -> Result<()> {
             let raw = Raw::new(server, token)?;
             let pick = resolve(&raw, &id, wanted.get(&id).map(String::as_str))?;

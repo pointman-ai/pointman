@@ -1149,16 +1149,18 @@ async fn run(a: RunArgs) -> Result<()> {
         // it runs agent profiles (AP1, MB-399), and says so: core spawns from one only on a node that does
         kinds.push(profiles::KIND.into());
     }
-    if kinds.iter().any(|k| matches!(k.trim(), "spawn" | "agent.wake")) {
+    let legacy_harnesses = if kinds.iter().any(|k| matches!(k.trim(), "spawn" | "agent.wake")) {
         // and installs the harness a spawn or wake needs first, where the machine hasn't got it (harnesses.rs): core
         // lets those through to it
         kinds.push(harnesses::INSTALL_KIND.into());
-        let (server, token, dir) = (cfg.server.clone(), cfg.token.clone(), extensions_dir.clone());
+        let dir = extensions_dir.clone();
         tokio::task::spawn_blocking(move || {
-            cli::extensions::upgrade_legacy_harnesses(&server, &token, &dir, &extensions::default_state_dir())
+            cli::extensions::legacy_harnesses(&dir, &extensions::default_state_dir())
         })
-        .await?;
-    }
+        .await?
+    } else {
+        Vec::new()
+    };
     let base_kinds = stream::clean_kinds(kinds.into_iter().chain(added_kinds.clone()));
     // the coding harnesses installed here, in the hello: core refuses a spawn or wake for one that isn't (harnesses.rs);
     // wakes and spawns find them the same way
@@ -1211,6 +1213,9 @@ async fn run(a: RunArgs) -> Result<()> {
     sessions.adopt().await;
 
     let stream = stream::Stream::new(offer);
+    if !legacy_harnesses.is_empty() {
+        stream.hold_harness_upgrade();
+    }
     members::serve(std::sync::Arc::new(calls::StreamCore(stream.clone())));
     // node.toml's [keep_awake]: a power assertion (a Mac) or a logind lock (Linux) while its mode says so (awake/,
     // MB-577, MB-781)
@@ -1249,7 +1254,6 @@ async fn run(a: RunArgs) -> Result<()> {
     // and its Claude Code sessions' own telemetry, through a relay on the loopback
     otlp::start(stream.clone(), machine_name.clone(), socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home));
     let allow_file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
-    harnesses::follow(stream.clone(), harness_search.clone());
     if base_kinds.iter().any(|k| k == "spawn") {
         // every node's own folder for agents, there from its first start (James, thread 1018 [6064])
         if let Err(e) = wakes::ensure_agents_home() {
@@ -1710,9 +1714,34 @@ async fn run(a: RunArgs) -> Result<()> {
         // what ran here before and isn't running now (a reboot, a crash) is resumed, by this node alone (MB-461);
         // then the workspace's MCP servers, so those of them whose servers changed while it was down are found
         // to restart
-        let waker = waker.clone();
+        let (waker, stream, extensions) = (waker.clone(), stream.clone(), extensions.clone());
         let mcp = base_kinds.iter().any(|k| k == "agent.wake").then_some(mcp_servers);
         tokio::spawn(async move {
+            if !legacy_harnesses.is_empty() {
+                // Core's package gate uses the version from hello. Wait for welcome before requesting a release.
+                if stream.watch_up().wait_for(|up| *up).await.is_err() {
+                    return;
+                }
+                let _installing = match &extensions {
+                    Some(x) => Some(x.lock_installs().await),
+                    None => None,
+                };
+                let search = harness_search.clone();
+                let upgraded = tokio::task::spawn_blocking(move || {
+                    cli::extensions::upgrade_legacy_harnesses(
+                        &server, &token, &extensions_dir, &extensions::default_state_dir(), legacy_harnesses,
+                    );
+                    harnesses::installed(&search)
+                }).await;
+                match upgraded {
+                    Ok(installed) => stream.finish_harness_upgrade(installed),
+                    Err(e) => {
+                        warn!("startup harness upgrade stopped: {e}");
+                        return;
+                    }
+                }
+            }
+            harnesses::follow(stream, harness_search);
             otlp::ready(Duration::from_secs(10)).await; // so they start with Claude Code's telemetry
             waker.resume_at_start().await;
             if let Some(m) = mcp {
