@@ -667,6 +667,10 @@ impl Root {
             self.panels_place = Some(self.place.clone());
         }
         let again = self.panels_place.as_ref() == Some(&place);
+        // VEL-199: gone somewhere else, a kept panel still waiting no longer holds that place's first thread back
+        if self.panels.reopen_in.as_ref() != Some(&place) {
+            self.panels.reopen_in = None;
+        }
         self.items = self.place_items(&place);
         self.place = place;
         self.items_list.reset(self.items.len());
@@ -844,8 +848,11 @@ impl Root {
             // (VEL-95; in the Inbox, VEL-183)
             self.kept = open_item;
         }
-        // a channel opened before core had said what it is (a link's): it's here now
-        if open.is_none() && matches!(self.place, Place::Channel(_)) && !self.items.is_empty() {
+        // a channel opened before core had said what it is (a link's): it's here now. Not while a kept panel waits for its
+        // own thread (VEL-142's `reopen`) on the place it waited from: no thread is open then either, and that place's
+        // first one would take its panel (VEL-199). Gone somewhere since, it opens as ever
+        let waiting = self.panels.reopen.is_some() && self.panels.reopen_in.as_ref() == Some(&self.place);
+        if open.is_none() && !waiting && matches!(self.place, Place::Channel(_)) && !self.items.is_empty() {
             self.open_item(0);
         }
         if let Some(id) = open {

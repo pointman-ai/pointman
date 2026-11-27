@@ -678,6 +678,9 @@ pub struct Panels {
     /// didn't come in time), with the panel's key: the panel keeps it in what's saved, here and to core, until it shows
     /// a thread, so a launch that couldn't reopen it doesn't save it away
     pub reopen: Option<(String, String)>,
+    /// VEL-199: the place the window was on as that kept panel began waiting, while it stays there: a channel's first
+    /// thread doesn't open in the waiting panel then (`sync_board`). Let go once you go somewhere else (`set_place`)
+    pub reopen_in: Option<super::sidebar::Place>,
     /// Save Layout's name field, while it's open (⇧⌘S)
     pub naming: Option<Entity<next_ui::text_input::TextInput>>,
     /// the layout whose menu is open (a right-click on its button)
@@ -734,6 +737,7 @@ impl Panels {
             core_sent: None,
             core_due: None,
             reopen: None,
+            reopen_in: None,
             naming: None,
             layout_menu: None,
             panel_menu: None,
@@ -4265,6 +4269,7 @@ impl Root {
                         self.pending_link = Some((format!("pointman://channel/{n}"), std::time::Instant::now()));
                         // VEL-142: kept in what's saved while it opens, and if it doesn't come in time
                         self.panels.reopen = self.panels.active.clone().map(|k| (k, t.clone()));
+                        self.panels.reopen_in = Some(self.place.clone());
                     }
                 }
                 self.open_unasked(); // the panels coming back aren't an open: no mark unless something's new
@@ -5385,6 +5390,36 @@ mod tests {
         let here = std::fs::read_to_string(&f).expect("kept on this Mac");
         assert!(here.contains(r#""thread":28818"#), "kept on this Mac with its thread: {here}");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})));
+        crate::layout_bridge::force_save(None);
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// VEL-199: a kept thread that never comes holds back only the place it waited from. Gone to another channel whose
+    /// threads come after it opens (picked in the sidebar, or a link once core has said what the channel is), that
+    /// channel's first thread opens, in the panel that waited.
+    #[gpui::test]
+    fn a_kept_thread_that_never_comes_lets_another_channel_open_its_first_thread(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fx.borrow_mut().threads_later = vec!["ch_28818".into(), "ch_30001".into()];
+        let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-elsewhere", 28818);
+        root.update(cx, |r, cx| {
+            if let Some((_, since)) = r.pending_link.as_mut() {
+                *since -= crate::root::PENDING_LINK + std::time::Duration::from_millis(1);
+            }
+            r.sync_board(cx);
+        });
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the channel");
+        assert_eq!(thread(&root, cx), None, "nothing opened in its place");
+        assert!(root.read_with(cx, |r, _| r.panels.reopen.is_some()), "still waiting on its thread");
+        // another channel, its threads not in yet: nothing to open until they come
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_30001".into())));
+        draw(cx);
+        assert_eq!(thread(&root, cx), None, "its threads haven't come");
+        fx.borrow_mut().threads_come();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        assert_eq!(thread(&root, cx).as_deref(), Some("ch_30001"), "the channel gone to opens");
         crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);
     }
