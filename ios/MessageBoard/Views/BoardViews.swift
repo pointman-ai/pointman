@@ -631,32 +631,34 @@ struct ChannelView: View {
     /// `body` adds what scrolls it and keeps it current (apart, so it type-checks in time).
     private var postsScroll: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let lead {
-                    lead
-                } else if let channel {
-                    header(channel)
-                }
-                if earlier != nil {
-                    EarlierPostsRow(loading: loadingEarlier) { scrolled = true; Task { await loadEarlier() } }
-                }
-                let shown = shownPosts
-                let placed = ChannelEvent.place(events, among: shown)
-                // one view per post, dividers inside it (PostEntry): a lazy stack otherwise walks the whole channel
-                ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
-                    postRow(row, after: placed.before[row.id] ?? [])
-                }
-                if !placed.after.isEmpty { eventRows(placed.after) }
-                ForEach((model.outbox[channelId] ?? []).filter { Replies.inMainStream($0.answer) }) { post in
-                    OutgoingRow(post: post, me: model.me,
-                                onRetry: { Task { await deliver(post.id) } },
-                                onEdit: { edit(post) },
-                                onDelete: { model.discard(post.id, in: channelId) })
-                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            // the margin below the posts sits after the lazy stack, not in it: one of its rows not drawn has its height
+            // guessed at a row's, so the posts' height moved by ~200 pt as it came and went, and moved it again (MB-994)
+            VStack(spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let lead {
+                        lead
+                    } else if let channel {
+                        header(channel)
+                    }
+                    if earlier != nil {
+                        EarlierPostsRow(loading: loadingEarlier) { scrolled = true; Task { await loadEarlier() } }
+                    }
+                    let shown = shownPosts
+                    let placed = ChannelEvent.place(events, among: shown)
+                    // one view per post, dividers inside it (PostEntry): a lazy stack otherwise walks the whole channel
+                    ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
+                        postRow(row, after: placed.before[row.id] ?? [])
+                    }
+                    if !placed.after.isEmpty { eventRows(placed.after) }
+                    ForEach((model.outbox[channelId] ?? []).filter { Replies.inMainStream($0.answer) }) { post in
+                        OutgoingRow(post: post, me: model.me,
+                                    onRetry: { Task { await deliver(post.id) } },
+                                    onEdit: { edit(post) },
+                                    onDelete: { model.discard(post.id, in: channelId) })
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
-                    .onAppear { endShown = true }
-                    .onDisappear { endShown = false }
             }
         }
         .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top, for: .initialOffset)
@@ -673,6 +675,10 @@ struct ChannelView: View {
                 Task { @MainActor in position.scrollTo(point: CGPoint(x: 0, y: y)) }
             }
         }
+        // the bottom of the posts is on screen: from where it's scrolled to, so it changes only when that does (MB-994)
+        .onScrollGeometryChange(for: Bool.self) { g in
+            ChannelScroll.endShown(fromEnd: g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY)
+        } action: { _, now in endShown = now }
         // within a screen of the top of what's loaded, the posts before it come in (MB-200)
         .onScrollGeometryChange(for: Bool.self) { g in
             g.visibleRect.minY < max(600, g.containerSize.height)

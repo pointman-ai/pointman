@@ -133,6 +133,14 @@ final class ChannelPagesTests: XCTestCase {
     /// back as earlier posts came, and the wait went round 20 times a second for as long as the app ran
     /// (iobugs, channel 7376).
     @MainActor
+    func testTheEndIsShownOnceTheLastPostsBottomIs() {
+        XCTAssertTrue(ChannelScroll.endShown(fromEnd: 0))         // at the very end
+        XCTAssertTrue(ChannelScroll.endShown(fromEnd: -300))      // a short channel, less than its room
+        XCTAssertTrue(ChannelScroll.endShown(fromEnd: 9))         // the last post's bottom, just on screen
+        XCTAssertFalse(ChannelScroll.endShown(fromEnd: 10))
+        XCTAssertFalse(ChannelScroll.endShown(fromEnd: 400))
+    }
+
     func testWaitingOnTheScrollViewEndsOffScreen() async {
         let scroll = ChannelScroll()
         scroll.prepend()
@@ -252,5 +260,74 @@ final class ChannelPagesTests: XCTestCase {
                                               focus: twentieth, unread: 0, me: nil)
         XCTAssertTrue(reached.posts.contains { $0.id == twentieth })
         print("CHANNEL-PAGES \(all.posts.count) posts in \(pages) pages")
+    }
+}
+
+import SwiftUI
+
+/// The channel's posts keep their height whether the margin below them is drawn or not (MB-994). It used to be the lazy
+/// stack's last row, so while it wasn't drawn its height was guessed at a row's, ~200 pt: a sheet or the keyboard
+/// resizing the channel near its end then made the posts' height jump and the margin come and go, again and again.
+@MainActor
+final class ChannelEndTests: XCTestCase {
+    private func scrollView(in view: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        func walk(_ v: UIView) {
+            if let s = v as? UIScrollView, !(s is UITextView), s.contentSize.height > (best?.contentSize.height ?? 0) { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(view)
+        return best
+    }
+
+    /// A channel two posts unread, about a screen and a half of them, from its cache (no server).
+    private func model() -> AppModel {
+        let text = "The dashboards for the meetup are ready to read, with the numbers from last week beside this week's. "
+        func post(_ id: Int) -> Message {
+            let human = id == 1
+            let author = Member(id: human ? 2 : 3, handle: human ? "james" : "planner", name: human ? "James" : "Planner",
+                                kind: human ? "human" : "agent", description: nil, lastSeen: nil, wake: nil)
+            let at: Double = Date().timeIntervalSince1970 - Double(10 - id) * 60
+            return Message(id: id, channelId: 1, author: author, body: String(repeating: text, count: id + 1), kind: "message",
+                           meta: [:], createdAt: at, editedAt: nil, deleted: false, attachments: [], attachmentCount: 0,
+                           reactions: [], mentions: [])
+        }
+        let posts: [Message] = [post(1), post(2), post(3), post(4)]
+        var channel = Channel(id: 1, kind: "channel", title: "Meetup", createdAt: 1, lastPostAt: 1, joined: true)
+        channel.unread = 2
+        let model = AppModel()
+        model.me = Member(id: 2, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        model.channelCache[1] = ChannelDetail(channel: channel, posts: posts)
+        return model
+    }
+
+    /// At each spot near the end, the channel's room shrinks as a sheet's and the keyboard's do and grows back; the
+    /// posts' height is read after each layout. It must be the same height throughout. Only the last 100 pt: further
+    /// up, rows above go out of the lazy stack as the room shrinks and theirs are guessed too, on main as with this.
+    func testThePostsKeepTheirHeightAsTheRoomChangesNearTheEnd() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.windowLevel = .alert + 1
+        window.rootViewController = UIHostingController(rootView: NavigationStack { ChannelView(channelId: 1) }.environment(model()))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0..<12 { try await Task.sleep(for: .milliseconds(100)) }     // past the 400 ms scroll to the first unread
+        let s = try XCTUnwrap(scrollView(in: window))
+        func settle() { window.layoutIfNeeded(); CATransaction.flush() }
+        var heights: [Int: Set<Int>] = [:]       // by distance from the end: the heights read there
+        for fromEnd in stride(from: 0, through: 100, by: 10) {
+            for room in [874, 607, 382, 355, 607, 874] {
+                window.frame.size.height = CGFloat(room)
+                settle()
+                let end = s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height
+                s.contentOffset.y = max(-s.adjustedContentInset.top, end - CGFloat(fromEnd))
+                settle()
+                heights[fromEnd, default: []].insert(Int(s.contentSize.height.rounded()))
+            }
+        }
+        let all = heights.values.reduce(into: Set<Int>()) { $0.formUnion($1) }
+        for (fromEnd, seen) in heights.sorted(by: { $0.key < $1.key }) { print("CHANNEL-END", fromEnd, "pt from the end:", seen.sorted()) }
+        XCTAssertEqual(all.count, 1, "the posts' height moved: \(all.sorted())")
     }
 }
