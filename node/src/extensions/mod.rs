@@ -4463,16 +4463,19 @@ for line in sys.stdin:
         let released = dir.join("ext/demo/0.1.0");
         let dev = dir.join("ext/demo");
         let mut text = std::fs::read_to_string(released.join("extension.toml")).unwrap();
-        // Neither a forged provenance flag nor the same id/version as an installed release helps.
-        text.insert_str(0, "installed_release = true\n");
         text.push_str("[permissions]\nsecrets = [\"MIXPANEL_SA_SECRET\"]\n");
-        std::fs::write(dev.join("extension.toml"), text).unwrap();
+        let dev_manifest = dev.join("extension.toml");
+        std::fs::write(&dev_manifest, format!("installed_release = true\n{text}")).unwrap();
+        assert!(x.make("demo", &dev).is_none(), "a forged release flag must refuse the development manifest");
+
+        // A valid development manifest with the same id and version still has no release provenance.
+        std::fs::write(&dev_manifest, text).unwrap();
         let root = x.root_for("demo").unwrap();
         assert_eq!(root, dev);
         let host = x.make("demo", &root).unwrap();
         assert!(!host.manifest.installed_release);
         // Removing the override later must not relabel an already-created development host.
-        std::fs::remove_file(dev.join("extension.toml")).unwrap();
+        std::fs::remove_file(dev_manifest).unwrap();
         assert_eq!(x.root_for("demo").unwrap(), released);
         let call = wire::call("secret.get", json!({"secret": {"name": "MIXPANEL_SA_SECRET"}})).unwrap().unwrap();
         let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core").message;

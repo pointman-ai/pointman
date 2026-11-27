@@ -1,6 +1,8 @@
 //! An extension's `extension.toml`, as much of it as the node uses (docs/dev/extensions.md). Core's
 //! catalogue checks every manifest strictly (manifest.py) before a node ever sees it, so here
 //! validate the root keys and the tables that decide how agents run.
+//! A manifest that adds a top-level table must set `node = ">=<version>"` in `[extension]`,
+//! using the first node version that understands the table.
 
 use std::collections::BTreeMap;
 use std::path::Path;
