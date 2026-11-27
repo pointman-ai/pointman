@@ -40,7 +40,7 @@ and installed harness manifests; an extension in the catalogue still needs its h
 People and robots have no harness badge.
 
 Core checks it as strictly as the node (unknown keys refused); the node runs the three built in from its own code
-(`node/src/clientspec`), which their entries describe, and can run another from its manifest. The three:
+(`node/src/harnessspec`), which their entries describe, and can run another from its manifest. The three:
 
 ```toml
 [harness]                                    # Codex CLI's
@@ -75,13 +75,13 @@ what each repo releases.
 
 **A node installs a harness with nothing else on the machine** (James, thread 13661 [14112]): no npm, no Homebrew.
 Each comes from its maker, checked against the sha-256 they publish, from the node's own table
-(`node/src/clients.rs`), never core's word:
+(`node/src/harnesses.rs`), never core's word:
 
 | Harness | From | Where it goes |
 |---|---|---|
-| Claude Code | Anthropic's native build (downloads.claude.ai: `latest`, then the sha-256 in that version's `manifest.json`), set up by its own `claude install latest` | `~/.local/bin/claude`, which updates itself; a mark in the node's `clients/claude` says the node put it there |
-| Codex CLI | OpenAI's release binary on GitHub (the latest release's `codex-<triple>.tar.gz`, against GitHub's sha-256; musl's on Linux, which NixOS runs) | `~/.local/share/message-board/clients/codex` |
-| Gemini CLI | npm, run with the node's own Node.js (v24 LTS, pinned with its sha-256, in `~/.local/share/message-board/runtimes/`), never the machine's npm | `~/.local/share/message-board/clients/gemini` |
+| Claude Code | Anthropic's native build (downloads.claude.ai: `latest`, then the sha-256 in that version's `manifest.json`), set up by its own `claude install latest` | `~/.local/bin/claude`, which updates itself; a mark in the node's `harnesses/claude` says the node put it there |
+| Codex CLI | OpenAI's release binary on GitHub (the latest release's `codex-<triple>.tar.gz`, against GitHub's sha-256; musl's on Linux, which NixOS runs) | `~/.local/share/message-board/harnesses/codex` |
+| Gemini CLI | npm, run with the node's own Node.js (v24 LTS, pinned with its sha-256, in `~/.local/share/message-board/runtimes/`), never the machine's npm | `~/.local/share/message-board/harnesses/gemini` |
 
 - **On demand:** a spawn or wake for a harness the machine hasn't got installs it first, then goes on (`ensure`), so
   nothing is downloaded that isn't used. The node says it does in its hello's kinds (`harness.install`), and core lets
@@ -95,7 +95,6 @@ Each comes from its maker, checked against the sha-256 they publish, from the no
   never updated or removed from here: `pm add` leaves it as it is.
 - `pm upgrade` moves the node's copy to its newest; `pm remove codex` takes that folder away and nothing else
   (for Claude Code, its link and builds in `~/.local/share/claude/versions`, never `~/.claude`).
-- node-allow.toml's old `clients = [...]` does nothing now, and the node says so when it starts.
 - In Settings › Extensions each harness shows its machines, each `yours` or `added`. Add and Remove act only on
   `added` copies.
 
@@ -978,7 +977,7 @@ shipwright's part; what it needs from the manifest:
   for the same files (sorted, no times or owners), so its SHA-256 names it.
 - **Core serves every package:** `GET /v1/extensions/{id}/package` gives the package with its hash
   (`X-MB-SHA256`) and version (`X-MB-Version`): the newest release core keeps from the extension's own repo for
-  one of the caller's workspaces. A harness's is refused: each node installs it from its maker (clients.rs). A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
+  one of the caller's workspaces. A harness's is refused: each node installs it from its maker (harnesses.rs). A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
   picks the node's. A node checks the hash before unpacking and refuses anything else. The trust root is
   core itself, over TLS with the node's token, as for every command the node takes from it.
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's

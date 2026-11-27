@@ -195,7 +195,7 @@ so the apps show it working and Stop ends it. Core's part is one route.
 | 409 | Its harness can't go live, saying it can't take words mid-turn |
 | 409 | It has a run going (or stopping), with `{run, thread}` beside the message |
 
-- **A harness goes live** as the node says (AGC-69): its built-in harnesses by their code (`ClientSpec::live`:
+- **A harness goes live** as the node says (AGC-69): its built-in harnesses by their code (`HarnessSpec::live`:
   Claude Code only), any other by its `[harness]` in the workspace's catalogue, `live = true` with a `[harness.run]`
   (`spawning.live_harness`).
 - `thread` is any post in the thread: the run is in its root.

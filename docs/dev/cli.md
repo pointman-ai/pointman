@@ -384,7 +384,7 @@ takes to spawn Codex agents. There's no list of allowed harnesses to edit: a nod
   joins later; `--nodes nixos` only there. The machine needs nothing first: Claude Code is Anthropic's native build,
   Codex CLI OpenAI's release binary, and Gemini CLI comes from npm run with the node's own Node.js, each checked
   against its maker's sha-256 ([extensions.md](extensions.md)). Codex and Gemini go in the node's own folder
-  (`~/.local/share/message-board/clients/<name>`), never npm's global one, so they need no root and never clash
+  (`~/.local/share/message-board/harnesses/<name>`), never npm's global one, so they need no root and never clash
   with a Homebrew install. It takes no version: always the newest. A workspace
   whose catalogue hasn't got it (taken out) gets its pointman-ai/pointman-codex release first, as `pointman add rota`
   gets rota's.
@@ -403,8 +403,6 @@ takes to spawn Codex agents. There's no list of allowed harnesses to edit: a nod
 
   There, an agent already in place whose harness went is held, its posts kept, and the thread is told the same.
   It hears them once the harness's back. Gemini CLI installs, but agents don't run on it yet.
-- **An old `clients = ["claude"]`** in node-allow.toml does nothing now. The node's log and `pointman allow` say so:
-  take the line out.
 
 ### MCP servers
 

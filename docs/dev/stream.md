@@ -71,7 +71,7 @@ Frame at the edge.
   each running extension's command kinds. An extension with sections for Today has `today: [{id, title,
   pane, target}]` too, from its manifest's `[[today]]` ([today.md](today.md#extensions-sections)).
 - `harnesses`: the coding harnesses installed there, which its agents can run on (James, thread 10399 [10869]:
-  no allow list; `node/src/clients.rs`). `version` is the node's copy's, else npm's when it came from npm; `how` is
+  no allow list; `node/src/harnesses.rs`). `version` is the node's copy's, else npm's when it came from npm; `how` is
   `pointman` for the copy the node installed, else how its person did (npm, cask, formula, native, nix, other).
   Core refuses a spawn or wake for a harness that isn't there, saying `pm add <harness> --nodes <machine>`,
   unless the node takes `harness.install`: then it installs the harness itself before the spawn or wake goes on, so
