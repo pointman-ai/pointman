@@ -1,5 +1,5 @@
 {
-  "about": "AGC-17 (thread 16150 [16430]): a harness manifest core accepts must be one the node runs, so each of these is refused by both: tests/test_harnesses.py and node/src/clientmanifest.rs read this file. `accepted` passes both.",
+  "about": "AGC-17 (thread 16150 [16430]): a harness manifest core accepts must be one the node runs, so each of these is refused by both: tests/test_harnesses.py and node/src/harnessmanifest.rs read this file. `accepted` passes both.",
   "accepted": "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\nsummary = \"A stand-in harness.\"\n\n[harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\n[harness.install]\nfrom = \"npm\"\npackage = \"toy-cli\"\n\n[harness.sign_in]\nhow = \"toy login\"\n\n[harness.run]\nargs = [\"{prompt}\"]\n\n[harness.limits]\nwords = [\"(?i)quota spent\"]\n",
   "refused": [
     {

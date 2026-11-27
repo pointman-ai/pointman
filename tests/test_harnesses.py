@@ -185,7 +185,7 @@ def test_core_accepts_a_harness_manifest_only_when_the_node_runs_it():
     """Core refuses what the node refuses (cairn, thread 16150 [16430]), or core would list a harness as there that
     every node only warns about: the node's regexes (Rust's) have no lookaround, backreferences, atomic groups,
     conditionals, comments, possessive repeats or \\Z, and only Claude Code has its own installer. The same lines are
-    refused by the node's test (node/src/clientmanifest.rs), from the same file."""
+    refused by the node's test (node/src/harnessmanifest.rs), from the same file."""
     manifest.parse(REFUSALS["accepted"])
     for case in REFUSALS["refused"]:
         with pytest.raises(manifest.ManifestError):
