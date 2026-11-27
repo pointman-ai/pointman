@@ -83,12 +83,13 @@ pub enum Target {
     Group(String),
 }
 
-/// Move to's submenu while it's open: what's typed, the row it's on, its groups' scroll.
+/// Move to's submenu while it's open: what's typed, the row it's on, its groups' scroll, and where it was first drawn.
 #[derive(Clone, Default)]
 pub struct MoveTo {
     pub query: String,
     pub at: usize,
     pub scroll: ScrollHandle,
+    pub placed: Option<Point<Pixels>>,
 }
 
 /// What a row of Move to does.
@@ -348,6 +349,15 @@ impl Root {
         self.lists.move_to = self.lists.hi.map(|_| MoveTo::default());
     }
 
+    /// Each frame, before the rects are forgotten: where Move to was first drawn (moved up to fit the window), kept
+    /// while typing shortens it, so its field stays under your eyes (as Spotlight's does).
+    pub(super) fn move_to_place(&mut self) {
+        let drawn = self.rects.borrow().get(&A_MOVE_TO).map(|b| b.origin);
+        if let Some(m) = self.lists.move_to.as_mut().filter(|m| m.placed.is_none()) {
+            m.placed = drawn;
+        }
+    }
+
     /// The channel whose Move to is open.
     fn moving(&self) -> Option<String> {
         match &self.lists.menu {
@@ -496,8 +506,13 @@ impl Root {
             .child(div().id("move-to-groups").flex().flex_col().max_h(pt(ROW_H * TALL)).overflow_y_scroll().track_scroll(&m.scroll).children(list))
             .when(groups > 0, |d| d.child(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge)))
             .children(foot);
-        // beside its row, a hair past its right edge, its field level with it; kept inside the window
-        let beside = anchored().offset(gpui::point(px(4.), px(-4.))).snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(menu);
+        // beside its row, a hair past its right edge, its field level with it, kept inside the window; then where it
+        // was first drawn
+        let beside = match m.placed {
+            Some(at) => anchored().position(at),
+            None => anchored().offset(gpui::point(px(4.), px(-4.))),
+        };
+        let beside = beside.snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(menu);
         Some(div().absolute().top_0().left(gpui::relative(1.)).child(beside).into_any_element())
     }
 
