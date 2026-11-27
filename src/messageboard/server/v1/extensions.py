@@ -291,14 +291,19 @@ def extension_package(ext: str, request: Request, version: str | None = None,
     the hash. Only approved versions: an agent profile's that waits for an owner's OK (upgrades.py) is a 409,
     `pending_approval`, and one an owner turned down `refused`. Only versions the asking node runs (AGC-94): a node
     says its version in its User-Agent (`pointman/0.6.0`), and a release whose `[extension] node` range leaves it
-    out isn't served to it: the newest is the newest it runs, and one it asks for by name is a 409, `node_too_old`."""
+    out isn't served to it: the newest is the newest it runs, and one it asks for by name, or none it runs, is a 409,
+    `node_too_old`, as the versions list says."""
     build = ""
     got = extension_releases.catalogue(c, member_id=p.member_id, only=(ext, version) if version else None).get(ext)
     if got is not None and not _runs(request, got.manifest):
         if version:
             raise ApiError(409, "node_too_old", f"{ext} {version} needs a node {got.manifest.extension.node}: update "
                                                 "this one first", more={"node": got.manifest.extension.node})
+        need = got.manifest.extension.node
         got = next((e for e in _readable(c, p, ext) if _runs(request, e.manifest)), None)
+        if got is None and ext not in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
+            raise ApiError(409, "node_too_old", f"no version of {ext} runs on pointman {_node(request)}; the latest "
+                                                f"requires {need}", more={"node": need})
     if got is None and version and (held := _held(c, p, ext, version)):
         raise ApiError(409, "pending_approval" if held == "pending" else "refused",
                        f"{ext} {version} waits for an owner to approve its upgrade" if held == "pending" else

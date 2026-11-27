@@ -450,6 +450,10 @@ def test_a_node_gets_only_the_versions_it_runs(gh):
     conn.execute("DELETE FROM extension_releases WHERE ext = 'rota' AND version = '0.6.0'")
     r = c.get("/v1/packages/rota/versions", headers=old)
     assert r.status_code == 409 and "no version of rota runs on pointman 0.5.0; the latest requires >=0.6" in r.text, r.text
+    r = c.get("/v1/extensions/rota/package", headers=old)      # the package says the same (AGC-97), not 404
+    assert r.status_code == 409 and r.json()["error"]["code"] == "node_too_old", r.text
+    assert "the latest requires >=0.6" in r.text, r.text
+    assert c.get("/v1/extensions/nothing/package", headers=old).status_code == 404
     assert versions(c, new, "rota") == approved("0.7.0")
 
 
