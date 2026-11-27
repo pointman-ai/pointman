@@ -90,6 +90,8 @@ pub struct ListArgs {
 /// What went wrong, where it changes what's said.
 #[derive(Debug)]
 enum Fail {
+    StartupUpgradeTimeout,
+    Retryable(String),
     /// Core has no package for it (extensions.py's NotInCatalogue).
     NotInCatalogue(String),
     /// Core couldn't be reached, or wouldn't answer a read (httpx's HTTPError there).
@@ -101,7 +103,8 @@ enum Fail {
 impl Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Fail::NotInCatalogue(m) | Fail::Unreachable(m) | Fail::Said(m) => f.write_str(m),
+            Fail::StartupUpgradeTimeout => f.write_str("startup extension upgrade timed out"),
+            Fail::NotInCatalogue(m) | Fail::Unreachable(m) | Fail::Retryable(m) | Fail::Said(m) => f.write_str(m),
         }
     }
 }
@@ -422,6 +425,7 @@ struct Raw {
     server: String,
     token: String,
     agent: ureq::Agent,
+    deadline: Option<Instant>,
 }
 
 struct Answer {
@@ -473,7 +477,7 @@ impl Raw {
         if server.starts_with("https://") {
             config = config.tls_config(api::tls()?);
         }
-        Ok(Raw { server, token: token.to_string(), agent: config.build().new_agent() })
+        Ok(Raw { server, token: token.to_string(), agent: config.build().new_agent(), deadline: None })
     }
 
     /// GET `path` within `timeout`: its status and headers, and its body unless `body` is false (the
@@ -485,8 +489,18 @@ impl Raw {
             .uri(format!("{}{path}", self.server))
             .header("Authorization", format!("Bearer {}", self.token))
             .body(())?;
+        let timeout = self.deadline.map_or(timeout, |end| timeout.min(end.saturating_duration_since(Instant::now())));
+        if timeout.is_zero() {
+            return Err(Fail::StartupUpgradeTimeout.into());
+        }
         let req = self.agent.configure_request(req).timeout_global(Some(timeout)).build();
-        let unreachable = |e: ureq::Error| Fail::Unreachable(format!("can't reach {}: {e}", self.server));
+        let unreachable = |e: ureq::Error| {
+            if self.deadline.is_some() && matches!(e, ureq::Error::Timeout(_)) {
+                Fail::StartupUpgradeTimeout
+            } else {
+                Fail::Unreachable(format!("can't reach {}: {e}", self.server))
+            }
+        };
         let mut r = self.agent.run(req).map_err(unreachable)?;
         let bytes =
             if body { r.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(unreachable)? } else { vec![] };
@@ -932,7 +946,14 @@ fn resolve(raw: &Raw, id: &str, want: Option<&str>) -> Result<Option<String>> {
     let versions = match package_versions(raw, id)? {
         Ok(v) => v,
         Err(r) if r.status == 404 => return Err(Fail::NotInCatalogue(format!("{id} isn't in core's catalogue")).into()),
-        Err(r) => bail!("core didn't say {id}'s versions: {} {}", r.status, r.text(200)),
+        Err(r) => {
+            let why = format!("core didn't say {id}'s versions: {} {}", r.status, r.text(200));
+            return Err(if raw.deadline.is_some() && (500..600).contains(&r.status) {
+                Fail::Retryable(why).into()
+            } else {
+                anyhow::anyhow!(why)
+            });
+        }
     };
     let approved = versions.iter().filter(|v| v["state"] == "STATE_APPROVED").map(|v| s(&v["version"]));
     let have: Vec<String> = approved.filter(|v| version::valid(v)).map(str::to_string).collect();
@@ -1019,38 +1040,75 @@ fn is_profile(root: &Path) -> bool {
     Manifest::load(root).is_ok_and(|m| m.agent.is_some())
 }
 
-/// Replace refused release manifests before the node advertises its jobs. Core selects a release
-/// compatible with the version in Raw's User-Agent, and from_core checks it before putting it in place.
-pub(crate) fn upgrade_refused_extensions(server: &str, token: &str, dir: &Path, state: &Path) {
-    let wanted = requirements(state);
+/// Recover refused harnesses before hello. Ordinary extensions and transient harness failures
+/// are handed to the running node with any failure reason already known.
+pub(crate) fn upgrade_refused_extensions(
+    server: &str, token: &str, dir: &Path, state: &Path,
+) -> Vec<(String, String, Option<String>)> {
     let ext_state = state.join("extensions");
+    let mut pending = Vec::new();
     for id in crate::extensions::turned_on(dir, &ext_state, &[]) {
-        let ext_state = ext_state.clone();
-        let refused = move |dir: &Path, id: &str| {
-            let root = crate::extensions::root_in(dir, &ext_state, id)?;
-            if root == dir.join(id) || Manifest::load(&root).is_ok() {
-                return None;
-            }
-            root.file_name()?.to_str().filter(|v| version::valid(v)).map(str::to_string)
+        let Some((version, harness)) = crate::extensions::refused_release(dir, &ext_state, &id).flatten() else {
+            continue;
         };
-        let Some(previous) = crate::guarded::extension(dir, &id, refused).flatten() else { continue };
-        let upgrade = || -> Result<()> {
-            let raw = Raw::new(server, token)?;
-            let pick = resolve(&raw, &id, wanted.get(&id).map(String::as_str))?;
-            let (got, _) = from_core_checked(&raw, &id, dir, state, pick.as_deref(), |_, version| {
-                if !version::cmp(version, &previous).is_gt() {
-                    bail!("core has no newer release");
-                }
-                Ok(())
-            })?;
-            tracing::info!("{id}: upgraded extension {previous} → {}", got.version());
-            Ok(())
-        };
-        if let Err(e) = upgrade() {
+        if !harness {
+            pending.push((id, version, None));
+            continue;
+        }
+        if let Err(e) = upgrade_refused_extension(server, token, dir, state, &id, &version) {
             tracing::warn!("{id}: couldn't upgrade its refused manifest: {e:#}");
+            if retryable_upgrade(&e) {
+                pending.push((id, version, Some(e.to_string())));
+            }
         }
     }
     crate::harnessmanifest::forget();
+    pending
+}
+
+pub(crate) fn retryable_upgrade(e: &anyhow::Error) -> bool {
+    is(e, |f| matches!(f, Fail::StartupUpgradeTimeout | Fail::Unreachable(_) | Fail::Retryable(_)))
+}
+
+/// Retry only while the timed-out release is still the enabled candidate. An error keeps the retry pending.
+pub(crate) fn retry_refused_extension(
+    server: &str, token: &str, dir: &Path, state: &Path, id: &str, previous: &str,
+) -> Result<()> {
+    if still_refused(dir, state, id, previous)? {
+        upgrade_refused_extension(server, token, dir, state, id, previous)?;
+    }
+    Ok(())
+}
+
+fn still_refused(dir: &Path, state: &Path, id: &str, version: &str) -> Result<bool> {
+    let ext_state = state.join("extensions");
+    if !crate::extensions::turned_on(dir, &ext_state, &[]).iter().any(|name| name == id) {
+        return Ok(false);
+    }
+    let refused = crate::extensions::refused_release(dir, &ext_state, id)
+        .ok_or_else(|| Fail::Retryable(format!("{id}'s installed manifests could not be read yet")))?;
+    Ok(refused.is_some_and(|(v, _)| v == version))
+}
+
+fn upgrade_refused_extension(server: &str, token: &str, dir: &Path, state: &Path, id: &str, previous: &str) -> Result<()> {
+    let mut raw = Raw::new(server, token)?;
+    // One budget for version lookup, every page, and the download, with a fresh budget for each extension.
+    raw.deadline = Some(Instant::now() + Duration::from_secs(30));
+    let wanted = requirements(state);
+    let pick = resolve(&raw, id, wanted.get(id).map(String::as_str))?;
+    let (got, _) = from_core_checked(&raw, id, dir, state, pick.as_deref(), |_, version| {
+        if !version::cmp(version, previous).is_gt() {
+            bail!("core has no newer release");
+        }
+        if !still_refused(dir, state, id, previous)? {
+            bail!("{id}'s selected release changed during recovery");
+        }
+        Ok(())
+    })?;
+    crate::harnessmanifest::forget();
+    crate::harnesses::changed();
+    tracing::info!("{id}: upgraded extension {previous} → {}", got.version());
+    Ok(())
 }
 
 /// The one way an extension is installed or upgraded on a node (MB-230; extensions.py's `from_core`): core's
@@ -1102,7 +1160,12 @@ fn from_core_checked(
         return Err(Fail::NotInCatalogue(format!("{id}{v} isn't in core's catalogue")).into());
     }
     if r.status != 200 {
-        bail!("core didn't give the package: {} {}", r.status, r.text(200));
+        let why = format!("core didn't give the package: {} {}", r.status, r.text(200));
+        return Err(if raw.deadline.is_some() && (500..600).contains(&r.status) {
+            Fail::Retryable(why).into()
+        } else {
+            anyhow::anyhow!(why)
+        });
     }
     if sha256_hex(&r.body) != r.header("x-mb-sha256") {
         bail!("the package doesn't match its hash; not installed");
@@ -1115,10 +1178,16 @@ fn from_core_checked(
     if let Some(asked) = version.filter(|a| *a != got_version) {
         bail!("core gave {id} {got_version}, not {asked}");
     }
+    // Recovery can run alongside an explicit install. Stage each download separately and serialize publication.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+    static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let base = extensions_dir.join(id);
-    let (dest, tmp) = (base.join(&got_version), base.join(format!(".{got_version}.partial")));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).with_context(|| format!("making {}", tmp.display()))?;
+    let dest = base.join(&got_version);
+    let stage = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+    let tmp = base.join(format!(".{got_version}.{}.{stage}.partial", std::process::id()));
+    std::fs::create_dir_all(&base).with_context(|| format!("making {}", base.display()))?;
+    std::fs::create_dir(&tmp).with_context(|| format!("making {}", tmp.display()))?;
     let checked = (|| {
         unpack(&r.body, &tmp)?;
         let got = Manifest::load(&tmp)?;
@@ -1128,20 +1197,21 @@ fn from_core_checked(
         if got.version() != got_version {
             bail!("the package is {id} {}, not {got_version}", got.version());
         }
-        check(&tmp, &got_version)?;
         if let Some(cmd) = runs_binary(&got) {
             if !executable(&tmp.join(cmd)) {
                 bail!("{id} {got_version}'s {cmd} isn't there to run; not installed");
             }
         }
+        let _publish = PUBLISH.lock().unwrap();
+        check(&tmp, &got_version)?;
+        let _ = std::fs::remove_dir_all(&dest);
+        std::fs::rename(&tmp, &dest).with_context(|| format!("moving it to {}", dest.display()))?;
+        clear_failed(state_dir, id, &got_version)?;
         Ok(got)
     })();
     let got = checked.inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&tmp);
     })?;
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::rename(&tmp, &dest).with_context(|| format!("moving it to {}", dest.display()))?;
-    clear_failed(state_dir, id, &got_version)?;
     Ok((got, dest))
 }
 

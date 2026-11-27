@@ -33,6 +33,12 @@ impl std::fmt::Display for UnknownManifestKey {
 
 impl std::error::Error for UnknownManifestKey {}
 
+impl UnknownManifestKey {
+    pub(crate) fn legacy_harness(&self) -> bool {
+        self.table.is_empty() && self.key == "client"
+    }
+}
+
 /// Check manifest keys even for readers that need only one part of the manifest.
 pub(crate) fn parse_checked<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
     let manifest: toml::Table = toml::from_str(text)?;

@@ -522,7 +522,7 @@ pub fn turned_on(dir: &Path, state: &Path, configured: &[String]) -> Vec<String>
 }
 
 /// The installed candidate for the host, before reading its manifest.
-pub(crate) fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
+fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
     let base = dir.join(id);
     if base.join("extension.toml").exists() {
         return Some(base);
@@ -541,6 +541,21 @@ pub(crate) fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
         .collect();
     versions.sort_by(|a, b| version::cmp(a, b));
     versions.pop().map(|v| base.join(v))
+}
+
+/// The host's selected release when its manifest can't be read. Development copies are edited in place.
+/// The outer option indicates whether the guarded read answered.
+pub(crate) fn refused_release(dir: &Path, state: &Path, id: &str) -> Option<Option<(String, bool)>> {
+    let state = state.to_path_buf();
+    crate::guarded::extension(dir, id, move |dir, id| {
+        let root = root_in(dir, &state, id)?;
+        if root == dir.join(id) {
+            return None;
+        }
+        let error = Manifest::load(&root).err()?;
+        let harness = error.downcast_ref::<manifest::UnknownManifestKey>().is_some_and(|key| key.legacy_harness());
+        Some((root.file_name()?.to_str()?.to_string(), harness))
+    })
 }
 
 /// The versions that didn't start here, by extension (`failed.json` in the extensions state).

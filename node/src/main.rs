@@ -1154,11 +1154,11 @@ async fn run(a: RunArgs) -> Result<()> {
         kinds.push(harnesses::INSTALL_KIND.into());
     }
     let (server, token, dir) = (cfg.server.clone(), cfg.token.clone(), extensions_dir.clone());
-    tokio::task::spawn_blocking(move || {
+    let startup_upgrades = tokio::task::spawn_blocking(move || {
         if let Err(e) = harnesses::move_program_directory(&config::home()) {
             warn!("moving the node's harness programs: {e}");
         }
-        cli::extensions::upgrade_refused_extensions(&server, &token, &dir, &extensions::default_state_dir());
+        cli::extensions::upgrade_refused_extensions(&server, &token, &dir, &extensions::default_state_dir())
     })
     .await?;
     let base_kinds = stream::clean_kinds(kinds.into_iter().chain(added_kinds.clone()));
@@ -1240,6 +1240,7 @@ async fn run(a: RunArgs) -> Result<()> {
     status.set_needs(needs.clone());
     needs.start();
     let (shutdown_tx, shutdown) = watch::channel(false);
+    let recovery_stop = shutdown.clone();
     let config_stop = shutdown.clone(); // app.toml's follower ends with the node too (MB-366)
     let themes_stop = shutdown.clone(); // and the themes folder's (MB-382)
     let vault_stop = shutdown.clone(); // and the vault cache's syncs and journal (MB-730)
@@ -1461,6 +1462,11 @@ async fn run(a: RunArgs) -> Result<()> {
     });
     // the iroh endpoint's home relay, kept connected and in the health check (irohpaths.rs, VOICE-22)
     let relay = std::sync::Arc::new(irohpaths::RelayWatch::default());
+    let startup_upgrade_failures = std::sync::Arc::new(std::sync::Mutex::new(
+        startup_upgrades.iter().filter_map(|(id, version, why)| {
+            Some((id.clone(), (version.clone(), why.clone()?)))
+        }).collect(),
+    ));
     let health = a.reports.then(|| {
         let h = health::report::Health::new(health::report::Options {
             machine: machine_name.clone(),
@@ -1471,6 +1477,7 @@ async fn run(a: RunArgs) -> Result<()> {
             missing_profiles: waker.missing_profiles.clone(),
             extensions_dir: extensions_dir.clone(),
             extension_state: extensions::default_state_dir().join("extensions"),
+            startup_upgrade_failures: startup_upgrade_failures.clone(),
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
             wake_toml: cli::setup::wake_path(),
             claude: claude_bin.clone(),
@@ -1510,6 +1517,62 @@ async fn run(a: RunArgs) -> Result<()> {
         }
         h
     });
+    for (id, version, initial_failure) in startup_upgrades {
+        let (server, token, dir) = (server.clone(), token.clone(), extensions_dir.clone());
+        let (health, failures) = (health.clone(), startup_upgrade_failures.clone());
+        let (mut stop, mut online) = (recovery_stop.clone(), stream.watch_up());
+        tokio::spawn(async move {
+            tokio::select! {
+                up = online.wait_for(|up| *up) => {
+                    if up.is_err() {
+                        return;
+                    }
+                }
+                _ = stop.changed() => return,
+            }
+            let mut backoff = stream::Backoff::new(Duration::from_secs(5), Duration::from_secs(300));
+            let mut delay = if initial_failure.is_some() { backoff.next_delay() } else { Duration::ZERO };
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(delay) => {}
+                    _ = stop.changed() => return,
+                }
+                let (server, token, dir, id_for_retry, version_for_retry) =
+                    (server.clone(), token.clone(), dir.clone(), id.clone(), version.clone());
+                let result = tokio::task::spawn_blocking(move || {
+                    cli::extensions::retry_refused_extension(
+                        &server, &token, &dir, &extensions::default_state_dir(), &id_for_retry, &version_for_retry,
+                    )
+                })
+                .await;
+                let retry = {
+                    let mut failures = failures.lock().unwrap();
+                    match result {
+                        Ok(Ok(())) => {
+                            failures.remove(&id);
+                            false
+                        }
+                        Ok(Err(e)) => {
+                            warn!("{id}: upgrading its refused manifest failed: {e:#}");
+                            failures.insert(id.clone(), (version.clone(), e.to_string()));
+                            cli::extensions::retryable_upgrade(&e)
+                        }
+                        Err(e) => {
+                            warn!("{id}: upgrading its refused manifest stopped: {e}");
+                            false
+                        }
+                    }
+                };
+                if let Some(health) = &health {
+                    health.kick();
+                }
+                if !retry {
+                    break;
+                }
+                delay = backoff.next_delay();
+            }
+        });
+    }
     let nonces = std::sync::Arc::new(signed::Nonces::default());
     let joined = joined::Joined::new(stream.clone());
     joined.set_offline_keep(trust_offline);

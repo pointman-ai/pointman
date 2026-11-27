@@ -94,6 +94,7 @@ struct Resp {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    delay: Duration,
 }
 
 fn answer(v: Value) -> Resp {
@@ -101,6 +102,7 @@ fn answer(v: Value) -> Resp {
         status: 200,
         headers: vec![("Content-Type".into(), "application/json".into())],
         body: v.to_string().into_bytes(),
+        delay: Duration::ZERO,
     }
 }
 
@@ -114,6 +116,7 @@ fn served_package(version: &str, body: Vec<u8>) -> Resp {
         status: 200,
         headers: vec![("X-MB-SHA256".into(), sha(&body)), ("X-MB-Version".into(), version.into())],
         body,
+        delay: Duration::ZERO,
     }
 }
 
@@ -183,13 +186,17 @@ async fn serve(
     let _ = tcp.read_exact(&mut drop_head).await;
     let agent = text.lines().filter_map(|line| line.split_once(':'))
         .find(|(key, _)| key.eq_ignore_ascii_case("user-agent")).map(|(_, value)| value.trim().to_string());
-    got.lock().unwrap().push((format!("{method} {path}"), agent));
     let key = format!("{method} {}", path.split('?').next().unwrap_or(""));
     let resp = routes.lock().unwrap().get(&key).cloned().unwrap_or_else(|| Resp {
         status: 404,
         headers: vec![],
         body: json!({"error": {"code": "not_found", "message": format!("no {key}")}}).to_string().into_bytes(),
+        delay: Duration::ZERO,
     });
+    got.lock().unwrap().push((format!("{method} {path}"), agent));
+    if !resp.delay.is_zero() {
+        tokio::time::sleep(resp.delay).await;
+    }
     let mut out = format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n", resp.status, resp.body.len());
     for (k, v) in &resp.headers {
         out += &format!("{k}: {v}\r\n");
@@ -294,6 +301,16 @@ fn state(dir: &Scratch, file: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+async fn wait_for_install(path: &Path, seconds: u64) {
+    tokio::time::timeout(Duration::from_secs(seconds), async {
+        while !path.is_file() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{} was not installed", path.display()));
+}
+
 async fn socket_op(path: &Path, op: Value) -> Value {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let (r, mut w) = tokio::net::UnixStream::connect(path).await.unwrap().into_split();
@@ -302,6 +319,12 @@ async fn socket_op(path: &Path, op: Value) -> Value {
     let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line()).await.unwrap().unwrap().unwrap();
     serde_json::from_str(&line).unwrap()
 }
+
+const TOY_MANIFEST: &str =
+        "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.2.0\"\nnode = \">=0.6,<1\"\n\
+         [harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\
+         [harness.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
+         [harness.run]\nargs = [\"run\", \"{prompt}\"]\n";
 
 #[tokio::test]
 async fn refused_extensions_upgrade_before_the_first_wake() {
@@ -313,11 +336,7 @@ async fn refused_extensions_upgrade_before_the_first_wake() {
         "home/.local/share/message-board/clients/toy/bin"] {
         std::fs::create_dir_all(dir.path(path)).unwrap();
     }
-    let manifest =
-        "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.2.0\"\nnode = \">=0.6,<1\"\n\
-         [harness]\nbinaries = [\"toy\"]\nprotocol = \"text\"\n\
-         [harness.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
-         [harness.run]\nargs = [\"run\", \"{prompt}\"]\n";
+    let manifest = TOY_MANIFEST;
     std::fs::write(
         dir.path("ext/toy/0.1.0/extension.toml"),
         manifest.replace("0.2.0", "0.1.0").replace(">=0.6,<1", ">=0.1,<1").replace("[harness", "[client"),
@@ -368,6 +387,7 @@ async fn refused_extensions_upgrade_before_the_first_wake() {
     assert!(takes(&hello, "agent.wake"), "{hello}");
     assert_eq!(hello["harnesses"][0]["id"], "toy", "{hello}");
     assert_eq!(std::fs::read_to_string(dir.path("ext/toy/0.2.0/extension.toml")).unwrap(), manifest);
+    wait_for_install(&dir.path("ext/guide/0.2.0/extension.toml"), 10).await;
     assert_eq!(std::fs::read_to_string(dir.path("ext/guide/0.2.0/extension.toml")).unwrap(), guide);
     assert!(!program.exists());
     assert!(dir.path("home/.local/share/message-board/harnesses/toy/bin/toy").is_file());
@@ -391,6 +411,103 @@ async fn refused_extensions_upgrade_before_the_first_wake() {
     let run = run.unwrap_or_else(|| panic!("no run end:\n{}", node.log_text()));
     assert_eq!(run["body"]["status"], "done", "{run}");
     assert_eq!(std::fs::read_to_string(dir.path("work/wakes")).unwrap(), "woke\n");
+}
+
+fn installed_legacy_toy(dir: &Scratch) {
+    use std::os::unix::fs::PermissionsExt;
+    for folder in ["ext/toy/0.1.0", "tools", "agents", "work",
+        "home/.local/share/message-board/harnesses/toy/bin"] {
+        std::fs::create_dir_all(dir.path(folder)).unwrap();
+    }
+    std::fs::write(
+        dir.path("ext/toy/0.1.0/extension.toml"),
+        TOY_MANIFEST.replace("0.2.0", "0.1.0").replace(">=0.6,<1", ">=0.1,<1").replace("[harness", "[client"),
+    ).unwrap();
+    let program = dir.path("home/.local/share/message-board/harnesses/toy/bin/toy");
+    std::fs::write(&program, "#!/bin/sh\nprintf 'ready\\n'\necho woke >> wakes\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.path("agents/scout.token"), "agent-board-token-0123\n").unwrap();
+}
+
+#[tokio::test]
+async fn startup_upgrade_timeout_is_reported_without_holding_hello() {
+    let dir = Scratch::new("upgrade-timeout");
+    setup(&dir, "", Some(""));
+    installed_legacy_toy(&dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    let package = served_package("0.2.0", packed(&[("extension.toml", TOY_MANIFEST)]));
+    let mut delayed = package.clone();
+    delayed.delay = Duration::from_secs(60);
+    front.set("GET /v1/extensions/toy/package", delayed);
+    let tools = dir.path("tools");
+    let agents = dir.path("agents");
+    let node = start_with(&dir, &front, &["--reports", "--kinds", "agent.wake", "--health-tools",
+        tools.to_str().unwrap(), "--agents-dir", agents.to_str().unwrap()]);
+    let (_, hello, _, ctl) = core.hello(45.0).await.unwrap_or_else(|| panic!("no hello:\n{}", node.log_text()));
+    assert!(hello["harnesses"].as_array().is_none_or(|h| h.iter().all(|h| h["id"] != "toy")), "{hello}");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 801, "kind": "health.check", "params": {}}))).unwrap();
+    let health = core.call(30.0, |f| f["path"] == "/v1/node/requests/801" && f["body"]["status"] == "done")
+        .await.unwrap_or_else(|| panic!("no health check result:\n{}", node.log_text()));
+    let parts = health["body"]["result"]["parts"].as_array().unwrap();
+    let part = parts.iter().find(|p| p["id"] == "extension/toy")
+        .unwrap_or_else(|| panic!("no toy health part in {health}:\n{}", node.log_text()));
+    assert_eq!(part["state"], "failing", "{part}\n{}", node.log_text());
+    assert_eq!(part["version"], "0.1.0", "{part}\n{}", node.log_text());
+    assert_eq!(part["why"], "startup extension upgrade timed out", "{part}\n{}", node.log_text());
+    assert!(!dir.path("ext/toy/0.2.0").exists());
+
+    front.set("GET /v1/extensions/toy/package", package);
+    let offer = frame(&mut core, 60.0, |f| {
+        f["t"] == "update" && f["harnesses"].as_array().is_some_and(|items| items.iter().any(|h| h["id"] == "toy"))
+    }).await;
+    assert!(offer.is_some(), "no recovered harness:\n{}", node.log_text());
+    let wake = json!({"run_id": 802, "handle": "scout", "channel": 9, "folder": dir.path("work"),
+        "harness": "toy", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
+        "prompt": "Wake after recovery.", "resident": false});
+    let done = job(&mut core, &ctl, &node, 802, "agent.wake", wake).await;
+    assert_eq!(done.0, "done", "{done:?}\n{}", node.log_text());
+    let run = core.call(10.0, |f| f["path"] == "/v1/node/runs/802" && f["body"]["status"].is_string()).await;
+    let run = run.unwrap_or_else(|| panic!("no run end:\n{}", node.log_text()));
+    assert_eq!(run["body"]["status"], "done", "{run}");
+    assert_eq!(std::fs::read_to_string(dir.path("work/wakes")).unwrap(), "woke\n");
+}
+
+#[tokio::test]
+async fn available_harness_is_offered_while_slow_behavior_is_still_waiting() {
+    let dir = Scratch::new("slow-extension");
+    setup(&dir, "", Some(""));
+    installed_legacy_toy(&dir);
+    let legacy = dir.path("ext/aaa_guide/0.1.0");
+    std::fs::create_dir_all(&legacy).unwrap();
+    let guide = "[extension]\nid = \"aaa_guide\"\nversion = \"0.2.0\"\n[behavior]\nharnesses = [\"toy\"]\n";
+    std::fs::write(legacy.join("extension.toml"),
+        guide.replace("0.2.0", "0.1.0").replace("harnesses =", "clients =")).unwrap();
+
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    let guide_package = served_package("0.2.0", packed(&[("extension.toml", guide), ("SKILL.md", "Check twice.")]));
+    let mut slow_guide = guide_package.clone();
+    slow_guide.delay = Duration::from_secs(120);
+    front.set("GET /v1/extensions/aaa_guide/package", slow_guide);
+    front.set("GET /v1/extensions/toy/package", served_package("0.2.0", packed(&[("extension.toml", TOY_MANIFEST)])));
+    let tools = dir.path("tools");
+    let node = start_with(&dir, &front, &["--kinds", "agent.wake", "--health-tools", tools.to_str().unwrap()]);
+    let (_, hello, _, _) = core.hello(10.0).await.unwrap_or_else(|| panic!("no hello:\n{}", node.log_text()));
+    assert_eq!(hello["harnesses"][0]["id"], "toy", "{hello}");
+    let guide_manifest = dir.path("ext/aaa_guide/0.2.0/extension.toml");
+    assert!(!guide_manifest.exists(), "hello came before the slow response");
+    let requests = front.got.lock().unwrap().clone();
+    assert!(requests.iter().any(|(request, _)| request.starts_with("GET /v1/extensions/toy/package?")), "{requests:?}");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !front.got.lock().unwrap().iter().any(|(request, _)| request.contains("/aaa_guide/package?")) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the running node never fetched the behavior:\n{}", node.log_text()));
+    front.set("GET /v1/extensions/aaa_guide/package", guide_package);
+    wait_for_install(&guide_manifest, 45).await;
 }
 
 #[tokio::test]

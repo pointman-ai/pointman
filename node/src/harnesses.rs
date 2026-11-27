@@ -824,7 +824,7 @@ fn installs() -> &'static tokio::sync::watch::Sender<u64> {
     SENDER.get_or_init(|| tokio::sync::watch::channel(0).0)
 }
 
-fn changed() {
+pub(crate) fn changed() {
     installs().send_modify(|n| *n += 1);
 }
 

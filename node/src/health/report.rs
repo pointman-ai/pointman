@@ -79,6 +79,8 @@ pub struct Options {
     pub extensions_dir: PathBuf,
     /// The extensions' state folder, whose `enabled.json` says which are turned off.
     pub extension_state: PathBuf,
+    /// Refused releases whose automatic upgrade failed, by extension id with version and reason.
+    pub startup_upgrade_failures: Arc<Mutex<BTreeMap<String, (String, String)>>>,
     /// health.json here: the builds of this node core gave it.
     pub state_dir: PathBuf,
     pub wake_toml: PathBuf,
@@ -340,12 +342,14 @@ impl Health {
         // holds up only this check)
         let (mut env, folders) = (self.env(), self.agent_folders());
         let (dir, state) = (self.o.extensions_dir.clone(), self.o.extension_state.clone());
+        let startup_failures = self.o.startup_upgrade_failures.lock().unwrap().clone();
         let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
         let (profiles, machine) = (self.o.missing_profiles.lock().unwrap().clone(), self.o.machine.clone());
         let workspace = self.o.workspace_mcp.clone();
         let (harnesses, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
-            let mut behaviors = behavior_parts(&dir, &state);
+            let mut behaviors = startup_upgrade_parts(&dir, &state, startup_failures);
+            behaviors.extend(behavior_parts(&dir, &state));
             behaviors.extend(profile_parts(&dir, &state, &machine, &profiles));
             let (harnesses, login) = harnesses::parts_and_login(&env);
             let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
@@ -865,6 +869,29 @@ fn manifest(extensions_dir: &Path, id: &str) -> Option<anyhow::Result<crate::ext
     crate::guarded::extension(extensions_dir, id, read).flatten()
 }
 
+fn startup_upgrade_parts(dir: &Path, state: &Path, failures: BTreeMap<String, (String, String)>) -> Vec<Part> {
+    if failures.is_empty() {
+        return vec![];
+    }
+    let on = crate::extensions::turned_on(dir, state, &[]);
+    failures
+        .into_iter()
+        .filter(|(id, (version, _))| {
+            on.contains(id)
+                && crate::extensions::refused_release(dir, state, id)
+                    .is_none_or(|refused| refused.is_some_and(|(v, _)| v == *version))
+        })
+        .map(|(id, (version, why))| {
+            Part::new(format!("extension/{id}"), "extension")
+                .name(&id)
+                .version(Some(version))
+                .state("failing")
+                .needs(&["update"])
+                .why(Some(why))
+        })
+        .collect()
+}
+
 /// Behaviours (thread 2484): each one installed here, kind `behavior`, ids `extension/<id>`. One not turned off
 /// is in every run here (James, thread 6914 [9835]); no agent asks for one, so none is ever missing.
 /// This scan also reports unknown agent table keys, before the host can supply a less specific failure.
@@ -1087,6 +1114,7 @@ mod tests {
                 missing_profiles: Arc::default(),
                 extensions_dir: d.join("extensions"),
                 extension_state: d.join("extension-state"),
+                startup_upgrade_failures: Arc::default(),
                 state_dir: d.join("state"),
                 wake_toml: d.join("wake.toml"),
                 claude: None,
@@ -1340,6 +1368,26 @@ mod tests {
             assert_eq!(fix_result(Some(r.clone())).unwrap(), Some(r));
         }
         assert_eq!(fix_result(None).unwrap(), None);
+    }
+
+    #[test]
+    fn startup_upgrade_timeout_clears_when_compatible_release_is_selected() {
+        let d = scratch("startup-upgrade");
+        let extensions = d.join("extensions");
+        let state = d.join("extension-state");
+        let root = extensions.join("demo/0.1.0");
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = "[extension]\nid = \"demo\"\nversion = \"0.1.0\"\n";
+        std::fs::write(root.join("extension.toml"), format!("{manifest}[client]\n")).unwrap();
+        let timeouts = BTreeMap::from([("demo".to_string(), ("0.1.0".to_string(), "startup extension upgrade timed out".to_string()))]);
+        let parts = startup_upgrade_parts(&extensions, &state, timeouts.clone());
+        assert_eq!(parts[0].value()["state"], "failing");
+
+        let updated = extensions.join("demo/0.2.0");
+        std::fs::create_dir_all(&updated).unwrap();
+        std::fs::write(updated.join("extension.toml"), manifest.replace("0.1.0", "0.2.0")).unwrap();
+        assert!(startup_upgrade_parts(&extensions, &state, timeouts).is_empty());
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[tokio::test]
