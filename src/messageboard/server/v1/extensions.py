@@ -359,15 +359,15 @@ def extension_versions(ext: str, request: Request, p=Depends(caller), c: sqlite3
     newer than those that wait for an owner's OK (upgrades.py), newest first, each {version, added: {dependencies,
     rules, capabilities}, persona_changed}; one an owner turned down isn't there, nor one the asking node doesn't run
     (its `node` range: the package's), nor one whose stored manifest core can no longer read. A node that runs none
-    of them is a 409, `node_too_old`, that says which node they need."""
+    of them is a 409, `node_too_old`, that says which node the latest needs."""
     readable = list(_readable(c, p, ext))
     if not readable or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
     got = [e.manifest.extension.version for e in readable if _runs(request, e.manifest)]  # the node's (AGC-94)
     if not got:
         need = readable[0].manifest.extension.node
-        raise ApiError(409, "node_too_old", f"every version of {ext} needs pointman {need}; this node is "
-                                            f"{_node(request)}", more={"node": need})
+        raise ApiError(409, "node_too_old", f"no version of {ext} runs on pointman {_node(request)}; the latest "
+                                            f"requires {need}", more={"node": need})
     return {"id": ext, "versions": got, "pending": upgrades.pending(c, member_id=p.member_id).get(ext, [])}
 
 

@@ -449,7 +449,7 @@ def test_a_node_gets_only_the_versions_it_runs(gh):
     conn = db.connect(gh["env"]["data"] / "board.db")
     conn.execute("DELETE FROM extension_releases WHERE ext = 'rota' AND version = '0.6.0'")
     r = c.get("/v1/packages/rota/versions", headers=old)
-    assert r.status_code == 409 and "every version of rota needs pointman >=0.6; this node is 0.5.0" in r.text, r.text
+    assert r.status_code == 409 and "no version of rota runs on pointman 0.5.0; the latest requires >=0.6" in r.text, r.text
     assert versions(c, new, "rota") == approved("0.7.0")
 
 
