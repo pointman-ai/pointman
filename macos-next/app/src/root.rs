@@ -2884,6 +2884,7 @@ impl Render for Root {
         };
         let off = if self.panels.count() > 1 { laid.values().copied().collect() } else { vec![] };
         self.panels.laid = laid;
+        self.panels.whole = self.rects.borrow().get(&panels::A_PANELS).copied();
         next_theme::vignette::set(next_theme::vignette::Vignette { strength: self.look.vignette as f32, off }, cx);
         // React's six beside its row as it was last drawn, read before its rect is forgotten below (post_menu.rs)
         self.post_menu_place(window);

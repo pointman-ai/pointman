@@ -474,7 +474,7 @@ impl Root {
     /// With no room for it beside the thread at its least width (a narrow window, or large text) the form takes the
     /// panels' whole place, as Zoom does: closing it gives the thread its place back.
     fn give_form_room(&mut self, tile: next_panes::tiles::TileId, window: &Window) {
-        let whole = self.rects.borrow().get(&super::super::A_PANELS).map(|b| f32::from(b.size.width));
+        let whole = self.panels_whole().map(|b| f32::from(b.size.width));
         let share = self.panels.tiles.rects().into_iter().find(|(id, _)| *id == tile).map(|(_, r)| r.w);
         let least = f32::from(window.rem_size()) * crate::layout::MIN_REMS;
         if let (Some(whole), Some(share)) = (whole, share)

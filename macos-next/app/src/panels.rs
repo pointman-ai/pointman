@@ -697,6 +697,9 @@ pub struct Panels {
     pub near_top: Option<TileId>,
     /// each panel's bounds as last laid out, kept before the window's rects are forgotten for the next draw
     pub laid: HashMap<TileId, gpui::Bounds<gpui::Pixels>>,
+    /// the panels' whole place as last laid out (`A_PANELS`), kept the same way: what opens while the window draws (a
+    /// form a Continue asked for) reads it after the rects are forgotten
+    pub whole: Option<gpui::Bounds<gpui::Pixels>>,
     /// dd-files: the page panels that are artifacts, and what each follows (artifact.rs)
     pub artifacts: artifact::Artifacts,
     /// VEL-147: the focused file panel's keys for its Mac view (Space, Return, Esc), as the window last drew, for the
@@ -743,6 +746,7 @@ impl Panels {
             lifted: None,
             near_top: None,
             laid: HashMap::new(),
+            whole: None,
             artifacts: Default::default(),
             view_hints: vec![],
             next: 2,
@@ -967,9 +971,14 @@ impl Root {
         true
     }
 
+    /// The panels' whole place as drawn: the window's rect, else the one kept for this draw (`Panels::whole`).
+    pub(super) fn panels_whole(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.rects.borrow().get(&A_PANELS).copied().or(self.panels.whole)
+    }
+
     /// New Panel's side: the focused panel's longer one, as drawn.
     fn room_for_new(&self) -> Axis {
-        let whole = self.rects.borrow().get(&A_PANELS).copied();
+        let whole = self.panels_whole();
         let unit = self.panels.tiles.rects().into_iter().find(|(i, _)| *i == self.panels.tiles.focused).map(|(_, r)| r);
         match (whole, unit) {
             (Some(b), Some(r)) => roomy_axis(f32::from(b.size.width) * r.w, f32::from(b.size.height) * r.h),
