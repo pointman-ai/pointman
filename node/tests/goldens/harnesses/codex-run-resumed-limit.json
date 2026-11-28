@@ -15,7 +15,6 @@
         "22222222-3333-4444-5555-666666666666",
         "-"
       ],
-      "harness": "codex",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,
@@ -34,7 +33,8 @@
         "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "POINTMAN_CODEX_SESSION": "5d86c3e4-2f6a-4b7c-8d8e-9f0a1b2c3d4e",
         "POINTMAN_VIEW": "off"
-      }
+      },
+      "harness": "codex"
     }
   ],
   "home": {

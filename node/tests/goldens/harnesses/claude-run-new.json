@@ -157,7 +157,6 @@
         "--model",
         "opus"
       ],
-      "harness": "claude",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,
@@ -173,7 +172,8 @@
         "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "POINTMAN_CODEX_SESSION": null,
         "POINTMAN_VIEW": "off"
-      }
+      },
+      "harness": "claude"
     }
   ],
   "inputs": [

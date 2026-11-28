@@ -15,7 +15,6 @@
         "--home=$DIR/homes/toy/toyer",
         "You are @toyer. Relight the loft."
       ],
-      "harness": "toy",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,
@@ -35,7 +34,8 @@
         "POINTMAN_VIEW": "off",
         "TOY_API_KEY": null,
         "TOY_HOME": "$DIR/homes/toy/toyer"
-      }
+      },
+      "harness": "toy"
     },
     {
       "args": [
@@ -50,7 +50,6 @@
         "--home=$DIR/homes/toy/toyer",
         "Carry on."
       ],
-      "harness": "toy",
       "cwd": "$DIR/work",
       "env": {
         "ANTHROPIC_API_KEY": null,
@@ -70,7 +69,8 @@
         "POINTMAN_VIEW": "off",
         "TOY_API_KEY": null,
         "TOY_HOME": "$DIR/homes/toy/toyer"
-      }
+      },
+      "harness": "toy"
     }
   ],
   "home": {
