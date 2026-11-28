@@ -138,6 +138,30 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let long = fold::is_long(post);
     let folded = long && !fold::is_open(cx, &post.id);
     let mut left = folded.then_some(fold::FOLD_LINES);
+    // Show more goes under the words it opens, not under the post's last block (James, thread 1018 [80701]): after the
+    // text block the fold cuts, or, open, after the last text block
+    let after = fold::anchor(post, folded);
+    let fold_button = |cx: &gpui::App| {
+        let (c2, post_id, index) = (ctx.clone(), post.id.clone(), item.index);
+        let open = fold::is_open(cx, &post.id);
+        // in a row of its own, so only its words take the click
+        div().flex().child(
+            div()
+                .id(SharedString::from(format!("{}-fold", post.id)))
+                .relative()
+                // PostBody.swift:133: footnote semibold, in the accent
+                .typed(TypeStyle::Footnote, p)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.accent)
+                .cursor_pointer()
+                .child(track(&ctx.rects, fold_node(item.index)))
+                .child(if open { "Show less" } else { "Show more" })
+                .on_click(move |_, _, cx| {
+                    fold::toggle(cx, &post_id);
+                    (c2.refresh)(index, cx);
+                }),
+        )
+    };
     // its blocks one under another, 12 pt apart (PostBody.swift:115 and ExtensionBlocks.swift:290: Space.m)
     let mut shown = div().flex().flex_col().gap(pt(Space::M)).min_w_0();
     // dd-calls (VEL-109): a post with `call` set has the call's card under its words, over its other blocks (its
@@ -167,32 +191,15 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             }
             _ => shown = shown.child(blocks::block_view(b, &bx, i)),
         }
+        if long && after == Some(i) {
+            shown = shown.child(fold_button(cx));
+        }
     }
     if !post.blocks.is_empty() {
         body = body.child(shown);
     }
     if !carded && let Some(card) = crate::call_card::card(post, ctx, p, item.index, fmt::now()) {
         body = body.child(card);
-    }
-    if long {
-        let (c2, post_id, index) = (ctx.clone(), post.id.clone(), item.index);
-        // in a row of its own, so only its words take the click
-        body = body.child(div().flex().child(
-            div()
-                .id(SharedString::from(format!("{}-fold", post.id)))
-                .relative()
-                // PostBody.swift:133: footnote semibold, in the accent
-                .typed(TypeStyle::Footnote, p)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.accent)
-                .cursor_pointer()
-                .child(track(&ctx.rects, fold_node(item.index)))
-                .child(if folded { "Show more" } else { "Show less" })
-                .on_click(move |_, _, cx| {
-                    fold::toggle(cx, &post_id);
-                    (c2.refresh)(index, cx);
-                }),
-        ));
     }
     if let Some(a) = &item.activity {
         if !a.reactions.is_empty() {
@@ -538,4 +545,6 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
     }
     row.into_any_element()
 }
+
+
 
