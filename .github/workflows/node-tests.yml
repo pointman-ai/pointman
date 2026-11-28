@@ -166,4 +166,4 @@ jobs:
           -f description="$SAID" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         env:
           GH_TOKEN: ${{ github.token }}
-          SAID: ${{ steps.verdict.outputs.description || 'node tests: the result could not be judged' }}
+          SAID: "${{ steps.verdict.outputs.description || 'node tests: the result could not be judged' }}"
