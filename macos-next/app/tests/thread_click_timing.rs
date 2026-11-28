@@ -1,6 +1,6 @@
-//! Where a click into the 1,000-post thread spends its frame (VEL-61), as the bench's click loop does it (bench.rs):
-//! the main window on `bench_fixture(1000)`, channel grp_2, then the small thread and Planning (1,000 posts) in turn, and
-//! the frame after each Planning click timed by its parts (frame_stats spans). Not run with the rest:
+//! Where a click into the 1,000-post channel spends its frame (VEL-61), as the bench's click loop does it (bench.rs):
+//! the main window on `bench_fixture(1000)`, a small channel and Planning (1,000 posts) in turn, and the frame after
+//! each Planning click timed by its parts (frame_stats spans). Not run with the rest:
 //!
 //!     GPUI_TEST_TEXT=mac cargo test -p pointman-next --release --test thread_click_timing -- --ignored --nocapture
 //!
@@ -32,7 +32,7 @@ struct Run {
     frame: Vec<f64>,
     /// the frame after it, drawn by hand (in the app, only if something asks for one)
     next: Vec<f64>,
-    /// from the click until a frame has drawn the new thread's posts
+    /// from the click until a frame has drawn the new channel's posts
     shown: Vec<f64>,
     /// clicks whose own frame drew the new posts
     first_frame_shows: usize,
@@ -151,29 +151,33 @@ fn new_run() -> Run {
     Run { frame: vec![], next: vec![], shown: vec![], first_frame_shows: 0, spans: Default::default(), counts: Default::default() }
 }
 
-/// Clicks into the small thread (untimed), then Planning (timed), `n` times: the bench's click loop.
-fn clicks(cx: &mut VisualTestContext, root: &gpui::Entity<Root>, big: usize, small: usize, n: usize) -> Run {
+/// The channels of the bench's click loop (bench.rs): Planning, with 1,000 posts, and a small one.
+const BIG: &str = "ch_28818";
+const SMALL: &str = "ch_30001";
+
+/// Clicks into the small channel (untimed), then Planning (timed), `n` times: the bench's click loop.
+fn clicks(cx: &mut VisualTestContext, root: &gpui::Entity<Root>, n: usize) -> Run {
     let mut run = new_run();
     for _ in 0..n {
         cx.update(|_, cx| root.update(cx, |r, cx| {
-            r.open_item(small);
+            r.open_place(Place::Channel(SMALL.into()));
             cx.notify();
         }));
         settle(cx);
         timed(cx, &mut run, |cx| cx.update(|_, cx| root.update(cx, |r, cx| {
-            r.open_item(big);
+            r.open_place(Place::Channel(BIG.into()));
             cx.notify();
         })));
     }
     done(run)
 }
 
-/// The bench's channel switch (grp_3 and grp_1 in turn), timed the same way: on the Air it draws in 7.6 ms (VEL-56 r10),
-/// so it says how far these numbers are from the Air's.
+/// The bench's channel switch (ch_31001 and ch_32001 in turn, as bench.rs has it), timed the same way. Before MB-821 a
+/// switch drew a list of threads too, and the Air drew it in 7.6 ms (VEL-56 r10): the two don't compare.
 fn switches(cx: &mut VisualTestContext, root: &gpui::Entity<Root>, n: usize) -> Run {
     let mut run = new_run();
     for i in 0..n {
-        let id = if i % 2 == 0 { "grp_3" } else { "grp_1" };
+        let id = if i % 2 == 0 { "ch_31001" } else { "ch_32001" };
         timed(cx, &mut run, |cx| cx.update(|_, cx| root.update(cx, |r, cx| {
             r.open_place(Place::Channel(id.into()));
             cx.notify();
@@ -203,19 +207,14 @@ fn report(name: &str, r: &Run) {
 
 #[gpui::test]
 #[ignore]
-fn timing_click_into_the_1000_post_thread(cx: &mut TestAppContext) {
+fn timing_click_into_the_1000_post_channel(cx: &mut TestAppContext) {
     let n: usize = std::env::var("CLICKS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
     println!("text system: {}", if std::env::var("GPUI_TEST_TEXT").is_ok_and(|v| v == "mac") { "Core Text" } else { "none (no shaping)" });
     let (root, cx) = open(cx);
-    cx.update(|_, cx| root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into()))));
     settle(cx);
-    let (big, small) = cx.read_entity(&root, |r, _| {
-        let ix = |t: &str| r.items.iter().position(|i| i.thread.as_deref() == Some(t));
-        (ix("ch_28818").expect("Planning in grp_2"), ix("ch_30001").expect("a small thread in grp_2"))
-    });
     // warm: fonts loaded, caches filled
-    clicks(cx, &root, big, small, 5);
-    let none = clicks(cx, &root, big, small, n);
+    clicks(cx, &root, 5);
+    let none = clicks(cx, &root, n);
     report("no reader", &none);
     let posts = cx.read_entity(&root, |r, cx| r.posts_view().map(|v| v.read(cx).posts().len()));
     assert_eq!(posts, Some(1000), "Planning has 1,000 posts");
@@ -223,7 +222,7 @@ fn timing_click_into_the_1000_post_thread(cx: &mut TestAppContext) {
     // a reader asks: from now on every frame builds the tree, as before round 28
     let _ = cx.update(|window, cx| next_ui::a11y::ask(cx, window.window_handle().window_id()));
     settle(cx);
-    let reader = clicks(cx, &root, big, small, n);
+    let reader = clicks(cx, &root, n);
     report("a reader (every frame builds the tree, as before round 28)", &reader);
 }
 
@@ -234,5 +233,5 @@ fn timing_channel_switch_for_scale(cx: &mut TestAppContext) {
     let (root, cx) = open(cx);
     switches(cx, &root, 10);
     let r = switches(cx, &root, n);
-    report("channel switch (the Air: 7.6 ms)", &r);
+    report("channel switch", &r);
 }
