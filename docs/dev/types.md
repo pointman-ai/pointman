@@ -437,7 +437,7 @@ Each built-in job kind's params, and its result where it gives one, is its own m
 
 | Part | Where |
 |---|---|
-| The 36 kinds | jobs.proto. agent.run, client.install and agent.profile are words a node lists, never jobs: no message |
+| The 36 kinds | jobs.proto. agent.run, harness.install and agent.profile are words a node lists, never jobs: no message |
 | Today's JSON both ways | core: typed/jobparams.py; the node: node/src/jobparams.rs (the same rules, over buffa's descriptors) |
 | One job of each kind | proto/fixtures/jobs/<kind>.json: today's JSON and the standard JSON, read by both sides' tests |
 | Core making a job | `jobparams.params(kind, today)` at every place: through the message and its rules, then sent unchanged |
@@ -655,7 +655,7 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   it reads, or as its row keeps it. Its id is its row's, the same on every read and through every change of state.
 - **What a drawn block carries** is what the apps need to draw and answer its card (typesapps, 5918 [20038]): a
   question's id, kind, machine and pane; a permission's id, file and signing device; a decision's
-  answer and how it was decided; a spawn's client label, and STATE_SETUP while its setup waits (its note says for whom).
+  answer and how it was decided; a spawn's harness label, and STATE_SETUP while its setup waits (its note says for whom).
 - **The move-in, a deploy step** (`python -m messageboard.typed.movein --db <url> [--dry-run] [--json FILE]`), run
   once with core stopped: it refuses while core is up (a connection is listening to the board's change feed). Every
   post made before the switch moves in, a batch a transaction, and then its meta's display blocks go, and only those.

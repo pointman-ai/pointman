@@ -439,7 +439,7 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
 
 # ---------------------------------------------------------------- the registry (agent_registry.py)
 
-AGENT_SELECT = f"""SELECT m.id, m.handle, m.name, m.description, m.wake, {names.machine_named('s.machine_id')}, s.folder, s.client, s.model, s.mcp,
+AGENT_SELECT = f"""SELECT m.id, m.handle, m.name, m.description, m.wake, {names.machine_named('s.machine_id')}, s.folder, s.harness, s.model, s.mcp,
                          s.resident, s.limits, s.behaviors, s.mcp_servers, s.permissions, s.profile, s.notes,
                          s.voice, s.voice_speed, s.source, s.updated_at, e.handle AS editor
                   FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
@@ -448,7 +448,7 @@ AGENT_SELECT = f"""SELECT m.id, m.handle, m.name, m.description, m.wake, {names.
 
 def agent_out(r: sqlite3.Row) -> AgentOut:
     return AgentOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], description=r["description"],
-                    machine=r["machine"], folder=r["folder"], client=r["client"] or "claude", model=r["model"],
+                    machine=r["machine"], folder=r["folder"], harness=r["harness"] or "claude", model=r["model"],
                     mcp=r["mcp"] or "board", resident=bool(r["resident"]),
                     limits=AgentLimits(**agent_registry.limits(r["limits"])),
                     behaviors=agent_registry.behaviors(r["behaviors"]),
@@ -551,7 +551,7 @@ def register(c: sqlite3.Connection, w: Workspace, row: sqlite3.Row, editor_id: i
     try:
         with core_db.transaction(c):
             before, after = agent_registry.register(c, row["id"], w.id, editor_id, body.machine, body.folder,
-                                                    body.client, body.model, body.resident, own=own)
+                                                    body.harness, body.model, body.resident, own=own)
             if body.session_id:
                 waking.keep_session(c, row["handle"], body.session_id)
             by("agent.settings", encode("member", row["id"]),
@@ -724,7 +724,7 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
     voice; its `prompt` is the call's primer (waking.call_primer), first in the session's system prompt. While
     the run goes, the agent's new posts wait (waking.tick); its node ends it as any run, and a person's Stop stops it.
     Only one of the node's own machine's agents, registered and not despawned (else 404), in an open call pane on
-    that machine (else 404) whose person can see the channel (else 403), on a client that can go live and with no run
+    that machine (else 404) whose person can see the channel (else 403), on a harness that can go live and with no run
     going (else 409). Or, with `call` in place of `pane` (VOICE-23, its words relayed through core): a live call
     hosted on another machine (else 404, or 409 for one hosted here), the agent asked into it and the call in that
     channel (else 403; with no channel, the call's own), and the run its starter's, who must see the channel (else
@@ -775,8 +775,8 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
     if ch is None:
         raise ApiError(403, "forbidden", f"the call's person can't see channel {cid}")
     a = waking.settings_of(c, agent["id"])
-    if not spawning.live_client(c, getattr(request.app.state.ctx, "registry", None), ws, a["client"]):
-        raise ApiError(409, "conflict", f"@{h} runs on {spawning.TYPES.get(a['client'], a['client'])}, which can't take "
+    if not spawning.live_harness(c, getattr(request.app.state.ctx, "registry", None), ws, a["harness"]):
+        raise ApiError(409, "conflict", f"@{h} runs on {spawning.TYPES.get(a['harness'], a['harness'])}, which can't take "
                                         "words mid-turn, so it can't join a call")
     with core_db.transaction(c):
         c.execute("SELECT 1 FROM members WHERE id = ? FOR UPDATE", (agent["id"],))     # one run at a time, as the waker

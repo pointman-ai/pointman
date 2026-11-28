@@ -1,4 +1,4 @@
-//! Claude Code, as a client the node runs agents on (clientspec.rs): Anthropic's native build, a resident session in a
+//! Claude Code, as a harness the node runs agents on (harnessspec.rs): Anthropic's native build, a resident session in a
 //! terminal with the board's channel or a run as `claude -p` with stream-json in and out, the node's MCP config file
 //! (`--mcp-config`), its hooks and server rules in `--settings`, and a run that carries on in its session
 //! (`--resume`) when it fails partway. A voice call's live session (VOICE-6) is a run whose words stream as they
@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{json, Value};
 
-use crate::clients::{Client, Search, Source};
-use crate::clientspec::{Check, ClientSpec, CommandLine, Event, LiveEvent, McpVia, Outcome, Protocol, Session, SignIn};
+use crate::harnesses::{Harness, Search, Source};
+use crate::harnessspec::{Check, HarnessSpec, CommandLine, Event, LiveEvent, McpVia, Outcome, Protocol, Session, SignIn};
 
 /// Each interrupt's request id.
 static INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 
-pub static CLIENT: Client = Client {
+pub static HARNESS: Harness = Harness {
     name: "claude",
     npm: "@anthropic-ai/claude-code",
     label: "Claude Code",
@@ -25,9 +25,9 @@ pub static CLIENT: Client = Client {
 
 pub struct Claude;
 
-impl ClientSpec for Claude {
-    fn client(&self) -> &'static Client {
-        &CLIENT
+impl HarnessSpec for Claude {
+    fn harness(&self) -> &'static Harness {
+        &HARNESS
     }
 
     fn given(&self, search: &Search) -> Option<PathBuf> {

@@ -39,7 +39,7 @@ def follow(conn, workspace_id: int, machine: str, extension: str) -> list[int]:
 
 def machines_for_item(conn, name: str) -> set[str]:
     """Where an extension's item goes because the extension runs there: the machines of its workspace whose node last
-    reported it installed (node health, with catalogue-checked `client/<id>` for clients). Empty for any other item."""
+    reported it installed (node health, with catalogue-checked `harness/<id>` for harnesses). Empty for any other item."""
     m = ITEM.match(name or "")
     it = vault.item(conn, name) if m else None
     if it is None:

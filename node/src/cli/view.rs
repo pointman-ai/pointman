@@ -45,7 +45,7 @@ use super::api;
 use crate::ipc::blocking::UnixStream;
 
 /// Set in every agent's session and run (sessions.rs, runs.rs): an agent's plain `pm` prints help, even in a
-/// terminal of its own, as some clients' shell tools are (cairn, thread 2800 [16840]).
+/// terminal of its own, as some harnesses' shell tools are (cairn, thread 2800 [16840]).
 pub const OFF: (&str, &str) = ("POINTMAN_VIEW", "off");
 
 /// Free disk under this shows red: builds and renders start failing (thread 1018, 19 Oct).
@@ -540,7 +540,7 @@ pub struct Seen {
     pub working: bool,
     pub activity: String,
     pub last: Option<String>,
-    /// Its account is out of usage (its client's limit), till then if its node said.
+    /// Its account is out of usage (its harness's limit), till then if its node said.
     pub out_of_usage: Option<Option<String>>,
 }
 

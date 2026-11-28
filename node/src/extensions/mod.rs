@@ -336,7 +336,7 @@ pub struct Extensions {
     stream: Arc<Stream>,
     vault: Arc<Vault>,
     /// Waker's home root can differ from the extension host's own state directory.
-    client_home_root: Mutex<Option<PathBuf>>,
+    harness_home_root: Mutex<Option<PathBuf>>,
     files: Mutex<Option<Arc<dyn Files>>>,
     /// the agents this node runs, for `agents.sessions` ([`Extensions::set_agents`])
     agents: Mutex<Option<AgentSessions>>,
@@ -365,9 +365,9 @@ pub struct Extensions {
     core: Mutex<Option<(String, String)>>,
     /// the workspace extensions' posts go in, once GetMe has said it (post_as)
     workspace: Mutex<Option<String>>,
-    /// where the coding clients are looked for, as the node's report has them (clients.rs): installs and removals
-    /// of one come here too, as kind `client` (install.rs)
-    clients: Mutex<Option<crate::clients::Search>>,
+    /// where the coding harnesses are looked for, as the node's report has them (harnesses.rs): installs and removals
+    /// of one come here too, as kind `harness` (install.rs)
+    harnesses: Mutex<Option<crate::harnesses::Search>>,
     /// whether the last offer had the apps' adds and removes ([`Extensions::manages`])
     managing: AtomicBool,
     /// sessions' MCP servers: their socket and whose sessions are whose (mcp.rs)
@@ -521,6 +521,7 @@ pub fn turned_on(dir: &Path, state: &Path, configured: &[String]) -> Vec<String>
     out
 }
 
+/// The installed candidate for the host, before reading its manifest.
 fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
     let base = dir.join(id);
     if base.join("extension.toml").exists() {
@@ -540,6 +541,21 @@ fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
         .collect();
     versions.sort_by(|a, b| version::cmp(a, b));
     versions.pop().map(|v| base.join(v))
+}
+
+/// The host's selected release when its manifest can't be read. Development copies are edited in place.
+/// The outer option indicates whether the guarded read answered.
+pub(crate) fn refused_release(dir: &Path, state: &Path, id: &str) -> Option<Option<(String, bool)>> {
+    let state = state.to_path_buf();
+    crate::guarded::extension(dir, id, move |dir, id| {
+        let root = root_in(dir, &state, id)?;
+        if root == dir.join(id) {
+            return None;
+        }
+        let error = Manifest::load(&root).err()?;
+        let harness = error.downcast_ref::<manifest::UnknownManifestKey>().is_some_and(|key| key.legacy_harness());
+        Some((root.file_name()?.to_str()?.to_string(), harness))
+    })
 }
 
 /// The versions that didn't start here, by extension (`failed.json` in the extensions state).
@@ -601,8 +617,8 @@ impl Extensions {
         self.panes.set_terminals(terminals, no_viewer);
     }
 
-    pub fn set_client_home_root(&self, root: PathBuf) {
-        *self.client_home_root.lock().unwrap() = Some(root);
+    pub fn set_harness_home_root(&self, root: PathBuf) {
+        *self.harness_home_root.lock().unwrap() = Some(root);
     }
 
     pub fn new(opts: Options, stream: Arc<Stream>, vault: Arc<Vault>) -> Arc<Extensions> {
@@ -617,7 +633,7 @@ impl Extensions {
             opts,
             stream,
             vault,
-            client_home_root: Mutex::new(None),
+            harness_home_root: Mutex::new(None),
             files: Mutex::new(None),
             agents: Mutex::new(None),
             live: Mutex::new(None),
@@ -634,7 +650,7 @@ impl Extensions {
             base_kinds,
             core: Mutex::new(None),
             workspace: Mutex::new(None),
-            clients: Mutex::new(None),
+            harnesses: Mutex::new(None),
             managing: AtomicBool::new(false),
             mcp,
             jobs: Arc::default(),
@@ -1573,7 +1589,7 @@ impl Extensions {
         if self.docs().is_some() {
             kinds.push(docs_publish::KIND.into());
         }
-        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions), clients: None })
+        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions), harnesses: None })
     }
 
     /// `pointman-node update`: the node's own kinds are these from now on. Its extensions' stay, and this
@@ -2366,29 +2382,29 @@ impl Extensions {
 
     // ------------------------------------------------------------ agents' runs ([sessions]: rota)
 
-    fn session_hosts(&self, client: &str) -> Vec<Arc<Host>> {
+    fn session_hosts(&self, harness: &str) -> Vec<Arc<Host>> {
         self.running()
             .into_iter()
-            .filter(|h| h.manifest.sessions.as_ref().is_some_and(|s| s.clients.iter().any(|c| c == client)))
+            .filter(|h| h.manifest.sessions.as_ref().is_some_and(|s| s.harnesses.iter().any(|c| c == harness)))
             .collect()
     }
 
     /// What the extensions with `[sessions]` add to a run before it starts: {env, account}. Only the
     /// variables each one's manifest names are kept, and one that fails or is slow changes nothing.
     pub async fn prepare_session(&self, mut info: SessionPrepareRequest) -> crate::runs::Prepared {
-        let client = info.client.clone();
+        let harness = info.harness.clone();
         let mut out_env: BTreeMap<String, String> = BTreeMap::new();
         let mut account = None;
         let mut key_label: Option<String> = None;
         // all asked at once, each run's start waiting on the slowest rather than on them all in turn (rota
         // and github each may ask core for their vault items first), and taken in order as before
-        let hosts = self.session_hosts(&client);
-        // the client's keys to pick from, by label (EXT-113): the node reads its key, so no hook needs to open one.
-        // Listed for every keyed client, as an agent may have a key of its own among them (AGC-89).
-        let labels = match self.client_key_labels(crate::clientspec::named(&client)).await {
+        let hosts = self.session_hosts(&harness);
+        // the harness's keys to pick from, by label (EXT-113): the node reads its key, so no hook needs to open one.
+        // Listed for every keyed harness, as an agent may have a key of its own among them (AGC-89).
+        let labels = match self.harness_key_labels(crate::harnessspec::named(&harness)).await {
             Ok(labels) => labels,
             Err(e) => {
-                warn!("couldn't list {client}'s keys for run {}: {e}", info.run.id.trim_start_matches("run_"));
+                warn!("couldn't list {harness}'s keys for run {}: {e}", info.run.id.trim_start_matches("run_"));
                 // not knowing whether the agent has its own key, the run could go out on another's: it doesn't start
                 return crate::runs::Prepared { error: Some(e), ..Default::default() };
             }
@@ -2426,7 +2442,7 @@ impl Extensions {
             if let Some(a) = got.account {
                 account = Some(a.chars().take(64).collect());
             }
-            // which of the client's sealed keys (EXT-113): a label only, never the key itself. When two hosts both
+            // which of the harness's sealed keys (EXT-113): a label only, never the key itself. When two hosts both
             // answer one, the last in host order wins.
             if let Some(l) = got.key_label.filter(|l| valid_key_label(l)) {
                 key_label = Some(l);
@@ -2441,14 +2457,14 @@ impl Extensions {
             out_env.insert("PATH".into(), path);
         }
         // Even an absent vault key must not leave a hook-supplied credential in its place.
-        if let Some(key) = crate::clientspec::named(&client).and_then(|s| s.client_key()) {
+        if let Some(key) = crate::harnessspec::named(&harness).and_then(|s| s.harness_key()) {
             for name in key.env.iter().chain(key.env_file.iter()) {
                 out_env.remove(name);
             }
         }
-        // Required client credentials are delivered last, so session hooks cannot override them.
+        // Required harness credentials are delivered last, so session hooks cannot override them.
         let key_label = run_key_label(&info.agent.name, &labels, key_label, &others);
-        match self.prepare_client_key(&client, &info.agent.name, key_label.as_deref()).await {
+        match self.prepare_harness_key(&harness, &info.agent.name, key_label.as_deref()).await {
             Ok(env) => {
                 out_env.extend(env);
                 crate::runs::Prepared { env: out_env.into_iter().collect(), account, error: None }
@@ -2457,10 +2473,10 @@ impl Extensions {
         }
     }
 
-    /// The labels of a client's own keys this machine holds a seal of (EXT-113): "" for its key itself, and each
-    /// `<key>.<label>`'s label. Empty for a client with no vault key; an error when core can't say.
-    async fn client_key_labels(&self, spec: Option<&dyn crate::clientspec::ClientSpec>) -> Result<Vec<String>, String> {
-        let Some(key) = spec.and_then(|s| s.client_key()) else { return Ok(vec![]) };
+    /// The labels of a harness's own keys this machine holds a seal of (EXT-113): "" for its key itself, and each
+    /// `<key>.<label>`'s label. Empty for a harness with no vault key; an error when core can't say.
+    async fn harness_key_labels(&self, spec: Option<&dyn crate::harnessspec::HarnessSpec>) -> Result<Vec<String>, String> {
+        let Some(key) = spec.and_then(|s| s.harness_key()) else { return Ok(vec![]) };
         let Some((ext, _)) = key.secret.split_once('.') else { return Ok(vec![]) };
         let names = self.vault_names(&format!("{ext}.")).await?;
         Ok(key_labels(&key.secret, &names))
@@ -2472,69 +2488,69 @@ impl Extensions {
         agents().into_iter().map(|(h, _)| h).filter(|h| h != handle).collect()
     }
 
-    /// Only an installed client's own declared key is fetched; built-in/vendor-login clients need none.
-    async fn prepare_client_key(
+    /// Only an installed harness's own declared key is fetched; built-in/vendor-login harnesses need none.
+    async fn prepare_harness_key(
         &self,
-        client: &str,
+        harness: &str,
         handle: &str,
         label: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
-        let spec = crate::clientspec::named(client).ok_or("the run's client is not installed")?;
-        self.deliver_client_key(spec, handle, label).await
+        let spec = crate::harnessspec::named(harness).ok_or("the run's harness is not installed")?;
+        self.deliver_harness_key(spec, handle, label).await
     }
 
-    async fn deliver_client_key(
+    async fn deliver_harness_key(
         &self,
-        spec: &dyn crate::clientspec::ClientSpec,
+        spec: &dyn crate::harnessspec::HarnessSpec,
         handle: &str,
         label: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
-        let client = spec.client().name;
-        let Some(key) = spec.client_key() else { return Ok(vec![]) };
+        let harness = spec.harness().name;
+        let Some(key) = spec.harness_key() else { return Ok(vec![]) };
         // Resident launch files persist their environment. Key delivery needs a separate design there.
         if spec.resident() {
-            return Err("vault keys cannot be delivered to resident clients".into());
+            return Err("vault keys cannot be delivered to resident harnesses".into());
         }
-        let home_root = match self.client_home_root.lock().unwrap().clone() {
+        let home_root = match self.harness_home_root.lock().unwrap().clone() {
             Some(root) => root,
             None if key.file.is_none() => self.opts.state_dir.clone(), // env-only delivery never writes here
-            None => return Err("the client's home root has not been configured".into()),
+            None => return Err("the harness's home root has not been configured".into()),
         };
-        // A session hook may pick which of the client's sealed keys (`<secret>.<label>`), never set one.
+        // A session hook may pick which of the harness's sealed keys (`<secret>.<label>`), never set one.
         let name = match label {
             Some(l) => format!("{}.{l}", key.secret),
             None => key.secret.clone(),
         };
         let (dir, state, id, item) =
-            (self.opts.extensions_dir.clone(), self.ext_state(), client.to_string(), name.clone());
-        let watch = format!("client-key:{client}:{handle}");
+            (self.opts.extensions_dir.clone(), self.ext_state(), harness.to_string(), name.clone());
+        let watch = format!("harness-key:{harness}:{handle}");
         tokio::task::spawn_blocking(move || {
             let watched = dir.clone();
-            crate::guarded::look(&watch, &watched, LOOK_WAIT, move || validate_client_key(&dir, &state, &id, &item))
-                .ok_or("the client's installed manifest could not be read")?
+            crate::guarded::look(&watch, &watched, LOOK_WAIT, move || validate_harness_key(&dir, &state, &id, &item))
+                .ok_or("the harness's installed manifest could not be read")?
         })
         .await
-        .map_err(|_| "the client's installed manifest could not be checked")??;
+        .map_err(|_| "the harness's installed manifest could not be checked")??;
         let value = self
-            .open_secret_if_present(&name, client, true)
+            .open_secret_if_present(&name, harness, true)
             .await
-            .map_err(|_| "the client's vault key could not be opened; check this machine's vault access".to_string())?;
+            .map_err(|_| "the harness's vault key could not be opened; check this machine's vault access".to_string())?;
         // A hook that names a label asked for that one key: without it the run must not start keyless.
         if label.is_some() && value.is_none() {
             return Err(format!("no vault item {name} sealed for this machine"));
         }
         let fields = value.as_deref().map(|record| key_fields(spec, record.as_bytes())).transpose();
-        if let Some(env) = fields.map_err(|why| format!("the client's vault key {name}: {why}"))?.flatten() {
+        if let Some(env) = fields.map_err(|why| format!("the harness's vault key {name}: {why}"))?.flatten() {
             return Ok(env);
         }
-        // A seal opens to the vault's record, {"kind":"env","vars":{…}}: the client gets the key inside it.
+        // A seal opens to the vault's record, {"kind":"env","vars":{…}}: the harness gets the key inside it.
         let value = value
             .map(|record| crate::mcp_records::value_of(&name, record.as_bytes()))
             .transpose()
-            .map_err(|why| format!("the client's vault key {name}: {why}"))?;
-        spec.apply_client_key(&home_root, handle, value.as_deref())
+            .map_err(|why| format!("the harness's vault key {name}: {why}"))?;
+        spec.apply_harness_key(&home_root, handle, value.as_deref())
             // Never return an adapter error that could include the value it was handed.
-            .map_err(|_| "the client's vault key could not be delivered".to_string())
+            .map_err(|_| "the harness's vault key could not be delivered".to_string())
     }
 
     /// Core's notes or syncs changed (VEL-9): every running extension is told, and reads them again if it reads them
@@ -2555,7 +2571,7 @@ impl Extensions {
 
     /// Tells them how a run ended, with its account's limits as Claude Code last reported them.
     pub fn session_ended(&self, info: SessionEndedRequest) {
-        for host in self.session_hosts(&info.client) {
+        for host in self.session_hosts(&info.harness) {
             let info = info.clone();
             tokio::spawn(async move {
                 if let Err(e) = host.call(&info, Duration::from_secs(30), Duration::from_secs(1)).await {
@@ -3115,27 +3131,27 @@ impl Extensions {
     }
 }
 
-/// A client key's record that sets several values, as a form with fields seals them (MB-912), for its run's environment
-/// (AGC-88): only a key given by env takes them, the key's own env among them, and otherwise only names the client lists
+/// A harness key's record that sets several values, as a form with fields seals them (MB-912), for its run's environment
+/// (AGC-88): only a key given by env takes them, the key's own env among them, and otherwise only names the harness lists
 /// in api_keys, so a record never sets PATH or what keeps a run apart. None for a record of one value, which goes in the
 /// key's own env name. Errors hold no value.
 fn key_fields(
-    spec: &dyn crate::clientspec::ClientSpec,
+    spec: &dyn crate::harnessspec::HarnessSpec,
     record: &[u8],
 ) -> Result<Option<Vec<(String, String)>>, String> {
     let Ok(vars) = pointman_vault::environment(record) else { return Ok(None) };
     if vars.len() < 2 {
         return Ok(None);
     }
-    let Some(env) = spec.client_key().and_then(|k| k.env.as_deref()) else {
+    let Some(env) = spec.harness_key().and_then(|k| k.env.as_deref()) else {
         return Err("it holds several values, and only a key given by env takes them".into());
     };
     if !vars.iter().any(|(name, _)| name == env) {
-        return Err(format!("it doesn't set {env}, the client's key"));
+        return Err(format!("it doesn't set {env}, the harness's key"));
     }
     for (name, value) in &vars {
         if name != env && !spec.api_keys().contains(name) {
-            return Err(format!("it sets {name}, which isn't one of the client's api_keys"));
+            return Err(format!("it sets {name}, which isn't one of the harness's api_keys"));
         }
         if value.trim().is_empty() || value.contains(['\n', '\r', '\0']) {
             return Err(format!("its {name} is empty or has a line break in it"));
@@ -3146,23 +3162,23 @@ fn key_fields(
 
 /// Check the manifest read from the selected installed release, rather than trusting a cached spec
 /// or a development manifest's provenance claim. Errors deliberately omit manifest contents.
-fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Result<(), String> {
-    let denied = || "the client's key must be declared and permitted by its installed release".to_string();
-    // the key itself, or one of its labels (`<client>.key.<label>`, EXT-113): both are the key the client declares
-    let declared = format!("{client}.key");
+fn validate_harness_key(dir: &Path, state: &Path, harness: &str, name: &str) -> Result<(), String> {
+    let denied = || "the harness's key must be declared and permitted by its installed release".to_string();
+    // the key itself, or one of its labels (`<harness>.key.<label>`, EXT-113): both are the key the harness declares
+    let declared = format!("{harness}.key");
     let labelled = name.strip_prefix(&format!("{declared}.")).is_some_and(valid_key_label);
-    if !crate::behaviors::valid_id(client) || (name != declared && !labelled) {
+    if !crate::behaviors::valid_id(harness) || (name != declared && !labelled) {
         return Err(denied());
     }
-    let root = root_in(dir, state, client).ok_or_else(denied)?;
+    let root = root_in(dir, state, harness).ok_or_else(denied)?;
     let text = std::fs::read_to_string(root.join("extension.toml")).map_err(|_| denied())?;
-    let manifest: Manifest = toml::from_str(&text).map_err(|_| denied())?;
+    let manifest: Manifest = manifest::parse_checked(&text).map_err(|_| denied())?;
     let raw: toml::Value = toml::from_str(&text).map_err(|_| denied())?;
     let declaration =
-        raw.get("client").and_then(|c| c.get("key")).and_then(|k| k.get("secret")).and_then(toml::Value::as_str);
-    if manifest.id() != client
+        raw.get("harness").and_then(|c| c.get("key")).and_then(|k| k.get("secret")).and_then(toml::Value::as_str);
+    if manifest.id() != harness
         || !version::valid(manifest.version())
-        || root != dir.join(client).join(manifest.version())
+        || root != dir.join(harness).join(manifest.version())
         || declaration != Some(declared.as_str())
         || !manifest.allows_secret(&declared)
     {
@@ -3171,7 +3187,7 @@ fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Re
     Ok(())
 }
 
-/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault, and so the only labels a
+/// A key label a session hook may name (EXT-113): the part after `<harness>.key.` in the vault, and so the only labels a
 /// fixed credential item takes (`/grok add work`, EXT-115).
 fn valid_key_label(l: &str) -> bool {
     (1..=32).contains(&l.len())
@@ -3179,12 +3195,12 @@ fn valid_key_label(l: &str) -> bool {
         && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// The client's key labels a run's session hooks may pick from: all but this machine's other agents' own keys.
+/// The harness's key labels a run's session hooks may pick from: all but this machine's other agents' own keys.
 fn hooks_key_labels(labels: &[String], others: &[String]) -> Vec<String> {
     labels.iter().filter(|l| !others.contains(l)).cloned().collect()
 }
 
-/// Which of a client's keys a run uses: the agent's own, `<key>.<its handle>`, when this machine holds it (AGC-89:
+/// Which of a harness's keys a run uses: the agent's own, `<key>.<its handle>`, when this machine holds it (AGC-89:
 /// two Grok Bot agents on one machine, each on its own routine), else the one a session hook named, else the key
 /// itself (None). A person sealed that key for that agent, so a hook's turn-taking never moves it off it, and a
 /// hook's pick of another agent's own key (one of `others`, this machine's other agents) is refused.
@@ -3705,9 +3721,9 @@ mod tests {
         assert_eq!(path_with(&[], "/usr/bin"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
-    use crate::clientspec::ClientSpec;
+    use crate::harnessspec::HarnessSpec;
 
-    fn key_client(dir: &Path, id: &str) -> crate::clientmanifest::ManifestClient {
+    fn key_harness(dir: &Path, id: &str) -> crate::harnessmanifest::ManifestHarness {
         let root = dir.join("ext").join(id).join("0.1.0");
         std::fs::create_dir_all(&root).unwrap();
         let text = format!(
@@ -3718,37 +3734,37 @@ name = "Vault fixture"
 version = "0.1.0"
 [permissions]
 secrets = ["{id}.key"]
-[client]
+[harness]
 binaries = ["vault-fixture"]
 protocol = "text"
 home_env = "VAULT_FIXTURE_HOME"
 api_keys = ["VAULT_FIXTURE_KEY"]
-[client.install]
+[harness.install]
 from = "npm"
 package = "vault-fixture"
-[client.run]
+[harness.run]
 args = ["-p", "{{prompt}}"]
-[client.key]
+[harness.key]
 secret = "{id}.key"
 env = "VAULT_FIXTURE_KEY"
 "#
         );
         std::fs::write(root.join("extension.toml"), &text).unwrap();
-        crate::clientmanifest::ManifestClient::new(&dir.join("ext"), &text).unwrap()
+        crate::harnessmanifest::ManifestHarness::new(&dir.join("ext"), &text).unwrap()
     }
 
     #[test]
-    fn client_keys_require_the_own_declared_permission_in_a_released_install() {
+    fn harness_keys_require_the_own_declared_permission_in_a_released_install() {
         let dir = std::env::temp_dir().join(format!("mbn-key-manifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let _client = key_client(&dir, "vaulttoy");
+        let _harness = key_harness(&dir, "vaulttoy");
         let ext = dir.join("ext");
         let state = dir.join("state/extensions");
-        assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_ok());
+        assert!(validate_harness_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_ok());
         // a label of the declared key is the same key (EXT-113); no other name under it is
-        assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key.work").is_ok());
+        assert!(validate_harness_key(&ext, &state, "vaulttoy", "vaulttoy.key.work").is_ok());
         for name in ["vaulttoy.key.", "vaulttoy.key.Work", "vaulttoy.key.a.b", "vaulttoy.key.-x", "vaulttoy.keyx", "vaulttoy.other.work"] {
-            assert!(validate_client_key(&ext, &state, "vaulttoy", name).is_err(), "{name}");
+            assert!(validate_harness_key(&ext, &state, "vaulttoy", name).is_err(), "{name}");
         }
         assert!(valid_key_label("work-2") && !valid_key_label("") && !valid_key_label(&"a".repeat(33)));
         // what a session hook hears it may pick from: the same names, as labels, and "" for the key itself
@@ -3772,7 +3788,7 @@ env = "VAULT_FIXTURE_KEY"
         // a handle that can't be a key's label never names one, even if a hook's label looks like it
         assert_eq!(run_key_label("grok_bot", &["grok_bot".to_string()], None, &[]), None);
         for (id, name) in [("vaulttoy", "other.key"), ("../vaulttoy", "../vaulttoy.key"), ("missing", "missing.key")] {
-            assert!(validate_client_key(&ext, &state, id, name).is_err());
+            assert!(validate_harness_key(&ext, &state, id, name).is_err());
         }
         let released = ext.join("vaulttoy/0.1.0/extension.toml");
         let original = std::fs::read_to_string(&released).unwrap();
@@ -3783,64 +3799,64 @@ env = "VAULT_FIXTURE_KEY"
             original.replace("version = \"0.1.0\"", "version = \"0.2.0\""),
         ] {
             std::fs::write(&released, changed).unwrap();
-            assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_err());
+            assert!(validate_harness_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_err());
         }
         std::fs::write(&released, &original).unwrap();
         // A development override cannot claim release provenance or borrow the installed version's grant.
         std::fs::write(ext.join("vaulttoy/extension.toml"), format!("installed_release = true\n{original}")).unwrap();
-        assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_err());
+        assert!(validate_harness_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// What a client's key form seals: the vault's record, as the apps make it, not the bare value.
+    /// What a harness's key form seals: the vault's record, as the apps make it, not the bare value.
     fn key_record(name: &str, value: &str) -> Vec<u8> {
         json!({"kind": "env", "vars": {name: value}}).to_string().into_bytes()
     }
 
-    struct ResidentKey<'a>(&'a crate::clientmanifest::ManifestClient);
+    struct ResidentKey<'a>(&'a crate::harnessmanifest::ManifestHarness);
 
-    impl crate::clientspec::ClientSpec for ResidentKey<'_> {
-        fn client(&self) -> &'static crate::clients::Client {
-            self.0.client()
+    impl crate::harnessspec::HarnessSpec for ResidentKey<'_> {
+        fn harness(&self) -> &'static crate::harnesses::Harness {
+            self.0.harness()
         }
-        fn client_key(&self) -> Option<&crate::clientmanifest::Key> {
-            self.0.client_key()
+        fn harness_key(&self) -> Option<&crate::harnessmanifest::Key> {
+            self.0.harness_key()
         }
         fn resident(&self) -> bool {
             true
         }
-        fn sign_in(&self) -> crate::clientspec::SignIn {
+        fn sign_in(&self) -> crate::harnessspec::SignIn {
             self.0.sign_in()
         }
-        fn mcp(&self) -> crate::clientspec::McpVia {
+        fn mcp(&self) -> crate::harnessspec::McpVia {
             self.0.mcp()
         }
-        fn protocol(&self) -> crate::clientspec::Protocol {
+        fn protocol(&self) -> crate::harnessspec::Protocol {
             self.0.protocol()
         }
-        fn command(&self, s: &crate::clientspec::Session<'_>) -> Result<crate::clientspec::CommandLine, String> {
+        fn command(&self, s: &crate::harnessspec::Session<'_>) -> Result<crate::harnessspec::CommandLine, String> {
             self.0.command(s)
         }
         fn keep(&self, logs: &Path, run: i64, argv: &[String]) -> i32 {
             self.0.keep(logs, run, argv)
         }
-        fn events(&self, line: &str) -> Vec<crate::clientspec::Event> {
+        fn events(&self, line: &str) -> Vec<crate::harnessspec::Event> {
             self.0.events(line)
         }
     }
 
-    /// A run doesn't start when core can't list its client's keys: it might be the agent's own key it misses (AGC-89).
+    /// A run doesn't start when core can't list its harness's keys: it might be the agent's own key it misses (AGC-89).
     #[tokio::test]
-    async fn listing_a_clients_keys_fails_when_core_cant_say() {
+    async fn listing_a_harnesses_keys_fails_when_core_cant_say() {
         let dir = std::env::temp_dir().join(format!("mbn-key-list-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let toy = key_client(&dir, "vaulttoy");
+        let toy = key_harness(&dir, "vaulttoy");
         let x = demo_node(&dir, "/nowhere/python3");
-        assert!(x.client_key_labels(Some(&toy)).await.is_err(), "core offline");
-        assert_eq!(x.client_key_labels(None).await, Ok(vec![]), "no keyed client, nothing to list");
+        assert!(x.harness_key_labels(Some(&toy)).await.is_err(), "core offline");
+        assert_eq!(x.harness_key_labels(None).await, Ok(vec![]), "no keyed harness, nothing to list");
         let mut rx = x.stream.connect_for_test();
         for (status, got) in [(500, Err(())), (200, Ok(vec!["".to_string(), "grokbot2".to_string()]))] {
-            let listing = tokio::time::timeout(Duration::from_secs(2), x.client_key_labels(Some(&toy)));
+            let listing = tokio::time::timeout(Duration::from_secs(2), x.harness_key_labels(Some(&toy)));
             let answer = async {
                 let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
                 let frame = Stream::today_for_test(&raw);
@@ -3854,14 +3870,14 @@ env = "VAULT_FIXTURE_KEY"
     }
 
     #[tokio::test]
-    async fn client_key_delivery_distinguishes_absence_denial_and_bad_seals_without_leaking() {
+    async fn harness_key_delivery_distinguishes_absence_denial_and_bad_seals_without_leaking() {
         let dir = std::env::temp_dir().join(format!("mbn-key-delivery-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let toy = key_client(&dir, "vaulttoy");
-        let other = key_client(&dir, "vaultother");
+        let toy = key_harness(&dir, "vaulttoy");
+        let other = key_harness(&dir, "vaultother");
         let x = demo_node(&dir, "/nowhere/python3");
         let mut rx = x.stream.connect_for_test();
-        let error = x.deliver_client_key(&ResidentKey(&toy), "scene", None).await.unwrap_err();
+        let error = x.deliver_harness_key(&ResidentKey(&toy), "scene", None).await.unwrap_err();
         assert!(error.contains("resident"));
         assert!(rx.try_recv().is_err(), "resident key delivery must fail before reading the vault");
         let key = x.vault.key().unwrap();
@@ -3870,8 +3886,8 @@ env = "VAULT_FIXTURE_KEY"
         // Not a record: the run must not start with it, and the error must not hold it.
         let bare = pointman_vault::seal(b"fixture-key-never-in-errors", &key.public_key(), 17, false).unwrap();
         for (id, spec) in [
-            ("vaulttoy", &toy as &dyn crate::clientspec::ClientSpec),
-            ("vaultother", &other as &dyn crate::clientspec::ClientSpec),
+            ("vaulttoy", &toy as &dyn crate::harnessspec::HarnessSpec),
+            ("vaultother", &other as &dyn crate::harnessspec::HarnessSpec),
         ] {
             for (status, body, expected) in [
                 (200, json!({"secret": 17, "sealed": sealed}), Some(true)),
@@ -3882,7 +3898,7 @@ env = "VAULT_FIXTURE_KEY"
                 (200, json!({"sealed": sealed}), None),
                 (200, json!({"secret": 17, "sealed": bare}), None),
             ] {
-                let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(spec, "scene", None));
+                let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_harness_key(spec, "scene", None));
                 let answer = async {
                     let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
                     let frame = Stream::today_for_test(&raw);
@@ -3907,7 +3923,7 @@ env = "VAULT_FIXTURE_KEY"
         // An offline transport is an error, never vendor-login fallback. Dropping a fake
         // receiver does not detach Stream as its real connection loop does.
         let disconnected = demo_node(&dir, "/nowhere/python3");
-        let error = tokio::time::timeout(Duration::from_secs(2), disconnected.deliver_client_key(&toy, "scene", None))
+        let error = tokio::time::timeout(Duration::from_secs(2), disconnected.deliver_harness_key(&toy, "scene", None))
             .await
             .expect("an offline key read must finish within the stream's wait")
             .unwrap_err();
@@ -3918,16 +3934,16 @@ env = "VAULT_FIXTURE_KEY"
     }
 
     #[tokio::test]
-    async fn a_labelled_client_key_reads_its_own_item_and_fails_the_run_when_it_is_missing() {
+    async fn a_labelled_harness_key_reads_its_own_item_and_fails_the_run_when_it_is_missing() {
         let dir = std::env::temp_dir().join(format!("mbn-key-label-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let toy = key_client(&dir, "vaulttoy");
+        let toy = key_harness(&dir, "vaulttoy");
         let x = demo_node(&dir, "/nowhere/python3");
         let mut rx = x.stream.connect_for_test();
         let record = key_record("vaulttoy.key.work", "labelled-fixture-key");
         let sealed = pointman_vault::seal(&record, &x.vault.key().unwrap().public_key(), 17, false).unwrap();
         for (status, body) in [(200, json!({"secret": 17, "sealed": sealed})), (404, json!({"detail": "none"}))] {
-            let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&toy, "labelled", Some("work")));
+            let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_harness_key(&toy, "labelled", Some("work")));
             let answer = async {
                 let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.expect("a vault read").unwrap();
                 let frame = Stream::today_for_test(&raw);
@@ -3947,16 +3963,16 @@ env = "VAULT_FIXTURE_KEY"
     }
 
     #[tokio::test]
-    async fn a_client_key_with_fields_gives_the_run_each_one_its_client_takes() {
+    async fn a_harness_key_with_fields_gives_the_run_each_one_its_harness_takes() {
         let dir = std::env::temp_dir().join(format!("mbn-key-fields-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        key_client(&dir, "vaultform");
+        key_harness(&dir, "vaultform");
         let file = dir.join("ext/vaultform/0.1.0/extension.toml");
         let text = std::fs::read_to_string(&file)
             .unwrap()
             .replace(r#"["VAULT_FIXTURE_KEY"]"#, r#"["VAULT_FIXTURE_URL", "VAULT_FIXTURE_ORG"]"#);
         std::fs::write(&file, &text).unwrap();
-        let form = crate::clientmanifest::ManifestClient::new(&dir.join("ext"), &text).unwrap();
+        let form = crate::harnessmanifest::ManifestHarness::new(&dir.join("ext"), &text).unwrap();
         let x = demo_node(&dir, "/nowhere/python3");
         let mut rx = x.stream.connect_for_test();
         let key = x.vault.key().unwrap().public_key();
@@ -3965,14 +3981,14 @@ env = "VAULT_FIXTURE_KEY"
             pointman_vault::seal(record.as_bytes(), &key, 17, false).unwrap()
         };
         let both = seal(json!({"VAULT_FIXTURE_URL": "https://h.example/r", "VAULT_FIXTURE_KEY": "fields-fixture-key"}));
-        // A name the client doesn't take never reaches the run's environment, nor does the value beside it; nor does a
+        // A name the harness doesn't take never reaches the run's environment, nor does the value beside it; nor does a
         // record without the key, or with a value of only spaces.
         let stray = seal(json!({"VAULT_FIXTURE_KEY": "fields-fixture-key", "PATH": "/elsewhere"}));
         let keyless = seal(json!({"VAULT_FIXTURE_URL": "https://h.example/r", "VAULT_FIXTURE_ORG": "o"}));
         let spaces = seal(json!({"VAULT_FIXTURE_URL": "  ", "VAULT_FIXTURE_KEY": "fields-fixture-key"}));
         let cases = [(both, None), (stray, Some("PATH")), (keyless, Some("VAULT_FIXTURE_KEY")), (spaces, Some("URL"))];
         for (sealed, refused) in cases {
-            let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&form, "fields", None));
+            let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_harness_key(&form, "fields", None));
             let answer = async {
                 let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.expect("a vault read").unwrap();
                 let frame = Stream::today_for_test(&raw);
@@ -3995,23 +4011,23 @@ env = "VAULT_FIXTURE_KEY"
     }
 
     #[tokio::test]
-    async fn client_key_files_use_the_waker_home_root_and_require_it_before_a_vault_read() {
+    async fn harness_key_files_use_the_waker_home_root_and_require_it_before_a_vault_read() {
         let dir = std::env::temp_dir().join(format!("mbn-key-home-root-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let _env_client = key_client(&dir, "vaultfile");
+        let _env_harness = key_harness(&dir, "vaultfile");
         let path = dir.join("ext/vaultfile/0.1.0/extension.toml");
         let text = std::fs::read_to_string(&path).unwrap().replace(
             "\nenv = \"VAULT_FIXTURE_KEY\"",
             "\nfile = \".vendor/managed.json\"\nenv_file = \"VENDOR_CONFIG\"\npath = \"/apiKey\"\nsettings = {apiKey = \"\"}",
         );
         std::fs::write(path, &text).unwrap();
-        let spec = crate::clientmanifest::ManifestClient::new(&dir.join("ext"), &text).unwrap();
+        let spec = crate::harnessmanifest::ManifestHarness::new(&dir.join("ext"), &text).unwrap();
         let x = demo_node(&dir, "/nowhere/python3");
         let mut rx = x.stream.connect_for_test();
-        assert!(x.deliver_client_key(&spec, "scene", None).await.is_err());
+        assert!(x.deliver_harness_key(&spec, "scene", None).await.is_err());
         assert!(rx.try_recv().is_err(), "missing home root fails before reading the vault");
         let home_root = dir.join("waker-state");
-        x.set_client_home_root(home_root.clone());
+        x.set_harness_home_root(home_root.clone());
         let record = key_record("vaultfile.key", "file-fixture-key");
         let sealed = pointman_vault::seal(&record, &x.vault.key().unwrap().public_key(), 17, false).unwrap();
         let answer = async {
@@ -4020,7 +4036,7 @@ env = "VAULT_FIXTURE_KEY"
             assert_eq!(f["path"], "/v1/node/vault/vaultfile.key");
             assert!(x.stream.answer_for_test(f["id"].as_u64().unwrap(), 200, &json!({"secret":17,"sealed":sealed})));
         };
-        let (env, ()) = tokio::join!(x.deliver_client_key(&spec, "scene", None), answer);
+        let (env, ()) = tokio::join!(x.deliver_harness_key(&spec, "scene", None), answer);
         let file = home_root.join("homes/vaultfile/scene/.vendor/managed.json");
         assert_eq!(env.unwrap(), [("VENDOR_CONFIG".into(), file.to_string_lossy().into_owned())]);
         assert_eq!(
@@ -4463,16 +4479,19 @@ for line in sys.stdin:
         let released = dir.join("ext/demo/0.1.0");
         let dev = dir.join("ext/demo");
         let mut text = std::fs::read_to_string(released.join("extension.toml")).unwrap();
-        // Neither a forged provenance flag nor the same id/version as an installed release helps.
-        text.insert_str(0, "installed_release = true\n");
         text.push_str("[permissions]\nsecrets = [\"MIXPANEL_SA_SECRET\"]\n");
-        std::fs::write(dev.join("extension.toml"), text).unwrap();
+        let dev_manifest = dev.join("extension.toml");
+        std::fs::write(&dev_manifest, format!("installed_release = true\n{text}")).unwrap();
+        assert!(x.make("demo", &dev).is_none(), "a forged release flag must refuse the development manifest");
+
+        // A valid development manifest with the same id and version still has no release provenance.
+        std::fs::write(&dev_manifest, text).unwrap();
         let root = x.root_for("demo").unwrap();
         assert_eq!(root, dev);
         let host = x.make("demo", &root).unwrap();
         assert!(!host.manifest.installed_release);
         // Removing the override later must not relabel an already-created development host.
-        std::fs::remove_file(dev.join("extension.toml")).unwrap();
+        std::fs::remove_file(dev_manifest).unwrap();
         assert_eq!(x.root_for("demo").unwrap(), released);
         let call = wire::call("secret.get", json!({"secret": {"name": "MIXPANEL_SA_SECRET"}})).unwrap().unwrap();
         let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core").message;
@@ -4892,7 +4911,7 @@ for line in sys.stdin:
             root.join("extension.toml"),
             "[extension]\nid = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\n\
              [run]\ncommand = [\"python\", \"demo.py\"]\nruntime = \"python3.12\"\n\
-             [sessions]\nclients = [\"claude\"]\nenv = [\"DEMO_TOKEN\"]\n",
+             [sessions]\nharnesses = [\"claude\"]\nenv = [\"DEMO_TOKEN\"]\n",
         )
         .unwrap();
         std::fs::write(root.join("demo.py"), PY).unwrap();
@@ -4933,11 +4952,11 @@ for line in sys.stdin:
         let host = x.hosts.lock().unwrap().get("demo").cloned().unwrap();
         assert!(host.started(Duration::from_secs(10)).await, "{:?}", host.error());
 
-        let got = x.prepare_session(wire::decode(json!({"run": {"id": "run_1"}, "agent": {"name": "scene"}, "client": "claude"})).unwrap()).await;
+        let got = x.prepare_session(wire::decode(json!({"run": {"id": "run_1"}, "agent": {"name": "scene"}, "harness": "claude"})).unwrap()).await;
         assert_eq!(got.env, vec![("DEMO_TOKEN".to_string(), "t-scene".to_string())]);
         assert_eq!(got.account.as_deref(), Some("work"));
-        // a codex run: not one of its clients
-        let none = x.prepare_session(wire::decode(json!({"run": {"id": "run_2"}, "agent": {"name": "scene"}, "client": "codex"})).unwrap()).await;
+        // a codex run: not one of its harnesses
+        let none = x.prepare_session(wire::decode(json!({"run": {"id": "run_2"}, "agent": {"name": "scene"}, "harness": "codex"})).unwrap()).await;
         assert!(none.env.is_empty() && none.account.is_none());
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);

@@ -22,7 +22,7 @@ pub const SESSIONS_PART: &str = "node/sessions";
 
 pub mod accounts;
 pub mod appswap;
-pub mod clients;
+pub mod harnesses;
 pub mod common;
 pub mod disk; // MB-746
 pub mod fseventsd;
@@ -138,7 +138,7 @@ mod tests {
         assert!(fix(r#"{"op":"node.fix","part":"node/pointman-node","action":"auth"}"#, "studio")
             .unwrap_err()
             .contains("nothing to auth"));
-        assert!(fix(r#"{"op":"node.fix","part":"client/claude","action":"update"}"#, "studio")
+        assert!(fix(r#"{"op":"node.fix","part":"harness/claude","action":"update"}"#, "studio")
             .unwrap_err()
             .contains("no part"));
     }

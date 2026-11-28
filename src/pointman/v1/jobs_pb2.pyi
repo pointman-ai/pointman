@@ -417,7 +417,7 @@ class MissingDependency(_message.Message):
     def __init__(self, id: _Optional[str] = ..., why: _Optional[str] = ..., how: _Optional[str] = ...) -> None: ...
 
 class AgentWakeParams(_message.Message):
-    __slots__ = ("run", "agent", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers", "mcp_records", "permissions", "profile", "notes", "missing", "prompt", "resident", "permission_mode", "allowed_tools", "eyes", "person", "channel")
+    __slots__ = ("run", "agent", "folder", "harness", "model", "mcp", "session", "behaviors", "mcp_servers", "mcp_records", "permissions", "profile", "notes", "missing", "prompt", "resident", "permission_mode", "allowed_tools", "eyes", "person", "channel")
     class Session(_message.Message):
         __slots__ = ("id", "how")
         class How(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -436,7 +436,7 @@ class AgentWakeParams(_message.Message):
     RUN_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
-    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     MCP_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
@@ -457,7 +457,7 @@ class AgentWakeParams(_message.Message):
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
     folder: str
-    client: str
+    harness: str
     model: str
     mcp: _agents_pb2.Agent.Tools
     session: AgentWakeParams.Session
@@ -475,7 +475,7 @@ class AgentWakeParams(_message.Message):
     eyes: _refs_pb2.PostRef
     person: _refs_pb2.MemberRef
     channel: _refs_pb2.ChannelRef
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[_Union[_agents_pb2.Agent.Tools, str]] = ..., session: _Optional[_Union[AgentWakeParams.Session, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Iterable[_Union[McpRecord, _Mapping]]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., notes: _Optional[str] = ..., missing: _Optional[_Iterable[_Union[MissingDependency, _Mapping]]] = ..., prompt: _Optional[str] = ..., resident: _Optional[bool] = ..., permission_mode: _Optional[str] = ..., allowed_tools: _Optional[_Iterable[str]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., folder: _Optional[str] = ..., harness: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[_Union[_agents_pb2.Agent.Tools, str]] = ..., session: _Optional[_Union[AgentWakeParams.Session, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Iterable[_Union[McpRecord, _Mapping]]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., notes: _Optional[str] = ..., missing: _Optional[_Iterable[_Union[MissingDependency, _Mapping]]] = ..., prompt: _Optional[str] = ..., resident: _Optional[bool] = ..., permission_mode: _Optional[str] = ..., allowed_tools: _Optional[_Iterable[str]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class AgentWakeResult(_message.Message):
     __slots__ = ("state", "pane", "pid", "into_run")
@@ -524,7 +524,7 @@ class AgentStopResult(_message.Message):
     def __init__(self) -> None: ...
 
 class SpawnParams(_message.Message):
-    __slots__ = ("agent", "type", "dir", "channel", "spawned_by", "card", "model", "profile", "profile_version", "resident", "task", "setup")
+    __slots__ = ("agent", "harness", "dir", "channel", "spawned_by", "card", "model", "profile", "profile_version", "resident", "task", "setup")
     class Setup(_message.Message):
         __slots__ = ("approvals", "ran")
         APPROVALS_FIELD_NUMBER: _ClassVar[int]
@@ -533,7 +533,7 @@ class SpawnParams(_message.Message):
         ran: bool
         def __init__(self, approvals: _Optional[_Iterable[_Union[_refs_pb2.ApprovalRef, _Mapping]]] = ..., ran: _Optional[bool] = ...) -> None: ...
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    TYPE_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
     DIR_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     SPAWNED_BY_FIELD_NUMBER: _ClassVar[int]
@@ -545,7 +545,7 @@ class SpawnParams(_message.Message):
     TASK_FIELD_NUMBER: _ClassVar[int]
     SETUP_FIELD_NUMBER: _ClassVar[int]
     agent: _refs_pb2.MemberRef
-    type: str
+    harness: str
     dir: str
     channel: _refs_pb2.ChannelRef
     spawned_by: _refs_pb2.MemberRef
@@ -556,7 +556,7 @@ class SpawnParams(_message.Message):
     resident: bool
     task: str
     setup: SpawnParams.Setup
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., type: _Optional[str] = ..., dir: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., spawned_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., card: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., model: _Optional[str] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., profile_version: _Optional[str] = ..., resident: _Optional[bool] = ..., task: _Optional[str] = ..., setup: _Optional[_Union[SpawnParams.Setup, _Mapping]] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., harness: _Optional[str] = ..., dir: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., spawned_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., card: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., model: _Optional[str] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., profile_version: _Optional[str] = ..., resident: _Optional[bool] = ..., task: _Optional[str] = ..., setup: _Optional[_Union[SpawnParams.Setup, _Mapping]] = ...) -> None: ...
 
 class SpawnResult(_message.Message):
     __slots__ = ("post", "profile_missing")

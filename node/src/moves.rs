@@ -1171,7 +1171,7 @@ impl Moves {
 
     /// `PUT /v1/node/agents/{handle}/registration` for this job: where it runs now, with its conversation.
     async fn register(&self, job: i64, handle: &str, checked: &Value) -> Result<(), String> {
-        let body = json!({"job": job, "machine": self.machine, "folder": checked["folder"], "client": "claude",
+        let body = json!({"job": job, "machine": self.machine, "folder": checked["folder"], "harness": "claude",
                           "resident": true, "session_id": checked["session_id"]});
         let raw = serde_json::value::to_raw_value(&body).map_err(|e| e.to_string())?;
         let path = format!("/v1/node/agents/{handle}/registration");

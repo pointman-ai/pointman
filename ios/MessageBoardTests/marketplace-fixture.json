@@ -100,7 +100,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -230,7 +230,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [
+    "harnesses": [
      "claude",
      "codex"
     ],
@@ -339,7 +339,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -449,7 +449,7 @@
      ],
      "gpu": true
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -567,7 +567,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -637,7 +637,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [
+    "harnesses": [
      "claude",
      "codex",
      "gemini"
@@ -712,7 +712,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [
+    "harnesses": [
      "claude",
      "codex",
      "gemini"
@@ -782,7 +782,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [
+    "harnesses": [
      "claude",
      "codex",
      "gemini"
@@ -871,7 +871,7 @@
      ],
      "gpu": false
     },
-    "clients": [
+    "harnesses": [
      "claude",
      "codex"
     ],
@@ -909,12 +909,12 @@
    "publisher": "pointman-ai",
    "name": "Codex CLI",
    "repo": "pointman-ai/pointman-codex",
-   "summary": "OpenAI's Codex CLI as a client agents run on.",
+   "summary": "OpenAI's Codex CLI as a harness agents run on.",
    "version": "0.2.0",
    "tier": "official",
-   "kind": "client",
+   "kind": "harness",
    "kinds": [
-    "client"
+    "harness"
    ],
    "publisher_name": "Pointman",
    "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
@@ -928,7 +928,7 @@
    "stars": 20,
    "updated_at": "2026-10-12T09:00:00Z",
    "install": "pointman add pointman-ai/pointman-codex",
-   "readme": "# Codex CLI\n\nOpenAI's Codex CLI as a client agents run on.\n\n![Codex CLI in a pane]({base}/v1/marketplace/media/pointman-ai/codex/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-codex`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-codex\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/codex) for more.\n",
+   "readme": "# Codex CLI\n\nOpenAI's Codex CLI as a harness agents run on.\n\n![Codex CLI in a pane]({base}/v1/marketplace/media/pointman-ai/codex/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-codex`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-codex\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/codex) for more.\n",
    "manifest": {
     "commands": [],
     "panes": [],
@@ -945,7 +945,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -965,7 +965,7 @@
    "license": "Apache-2.0",
    "homepage": null,
    "keywords": [
-    "client",
+    "harness",
     "codex"
    ]
   },
@@ -974,12 +974,12 @@
    "publisher": "pointman-ai",
    "name": "Gemini CLI",
    "repo": "pointman-ai/pointman-gemini",
-   "summary": "Google's Gemini CLI as a client agents run on.",
+   "summary": "Google's Gemini CLI as a harness agents run on.",
    "version": "0.2.0",
    "tier": "official",
-   "kind": "client",
+   "kind": "harness",
    "kinds": [
-    "client"
+    "harness"
    ],
    "publisher_name": "Pointman",
    "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
@@ -993,7 +993,7 @@
    "stars": 11,
    "updated_at": "2026-10-12T09:00:00Z",
    "install": "pointman add pointman-ai/pointman-gemini",
-   "readme": "# Gemini CLI\n\nGoogle's Gemini CLI as a client agents run on.\n\n![Gemini CLI in a pane]({base}/v1/marketplace/media/pointman-ai/gemini/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-gemini`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-gemini\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/gemini) for more.\n",
+   "readme": "# Gemini CLI\n\nGoogle's Gemini CLI as a harness agents run on.\n\n![Gemini CLI in a pane]({base}/v1/marketplace/media/pointman-ai/gemini/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-gemini`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-gemini\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/gemini) for more.\n",
    "manifest": {
     "commands": [],
     "panes": [],
@@ -1010,7 +1010,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1030,7 +1030,7 @@
    "license": "Apache-2.0",
    "homepage": null,
    "keywords": [
-    "client",
+    "harness",
     "gemini"
    ]
   },
@@ -1097,7 +1097,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1187,7 +1187,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1262,7 +1262,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [
+    "harnesses": [
      "claude",
      "codex"
     ],
@@ -1341,7 +1341,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": [
      {
       "kind": "issue",
@@ -1434,7 +1434,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1496,7 +1496,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1564,7 +1564,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1638,7 +1638,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1702,7 +1702,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [
+    "harnesses": [
      "claude"
     ],
     "links": []
@@ -1773,7 +1773,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1849,7 +1849,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1916,7 +1916,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -1980,7 +1980,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2054,7 +2054,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2124,7 +2124,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2185,7 +2185,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [
+    "harnesses": [
      "claude"
     ],
     "links": []
@@ -2264,7 +2264,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2331,7 +2331,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2400,7 +2400,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2470,7 +2470,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2535,7 +2535,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2602,7 +2602,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2677,7 +2677,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [
@@ -2745,7 +2745,7 @@
      "drives_apps": [],
      "gpu": false
     },
-    "clients": [],
+    "harnesses": [],
     "links": []
    },
    "versions": [

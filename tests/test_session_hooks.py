@@ -13,7 +13,7 @@ SESSIONS = '\n[sessions]\nenv = ["CLAUDE_CODE_OAUTH_TOKEN"]\n'
 
 def test_the_manifest_says_what_a_run_may_be_given():
     m = parse(MINIMAL + SESSIONS)
-    assert m.sessions.env == ["CLAUDE_CODE_OAUTH_TOKEN"] and m.sessions.clients == ["claude"]
+    assert m.sessions.env == ["CLAUDE_CODE_OAUTH_TOKEN"] and m.sessions.harnesses == ["claude"]
     for bad in ("MB_TOKEN", "PATH", "lower"):
         with pytest.raises(ManifestError, match="can't be set on a run"):
             parse(MINIMAL + SESSIONS.replace("CLAUDE_CODE_OAUTH_TOKEN", bad))

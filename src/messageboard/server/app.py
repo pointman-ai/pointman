@@ -341,9 +341,9 @@ class NameIn(BaseModel):
 
 
 class RunLimit(BaseModel):
-    """A run stopped at its account's usage or spend limit, as its node read it (thread 11406): the client, when the
-    limit resets (unix seconds; None when it didn't say) and the client's own words."""
-    client: str = Field(max_length=32)
+    """A run stopped at its account's usage or spend limit, as its node read it (thread 11406): the harness, when the
+    limit resets (unix seconds; None when it didn't say) and the harness's own words."""
+    harness: str = Field(max_length=32)
     resets_at: float | None = None
     message: str = Field("", max_length=1000)
 
@@ -2499,7 +2499,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                                        if isinstance(e, dict)))
             for n in list(getattr(ctx, "streams", None) and ctx.streams.nodes.values() or []):
                 if n.token_name == p.name and "extension.install" in n.kinds and says(was) != says(body.info):
-                    has = {e["id"] for e in n.extensions} | {c["id"] for c in n.clients or []}
+                    has = {e["id"] for e in n.extensions} | {c["id"] for c in n.harnesses or []}
                     try:
                         ext_scope.connected(conn, n.workspace_id, n.machine, has, ext_scope.detected_on(conn, p.name))
                     except Exception:  # noqa: BLE001 - its installs wait for the next change or connect
@@ -3650,18 +3650,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # and its Needs you records show (needs.py): the machines whose nodes are on the stream, bound to them
     needs.streaming = lambda: {n.machine for n in streams.nodes.values() if n.bound and n.machine}
     waking.stream_kinds = streams.kinds_on  # and who a mention wakes (list_available)
-    spawning.stream_clients = streams.clients_on  # and the clients each machine's node has (spawns and wakes need theirs)
+    spawning.stream_harnesses = streams.harnesses_on  # and the harnesses each machine's node has (spawns and wakes need theirs)
     spawning.stream_kinds = lambda machine: streams.kinds_on(machine) or None   # and what they take (profiles)
-    # and, for extensions' dependencies, the clients' versions and the services core runs (dependencies.py)
-    dependencies.stream_clients = streams.clients_of
+    # and, for extensions' dependencies, the harnesses' versions and the services core runs (dependencies.py)
+    dependencies.stream_harnesses = streams.harnesses_of
     dependencies.services = lambda: ctx.registry.services if getattr(ctx, "registry", None) is not None else {}
     # and the machines running each extension now, for one installed before it had a scope (ext_scope.py)
     ext_scope.installing = lambda ws: [(n.machine, n.token_name, {e["id"] for e in n.extensions}
-                                        | {c["id"] for c in n.clients or []}) for n in list(streams.nodes.values())
+                                        | {c["id"] for c in n.harnesses or []}) for n in list(streams.nodes.values())
                                        if n.workspace_id == ws and "extension.install" in n.kinds]
     ext_scope.running_on = lambda ws, ext: {n.machine for n in streams.nodes.values() if n.workspace_id == ws
                                             and n.machine and any(e.get("id") == ext
-                                                                  for e in [*n.extensions, *(n.clients or [])])}
+                                                                  for e in [*n.extensions, *(n.harnesses or [])])}
     ext_commands.streamed = lambda: [(n.machine, {e["id"]: e["state"] for e in n.extensions})
                                      for n in list(streams.nodes.values()) if n.machine]
 

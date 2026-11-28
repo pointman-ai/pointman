@@ -36,7 +36,7 @@
       ]
      }
     ],
-    "clients": [
+    "harnesses": [
      {
       "id": "claude",
       "version": "",
@@ -84,7 +84,7 @@
         ]
        }
       ],
-      "clients": [
+      "harnesses": [
        {
         "id": "claude",
         "how": "cask"
@@ -116,7 +116,7 @@
      "workflow.run"
     ],
     "extensions": [],
-    "clients": []
+    "harnesses": []
    },
    "typed": {
     "nodeHello": {

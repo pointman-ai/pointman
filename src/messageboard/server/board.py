@@ -117,8 +117,8 @@ def members(conn, listed: bool = False) -> list[sqlite3.Row]:
     from . import agent_registry
     hidden, args = unlisted_sql() if listed else ("", ())
     return conn.execute(f"""SELECT m.*, {names.member_machines('m')}, p.handle AS parent_handle,
-                                   {agent_registry.member_client_columns()} FROM members m
-                            {agent_registry.member_client_joins()}
+                                   {agent_registry.member_harness_columns()} FROM members m
+                            {agent_registry.member_harness_joins()}
                             LEFT JOIN members p ON p.id = m.parent_id WHERE m.despawned_at IS NULL
                             {f"AND m.id NOT IN ({hidden})" if listed else ""}
                            ORDER BY m.kind = 'robot', m.kind DESC, m.handle""", args).fetchall()

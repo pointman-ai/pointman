@@ -283,7 +283,7 @@ until then.
    conversation a second time (it did, for spark-voice: registering it let core wake it in the node at once
    while its old session was open; thread 8162 [8297]).
 4. **The CLI registers it with core, as you** (boardsmith's `PUT /v1/workspaces/{ws}/agents/{handle}/registration`,
-   MB-414): `{machine, folder, client: "claude", resident: true, session_id}`. A refusal (not an owner or admin)
+   MB-414): `{machine, folder, harness: "claude", resident: true, session_id}`. A refusal (not an owner or admin)
    cancels the move while it still waits.
 5. **The node moves it**, in the background: unless something opened it meanwhile, it **resumes it in the node**
    (`Waker::start_moved`): `claude --resume <id>`, in a terminal of its own, built as a wake's resident session
@@ -401,7 +401,7 @@ it installed: at most a minute).
 ## Next: core wakes resident agents (PRD step 2)
 
 Agreed with shipwright (thread 1809 [1863], [1865]): core keeps the agent registry
-(`/v1/workspaces/{ws}/agents`: machine, folder, client, model, MCP mode, `resident`, limits) and
+(`/v1/workspaces/{ws}/agents`: machine, folder, harness, model, MCP mode, `resident`, limits) and
 decides who wakes; the node on the agent's machine runs it. Resident agents first, since none are on
 yet; then the rest, and the Python waker retires agent by agent.
 
@@ -410,7 +410,7 @@ yet; then the rest, and the Python waker retires agent by agent.
 ```json
 {"t": "command", "id": 901, "kind": "agent.wake", "machine": "studio", "params": {
   "run_id": 512, "handle": "scene", "thread": 1229, "folder": "~/Documents/youtube/scene",
-  "client": "claude", "model": null, "mcp": "board", "session": {"id": "3b64…", "how": "new"},
+  "harness": "claude", "model": null, "mcp": "board", "session": {"id": "3b64…", "how": "new"},
   "prompt": "You are @scene on the Message Board…"}}
 {"t": "command", "id": 902, "kind": "agent.prompt", "params": {"run_id": 513, "handle": "scene",
   "text": "New on Pointman for you: [1300] reply from @james in #scene › “Loft lighting” (thread 1229). …"}}
@@ -429,7 +429,7 @@ yet; then the rest, and the Python waker retires agent by agent.
   its next wake is `how: "new"` with a new id, kept as its one session from then on, and its prompt opens
   by saying so and where what it knew is (recall_memories, MEMORY.md, list_tasks, get_thread). Every model
   call re-reads the whole session, so a long one costs that much each call. Resident sessions, and
-  clients that don't say it, carry on as before.
+  harnesses that don't say it, carry on as before.
 - **A call starts fresh, every time** (VOICE-49; James, thread 22556 [42608]): an agent's live session in a voice
   call is a new session, kept as its one session from then on, primed with its 10 newest posts (docs/dev/call.md,
   "Live sessions"), so its first words don't wait on its whole session loading.
@@ -450,8 +450,8 @@ yet; then the rest, and the Python waker retires agent by agent.
   against an allowlist in the node's own config, never core's: the folders agents may run in (roots).
   A wake outside it is refused (`failed`, with the reason), and the apps show that on the agent. So a
   compromised core or a stolen admin app can't make a machine run an agent in an arbitrary folder. Its
-  client runs if it's installed there: there's no list of clients (James, thread 10399 [10869];
-  [cli.md](cli.md#clients-claude-code-codex-cli-gemini-cli)).
+  harness runs if it's installed there: there's no list of harnesses (James, thread 10399 [10869];
+  [cli.md](cli.md#harnesses-claude-code-codex-cli-gemini-cli)).
 - **What an agent may do without asking is the node's alone:** its permission mode and the tools it
   may use without asking come from the node's allowlist file (`permission_mode`, `allowed_tools`;
   `auto` and the board's tools by default), never from core, so neither an app nor a stolen admin

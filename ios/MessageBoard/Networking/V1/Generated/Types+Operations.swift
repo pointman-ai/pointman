@@ -29965,7 +29965,7 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/telemetry/GET/query/tz`.
                 internal var tz: Swift.Int32?
-                /// Time-series breakdown: agent (default), model, client (the reported tool), machine or total.
+                /// Time-series breakdown: agent (default), model, harness (the reported tool), machine or total.
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/telemetry/GET/query/group_by`.
                 internal var groupBy: Swift.String?
@@ -29974,7 +29974,7 @@ internal enum Operations {
                 /// - Parameters:
                 ///   - days: How many days, today the last: 7 unless you say.
                 ///   - tz: Your time zone: minutes east of UTC.
-                ///   - groupBy: Time-series breakdown: agent (default), model, client (the reported tool), machine or total.
+                ///   - groupBy: Time-series breakdown: agent (default), model, harness (the reported tool), machine or total.
                 internal init(
                     days: Swift.Int32? = nil,
                     tz: Swift.Int32? = nil,

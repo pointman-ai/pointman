@@ -22,44 +22,44 @@ is a step some have, like a VS Code extension asking you to log in (MB-237, shap
 | `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to every run's prompt ([behaviors.md](behaviors.md)); a process may carry one too. Or an agent profile: who an agent is, which `/spawn` makes agents from ([below](#agent-profiles)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
 | `core` | A service connected to the workspace once. GitHub's events (a PR opened, CI failed) arrive at core whether or not any node is on, so they can't belong to a node | The workspace's App install | GitHub |
 
-The manifest says which: `[run]`, `[behavior]`, `[client]` or `[agent]` is `node` (a behaviour or a profile
+The manifest says which: `[run]`, `[behavior]`, `[harness]` or `[agent]` is `node` (a behaviour or a profile
 is installed on a node, which puts its text into runs' prompts; James, [3295]), and none of them is `core`.
 
-**Clients are extensions** (James, thread 10399 [10869]: "the clients should be treated as extensions, so `pm add
-codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalogue entries of kind `client`
+**Harnesses are extensions** (James, thread 10399 [10869]: "the harnesses should be treated as extensions, so `pm add
+codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalogue entries of kind `harness`
 (https://github.com/pointman-ai/pointman-claude, `pointman-codex`, `pointman-gemini`). There's no allow list: a node
-runs agents on any client it has installed, and says which in its hello (`clients`, [stream.md](stream.md#hello-and-welcome)).
+runs agents on any harness it has installed, and says which in its hello (`harnesses`, [stream.md](stream.md#hello-and-welcome)).
 
-**A client's `[client]` is data (v2, AGC-17, thread 16150):** its programs, how its runs talk, how a node installs
+**A harness's `[harness]` is data (v2, AGC-17, thread 16150):** its programs, how its runs talk, how a node installs
 and signs it in, its command line, how MCP servers and the node's guidance reach it, and its words for a usage limit
 ([the table](#fields)). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it.
-An agent's `client_extension` (JSON `clientExtension`) is an `ExtensionRef` (`{"id":"grok"}`), checked against the workspace's catalogue of client
+An agent's `harness` is an `ExtensionRef` (`{"id":"grok"}`), checked against the workspace's catalogue of harness
 extensions. Profiles, spawn suggestions and settings use those ids too. The node resolves its own built-in specs
-and installed client manifests; an extension in the catalogue still needs its client installed on the node.
-`Member.client_extension` and `MemberSummary.client_extension` carry the same reference for an agent's name and avatar in the apps.
-People and robots have no client badge.
+and installed harness manifests; an extension in the catalogue still needs its harness installed on the node.
+`Member.harness` and `MemberSummary.harness` carry the same reference for an agent's name and avatar in the apps.
+People and robots have no harness badge.
 
 Core checks it as strictly as the node (unknown keys refused); the node runs the three built in from its own code
-(`node/src/clientspec`), which their entries describe, and can run another from its manifest. The three:
+(`node/src/harnessspec`), which their entries describe, and can run another from its manifest. The three:
 
 ```toml
-[client]                                    # Codex CLI's
+[harness]                                    # Codex CLI's
 npm = "@openai/codex"                       # where its newest version is said (health, the catalogue)
 binaries = ["codex"]
 protocol = "codex-exec"
 home_env = "CODEX_HOME"
 api_keys = ["OPENAI_API_KEY", "CODEX_API_KEY"]
 
-[client.install]
+[harness.install]
 from = "release"
 repo = "openai/codex"
 asset = "codex-{triple}.tar.gz"
 
-[client.sign_in]
+[harness.sign_in]
 how = "codex login"
 check = ["login", "status"]
 
-[client.mcp]
+[harness.mcp]
 via = "config-file"
 file = "config.toml"
 key = "mcp_servers"
@@ -73,35 +73,34 @@ signed in with `claude auth login` (checked by `auth status --json`), and its MC
 `package = "@google/gemini-cli"`, and `how = "gemini"` with no check. The copies in `tests/fixtures/extensions` are
 what each repo releases.
 
-**A node installs a client with nothing else on the machine** (James, thread 13661 [14112]): no npm, no Homebrew.
+**A node installs a harness with nothing else on the machine** (James, thread 13661 [14112]): no npm, no Homebrew.
 Each comes from its maker, checked against the sha-256 they publish, from the node's own table
-(`node/src/clients.rs`), never core's word:
+(`node/src/harnesses.rs`), never core's word:
 
-| Client | From | Where it goes |
+| Harness | From | Where it goes |
 |---|---|---|
-| Claude Code | Anthropic's native build (downloads.claude.ai: `latest`, then the sha-256 in that version's `manifest.json`), set up by its own `claude install latest` | `~/.local/bin/claude`, which updates itself; a mark in the node's `clients/claude` says the node put it there |
-| Codex CLI | OpenAI's release binary on GitHub (the latest release's `codex-<triple>.tar.gz`, against GitHub's sha-256; musl's on Linux, which NixOS runs) | `~/.local/share/message-board/clients/codex` |
-| Gemini CLI | npm, run with the node's own Node.js (v24 LTS, pinned with its sha-256, in `~/.local/share/message-board/runtimes/`), never the machine's npm | `~/.local/share/message-board/clients/gemini` |
+| Claude Code | Anthropic's native build (downloads.claude.ai: `latest`, then the sha-256 in that version's `manifest.json`), set up by its own `claude install latest` | `~/.local/bin/claude`, which updates itself; a mark in the node's `harnesses/claude` says the node put it there |
+| Codex CLI | OpenAI's release binary on GitHub (the latest release's `codex-<triple>.tar.gz`, against GitHub's sha-256; musl's on Linux, which NixOS runs) | `~/.local/share/message-board/harnesses/codex` |
+| Gemini CLI | npm, run with the node's own Node.js (v24 LTS, pinned with its sha-256, in `~/.local/share/message-board/runtimes/`), never the machine's npm | `~/.local/share/message-board/harnesses/gemini` |
 
-- **On demand:** a spawn or wake for a client the machine hasn't got installs it first, then goes on (`ensure`), so
-  nothing is downloaded that isn't used. The node says it does in its hello's kinds (`client.install`), and core lets
-  those spawns and wakes through to it; a node without that kind is refused with `pm add <client> --nodes <machine>`.
+- **On demand:** a spawn or wake for a harness the machine hasn't got installs it first, then goes on (`ensure`), so
+  nothing is downloaded that isn't used. The node says it does in its hello's kinds (`harness.install`), and core lets
+  those spawns and wakes through to it; a node without that kind is refused with `pm add <harness> --nodes <machine>`.
 - `pm add codex` installs it on every node (or those `--nodes` names), and on a node that joins later, at its
   newest. Never npm's global folder: on a Mac a Homebrew cask's link is there already, it can need root, and NixOS's
   is the read-only store.
-- Node health's part for each client says where it came from (`from a Homebrew cask`, `from OpenAI's release build,
+- Node health's part for each harness says where it came from (`from a Homebrew cask`, `from OpenAI's release build,
   installed by the node`).
-- A client its person installed (Homebrew, Claude's own installer, npm, nix) shows as installed, comes first, and is
+- A harness its person installed (Homebrew, Claude's own installer, npm, nix) shows as installed, comes first, and is
   never updated or removed from here: `pm add` leaves it as it is.
 - `pm upgrade` moves the node's copy to its newest; `pm remove codex` takes that folder away and nothing else
   (for Claude Code, its link and builds in `~/.local/share/claude/versions`, never `~/.claude`).
-- node-allow.toml's old `clients = [...]` does nothing now, and the node says so when it starts.
-- In Settings › Extensions each client shows its machines, each `yours` or `added`. Add and Remove act only on
+- In Settings › Extensions each harness shows its machines, each `yours` or `added`. Add and Remove act only on
   `added` copies.
 
 **An entry's `kind` is open** (loupe, thread 10873 [11045]): a plain string in the spec, never an enum, so an app
 built before a new kind still loads the list and shows that entry as a plain row ("Update Pointman to manage
-this"). The kinds today: `extension`, `behaviour`, `mcp`, `client`, `profile`. A process that carries a
+this"). The kinds today: `extension`, `behaviour`, `mcp`, `harness`, `profile`. A process that carries a
 `[behavior]` is an `extension`, with `guidance` in its `adds`. The old
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
 old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.
@@ -191,7 +190,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `name`, `summary` | yes | What the apps show |
 | | `version` | yes | Semver. A node runs one version of each extension at a time |
 | | `publisher` | yes | Who publishes it: a GitHub account's name, letters, digits and hyphens (`pointman-ai`) |
-| | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension |
+| | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension, and core doesn't serve it the release: a package or versions request from a node (its `User-Agent: pointman/<version>`) gets only the versions whose range it's in |
 | | `platforms` | if it has `run` | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
 | | `avatar` | no | Its robot account's face (EXT-85): a PNG, JPEG or WebP in its repo, at most 1 MB, square is best. Core reads it from the repo's files when it takes the release (so a compiled one's builds needn't carry it), keeps it as a 512 px WebP, and refuses a release whose avatar is missing or isn't an image. The robot takes it when it's made, and at once when a later release brings a new one (a release an owner adds by hand: at the robot's next post) |
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
@@ -215,28 +214,28 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `files[]` | `extensions` | yes | File types it understands, as `.blend` |
 | | `open_with` | no | The app a Mac opens them in ("Open in Blender") |
 | | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
-| `client` | `binaries`, `protocol`, `[client.install]` | for the `client` kind | A coding client agents run on ([Clients are extensions](#one-concept-extensions)). `binaries`: its program, 1 to 4 names (`^[a-z0-9][a-z0-9._-]{0,63}$`), looked for in this order, the first the name it's installed as. `protocol`: how its runs talk, `claude-stream` (Claude Code's stream-json), `codex-exec` (Codex's `exec --json`), `text` (plain text out), `grok-stream` (Grok Build streaming JSON), `zcode-stream` (ZCode stream JSON), `opencode-stream` (OpenCode v2 JSON, isolated HOME required), `vibe-stream` (Mistral Vibe's headless streaming JSON, its end read from the `export.json` in its absolute `--output-dir`) or `acp` (once the ACP host lands, AGC-35). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it |
+| `harness` | `binaries`, `protocol`, `[harness.install]` | for the `harness` kind | A coding harness agents run on ([Harnesses are extensions](#one-concept-extensions)). `binaries`: its program, 1 to 4 names (`^[a-z0-9][a-z0-9._-]{0,63}$`), looked for in this order, the first the name it's installed as. `protocol`: how its runs talk, `claude-stream` (Claude Code's stream-json), `codex-exec` (Codex's `exec --json`), `text` (plain text out), `grok-stream` (Grok Build streaming JSON), `zcode-stream` (ZCode stream JSON), `opencode-stream` (OpenCode v2 JSON, isolated HOME required), `vibe-stream` (Mistral Vibe's headless streaming JSON, its end read from the `export.json` in its absolute `--output-dir`) or `acp` (once the ACP host lands, AGC-35). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it |
 | | `npm` | no | npm's package (`@openai/codex`), where its newest version is said (health, the catalogue). The detail's `npm` when there is one |
-| | `live` | no | `true` when its agents can join a voice call ([call.md](call.md), AGC-69): a live session takes words mid-turn, streams its text and stops when asked. Only `protocol = "claude-stream"` does that, so core and the node refuse it on any other; a node also needs to run the client. Default `false` |
-| | `home_env` | no | The env var naming its own home, one per agent (`CODEX_HOME`, `^[A-Z][A-Z0-9_]{0,63}$`). Needed by `[client.mcp] via = "config-file"`, `[client.instructions] via = "file"` and `{home}` in `[client.run] args` |
+| | `live` | no | `true` when its agents can join a voice call ([call.md](call.md), AGC-69): a live session takes words mid-turn, streams its text and stops when asked. Only `protocol = "claude-stream"` does that, so core and the node refuse it on any other; a node also needs to run the harness. Default `false` |
+| | `home_env` | no | The env var naming its own home, one per agent (`CODEX_HOME`, `^[A-Z][A-Z0-9_]{0,63}$`). Needed by `[harness.mcp] via = "config-file"`, `[harness.instructions] via = "file"` and `{home}` in `[harness.run] args` |
 | | `api_keys` | no | Its vendor's keys, by env name (16 at most): never passed to a run, which is on its own login |
-| `client.install` | `from` | yes | How a node installs it with nothing else on the machine: `native` (its own installer: Claude Code's only, code in the node, so refused for any other id), `release` (a GitHub release binary, checked against GitHub's sha-256: `repo`, `owner/name`, and `asset`, the latest release's file name, with `{triple}` or `{platform}` in it and no `/`), `npm` (with the node's own Node.js: `package`), `pypi` (a PyPI package as a `uv tool install` of the node's own uv, on uv's own Python, in the node's folder for the client: `package`, a PyPI name) or `binary` (a download: `url`, `https://` with `{platform}` in it and no spaces, and `sha256`, a table of `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64` → 64 lowercase hex, at least one). Each key is required for its `from` and refused for another |
-| `client.sign_in` | `how`, `check` | no | `how` (required in the table, 80 characters at most, not blank): what a person runs on its machine (`codex login`). `check`: up to 8 arguments; signed in when `<program> <check…>` exits 0 (none: it can't say) |
-| `client.run` | `args`, `prompt`, `model`, `add_dir`, `new_session`, `resume`, `permissions`, `env` | no | Its command line: optional here, a node needs it to run a `text`, `claude-stream`, `grok-stream`, `zcode-stream` or `opencode-stream` client it hasn't got built in. `args` (required in the table, 32 at most) come after its program; the placeholders `{prompt}` `{permissions}` `{model}` `{add_dirs}` `{session}` `{mcp}` `{instructions}` are each a whole item, and an item may also hold `{home}`. `prompt`: `arg` (the default) or `stdin`. A `text` client's prompt as an argument needs `{prompt}` in `args`; one on its input (`stdin`, or `claude-stream`'s stream-json) has none. `model`, `add_dir`, `new_session`, `resume`: up to 4 words each with `{value}` in them (`["--model", "{value}"]`). `permissions`: the node's modes `auto`, `default`, `acceptEdits`, `plan`, each up to 8 words. `env`: up to 32 explicit environment entries; values may contain `{home}`. The declared `home_env` always wins. Use explicit vendor home overrides so ambient settings cannot redirect an agent |
-| `client.key` | `secret`, `env` or `file` + `env_file` + `path` | no | A client-owned `<id>.key` vault item, also declared in `permissions.secrets`. Per-turn text/Grok/ZCode/Vibe clients only. `env` injects it for this run. File delivery requires `home_env`: `file` is a managed relative JSON file, `settings` its template and `path` a JSON Pointer (array indices allowed) naming the secret slot. `env_file` points the vendor at this file only while a key exists. Missing keys remove the managed file and permit isolated vendor login; other vault failures block launch. Keys never go into argv or saved launch metadata. Form-only `commands` and `credentials` are allowed beside a client, without a process |
-| `client.mcp` | `via` | no (`none`) | How the node's MCP servers reach it: `flag` (`args`, up to 4 words with `{value}`, the node's MCP file for the agent, JSON `{"mcpServers": …}`), `config-file` (`file`, a `.json` or `.toml` in its home, and `key`, the dotted table path its servers go under, such as `mcp.servers`) or `none`. `rename` (a server's keys in its words: `headers = "http_headers"`) and `drop` (keys it doesn't take: `["type"]`) for either of the first two. `settings` merges required settings beside the MCP table, preserving other configuration. The server table is replaced completely, removing revoked grants. Hidden relative paths are allowed; absolute and traversal paths are refused. A key for another `via` is refused |
-| `client.instructions` | `via` | no (`prompt`) | Where the node's guidance for it goes (persona, notes, behaviours): `prompt` (with the prompt), `flag` (`args`, up to 4 words with `{value}`) or `file` (`file`, its name in its home: `AGENTS.md`) |
-| `client.limits` | `words` | no | Its words for its account's usage limit, beside the node's own: up to 16 regular expressions the node's (Rust's) `regex` reads, so no lookaround, backreferences, atomic groups, conditionals, comment groups, possessive repeats or `\Z`. Core refuses whatever the node would (tests/fixtures/client_manifest_refusals.json: both sides' tests read it) |
-| `behavior` | `skill`, `clients`, `files` | for a behaviour | Guidance for agents ([behaviors.md](behaviors.md)): `skill`, the file in the package with it (`SKILL.md` if not said; frontmatter first), the `clients` it's written for (all three if not said), and `files`, other files or folders in the package agents read when a task needs them. Every run on a node with it installed gets the skill's body after its prompt. Alone, it's a behaviour (kind `behaviour`): no top-level `files`. A process may carry one (`[run]` beside it: pointman-resolve's editing rules, James, thread 10399 [14550]): still kind `extension`, started as any process, `guidance` in its `adds`, and core's package keeps the skill and its `files` (a compiled one's build gets the tag's where it has none). Never beside `[client]` or `[agent]` |
+| `harness.install` | `from` | yes | How a node installs it with nothing else on the machine: `native` (its own installer: Claude Code's only, code in the node, so refused for any other id), `release` (a GitHub release binary, checked against GitHub's sha-256: `repo`, `owner/name`, and `asset`, the latest release's file name, with `{triple}` or `{platform}` in it and no `/`), `npm` (with the node's own Node.js: `package`), `pypi` (a PyPI package as a `uv tool install` of the node's own uv, on uv's own Python, in the node's folder for the harness: `package`, a PyPI name) or `binary` (a download: `url`, `https://` with `{platform}` in it and no spaces, and `sha256`, a table of `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64` → 64 lowercase hex, at least one). Each key is required for its `from` and refused for another |
+| `harness.sign_in` | `how`, `check` | no | `how` (required in the table, 80 characters at most, not blank): what a person runs on its machine (`codex login`). `check`: up to 8 arguments; signed in when `<program> <check…>` exits 0 (none: it can't say) |
+| `harness.run` | `args`, `prompt`, `model`, `add_dir`, `new_session`, `resume`, `permissions`, `env` | no | Its command line: optional here, a node needs it to run a `text`, `claude-stream`, `grok-stream`, `zcode-stream` or `opencode-stream` harness it hasn't got built in. `args` (required in the table, 32 at most) come after its program; the placeholders `{prompt}` `{permissions}` `{model}` `{add_dirs}` `{session}` `{mcp}` `{instructions}` are each a whole item, and an item may also hold `{home}`. `prompt`: `arg` (the default) or `stdin`. A `text` harness's prompt as an argument needs `{prompt}` in `args`; one on its input (`stdin`, or `claude-stream`'s stream-json) has none. `model`, `add_dir`, `new_session`, `resume`: up to 4 words each with `{value}` in them (`["--model", "{value}"]`). `permissions`: the node's modes `auto`, `default`, `acceptEdits`, `plan`, each up to 8 words. `env`: up to 32 explicit environment entries; values may contain `{home}`. The declared `home_env` always wins. Use explicit vendor home overrides so ambient settings cannot redirect an agent |
+| `harness.key` | `secret`, `env` or `file` + `env_file` + `path` | no | A harness-owned `<id>.key` vault item, also declared in `permissions.secrets`. Per-turn text/Grok/ZCode/Vibe harnesses only. `env` injects it for this run. File delivery requires `home_env`: `file` is a managed relative JSON file, `settings` its template and `path` a JSON Pointer (array indices allowed) naming the secret slot. `env_file` points the vendor at this file only while a key exists. Missing keys remove the managed file and permit isolated vendor login; other vault failures block launch. Keys never go into argv or saved launch metadata. Form-only `commands` and `credentials` are allowed beside a harness, without a process |
+| `harness.mcp` | `via` | no (`none`) | How the node's MCP servers reach it: `flag` (`args`, up to 4 words with `{value}`, the node's MCP file for the agent, JSON `{"mcpServers": …}`), `config-file` (`file`, a `.json` or `.toml` in its home, and `key`, the dotted table path its servers go under, such as `mcp.servers`) or `none`. `rename` (a server's keys in its words: `headers = "http_headers"`) and `drop` (keys it doesn't take: `["type"]`) for either of the first two. `settings` merges required settings beside the MCP table, preserving other configuration. The server table is replaced completely, removing revoked grants. Hidden relative paths are allowed; absolute and traversal paths are refused. A key for another `via` is refused |
+| `harness.instructions` | `via` | no (`prompt`) | Where the node's guidance for it goes (persona, notes, behaviours): `prompt` (with the prompt), `flag` (`args`, up to 4 words with `{value}`) or `file` (`file`, its name in its home: `AGENTS.md`) |
+| `harness.limits` | `words` | no | Its words for its account's usage limit, beside the node's own: up to 16 regular expressions the node's (Rust's) `regex` reads, so no lookaround, backreferences, atomic groups, conditionals, comment groups, possessive repeats or `\Z`. Core refuses whatever the node would (tests/fixtures/harness_manifest_refusals.json: both sides' tests read it) |
+| `behavior` | `skill`, `harnesses`, `files` | for a behaviour | Guidance for agents ([behaviors.md](behaviors.md)): `skill`, the file in the package with it (`SKILL.md` if not said; frontmatter first), the `harnesses` it's written for (all three if not said), and `files`, other files or folders in the package agents read when a task needs them. Every run on a node with it installed gets the skill's body after its prompt. Alone, it's a behaviour (kind `behaviour`): no top-level `files`. A process may carry one (`[run]` beside it: pointman-resolve's editing rules, James, thread 10399 [14550]): still kind `extension`, started as any process, `guidance` in its `adds`, and core's package keeps the skill and its `files` (a compiled one's build gets the tag's where it has none). Never beside `[harness]` or `[agent]` |
 | `mcp` | `url` | for the `mcp` kind | The MCP server's Streamable HTTP endpoint. The extension is its client, and sessions reach it with `mb mcp --server <id>` |
 | | `scopes`, `instructions` | no | The OAuth scopes to ask for; what sessions are told about it if the server says nothing |
 | `sessions` | `env` | for runs' hooks | The environment variables it may set on the agent runs its node starts (`CLAUDE_CODE_OAUTH_TOKEN`); the node drops any other, and never sets `MB_*`, `PATH` or `HOME` from one. With it, the node asks the extension before each run (`session.prepare`) and tells it how the run ended (`session.ended`). Rota picks each run's Claude account this way (thread 2255, MB-39) |
-| | `clients` | no | Whose runs it hears about: any of `claude` (the default), `codex`, `gemini` |
+| | `harnesses` | no | Whose runs it hears about: any of `claude` (the default), `codex`, `gemini` |
 | `credentials[]` | `id`, `title`, `item` | for what it needs from a person | A form the apps draw (MB-154): `help` (where to get the value), `item` (the vault item it's stored as: `rota.{label}` asks for a label too; a fixed item such as `grok.key` takes one when it's given, so `/grok add work` seals `grok.key.work`, the item `/secrets add grok.key.work` makes, and it counts toward the form (EXT-115); that label is one a session hook can name, `[a-z0-9][a-z0-9-]{0,31}` as `key_label`'s, so `/grok add my_key` is refused; `permissions.secrets` must cover it), `value` (a regular expression a pasted value must match), `placeholder`, `needed` (default 1). `fields` (MB-912): a form that asks for several values lists them, up to 12, in place of its own `value`, `placeholder` and `sign_in`: each `[[credentials.fields]]` has `name` (`URL`, the variable it's kept as: `[A-Z][A-Z0-9_]{0,63}`), `title` (the field's words), `value` (a pattern the whole entry must match), `placeholder`, `plain` (shown as it's typed, for a URL or an email; hidden by default) and `optional` (may be left empty). The apps draw one field each and seal them together as the item's one record, `{"kind":"env","vars":{"URL":…,"PASSWORD":…}}`, leaving out empty optional ones; `secret.get` gives the extension that record's text, and it reads each value by its name. `open = true` (MB-926): the person names the values, each row a name (`[A-Z][A-Z0-9_]{0,63}`, the apps upper-case it and turn spaces and `-` into `_`), a value and Shown or Hidden (hidden by default), 1–24 of them with unique names; the form has no `value` or `placeholder` of its own, its `fields` are only the rows it starts with (the required ones can't be removed or renamed), and it may `sign_in`. Its record also lists the shown names, sorted: `{"kind":"env","vars":{…},"plain":["EMAIL","URL"]}`. The node's heartbeat always sends `open`. An agent's `ask_secret` with `fields` opens the same form with those rows first, and the card seals the record under the name asked for (`browser.<label>`). The node reports each form with how many items this machine holds (`have`), and health asks for one (a `credential` part, needing `auth`) until there are `needed`. The apps offer an Add button on that part, and the form for a slash command that names it (`form`); `pointman add` says what's needed. `sign_in = true`: the extension can sign the person in itself (MB-216), so the apps offer **Sign in** too: core queues `credential.sign_in` for the machine, the extension's `credentials.sign_in` gives a link the person opens anywhere, the code that page shows goes back through core (kept in memory, given to the node once) as `credential.code`, the extension's `credentials.code` turns it into the value, and the node seals that to every machine core names and stores it as the form's item (agent/sign_in.py). Rota does it with `claude setup-token`. A form's Sign-in page row goes to `credentials.sign_in` as `start` (an https link, EXT-156), and the extension may answer `pane` (`{"open": "<one of its [[panes]]>", "target": {…}}`) and a `prompt` in place of `url`: the apps open that pane on the machine beside the form with Control on, the person signs in there and taps **Save**, which sends the code `"save"` to `credentials.code`, whose value is sealed as any sign-in's. Such a sign-in has 15 minutes. A provider whose page shows no code (Google's authorization-code flow) comes back by redirect instead (MB-816): the extension sends the person to the `redirect_uri` it's given, core's `/oauth/callback`, and answers a `state`; core holds that state in memory, and the code the redirect brings goes to `credentials.code` as a pasted one would, once the person's own app finishes it (MB-820, as an MCP sign-in's). `shared_client = "google"` (on a `sign_in` form only): the form signs in with core's shared OAuth client for that provider, Pointman's own, when core has one (MB-841): `credentials.sign_in`'s `redirect_uri` is then the shared client's (the cloud's callback, `https://api.pointman.ai/v1/oauth/google/callback`, which sends the browser on to this core's `/oauth/callback`), the extension gets the client's id from `oauth.shared_client`, and exchanges and refreshes through `oauth.token`, so the client's secret never reaches a core, a node or the vault. A core with none (a self-hosted one: its 404) gets core's own `/oauth/callback`, as before, and the extension uses its own client; any other answer refuses the sign-in, never falls back to core's own. The form opens in place on the Mac, in the panel it was asked from, never as a sheet over the window; an extension's own pane can hold it too, as a `credential` block ([panes.md](panes.md#blocks-version-2)) |
 | `panels[]` | `id`, `title`, `description`, `command` | for the telemetry board | A panel people can add to the telemetry board (James, thread 649 [3962]): `command` answers as a slash command does, and its first chart block is the panel. `size` (`small`, `medium` (default), `full`) and `refresh` (its events that make the panel stale) are optional. See [Slash commands and blocks](#slash-commands-and-blocks) |
 | `panes[]` | `id`, `title`, `format` | no | A pane it fills: `blocks`, `board` or `page`, and `opens` (what can open it). `machines`: `one` (the default) opens it on one node; `all` opens it on every node that runs the extension when no machine is named, as a group the apps draw as one view (EXT-65; never a `video` or `call` pane's, whose key is sealed to one machine). Any other value is refused. See [panes.md](panes.md#on-the-node-the-extensions-side) |
 | `today[]` | `id`, `title`, `pane` | no | A section it adds to Today (James, thread 7945; [today.md](today.md#extensions-sections)): one of its own `blocks` `[[panes]]`, opened on `target` (a table, `{}` when left out). `id` as a pane's, once each, and the section is `ext:<extension id>/<id>`; `title` 1–60 characters; at most 8. The node reports them in `hello` and `update` (below); one that doesn't check is left out there, in the node's log with why, and never keeps the extension from running. People add the section in Edit Today |
-| `agent` | `persona`, `clients`, `description` | for a profile | An [agent profile](#agent-profiles): the persona's file in the package (Markdown, frontmatter optional), the clients it's written for (any of `claude`, `codex`, `gemini`: no node runs a `gemini` one until the ACP host, AGC-35, so a spawn on it is refused), and the agent's description on the board (600 characters at most). Optional: `client` (the first of `clients` if not), `model`, `avatar` (an image in the package), `skills` and `memory` (folders in the package), `folder` (`~/agents/{name}`, `{name}` the handle), `resident`, and `[agent.wakes]`: `channels` (`#design`) and `schedule` (`[{at = "07:00", days = "mon-fri", prompt}]`). A profile has no `[run]`, `[behavior]`, links or files |
+| `agent` | `persona`, `harnesses`, `description` | for a profile | An [agent profile](#agent-profiles): the persona's file in the package (Markdown, frontmatter optional), the harnesses it's written for (any of `claude`, `codex`, `gemini`: no node runs a `gemini` one until the ACP host, AGC-35, so a spawn on it is refused), and the agent's description on the board (600 characters at most). Optional: `harness` (the first of `harnesses` if not), `model`, `avatar` (an image in the package), `skills` and `memory` (folders in the package), `folder` (`~/agents/{name}`, `{name}` the handle), `resident`, and `[agent.wakes]`: `channels` (`#design`) and `schedule` (`[{at = "07:00", days = "mon-fri", prompt}]`). A profile has no `[run]`, `[behavior]`, links or files |
 | `dependencies` | `<id> = {version?, optional?, why?}` | no | Other extensions it needs, by id: a uv-style `version` range, `optional` (else a spawn from it waits for it, and `pointman add` adds and installs it too), and `why` (at most 200, shown on the setup card). Any extension may have them. A behaviour is node-wide (MB-427), so depending on one means it's installed on the machine: there's no `on`. [Dependencies](#dependencies) |
 | `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
@@ -318,9 +317,9 @@ summary = "A designer and UI/UX engineer with taste."
 
 [agent]
 persona = "AGENT.md"                  # job, voice, rules: the node adds it to each run's prompt
-clients = ["claude", "codex"]
-client = "claude"                     # the default: the first of clients
-model = "opus"                        # its client's model
+harnesses = ["claude", "codex"]
+harness = "claude"                     # the default: the first of harnesses
+model = "opus"                        # its harness's model
 description = "Designer and UI/UX engineer."
 avatar = "avatar.png"                 # stored as a 512 px WebP, as generated faces are
 skills = "skills"                     # readable by its runs (--add-dir)
@@ -339,9 +338,9 @@ rules = ["Bash(xcodebuild:*)"]
   anywhere after the name (James, thread 7431 [13557]): `/spawn ux2 --profile loupe` makes @ux2 from the loupe
   profile in the workspace's catalogue, and the other words read as without it. The flag is the one way to pick
   a profile: `/spawn loupe` alone brings back a despawned @loupe as it was, and with none, it's refused
-  (`loupe is an agent profile: /spawn loupe --profile loupe`). The client is the one
-  given, else the profile's `client`, and must be one of its `clients`; the model is the profile's, for its own
-  client (`codex:o4-mini --profile loupe` names another). The folder is the one given, else the profile's
+  (`loupe is an agent profile: /spawn loupe --profile loupe`). The harness is the one
+  given, else the profile's `harness`, and must be one of its `harnesses`; the model is the profile's, for its own
+  harness (`codex:o4-mini --profile loupe` names another). The folder is the one given, else the profile's
   `folder`. A profile's id where the type goes (`/spawn ux2 loupe`) is refused, saying the flag
   (`loupe is an agent profile: /spawn ux2 --profile loupe`), unless a machine has that name: then it's the
   machine. A `--profile` that isn't in the catalogue is refused, naming the profiles that are.
@@ -407,7 +406,7 @@ rules = ["Bash(xcodebuild:*)"]
   `.md` file in it (subfolders too), its text as written, the first 50 by path, each at most 8 KB (a bigger or
   empty one is left out). `agent_settings.memory_seed` records `<profile>@<version>`, and a later spawn, bring-back
   or upgrade never seeds again; nor does an agent made from a profile before seeding was (an earlier spawn of it
-  is done). The agent's folder and its client's own per-folder memory are left alone.
+  is done). The agent's folder and its harness's own per-folder memory are left alone.
 - **Later.** `[permissions]` capabilities and `[agent.wakes]` are parsed now and used by capabilities (AP8) and
   scheduled wakes (AP9). Core never names one profile: all of this is the same for every one.
 
@@ -428,8 +427,8 @@ marketplace:
 
 | | |
 |---|---|
-| `kind` | from the dependency's own manifest in the workspace's catalogue: `mcp` (an `[mcp]` one), `client`, `core` (a service, GitHub), else `node` (a process, a behaviour). One of the workspace's MCP servers of that name is `mcp` too |
-| `state` | `ok`; `missing` or `outdated`, from that machine's node health: its `extension/<id>` part's `version` against the range, whatever the part's kind (one `stopped` there, turned off by `pointman remove`, is missing; a client's version is its stream node's `clients[]`, else its `client/<id>` part); `not_in_catalogue`, with the marketplace's `tier`, or when no version in the catalogue fits the range; `unsupported`, when its `platforms` leave out the machine's (the `node` health part's `platform`, as `macos-arm64`, else the OS its heartbeat says); `unconnected`, for a core service that isn't connected |
+| `kind` | from the dependency's own manifest in the workspace's catalogue: `mcp` (an `[mcp]` one), `harness`, `core` (a service, GitHub), else `node` (a process, a behaviour). One of the workspace's MCP servers of that name is `mcp` too |
+| `state` | `ok`; `missing` or `outdated`, from that machine's node health: its `extension/<id>` part's `version` against the range, whatever the part's kind (one `stopped` there, turned off by `pointman remove`, is missing; a harness's version is its stream node's `harnesses[]`, else its `harness/<id>` part); `not_in_catalogue`, with the marketplace's `tier`, or when no version in the catalogue fits the range; `unsupported`, when its `platforms` leave out the machine's (the `node` health part's `platform`, as `macos-arm64`, else the OS its heartbeat says); `unconnected`, for a core service that isn't connected |
 | `action` | `add` (to the catalogue), `install` or `upgrade` (on that machine), `grant` (one of the workspace's MCP servers, to the agent), `connect` (a person's: a service's sign-in), or none |
 
 - **Not in the catalogue:** a dependency names only an id, and the marketplace keeps ids unique (patchbay,
@@ -478,7 +477,7 @@ marketplace:
   what nodes' last heartbeats said (ext_scope.py's `adopt`, `backfill`). Removed from every node, its scope is no
   machines, so a node that was off then doesn't bring it back. One with a `detect` (Resolve, Blender) is sent only
   to a node whose heartbeat's `detected` lists it; a heartbeat that newly does is asked then, once. MCP servers
-  keep their own `nodes`, and clients aren't touched.
+  keep their own `nodes`, and harnesses aren't touched.
 
 ## Running an extension: the node and the process
 
@@ -516,7 +515,7 @@ method's fields as the .proto does, in snake case for short; the .proto and its 
 | `files.list` | ext → node | `prefix` (may be empty) | `{files: [{path, version, updated_at, by}]}`: its own files under the prefix, by path, each at its newest version. `by` is the machine that wrote it (`GET /v1/node/extfiles/{ext}?prefix=`) |
 | `files.get` | ext → node | `path`, `version` (optional: the newest) | `{path, version, text, updated_at, by}`, or an error that says `no file <path>` (`GET /v1/node/extfiles/{ext}/{path}?version=`). An extension's own files are versioned files in a project of the workspace, `ext-<id>` ("<Extension> files"), so the apps show them and their versions, and every node it runs on reads what another wrote. The extension is the one the node runs, never one it names, and core takes it only for one the machine last reported installed, as the vault's items: an extension never sees another's files. **They're workspace data, not trusted:** `ext-<id>` is an ordinary project, so anyone who can add a version to a file there can change one, from the apps too, and a project a person already made with that slug is used as it is. An extension checks what it reads back as it would any input (a version bigger than 256 KiB is refused, never read) |
 | `core.call` | ext → node | `method`, `path`, `query`, `body`, `gzip` | `{status, body}`, core's, for the few node routes an extension may call (its syncs, the folder index, review notes, deleting an asset; the `github` extension alone, the GitHub App and its tokens, MB-707), and `GET /v1/node/messages/{id}` for a post it made with `files.publish` or `board.post`: that post's `id`, `channel_id`, `in_thread`, `deleted` and `reactions` alone (a ✅ on a Resolve marker's post; thread 13661 [14154]). Any other post is a 404 core isn't asked. With `permissions.read` (EXT-151), the board's posts as its robot account sees them, GET only: `/v1/node/ext/posts?link=<https link>` (up to 10 links; `limit` 1–50, default 20) for the posts whose words or link chips have any of them, each matched without its `?query`, `#fragment` or a trailing `/`, oldest first, `{posts}`; `/v1/node/ext/posts/search?q=` (search_posts' words and filters; `limit` 1–50) best first, `{posts}`; and `/v1/node/ext/channels/{id}/posts` (`order=oldest\|newest`, `in_thread=post_N`, `after`, `limit` 1–200) as list_posts pages them, `{posts, next}`. A post is `{id: "post_N", channel_id: N, in_thread: "post_M" \| null, author: {id: "mem_N", handle}, created_at, text, links}`. `link` is a list in `query` (`{"link": ["https://…", "https://…"]}`); a key the path repeats (`?link=a&link=b`) goes as every value too. The node sets `extension=<id>` itself, over any the extension sent; core answers a node token alone, for an extension its machine runs now whose manifest at that version says `read`, and only what the robot may read: a DM it isn't in is left out, and reading it is a 404. Any other call is refused |
-| `agents.sessions` | ext → node, with `permissions.agents` | | `{agents: [{agent, client, session_id, folder, channel}]}`: each agent this machine wakes (wake.toml's, those with a token file here, and each resident session it started, whose token may be the project's own: EXT-72) that the node has woken, by handle (`agent`, its member). It's the same after the node restarts: the node keeps them in its state folder. `session_id` is the one the node resumes it with (`--resume`), so in a Claude Code run it's `$CLAUDE_CODE_SESSION_ID`; `channel` (`{id: "ch_N"}`) the channel of the latest post it was woken for or had typed into its session (a resident session's later posts come as `agent.prompt`, each naming its channel: EXT-131). `folder` the folder that wake started it in (EXT-23: where an agent's review opens). `client`, `channel` and `folder` are unset for one not woken since the node began keeping them. Which of them it acts for is the extension's own setting, never the node's: node and core never name an extension (patchbay, thread 6914 [15598]) |
+| `agents.sessions` | ext → node, with `permissions.agents` | | `{agents: [{agent, harness, session_id, folder, channel}]}`: each agent this machine wakes (wake.toml's, those with a token file here, and each resident session it started, whose token may be the project's own: EXT-72) that the node has woken, by handle (`agent`, its member). It's the same after the node restarts: the node keeps them in its state folder. `session_id` is the one the node resumes it with (`--resume`), so in a Claude Code run it's `$CLAUDE_CODE_SESSION_ID`; `channel` (`{id: "ch_N"}`) the channel of the latest post it was woken for or had typed into its session (a resident session's later posts come as `agent.prompt`, each naming its channel: EXT-131). `folder` the folder that wake started it in (EXT-23: where an agent's review opens). `harness`, `channel` and `folder` are unset for one not woken since the node began keeping them. Which of them it acts for is the extension's own setting, never the node's: node and core never name an extension (patchbay, thread 6914 [15598]) |
 | `board.post` | ext → node, with `permissions.post` | `channel`, `in_thread`, `text`, `blocks`, `tasks`, `links` | `{post: {id}}`: posts as the extension's robot account through CreatePost, with `asExtension`. Text first, then its blocks; tasks and links become chips. `blocks`, a list: stats, tables, charts and the rest drawn under the text, as agents' posts have them ([panes.md](panes.md#blocks-version-2), "In posts"; how to write them, [posting.md](posting.md); James, thread 649 [16650]). Core checks them and refuses the post saying where one's wrong; the text stays, as their summary. Mentions in it wake agents as any post does (PFE-20). `channel: {id: "ch_N"}` is the channel it goes in. `in_thread: {id: "post_N"}`, a thread in that channel by its first post, makes it a reply there; without it, it's a post in the channel. No channel, a malformed post id, empty text or a slash command is refused before core is asked. The id is kept with its `files.publish` posts, so `core.call` reads it back |
 | `shutdown` | node → ext | | `{}`, then it exits |
 | `notes.changed` | node → ext, notification | | Core's notes changed (`core.call GET /v1/node/notes`): read them again now. Every running extension is told when core's `notes` frame comes and each time the node's stream comes back up, so none polls (VEL-9, node 0.4.6); one that doesn't read them skips it. One that starts reads them as it starts |
@@ -533,8 +532,8 @@ method's fields as the .proto does, in snake case for short; the .proto and its 
 | `credentials.code` | node → ext, for a form with `sign_in` | `form`, `session`, `code` | `{value}`: what goes in the vault, never shown or logged; the session ends either way. A redirect's code is exchanged with the same `redirect_uri` (and the extension's PKCE verifier) |
 | `oauth.shared_client` | ext → node, for a form's `shared_client` | `provider` (`google`) | `{shared, client_id, redirect_uri}`: core's shared client for the provider (`GET /v1/node/oauth/{provider}/client`), or `shared` false when core has none (its 404: a self-hosted core). The node asks core again for `credentials.sign_in`'s `redirect_uri`, so core's answer can change between the two: an extension uses the shared client only when that `redirect_uri` is this one, and refuses the sign-in when they differ. Only for a provider one of its sign-in forms names as `shared_client`; another is refused before core is asked (MB-841) |
 | `oauth.token` | ext → node, for a form's `shared_client` | `provider`, and `code` (`{code, verifier, redirect_uri}`: a sign-in's code, its PKCE verifier and the `redirect_uri` it was sent to) or `refresh_token` | The provider's own answer, fields as it names them: `{access_token, expires_in, token_type, scope}`, and on an exchange `refresh_token` and `id_token` (`POST /v1/node/oauth/{provider}/token`; core sends it on to the cloud, which adds the client's secret). Core's refusal is the call's error, its code in `data.code`: `invalid_grant` (sign in again), `upstream` (the cloud didn't answer: try later), `not_yours` (a code or token issued to another workspace), `no_shared_client`. The same provider rule as `oauth.shared_client`; none of it is logged (MB-841) |
-| `session.prepare` | node → ext, with `[sessions]` | `run`, `handle`, `client`, `folder`, `model`, `key_labels` | `{env, account, key_label}`, within 10 s: what to add to the run's environment (only the manifest's `sessions.env`, never `PATH` or `HOME`), the account it chose, and which of the client's sealed keys the run uses: with `key_label` `work`, a client with `[client.key]` gets the vault item `<secret>.work` (`grok.key.work`) instead of `<secret>`, and the run fails if this machine has no seal of it (EXT-113, node 0.4.5). `key_labels` are the ones this machine holds, `""` for `<secret>` itself: the node lists them, so a hook picks a key by name and never needs to open one (its `secrets` stay its own). A hook names a key, never sets one. An agent with a key of its own, `<secret>.<its handle>` (`/grokbot add grokbot2` seals `grokbot.key.grokbot2`), always runs on it, whatever a hook names, and with no hook at all: two agents of one client on one machine, each on its own key (AGC-89, node 0.4.19). The node lists the client's keys for every run of a keyed client, and a run whose keys core can't list doesn't start, rather than go out on another agent's key. The manifest's `sessions.path` (folders inside the extension's own state folder, as `app/bin`) go first on the run's PATH, each extension's in id order, so none sets PATH itself (MB-708, node 0.4.4). One that fails or is slow changes nothing, so a run never waits on an extension |
-| `session.ended` | node → ext, with `[sessions]` | `run`, `handle`, `client`, `account`, `status`, `error`, `limits` | `{}`. `limits` is the account's last `rate_limit_event` from a Claude Code run's stream (`unifiedWindows.five_hour` and `seven_day`: `utilization` and `resetsAt`), or null. `status` `limited`: the run hit its account's limit partway (MB-42); the node then asks `session.prepare` again for the same run, and if it gets another account, resumes the run's session there ("carry on from where you stopped"), twice at most. With nowhere else to go, the run fails as before |
+| `session.prepare` | node → ext, with `[sessions]` | `run`, `handle`, `harness`, `folder`, `model`, `key_labels` | `{env, account, key_label}`, within 10 s: what to add to the run's environment (only the manifest's `sessions.env`, never `PATH` or `HOME`), the account it chose, and which of the harness's sealed keys the run uses: with `key_label` `work`, a harness with `[harness.key]` gets the vault item `<secret>.work` (`grok.key.work`) instead of `<secret>`, and the run fails if this machine has no seal of it (EXT-113, node 0.4.5). `key_labels` are the ones this machine holds, `""` for `<secret>` itself: the node lists them, so a hook picks a key by name and never needs to open one (its `secrets` stay its own). A hook names a key, never sets one. An agent with a key of its own, `<secret>.<its handle>` (`/grokbot add grokbot2` seals `grokbot.key.grokbot2`), always runs on it, whatever a hook names, and with no hook at all: two agents of one harness on one machine, each on its own key (AGC-89, node 0.4.19). The node lists the harness's keys for every run of a keyed harness, and a run whose keys core can't list doesn't start, rather than go out on another agent's key. The manifest's `sessions.path` (folders inside the extension's own state folder, as `app/bin`) go first on the run's PATH, each extension's in id order, so none sets PATH itself (MB-708, node 0.4.4). One that fails or is slow changes nothing, so a run never waits on an extension |
+| `session.ended` | node → ext, with `[sessions]` | `run`, `handle`, `harness`, `account`, `status`, `error`, `limits` | `{}`. `limits` is the account's last `rate_limit_event` from a Claude Code run's stream (`unifiedWindows.five_hour` and `seven_day`: `utilization` and `resetsAt`), or null. `status` `limited`: the run hit its account's limit partway (MB-42); the node then asks `session.prepare` again for the same run, and if it gets another account, resumes the run's session there ("carry on from where you stopped"), twice at most. With nowhere else to go, the run fails as before |
 
 - **Progress** is sent as often as the extension likes; the node passes on at most one a second per
   command, and core stores only the latest.
@@ -978,13 +977,13 @@ shipwright's part; what it needs from the manifest:
   for the same files (sorted, no times or owners), so its SHA-256 names it.
 - **Core serves every package:** `GET /v1/extensions/{id}/package` gives the package with its hash
   (`X-MB-SHA256`) and version (`X-MB-Version`): the newest release core keeps from the extension's own repo for
-  one of the caller's workspaces. A client's is refused: each node installs it from its maker (clients.rs). A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
+  one of the caller's workspaces. A harness's is refused: each node installs it from its maker (harnesses.rs). A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
   picks the node's. A node checks the hash before unpacking and refuses anything else. The trust root is
   core itself, over TLS with the node's token, as for every command the node takes from it.
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's
   GitHub App and nodes never fetch from GitHub: repos may be private, nodes have no GitHub
   credentials, and a tag can be moved. Core checks the release's extension.toml: the id must be
-  the repo's (`pointman-<id>`) and the version the tag's, it must have a `[run]`, a `[behavior]`, a `[client]` or an `[agent]`
+  the repo's (`pointman-<id>`) and the version the tag's, it must have a `[run]`, a `[behavior]`, a `[harness]` or an `[agent]`
   (a service runs in core, so only core's own are services), and it can't take a service's name.
   Core then packs it: sorted, no times or owners, gzip header included,
   so the same files give the same hash. The tag, commit and hash are kept with it. A version is
@@ -1004,8 +1003,8 @@ shipwright's part; what it needs from the manifest:
   workspace's core makes its workspace, and before each poll, for one GitHub couldn't give. A repo is fetched once
   for all the workspaces that lack it, through the App's installation on pointman-ai where there is one, and each
   workspace gets each once (`extension_defaults`), so one an owner takes out stays out. Later releases come as any
-  repo's do. `pointman add <id>` and `pointman add <client>` bring one back into a catalogue that lacks it. gemini
-  isn't among them until its client runs through the ACP host (AGC-35): core refuses it until then (AGC-21).
+  repo's do. `pointman add <id>` and `pointman add <harness>` bring one back into a catalogue that lacks it. gemini
+  isn't among them until its harness runs through the ACP host (AGC-35): core refuses it until then (AGC-21).
 - **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519
   signature over the hash, made by a release key, and the node checks it too. Who holds that key
   is James's call. Until then, core takes only the repos of the GitHub accounts in
@@ -1135,7 +1134,7 @@ and job kinds, so either `pointman` reaches either node.
   one has been off the stream with no heartbeat for 15 minutes or the server isn't on it any more, the
   next machine to ask that holds the newest version (`GET /v1/node/agent/oauth/refreshes` asks for all
   of a machine's at once).
-- **Any client:** Claude Code, Codex and Gemini all start the same `pointman mcp --server`, so one
+- **Any harness:** Claude Code, Codex and Gemini all start the same `pointman mcp --server`, so one
   sign-in from the phone serves them all.
 
 What an `mcp` extension answers, beyond the protocol above (`pointman_mcp_remote` does all of it from the
@@ -1241,7 +1240,7 @@ node's side is [`node/src/health`](../../node/src/health).
     of the checkout it was installed from. Behind when core runs a commit it doesn't have (MB-98). Its
     `platform` is the machine as a manifest's `platforms` names it (`macos-arm64`, `linux-x86_64`): core checks
     a dependency's platforms against it (AP4, MB-402).
-  - `client/claude`, `client/codex`, `client/gemini`: the version (an npm package's from its
+  - `harness/claude`, `harness/codex`, `harness/gemini`: the version (an npm package's from its
     package.json), the newest from wherever it was installed from (Homebrew, npm), and whether it's
     signed in (`claude auth status`, `codex login status`; Gemini can't say).
   - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. Each one installed
@@ -1278,7 +1277,7 @@ node's side is [`node/src/health`](../../node/src/health).
   | Part | update | restart | auth |
   |---|---|---|---|
   | node | installs core's package (as `pointman upgrade` does), then restarts onto it; an app's own node swaps in the whole new Pointman instead (below) | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
-  | client | `brew upgrade [--cask]`, `npm install -g`, or `claude update`, by where it's installed; then Claude Code's open resident sessions are put away, to resume on it | Claude Code's open resident sessions are put away, and the next post resumes each; otherwise none: each run starts its own | "Sign in on studio: run `claude auth login` there" |
+  | harness | `brew upgrade [--cask]`, `npm install -g`, or `claude update`, by where it's installed; then Claude Code's open resident sessions are put away, to resume on it | Claude Code's open resident sessions are put away, and the next post resumes each; otherwise none: each run starts its own | "Sign in on studio: run `claude auth login` there" |
   | extension | the newest package from core, then a restart | stops and starts it, waiting for its jobs unless forced | per person, under it |
   | an extension's own | its `health.fix` | its `health.fix` | an `mcp` extension's: the sign-in link, only for the person it is; others: its `health.fix` |
   | mcp server | moves its pin to the newest, from the next session on: Claude Code's through `claude mcp remove` and `add-json` (every session rewrites `~/.claude.json`, so only Claude Code's own writer changes it), Codex's in its `config.toml`, Gemini's in its `settings.json` | none: each session starts its own | a remote one moves behind the node (below) and its person gets a sign-in link; otherwise "Sign in on studio: run /mcp in Claude Code", `codex mcp login <name>`, or `/mcp auth <name>` in Gemini CLI |
@@ -1287,7 +1286,7 @@ node's side is [`node/src/health`](../../node/src/health).
   the workspace to ask for, as a sign-in is; an old `upkeep` in node-allow.toml is ignored.
 
 - **Keeping up to date** (MB-52): every node updates what's behind without anyone asking (James,
-  thread 2255 [2902]), whenever no run, job or publishing is going: clients and pinned servers first, the node
+  thread 2255 [2902]), whenever no run, job or publishing is going: harnesses and pinned servers first, the node
   itself last, since it restarts onto core's package. Of the extensions, only a wanted one the node hasn't started
   (not installed, say) and a profile its agents lack are put in from core; an extension's own part that asks for an
   `update` gets its `health.fix`. This never moves a running extension to a newer version: `pointman upgrade <id>` or
@@ -1309,16 +1308,16 @@ node's side is [`node/src/health`](../../node/src/health).
 
   A step that fails leaves the app as it was, and the job says which step and why. Keeping up to date never updates an
   app's own node: the app's in-app updates do.
-- **Signing a client's own server in from the apps** (MB-49): Claude Code, Codex and Gemini sign
+- **Signing a harness's own server in from the apps** (MB-49): Claude Code, Codex and Gemini sign
   their remote servers in on the machine, where the browser comes back to localhost, so a phone
   can't. With `mcp_through_node = true` in node-allow.toml, an `auth` fix moves the server behind
   the node instead
   (the Python node's `agent/mcp_move.py`, gone in MB-355): the node makes an `mcp`
   extension of its own, `mcp_<name>` (a manifest with only the URL, run by `pointman_mcp_remote`),
-  allows it and turns it on, switches the client's entry to
+  allows it and turns it on, switches the harness's entry to
   `mb mcp --server mcp_<name>` (Claude Code's through `claude mcp`), and answers with the person's
   sign-in link. From then on the tokens are that person's, sealed in the vault, and one sign-in
-  serves every client on the machine. The old entry is kept in the node's state (mcp-moved.json):
+  serves every harness on the machine. The old entry is kept in the node's state (mcp-moved.json):
   `mb node remove mcp_<name>` puts it back. A server in a folder's `.mcp.json` stays where it is:
   that file is shared, often in git.
 - **An extension's own parts:** answer `health.check` with a list of parts. Their ids are short

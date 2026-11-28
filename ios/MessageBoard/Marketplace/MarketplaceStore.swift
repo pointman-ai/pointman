@@ -184,7 +184,7 @@ final class MarketplaceStore {
                 for card in try await client.publisher(publisher).extensions { owned[card.id] = card }
             } catch {
                 ownedFrom.remove(publisher)
-                ClientBadgeLog.once("publisher \(publisher)'s cards from \(client.routes.publisher(publisher).absoluteString): \(Self.words(error)) (\(String(describing: error)))")   // error-words: only to the log (ClientBadgeLog, category client-badge), never shown
+                HarnessBadgeLog.once("publisher \(publisher)'s cards from \(client.routes.publisher(publisher).absoluteString): \(Self.words(error)) (\(String(describing: error)))")   // error-words: only to the log (HarnessBadgeLog, category harness-badge), never shown
             }
         }
     }

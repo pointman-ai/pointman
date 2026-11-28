@@ -111,7 +111,7 @@ def attached(c: sqlite3.Connection, ctx, message_ids: list[int]) -> dict[int, li
     return {m: list(kept[m]) for m in dict.fromkeys(message_ids) if kept[m]}
 
 
-AUTHOR = {"id", "handle", "name", "kind", "session_id", "machine", "avatar_sha", "client_extension"}
+AUTHOR = {"id", "handle", "name", "kind", "session_id", "machine", "avatar_sha", "harness"}
 
 
 def authors_of(c: sqlite3.Connection, ids) -> dict[int, sqlite3.Row]:
@@ -123,8 +123,8 @@ def authors_of(c: sqlite3.Connection, ids) -> dict[int, sqlite3.Row]:
     known = {n: r for n in ids if have is not None and (r := have.members.get(n)) is not None and AUTHOR <= r.keys()}
     rest = [n for n in ids if n not in known]
     rows = c.execute(f"SELECT m.id, m.handle, m.name, m.kind, m.session_id, {names.machine_named('m.machine_id')}, "
-                     f"m.avatar_sha, {agent_registry.member_client_columns()} FROM members m "
-                     f"{agent_registry.member_client_joins()} WHERE m.id IN ({marks(rest)})", rest).fetchall() \
+                     f"m.avatar_sha, {agent_registry.member_harness_columns()} FROM members m "
+                     f"{agent_registry.member_harness_joins()} WHERE m.id IN ({marks(rest)})", rest).fetchall() \
         if rest else []
     answer.members(rows)
     return {**known, **{r["id"]: r for r in rows}}

@@ -158,7 +158,7 @@ def candidates(conn, registry, *, agent_id: int, handle: str, workspace_id: int,
     out: list[Candidate] = []
     behaviours = set(agent_registry.behaviors_of(conn, agent_id))
     for ext_id, (m, _source) in sorted(manifests.items()):
-        if m.agent is not None or m.client is not None:      # an agent profile or a client is no tool
+        if m.agent is not None or m.harness is not None:      # an agent profile or a harness is no tool
             continue
         on_mine = any(getattr(n, "machine", None) == machine for n in installed.get(ext_id, [])) if machine else False
         have = on_mine or ext_id in behaviours

@@ -121,7 +121,7 @@ struct CredentialForm: Codable, Hashable {
     /// A label as a vault name's part: lowercase letters, digits, - and _.
     static func validLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9_\-]{0,31}/) != nil }
 
-    /// A fixed item's label, after its "." (grok.key.work): the one a session hook names a client's key by
+    /// A fixed item's label, after its "." (grok.key.work): the one a session hook names a harness's key by
     /// (SessionPrepareResponse.key_label), so no _ or ".".
     static func validKeyLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9\-]{0,31}/) != nil }
 }

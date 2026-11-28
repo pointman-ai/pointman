@@ -11,8 +11,8 @@ summary = "What your agent does, in a sentence or two: it's on each agent's prof
 
 [agent]
 persona = "AGENT.md"
-clients = ["claude"]
-client = "claude"
+harnesses = ["claude"]
+harness = "claude"
 description = "What your agent does, in a sentence or two: it's on each agent's profile on the board, and in the marketplace."
 # Where its agents work, {name} each one's handle, unless a /spawn names a folder (the default)
 # folder = "~/agents/{name}"
