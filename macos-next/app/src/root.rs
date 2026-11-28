@@ -1066,7 +1066,10 @@ impl Root {
 
     /// A post's link, as Copy Link has it: in its channel, or in the thread it's a reply in.
     pub(crate) fn post_link(&self, channel: &str, post: &str) -> String {
-        links::post(channel, post, self.board.borrow().post_in_thread(post).as_deref())
+        // its own channel, not the one it shows in here (VEL-207: a link copied there named another)
+        let b = self.board.borrow();
+        let own = b.post_own_channel(post);
+        links::post(own.as_deref().unwrap_or(channel), post, b.post_in_thread(post).as_deref())
     }
 
     /// `tapped`: the person's (a tap, a key, a search result), which may ask core for what the board hasn't got. False:
@@ -4739,6 +4742,35 @@ mod tests {
         assert!(from < last, "up it");
         assert!(press(&root, cx, "j"));
         assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(from + 1), "j: down its posts");
+    }
+
+    /// VEL-207 (James [80945]): a side thread opened with another channel than its first post's (a link copied where it
+    /// showed, a mention, an Inbox row) names its post's own channel: its header said "in nic" over Bug megathread's post.
+    #[gpui::test]
+    fn a_side_thread_names_its_first_posts_own_channel(cx: &mut TestAppContext) {
+        use next_board::Board as _;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (own, root_post, other) = {
+            let mut b = fixture.borrow_mut();
+            let own = "ch_28818".to_string();
+            let post = b.posts(&own).last().expect("a post").id.clone();
+            b.add_side(&own, &post, 2, "james", |i| format!("reply {i}"));
+            let other = b.channels().into_iter().map(|c| c.id).find(|c| *c != own).expect("another channel");
+            (own, post, other)
+        };
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.update_in(cx, |r, window, cx| r.open_side(&other, &root_post, None, panels::SidePlace::Panel, false, window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let sides: Vec<String> = root.read_with(cx, |r, _| {
+            r.panels.held.values().filter_map(|p| match p { panels::Panel::Side(s) => Some(s.thread.clone()), _ => None }).chain(r.panels.inside.values().map(|s| s.thread.clone())).collect()
+        });
+        assert_eq!(sides, vec![own.clone()], "its post's own channel, not {}", other);
+        // and the post's link names it too
+        let link = root.read_with(cx, |r, _| r.post_link(&other, &root_post));
+        assert!(link.starts_with("pointman://channel/28818"), "{link}");
     }
 
     /// And a side thread inside its panel stays with it, with the keys: J and K step through its posts.

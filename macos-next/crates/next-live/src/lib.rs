@@ -2755,6 +2755,12 @@ impl Board for LiveBoard {
         None
     }
 
+    fn post_own_channel(&self, post: &str) -> Option<String> {
+        let st = self.shared.state.lock().unwrap();
+        let lists = st.posts.values().chain(st.sides.values().map(|s| &s.posts));
+        lists.flat_map(|ps| ps.iter()).find(|p| p.id == post).and_then(next_board::own_channel)
+    }
+
     fn post_in_thread(&self, post: &str) -> Option<String> {
         let st = self.shared.state.lock().unwrap();
         st.post_sides.get(post).cloned().or_else(|| {

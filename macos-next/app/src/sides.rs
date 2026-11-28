@@ -162,6 +162,10 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // its first post's own channel, when core has said it, whichever way it was opened (a link, a mention, an
+        // Inbox row): the header names it, and a stale or borrowed one named another (VEL-207, James [80945])
+        let own = self.board.borrow().post_own_channel(root);
+        let thread = own.as_deref().unwrap_or(thread);
         let focused = self.panels.focused_key();
         // already open: it comes forward
         let open = focused

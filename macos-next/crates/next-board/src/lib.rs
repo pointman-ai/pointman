@@ -1255,6 +1255,11 @@ pub trait Board {
     fn post_channel(&self, _post: &str) -> Option<String> {
         None
     }
+    /// the channel core says a post is in (`Post.channel`), once the board has the post; None when it hasn't, or core
+    /// didn't say: never the list it was found in, which can be another channel's (VEL-207)
+    fn post_own_channel(&self, _post: &str) -> Option<String> {
+        None
+    }
     /// the post whose side thread a post is in, once the board knows the post (GetPost's `in_thread`); None: in its
     /// thread's main stream, or not known yet
     fn post_in_thread(&self, _post: &str) -> Option<String> {
@@ -4026,6 +4031,10 @@ impl Board for FixtureBoard {
             .or_else(|| self.sides.iter().find(|(_, _, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _, _)| t.clone()))
     }
 
+    fn post_own_channel(&self, post: &str) -> Option<String> {
+        self.posts.iter().flat_map(|(_, ps)| ps.iter()).chain(self.sides.iter().flat_map(|(_, _, ps)| ps.iter())).find(|p| p.id == post).and_then(own_channel)
+    }
+
     fn post_in_thread(&self, post: &str) -> Option<String> {
         self.sides.iter().find(|(_, _, ps)| ps.iter().any(|p| p.id == post)).map(|(_, r, _)| r.clone()).or_else(|| {
             self.posts.iter().flat_map(|(_, ps)| ps.iter()).find(|p| p.id == post).and_then(|p| p.in_thread.as_option().map(|r| r.id.clone()))
@@ -4825,6 +4834,11 @@ pub fn is_dm(c: &Channel) -> bool {
     c.kind.to_i32() == 2
 }
 
+/// The channel core says a post is in (`Post.channel`), when it says one.
+pub fn own_channel(p: &Post) -> Option<String> {
+    p.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty())
+}
+
 /// A post's text, for a row and the accessibility tree: its text blocks, and a word for the others.
 pub fn post_text(p: &Post) -> String {
     use crate::types::pointman::v1::__buffa::oneof::block::Family as F;
@@ -4865,6 +4879,19 @@ pub fn stored_preview(p: &Post) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// VEL-207 (cairn's review): a post shown in another channel's list (James's, in nic's) names the channel core gives
+    /// it, not the list's.
+    #[test]
+    fn a_posts_channel_is_its_own_not_the_list_its_in() {
+        let mut b = FixtureBoard::new();
+        let shown: Post = serde_json::from_value(serde_json::json!({"id": "post_990001", "channel": {"id": "ch_607"}, "blocks": []})).unwrap();
+        let (list, ps) = b.posts.first_mut().expect("a channel's list");
+        let list = list.clone();
+        std::sync::Arc::make_mut(ps).push(shown);
+        assert_ne!(list, "ch_607");
+        assert_eq!(b.post_own_channel("post_990001").as_deref(), Some("ch_607"), "its own, not {list}'s");
+    }
     use super::*;
 
     /// A spawn card's preview is core's stored status line, as a live board's last post reads; text is itself.
