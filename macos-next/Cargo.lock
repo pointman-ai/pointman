@@ -3961,6 +3961,7 @@ dependencies = [
  "next-ui",
  "qrcodegen",
  "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]

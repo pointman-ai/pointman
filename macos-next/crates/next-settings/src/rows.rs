@@ -81,6 +81,10 @@ pub struct Data {
     pub agents: crate::agents::Here,
     /// VEL-105 step 5b, dd-termapp: where terminals can open on this Mac, Pointman's own pane first (Board::terminal_apps)
     pub terminal_apps: Vec<next_board::TerminalApp>,
+    /// EXT-190: the installed extensions' own pages, after the built-in ones (ext_pages.rs)
+    pub ext_pages: Vec<crate::ext_pages::ExtPage>,
+    /// and your settings their rows show, by key, as the board has them (unset ones aren't here)
+    pub config: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// Settings › Advanced › Test board as the app opened it at launch (the settings file's `[test_board] url`; next-live's
@@ -116,6 +120,9 @@ impl gpui::Global for Updates {}
 impl Data {
     pub fn of(board: &dyn Board) -> Data {
         let terminals = board.terminals();
+        let extensions = board.extensions();
+        let ext_pages = crate::ext_pages::pages(&extensions);
+        let config = crate::ext_pages::keys(&ext_pages).into_iter().filter_map(|k| Some((k.clone(), board.config_value(&k)?))).collect();
         Data {
             me: board.me(),
             profile: board.profile(),
@@ -124,7 +131,7 @@ impl Data {
             apps: board.apps(),
             nodes: board.nodes(),
             machine_keys: board.machine_keys(),
-            extensions: board.extensions(),
+            extensions,
             trace_days: board.trace_days(),
             owns_workspace: board.owns_workspace() == Some(true),
             secrets: board.secrets(),
@@ -161,6 +168,8 @@ impl Data {
             account: Default::default(),
             agents: Default::default(),
             terminal_apps: board.terminal_apps(),
+            ext_pages,
+            config,
         }
     }
 
@@ -332,25 +341,32 @@ pub fn slid(at: f32, least: f64) -> f64 {
     stepped(least + f64::from(at.clamp(0., 1.)) * (1. - least), 0, least)
 }
 
-/// What a slider row changes, by its id: its key in your settings and the least it goes to.
-pub fn slider(id: &str) -> Option<(&'static str, f64)> {
-    match id {
-        "terminals.opacity" => Some((next_board::TERMINAL_OPACITY_KEY, next_board::LEAST_OPACITY)),
-        "appearance.pane-opacity" => Some((next_board::PANES_OPACITY_KEY, next_board::LEAST_OPACITY)),
-        "appearance.pane-blur" => Some((next_board::PANES_BLUR_KEY, 0.)),
-        "appearance.vignette" => Some((next_board::VIGNETTE_KEY, 0.)),
-        _ => None,
-    }
+/// What a slider row changes, by its id: its key in your settings and the least it goes to. An extension page's
+/// (EXT-190) from its key's schema.
+pub fn slider(data: &Data, id: &str) -> Option<(String, f64)> {
+    let (key, least) = match id {
+        "terminals.opacity" => (next_board::TERMINAL_OPACITY_KEY, next_board::LEAST_OPACITY),
+        "appearance.pane-opacity" => (next_board::PANES_OPACITY_KEY, next_board::LEAST_OPACITY),
+        "appearance.pane-blur" => (next_board::PANES_BLUR_KEY, 0.),
+        "appearance.vignette" => (next_board::VIGNETTE_KEY, 0.),
+        id => {
+            let s = crate::ext_pages::setting(data, id)?;
+            let crate::ext_pages::Control::Slider { least } = s.control else { return None };
+            return Some((s.key, least));
+        }
+    };
+    Some((key.to_string(), least))
 }
 
-/// A slider's value as `data` reads it, and set while it moves, by its row's id.
-pub fn slider_value<'a>(data: &'a mut Data, id: &str) -> Option<&'a mut f64> {
-    match id {
-        "terminals.opacity" => Some(&mut data.terminal_config.opacity),
-        "appearance.pane-opacity" => Some(&mut data.look_config.opacity),
-        "appearance.pane-blur" => Some(&mut data.look_config.blur),
-        "appearance.vignette" => Some(&mut data.look_config.vignette),
-        _ => None,
+/// A slider's value set in `data` while it moves, by its row's id: the built-in row's and an extension page's with the
+/// same key are one value (EXT-190).
+pub fn set_slider_value(data: &mut Data, id: &str, value: f64) {
+    let Some((key, _)) = slider(data, id) else { return };
+    match crate::ext_pages::built_in_number(data, &key) {
+        Some(at) => *at = value,
+        None => {
+            data.config.insert(key, serde_json::json!(value));
+        }
     }
 }
 
@@ -911,6 +927,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             let who = if data.owns_workspace || data.trace_days.is_none() { "" } else { " The workspace's owners and admins change it." };
             out.push(Row::note(&format!("After this long, agents' runs lose their words and logs: prompts, replies, thinking, tool calls and results. Their shape stays: tools, timings, tokens and cost.{who}")));
         }
+        Page::Extension(i) => crate::ext_pages::rows(data, i as usize, &mut out),
         Page::Advanced => {
             out.push(Row::section("Connection"));
             let c = &data.connection;

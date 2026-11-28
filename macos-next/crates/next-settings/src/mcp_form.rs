@@ -726,6 +726,11 @@ impl SettingsView {
 
     /// Return on a text field: the keys type in it.
     pub fn start_typing(&mut self, id: &str, cx: &mut Context<Self>) {
+        // EXT-190: an extension page's field is its own
+        if id.starts_with(crate::ext_pages::PREFIX) {
+            self.ext_start_typing(id, cx);
+            return;
+        }
         let Some(form) = self.mcp.form.as_mut() else { return };
         // VEL-105 step 4: New Secret…'s value types in its masked field, what's typed there kept
         if id == NEW_VALUE {
@@ -1156,8 +1161,11 @@ impl SettingsView {
     pub(crate) fn field_el(&self, ix: usize, field: Kind, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Kind::Field { title, value, placeholder, mono } = field else { return div().into_any_element() };
         let id = self.rows.get(ix).and_then(|r| r.id.clone()).unwrap_or_default();
-        let typing = self.typing_in() == Some(id.as_str());
-        let words: AnyElement = if typing {
+        let ext = self.ext_typing() == Some(id.as_str());
+        let typing = ext || self.typing_in() == Some(id.as_str());
+        let words: AnyElement = if ext {
+            div().flex_1().min_w_0().child(self.ext_field.clone()).into_any_element()
+        } else if typing {
             div().flex_1().min_w_0().child(if id == NEW_VALUE { self.mcp.value.clone() } else { self.mcp.field.clone() }).into_any_element()
         } else if value.is_empty() {
             div().flex_1().min_w_0().truncate().text_color(p.faint).child(placeholder).into_any_element()

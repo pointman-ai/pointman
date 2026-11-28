@@ -167,6 +167,12 @@ message Extension {
   optional Profile profile = 25;
   // A harness: npm's package, where its newest version is said.
   optional string npm = 26;
+  // Its page in Settings (EXT-190): the settings it shows, in order; unset when it declares no [settings_page].
+  optional SettingsPage settings_page = 27;
+  message SettingsPage {
+    string title = 1;          // "Ambient"; the extension's name when the manifest gives none
+    repeated string keys = 2;  // an app.* key in settings/app.toml, or a property of its own `settings`
+  }
 
   enum Kind {
     KIND_UNSPECIFIED = 0;

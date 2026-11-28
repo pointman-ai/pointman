@@ -21,6 +21,8 @@ pub mod mcp_form;
 // dd-security (VEL-105 step 3): Privacy & Security's machine keys and vault
 pub mod security;
 pub mod pages;
+// EXT-190: an installed extension's own page, after the built-in ones
+pub mod ext_pages;
 pub mod rows;
 pub mod storage;
 pub mod today_edit;
@@ -46,7 +48,7 @@ use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role, Toggled};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
-use pages::{Item, Page};
+use pages::{Hit, Item, Page};
 use rows::{Data, Kind, Row, RowButton, Tone};
 
 // this screen's node ids: 150,000-159,999
@@ -141,7 +143,7 @@ pub struct SettingsView {
     stop: Option<usize>,
     side: Side,
     search: Entity<TextInput>,
-    hits: Vec<&'static Item>,
+    hits: Vec<Hit>,
     found: usize,
     recording: Option<Recording>,
     /// why the last press while recording can't be the action's
@@ -179,6 +181,11 @@ pub struct SettingsView {
     sys: next_theme::SystemWindow,
     /// when a click outside last closed it, and whose: a click on its own button just then closes it, not opens it again
     menu_closed: Option<(usize, std::time::Instant)>,
+    /// EXT-190: an extension page's text field: the input, the row it types for (by its id) while it does, and whether
+    /// it takes the keys once it's drawn
+    ext_field: Entity<TextInput>,
+    ext_typing: Option<String>,
+    ext_focus: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -295,6 +302,16 @@ impl SettingsView {
             }),
         ];
         subs.extend(mcp_subs);
+        // EXT-190: an extension page's field: Return, ↑ and ↓ keep what's typed, Esc leaves it as it was
+        let ext_field = cx.new(|cx| TextInput::new(cx, "").plain());
+        subs.push(cx.subscribe(&ext_field, |v: &mut SettingsView, _, k: &next_ui::text_input::MenuKey, cx| {
+            use next_ui::text_input::MenuKey;
+            match k {
+                MenuKey::Accept | MenuKey::Down => v.ext_leave_field(true, 1, cx),
+                MenuKey::Up => v.ext_leave_field(true, -1, cx),
+                MenuKey::Cancel => v.ext_leave_field(false, 0, cx),
+            }
+        }));
         let settings = Settings::load_from(&file);
         let mut keys = Keys::builtin();
         keys.adopt(&board.borrow().your_keys());
@@ -335,6 +352,9 @@ impl SettingsView {
             focus: cx.focus_handle(),
             focus_pages: false,
             mcp,
+            ext_field,
+            ext_typing: None,
+            ext_focus: false,
             opens_then: if cx.has_global::<OpensThen>() { Some(cx.remove_global::<OpensThen>().0) } else { None },
             _subs: subs,
         };
@@ -458,8 +478,21 @@ impl SettingsView {
         &self.settings
     }
 
-    pub fn hits(&self) -> Vec<&'static str> {
-        self.hits.iter().map(|i| i.id).collect()
+    pub fn hits(&self) -> Vec<String> {
+        self.hits.iter().map(|i| i.id.clone()).collect()
+    }
+
+    /// A page's title: a built-in page's own, an extension's as its page says it (EXT-190).
+    pub fn page_title(&self, page: Page) -> String {
+        match page {
+            Page::Extension(i) => self.data.ext_pages.get(i as usize).map_or_else(|| page.title().to_string(), |p| p.title.clone()),
+            p => p.title().to_string(),
+        }
+    }
+
+    /// Every page in the sidebar's order: the built-in ones, then the extensions' (EXT-190).
+    pub fn all_pages(&self) -> Vec<Page> {
+        Page::with(self.data.ext_pages.len())
     }
 
     /// the stop the keys are on: its id
@@ -555,10 +588,8 @@ impl SettingsView {
         let now = self.data.awake.now;
         self.data.awake = awake::Here { now, offset: awake::tz_offset(now), ..here };
         // the opacity shows as it moves until it's saved; the editor follows your order changed elsewhere
-        if let Some((id, v)) = &self.opacity_moving
-            && let Some(at) = rows::slider_value(&mut self.data, id)
-        {
-            *at = *v;
+        if let Some((id, v)) = &self.opacity_moving {
+            rows::set_slider_value(&mut self.data, id, *v);
         }
         if let Some(e) = self.editing.as_mut() {
             e.order.follow(&self.data.today_sections);
@@ -589,6 +620,10 @@ impl SettingsView {
             self.agents_show();
         }
         self.drop_mcp(cx);
+        // EXT-190: a field being typed in on the page left goes as it was
+        if page != self.page {
+            self.ext_leave_field(false, 0, cx);
+        }
         self.page = page;
         self.side = Side::Pages;
         self.rebuild(true);
@@ -615,7 +650,7 @@ impl SettingsView {
 
     /// The page `by` along (⌃Tab, ⌃⇧Tab, ↑↓ in the sidebar).
     pub fn step_page(&mut self, by: i32, cx: &mut Context<Self>) {
-        self.show(self.page.step(by), cx);
+        self.show(self.page.step_in(by, self.data.ext_pages.len()), cx);
     }
 
     /// Into the page: its first stop.
@@ -978,6 +1013,15 @@ impl SettingsView {
                 }
             }
             Some(id) if id.starts_with("mcp.edit.") => self.mcp_choose(id, k, cx),
+            // EXT-190: an extension page's choice, its word written to its key
+            Some(id) if id.starts_with(ext_pages::PREFIX) => {
+                if let Some(s) = ext_pages::setting(&self.data, id)
+                    && let Some(v) = ext_pages::choice_value(&s, k)
+                    && ext_pages::value(&self.data, &s) != v
+                {
+                    self.send_config(&s.key, v, cx);
+                }
+            }
             // VEL-105 step 5b, dd-termapp
             Some("terminals.app") => {
                 let (apps, now) = rows::terminal_app_choices(&self.data, &self.settings);
@@ -1001,6 +1045,51 @@ impl SettingsView {
         cx.notify();
     }
 
+    // ---- EXT-190: an extension page's text field
+
+    /// The extension page's field the keys type in, by its row's id.
+    pub fn ext_typing(&self) -> Option<&str> {
+        self.ext_typing.as_deref()
+    }
+
+    /// Return on an extension page's field: the keys type in it, from its words now.
+    pub fn ext_start_typing(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.iter().find(|r| r.id.as_deref() == Some(id)) else { return };
+        let Kind::Field { value, placeholder, .. } = row.kind.clone() else { return };
+        self.ext_typing = Some(id.to_string());
+        self.ext_field.update(cx, |f, cx| {
+            f.set_text(&value, cx);
+            f.set_placeholder(&placeholder, cx);
+            f.set_menu_open(true);
+        });
+        self.ext_focus = true;
+        cx.notify();
+    }
+
+    /// Out of the field: `keep` writes what's typed to its key (empty: back to its default; a number's field that
+    /// isn't one says so and keeps nothing), then the keys go `by` rows on.
+    pub fn ext_leave_field(&mut self, keep: bool, by: i32, cx: &mut Context<Self>) {
+        let Some(id) = self.ext_typing.take() else { return };
+        let text = self.ext_field.read(cx).value().to_string();
+        self.ext_field.update(cx, |f, cx| {
+            f.set_menu_open(false);
+            f.set_text("", cx);
+        });
+        self.focus_pages = true;
+        if keep && let Some(s) = ext_pages::setting(&self.data, &id) {
+            match ext_pages::typed_value(&s, &text) {
+                Some(v) if Some(&v) != self.data.config.get(&s.key).or(Some(&serde_json::Value::Null)) => self.send_config(&s.key, v, cx),
+                Some(_) => {}
+                None => self.status = Some(format!("{} takes a number", s.title)),
+            }
+        }
+        self.rebuild(false);
+        if by != 0 {
+            self.move_stop(by, cx);
+        }
+        cx.notify();
+    }
+
     /// The terminal opacity moved (←→, the tree): shown at once, and saved once it rests, so held keys are one change.
     pub fn set_opacity(&mut self, value: f64, cx: &mut Context<Self>) {
         self.set_slider("terminals.opacity", value, cx);
@@ -1009,19 +1098,17 @@ impl SettingsView {
     /// A slider moved (←→, the tree), by its row's id: the terminal's or the panes' opacity, or the vignette. Shown at once,
     /// and saved once it rests, so held keys are one change (OpacityRow, VignetteRow).
     pub fn set_slider(&mut self, id: &str, value: f64, cx: &mut Context<Self>) {
-        let Some((_, least)) = rows::slider(id) else { return };
+        let Some((_, least)) = rows::slider(&self.data, id) else { return };
         let value = rows::stepped(value, 0, least);
         if let Some((was, v)) = self.opacity_moving.take()
             && was != id
-            && let Some((key, _)) = rows::slider(&was)
+            && let Some((key, _)) = rows::slider(&self.data, &was)
         {
             // another slider's move, still resting: saved now, not lost
-            self.send_config(key, serde_json::json!(v), cx);
+            self.send_config(&key, serde_json::json!(v), cx);
         }
         self.opacity_moving = Some((id.to_string(), value));
-        if let Some(at) = rows::slider_value(&mut self.data, id) {
-            *at = value;
-        }
+        rows::set_slider_value(&mut self.data, id, value);
         self.rebuild(false);
         self.opacity_moves += 1;
         let moves = self.opacity_moves;
@@ -1039,9 +1126,9 @@ impl SettingsView {
 
     fn save_opacity(&mut self, cx: &mut Context<Self>) {
         if let Some((id, v)) = self.opacity_moving.take()
-            && let Some((key, _)) = rows::slider(&id)
+            && let Some((key, _)) = rows::slider(&self.data, &id)
         {
-            self.send_config(key, serde_json::json!(v), cx);
+            self.send_config(&key, serde_json::json!(v), cx);
         }
     }
 
@@ -1177,6 +1264,12 @@ impl SettingsView {
         match id {
             Some(id) if id.starts_with("mcp.edit.") => {
                 self.mcp_toggle(id, on, cx);
+            }
+            // EXT-190: an extension page's switch, written to its key
+            Some(id) if id.starts_with(ext_pages::PREFIX) => {
+                if let Some(s) = ext_pages::setting(&self.data, id) {
+                    self.send_config(&s.key, serde_json::json!(on), cx);
+                }
             }
             Some("keys.vim") => self.set_vim(on, cx),
             // this Mac's own, on its own layer (Swift's setMacUpdates)
@@ -1378,8 +1471,8 @@ impl SettingsView {
 
     fn searched(&mut self, cx: &mut Context<Self>) {
         let q = self.query(cx);
-        let hits = pages::search(&q);
-        if hits.iter().map(|i| i.id).ne(self.hits.iter().map(|i| i.id)) {
+        let hits = pages::search_with(&q, &ext_pages::hits(&self.data));
+        if hits.iter().map(|i| &i.id).ne(self.hits.iter().map(|i| &i.id)) {
             self.found = 0;
         }
         self.hits = hits;
@@ -1387,16 +1480,21 @@ impl SettingsView {
     }
 
     fn go_found(&mut self, cx: &mut Context<Self>) {
-        if let Some(item) = self.hits.get(self.found).copied() {
-            self.go(item, cx);
+        if let Some(hit) = self.hits.get(self.found).cloned() {
+            self.go_hit(&hit, cx);
         }
     }
 
     /// A search's pick: its page, then its row, the keys on it.
     pub fn go(&mut self, item: &Item, cx: &mut Context<Self>) {
+        self.go_hit(&Hit::from(item), cx);
+    }
+
+    /// The same for any search's find, an extension page's setting too.
+    pub fn go_hit(&mut self, item: &Hit, cx: &mut Context<Self>) {
         self.set_query("", cx);
         self.show(item.page, cx);
-        let ix = self.rows.iter().position(|r| r.id.as_deref() == Some(item.id)).or_else(|| self.stops().first().copied());
+        let ix = self.rows.iter().position(|r| r.id.as_deref() == Some(item.id.as_str())).or_else(|| self.stops().first().copied());
         if let Some(ix) = ix {
             self.select(ix, cx);
         }
@@ -1439,6 +1537,14 @@ impl SettingsView {
         // VEL-105 step 4: Agents' menu, list and question; ⌫ on a held-back agent (agents.rs)
         if let Some(handled) = self.agents_key(&s, cx) {
             return handled;
+        }
+        // EXT-190: an extension page's field has the keys while it's typed in (its ↩ ↑ ↓ Esc come as its MenuKey)
+        if self.ext_typing.is_some() {
+            if self.ext_field.focus_handle(cx).is_focused(window) {
+                return false;
+            }
+            // it let go of the keys some other way (a click): what's typed is kept
+            self.ext_leave_field(true, 0, cx);
         }
         // the GitHub sheet, a removal's question, the MCP server form and its field (mcp_form.rs)
         if let Some(handled) = self.mcp_key(&s, window, cx) {
@@ -1594,11 +1700,20 @@ impl SettingsView {
                 col = col.child(div().pl(pt(Space::XS)).child(self.page_row(*page, &p, cx)));
             }
         }
+        // EXT-190: the installed extensions' pages, a group of their own after Advanced
+        let all = self.all_pages();
+        let extensions = &all[Page::ALL.len()..];
+        if !extensions.is_empty() {
+            col = col.child(div().ml(pt(Space::XS + Space::S)).mr(pt(Space::S)).my(pt(Space::XS)).h(px(1.)).bg(p.edge));
+        }
+        for page in extensions {
+            col = col.child(div().pl(pt(Space::XS)).child(self.page_row(*page, &p, cx)));
+        }
         col.into_any_element()
     }
 
     fn page_row(&self, page: Page, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let i = Page::ALL.iter().position(|x| *x == page).unwrap_or(0);
+        let i = self.all_pages().iter().position(|x| *x == page).unwrap_or(0);
         let picked = self.page == page;
         let keyed = picked && self.side == Side::Pages;
         let waiting = self.data.waiting(page);
@@ -1648,7 +1763,7 @@ impl SettingsView {
                 .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(page.title()))
                 .into_any_element()
         } else {
-            div().truncate().child(page.title()).into_any_element()
+            div().truncate().child(self.page_title(page)).into_any_element()
         };
         let brand = brand_mark(p);
         // SettingsView.swift:215-238: the keys' highlight while they're in the list, the secondary's tint once they've
@@ -1711,7 +1826,7 @@ impl SettingsView {
             col = col.child(div().p(pt(Space::S)).text_color(p.dim).child("Nothing called that"));
         }
         for (i, item) in self.hits.iter().enumerate() {
-            let item: &'static Item = item;
+            let hit = item.clone();
             col = col.child(
                 div()
                     .id(("settings-result", i))
@@ -1732,11 +1847,11 @@ impl SettingsView {
                             .flex_col()
                             .gap(pt(1.))
                             .min_w_0()
-                            .child(div().truncate().child(item.title))
-                            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(item.page.title())),
+                            .child(div().truncate().child(item.title.clone()))
+                            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(item.page_title.clone())),
                     )
                     .on_click(cx.listener(move |v, _, window, cx| {
-                        v.go(item, cx);
+                        v.go_hit(&hit, cx);
                         window.focus(&v.focus);
                     })),
             );
@@ -2437,13 +2552,17 @@ impl Render for SettingsView {
         }
         if self.titled != Some(self.page) {
             self.titled = Some(self.page);
-            window.set_window_title(self.page.title());
+            window.set_window_title(&self.page_title(self.page));
         }
         if self.focus_pages {
             self.focus_pages = false;
             window.focus(&self.focus);
         }
         self.mcp_focus(window, cx);
+        if self.ext_focus {
+            self.ext_focus = false;
+            window.focus(&self.ext_field.focus_handle(cx));
+        }
         if window.focused(cx).is_none() {
             window.focus(&self.focus);
         }
@@ -2501,7 +2620,7 @@ impl Render for SettingsView {
                             .typed(TypeStyle::Title2, &p)
                             .font_weight(FontWeight::BOLD)
                             .child(track(&self.rects, A_TITLE))
-                            .child(self.page.title()),
+                            .child(self.page_title(self.page)),
                     )
                     .child(
                         div()
@@ -2787,11 +2906,12 @@ impl Screen for SettingsView {
             let mut pages = Node::new(Role::List);
             pages.set_label("Settings pages");
             let mut ids = vec![];
-            for (i, page) in Page::ALL.iter().enumerate() {
+            for (i, page) in self.all_pages().iter().enumerate() {
                 let id = A_PAGE0 + i as u64;
                 let mut n = Node::new(Role::ListItem);
                 let waiting = self.data.waiting(*page);
-                n.set_label(if waiting > 0 { format!("{}, {waiting} waiting", page.title()) } else { page.title().to_string() });
+                let title = self.page_title(*page);
+                n.set_label(if waiting > 0 { format!("{title}, {waiting} waiting") } else { title });
                 n.set_selected(*page == self.page);
                 n.add_action(A11yAction::Click);
                 bounds(&mut n, &rects, id);
@@ -2812,7 +2932,7 @@ impl Screen for SettingsView {
             for (i, item) in self.hits.iter().enumerate() {
                 let id = A_RESULT0 + i as u64;
                 let mut n = Node::new(Role::ListItem);
-                n.set_label(format!("{}, {}", item.title, item.page.title()));
+                n.set_label(format!("{}, {}", item.title, item.page_title));
                 n.set_selected(i == self.found);
                 n.add_action(A11yAction::Click);
                 bounds(&mut n, &rects, id);
@@ -2826,14 +2946,14 @@ impl Screen for SettingsView {
         }
 
         let mut title = Node::new(Role::Heading);
-        title.set_label(self.page.title());
+        title.set_label(self.page_title(self.page));
         bounds(&mut title, &rects, A_TITLE);
         nodes.push((NodeId(A_TITLE), title));
         kids.push(NodeId(A_TITLE));
 
         // the page's rows that were drawn this frame
         let mut body = Node::new(Role::Group);
-        body.set_label(format!("{} settings", self.page.title()));
+        body.set_label(format!("{} settings", self.page_title(self.page)));
         let mut drawn: Vec<usize> = rects
             .keys()
             .filter(|k| (A_ROW0..A_BTN0).contains(*k))
@@ -3166,12 +3286,12 @@ impl Screen for SettingsView {
                 self.side = Side::Search;
                 cx.notify();
             }
-            (i, A11yAction::Click) if (A_PAGE0..A_PAGE0 + Page::ALL.len() as u64).contains(&i) => {
-                self.show(Page::ALL[(i - A_PAGE0) as usize], cx)
+            (i, A11yAction::Click) if (A_PAGE0..A_PAGE0 + self.all_pages().len() as u64).contains(&i) => {
+                self.show(self.all_pages()[(i - A_PAGE0) as usize], cx)
             }
             (i, A11yAction::Click) if (A_RESULT0..A_THEME0).contains(&i) => {
-                if let Some(item) = self.hits.get((i - A_RESULT0) as usize).copied() {
-                    self.go(item, cx);
+                if let Some(hit) = self.hits.get((i - A_RESULT0) as usize).cloned() {
+                    self.go_hit(&hit, cx);
                 }
             }
             (i, A11yAction::Click) if (A_THEME0..A_OPTION0).contains(&i) => {
@@ -3274,6 +3394,14 @@ impl Screen for SettingsView {
                     (Kind::Field { .. }, A11yAction::SetValue) => {
                         self.select(ix, cx);
                         let id = row.id.clone().unwrap_or_default();
+                        // EXT-190: an extension page's field: its words written to its key at once
+                        if let Some(s) = ext_pages::setting(&self.data, &id) {
+                            match ext_pages::typed_value(&s, &value.unwrap_or_default()) {
+                                Some(v) => self.send_config(&s.key, v, cx),
+                                None => self.status = Some(format!("{} takes a number", s.title)),
+                            }
+                            return true;
+                        }
                         // New Secret…'s value: into its masked field, never the form
                         if id == mcp_form::NEW_VALUE {
                             self.set_new_value(&value.unwrap_or_default(), cx);

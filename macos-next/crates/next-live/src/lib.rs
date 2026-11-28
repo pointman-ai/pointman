@@ -2733,6 +2733,10 @@ impl Board for LiveBoard {
         config_writes::set_config(&self.shared, &self.client, values)
     }
 
+    fn config_value(&self, key: &str) -> Option<serde_json::Value> {
+        self.shared.state.lock().unwrap().config.as_ref()?.values.get(key).cloned()
+    }
+
     fn controlled(&self) -> next_board::controlled::Controlled {
         self.shared.state.lock().unwrap().controlled.clone()
     }

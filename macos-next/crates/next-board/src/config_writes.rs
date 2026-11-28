@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::writes::Back;
 use crate::{
-    FixtureBoard, KEYS_PREFIX, LINKS_KEY, LinksOpen, LookConfig, MAC_UPDATES_KEY, OnExit, PANES_BAR_KEY, PANES_BLUR_KEY, PANES_OPACITY_KEY, TERMINAL_ON_EXIT_KEY,
+    EXT_PREFIX, FixtureBoard, KEYS_PREFIX, LINKS_KEY, LinksOpen, LookConfig, MAC_UPDATES_KEY, OnExit, PANES_BAR_KEY, PANES_BLUR_KEY, PANES_OPACITY_KEY, TERMINAL_ON_EXIT_KEY,
     TERMINAL_OPACITY_KEY, TERMINAL_THEME_AUTO, TERMINAL_THEME_KEY, TODAY_KEY, TerminalConfig, VIGNETTE_KEY, today_from_config,
 };
 
@@ -49,6 +49,8 @@ pub struct Shown {
     /// your keys: each `app.keys.<id>` that's a list, its strings (Keys.swift's `keys(_:for:)`; anything else is the
     /// action's own keys)
     pub keys: std::collections::HashMap<String, Vec<String>>,
+    /// EXT-190: your extensions' own settings, `app.ext.<id>.<key>`, as they come (an extension's Settings page)
+    pub ext: std::collections::BTreeMap<String, Value>,
 }
 
 impl Shown {
@@ -69,6 +71,7 @@ impl Shown {
                 .filter(|(k, _)| k.starts_with(KEYS_PREFIX))
                 .filter_map(|(k, v)| Some((k.clone(), v.as_array()?.iter().filter_map(|t| Some(t.as_str()?.to_string())).collect())))
                 .collect(),
+            ext: values.iter().filter(|(k, _)| k.starts_with(EXT_PREFIX)).map(|(k, v)| (k.clone(), v.clone())).collect(),
         }
     }
 
@@ -89,6 +92,7 @@ impl Shown {
             crate::arranged::BLOCKED_KEY => Value::from(self.panes_blocked.clone()),
             // not set: null, so a refused first key is taken off again
             k if k.starts_with(KEYS_PREFIX) => self.keys.get(k).map_or(Value::Null, |l| Value::from(l.clone())),
+            k if k.starts_with(EXT_PREFIX) => self.ext.get(k).cloned().unwrap_or(Value::Null),
             _ => return None,
         })
     }
@@ -119,6 +123,14 @@ impl Shown {
                 }
                 None => {
                     self.keys.remove(k);
+                }
+            },
+            k if k.starts_with(EXT_PREFIX) => match read.ext.get(k) {
+                Some(v) => {
+                    self.ext.insert(k.to_string(), v.clone());
+                }
+                None => {
+                    self.ext.remove(k);
                 }
             },
             _ => {}
@@ -194,6 +206,7 @@ impl FixtureBoard {
             panes_agents: crate::arranged::fixture_agents(),
             panes_blocked: crate::arranged::fixture_blocked(),
             keys: self.your_keys.clone(),
+            ext: self.ext_config.clone(),
         }
     }
 
@@ -204,6 +217,7 @@ impl FixtureBoard {
         self.look_config = s.look_config;
         self.mac_updates = s.mac_updates;
         self.your_keys = s.keys;
+        self.ext_config = s.ext;
         crate::arranged::fixture_agents_set(s.panes_agents);
         crate::arranged::fixture_blocked_set(s.panes_blocked);
         self.changes += 1;
@@ -309,6 +323,22 @@ mod tests {
             (LinksOpen::Pane, crate::TODAY_DEFAULT.map(String::from).to_vec(), TerminalConfig::default(), true));
         assert_eq!(b.acts().len(), 2, "a call for every device's layer, one for this Mac's: {:?}", b.acts());
         assert!(b.acts()[0].contains("app.links.open=null") && b.acts()[1] == "UpdateConfig on=mac-m4 app.mac.updates=null", "{:?}", b.acts());
+    }
+
+    #[test]
+    fn an_extensions_own_setting_is_kept_as_it_comes_and_read_by_its_key() {
+        let mut b = FixtureBoard::new();
+        assert_eq!(b.config_value("app.ext.ambient.movie"), None, "not set");
+        set(&mut b, "app.ext.ambient.movie", json!("/m/rain.mp4")).unwrap();
+        assert_eq!(b.config_value("app.ext.ambient.movie"), Some(json!("/m/rain.mp4")));
+        assert_eq!(b.acts(), [r#"UpdateConfig app.ext.ambient.movie="/m/rain.mp4""#], "on every device's layer");
+        assert_eq!(b.config_value(PANES_BLUR_KEY), Some(json!(0.0)), "a built-in one reads as its row shows it");
+        set(&mut b, "app.ext.ambient.movie", Value::Null).unwrap();
+        assert_eq!(b.config_value("app.ext.ambient.movie"), None, "null takes it off");
+        b.refuse_writes(Some("no"));
+        set(&mut b, "app.ext.ambient.movie", json!("/m/sea.mp4")).unwrap();
+        assert_eq!(b.take_refused(), ["Couldn't save that: no"]);
+        assert_eq!(b.config_value("app.ext.ambient.movie"), None, "put back");
     }
 
     #[test]

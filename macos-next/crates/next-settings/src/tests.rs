@@ -1901,3 +1901,126 @@ fn the_keep_awake_launch_shows_the_times_editor_and_a_change_keeps_the_place(cx:
     assert!(there, "↑ onto the page's first row: the page's top, not {top:?}");
     assert_eq!(edge, None, "↑ onto the page's first row: no line under the title");
 }
+
+// ---- EXT-190: an installed extension's own page
+
+/// The fixture with ambient installed, its page showing Appearance's two panes' settings and its own movie, scene and
+/// sound.
+fn with_ambient() -> (std::rc::Rc<std::cell::RefCell<FixtureBoard>>, SharedBoard) {
+    let mut f = FixtureBoard::new();
+    let page = serde_json::json!({"title": "Ambient", "keys": ["app.panes.opacity", "app.panes.blur", "movie", "scene", "sound"]});
+    f.extensions.push(ext_pages::ambient(page));
+    shared(f)
+}
+
+/// The view on `board`, not in a window.
+fn open_on(cx: &mut TestAppContext, name: &str, board: SharedBoard) -> Entity<SettingsView> {
+    let file = scratch_file(name);
+    ensure(&file);
+    std::fs::write(&file, "").unwrap();
+    cx.update(|cx| next_theme::install(cx, "night"));
+    cx.update(|cx| view_with(board, file, cx))
+}
+
+#[gpui::test]
+fn no_extension_page_unless_one_declares_it(cx: &mut TestAppContext) {
+    let (v, _) = open(cx, "ext-none", "");
+    v.read_with(cx, |v, _| assert_eq!(v.all_pages(), Page::ALL.to_vec(), "the fixture's extensions declare none"));
+}
+
+#[gpui::test]
+fn ambients_page_comes_after_advanced_with_its_rows(cx: &mut TestAppContext) {
+    let (_, board) = with_ambient();
+    let v = open_on(cx, "ext-page", board);
+    v.update(cx, |v, cx| {
+        assert_eq!(v.all_pages().last(), Some(&Page::Extension(0)));
+        assert_eq!(v.page_title(Page::Extension(0)), "Ambient");
+        v.show(Page::Advanced, cx);
+        v.step_page(1, cx);
+        assert_eq!(v.page(), Page::Extension(0), "⌃Tab from Advanced");
+        v.step_page(1, cx);
+        assert_eq!(v.page(), Page::Account, "and round");
+        v.step_page(-1, cx);
+        let ids: Vec<_> = v.rows().iter().filter_map(|r| r.id.clone()).collect();
+        assert_eq!(ids, ["ext.ambient.app.panes.opacity", "ext.ambient.app.panes.blur", "ext.ambient.movie", "ext.ambient.scene", "ext.ambient.sound"]);
+        // a search lands on its row
+        v.set_query("scene", cx);
+        assert_eq!(v.hits(), vec!["ext.ambient.scene"]);
+        v.go_found(cx);
+        assert_eq!((v.page(), v.stop_id()), (Page::Extension(0), Some("ext.ambient.scene")));
+    });
+}
+
+#[gpui::test]
+fn its_app_rows_are_appearances_own_values(cx: &mut TestAppContext) {
+    let (fixture, board) = with_ambient();
+    let v = open_on(cx, "ext-shared", board.clone());
+    let value = |v: &SettingsView, id: &str| match &v.rows()[stop_of(v, id)].kind {
+        Kind::Slider { value, .. } => *value,
+        k => panic!("{k:?}"),
+    };
+    // moved on ambient's page: saved to app.panes.blur, and Appearance's Pane blur shows it
+    v.update(cx, |v, cx| {
+        v.show(Page::Extension(0), cx);
+        v.enter_page(cx);
+        v.select(stop_of(v, "ext.ambient.app.panes.blur"), cx);
+        assert!(v.change(1, cx));
+        assert!(v.change(1, cx));
+        assert_eq!(value(v, "ext.ambient.app.panes.blur"), 0.1, "shown as it moves");
+    });
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(fixture.borrow().acts(), ["UpdateConfig app.panes.blur=0.1"], "once it rests, to the built-in key");
+    assert_eq!(board.borrow().look_config().blur, 0.1);
+    v.update(cx, |v, cx| {
+        v.show(Page::Appearance, cx);
+        assert_eq!(value(v, "appearance.pane-blur"), 0.1, "Appearance's slider has it");
+        // and the other way: Appearance's Pane opacity moved shows on ambient's page
+        v.enter_page(cx);
+        v.select(stop_of(v, "appearance.pane-opacity"), cx);
+        assert!(v.change(-1, cx));
+        v.show(Page::Extension(0), cx);
+        assert_eq!(value(v, "ext.ambient.app.panes.opacity"), 0.95, "while it moves too");
+    });
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some("UpdateConfig app.panes.opacity=0.95"));
+    v.read_with(cx, |v, _| assert_eq!(value(v, "ext.ambient.app.panes.opacity"), 0.95));
+}
+
+#[gpui::test]
+fn its_own_rows_write_app_ext_ambient_keys(cx: &mut TestAppContext) {
+    let (fixture, board) = with_ambient();
+    let v = open_on(cx, "ext-writes", board.clone());
+    v.update(cx, |v, cx| {
+        let notifications = v.settings().notifications;
+        v.show(Page::Extension(0), cx);
+        v.enter_page(cx);
+        // the switch
+        v.select(stop_of(v, "ext.ambient.sound"), cx);
+        v.activate(None, cx);
+        assert!(matches!(v.rows()[stop_of(v, "ext.ambient.sound")].kind, Kind::Toggle { on: true, .. }));
+        assert_eq!(v.settings().notifications, notifications, "not the notifications' switch");
+        // the choice: its word, not its title
+        v.select(stop_of(v, "ext.ambient.scene"), cx);
+        assert!(v.change(1, cx));
+        assert!(matches!(&v.rows()[stop_of(v, "ext.ambient.scene")].kind, Kind::Choice { current: 1, .. }));
+        // the field: typed, then Return; Esc leaves it as it was
+        v.select(stop_of(v, "ext.ambient.movie"), cx);
+        v.activate(None, cx);
+        assert_eq!(v.ext_typing(), Some("ext.ambient.movie"));
+        v.ext_field.update(cx, |f, cx| f.set_text("/m/rain.mp4", cx));
+        v.ext_leave_field(true, 0, cx);
+        assert!(matches!(&v.rows()[stop_of(v, "ext.ambient.movie")].kind, Kind::Field { value, .. } if value == "/m/rain.mp4"));
+        v.activate(None, cx);
+        v.ext_field.update(cx, |f, cx| f.set_text("/m/sea.mp4", cx));
+        v.ext_leave_field(false, 0, cx);
+        assert_eq!(v.ext_typing(), None);
+    });
+    assert_eq!(fixture.borrow().acts(), [
+        "UpdateConfig app.ext.ambient.sound=true",
+        r#"UpdateConfig app.ext.ambient.scene="sea""#,
+        r#"UpdateConfig app.ext.ambient.movie="/m/rain.mp4""#,
+    ]);
+    assert_eq!(board.borrow().config_value("app.ext.ambient.movie"), Some(serde_json::json!("/m/rain.mp4")), "what the backdrop reads");
+}

@@ -12,6 +12,9 @@ pub enum Page {
     Machines,
     Security,
     Advanced,
+    /// EXT-190: an installed extension's own page, after Advanced: the `n`th of `Data::ext_pages` (ext_pages.rs), its id,
+    /// title and rows from there
+    Extension(u8),
 }
 
 use Page::*;
@@ -36,6 +39,8 @@ impl Page {
             Machines => "machines",
             Security => "security",
             Advanced => "advanced",
+            // its own is `ext.<extension>` (ExtPage::id)
+            Extension(_) => "extension",
         }
     }
 
@@ -50,6 +55,8 @@ impl Page {
             Machines => "Machines",
             Security => "Privacy & Security",
             Advanced => "Advanced",
+            // its own is its page's (ExtPage::title)
+            Extension(_) => "Extension",
         }
     }
 
@@ -65,6 +72,7 @@ impl Page {
             Machines => "desktopcomputer",
             Security => "lock",
             Advanced => "slider.horizontal.3",
+            Extension(_) => "puzzlepiece",
         }
     }
 
@@ -87,9 +95,20 @@ impl Page {
 
     /// The page `by` along in the sidebar, round at the ends (⌃Tab, ⌃⇧Tab).
     pub fn step(self, by: i32) -> Page {
-        let n = Page::ALL.len() as i32;
-        let i = Page::ALL.iter().position(|p| *p == self).unwrap_or(0) as i32;
-        Page::ALL[(i + by).rem_euclid(n) as usize]
+        self.step_in(by, 0)
+    }
+
+    /// The same with `extensions` extensions' pages after the built-in ones (EXT-190).
+    pub fn step_in(self, by: i32, extensions: usize) -> Page {
+        let all = Page::with(extensions);
+        let n = all.len() as i32;
+        let i = all.iter().position(|p| *p == self).unwrap_or(0) as i32;
+        all[(i + by).rem_euclid(n) as usize]
+    }
+
+    /// Every page in the sidebar's order with `extensions` extensions' pages after the built-in ones.
+    pub fn with(extensions: usize) -> Vec<Page> {
+        Page::ALL.iter().copied().chain((0..extensions.min(u8::MAX as usize)).map(|i| Extension(i as u8))).collect()
     }
 }
 
@@ -149,6 +168,22 @@ pub const ITEMS: &[Item] = &[
     item("advanced.about", "About Pointman Next", Advanced, "version build gpui"),
 ];
 
+/// A search's find: a built-in item, or a setting on an extension's page (EXT-190), with its page's title.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub id: String,
+    pub title: String,
+    pub page: Page,
+    pub page_title: String,
+    pub words: String,
+}
+
+impl From<&Item> for Hit {
+    fn from(i: &Item) -> Hit {
+        Hit { id: i.id.into(), title: i.title.into(), page: i.page, page_title: i.page.title().into(), words: i.words.into() }
+    }
+}
+
 fn words(s: &str) -> Vec<String> {
     s.to_lowercase()
         .split(|c: char| !c.is_alphanumeric() && c != '.' && c != '_')
@@ -160,16 +195,22 @@ fn words(s: &str) -> Vec<String> {
 /// The items that match `query`: each of its words starts a word of the item's title, its page's or its words (or
 /// sits inside a dotted one, as `keys` in `app.keys`). Those whose title matches come first.
 pub fn search(query: &str) -> Vec<&'static Item> {
+    let found = search_with(query, &[]);
+    found.iter().filter_map(|h| ITEMS.iter().find(|i| i.id == h.id)).collect()
+}
+
+/// The same among the built-in items and `more` (the extensions' pages' settings, after them).
+pub fn search_with(query: &str, more: &[Hit]) -> Vec<Hit> {
     let asked = words(query);
     if asked.is_empty() {
         return vec![];
     }
     let matches = |have: &[String]| asked.iter().all(|a| have.iter().any(|h| h.starts_with(a) || (h.contains('.') && h.contains(a))));
-    let by_title: Vec<&Item> = ITEMS.iter().filter(|i| matches(&words(i.title))).collect();
-    let rest: Vec<&Item> = ITEMS
-        .iter()
-        .filter(|i| !by_title.contains(i) && matches(&words(&format!("{} {} {}", i.title, i.page.title(), i.words))))
-        .collect();
+    let all: Vec<Hit> = ITEMS.iter().map(Hit::from).chain(more.iter().cloned()).collect();
+    let (by_title, rest): (Vec<Hit>, Vec<Hit>) = all
+        .into_iter()
+        .filter(|i| matches(&words(&format!("{} {} {}", i.title, i.page_title, i.words))))
+        .partition(|i| matches(&words(&i.title)));
     by_title.into_iter().chain(rest).collect()
 }
 

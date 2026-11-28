@@ -2,9 +2,10 @@
 //! see-through, and the theme's sky drawn over it at your Pane opacity (`app.panes.opacity`, the one transparency
 //! setting, as each panel's), so the picture shows behind every column and panel alike.
 //!
-//! Read once at launch (the board's `app.backdrop.*` replaces them once the trial is kept), from the settings file's
-//! `[backdrop]` table, or from the environment, which wins:
-//! - `movie` / `POINTMAN_NEXT_BACKDROP=<movie>`: the file; unset or empty, the window is as it always was.
+//! The movie is the environment's (`POINTMAN_NEXT_BACKDROP=<movie>`), else your `app.ext.ambient.movie` (the ambient
+//! extension's own setting, set on its page in Settings: EXT-190), else the settings file's `[backdrop] movie`; none of
+//! them, or empty, and the window is as it always was. The environment and the file are read once at launch; your
+//! setting is followed as it changes (`set_movie`, then `follow` swaps the movie under the window).
 //!
 //! How much it blurs is your Pane blur (`app.panes.blur`, built in beside Pane opacity), changed live: a Gaussian blur
 //! by Core Image, up to `MOST_BLUR` points.
@@ -48,25 +49,60 @@ pub fn set_blur(blur: f64) {
     apply_blur();
 }
 
-/// This launch's backdrop, if it has one.
-pub fn current() -> Option<&'static Backdrop> {
-    static B: OnceLock<Option<Backdrop>> = OnceLock::new();
+/// The ambient extension's movie among your settings (EXT-190: its page in Settings writes it).
+pub const MOVIE_KEY: &str = "app.ext.ambient.movie";
+
+/// This launch's environment's movie and the settings file's, read once: (environment, file).
+fn launch() -> &'static (Option<Backdrop>, Option<Backdrop>) {
+    static B: OnceLock<(Option<Backdrop>, Option<Backdrop>)> = OnceLock::new();
     B.get_or_init(|| {
         let file: Option<toml::Table> = std::fs::read_to_string(next_theme::settings::path())
             .ok()
             .and_then(|t| t.parse::<toml::Table>().ok())
             .and_then(|t| t.get("backdrop")?.as_table().cloned());
-        let v = |env: &str, key: &str| {
-            std::env::var(env).ok().or_else(|| file.as_ref()?.get(key).map(|v| v.as_str().map_or(v.to_string(), str::to_string)))
-        };
-        from(v("POINTMAN_NEXT_BACKDROP", "movie").as_deref())
+        let in_file = file.as_ref().and_then(|f| f.get("movie")).map(|v| v.as_str().map_or(v.to_string(), str::to_string));
+        (from(std::env::var("POINTMAN_NEXT_BACKDROP").ok().as_deref()), from(in_file.as_deref()))
     })
-    .as_ref()
+}
+
+/// Which movie: the environment's, else your setting's, else the file's.
+pub fn chosen(env: Option<&Backdrop>, setting: Option<&Backdrop>, file: Option<&Backdrop>) -> Option<Backdrop> {
+    env.or(setting).or(file).cloned()
+}
+
+/// Your `app.ext.ambient.movie` as the board has it now (None: not set, or not words): the window follows it.
+pub fn set_movie(setting: Option<&serde_json::Value>) {
+    let b = from(setting.and_then(serde_json::Value::as_str));
+    SETTING.with(|s| *s.borrow_mut() = b);
+}
+
+/// The movie the window should show now.
+pub fn current() -> Option<Backdrop> {
+    let (env, file) = launch();
+    SETTING.with(|s| chosen(env.as_ref(), s.borrow().as_ref(), file.as_ref()))
+}
+
+thread_local! {
+    /// your setting's movie (`set_movie`)
+    static SETTING: std::cell::RefCell<Option<Backdrop>> = const { std::cell::RefCell::new(None) };
+    /// the movie under the window now (`attach`), None: none
+    static SHOWN: std::cell::RefCell<Option<Backdrop>> = const { std::cell::RefCell::new(None) };
 }
 
 /// How much of the sky the root draws: all of it with no backdrop, else your Pane opacity, as each panel draws.
 pub fn sky_opacity(panes: f64) -> f32 {
-    current().map_or(1., |_| panes as f32)
+    SHOWN.with(|s| s.borrow().as_ref().map_or(1., |_| panes as f32))
+}
+
+/// The window shows the movie `current` says, as it changes: the old one goes, the new one comes (each draw asks;
+/// nothing's done while it's the same).
+pub fn follow(window: &mut gpui::Window) {
+    let want = current();
+    if SHOWN.with(|s| *s.borrow() == want) {
+        return;
+    }
+    detach(window);
+    attach(window);
 }
 
 #[cfg(target_os = "macos")]
@@ -79,13 +115,6 @@ pub fn attach(window: &mut gpui::Window) {
     };
     use objc2_foundation::{NSArray, NSString, NSURL};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use std::cell::RefCell;
-
-    thread_local! {
-        /// the player, its looper and its view, kept for the window's life
-        static KEPT: RefCell<Option<(Retained<AVQueuePlayer>, Retained<AVPlayerLooper>, Retained<NSView>)>> =
-            const { RefCell::new(None) };
-    }
 
     let Some(b) = current() else { return };
     let Some(m) = MainThreadMarker::new() else { return };
@@ -120,8 +149,28 @@ pub fn attach(window: &mut gpui::Window) {
         player.play();
         KEPT.with(|k| *k.borrow_mut() = Some((player, looper, view)));
     }
+    SHOWN.with(|s| *s.borrow_mut() = Some(b));
     apply_blur();
 }
+
+/// The movie under the window goes, and the window is solid again.
+#[cfg(target_os = "macos")]
+fn detach(window: &mut gpui::Window) {
+    let Some((player, _looper, view)) = KEPT.with(|k| k.borrow_mut().take()) else {
+        SHOWN.with(|s| *s.borrow_mut() = None);
+        return;
+    };
+    // SAFETY: on the main thread, as every draw is
+    unsafe { player.pause() };
+    view.removeFromSuperview();
+    LAYER.with(|l| *l.borrow_mut() = None);
+    HAS.with(|h| h.set(None));
+    SHOWN.with(|s| *s.borrow_mut() = None);
+    window.set_background_appearance(gpui::WindowBackgroundAppearance::Opaque);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn detach(_: &mut gpui::Window) {}
 
 /// The movie's layer gets the radius your Pane blur asks for, when it differs from the one it has.
 #[cfg(target_os = "macos")]
@@ -160,6 +209,13 @@ pub fn attach(_: &mut gpui::Window) {}
 thread_local! {
     /// the movie's layer, which the blur goes on
     static LAYER: std::cell::RefCell<Option<objc2::rc::Retained<objc2_av_foundation::AVPlayerLayer>>> = const { std::cell::RefCell::new(None) };
+    /// the player, its looper and its view, while a movie shows
+    #[allow(clippy::type_complexity)]
+    static KEPT: std::cell::RefCell<Option<(
+        objc2::rc::Retained<objc2_av_foundation::AVQueuePlayer>,
+        objc2::rc::Retained<objc2_av_foundation::AVPlayerLooper>,
+        objc2::rc::Retained<objc2_app_kit::NSView>,
+    )>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -171,6 +227,28 @@ mod tests {
         assert_eq!(from(None), None);
         assert_eq!(from(Some("  ")), None);
         assert_eq!(from(Some("/m.mp4")), Some(Backdrop { movie: PathBuf::from("/m.mp4") }));
+    }
+
+    #[test]
+    fn the_environment_wins_then_your_setting_then_the_file() {
+        let b = |m: &str| from(Some(m));
+        let (env, setting, file) = (b("/env.mp4"), b("/setting.mp4"), b("/file.mp4"));
+        assert_eq!(chosen(env.as_ref(), setting.as_ref(), file.as_ref()), env);
+        assert_eq!(chosen(None, setting.as_ref(), file.as_ref()), setting, "app.ext.ambient.movie over the file's");
+        assert_eq!(chosen(None, None, file.as_ref()), file, "the file's keeps working");
+        assert_eq!(chosen(None, None, None), None);
+    }
+
+    #[test]
+    fn your_setting_is_followed_as_it_changes() {
+        set_movie(Some(&serde_json::json!("/m/rain.mp4")));
+        assert_eq!(SETTING.with(|s| s.borrow().clone()), from(Some("/m/rain.mp4")));
+        set_movie(Some(&serde_json::json!("  ")));
+        assert_eq!(SETTING.with(|s| s.borrow().clone()), None, "empty: none");
+        set_movie(Some(&serde_json::json!(3)));
+        assert_eq!(SETTING.with(|s| s.borrow().clone()), None, "not words: none");
+        set_movie(None);
+        assert_eq!(SETTING.with(|s| s.borrow().clone()), None);
     }
 
     #[test]

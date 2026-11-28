@@ -415,6 +415,9 @@ pub const TODAY_KEY: &str = "app.today.sections";
 pub const MAC_UPDATES_KEY: &str = "app.mac.updates";
 /// your keys: `app.keys.<id>` is an action's keys, a list ([]: none), as the Swift app keeps them (Keys.swift)
 pub const KEYS_PREFIX: &str = "app.keys.";
+/// EXT-190: an extension's own settings among yours, `app.ext.<extension>.<key>`: its Settings page writes them, and
+/// what it drives reads them (ambient's movie, the app's backdrop.rs).
+pub const EXT_PREFIX: &str = "app.ext.";
 /// Today's sections when you haven't said (TodayPage.defaultOrder)
 pub const TODAY_DEFAULT: [&str; 4] = ["rings", "needs_you", "todos", "done"];
 
@@ -1358,6 +1361,11 @@ pub trait Board {
     fn set_config(&mut self, _values: Vec<(String, Value)>) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// EXT-190: one of your settings as it reads now, by its key, whatever it is (`app.panes.blur`, an extension's
+    /// `app.ext.<id>.<key>`): what an extension's Settings page shows. None: not set, or a board that has none.
+    fn config_value(&self, _key: &str) -> Option<Value> {
+        None
+    }
 
     // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
 
@@ -2257,6 +2265,8 @@ pub struct FixtureBoard {
     pub mac_updates: bool,
     /// your `app.keys.*` (`set_config` changes them)
     pub your_keys: std::collections::HashMap<String, Vec<String>>,
+    /// EXT-190: your extensions' own settings (`app.ext.<id>.<key>`), as set here
+    pub ext_config: std::collections::BTreeMap<String, Value>,
     /// this Mac's name as core says it (GetConfig's `device`), whose layer `app.mac.updates` goes on; None: not said
     pub config_device: Option<String>,
     /// a test's: the first load never comes, as a live board's offline or signed out (links from outside wait: VEL-95)
@@ -2617,7 +2627,7 @@ impl FixtureBoard {
             .collect();
         let context = vec![("ch_28818".to_string(), response_of(PLANNING)), ("ch_17421".to_string(), response_of(UPDATES)),
             ("ch_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0, inbox_left: vec![], inbox_read: vec![],
+        FixtureBoard { channels, groups, projects, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), ext_config: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0, inbox_left: vec![], inbox_read: vec![],
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -4007,6 +4017,10 @@ impl Board for FixtureBoard {
 
     fn set_config(&mut self, values: Vec<(String, Value)>) -> Result<(), String> {
         self.write_config(values)
+    }
+
+    fn config_value(&self, key: &str) -> Option<Value> {
+        self.shown().value(key).filter(|v| !v.is_null())
     }
 
     fn controlled(&self) -> controlled::Controlled {
