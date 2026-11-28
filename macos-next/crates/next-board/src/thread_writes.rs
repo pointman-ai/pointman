@@ -170,6 +170,16 @@ pub const ALERT_ROWS: usize = 8;
 /// An alert's line at most (James [80520]: "keeping the message quite short so it fits nicely").
 pub const ALERT_CHARS: usize = 44;
 
+/// Each alert's item in its badge's menu, by its place in the list (sheepgpt [80580]: two alike lines each open their
+/// own post).
+pub const ALERT_RUNS: [&str; ALERT_ROWS] =
+    ["side.alert0", "side.alert1", "side.alert2", "side.alert3", "side.alert4", "side.alert5", "side.alert6", "side.alert7"];
+
+/// The alert an item's run names: its place in the list.
+pub fn alert_at(run: &str) -> Option<usize> {
+    ALERT_RUNS.iter().position(|r| *r == run)
+}
+
 /// An alert's line in its badge's menu: "name: message…", cut at [`ALERT_CHARS`].
 pub fn alert_line(a: &Alert) -> String {
     let line = format!("{}: {}", a.author, crate::preview_line(&a.words));
@@ -428,6 +438,15 @@ mod tests {
 
     fn board() -> FixtureBoard {
         FixtureBoard::new()
+    }
+
+    /// VEL-200: each place in a badge's menu has its own run, and that run names its place.
+    #[test]
+    fn each_alert_has_its_own_run() {
+        for (i, run) in ALERT_RUNS.iter().enumerate() {
+            assert_eq!(alert_at(run), Some(i));
+        }
+        assert_eq!(alert_at("side.open"), None);
     }
 
     /// VEL-200: a badge's menu line is "name: message", its first line only, cut short with an ellipsis.

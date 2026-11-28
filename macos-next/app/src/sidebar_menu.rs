@@ -263,11 +263,11 @@ impl Root {
     /// mentions of you while it shows @N, else its new posts; one opens, two or more are a menu at `at`
     /// (`row_menu_frame`). False: it has no badge.
     pub(super) fn open_alerts(&mut self, channel: &str, at: Point<Pixels>) -> bool {
-        let counts = self.board.borrow().channel(channel).map(|c| (c.mentions > 0, c.unread > 0));
-        let Some((mentions, _)) = counts.filter(|(m, u)| *m || *u) else { return false };
+        let counts = self.board.borrow().channel(channel).map(|c| (c.mentions, c.unread));
+        let Some((mentions, unread)) = counts.filter(|(m, u)| *m > 0 || *u > 0) else { return false };
         self.lists.menu = None;
-        self.board.borrow_mut().find_alerts(channel, mentions);
-        self.lists.alerts = Some((channel.to_string(), at));
+        self.board.borrow_mut().find_alerts(channel, mentions > 0);
+        self.lists.alerts = Some((channel.to_string(), at, if mentions > 0 { mentions } else { unread }));
         true
     }
 
@@ -326,7 +326,7 @@ impl Root {
             // the badge's posts, "name: message…" each, then Open Channel under a line
             Scope::Alerts(_) => {
                 let mut items: Vec<(String, &'static str, bool)> =
-                    self.lists.alert_items.iter().take(tw::ALERT_ROWS).map(|a| (tw::alert_line(a), "side.alert", false)).collect();
+                    self.lists.alert_items.iter().zip(tw::ALERT_RUNS).map(|(a, run)| (tw::alert_line(a), run, false)).collect();
                 if let Some(last) = items.last_mut() {
                     last.2 = true;
                 }
@@ -344,17 +344,11 @@ impl Root {
             Scope::Group(g) => Target::Group(g.clone()),
             Scope::Alerts(c) => {
                 let items = std::mem::take(&mut self.lists.alert_items);
-                match run {
-                    "side.alert" => {
-                        if let Some(a) = items.iter().find(|a| tw::alert_line(a) == words) {
-                            self.open_link(&format!("pm:post:{}", a.post), cx);
-                        }
-                    }
-                    "side.open" => {
-                        self.open_place(Place::Channel(c.clone()));
-                        self.area = super::Area::List;
-                    }
-                    _ => {}
+                if let Some(a) = tw::alert_at(run).and_then(|i| items.get(i)) {
+                    self.open_link(&format!("pm:post:{}", a.post), cx);
+                } else if run == "side.open" {
+                    self.open_place(Place::Channel(c.clone()));
+                    self.area = super::Area::List;
                 }
                 cx.notify();
                 return;
@@ -861,10 +855,43 @@ mod tests {
         assert!(items.len() >= 3 && items.len() <= tw::ALERT_ROWS + 1, "{items:?}");
         assert_eq!(items.last().map(|i| i.0.as_str()), Some("Open Channel"));
         assert!(items.iter().all(|(w, _, _)| w.chars().count() <= tw::ALERT_CHARS && (w == "Open Channel" || w.contains(": "))), "{items:?}");
-        let first = items[0].0.clone();
-        root.update_in(cx, |r, window, cx| r.side_menu_run(&menu.scope, "side.alert", &first, window, cx));
+        let run = items[0].1;
+        root.update_in(cx, |r, window, cx| r.side_menu_run(&menu.scope, run, window, cx));
         draw(cx);
         root.read_with(cx, |r, _| assert!(r.lists.menu.is_none() && r.lists.alert_items.is_empty(), "closed, its post opened"));
+    }
+
+    /// VEL-200 (sheepgpt [80580]): two alerts that read the same each open their own post, and the menu takes the keys:
+    /// ↓ moves its highlight, ↩ opens the highlighted post, Esc closes it.
+    #[gpui::test]
+    fn alike_alerts_open_their_own_post_from_the_keys(cx: &mut TestAppContext) {
+        let (root, cx, f) = window(cx);
+        let posts = f.borrow().posts("ch_17421");
+        assert!(posts.len() >= 2, "a channel with two posts");
+        let alike = |p: &next_board::Post| tw::Alert { post: p.id.clone(), author: "velocity".into(), words: "the same words".into() };
+        let open = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |r, cx| {
+                r.lists.alert_items = vec![alike(&posts[0]), alike(&posts[1])];
+                r.lists.menu = Some(RowMenu { thread: String::new(), at: gpui::point(px(40.), px(120.)), scope: Scope::Alerts("ch_17421".into()), unread: false });
+                r.lists.hi = Some(0);
+                cx.notify();
+            });
+        };
+        let key = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, k: &str| {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.row_menu_key(&gpui::Keystroke::parse(k).unwrap(), window, cx)))
+        };
+        open(&root, cx);
+        let items = root.read_with(cx, |r, _| r.side_menu_items(&Scope::Alerts("ch_17421".into())));
+        assert_eq!(items[0].0, items[1].0, "they read the same");
+        assert_ne!(items[0].1, items[1].1, "each its own run");
+        assert!(key(&root, cx, "down"));
+        assert!(key(&root, cx, "enter"));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"));
+        assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(1), "the second alert's post, not the first");
+        open(&root, cx);
+        assert!(key(&root, cx, "escape"));
+        assert!(root.read_with(cx, |r, _| r.lists.menu.is_none()), "Esc closes it");
     }
 
     fn group_name(f: &Fixture, channel: &str) -> Option<String> {

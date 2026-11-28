@@ -135,8 +135,9 @@ pub struct Lists {
     pub undo: Option<super::sidebar_menu::Undo>,
     /// a workflow link's workflow, opened in the Workflows panel (which is, once it's true) when it has come
     pub workflow: Option<(String, bool)>,
-    /// a sidebar badge's channel and where its menu opens, while core finds the posts behind it (VEL-200)
-    pub alerts: Option<(String, Point<Pixels>)>,
+    /// a sidebar badge's channel, where its menu opens and the count it showed, while core finds the posts behind it
+    /// (VEL-200)
+    pub alerts: Option<(String, Point<Pixels>, i32)>,
     /// the posts behind the badge whose menu is open, newest first
     pub alert_items: Vec<tw::Alert>,
 }
@@ -871,18 +872,21 @@ impl Root {
             cx.notify();
         }
         // a sidebar badge's posts: one opens, two or more are its menu (VEL-200)
-        if let Some((channel, at)) = self.lists.alerts.clone() {
+        if let Some((channel, at, count)) = self.lists.alerts.clone() {
             let found = self.board.borrow_mut().take_alerts(&channel);
             if let Some(found) = found {
                 self.lists.alerts = None;
                 match found {
                     Ok(v) if v.is_empty() => self.status = tw::NO_ALERTS.into(),
-                    Ok(v) if v.len() == 1 => {
+                    // straight to it only when the badge said 1: fewer found than it said is still the menu (sheepgpt [80580])
+                    Ok(v) if v.len() == 1 && count <= 1 => {
                         self.open_link(&format!("pm:post:{}", v[0].post), cx);
                     }
+                    // the newest highlighted, so @ then ↩ opens it
                     Ok(v) => {
                         self.lists.alert_items = v;
                         self.lists.menu = Some(RowMenu { thread: String::new(), at, scope: Scope::Alerts(channel), unread: false });
+                        self.lists.hi = Some(0);
                     }
                     Err(why) => self.status = why,
                 }

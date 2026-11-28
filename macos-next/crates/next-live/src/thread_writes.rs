@@ -214,6 +214,9 @@ pub(crate) fn find_mention(shared: &Arc<Shared>, client: &Client, channel: &str)
     });
 }
 
+/// The most pages of unread mentions read for a badge's menu (200 each).
+const MENTION_PAGES: usize = 10;
+
 /// Asks core for the posts behind a channel's badge (VEL-200): its unread mentions of you (each read for its author
 /// and words, at once), else its newest posts by others, as many as it has new; what they come to waits in
 /// `Kept::alerts`.
@@ -229,12 +232,24 @@ pub(crate) fn find_alerts(shared: &Arc<Shared>, client: &Client, channel: &str, 
     send_work(shared, client, Work::Run {
         run: Box::new(move |_, c| {
             let posts: Vec<pb::Post> = if mentions {
-                let got: Value = call(c, "ListUnreadMentions", json!({"channel": {"id": ch}, "page": {"limit": 50}}))?;
-                let mut ids: Vec<String> = got.get("unreadMentions").and_then(Value::as_array).into_iter().flatten()
-                    .filter_map(|m| m.pointer("/post/id").and_then(Value::as_str).map(str::to_string)).collect();
-                // core's are oldest first: the newest, as the menu lists them
-                ids.reverse();
-                ids.truncate(most);
+                // core's are oldest first: every page, then the newest (sheepgpt [80580]: one page of 50 left the
+                // newest out), at most MENTION_PAGES of them
+                let mut ids: Vec<String> = vec![];
+                let mut after: Option<String> = None;
+                for _ in 0..MENTION_PAGES {
+                    let mut page = json!({"limit": 200});
+                    if let Some(a) = &after {
+                        page["after"] = json!(a);
+                    }
+                    let got: Value = call(c, "ListUnreadMentions", json!({"channel": {"id": ch}, "page": page}))?;
+                    ids.extend(got.get("unreadMentions").and_then(Value::as_array).into_iter().flatten()
+                        .filter_map(|m| m.pointer("/post/id").and_then(Value::as_str).map(str::to_string)));
+                    after = got.pointer("/page/next").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string);
+                    if after.is_none() {
+                        break;
+                    }
+                }
+                let ids: Vec<String> = ids.into_iter().rev().take(most).collect();
                 std::thread::scope(|s| {
                     let reads: Vec<_> = ids.iter().map(|id| {
                         let c = c.clone();
@@ -243,7 +258,8 @@ pub(crate) fn find_alerts(shared: &Arc<Shared>, client: &Client, channel: &str, 
                     reads.into_iter().filter_map(|r| r.join().ok()?.ok()?.post.into_option()).collect()
                 })
             } else {
-                let got: pb::ListPostsResponse = call(c, "ListPosts", json!({"channel": {"id": ch}, "order": "ORDER_NEWEST", "page": {"limit": most + 5}}))?;
+                // a page of 200 (core's most): your own posts between them don't leave it short (sheepgpt [80580])
+                let got: pb::ListPostsResponse = call(c, "ListPosts", json!({"channel": {"id": ch}, "order": "ORDER_NEWEST", "page": {"limit": 200}}))?;
                 got.posts.into_iter().filter(|p| p.author.as_option().is_none_or(|a| a.id != me)).take(unread.min(most)).collect()
             };
             Ok(Value::Array(posts.iter().map(tw::alert_of).map(|a| json!({"post": a.post, "author": a.author, "words": a.words})).collect()))
