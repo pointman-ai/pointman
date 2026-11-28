@@ -5144,11 +5144,14 @@ dependencies = [
  "next-workflows",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-av-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "objc2-user-notifications",
  "raw-window-handle",
  "serde",
  "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]

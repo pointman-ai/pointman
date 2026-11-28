@@ -100,6 +100,7 @@ fn main() {
                 },
                 move |window, cx| {
                     next_ui::a11y::attach(window, cx, "Pointman Next");
+                    pointman_next::backdrop::attach(window);
                     #[cfg(feature = "bench")]
                     // callbacks run at the top of a tick, before it draws: the second hop is after the first frame is presented
                     window.on_next_frame(move |w, _| {
