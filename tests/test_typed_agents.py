@@ -23,7 +23,7 @@ def test_an_agent_through_the_typed_routes(env):  # noqa: F811
     assert r.status_code == 200, r.text
     listed = {a["handle"]: a for a in r.json()["agents"]}
     agent = listed["scene"]
-    assert agent["id"].startswith("mem_") and agent["clientExtension"] == {"id": "claude"} and agent["tools"] == "TOOLS_BOARD"
+    assert agent["id"].startswith("mem_") and agent["harness"] == {"id": "claude"} and agent["tools"] == "TOOLS_BOARD"
     # by its handle or its id, the same agent
     assert c.get(f"{NEXT}/agents/scene", headers=james).json()["agent"] == agent
     assert c.get(f"{NEXT}/agents/{agent['id']}", headers=james).json()["agent"] == agent
@@ -66,7 +66,7 @@ def test_what_an_agent_update_refuses(env):  # noqa: F811
 def test_registering_and_moving_are_a_persons(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     studio = {"id": f"machine_{names.machine_number(db.connect(env['data'] / 'board.db'), 'studio')}", "name": "studio"}
-    body = {"machine": {"name": "studio"}, "folder": "/work/scene", "clientExtension": {"id": "codex"}}
+    body = {"machine": {"name": "studio"}, "folder": "/work/scene", "harness": {"id": "codex"}}
     r = c.post(f"{NEXT}/agents/scene:register", headers=scene, json=body)
     assert r.status_code == 403 and "people" in r.text
     r = c.post(f"{NEXT}/agents/scene:register", headers=james, json={"machine": {"name": "studio"}})
@@ -74,7 +74,7 @@ def test_registering_and_moving_are_a_persons(env):  # noqa: F811
     r = c.post(f"{NEXT}/agents/scene:register", headers=james, json=body)
     assert r.status_code == 200, r.text
     got = r.json()["agent"]
-    assert (got["machine"], got["folder"], got["clientExtension"]) == (studio, "/work/scene", {"id": "codex"})
+    assert (got["machine"], got["folder"], got["harness"]) == (studio, "/work/scene", {"id": "codex"})
     assert ok(c.get(f"{NEXT}/agents/scene", headers=james))["agent"]["machine"] == studio
 
     s = c.get(f"{NEXT}/agents/scene/session", headers=james)

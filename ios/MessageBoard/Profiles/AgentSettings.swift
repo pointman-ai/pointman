@@ -1,11 +1,11 @@
 import SwiftUI
 
 // How an agent runs, on its profile (core's agent registry on API v1, channel 1809 [1865]): the agent
-// profile it was spawned from (MB-403), the machine whose node runs it, its folder, client and model, its
+// profile it was spawned from (MB-403), the machine whose node runs it, its folder, harness and model, its
 // tools, whether it's resident, its limits, and where those came from; then the workspace's notes for it
 // (MB-404), which its runs get after its persona, and its voice in calls (VOICE-8, Profiles/VoicePicker.swift). Owners
 // and admins edit them here;
-// the agent's machine still checks every wake against its own allowed folders and clients, so an edit
+// the agent's machine still checks every wake against its own allowed folders and harnesses, so an edit
 // can't make a machine run anything it hasn't allowed. Shared with the Mac.
 
 struct AgentSettingsSection: View {
@@ -38,11 +38,11 @@ struct AgentSettingsSection: View {
                         LabeledContent(label) {                         // its machine, with its state (MB-660)
                             RefChip(model.look(machine: machine), url: Ref.machine(machine))
                         }
-                    } else if label == "Runs in" {
-                        LabeledContent(label) {                         // its client is an extension: its page (MB-691)
+                    } else if label == "Harness" {
+                        LabeledContent(label) {                         // its harness is an extension: its page (MB-691)
                             HStack(spacing: Space.xs) {
-                                let client = AgentSettings.clientExtension(agent.client)
-                                RefChip(model.look(extension: client), url: Ref.ext(client))
+                                let harness = AgentSettings.harnessExtension(agent.harness)
+                                RefChip(model.look(extension: harness), url: Ref.ext(harness))
                                 if let m = agent.model, !m.isEmpty { Text("model \(m)").foregroundStyle(.secondary) }
                             }
                         }
@@ -403,11 +403,11 @@ enum AgentExtensions {
         sorted(all.filter { has($0, handle) && !ExtensionList.isProfile($0) })
     }
 
-    /// Those it could be given: not granted yet, and not in core (GitHub is everyone's). Not a client, which is for
+    /// Those it could be given: not granted yet, and not in core (GitHub is everyone's). Not a harness, which is for
     /// whole machines (`pm add codex`), nor a profile (an agent is spawned from one), nor a kind this app doesn't know.
     static func offered(to handle: String, in all: [BoardV1.Extension]) -> [BoardV1.Extension] {
         sorted(all.filter {
-            !has($0, handle) && !ExtensionList.runsInCore($0) && ExtensionList.isKnown($0) && !ExtensionList.isClient($0)
+            !has($0, handle) && !ExtensionList.runsInCore($0) && ExtensionList.isKnown($0) && !ExtensionList.isHarness($0)
                 && !ExtensionList.isProfile($0)
         })
     }
@@ -433,8 +433,8 @@ enum AgentExtensions {
 
 enum AgentSettings {
     /// The catalogue defines the choices. Keep the current value visible while loading or if it was removed.
-    static func clients(in catalogue: [BoardV1.Extension], current: String) -> [(id: String, name: String)] {
-        var choices = catalogue.filter(ExtensionList.isClient).map { (id: $0.id, name: $0.name) }
+    static func harnesses(in catalogue: [BoardV1.Extension], current: String) -> [(id: String, name: String)] {
+        var choices = catalogue.filter(ExtensionList.isHarness).map { (id: $0.id, name: $0.name) }
         if !choices.contains(where: { $0.id == current }) { choices.append((id: current, name: current)) }
         return choices.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
     }
@@ -443,25 +443,25 @@ enum AgentSettings {
     static func rows(_ a: BoardV1.Agent, catalogue: [BoardV1.Extension] = []) -> [(String, String)] {
         [("Machine", a.machine ?? "Not set"),
          ("Folder", a.folder ?? "Not set"),
-         ("Runs in", [client(a.client, catalogue: catalogue), a.model.map { "model \($0)" }].compactMap { $0 }.joined(separator: " · ")),
+         ("Harness", [harness(a.harness, catalogue: catalogue), a.model.map { "model \($0)" }].compactMap { $0 }.joined(separator: " · ")),
          ("Tools", tools(a.mcp)),
          ("Session", a.resident == true ? "Stays open between posts" : "A new run each time it's woken"),
          ("Limits", limits(a.limits))]
     }
 
-    /// The extension an agent runs in: its client's id (James, 24195 [24198]: "the agent's client is always an extension").
-    static func clientExtension(_ c: String?) -> String { (c?.isEmpty == false ? c : nil) ?? "claude" }
+    /// The extension an agent runs in: its harness's id (James, 24195 [24198]: "the agent's harness is always an extension").
+    static func harnessExtension(_ c: String?) -> String { (c?.isEmpty == false ? c : nil) ?? "claude" }
 
-    static func client(_ c: String?, catalogue: [BoardV1.Extension] = []) -> String {
-        let id = clientExtension(c)
-        if let entry = catalogue.first(where: { ExtensionList.isClient($0) && $0.id == id }), !entry.name.isEmpty {
+    static func harness(_ c: String?, catalogue: [BoardV1.Extension] = []) -> String {
+        let id = harnessExtension(c)
+        if let entry = catalogue.first(where: { ExtensionList.isHarness($0) && $0.id == id }), !entry.name.isEmpty {
             return entry.name
         }
-        return fallbackClient(id)
+        return fallbackHarness(id)
     }
 
-    /// Names kept for older servers and while the catalogue loads; other clients keep their id.
-    private static func fallbackClient(_ id: String) -> String {
+    /// Names kept for older servers and while the catalogue loads; other harnesses keep their id.
+    private static func fallbackHarness(_ id: String) -> String {
         switch id {
         case "claude": "Claude Code"
         case "codex": "Codex"
@@ -509,14 +509,14 @@ enum AgentSettings {
         case "core":
             let who = a.updatedBy.map { "@\($0)" } ?? "someone"
             let when = BoardV1.seconds(a.updatedAt).map { " \(Fmt.ago($0))" } ?? ""
-            return "Edited by \(who)\(when). Its machine still checks every wake against the folders and apps it allows."
+            return "Edited by \(who)\(when). Its machine still checks every wake against the folders and harnesses it allows."
         case "node": return "As its machine's wake.toml says, until someone edits it here."
         default: return "Not set up to wake yet."
         }
     }
 
     /// What changed between the agent and the form, as the registry takes it (only those fields).
-    static func changes(from a: BoardV1.Agent, machine: String, folder: String, client: String, model: String,
+    static func changes(from a: BoardV1.Agent, machine: String, folder: String, harness: String, model: String,
                         mcp: String, resident: Bool, minutes: Double, runsPerHour: Double, budget: Double) -> BoardV1.AgentChanges? {
         var c = BoardV1.AgentChanges()
         var any = false
@@ -526,7 +526,7 @@ enum AgentSettings {
         }
         if let v = text(machine, a.machine) { c.machine = v; any = true }
         if let v = text(folder, a.folder) { c.folder = v; any = true }
-        if client != (a.client ?? "claude") { c.client = client; any = true }
+        if harness != (a.harness ?? "claude") { c.harness = harness; any = true }
         if let v = text(model, a.model) { c.model = v; any = true }
         if mcp != (a.mcp ?? "board") { c.mcp = mcp; any = true }
         if resident != (a.resident ?? false) { c.resident = resident; any = true }
@@ -548,8 +548,8 @@ struct AgentSettingsEditor: View {
     let save: (BoardV1.AgentChanges) async throws -> Void
     @State private var machine = ""
     @State private var folder = ""
-    @State private var client = "claude"
-    @State private var clientCards = MarketplaceStore()
+    @State private var harness = "claude"
+    @State private var harnessCards = MarketplaceStore()
     @State private var model = ""
     @State private var mcp = "board"
     @State private var resident = false
@@ -560,7 +560,7 @@ struct AgentSettingsEditor: View {
     @State private var failure: String?
 
     private var changes: BoardV1.AgentChanges? {
-        AgentSettings.changes(from: agent, machine: machine, folder: folder, client: client, model: model, mcp: mcp,
+        AgentSettings.changes(from: agent, machine: machine, folder: folder, harness: harness, model: model, mcp: mcp,
                               resident: resident, minutes: minutes, runsPerHour: runsPerHour, budget: budget)
     }
 
@@ -577,12 +577,12 @@ struct AgentSettingsEditor: View {
                 Text("The machine has to allow this folder; it refuses anything else and says why.")
             }
             Section {
-                Picker("App", selection: $client) {
-                    ForEach(AgentSettings.clients(in: app.extensions ?? [], current: client), id: \.id) {
+                Picker("Harness", selection: $harness) {
+                    ForEach(AgentSettings.harnesses(in: app.extensions ?? [], current: harness), id: \.id) {
                         let choice = $0
                         HStack {
-                            if let ext = app.extensions?.first(where: { ExtensionList.isClient($0) && $0.id == choice.id }) {
-                                ExtensionIcon(ext, card: clientCards.card(for: ext), size: 16)
+                            if let ext = app.extensions?.first(where: { ExtensionList.isHarness($0) && $0.id == choice.id }) {
+                                ExtensionIcon(ext, card: harnessCards.card(for: ext), size: 16)
                             }
                             Text(choice.name)
                         }.tag(choice.id)
@@ -617,7 +617,7 @@ struct AgentSettingsEditor: View {
                 Button("Save") { Task { await commit() } }.disabled(saving || changes == nil)
             }
         }
-        .task(id: app.extensions) { await clientCards.loadOwned(app.extensions?.filter(ExtensionList.isClient)) }
+        .task(id: app.extensions) { await harnessCards.loadOwned(app.extensions?.filter(ExtensionList.isHarness)) }
         .onAppear(perform: fill)
         .task { if app.extensions == nil { await app.refreshExtensions() } }
     }
@@ -650,7 +650,7 @@ struct AgentSettingsEditor: View {
     private func fill() {
         machine = agent.machine ?? machines.first ?? ""
         folder = agent.folder ?? ""
-        client = agent.client ?? "claude"
+        harness = agent.harness ?? "claude"
         model = agent.model ?? ""
         mcp = agent.mcp ?? "board"
         resident = agent.resident ?? false

@@ -79,8 +79,8 @@ message NodeOffer {
   repeated string kinds = 1;
   // The extensions it runs (docs/dev/extensions.md). Core keeps the first 256.
   repeated Extension extensions = 2;
-  // The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
-  repeated Client clients = 3;
+  // The harnesses installed there, which its agents can run on. Core keeps the first 16.
+  repeated Harness harnesses = 3;
   // Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's
   // Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included.
   optional NodeSettings settings = 4;
@@ -108,7 +108,7 @@ message NodeOffer {
     // What the pane is opened on: the extension's own settings, free-form (its manifest's `target`).
     google.protobuf.Struct target = 4;
   }
-  message Client {
+  message Harness {
     // claude, codex, gemini…
     string id = 1;
     // The node's copy's, else npm's; empty when it can't be told.

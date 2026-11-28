@@ -5,7 +5,7 @@
 //! - **Events:** each line of a Claude Code run's stream-json is mapped to RunEvents ([`Mapper`]), numbered from 0 per
 //!   run: its prompts (the `-p` command line has `--replay-user-messages`, so each is in the log where the session read
 //!   it), what it wrote and thought, each tool call and its result, each turn's end with its tokens and cost, and the
-//!   client's own notes. A run's parts (one that moved accounts or restarted: `run-N-1.json`, `run-N-restarted.json`,
+//!   harness's own notes. A run's parts (one that moved accounts or restarted: `run-N-1.json`, `run-N-restarted.json`,
 //!   then `run-N.json`) are one run, oldest first, so its events are a function of its files alone.
 //! - **Masked first** ([`Masker`]): the secrets the run was given (the run's env by name, `pointman secrets run`'s
 //!   values, as salted hashes in `run-N.masks`, never the values), and known key shapes. Each becomes «secret».
@@ -18,10 +18,10 @@
 //!   (AttachRunLog). `run-N.trace` marks a trace that isn't finished in core; a node started later finishes it.
 //! - **Backfill** (`pointman traces backfill`): the logs already on disk, oldest first, paced, the same way.
 //!
-//! Codex's and Gemini's logs are their own formats: they aren't traced (their specs say so, [`ClientSpec::traced`]),
+//! Codex's and Gemini's logs are their own formats: they aren't traced (their specs say so, [`HarnessSpec::traced`]),
 //! and backfill skips a log with no Claude Code lines in it.
 //!
-//! [`ClientSpec::traced`]: crate::clientspec::ClientSpec::traced
+//! [`HarnessSpec::traced`]: crate::harnessspec::HarnessSpec::traced
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -36,7 +36,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
-use crate::clientspec::ClientSpec;
+use crate::harnessspec::HarnessSpec;
 use crate::compat::fs::MetadataExt;
 use crate::extensions::wire;
 use crate::files::Files;
@@ -470,7 +470,7 @@ fn tokens(usage: &Value) -> (Option<i64>, Option<i64>, Option<i64>) {
     (input, n("output_tokens"), n("cache_read_input_tokens"))
 }
 
-/// The client's notes left out: progress ticks with nothing in them for a reader.
+/// The harness's notes left out: progress ticks with nothing in them for a reader.
 const QUIET: [&str; 4] = ["thinking_tokens", "permission_check_status", "status", "keep_alive"];
 
 /// A run's stream-json lines as its RunEvents, seq from 0. The same lines always give the same events, so a node
@@ -1242,7 +1242,7 @@ impl Traces {
 
     /// A run starts here, or a node started later picks it up: its trace follows its log until [`Traces::ended`], and
     /// says what it's doing as its `spec` reads it. `cost_before` is its session's total when it began, when known.
-    pub fn follow(self: &Arc<Self>, run: i64, cost_before: Option<f64>, spec: &'static dyn ClientSpec) {
+    pub fn follow(self: &Arc<Self>, run: i64, cost_before: Option<f64>, spec: &'static dyn HarnessSpec) {
         let mark = read_mark(&self.logs, run).unwrap_or(Mark { cost_before, start_ms: now_ms(), ended: false });
         write_mark(&self.logs, run, &mark);
         self.start(run, mark, Some(spec));
@@ -1282,7 +1282,7 @@ impl Traces {
         }
     }
 
-    fn start(self: &Arc<Self>, run: i64, mark: Mark, spec: Option<&'static dyn ClientSpec>) {
+    fn start(self: &Arc<Self>, run: i64, mark: Mark, spec: Option<&'static dyn HarnessSpec>) {
         let going = Arc::new(Going { ended: AtomicBool::new(mark.ended), woken: tokio::sync::Notify::new() });
         if self.going.lock().unwrap().insert(run, going.clone()).is_some() {
             return; // followed already
@@ -1296,7 +1296,7 @@ impl Traces {
 
     /// One run's trace, to its end: its events as its log grows, with what it's doing (when its spec is known), then
     /// its log.
-    async fn trace(&self, run: i64, mark: Mark, going: Arc<Going>, spec: Option<&'static dyn ClientSpec>) {
+    async fn trace(&self, run: i64, mark: Mark, going: Arc<Going>, spec: Option<&'static dyn HarnessSpec>) {
         let core = self.core().await;
         let ws = self.workspace(core.as_ref()).await;
         // tries in a row without progress, across starting over: at STALLS the run waits for the next pass

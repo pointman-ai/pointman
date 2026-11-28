@@ -256,9 +256,9 @@ def layout_out(c: sqlite3.Connection, row, device: dict | None = None) -> Layout
     # (with what a typed answer's Linked takes of them: answer.py)
     from .. import agent_registry
     by = c.execute(f"""SELECT m.id, m.handle, m.name, m.kind, m.avatar_sha,
-                             {agent_registry.member_client_columns()},
+                             {agent_registry.member_harness_columns()},
                              m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
-                      FROM members m {agent_registry.member_client_joins()} WHERE m.id = ?""", (row["workspace_id"], row["updated_by"])).fetchone() \
+                      FROM members m {agent_registry.member_harness_joins()} WHERE m.id = ?""", (row["workspace_id"], row["updated_by"])).fetchone() \
         if row["updated_by"] else None
     answer.members([by] if by else [], row["workspace_id"])
     return LayoutOut(version=row["version"], windows=(core_db.loads(row["layout"], None) or {}).get("windows"),

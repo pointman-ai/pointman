@@ -670,7 +670,7 @@ async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
     let (ctl, _) = running(&mut core, &node).await;
 
     let wake = json!({"run_id": 5, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
-                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "harness": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
                       "prompt": "You are @scene.", "resident": false,
                       "mcp_servers": ["spacesheep", "grafana", "missing", "pointman"]});
@@ -813,7 +813,7 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
 
     let wake = |run: i64, records: Value| {
         json!({"run_id": run, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
-               "client": "claude", "mcp": "board", "permission_mode": "auto",
+               "harness": "claude", "mcp": "board", "permission_mode": "auto",
                "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
                "prompt": "You are @scene.", "resident": false, "mcp_servers": ["linear"], "mcp_records": records})
     };

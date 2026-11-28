@@ -528,7 +528,7 @@ final class McpServersTests: XCTestCase {
                 return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/loupe") {
-                return (200, Data(#"{"agent": {"id": "mem_5", "handle": "loupe", "name": "Loupe", "machine": {"name": "mac-m4"}, "folder": "~/Documents/message-board", "clientExtension": {"id": "claude"}, "tools": "TOOLS_BOARD", "resident": true, "mcpServers": ["claude.ai Gmail"], "voiceSpeed": 1.0, "source": "SOURCE_CORE", "wakes": true, "updatedAt": "2026-10-15T00:40:00Z", "updatedBy": {"id": "mem_9"}}, "linked": {"members": [{"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#.utf8))
+                return (200, Data(#"{"agent": {"id": "mem_5", "handle": "loupe", "name": "Loupe", "machine": {"name": "mac-m4"}, "folder": "~/Documents/message-board", "harness": {"id": "claude"}, "tools": "TOOLS_BOARD", "resident": true, "mcpServers": ["claude.ai Gmail"], "voiceSpeed": 1.0, "source": "SOURCE_CORE", "wakes": true, "updatedAt": "2026-10-15T00:40:00Z", "updatedBy": {"id": "mem_9"}}, "linked": {"members": [{"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#.utf8))
             }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, fixtures) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -802,8 +802,8 @@ final class McpCore: @unchecked Sendable {
     }
 }
 
-/// Clients as extensions, and kinds this app doesn't know (loupe, channel 10873 [11045]): `kind` is a plain string, so a
-/// list with a made-up kind decodes and its other entries show; a client says on each machine whether it's yours or
+/// Harnesses as extensions, and kinds this app doesn't know (loupe, channel 10873 [11045]): `kind` is a plain string, so a
+/// list with a made-up kind decodes and its other entries show; a harness says on each machine whether it's yours or
 /// added, and Add and Remove change only Pointman's copy.
 @MainActor
 final class ExtensionKindsTests: XCTestCase {
@@ -811,8 +811,8 @@ final class ExtensionKindsTests: XCTestCase {
     {"extensions": [
       {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}], "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "agents": [{"id": "mem_16"}]}},
       {"id": "warp", "name": "Warp Drive", "version": "2.0.0", "kind": "KIND_TELEPORTER", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS"], "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "beaming"}]},
-      {"id": "codex", "name": "Codex CLI", "summary": "OpenAI's coding agent: agents spawned as codex run on it.", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "installed", "how": "cask", "status": {"how": "cask"}}, {"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.154.0", "state": "installed", "how": "pointman", "status": {"how": "pointman"}}]},
-      {"id": "gemini", "name": "Gemini CLI", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
+      {"id": "codex", "name": "Codex CLI", "summary": "OpenAI's coding agent: agents spawned as codex run on it.", "kind": "KIND_HARNESS", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "installed", "how": "cask", "status": {"how": "cask"}}, {"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.154.0", "state": "installed", "how": "pointman", "status": {"how": "pointman"}}]},
+      {"id": "gemini", "name": "Gemini CLI", "kind": "KIND_HARNESS", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
       {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}]}],
      "linked": {"members": [{"id": "mem_16", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
     """
@@ -825,8 +825,8 @@ final class ExtensionKindsTests: XCTestCase {
         XCTAssertEqual(list[1].kind, "teleporter")
         XCTAssertEqual(list.filter { !ExtensionList.isKnown($0) }.map(\.id), ["warp"], "a plain row, for a newer app")
         XCTAssertEqual(list.compactMap(McpServer.init).map(\.name), ["linear"])
-        XCTAssertEqual(list.filter(ExtensionList.isClient).map(\.id), ["codex", "gemini"])
-        // an agent isn't offered a client (it's for whole machines) or a kind this app doesn't know
+        XCTAssertEqual(list.filter(ExtensionList.isHarness).map(\.id), ["codex", "gemini"])
+        // an agent isn't offered a harness (it's for whole machines) or a kind this app doesn't know
         XCTAssertEqual(AgentExtensions.offered(to: "cairn", in: list).map(\.id), ["linear", "karpathy"])
     }
 
@@ -847,27 +847,27 @@ final class ExtensionKindsTests: XCTestCase {
         XCTAssertEqual(model.mcpServers.map(\.name), ["linear"])
     }
 
-    /// A client on each machine: yours (left alone) or added (`pm add`'s copy). Add goes where it isn't; Remove only
-    /// where it was added; a client installed there counts as done.
-    func testAClientIsYoursOrAddedOnEachMachine() throws {
+    /// A harness on each machine: yours (left alone) or added (`pm add`'s copy). Add goes where it isn't; Remove only
+    /// where it was added; a harness installed there counts as done.
+    func testAHarnessIsYoursOrAddedOnEachMachine() throws {
         let list = try extensions()
         let codex = list[2], gemini = list[3]
-        XCTAssertEqual(ExtensionList.clientOn(codex).map(ExtensionList.clientLine),
+        XCTAssertEqual(ExtensionList.harnessOn(codex).map(ExtensionList.harnessLine),
                        ["mac-m4: yours (a Homebrew cask)", "nixos: added, 0.154.0"])
         XCTAssertEqual(ExtensionList.addedOn(codex), ["nixos"], "Remove only where Pointman added it")
         XCTAssertEqual(ExtensionList.addable(codex, machines: ["mac-m4", "nixos", "studio"]), ["studio"])
         XCTAssertEqual(ExtensionList.addable(gemini, machines: ["mac-m4", "nixos"]), ["mac-m4", "nixos"])
-        XCTAssertEqual(ExtensionList.clientOn(gemini), [])
+        XCTAssertEqual(ExtensionList.harnessOn(gemini), [])
         XCTAssertTrue(ExtensionList.done(.add(.some(["nixos"])), codex, machines: ["mac-m4", "nixos"]), "installed is there")
         XCTAssertFalse(ExtensionList.done(.remove(.some(["nixos"])), codex, machines: ["mac-m4", "nixos"]))
-        XCTAssertEqual(ExtensionList.clientLine(.init(machine: "studio", added: false, how: "other", version: nil)),
+        XCTAssertEqual(ExtensionList.harnessLine(.init(machine: "studio", added: false, how: "other", version: nil)),
                        "studio: yours")
     }
 
-    /// Settings › Extensions with a client and a kind this app doesn't know, drawn (CLIENTS_PROOF_DIR, else skipped).
-    func testRenderClientsAndUnknownKinds() async throws {
-        guard let dir = ProcessInfo.processInfo.environment["CLIENTS_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
-            throw XCTSkip("CLIENTS_PROOF_DIR not set")
+    /// Settings › Extensions with a harness and a kind this app doesn't know, drawn (HARNESSES_PROOF_DIR, else skipped).
+    func testRenderHarnessesAndUnknownKinds() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["HARNESSES_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("HARNESSES_PROOF_DIR not set")
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_renders")
@@ -903,7 +903,7 @@ final class ExtensionKindsTests: XCTestCase {
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
-            let url = dir.appendingPathComponent("iphone-extensions-clients-\(style == .dark ? "dark" : "light").png")
+            let url = dir.appendingPathComponent("iphone-extensions-harnesses-\(style == .dark ? "dark" : "light").png")
             try XCTUnwrap(image.pngData()).write(to: url)
             print("render:", url.path)
         }

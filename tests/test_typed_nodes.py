@@ -9,7 +9,7 @@ from tests.test_v1 import machine_ref as machine
 
 NEXT = "/v1/workspaces/ws_1"
 PARTS = [{"id": "node", "kind": "node", "version": "0.1.0", "state": "ok"},
-         {"id": "client/claude", "kind": "client", "name": "claude", "version": "2.1.2", "latest": "2.1.4",
+         {"id": "harness/claude", "kind": "harness", "name": "claude", "version": "2.1.2", "latest": "2.1.4",
           "state": "ok", "needs": ["update"], "why": "2.1.2 → 2.1.4"}]
 
 
@@ -70,9 +70,9 @@ def test_health_listed_checked_and_fixed(env):  # noqa: F811
     assert r.status_code == 200, r.text
     (h,) = r.json()["health"]
     assert h["machine"] == studio and h["reportedAt"].endswith("Z") and h["summary"]
-    assert [(p["id"], p["needs"], p["state"]) for p in h["parts"]] == [("client/claude", ["ACTION_UPDATE"], "STATE_OK")]
+    assert [(p["id"], p["needs"], p["state"]) for p in h["parts"]] == [("harness/claude", ["ACTION_UPDATE"], "STATE_OK")]
     every = c.get(f"{NEXT}/health", headers=mac, params={"machine": "studio", "all": "true"})   # a node reads it too
-    assert every.status_code == 200 and [p["id"] for p in every.json()["health"][0]["parts"]] == ["node", "client/claude"]
+    assert every.status_code == 200 and [p["id"] for p in every.json()["health"][0]["parts"]] == ["node", "harness/claude"]
     machine(env, "elsewhere")
     assert c.get(f"{NEXT}/health", headers=james, params={"machine": "elsewhere"}).json() == {"linked": {}}
     assert c.get(f"{NEXT}/health", headers=james, params={"machine": "nowhere"}).status_code == 404     # no machine
@@ -81,11 +81,11 @@ def test_health_listed_checked_and_fixed(env):  # noqa: F811
     assert r.status_code == 200, r.text
     (check,) = r.json()["jobs"]
     assert check["job"]["id"].startswith("job_") and check["action"] == "ACTION_CHECK"
-    fix = {"fixes": [{"machine": {"name": "studio"}, "part": "client/claude", "action": "ACTION_UPDATE"}]}
+    fix = {"fixes": [{"machine": {"name": "studio"}, "part": "harness/claude", "action": "ACTION_UPDATE"}]}
     r = c.post(f"{NEXT}/health:fix", headers=james, json=fix)
     assert r.status_code == 200, r.text
     (job,) = r.json()["jobs"]
-    assert (job["machine"], job["part"], job["action"]) == (studio, "client/claude", "ACTION_UPDATE")
+    assert (job["machine"], job["part"], job["action"]) == (studio, "harness/claude", "ACTION_UPDATE")
     assert c.get(f"{NEXT}/jobs/{job['job']['id']}", headers=james).json()["job"]["kind"] == "health.fix"
     # what a fix refuses: none, a check as a fix, and a part that needs nothing of the kind
     assert c.post(f"{NEXT}/health:fix", headers=james, json={"fixes": []}).status_code == 422

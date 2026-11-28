@@ -195,7 +195,7 @@ mod tests {
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/health") => (200, json!({"health": [{"machine": {"id": "machine_1", "name": "mac-m4"}, "parts": [
-                    {"id": "client/claude", "kind": "client", "name": "Claude Code", "version": "2.4.1", "latest": "2.4.3",
+                    {"id": "harness/claude", "kind": "harness", "name": "Claude Code", "version": "2.4.1", "latest": "2.4.3",
                      "state": "STATE_OK", "needs": ["ACTION_UPDATE"]}]}]})),
                 ("POST", "/v1/workspaces/ws_1/health:fix") if refuse.load(Ordering::SeqCst) => {
                     (403, json!({"error": {"code": "forbidden_role", "message": "only owners and admins update machines"}}))
@@ -206,7 +206,7 @@ mod tests {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     (200, json!({"jobs": [{"job": {"id": "job_7"},
-                        "machine": {"id": "machine_1", "name": "mac-m4"}, "part": "client/claude", "action": "ACTION_UPDATE"}]}))
+                        "machine": {"id": "machine_1", "name": "mac-m4"}, "part": "harness/claude", "action": "ACTION_UPDATE"}]}))
                 }
                 ("GET", "/v1/workspaces/ws_1/jobs/job_7") => {
                     let n = asked.fetch_add(1, Ordering::SeqCst);
@@ -219,7 +219,7 @@ mod tests {
     }
 
     fn claude() -> Fix {
-        Fix { machine: "mac-m4".into(), part: "client/claude".into(), actions: vec!["update".into()] }
+        Fix { machine: "mac-m4".into(), part: "harness/claude".into(), actions: vec!["update".into()] }
     }
 
     #[test]
@@ -231,17 +231,17 @@ mod tests {
         until("the parts", || b.health().is_some_and(|h| h.len() == 1));
         b.fix_health(vec![claude()]).unwrap();
         // (core's answer is held: else the job's own words can be in already)
-        assert_eq!(b.fix_progress()["mac-m4/client/claude"].words, "Updating…", "at once");
+        assert_eq!(b.fix_progress()["mac-m4/harness/claude"].words, "Updating…", "at once");
         hold.store(false, Ordering::SeqCst);
         until("FixHealth", || !writes(&seen).is_empty());
         let (m, path, body) = writes(&seen)[0].clone();
         assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/health:fix"));
-        assert_eq!(body["fixes"], json!([{"machine": {"name": "mac-m4"}, "part": "client/claude", "action": "ACTION_UPDATE"}]));
-        until("the job's own words", || b.fix_progress()["mac-m4/client/claude"].words == "Installing 2.4.3");
+        assert_eq!(body["fixes"], json!([{"machine": {"name": "mac-m4"}, "part": "harness/claude", "action": "ACTION_UPDATE"}]));
+        until("the job's own words", || b.fix_progress()["mac-m4/harness/claude"].words == "Installing 2.4.3");
         b.fix_health(vec![claude()]).unwrap();
         assert_eq!(writes(&seen).len(), 1, "under way: not asked again");
-        until("Done", || b.fix_progress()["mac-m4/client/claude"].words == "Done");
-        assert!(!b.fix_progress()["mac-m4/client/claude"].running);
+        until("Done", || b.fix_progress()["mac-m4/harness/claude"].words == "Done");
+        assert!(!b.fix_progress()["mac-m4/harness/claude"].running);
     }
 
     #[test]
@@ -250,8 +250,8 @@ mod tests {
         let mut b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
         b.fix_health(vec![claude()]).unwrap();
-        until("the refusal", || b.fix_progress()["mac-m4/client/claude"].failed);
-        assert_eq!(b.fix_progress()["mac-m4/client/claude"].words, "only owners and admins update machines");
+        until("the refusal", || b.fix_progress()["mac-m4/harness/claude"].failed);
+        assert_eq!(b.fix_progress()["mac-m4/harness/claude"].words, "only owners and admins update machines");
         let mut ro = LiveBoard::open(&url, "tok").with_writes(Writes::None);
         until("the first load", || ro.loaded());
         // the parts are a read: they load with writes held (James's own board)

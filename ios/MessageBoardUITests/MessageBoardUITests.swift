@@ -36,7 +36,7 @@ func resetLayout(server: String, token: String, file: StaticString = #filePath, 
     XCTAssertEqual(status, 200, "the test board's layout emptied", file: file, line: line)
 }
 
-/// Sets `app.sidebar.items` for the test board's person (UpdateConfig at the version GetConfig says; nil: the default),
+/// Sets the tabs (`app.phone.tabs`, the iPhone's, and `app.sidebar.items`, the iPad's rows) for the test board's person (UpdateConfig at the version GetConfig says; nil: the default),
 /// before the app is launched.
 func setSidebarItems(_ items: [String]?, server: String, token: String, file: StaticString = #filePath, line: UInt = #line) {
     func call(_ method: String, _ body: [String: Any]?) -> (Int, [String: Any]) {
@@ -60,9 +60,10 @@ func setSidebarItems(_ items: [String]?, server: String, token: String, file: St
     var status = 0
     for _ in 0..<2 where status != 200 {          // once more when another write moved the version (409)
         let version = (call("GET", nil).1["config"] as? [String: Any])?["version"] as? Int ?? 0
-        status = call("PATCH", ["version": version, "values": ["app.sidebar.items": items.map { $0 as Any } ?? NSNull()]]).0
+        status = call("PATCH", ["version": version, "values": ["app.sidebar.items": items.map { $0 as Any } ?? NSNull(),
+                                                                         "app.phone.tabs": items.map { $0 as Any } ?? NSNull()]]).0
     }
-    XCTAssertEqual(status, 200, "the test board took app.sidebar.items", file: file, line: line)
+    XCTAssertEqual(status, 200, "the test board took the tabs", file: file, line: line)
 }
 
 /// Drives the app against a running Message Board server. Run with
@@ -86,7 +87,9 @@ final class MessageBoardUITests: XCTestCase {
         }
         setSidebarItems(testedTabs, server: server, token: token)
         let app = XCUIApplication()
-        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token] + extra
+        // a channel opens on the launch's tab: Home, which is a tab before the app has heard of the tabs set above
+        let home = extra.contains("-DailiesChannel") && !extra.contains("-DailiesTab") ? ["-DailiesTab", "board"] : []
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token] + home + extra
         app.launch()
         return app
     }
@@ -202,7 +205,7 @@ final class MessageBoardUITests: XCTestCase {
             let row = app.descendants(matching: .any)["sidebar-board"].firstMatch
             if row.waitForExistence(timeout: 15) { row.tap() }
         }
-        XCTAssertTrue(app.descendants(matching: .any)["browse-channels"].firstMatch.waitForExistence(timeout: 15), "your channels")
+        XCTAssertTrue(app.buttons["board-add"].firstMatch.waitForExistence(timeout: 15), "your channels")
     }
 
     /// Opens a channel of yours from Home, by its name.
@@ -431,8 +434,8 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertFalse(after.contains("secrets"), "nothing of the command is left to post: \(after)")
     }
 
-    /// An agent's ask_secret is a card with "Add it" (MB-68): it opens the sheet with the name
-    /// filled in, stores it as the answer to that request, and the card then says it's in the vault.
+    /// An agent's ask_secret is a card with Continue (MB-68, MB-935): it opens the form, stores it as the answer
+    /// to that request, and the card then says it's in the vault.
     /// TEST_RUNNER_DAILIES_SECRET_THREAD: a channel with an open request for a secret the vault doesn't
     /// have yet (one it has becomes a "may I use it" decision instead); _SECRET_NAME if it isn't
     /// GRAFANA_API_KEY.
@@ -440,22 +443,74 @@ final class MessageBoardUITests: XCTestCase {
         guard let channel = env["DAILIES_SECRET_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_SECRET_THREAD") }
         let name = env["DAILIES_SECRET_NAME"] ?? "GRAFANA_API_KEY"
         let app = try launch(["-DailiesChannel", channel])
-        let add = app.buttons["secret-request-add"].firstMatch
-        XCTAssertTrue(scroll(app, to: add), "the request's card has Add it")
+        let add = app.buttons["secret-request-continue"].firstMatch
+        XCTAssertTrue(scroll(app, to: add), "the request's card has Continue")
         shot(app, "secret-request-1-card")
         add.tap()
-        let value = app.secureTextFields["secret-value"].firstMatch
+        let value = app.secureTextFields["asked-field-\(name)"].firstMatch
         XCTAssertTrue(value.waitForExistence(timeout: 5), "the sheet opened")
-        XCTAssertEqual(app.textFields["secret-name"].firstMatch.value as? String, name)
         value.typeText("glc_end-to-end-check")
         shot(app, "secret-request-2-sheet")
-        app.buttons["secret-store"].firstMatch.tap()
+        app.buttons["asked-done"].firstMatch.tap()
         XCTAssertTrue(value.waitForNonExistence(timeout: 15), "stored, and the sheet closed")
         let done = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'In the vault for @'")).firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 10), "the card says it's in")
-        XCTAssertFalse(app.buttons["secret-request-add"].exists)
+        XCTAssertFalse(app.buttons["secret-request-continue"].exists)
         sleep(2)
         shot(app, "secret-request-3-stored")
+    }
+
+    /// An agent's form with several values, filled end to end (MB-935): Done with a required value empty says it's
+    /// needed; Cancel keeps what was typed; Done stores them and the card offers Change, which never reads a hidden
+    /// value back and stores new ones. TEST_RUNNER_DAILIES_FORM_THREAD: a channel with an open ask for a form titled
+    /// "Card for Zoom Pro" with NUMBER (hidden, "Card number"), EXPIRY (shown) and NAME (shown, optional), none of them
+    /// in the vault yet.
+    func testAskedFieldsE2E() throws {
+        guard let channel = env["DAILIES_FORM_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_FORM_THREAD") }
+        let app = try launch(["-DailiesChannel", channel])
+        let go = app.buttons["Continue: Card for Zoom Pro"].firstMatch
+        XCTAssertTrue(scroll(app, to: go), "the form's card has Continue")
+        shot(app, "asked-fields-1-card")
+        go.tap()
+        let number = app.secureTextFields["asked-field-NUMBER"].firstMatch
+        XCTAssertTrue(number.waitForExistence(timeout: 5), "the form opened")
+        sleep(1)
+        app.buttons["asked-done"].firstMatch.tap()
+        sleep(1)
+        shot(app, "asked-fields-2-needed")
+        XCTAssertEqual(number.label, "Card number, required, needed")
+        number.typeText("4242424242424242")
+        app.buttons["asked-cancel"].firstMatch.tap()
+        XCTAssertTrue(number.waitForNonExistence(timeout: 5), "Cancel closed it")
+        go.tap()
+        XCTAssertTrue(number.waitForExistence(timeout: 5))
+        XCTAssertEqual((number.value as? String)?.count, 16, "what was typed is kept")
+        let expiry = app.textFields["asked-field-EXPIRY"].firstMatch
+        expiry.tap()
+        expiry.typeText("08/29\n")             // Return goes on to the next field
+        sleep(1)
+        app.typeText("\n")                     // past the optional name, to When to use
+        sleep(1)
+        app.typeText("Zoom and event costs only")
+        sleep(1)
+        shot(app, "asked-fields-3-filled")
+        app.buttons["asked-done"].firstMatch.tap()
+        XCTAssertTrue(number.waitForNonExistence(timeout: 15), "stored, and the form closed")
+        let change = app.buttons["Change: Card for Zoom Pro"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 10), "the card offers Change")
+        sleep(2)
+        shot(app, "asked-fields-4-stored")
+        change.tap()
+        XCTAssertTrue(number.waitForExistence(timeout: 5))
+        XCTAssertNotEqual((number.value as? String)?.count, 16, "a hidden value is never read back")
+        number.tap()
+        number.typeText("5555")
+        expiry.tap()
+        expiry.typeText("09/30")
+        app.buttons["asked-done"].firstMatch.tap()
+        XCTAssertTrue(number.waitForNonExistence(timeout: 15), "the change is stored")
+        sleep(2)
+        shot(app, "asked-fields-5-changed")
     }
 
     /// A part-written reply survives leaving the channel and quitting the app (James, 649 [2420]).
@@ -1031,7 +1086,7 @@ final class MessageBoardUITests: XCTestCase {
         let words = "The posts on screen stay where they are while someone else's lands below, out of sight until you go down."
         let channel = try newChannel("Stays put \(n)", "A long channel to read at its end.")
         for i in 1...12 { try reply(channel, "Reply \(i) of \(n). " + Array(repeating: words, count: 3).joined(separator: " ")) }
-        let app = try launch(["-DailiesChannel", String(channel.dropFirst(4))])
+        let app = try launch(["-DailiesChannel", String(channel.dropFirst(3))])
         func post(_ prefix: String) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
         }
@@ -1528,9 +1583,9 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
-    /// By default the tabs are Today, Needs you, Extensions and the Board, each with its gear (James, channel 9921 [12920],
-    /// [12928]); on the iPad they're the sidebar's rows, with the Board's channels. A list that isn't one of them opens
-    /// from Today's ring: on the iPhone in a sheet over the tabs until Done (loupe, [12943]).
+    /// By default the iPhone's tabs are Home, Threads, Inbox and You (MB-972), Today a row of Home's; the iPad's sidebar has
+    /// Today, Needs you, Extensions and Home (James, channel 9921 [12920], [12928]). A list that isn't one of them opens
+    /// from Today's ring: on the iPhone on You (loupe, channel 2800 [77633]).
     func testTheDefaultTabs() throws {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
@@ -1541,15 +1596,16 @@ final class MessageBoardUITests: XCTestCase {
         app.launch()
         let any = app.descendants(matching: .any)
         if UIDevice.current.userInterfaceIdiom == .phone {
-            for name in ["Today", "Needs you", "Extensions", "Home"] {
+            for name in ["Home", "Threads", "Inbox", "You"] {
                 let tab = app.tabBars.buttons[name]
                 XCTAssertTrue(tab.waitForExistence(timeout: 15), name)
                 tab.tap()
-                XCTAssertTrue(app.navigationBars.buttons["Settings"].firstMatch.waitForExistence(timeout: 10), "\(name): a gear")
+                let settings = name == "You" ? any["you-settings"] : app.navigationBars.buttons["Settings"].firstMatch
+                XCTAssertTrue(settings.waitForExistence(timeout: 10), "\(name): Settings")
                 shot(app, "default-tab-\(name)")
             }
             XCTAssertEqual(app.tabBars.buttons.count, 4, "four tabs, no More")
-            XCTAssertFalse(app.tabBars.buttons["Inbox"].exists)
+            XCTAssertFalse(app.tabBars.buttons["Today"].exists)
             XCTAssertFalse(app.tabBars.buttons["Machines"].exists)
         } else {
             for id in ["sidebar-today", "sidebar-needs-you", "sidebar-extensions"] {
@@ -1569,18 +1625,15 @@ final class MessageBoardUITests: XCTestCase {
             shot(app, "default-sidebar-tiles")
         }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        app.tabBars.buttons["Today"].tap()
-        // the ring, not a Machines pane's pill (a tile the iPad opened is a pane here: pane-chip-N)
-        let ring = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Machines' AND NOT (identifier BEGINSWITH 'pane-chip')")).firstMatch
-        XCTAssertTrue(ring.waitForExistence(timeout: 15), "Today's Machines ring")
+        app.tabBars.buttons["Home"].tap()
+        app.staticTexts["Today"].firstMatch.tap()                        // Home's row
+        let ring = app.buttons.matching(NSPredicate(format: "identifier == 'today-rings' AND label BEGINSWITH 'Nodes'")).firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 15), "Today's Nodes ring")
         ring.tap()
-        let done = app.buttons["list-sheet-done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 10), "Machines isn't a tab: its sheet, with Done")
-        XCTAssertTrue(app.navigationBars["Machines"].exists, "Machines, in the sheet")
-        shot(app, "default-machines-sheet")
-        done.tap()
-        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Done closes it")
-        XCTAssertTrue(app.tabBars.buttons["Today"].isSelected, "back on Today")
+        XCTAssertTrue(app.navigationBars["Machines"].waitForExistence(timeout: 10), "Machines isn't a tab: You's page")
+        XCTAssertTrue(app.tabBars.buttons["You"].isSelected, "on You")
+        XCTAssertFalse(app.buttons["list-sheet-done"].exists, "no sheet")
+        shot(app, "default-machines-on-you")
     }
 
     /// Several agents at work: one pill above the reply box that opens their rows (MB-629); typing closes

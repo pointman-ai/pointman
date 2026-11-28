@@ -84,7 +84,7 @@ def trace_days(c, workspaces) -> dict[int, int]:
 
 
 def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None = None,
-              extension: str | None = None, client: str | None = None) -> people_pb2.Member:
+              extension: str | None = None, harness: str | None = None) -> people_pb2.Member:
     """Today's MemberOut as a Member: `parents` has the ids of agents' sessions' parents, by handle; `extension` the
     extension a robot is the own account of (EXT-83)."""
     out = people_pb2.Member(id=m.id, kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
@@ -109,8 +109,8 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
         out.unlock_all = unlock_all
     if extension:
         out.extension.id = extension
-    if m.kind == "agent" and client:
-        out.client_extension.id = client
+    if m.kind == "agent" and harness:
+        out.harness.id = harness
     return out
 
 
@@ -125,21 +125,21 @@ def handle_ids(c, handles: list[str]) -> dict[str, str]:
 
 def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None, str | None, str | None]]:
     """Each of these members (mem_7): whether everything the apps unlock is open to them, the extension a robot
-    is the own account of (EXT-83), an agent's client extension, and its handle as shown (board.mention_of)."""
+    is the own account of (EXT-83), an agent's harness extension, and its handle as shown (board.mention_of)."""
     if not ids:
         return {}
     numbers = [int(i.split("_", 1)[1]) for i in ids]
     from ..server import agent_registry, answer
     have = answer.rows()
     known = {n: r for n in numbers if have is not None and (r := have.members.get(n)) is not None
-             and {"unlock_all", "extension", "client_extension", "handle", "name", "shown"} <= r.keys()}
+             and {"unlock_all", "extension", "harness", "handle", "name", "shown"} <= r.keys()}
     rest = [n for n in numbers if n not in known]
     marks = ",".join("?" * len(rest))
     rows = [*known.values(), *(c.execute(
-        f"SELECT m.id, m.handle, m.name, m.shown, m.unlock_all, m.extension, {agent_registry.member_client_columns()} "
-        f"FROM members m {agent_registry.member_client_joins()} WHERE m.id IN ({marks})", rest).fetchall()
+        f"SELECT m.id, m.handle, m.name, m.shown, m.unlock_all, m.extension, {agent_registry.member_harness_columns()} "
+        f"FROM members m {agent_registry.member_harness_joins()} WHERE m.id IN ({marks})", rest).fetchall()
         if rest else [])]
-    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"], r["client_extension"], board.mention_of(r))
+    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"], r["harness"], board.mention_of(r))
             for r in rows}
 
 
@@ -150,8 +150,8 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
     parents = handle_ids(x.c, sorted({m.session.parent for m in rows if m.session is not None and m.session.parent}))
     out = []
     for m in rows:
-        unlock_all, extension, client, mention = flags.get(m.id, (False, None, None, None))
-        out.append(pb := member_pb(m, unlock_all, parents, extension, client))
+        unlock_all, extension, harness, mention = flags.get(m.id, (False, None, None, None))
+        out.append(pb := member_pb(m, unlock_all, parents, extension, harness))
         if mention:
             pb.mention = mention
     return out

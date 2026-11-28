@@ -455,11 +455,13 @@ struct ProjectItemView: View {
                 ForEach(events.sorted { $0.at < $1.at }) { $0.view }
                 Text("No comments yet").font(.subheadline).foregroundStyle(.secondary)
                     .padding(.horizontal, Self.inset).padding(.vertical, Space.m)
-                Color.clear.frame(height: 1)
-                    .onAppear { endShown = true }
-                    .onDisappear { endShown = false }
             }
         }
+        // its end is read from where it's scrolled to, not from a row at the end of the lazy stack: one not drawn has
+        // its height guessed, so the task's height moved as it came and went, and moved it again (MB-996, as MB-994)
+        .onScrollGeometryChange(for: Bool.self) { g in
+            ChannelScroll.endShown(fromEnd: g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY, margin: 0)
+        } action: { _, now in endShown = now }
         .readToEnd(endShown)
         .background { SkyBackground() }
         .navigationTitle(item.ref ?? item.title)

@@ -22,7 +22,7 @@ def test_an_exported_profile_is_one_core_takes(repo):
     assert m.agent is not None and not m.service and m.run is None
     assert (repo / m.agent.persona).is_file()
     assert m.agent.avatar is None or (repo / m.agent.avatar).is_file()
-    assert m.agent.client in m.agent.clients and m.agent.folder == "~/agents/{name}"
+    assert m.agent.harness in m.agent.harnesses and m.agent.folder == "~/agents/{name}"
     assert (repo / "LICENSE").read_text().startswith("MIT License")
     for dep in m.dependencies:
         assert dep != m.extension.id

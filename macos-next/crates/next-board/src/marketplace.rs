@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::extensions::{CLIENT, list};
+use crate::extensions::{HARNESS, list};
 use crate::{Extension, ListLoad, pb};
 
 /// Where the index is.
@@ -30,7 +30,7 @@ pub struct Card {
     pub version: String,
     /// official, verified or community
     pub tier: String,
-    /// process, behavior, mcp, client, core or profile
+    /// process, behavior, mcp, harness, core or profile
     pub kind: String,
     /// and what it offers
     pub kinds: Vec<String>,
@@ -66,7 +66,7 @@ impl Card {
     pub fn kind_word(&self) -> &'static str {
         match self.kind.as_str() {
             "mcp" => "MCP server",
-            "client" => CLIENT.0,
+            "harness" => HARNESS.0,
             "behavior" | "behaviour" => "Behaviour",
             "profile" => "Agent profile",
             _ => "Extension",
@@ -87,7 +87,7 @@ impl Card {
     /// The card as the manager's grid and pages take one: an extension the workspace hasn't got, its id its path.
     pub fn extension(&self) -> Extension {
         let kind = match self.kind.as_str() {
-            "client" => "KIND_CLIENT",
+            "harness" => "KIND_HARNESS",
             "behavior" | "behaviour" => "KIND_BEHAVIOUR",
             "profile" => "KIND_PROFILE",
             // an MCP server here is one made in this workspace (mcp_writes::is_server)
@@ -217,7 +217,7 @@ pub struct Manifest {
     pub settings: Value,
     pub credentials: Vec<Named>,
     pub permissions: Permissions,
-    pub clients: Vec<String>,
+    pub harnesses: Vec<String>,
     pub links: Vec<Named>,
 }
 
@@ -281,7 +281,7 @@ pub fn can(d: &Detail) -> Vec<Can> {
         "process" => "Runs on your machines' nodes".to_string(),
         "behavior" | "behaviour" => "Guidance for agents: no program runs".into(),
         "mcp" => "An MCP server for agents".into(),
-        "client" => format!("A {} agents run on", CLIENT.0.to_lowercase()),
+        "harness" => format!("A {} agents run on", HARNESS.0.to_lowercase()),
         "core" => "Runs in core, so it works with every machine off".into(),
         "profile" => "An agent profile".into(),
         _ => "An extension".into(),
@@ -315,13 +315,13 @@ pub fn can(d: &Detail) -> Vec<Can> {
     let titles = |l: &[Named]| l.iter().map(|x| x.title.clone()).filter(|t| !t.is_empty()).collect::<Vec<_>>();
     let panes = m.panes.iter().map(|x| if x.format.is_empty() { x.title.clone() } else { format!("{} ({})", x.title, format_word(&x.format)) }).collect();
     let pills = m.links.iter().map(|l| format!("{}: {}", l.kind, l.matches.replace("https://", ""))).collect();
-    let clients = m.clients.iter().map(|c| client_name(c).to_string()).collect();
+    let harnesses = m.harnesses.iter().map(|c| harness_name(c).to_string()).collect();
     let rest: [(&str, Vec<String>); 6] = [
         ("Commands", titles(&m.commands)),
         ("Panes", panes),
         ("Settings, per machine", setting_titles(&m.settings)),
         ("Accounts it asks for", titles(&m.credentials)),
-        ("For", clients),
+        ("For", harnesses),
         ("Link pills", pills),
     ];
     for (title, what) in rest.into_iter().filter(|(_, w)| !w.is_empty()) {
@@ -363,7 +363,7 @@ fn format_word(f: &str) -> &str {
     }
 }
 
-fn client_name(id: &str) -> &str {
+fn harness_name(id: &str) -> &str {
     match id {
         "claude" => "Claude Code",
         "codex" => "Codex CLI",
@@ -397,7 +397,7 @@ pub fn record<'a>(card: &Card, all: &'a [Extension]) -> Option<&'a Extension> {
         e.id == card.id
             && match e.kind.as_known() {
                 Some(KIND_MCP) => false,
-                Some(KIND_CLIENT) => card.kind == "client",
+                Some(KIND_HARNESS) => card.kind == "harness",
                 _ => true,
             }
     })
@@ -481,7 +481,7 @@ mod tests {
     fn what_it_can_do_is_said_before_its_installed() {
         let d = Detail::of(&json!({"id": "deck", "publisher": "acme", "kind": "process", "tier": "community", "platforms": ["macos-arm64", "linux-x86_64"],
             "manifest": {"commands": [{"kind": "deck.show", "title": "Show it"}], "panes": [{"id": "d", "title": "Deck", "format": "board"}],
-                "settings": {"properties": {"check_minutes": {}, "audio": {"title": "Sound"}}}, "clients": ["claude"],
+                "settings": {"properties": {"check_minutes": {}, "audio": {"title": "Sound"}}}, "harnesses": ["claude"],
                 "permissions": {"network": true, "secrets": ["deck.*", "deck.key"], "rules": ["Bash(ls:*)"], "folders": ["~/a", "~/b"]}}}))
         .unwrap();
         let said: Vec<String> = can(&d).into_iter().map(|c| format!("{}{}|{}", if c.strong { "!" } else { "" }, c.title, c.detail)).collect();
@@ -508,7 +508,7 @@ mod tests {
     fn a_server_made_here_isnt_a_cards() {
         let c = card(json!({"id": "deck", "publisher": "acme"}));
         let e = |kind: &str| -> Vec<Extension> { vec![serde_json::from_value(json!({"id": "deck", "kind": kind})).unwrap()] };
-        assert!(record(&c, &e("KIND_MCP")).is_none() && record(&c, &e("KIND_CLIENT")).is_none());
+        assert!(record(&c, &e("KIND_MCP")).is_none() && record(&c, &e("KIND_HARNESS")).is_none());
         assert!(record(&c, &e("KIND_EXTENSION")).is_some() && record(&c, &e("KIND_PROFILE")).is_some());
     }
 }

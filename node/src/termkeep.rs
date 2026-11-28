@@ -1178,9 +1178,9 @@ pub async fn start(exe: &Path, spec: &Spec) -> Result<(), String> {
         }
     }
     // not waited on once it's going: tokio reaps it when it ends, or launchd once the node's gone. Started again
-    // while Linux says it's "Text file busy" (clients::start_async; MB-580)
+    // while Linux says it's "Text file busy" (harnesses::start_async; MB-580)
     let mut child =
-        crate::clients::start_async(&mut cmd).await.map_err(|e| format!("starting {}: {e}", exe.display()))?;
+        crate::harnesses::start_async(&mut cmd).await.map_err(|e| format!("starting {}: {e}", exe.display()))?;
     let deadline = Instant::now() + START_WAIT;
     loop {
         if std::fs::symlink_metadata(&sock).is_ok() {

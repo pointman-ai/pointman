@@ -3,7 +3,7 @@
 //!
 //! - **The node is the last word on how it runs.** A wake's permission mode and tools are the node's own
 //!   (`node-allow.toml`), never core's. Its folder is any absolute one, made when it isn't there, and its
-//!   client runs if it's installed here (clients.rs): there's no list of folders or clients (James, thread
+//!   harness runs if it's installed here (harnesses.rs): there's no list of folders or harnesses (James, thread
 //!   649 [12181]; thread 10399 [10869]).
 //! - **No command lines from core.** The node builds argv from structured fields, each checked:
 //!   its own `claude`, the prompt first, `--permission-mode` from a fixed set, `--name`,
@@ -54,7 +54,7 @@ use serde_json::{json, Map, Value};
 use tracing::{debug, info, warn};
 
 use crate::claude;
-use crate::clientspec::McpVia;
+use crate::harnessspec::McpVia;
 use crate::config;
 use crate::jobparams;
 use crate::extensions::wire::{self, AgentSessionOnMachine, AgentsJoinResponse};
@@ -240,18 +240,6 @@ pub fn ensure_agents_home() -> Result<(), String> {
     agent_folder(AGENTS_HOME).map(|_| ())
 }
 
-/// An allowlist from before clients were extensions: its `clients = [...]` does nothing now (James, thread 10399
-/// [10869]), and this says so, for the node's start and `pointman allow`. None without one.
-pub fn old_clients_line(file: &Path) -> Option<String> {
-    let table: toml::Table = toml::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-    let had = table.get("clients")?;
-    Some(format!(
-        "`clients = {had}` in {} does nothing now: a node runs every client it has installed (`pm add codex` \
-         installs one), so take that line out",
-        file.display()
-    ))
-}
-
 /// `pointman allow --questions on|off`: whether agents' questions go to the apps (MB-259). Returns it.
 pub fn allow_questions(file: &Path, on: bool) -> Result<bool, String> {
     Allow::load(file)?;
@@ -394,7 +382,7 @@ pub struct Wake {
     /// The handle of the person whose post started the run, "" when none did: the run's `MB_RUN_PERSON` (MB-727).
     pub person: String,
     pub folder: String,
-    pub client: String,
+    pub harness: String,
     pub model: Option<String>,
     pub mcp: Mcp,
     pub permission_mode: String,
@@ -458,17 +446,17 @@ fn person_of(m: Option<&MemberRef>) -> String {
 }
 
 /// What a run's environment says of who it is (MB-727): `MB_RUN_ID`, `MB_RUN_PERSON` (the handle of the person whose
-/// post started it, empty when none did), `MB_RUN_PERSON_FILE` and `MB_RUN_CLIENT` (the agent's client, `claude`,
+/// post started it, empty when none did), `MB_RUN_PERSON_FILE` and `MB_RUN_HARNESS` (the agent's harness, `claude`,
 /// `codex`…, for an extension that credits or tunes for it: the github extension's co-author, EXT-148). A resident
 /// session's environment can't change after it starts, so that file is what it reads for the person of the turn it's
-/// in: written at every wake and prompt (`Waker::note_person`); its client never changes. Every place a run or session
+/// in: written at every wake and prompt (`Waker::note_person`); its harness never changes. Every place a run or session
 /// is started takes all four from here.
 fn run_ids(w: &Wake, state_dir: &Path) -> [(String, String); 4] {
     [
         ("MB_RUN_ID".to_string(), w.run_id.to_string()),
         ("MB_RUN_PERSON".to_string(), w.person.clone()),
         ("MB_RUN_PERSON_FILE".to_string(), person_file(state_dir, &w.handle).to_string_lossy().into_owned()),
-        ("MB_RUN_CLIENT".to_string(), w.client.clone()),
+        ("MB_RUN_HARNESS".to_string(), w.harness.clone()),
     ]
 }
 
@@ -493,7 +481,7 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
     let channel = channel.and_then(|c| u64::try_from(c).ok()).ok_or("no channel")?;
     let person = person_of(p.person.as_option());
     let folder = p.folder.filter(|f| !f.is_empty()).ok_or("no folder")?;
-    let client = p.client.clone().unwrap_or_else(|| crate::clientspec::DEFAULT.to_string());
+    let harness = p.harness.clone().unwrap_or_else(|| crate::harnessspec::DEFAULT.to_string());
     let model = match p.model {
         None => None,
         Some(m) if valid_model(&m) => Some(m),
@@ -537,7 +525,7 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
         channel,
         person,
         folder,
-        client,
+        harness,
         model,
         mcp,
         permission_mode,
@@ -897,9 +885,9 @@ pub fn argv(
     a
 }
 
-/// This machine's `claude` (wake.py's `find_claude`): the person's own, else the node's copy (clients.rs).
+/// This machine's `claude` (wake.py's `find_claude`): the person's own, else the node's copy (harnesses.rs).
 pub fn find_claude() -> Option<PathBuf> {
-    crate::clients::Search::here(None).find(claude::CLIENT.name)
+    crate::harnesses::Search::here(None).find(claude::HARNESS.name)
 }
 
 // ------------------------------------------------------------------------------- runs
@@ -986,19 +974,19 @@ struct Kept {
     /// How each resident session was started, to start it again on another account.
     #[serde(default)]
     residents: Vec<Launched>,
-    /// Each agent's client and its latest run's channel, for extensions' `agents.sessions`.
+    /// Each agent's harness and its latest run's channel, for extensions' `agents.sessions`.
     #[serde(default)]
     latest: BTreeMap<String, Latest>,
 }
 
-/// What the node last started an agent's session for ([`Waker::agent_sessions`]): its client, the channel of the
+/// What the node last started an agent's session for ([`Waker::agent_sessions`]): its harness, the channel of the
 /// wake (0 for none: one moved in with no post waiting, or kept before the flatter board) and the folder it runs in
 /// ("" from before folders were kept). A resident session's later posts come as `agent.prompt`, each naming its
 /// channel, or through the board's channel, which tells the node theirs (`session.channel`): either moves `channel`
 /// (EXT-131).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Latest {
-    client: String,
+    harness: String,
     #[serde(default)]
     channel: u64,
     /// where an agent's review opens when it names no folder (docs/dev/review.md, "Opening one"; EXT-23)
@@ -1017,7 +1005,7 @@ struct Launched {
     folder: String,
     label: String,
     env: BTreeMap<String, String>,
-    client: String,
+    harness: String,
     model: Option<String>,
     connectors: Vec<String>,
     account: Option<String>,
@@ -1051,7 +1039,7 @@ fn yes() -> bool {
 impl Launched {
     /// What the hooks are asked for it: the waker's fields, as for a run.
     fn info(&self) -> Value {
-        json!({"handle": self.handle, "client": self.client, "folder": self.folder, "model": self.model,
+        json!({"handle": self.handle, "harness": self.harness, "folder": self.folder, "model": self.model,
                "connectors": self.connectors})
     }
 
@@ -1083,7 +1071,7 @@ impl Launched {
             channel: 0,
             person: String::new(),
             folder: self.folder.clone(),
-            client: self.client.clone(),
+            harness: self.harness.clone(),
             model: self.model.clone(),
             mcp: self.mcp(),
             permission_mode: "auto".into(),
@@ -1115,8 +1103,8 @@ struct Configured {
     argv: Vec<String>,
     env: Vec<(String, String)>,
     servers: Vec<String>,
-    /// Its client's.
-    spec: &'static dyn crate::clientspec::ClientSpec,
+    /// Its harness's.
+    spec: &'static dyn crate::harnessspec::HarnessSpec,
 }
 
 /// A Claude Code session moved into the node (`pointman agents move`, MB-418): the agent, the folder it
@@ -1164,7 +1152,7 @@ impl MoveSpec {
             channel: 0,
             person: String::new(),
             folder: self.folder.clone(),
-            client: claude::CLIENT.name.into(),
+            harness: claude::HARNESS.name.into(),
             model: self.model.clone(),
             mcp,
             permission_mode: "auto".into(),
@@ -1344,8 +1332,8 @@ pub fn mcp_dir(state_dir: &Path) -> PathBuf {
 
 pub struct Options {
     pub allow_file: PathBuf,
-    /// Where a wake's client is found (clients.rs): the claude `--claude-bin` names, the person's own, the node's copy.
-    pub clients: crate::clients::Search,
+    /// Where a wake's harness is found (harnesses.rs): the claude `--claude-bin` names, the person's own, the node's copy.
+    pub harnesses: crate::harnesses::Search,
     pub board: Board,
     pub relay: Relay,
     /// Where MCP configs and the runs file go.
@@ -1395,7 +1383,7 @@ pub struct Waker {
     live: Mutex<HashMap<i64, Run>>,
     /// The session id each agent was woken with.
     known: Mutex<HashMap<String, String>>,
-    /// Each agent's client and latest run's channel, by handle ([`Latest`]).
+    /// Each agent's harness and latest run's channel, by handle ([`Latest`]).
     latest: Mutex<HashMap<String, Latest>>,
     /// The MCP servers this node serves sessions itself ([`Waker::set_served`]).
     served: Mutex<Option<Served>>,
@@ -1477,8 +1465,8 @@ impl Waker {
 
     /// Extensions' `agents.sessions` (docs/dev/extensions.md; thread 6914 [15581]): each agent this machine wakes
     /// (wake.toml's and those with a token file here, as reports count them, and each resident session it started)
-    /// that the node has woken, sorted. Its client, the session id it resumes (in a Claude Code run,
-    /// `$CLAUDE_CODE_SESSION_ID`), its latest run's channel and the folder that run started in (EXT-23). Client, channel
+    /// that the node has woken, sorted. Its harness, the session id it resumes (in a Claude Code run,
+    /// `$CLAUDE_CODE_SESSION_ID`), its latest run's channel and the folder that run started in (EXT-23). Harness, channel
     /// and folder are null for one not woken since the node began keeping them. Which of them an extension acts
     /// for is its own setting, never the node's (patchbay, thread 6914 [15598]). Each by its handle, its `agent` with
     /// both halves once the node has its id (members.rs).
@@ -1497,7 +1485,7 @@ impl Waker {
                 let last = latest.get(handle);
                 Some((handle.clone(), AgentSessionOnMachine {
                     agent: crate::members::member(handle).into(),
-                    client: last.map(|l| l.client.clone()),
+                    harness: last.map(|l| l.harness.clone()),
                     session_id: session_id.clone(),
                     channel: last.map(|l| l.channel).filter(|c| *c != 0).map(|c| wire::channel_id(c as i64)).into(),
                     folder: last.map(|l| l.folder.clone()).filter(|f| !f.is_empty()),
@@ -1509,7 +1497,7 @@ impl Waker {
 
     /// An agent's own folders on this machine, as this node's own records have them, never as a job names them
     /// (MB-873): wake.toml's folder for it, the folder its latest session here started in and its resident one's
-    /// (wakes.json), its private home (`<state>/homes/<client>/<agent>`: an OpenCode agent's HOME) and its Claude Code
+    /// (wakes.json), its private home (`<state>/homes/<harness>/<agent>`: an OpenCode agent's HOME) and its Claude Code
     /// scratch folder (`<claude_tmp>/<project>/<session id>`, footprint.rs). What a delivery or a share by it may
     /// send from here, besides the machine's own folders, but for one that is the home or holds it, and anything
     /// hidden under them (deliveries.rs's `sendable_from`). None for a handle this node has no record of.
@@ -1528,8 +1516,8 @@ impl Waker {
         if let Some(l) = self.launched.lock().unwrap().get(handle) {
             out.push(PathBuf::from(&l.folder));
         }
-        for client in std::fs::read_dir(self.opts.state_dir.join("homes")).into_iter().flatten().flatten() {
-            let home = client.path().join(handle);
+        for harness in std::fs::read_dir(self.opts.state_dir.join("homes")).into_iter().flatten().flatten() {
+            let home = harness.path().join(handle);
             if home.is_dir() {
                 out.push(home);
             }
@@ -1542,15 +1530,15 @@ impl Waker {
         out
     }
 
-    /// An agent's session started here: the id it was woken with, its client, the channel it was woken for (0:
+    /// An agent's session started here: the id it was woken with, its harness, the channel it was woken for (0:
     /// none, which keeps the one before) and its folder.
-    fn started(&self, handle: &str, session_id: &str, client: &str, channel: u64, folder: &Path) {
+    fn started(&self, handle: &str, session_id: &str, harness: &str, channel: u64, folder: &Path) {
         self.known.lock().unwrap().insert(handle.into(), session_id.into());
         let mut latest = self.latest.lock().unwrap();
         let folder = folder.to_string_lossy().into_owned();
         let last =
-            latest.entry(handle.into()).or_insert_with(|| Latest { client: client.into(), channel, folder: "".into() });
-        last.client = client.into();
+            latest.entry(handle.into()).or_insert_with(|| Latest { harness: harness.into(), channel, folder: "".into() });
+        last.harness = harness.into();
         last.folder = folder;
         if channel != 0 {
             last.channel = channel;
@@ -1774,31 +1762,31 @@ impl Waker {
         Ok(v)
     }
 
-    /// A live session's start: configured as a wake's run is (its folder, client, servers, hooks and account), with
+    /// A live session's start: configured as a wake's run is (its folder, harness, servers, hooks and account), with
     /// what the node adds to a run's first message (its persona, notes and behaviours) after its system prompt
     /// instead, then the call's instructions.
-    /// The client's sign-in files in step with the vault before it starts (AGC-93): one signed in on any machine is
+    /// The harness's sign-in files in step with the vault before it starts (AGC-93): one signed in on any machine is
     /// every machine's. Never stops the wake.
-    async fn share_sign_in(&self, client: &str) {
-        let (Some(spec), Some(vault)) = (crate::clientspec::named(client), self.opts.vault.as_deref()) else {
+    async fn share_sign_in(&self, harness: &str) {
+        let (Some(spec), Some(vault)) = (crate::harnessspec::named(harness), self.opts.vault.as_deref()) else {
             return;
         };
         if let Some((files, key)) = spec.shared_sign_in() {
             let home = crate::config::home();
             let machine = &self.opts.relay.machine;
             let state = &self.opts.state_dir;
-            crate::signin_share::sync(&self.stream, vault, machine, &home, state, spec.client().name, files, key).await;
+            crate::signin_share::sync(&self.stream, vault, machine, &home, state, spec.harness().name, files, key).await;
         }
     }
 
     async fn start_live(&self, wake: Wake, j: &LiveJoin, out: crate::runs::LiveOut) -> Result<(), String> {
-        let spec = crate::clientspec::runnable(&wake.client)?;
+        let spec = crate::harnessspec::runnable(&wake.harness)?;
         if !spec.live() {
-            let label = spec.client().label;
-            return Err(format!("@{}'s client {label} can't join a call: it doesn't take words mid-turn", wake.handle));
+            let label = spec.harness().label;
+            return Err(format!("@{}'s harness {label} can't join a call: it doesn't take words mid-turn", wake.handle));
         }
         self.mcp_settled(&wake.handle).await;
-        self.share_sign_in(&wake.client).await;
+        self.share_sign_in(&wake.harness).await;
         let (wake, folder, argv, run_env, spec) = crate::runs::off_runtime(|| -> Result<_, String> {
             let c = self.configure(wake, true, false)?;
             Ok((c.wake, c.folder, c.argv, c.env, c.spec))
@@ -1808,7 +1796,7 @@ impl Waker {
             let id = wake.session_id.clone();
             if let Some(pid) = crate::runs::off_runtime(|| spec.open_elsewhere(&id)) {
                 if !self.open_here(&wake.handle).await {
-                    let label = spec.client().label;
+                    let label = spec.harness().label;
                     return Err(format!(
                         "@{}'s conversation is open in another {label} process here (pid {pid})",
                         wake.handle
@@ -1835,12 +1823,12 @@ impl Waker {
             ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
         ]);
         env.extend(run_env);
-        env.extend(crate::otlp::env(&wake.client, &wake.handle));
+        env.extend(crate::otlp::env(&wake.harness, &wake.handle));
         let pid = self
             .runs
             .start(crate::runs::Start {
                 run_id: wake.run_id,
-                client: &wake.client,
+                harness: &wake.harness,
                 handle: &wake.handle,
                 channel: wake.channel,
                 connectors: wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
@@ -1853,13 +1841,13 @@ impl Waker {
                 system: Some(system),
             })
             .await?;
-        self.started(&wake.handle, &wake.session_id, &wake.client, wake.channel, &folder);
+        self.started(&wake.handle, &wake.session_id, &wake.harness, wake.channel, &folder);
         self.keep();
         let how = if wake.resume { "resumed" } else { "new" };
         let place = if j.pane.is_empty() { j.call.clone().unwrap_or_default() } else { j.pane.clone() };
         info!(
             "agents.join: @{} ({how}) joined the call in {place} as {}, pid {pid} (run {}, channel {})",
-            wake.handle, wake.client, wake.run_id, wake.channel
+            wake.handle, wake.harness, wake.run_id, wake.channel
         );
         Ok(())
     }
@@ -1990,7 +1978,7 @@ impl Waker {
         // everything that reads the agent's folder, its files and the CLI's, off the runtime's threads: on
         // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
         // thread) stopped whole (thread 5179 [5323]); now only this wake waits
-        self.share_sign_in(&wake.client).await;
+        self.share_sign_in(&wake.harness).await;
         let configuring = std::time::Instant::now();
         let (wake, folder, argv, run_env, spec) = crate::runs::off_runtime(|| -> Result<_, String> {
             let c = self.configure(wake, true, false)?;
@@ -2007,7 +1995,7 @@ impl Waker {
                         "@{}'s conversation is open in another {} process here (pid {pid}): it's woken here once \
                          that's ended",
                         wake.handle,
-                        spec.client().label
+                        spec.harness().label
                     ));
                 }
             }
@@ -2024,12 +2012,12 @@ impl Waker {
                 ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
             ]);
             env.extend(run_env);
-            env.extend(crate::otlp::env(&wake.client, &wake.handle)); // Claude Code's telemetry (otlp.rs)
+            env.extend(crate::otlp::env(&wake.harness, &wake.handle)); // Claude Code's telemetry (otlp.rs)
             let pid = self
                 .runs
                 .start(crate::runs::Start {
                     run_id: wake.run_id,
-                    client: &wake.client,
+                    harness: &wake.harness,
                     handle: &wake.handle,
                     channel: wake.channel,
                     connectors: wake
@@ -2047,12 +2035,12 @@ impl Waker {
                     system: None,
                 })
                 .await?;
-            self.started(&wake.handle, &wake.session_id, &wake.client, wake.channel, &folder);
+            self.started(&wake.handle, &wake.session_id, &wake.harness, wake.channel, &folder);
             self.keep();
             let how = if wake.resume { "resumed" } else { "new" };
             info!(
                 "agent.wake: @{} ({how}) as {}, pid {pid} (run {}, for channel {})",
-                wake.handle, wake.client, wake.run_id, wake.channel
+                wake.handle, wake.harness, wake.run_id, wake.channel
             );
             if begun.elapsed() >= SLOW_WAKE {
                 info!(
@@ -2074,7 +2062,7 @@ impl Waker {
             folder: folder.to_string_lossy().into_owned(),
             label: sessions::session_label(&wake.handle),
             env: base.clone(),
-            client: wake.client.clone(),
+            harness: wake.harness.clone(),
             model: wake.model.clone(),
             connectors: wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
             account: None,
@@ -2088,7 +2076,7 @@ impl Waker {
         // the account it runs on (rota), as a run's: the hooks' env goes in the owner-only launch file; Claude
         // Code's telemetry (otlp.rs) is asked again at each start, never kept
         let mut env = base;
-        env.extend(crate::otlp::env(&wake.client, &wake.handle));
+        env.extend(crate::otlp::env(&wake.harness, &wake.handle));
         let mut info = launched.info();
         info["run"] = json!(wake.run_id);
         if let Some(prepared) = self.runs.prepare(info).await {
@@ -2137,7 +2125,7 @@ impl Waker {
                 folder.display()
             ));
         }
-        self.started(&wake.handle, &wake.session_id, &wake.client, wake.channel, &folder);
+        self.started(&wake.handle, &wake.session_id, &wake.harness, wake.channel, &folder);
         if spec.resident() {
             self.launched.lock().unwrap().insert(wake.handle.clone(), launched);
         }
@@ -2151,7 +2139,7 @@ impl Waker {
         Ok((format!("@{}'s session started ({how}) in pane {pane}", wake.handle), jobparams::value(&r)))
     }
 
-    /// A wake's session, as the node starts it: its folder (made if it isn't there), its client, the node's own
+    /// A wake's session, as the node starts it: its folder (made if it isn't there), its harness, the node's own
     /// permission mode and tools, its behaviours added, its board token found, its MCP config (written
     /// owner-only when `write`; else only its path) and its command line. Reads files, so it runs off the
     /// runtime's threads.
@@ -2159,16 +2147,16 @@ impl Waker {
         let mut wake = wake;
         let allow = Allow::load(&self.opts.allow_file)?;
         let folder = agent_folder(&wake.folder)?;
-        // any client it has installed (clients.rs): the one the node was given, the person's own, or the node's copy,
+        // any harness it has installed (harnesses.rs): the one the node was given, the person's own, or the node's copy,
         // installed first when the machine hasn't got it
-        let (cli, _) = crate::clients::ensure(&self.opts.clients, &wake.client, &self.opts.relay.machine)?;
-        let spec = crate::clientspec::runnable(&wake.client)?;
+        let (cli, _) = crate::harnesses::ensure(&self.opts.harnesses, &wake.harness, &self.opts.relay.machine)?;
+        let spec = crate::harnessspec::runnable(&wake.harness)?;
         if !spec.resident() {
             // a run a turn at a time (Codex exec's), whatever core's registry entry says
             wake.resident = false;
         }
         allow.apply_to(&mut wake)?;
-        // the prompt as core sent it: what the node adds after it is the client's guidance (clientspec.rs Session)
+        // the prompt as core sent it: what the node adds after it is the harness's guidance (harnessspec.rs Session)
         let asked = wake.prompt.clone();
         // its profile's persona first (AP1, MB-399): the agent's own, so only its runs get it, and its rules; the run
         // goes ahead without one this node lacks
@@ -2201,7 +2189,7 @@ impl Waker {
                 wake.allowed_tools.push(r);
             }
         }
-        let added = crate::behaviors::add(&persona.prompt, &wake.client, &exts);
+        let added = crate::behaviors::add(&persona.prompt, &wake.harness, &exts);
         wake.prompt = added.prompt;
         wake.add_dirs = persona.folders.into_iter().chain(added.folders).collect();
         let given = expand(&wake.folder);
@@ -2225,7 +2213,7 @@ impl Waker {
         };
         let flags = spec.hooks().then(|| self.session_flags(&wake, &config, &folder, &cli, kept));
         let guidance = wake.prompt.strip_prefix(asked.as_str()).unwrap_or_default().trim().to_string();
-        let line = spec.command(&crate::clientspec::Session {
+        let line = spec.command(&crate::harnessspec::Session {
             wake: &wake,
             bin: &cli,
             state_dir: &self.opts.state_dir,
@@ -2479,7 +2467,7 @@ impl Waker {
                 status.pane.as_deref().unwrap_or("?")
             ));
         }
-        self.share_sign_in(&wake.client).await;
+        self.share_sign_in(&wake.harness).await;
         let (c, machine) = crate::runs::off_runtime(|| {
             let c = self.configure(wake, false, spec.token_later)?;
             let machine = machine_servers(&self.opts.board.claude_json, &c.folder);
@@ -2528,7 +2516,7 @@ impl Waker {
             (wake.prompt, wake.run_id, wake.channel, wake.person) = (w.prompt.clone(), w.run_id, w.channel, w.person.clone());
         }
         self.note_person(&wake.handle, &wake.person);
-        self.share_sign_in(&wake.client).await;
+        self.share_sign_in(&wake.harness).await;
         let c = crate::runs::off_runtime(|| self.configure(wake, true, false))?;
         // with no prompt, unless a wake waited for it; a new one starts under its id, and resumes as any other
         // from then on
@@ -2550,7 +2538,7 @@ impl Waker {
             folder: c.folder.to_string_lossy().into_owned(),
             label: sessions::session_label(&spec.handle),
             env: base.clone(),
-            client: claude::CLIENT.name.into(),
+            harness: claude::HARNESS.name.into(),
             model: c.wake.model.clone(),
             connectors: c.wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
             account: None,
@@ -2563,7 +2551,7 @@ impl Waker {
         };
         // the account it runs on (rota), as a wake's, and Claude Code's telemetry (otlp.rs)
         let mut env = base;
-        env.extend(crate::otlp::env(claude::CLIENT.name, &spec.handle));
+        env.extend(crate::otlp::env(claude::HARNESS.name, &spec.handle));
         let mut info = launched.info();
         if let Some(w) = first {
             info["run"] = json!(w.run_id);
@@ -2600,7 +2588,7 @@ impl Waker {
         self.started(
             &spec.handle,
             &spec.session_id,
-            &launched.client,
+            &launched.harness,
             first.map_or(0, |w| w.channel),
             Path::new(&launched.folder),
         );
@@ -2715,7 +2703,7 @@ impl Waker {
                 }
                 continue;
             }
-            let info = json!({"handle": v.handle, "client": claude::CLIENT.name});
+            let info = json!({"handle": v.handle, "harness": claude::HARNESS.name});
             let Some(prepared) = self.runs.prepare(info).await else { return };
             if prepared.error.is_some() {
                 continue;
@@ -2772,10 +2760,10 @@ impl Waker {
     }
 
     /// The context its session's last model call read, from its transcript (MB-897): a Claude Code session's,
-    /// which core rotates by. None when it can't tell (another client, no transcript yet).
+    /// which core rotates by. None when it can't tell (another harness, no transcript yet).
     fn context_of(&self, handle: &str, view: Option<&sessions::View>) -> Option<u64> {
         let l = self.launched.lock().unwrap().get(handle).cloned();
-        if l.as_ref().is_some_and(|l| l.client != claude::CLIENT.name) {
+        if l.as_ref().is_some_and(|l| l.harness != claude::HARNESS.name) {
             return None;
         }
         let id = view.and_then(|v| v.session_id.clone()).or_else(|| l.as_ref().and_then(|l| self.session_of(l)))?;
@@ -2906,7 +2894,7 @@ impl Waker {
         let handle = l.handle.clone();
         let mut env = l.env.clone();
         env.insert("PATH".into(), session_path());
-        env.extend(crate::otlp::env(&l.client, &handle));
+        env.extend(crate::otlp::env(&l.harness, &handle));
         if let Some(p) = &prepared {
             if let Some(error) = &p.error {
                 return Err(error.clone());
@@ -3109,7 +3097,7 @@ impl Waker {
                 let limit = (status == "done")
                     .then(|| self.status.get()?.limit_of(&r.handle))
                     .flatten()
-                    .and_then(|said| crate::limits::of_run(claude::CLIENT.name, Some(&said), None, now() as i64));
+                    .and_then(|said| crate::limits::of_run(claude::HARNESS.name, Some(&said), None, now() as i64));
                 if let Some(l) = &limit {
                     (status, error) = ("failed", Some(l.message.clone()));
                 }
@@ -3215,7 +3203,7 @@ mod tests {
     use super::*;
 
     fn wake_params() -> Value {
-        json!({"run_id": 512, "handle": "scene", "channel": 1229, "folder": "/tmp", "client": "claude",
+        json!({"run_id": 512, "handle": "scene", "channel": 1229, "folder": "/tmp", "harness": "claude",
                "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
                "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
                "prompt": "You are @scene on the Message Board"})
@@ -3239,9 +3227,9 @@ mod tests {
         assert_eq!(none["MB_RUN_PERSON"], "");
         // and the file a resident session reads for each turn's
         assert_eq!(james["MB_RUN_PERSON_FILE"], d.join("run-person/scene").to_string_lossy());
-        // its client, whoever started it (EXT-148)
-        assert_eq!((james["MB_RUN_CLIENT"].as_str(), none["MB_RUN_CLIENT"].as_str()), ("claude", "claude"));
-        assert_eq!(env(with("client", json!("codex")))["MB_RUN_CLIENT"], "codex");
+        // its harness, whoever started it (EXT-148)
+        assert_eq!((james["MB_RUN_HARNESS"].as_str(), none["MB_RUN_HARNESS"].as_str()), ("claude", "claude"));
+        assert_eq!(env(with("harness", json!("codex")))["MB_RUN_HARNESS"], "codex");
     }
 
     #[tokio::test]
@@ -3380,7 +3368,7 @@ mod tests {
             token_later: false,
         };
         let w = spec.wake().unwrap();
-        assert!(w.resident && w.resume && w.client == "claude" && w.mcp == Mcp::Board);
+        assert!(w.resident && w.resume && w.harness == "claude" && w.mcp == Mcp::Board);
         assert_eq!((w.mcp_servers.clone(), w.model.clone()), (vec!["linear".to_string()], Some("opus".to_string())));
         let a =
             resume_argv(&argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/m.json"), None, true, false));
@@ -3504,7 +3492,7 @@ mod tests {
             folder: "/Users/x/scene".into(),
             label: "@scene".into(),
             env: BTreeMap::from([("PATH".to_string(), "/usr/bin".to_string())]),
-            client: "claude".into(),
+            harness: "claude".into(),
             model: Some("opus".into()),
             connectors: vec!["claude.ai Google Drive".into()],
             account: Some("aurelio-team".into()),
@@ -3517,7 +3505,7 @@ mod tests {
         };
         assert_eq!(
             l.info(),
-            json!({"handle": "scene", "client": "claude", "folder": "/Users/x/scene", "model": "opus",
+            json!({"handle": "scene", "harness": "claude", "folder": "/Users/x/scene", "model": "opus",
                    "connectors": ["claude.ai Google Drive"]})
         );
         // kept across node restarts, with no token in it
@@ -3577,7 +3565,7 @@ mod tests {
             folder: "/w/scene".into(),
             label: "@scene".into(),
             env: BTreeMap::new(),
-            client: "claude".into(),
+            harness: "claude".into(),
             model: None,
             connectors: vec!["claude.ai Google Drive".into()],
             account: None,
@@ -3625,7 +3613,7 @@ mod tests {
             folder: "/w/scene".into(),
             label: "@scene".into(),
             env: BTreeMap::new(),
-            client: "claude".into(),
+            harness: "claude".into(),
             model: None,
             connectors: vec![],
             account: None,
@@ -3852,7 +3840,7 @@ mod tests {
         });
         let opts = Options {
             allow_file: d.join("allow.toml"),
-            clients: crate::clients::Search::here(None),
+            harnesses: crate::harnesses::Search::here(None),
             board: Board { claude_json: d.join("claude.json"), agents_dir: d.join("agents") },
             relay: Relay { exe: d.join("pointman-node"), socket: d.join("node.sock"), machine: "studio".into() },
             state_dir: d.to_path_buf(),
@@ -3945,7 +3933,7 @@ mod tests {
         let job = crate::jobs::fixture;
         let w = parse_wake(&job("agent.wake")["params"]).unwrap();
         assert_eq!(
-            (w.run_id, w.handle.as_str(), w.channel, w.folder.as_str(), w.client.as_str()),
+            (w.run_id, w.handle.as_str(), w.channel, w.folder.as_str(), w.harness.as_str()),
             (3301, "scene", 18120, "~/agents/scene", "claude")
         );
         assert_eq!((w.model.clone(), w.mcp, w.resume, w.resident), (None, Mcp::Board, true, true));
@@ -4028,28 +4016,6 @@ mod tests {
         assert!(d.join("new/scene").is_dir());
         assert!(agent_folder("relative/x").unwrap_err().contains("absolute"));
         std::fs::remove_dir_all(d).ok();
-    }
-
-    #[test]
-    fn an_old_list_of_clients_does_nothing_and_says_so() {
-        let d = scratch("old-clients");
-        let file = d.join("node-allow.toml");
-        assert_eq!(old_clients_line(&file), None, "no file");
-        std::fs::write(&file, "questions = true\n").unwrap();
-        assert_eq!(old_clients_line(&file), None);
-        std::fs::write(&file, "questions = true\nclients = [\"claude\"]\n").unwrap();
-        assert_eq!(
-            old_clients_line(&file).unwrap(),
-            format!(
-                "`clients = [\"claude\"]` in {} does nothing now: a node runs every client it has installed (`pm add \
-                 codex` installs one), so take that line out",
-                file.display()
-            )
-        );
-        // read as before, and left as it is when questions are switched off
-        assert!(Allow::load(&file).unwrap().questions);
-        allow_questions(&file, false).unwrap();
-        assert!(old_clients_line(&file).is_some());
     }
 
     #[cfg(unix)]

@@ -149,7 +149,7 @@ fn filters_and_search_narrow_the_grid(cx: &mut TestAppContext) {
     });
     let filters: Vec<&str> = v.read_with(cx, |v, _| v.filters().into_iter().map(Filter::words).collect());
     assert_eq!(filters[..4], ["All", "Installed", "Needs you", "Just added"]);
-    assert!(filters.contains(&"Panes") && filters.contains(&words::CLIENT.1) && !filters.contains(&"Video"), "the kinds there are: {filters:?}");
+    assert!(filters.contains(&"Panes") && filters.contains(&words::HARNESS.1) && !filters.contains(&"Video"), "the kinds there are: {filters:?}");
     let pick = |v: &Entity<ManagerView>, cx: &mut VisualTestContext, f: Filter| cx.update(|_, cx| v.update(cx, |v, cx| v.set_filter(f, cx)));
     pick(&v, cx, Filter::JustAdded);
     assert_eq!(card_words(&v, cx).len(), 1, "the one whose release came in now");

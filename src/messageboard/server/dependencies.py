@@ -3,7 +3,7 @@ graph"): what an extension's `[dependencies]` need on a machine, and what would 
 
 - **A need** is `{id, kind, required, why, version, state, tier, action, name}` (and `repo`, the marketplace's, for
   one not in the catalogue). Its `kind` comes from the
-  dependency's own manifest in the workspace's catalogue: an MCP server is `mcp`, a client `client`, a service
+  dependency's own manifest in the workspace's catalogue: an MCP server is `mcp`, a harness `harness`, a service
   (it runs in core, GitHub) `core`, and anything installed on nodes (a process, a behaviour) `node`. One of the
   workspace's MCP servers of that name is `mcp` too.
 - **Its state:** `ok`; `missing` or `outdated`, from that machine's node health (its `extension/<id>` part's
@@ -29,28 +29,28 @@ import re
 from ..extensions.manifest import ManifestError, in_range
 from . import extension_releases, mcp_servers, names
 
-KINDS = ("node", "mcp", "client", "core")
+KINDS = ("node", "mcp", "harness", "core")
 STATES = ("ok", "missing", "outdated", "not_in_catalogue", "unsupported", "unconnected")
 ACTIONS = ("add", "install", "upgrade", "grant", "connect")
-HOLDS = ("node", "mcp", "client")       # what a spawn waits for: installed on its machine
+HOLDS = ("node", "mcp", "harness")       # what a spawn waits for: installed on its machine
 # the marketplace's kinds (docs/dev/marketplace.md) as a need's
-INDEX_KINDS = {"process": "node", "behavior": "node", "profile": "node", "mcp": "mcp", "client": "client",
+INDEX_KINDS = {"process": "node", "behavior": "node", "profile": "node", "mcp": "mcp", "harness": "harness",
                "core": "core"}
 OS = {"macos": "macos", "darwin": "macos", "linux": "linux", "windows": "windows"}
 
 # the services core runs (registry.services), and whether one is connected for a workspace: app.py sets them
 services = lambda: {}  # noqa: E731
-# the coding clients on a machine's stream nodes with their versions, [{id, version}], or None when none says
+# the harnesses on a machine's stream nodes with their versions, [{id, version}], or None when none says
 # (app.py sets it from the stream)
-stream_clients = lambda machine: None  # noqa: E731
+stream_harnesses = lambda machine: None  # noqa: E731
 
 
 def kind_of(m) -> str:
     """A dependency's kind, from its own manifest."""
     if m.mcp is not None:
         return "mcp"
-    if m.client is not None:
-        return "client"
+    if m.harness is not None:
+        return "harness"
     if m.service:
         return "core"
     return "node"
@@ -164,9 +164,9 @@ class Checker:
         if need["kind"] == "core":
             return need if connected(self.conn, self.ws, ext) else {**need, "state": "unconnected",
                                                                    "action": "connect"}
-        if dep.version and need["kind"] != "client" and \
+        if dep.version and need["kind"] != "harness" and \
                 not any(_fits(v, dep.version) for v in self.versions.get(ext) or []):
-            # none kept fits: a newer release (a client's range is npm's, on the machine)
+            # none kept fits: a newer release (a harness's range is npm's, on the machine)
             return {**need, "state": "not_in_catalogue", "action": "add"}
         parts = self.parts(machine)
         if machine and not runs_on(m.extension.platforms, platform_of(self.conn, self.ws, machine, parts)):
@@ -180,16 +180,16 @@ class Checker:
 
     def _installed(self, ext: str, kind: str, machine: str | None, parts: dict | None) -> str | None:
         """The version installed on the machine ("" when it's there but says none), or None when it isn't: a
-        client from its stream node's clients, else its health part; anything else from its `extension/<id>`
+        harness from its stream node's harnesses, else its health part; anything else from its `extension/<id>`
         part, unless that's turned off there (stopped)."""
         if not machine:
             return None
-        if kind == "client":
-            said = stream_clients(machine)
+        if kind == "harness":
+            said = stream_harnesses(machine)
             if said is not None:
                 got = next((c for c in said if c.get("id") == ext), None)
                 return None if got is None else str(got.get("version") or "")
-            part = (parts or {}).get(f"client/{ext}")
+            part = (parts or {}).get(f"harness/{ext}")
             return None if part is None else str(part.get("version") or "")
         part = (parts or {}).get(f"extension/{ext}")
         if part is None or part.get("state") == "stopped":

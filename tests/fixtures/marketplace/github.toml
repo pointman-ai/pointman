@@ -22,7 +22,7 @@ secrets = ["github.*"]           # each account's token, kept in the vault as gi
 
 # agents' runs get the vault's token as GH_TOKEN, so `gh` works for them on every node
 [sessions]
-clients = ["claude", "codex"]
+harnesses = ["claude", "codex"]
 env = ["GH_TOKEN"]
 
 # an account for every node: Sign in from the apps (GitHub's device flow), or paste a token

@@ -593,7 +593,7 @@ message SocketExtensionList {
   repeated pointman.v1.NodeOffer.Extension extensions = 1;
 }
 
-// What an update answers with, in `body`: the offer now (stream.proto's NodeOffer, without its clients), and whether
+// What an update answers with, in `body`: the offer now (stream.proto's NodeOffer, without its harnesses), and whether
 // core was told.
 message SocketUpdateBody {
   repeated string kinds = 1;

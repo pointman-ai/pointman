@@ -218,6 +218,7 @@ struct MainTabs: View {
             _ = await model.launchAnswer()
         }
         .task { await model.followEvents() }        // others' posts the moment they're written
+        .followsThreads(model)                      // the threads you follow: the tab's count (MB-972)
         .task { await model.openTerminalFromLaunch() }
         .task { await model.registerDevice() }                // MB-271: this device's key, for signed terminals
         .onChange(of: phase) { _, new in
@@ -247,8 +248,7 @@ struct MainTabs: View {
         .frontSheets(model, on: model.listSheet == nil)        // else from the list's sheet, as a view shows one sheet
     }
 
-    /// Your tabs (app.sidebar.items; James, channel 9921 [12929]), in your order: by default Today, Needs you, Extensions
-    /// and the Board. Past five, the first four and our own More with the rest (TabSlot): iOS's More put its navigation
+    /// Your tabs (app.phone.tabs; MB-972), in your order: by default Home, Threads, Inbox and You. Past five, the first four and our own More with the rest (TabSlot): iOS's More put its navigation
     /// bar over each tab's own stack, two back buttons on every page under it (MB-743).
     private var tabs: some View {
         let more = TabSlot.inMore(model.tabs)
@@ -441,6 +441,8 @@ struct TabList: View {
         case .mac: MachinesView()
         case .workflows: WorkflowsPage()
         case .pinned: PinnedView()
+        case .threads: ThreadsListView()
+        case .you: YouView()
         }
     }
 }
@@ -483,6 +485,7 @@ struct RouteView: View {
         case .channel(let id, let focus): ChannelView(channelId: id, focus: focus)
         case .thread(let channel, let root, _): ThreadView(channel: channel, root: root)
         case .message(let id): MessageAttachmentsView(messageId: id)
+        case .list(let tab): TabList(tab: tab)
         case .doc(let url): SafariView(url: url).ignoresSafeArea()
         case .project(let key, _): ProjectScreen(key: key, open: { model.open(.item($0)) })
         case .item(let id): ProjectItemView(id: id)

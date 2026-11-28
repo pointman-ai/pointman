@@ -478,7 +478,7 @@ struct PinnedRow: View {
                 if pin.missing {
                     Text("Deleted post").italic().foregroundStyle(.secondary)
                 } else {
-                    Text(MessageText.attributed(BoardSearch.flatten(pin.excerpt))).lineLimit(3)
+                    Text(MessageText.attributed(BoardSearch.flatten(pin.excerpt))).lineLimit(3).linksUntapped()
                 }
                 if !pin.place.isEmpty {
                     place.font(.caption).foregroundStyle(.secondary).lineLimit(1)

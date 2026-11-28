@@ -112,7 +112,7 @@ def test_what_the_typed_usage_routes_refuse(env):  # noqa: F811
 def test_typed_telemetry_group_by_query_and_validation(env, query):  # noqa: F811
     c, james = env["client"], env["james"]
     some_usage(env)
-    for group in (None, "agent", "model", "client", "machine", "total"):
+    for group in (None, "agent", "model", "harness", "machine", "total"):
         params = {"days": 1, "tz": 480, **({query: group} if group is not None else {})}
         r = c.get(f"{NEXT}/telemetry", headers=james, params=params)
         assert r.status_code == 200, r.text

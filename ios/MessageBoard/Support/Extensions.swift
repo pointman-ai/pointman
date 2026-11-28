@@ -6,7 +6,7 @@ import SwiftUI
 // runs (on your machines' nodes, or in core, like GitHub, whose webhooks arrive with every machine
 // off) and whether it needs you: a sign-in, or a node where it's failing, in red and first. The
 // workspace's MCP servers are among them (kind `mcp`; James, channel 10562 [10780]), each with Add MCP
-// Server…'s form to change it, and the coding clients agents run on (kind `client`: Claude Code, Codex CLI,
+// Server…'s form to change it, and the harnesses agents run on (kind `harness`: Claude Code, Codex CLI,
 // Gemini CLI; James, channel 10399 [10869]), each yours or added on each machine, and the agent profiles /spawn makes
 // agents from (kind `profile`, MB-403), each with the agents spawned from it. A kind this app doesn't know
 // (a newer core's) is a plain row, and the rest of the list loads as ever (loupe, channel 10873 [11045]). An
@@ -55,8 +55,8 @@ struct ExtensionsSection: View {
                 } else if let server = McpServer(e) {
                     McpServerListRow(server: server, canEdit: canEdit,
                                      stop: e.id == first ? SettingsItem.extensions.id : "agents.extension.\(e.id)") { edit(server) }
-                } else if ExtensionList.isClient(e) {
-                    ClientRow(ext: e, card: cards.card(for: e), canEdit: canEdit, machines: machines,
+                } else if ExtensionList.isHarness(e) {
+                    HarnessRow(ext: e, card: cards.card(for: e), canEdit: canEdit, machines: machines,
                               stop: e.id == first ? SettingsItem.extensions.id : nil) { change in
                         try await apply(change, to: e)
                     }
@@ -99,7 +99,7 @@ struct ExtensionsSection: View {
                     await cards.loadOwned(model.extensions)
                 }
         } footer: {
-            Text("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
+            Text("Anything added to Pointman, MCP servers and the harnesses agents run on too. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
         }
     }
 
@@ -255,11 +255,11 @@ enum ExtensionList {
 
     /// The kinds this app knows how to show and change. `kind` is open (loupe, channel 10873 [11045]): a newer core
     /// may send another, which shows as a plain row, its name and that a newer app manages it.
-    static let knownKinds: Set<String> = ["extension", "behaviour", "mcp", "client", "profile"]
+    static let knownKinds: Set<String> = ["extension", "behaviour", "mcp", "harness", "profile"]
     static func isKnown(_ e: BoardV1.Extension) -> Bool { knownKinds.contains(e.kind ?? "extension") }
 
-    /// A coding client agents run on (Claude Code, Codex CLI, Gemini CLI: James, channel 10399 [10869]).
-    static func isClient(_ e: BoardV1.Extension) -> Bool { e.kind == "client" }
+    /// A harness agents run on (Claude Code, Codex CLI, Gemini CLI: James, channel 10399 [10869]).
+    static func isHarness(_ e: BoardV1.Extension) -> Bool { e.kind == "harness" }
 
     /// An agent profile (MB-396): `/spawn <name> --profile <id>` makes an agent from it; `agents` are those it made.
     static func isProfile(_ e: BoardV1.Extension) -> Bool { e.kind == "profile" }
@@ -271,7 +271,7 @@ enum ExtensionList {
         let agent = e.profile
         func text(_ s: String?) -> String? { s.flatMap { $0.isEmpty ? nil : $0 } }
         return AgentProfile(id: e.id, name: e.name, version: e.version, description: text(agent?.description),
-                            clients: agent?.clients ?? [], client: text(agent?.client), model: text(agent?.model))
+                            harnesses: agent?.harnesses ?? [], harness: text(agent?.harness), model: text(agent?.model))
     }
 
     /// The workspace's agent profiles, by id.
@@ -292,14 +292,14 @@ enum ExtensionList {
 
     /// What an agent from it runs in: "Claude Code (opus), or Codex".
     static func runsIn(_ p: AgentProfile, catalogue: [BoardV1.Extension] = []) -> String? {
-        guard let first = p.defaultClient else { return nil }
-        let others = p.clients.filter { $0 != first }.map { AgentSettings.client($0, catalogue: catalogue) }
-        return AgentSettings.client(first, catalogue: catalogue) + (p.model.map { " (\($0))" } ?? "") + (others.isEmpty ? "" : ", or " + list(others))
+        guard let first = p.defaultHarness else { return nil }
+        let others = p.harnesses.filter { $0 != first }.map { AgentSettings.harness($0, catalogue: catalogue) }
+        return AgentSettings.harness(first, catalogue: catalogue) + (p.model.map { " (\($0))" } ?? "") + (others.isEmpty ? "" : ", or " + list(others))
     }
 
-    /// A client on one machine: added by Pointman (`pm add`'s copy, which Add and Remove change), or the person's
+    /// A harness on one machine: added by Pointman (`pm add`'s copy, which Add and Remove change), or the person's
     /// own (Homebrew, npm, Claude's installer), which Pointman leaves alone.
-    struct ClientOn: Equatable {
+    struct HarnessOn: Equatable {
         let machine: String
         let added: Bool
         /// how the person installed theirs: cask, formula, npm, native, nix, other
@@ -307,23 +307,23 @@ enum ExtensionList {
         let version: String?
     }
 
-    /// Each machine with the client, once each, as its node said.
-    static func clientOn(_ e: BoardV1.Extension) -> [ClientOn] {
+    /// Each machine with the harness, once each, as its node said.
+    static func harnessOn(_ e: BoardV1.Extension) -> [HarnessOn] {
         var seen = Set<String>()
         return (e.nodes ?? []).compactMap { n in
             let machine = n.machine ?? n.node
             guard seen.insert(machine).inserted else { return nil }
             let how = n.status?.object?["how"]?.string ?? ""
-            return ClientOn(machine: machine, added: how == "pointman", how: how,
+            return HarnessOn(machine: machine, added: how == "pointman", how: how,
                             version: n.version.flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 
     /// Machines where Pointman added it: the only ones Remove takes it from.
-    static func addedOn(_ e: BoardV1.Extension) -> [String] { clientOn(e).filter(\.added).map(\.machine) }
+    static func addedOn(_ e: BoardV1.Extension) -> [String] { harnessOn(e).filter(\.added).map(\.machine) }
 
     /// One machine's line: "mac-m4: yours (a Homebrew cask)", "nixos: added, 0.154.0".
-    static func clientLine(_ c: ClientOn) -> String {
+    static func harnessLine(_ c: HarnessOn) -> String {
         if c.added { return "\(MachineNames.shared.name(c.machine)): added" + (c.version.map { ", \($0)" } ?? "") }
         let how: String? = switch c.how {
         case "cask": "a Homebrew cask"
@@ -346,7 +346,7 @@ enum ExtensionList {
         return (e.nodes ?? []).compactMap { $0.machine ?? $0.node }.filter { seen.insert($0).inserted }
     }
 
-    /// Machines where it's running (a client: installed).
+    /// Machines where it's running (a harness: installed).
     static func runningOn(_ e: BoardV1.Extension) -> [String] {
         var seen = Set<String>()
         return (e.nodes ?? []).filter { $0.state == "running" || $0.state == "installed" }.compactMap(\.machine)
@@ -484,9 +484,9 @@ enum ExtensionList {
         return out + [.words("; add it for the agents there?")]
     }
 
-    /// A client's line on one machine, its machine a link: "mac-m4: yours (a Homebrew cask)".
-    static func clientParts(_ c: ClientOn) -> [RefWords.Part] {
-        let line = clientLine(c)
+    /// A harness's line on one machine, its machine a link: "mac-m4: yours (a Homebrew cask)".
+    static func harnessParts(_ c: HarnessOn) -> [RefWords.Part] {
+        let line = harnessLine(c)
         return [.ref(c.machine, Ref.machine(c.machine)), .words(String(line.dropFirst(c.machine.count)))]
     }
 
@@ -529,13 +529,13 @@ struct AgentProfile: Equatable, Hashable {
     let version: String
     /// what an agent from it is: its description, once spawned
     let description: String?
-    /// the clients it runs on
-    let clients: [String]
-    /// its default client, if it names one (else the first of `clients`)
-    let client: String?
+    /// the harnesses it runs on
+    let harnesses: [String]
+    /// its default harness, if it names one (else the first of `harnesses`)
+    let harness: String?
     let model: String?
 
-    var defaultClient: String? { client ?? clients.first }
+    var defaultHarness: String? { harness ?? harnesses.first }
 }
 
 /// Under a design's card, and on its page: "Open in Claude" (or Figma), where the design itself
@@ -810,10 +810,10 @@ struct ExtensionRow: View {
     }
 }
 
-/// A client agents run on (kind `client`: Claude Code, Codex CLI, Gemini CLI; loupe, channel 10873 [11045]): on each
+/// A harness agents run on (kind `harness`: Claude Code, Codex CLI, Gemini CLI; loupe, channel 10873 [11045]): on each
 /// machine that has it, yours (its person installed it, and Pointman leaves it alone) or added (`pm add`'s copy). Add
 /// puts Pointman's copy on machines without one; Remove takes it only from machines where it was added.
-struct ClientRow: View {
+struct HarnessRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let ext: BoardV1.Extension
     /// the marketplace's card for it: its icon (none: its monogram)
@@ -842,12 +842,12 @@ struct ClientRow: View {
                     Text(summary).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
                 }
-                let on = ExtensionList.clientOn(ext)
+                let on = ExtensionList.harnessOn(ext)
                 if on.isEmpty {
                     Text("Not on a machine yet").font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(on, id: \.machine) { c in
-                    RefWords(ExtensionList.clientParts(c), stop: rowStop + ".on").font(.caption).foregroundStyle(.secondary)
+                    RefWords(ExtensionList.harnessParts(c), stop: rowStop + ".on").font(.caption).foregroundStyle(.secondary)
                 }
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
@@ -865,7 +865,7 @@ struct ClientRow: View {
         .accessibilityElement(children: .contain)
         .contextMenu {
             RefMenuItems([RefTarget(ext.name, Ref.ext(ext.id), symbol: RefKind.ext.glyph)]
-                         + RefWords.targets(ExtensionList.clientOn(ext).flatMap(ExtensionList.clientParts)))
+                         + RefWords.targets(ExtensionList.harnessOn(ext).flatMap(ExtensionList.harnessParts)))
             if canEdit {
                 if !addable.isEmpty {
                     Button("Add on Every Machine") { add(.all) }

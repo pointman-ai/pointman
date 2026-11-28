@@ -2,7 +2,7 @@
 (mcp_access.py; James, thread 2255 [2780])."""
 
 from messageboard.server import db, names
-from tests.fake_waker import CLIENTS, channel, post, posts_in, world  # noqa: F401  (world: a fixture)
+from tests.fake_waker import HARNESSES, channel, post, posts_in, world  # noqa: F401  (world: a fixture)
 from tests.test_board import call, env, mcp  # noqa: F401  (env is a fixture)
 from tests.test_permissions import payload, signs
 from tests.test_terminals import device, device_key, sign
@@ -196,7 +196,7 @@ def added(world, text: str) -> None:
     r = c.post("/v1/me/devices", headers=james, json={"device": {"label": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
     assert r.status_code == 201, r.text
     node.kinds = [*node.kinds, "permission.add"]
-    node.say_clients(list(CLIENTS))
+    node.say_harnesses(list(HARNESSES))
     perm = c.get(f"{WS}/permissions/{line(text, 'id')}", headers=james).json()["permission"]
     signed = sign(k, r.json()["device"]["fingerprint"], **payload(signs(perm)))
     r = c.post(f"{WS}/permissions/{perm['id']}:approve", headers=james, json={"signed": signed})

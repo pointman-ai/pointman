@@ -24,7 +24,7 @@ from tests.test_typed_mcp import line
 LINE = ("This session wasn't started by a Pointman node, so the board doesn't take it: end it, then "
         "run `pointman agents move {}` on its machine to bring it in.")
 HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": [],
-         "clients": [{"id": "claude", "version": "", "how": "cask"}]}
+         "harnesses": [{"id": "claude", "version": "", "how": "cask"}]}
 
 
 W = "/v1/workspaces/ws_1"
@@ -240,7 +240,7 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     session's (the wrong pane), else kept as the agent's one session, which core's wakes resume."""
     c, conn, james = core["c"], core["conn"], core["james"]
     mid = named_session(conn, core["claude_id"])
-    body = {"machine": STUDIO_M, "folder": "/Users/j/spark", "clientExtension": {"id": "claude"}, "resident": True}
+    body = {"machine": STUDIO_M, "folder": "/Users/j/spark", "harness": {"id": "claude"}, "resident": True}
     r = register(c, james, "spark-triage", **body, sessionId="S-other")
     assert r.status_code == 409 and r.json()["error"]["message"] == "@spark-triage is session S-spark, not S-other"
     assert conn.execute("SELECT COUNT(*) FROM agent_settings WHERE member_id = ?", (mid,)).fetchone()[0] == 0
@@ -249,7 +249,7 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     r = register(c, james, "spark-triage", **body, sessionId="S-spark")
     assert r.status_code == 200, r.text
     a = r.json()["agent"]
-    assert (a["handle"], a["machine"], a["folder"], a["clientExtension"], a["resident"]) == \
+    assert (a["handle"], a["machine"], a["folder"], a["harness"], a["resident"]) == \
         ("spark-triage", STUDIO_M, "/Users/j/spark", {"id": "claude"}, True)
     assert conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
                            WHERE m.handle = 'spark-triage'""").fetchone()[0] == "S-spark"
@@ -336,7 +336,7 @@ def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, m
     general = channel_id(c, james, "general")
     board.post(conn, int(general), mid, "triaged")
 
-    r = register(c, james, who, machine=STUDIO_M, folder="/Users/j/spark", clientExtension={"id": "claude"},
+    r = register(c, james, who, machine=STUDIO_M, folder="/Users/j/spark", harness={"id": "claude"},
                  resident=True, sessionId=sid)
     assert r.status_code == 200, r.text
     before = members(conn)
@@ -390,7 +390,7 @@ def test_a_moved_agent_put_away_before_any_post_resumes_its_own_conversation(tmp
         make_token(tmp_path, "movetest", "member", "agent")
         conn = db.connect(tmp_path / "board.db")
         made(conn)
-        body = {"machine": STUDIO_M, "folder": "/Users/j/movetest", "clientExtension": {"id": "claude"}, "resident": True}
+        body = {"machine": STUDIO_M, "folder": "/Users/j/movetest", "harness": {"id": "claude"}, "resident": True}
         if registered_with_session:
             body["sessionId"] = "S-move"
         assert register(c, james, "movetest", **body).status_code == 200
@@ -634,7 +634,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
         assert taker["machine"] == STUDIO_M and taker["via"] == "VIA_STREAM"
         # the node moved it in (in the folder it found) and registers it with the job, as james
         r = c.put("/v1/node/agents/spark-triage/registration", headers=mac,
-                  json={"job": jid, "machine": "studio", "folder": "~/spark", "client": "claude", "resident": True,
+                  json={"job": jid, "machine": "studio", "folder": "~/spark", "harness": "claude", "resident": True,
                         "session_id": "S-spark"})
         assert r.status_code == 200, r.text
         assert (r.json()["machine"], r.json()["folder"], r.json()["resident"], r.json()["updated_by"]) == \

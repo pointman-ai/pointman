@@ -2,7 +2,7 @@
   "kind": "spawn",
   "params": {
     "handle": "typesjobs",
-    "type": "claude",
+    "harness": "claude",
     "dir": "~/Documents",
     "channel_id": 5918,
     "spawned_by": 9,
@@ -25,7 +25,7 @@
       "agent": {
         "name": "typesjobs"
       },
-      "type": "claude",
+      "harness": "claude",
       "dir": "~/Documents",
       "channel": {
         "id": "ch_5918"

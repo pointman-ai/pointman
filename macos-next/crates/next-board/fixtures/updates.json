@@ -771,7 +771,7 @@
               "id": "mem_20441",
               "name": "tuishare"
             },
-            "client": "claude",
+            "harness": "claude",
             "machine": {
               "id": "machine_1",
               "name": "mac-m4"
@@ -827,7 +827,7 @@
               "id": "mem_20442",
               "name": "tuiprobe"
             },
-            "client": "claude",
+            "harness": "claude",
             "machine": {
               "id": "machine_96",
               "name": "nixos"
@@ -992,7 +992,7 @@
               "id": "mem_20443",
               "name": "tuilog"
             },
-            "client": "claude",
+            "harness": "claude",
             "machine": {
               "id": "machine_96",
               "name": "nixos"
@@ -1075,7 +1075,7 @@
               "id": "mem_20448",
               "name": "tuilog2"
             },
-            "client": "claude",
+            "harness": "claude",
             "machine": {
               "id": "machine_96",
               "name": "nixos"
@@ -1238,7 +1238,7 @@
               "id": "mem_20454",
               "name": "signinkeep"
             },
-            "client": "claude",
+            "harness": "claude",
             "machine": {
               "id": "machine_1",
               "name": "mac-m4"
@@ -1562,7 +1562,7 @@
               "id": "mem_20462",
               "name": "tuilog3"
             },
-            "client": "claude",
+            "harness": "claude",
             "machine": {
               "id": "machine_96",
               "name": "nixos"
@@ -1702,7 +1702,7 @@
               "id": "mem_20586",
               "name": "tuicheck"
             },
-            "client": "claude",
+            "harness": "claude",
             "machine": {
               "id": "machine_96",
               "name": "nixos"
@@ -4376,7 +4376,7 @@
         "handle": "shipwright",
         "name": "Shipwright",
         "avatarUrl": "/media/b849bfd154ef7165c9ebd45cb6f35cae142f5a4f873abca007815948852182f2/avatar.webp?e=1793966400&s=5b0baf1942898fe1eace2ac8de9f637c",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4386,7 +4386,7 @@
         "handle": "loupe",
         "name": "Loupe",
         "avatarUrl": "/media/6139eb7987d1bd64d0565d25caffd6b4074abdbdd337951aca5f243d1f78cbe9/avatar.webp?e=1793966400&s=a707549b8e2fdcda6bb2beba9da9e0be",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4396,7 +4396,7 @@
         "handle": "patchbay",
         "name": "Patchbay",
         "avatarUrl": "/media/90c649580440a6010d29655315905c8bf969a97f9e2391770c0c8089908eda71/avatar.webp?e=1793966400&s=126a7113f0fe86d42a09fc2c953a462f",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4411,7 +4411,7 @@
         "kind": "KIND_AGENT",
         "handle": "pm-cli",
         "name": "Pm Cli",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4420,7 +4420,7 @@
         "kind": "KIND_AGENT",
         "handle": "nixtest",
         "name": "Nixtest",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4429,7 +4429,7 @@
         "kind": "KIND_AGENT",
         "handle": "tuishare",
         "name": "Tuishare",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4438,7 +4438,7 @@
         "kind": "KIND_AGENT",
         "handle": "tuiprobe",
         "name": "Tuiprobe",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4447,7 +4447,7 @@
         "kind": "KIND_AGENT",
         "handle": "tuilog",
         "name": "Tuilog",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4456,7 +4456,7 @@
         "kind": "KIND_AGENT",
         "handle": "tuilog2",
         "name": "Tuilog2",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4465,7 +4465,7 @@
         "kind": "KIND_AGENT",
         "handle": "signinkeep",
         "name": "Signinkeep",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4474,7 +4474,7 @@
         "kind": "KIND_AGENT",
         "handle": "tuilog3",
         "name": "Tuilog3",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       },
@@ -4483,7 +4483,7 @@
         "kind": "KIND_AGENT",
         "handle": "tuicheck",
         "name": "Tuicheck",
-        "clientExtension": {
+        "harness": {
           "id": "claude"
         }
       }

@@ -6,14 +6,14 @@ use crate::agents_writes::{Change, installed_on, machines_words, runs_in_core};
 use crate::{Extension, Node, pb};
 
 /// The word for the programs agents run on (Claude Code, Codex CLI), said here alone: AGC-94 renames it.
-pub const CLIENT: (&str, &str) = ("Client", "Clients");
+pub const HARNESS: (&str, &str) = ("Harness", "Harnesses");
 
 /// What kind of thing it is, in a word or two.
 pub fn kind_word(e: &Extension) -> &'static str {
     use pb::extension::Kind::*;
     match e.kind.as_known() {
         Some(KIND_MCP) => "MCP server",
-        Some(KIND_CLIENT) => CLIENT.0,
+        Some(KIND_HARNESS) => HARNESS.0,
         Some(KIND_BEHAVIOUR) => "Behaviour",
         Some(KIND_PROFILE) => "Agent profile",
         _ => "Extension",
@@ -121,7 +121,7 @@ pub const KINDS: [(&str, &str); 9] = [
     ("pane", "Panes"),
     ("mcp", "MCP servers"),
     ("behavior", "Behaviours"),
-    ("client", CLIENT.1),
+    ("harness", HARNESS.1),
     ("commands", "Commands"),
     ("video", "Video"),
     ("board", "Boards"),
@@ -138,7 +138,7 @@ pub fn is_kind(e: &Extension, kind: &str) -> bool {
         "pane" => !e.panes.is_empty(),
         "mcp" => e.kind == KIND_MCP || e.mcp_server.is_set(),
         "behavior" => e.kind == KIND_BEHAVIOUR,
-        "client" => e.kind == KIND_CLIENT,
+        "harness" => e.kind == KIND_HARNESS,
         "commands" => !e.commands.is_empty(),
         "video" => format(FORMAT_VIDEO),
         "board" => format(FORMAT_BOARD),
@@ -212,7 +212,7 @@ pub fn online(nodes: &[Node]) -> Vec<String> {
 pub struct OnMachine {
     pub machine: String,
     pub version: Option<String>,
-    /// running, starting, failed, off; installed for a coding client
+    /// running, starting, failed, off; installed for a harness
     pub state: Option<String>,
 }
 
@@ -270,10 +270,10 @@ pub fn version(e: &Extension) -> Option<String> {
     have.into_iter().next().or_else(|| Some(e.version.clone())).filter(|v| v.contains('.'))
 }
 
-/// The newer version the workspace's catalogue has, when a machine runs an older one. A coding client's versions are its
+/// The newer version the workspace's catalogue has, when a machine runs an older one. A harness's versions are its
 /// machine's own, and one in core has none to update.
 pub fn update_to(e: &Extension) -> Option<String> {
-    if runs_in_core(e) || e.kind == pb::extension::Kind::KIND_CLIENT || e.version.is_empty() {
+    if runs_in_core(e) || e.kind == pb::extension::Kind::KIND_HARNESS || e.version.is_empty() {
         return None;
     }
     on_machines(e).iter().any(|o| o.version.as_deref().is_some_and(|v| older(v, &e.version))).then(|| e.version.clone())
@@ -383,8 +383,8 @@ mod tests {
     fn an_update_is_there_when_a_machine_runs_an_older_one() {
         let e = ext(json!({"id": "demo", "version": "0.10.0", "kind": "KIND_EXTENSION", "nodes": [on("one", "running", "0.10.0"), on("two", "running", "0.9.2")]}));
         assert_eq!((version(&e).as_deref(), update_to(&e).as_deref()), (Some("0.9.2"), Some("0.10.0")), "the oldest machine's decides");
-        let client = ext(json!({"id": "demo", "version": "3.0.0", "kind": "KIND_CLIENT", "nodes": [on("one", "installed", "2.0.0")]}));
-        assert_eq!(update_to(&client), None, "its versions are its machine's own");
+        let harness = ext(json!({"id": "demo", "version": "3.0.0", "kind": "KIND_HARNESS", "nodes": [on("one", "installed", "2.0.0")]}));
+        assert_eq!(update_to(&harness), None, "its versions are its machine's own");
         let core = ext(json!({"id": "demo", "version": "1", "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_CORE"}));
         assert_eq!((version(&core), update_to(&core)), (None, None));
     }
@@ -419,8 +419,8 @@ mod tests {
     }
 
     #[test]
-    fn the_word_for_a_client_is_said_once() {
-        let e = ext(json!({"id": "demo", "kind": "KIND_CLIENT"}));
-        assert_eq!(kind_word(&e), CLIENT.0);
+    fn the_word_for_a_harness_is_said_once() {
+        let e = ext(json!({"id": "demo", "kind": "KIND_HARNESS"}));
+        assert_eq!(kind_word(&e), HARNESS.0);
     }
 }

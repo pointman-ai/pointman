@@ -358,7 +358,7 @@ POST /v1/workspaces/ws_1/threads/thr_1/posts  {"text": "/agent ux2 notes We ship
 | Method | Path | Role | Params / body | Returns |
 |---|---|---|---|---|
 | GET | `/api/usage` | member | `days` 1–90 (7), `tz` minutes east of UTC (−840 to 840) | `{days, since, tokens{total, by_agent, by_model, by_machine, by_tool, by_day, by_time?}, runs[{agent, runs, seconds, failed}], messages{flows, posts_by_day, posts_by_time?}, charts: [chart/v1]}` |
-| GET | `/api/telemetry` | member | `days`, `tz`, `group_by`: agent (default), model, client, machine or total | `{days, panels[{panel, size, spec: chart/v1}], available[{panel, title, description}]}` |
+| GET | `/api/telemetry` | member | `days`, `tz`, `group_by`: agent (default), model, harness, machine or total | `{days, panels[{panel, size, spec: chart/v1}], available[{panel, title, description}]}` |
 | PUT | `/api/telemetry/layout` | member | `{panels: [{panel, size: small \| medium \| full}]}` (≤60; `[]` restores the default) | `{panels}`. `400` for an unknown panel or size. |
 
 `tokens.total` looks like `{"input": 1000, "output": 500, "cache_read": 0, "cache_write": 0,
@@ -367,7 +367,7 @@ POST /v1/workspaces/ws_1/threads/thr_1/posts  {"text": "/agent ux2 notes We ship
 The typed `GetTelemetry` request uses the same `group_by` query (Swift property `groupBy`). Time-series panels for output tokens,
 working time and API-price cost retain the top five groups across the whole period, ranked independently by each
 metric, and combine the remainder as Other. `total` shows a single total. Machine health and fixed-dimension
-rankings keep their existing dimensions. Client means the reported transcript client (`usage.tool`).
+rankings keep their existing dimensions. Harness means the reported transcript harness (`usage.tool`).
 
 ## 15. Secrets, machines and the vault
 
