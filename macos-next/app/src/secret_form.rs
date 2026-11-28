@@ -26,6 +26,8 @@ pub struct Asked {
     pub form: Option<ExtensionForm>,
     /// the label a pane's credential block gave, filled in
     pub label: Option<String>,
+    /// a value typed after `/secrets add NAME` in the reply box, filled into the value's field (VEL-205)
+    pub value: Option<String>,
 }
 
 /// Which of a credential sheet's fields is which: the label's (when its item asks for one), the value's, and who else
@@ -82,7 +84,11 @@ impl Root {
                 out.push(l);
             }
             let placeholder = f.form.placeholder.clone().unwrap_or_else(|| "Value".into());
-            out.push(cx.new(|cx| TextInput::new(cx, &placeholder).plain().prompt(next_reply::looks::prompt).masked()));
+            let value = cx.new(|cx| TextInput::new(cx, &placeholder).plain().prompt(next_reply::looks::prompt).masked());
+            if let Some(v) = &asked.value {
+                value.update(cx, |t, cx| t.set_text(v, cx));
+            }
+            out.push(value);
             out.push(cx.new(|cx| TextInput::new(cx, "@handles, e.g. @boardsmith").plain().prompt(next_reply::looks::prompt)));
             let at = if f.form.asks_label() && asked.label.is_none() { 0 } else { credential_fields(f).1 };
             (out, at)
@@ -153,6 +159,11 @@ impl Root {
 
     /// Each frame (asset_links.rs): the sheet or the agent's form (form_panel.rs) asked for, and what a store came to.
     pub(crate) fn follow_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // VEL-205: `/secrets add NAME [value]` in the reply box: the store form for NAME, in this thread
+        if let Some((name, value)) = self.reply.update(cx, |r, _| r.take_secret_wanted()) {
+            let form = next_board::ext_forms::plain(&name);
+            self.secret_wanted = Some(Asked { name, thread: self.current_thread(), form: Some(form), value, ..Default::default() });
+        }
         if let Some(a) = self.secret_wanted.take() {
             self.open_secret_form(a, window, cx);
         }

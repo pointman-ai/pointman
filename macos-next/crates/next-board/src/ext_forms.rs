@@ -142,6 +142,16 @@ impl ExtensionForm {
     }
 }
 
+/// The form for a secret named by `/secrets add NAME` (VEL-205): stored as NAME itself, no label, any value that isn't
+/// empty, as the Mac app's SecretSheet asks for one.
+pub fn plain(name: &str) -> ExtensionForm {
+    ExtensionForm {
+        ext: "secrets".into(),
+        machine: String::new(),
+        form: CredentialForm { id: "secret".into(), title: name.into(), item: name.into(), placeholder: Some("Value".into()), ..Default::default() },
+    }
+}
+
 /// The machine a node is on: its machine's name, else its own.
 pub(crate) fn machine_of(n: &Node) -> String {
     n.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| n.name.clone())
