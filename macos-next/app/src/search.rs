@@ -35,7 +35,7 @@ use gpui::{
     prelude::*, px, relative,
 };
 use next_board::{Board, Channel, ListLoad, Member};
-use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::text_input::{Changed, Escaped, TextInput};
 use next_ui::{LoadFailure, stale_banner, track};
@@ -110,7 +110,7 @@ pub enum BarAt {
 
 /// Whether a band `band` px wide, at a rem of `rem` px (the zoom), gives the bar its floor (`SEARCH_BAR_MIN`: its icon,
 /// a few words and ⌘K at the text size) with its room at each end (`bar_room`). One that doesn't sends it to the list
-/// column's top, or folds it to its button while there's no list column beside a screen, so it never shrinks to a
+/// column's top, or folds it to its button while there's no list column, so it never shrinks to a
 /// sliver over ⋯ nor runs over a screen's title.
 pub fn bar_fits(band: f32, rem: f32, title: f32) -> bool {
     band >= Shell::SEARCH_BAR_MIN * rem / 16. + 2. * bar_room(rem, title)
@@ -816,30 +816,40 @@ impl Root {
     }
 
     /// The bar folded to its button, at the band's right end in the More's glass, as a Mac toolbar's search field folds
-    /// when the window is too narrow for it: beside a screen with no list column, in a band that can't give the bar its
-    /// floor clear of the screen's title (`bar_fits`). A click, as ⌘K, gives the bar the keys, and it opens at the top
-    /// of the list column that comes then. Its help tag says what it is and its keys, as the bar's words did.
-    pub(super) fn search_fold_element(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// when the window is too narrow for it: with no list column (beside a screen, on a channel), in a band that can't
+    /// give the bar its floor clear of the screen's title (`bar_fits`). `last`: it's the band's last item (no More after
+    /// it), 8 pt from the window's edge as the More is.
+    pub(super) fn search_fold_element(&self, last: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let button = self.search_fold_button(false, p, cx);
+        crate::columns::glass(p, vec![button.into_any_element()]).when(last, |d| d.mr(pt(8. - Space::M))).into_any_element()
+    }
+
+    /// The folded bar's button: in the band's glass, or (`side`) in the sidebar's part of the toolbar, as its New, while
+    /// several panels on a channel are up in the header with neither a band nor a list column (VEL-193). A click, as ⌘K,
+    /// gives the bar the keys, and it opens at the top of the list column that comes then. Its help tag says what it is
+    /// and its keys, as the bar's words did.
+    pub(super) fn search_fold_button(&self, side: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let keys = self.keys.keys("go.jump").first().map(|k| k.symbol()).unwrap_or_else(|| "\u{2318}K".into());
-        let button = div()
+        div()
             .id("search-fold")
             .relative()
-            .size(pt(super::THREAD_MORE_H))
+            .flex_none()
+            .size(pt(if side { Parts::HOVER_TARGET } else { super::THREAD_MORE_H }))
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .when(side, |d| d.rounded(pt(Radius::CHIP)))
+            .when(!side, |d| d.rounded_full())
             .cursor_pointer()
             .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
             .child(track(&self.rects, A_SEARCH_FIELD))
-            .child(icon("magnifyingglass").size(TypeStyle::Title3.size()).color(p.text))
+            // (in the sidebar, as big as New's + beside it)
+            .child(if side { icon("magnifyingglass").color(p.text) } else { icon("magnifyingglass").size(TypeStyle::Title3.size()).color(p.text) })
             .tooltip(next_ui::tip(format!("{PROMPT} ({keys})")))
             .on_click(cx.listener(|r, _, window, cx| {
                 cx.stop_propagation();
                 r.search_focus(window, cx);
-            }));
-        // 8 pt from the window's edge, as the thread's More
-        crate::columns::glass(p, vec![button.into_any_element()]).mr(pt(8. - Space::M)).into_any_element()
+            }))
     }
 
     /// Go to, over the chips: its heading, then its rows (a face for a person or a DM, else the kind's symbol; the words,
