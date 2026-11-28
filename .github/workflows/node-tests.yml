@@ -44,7 +44,12 @@ jobs:
   tests:
     if: github.event.deleted != true
     runs-on: blacksmith-6vcpu-macos-15
-    timeout-minutes: 90
+    timeout-minutes: 60
+    # every sixth test file, side by side: a shard whose runner stops answering loses only its own files' log
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: useblacksmith/checkout@v1
         with:
@@ -69,13 +74,13 @@ jobs:
       # a step past its timeout fails the job (and sets failure); the job's own timeout would cancel it and set nothing
       - name: tests
         working-directory: node
-        timeout-minutes: 70
+        timeout-minutes: 45
         run: |
           set +e +o pipefail     # every file runs, whatever one before it did
           exes=$(python3 -c 'import json,sys
           for l in sys.stdin:
               m = json.loads(l)
-              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]: print(m["executable"])' < "$RUNNER_TEMP/build.json")
+              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]: print(m["executable"])' < "$RUNNER_TEMP/build.json" | sort | awk 'NR % 6 == ${{ matrix.shard }}')
           [ -n "$exes" ] || { echo "the build made no test executables"; exit 2; }
           logs="$RUNNER_TEMP/logs"; mkdir -p "$logs"
           failed=0
@@ -90,7 +95,7 @@ jobs:
             sleep 1; kill $shown
             took=$(( $(date +%s) - start ))
             grep -q '^test result: ' "$logs/$name.log" || [ $rc -eq 0 ] || echo "== $name stopped before its test result (exit $rc)"
-            echo "== $name: exit $rc in $took s"
+            echo "== $name: exit $rc in $took s, $(memory_pressure | tail -1)"
             echo "| $name | $rc | $took |" >> "$RUNNER_TEMP/times.md"
             [ $rc -eq 0 ] || failed=$((failed + 1))
           done
@@ -101,7 +106,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: node-test-logs
+          name: node-test-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/logs
 
   # pointman/node-tests as a commit status, pending while this runs
@@ -118,7 +123,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   result:
-    if: always() && github.event.deleted != true && needs.tests.result != 'cancelled'   # an old head's cancelled run sets nothing
+    # a cancelled run sets failure too: a runner that stops answering ends as cancelled at the job's timeout, and pending
+    # would stay on the commit for good
+    if: always() && github.event.deleted != true
     needs: [tests, pending]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:

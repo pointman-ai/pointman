@@ -97,7 +97,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   result:
-    if: always() && github.event.deleted != true && needs.tests.result != 'cancelled'   # an old head's cancelled run sets nothing
+    # a cancelled run sets failure too: a runner that stops answering ends as cancelled at the job's timeout, and pending
+    # would stay on the commit for good
+    if: always() && github.event.deleted != true
     needs: [tests, pending]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
