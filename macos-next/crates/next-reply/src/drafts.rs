@@ -26,10 +26,32 @@ pub fn place(thread: &str, side: Option<&str>) -> String {
     }
 }
 
-/// `/secrets add NAME value`, pasted whole: the box seals it at once and never keeps it (the Mac's SecretCommand)
+/// `/secrets add NAME value`, pasted whole: the box seals it at once and never keeps it (the Mac's SecretCommand), in
+/// any case and spacing, as `secret_add` reads it (sheepgpt [80867]: a case-sensitive guard let one into drafts.json)
 pub fn holds_secret(text: &str) -> bool {
-    let mut w = text.trim_start().split_whitespace();
-    w.next() == Some("/secrets") && w.next() == Some("add") && w.next().is_some() && w.next().is_some()
+    secret_add(text).is_some_and(|(_, value)| value.is_some())
+}
+
+/// `/secrets add NAME [value]` (VEL-205): its name, and the value when one follows it, for the store form. None for
+/// anything else, and for the pointer a store posts (`/secrets add NAME pointman://secret/NAME`), which is core's.
+pub fn secret_add(text: &str) -> Option<(String, Option<String>)> {
+    // the first word of `s` and what's after it
+    fn word(s: &str) -> Option<(&str, &str)> {
+        let s = s.trim_start();
+        let end = s.find(char::is_whitespace).unwrap_or(s.len());
+        (end > 0).then(|| (&s[..end], &s[end..]))
+    }
+    let (cmd, rest) = word(text)?;
+    let (verb, rest) = word(rest)?;
+    if !cmd.eq_ignore_ascii_case("/secrets") || !verb.eq_ignore_ascii_case("add") {
+        return None;
+    }
+    let (name, rest) = word(rest)?;
+    let value = rest.trim();
+    if value.starts_with("pointman://secret/") {
+        return None;
+    }
+    Some((name.to_string(), (!value.is_empty()).then(|| value.to_string())))
 }
 
 #[derive(Default)]
@@ -142,6 +164,9 @@ mod tests {
         let mut d = Drafts::in_memory();
         d.save("/secrets add TOKEN abc123", "a", 5);
         assert_eq!(d.text("a"), "");
+        // any case and spacing: never kept (sheepgpt [80867])
+        d.save("/Secrets  ADD TOKEN abc123", "a", 5);
+        assert_eq!(d.text("a"), "", "a value typed in any case is never kept");
         d.save("/secrets add TOKEN", "a", 5);
         assert_eq!(d.text("a"), "/secrets add TOKEN", "the command without its value is only text");
     }

@@ -1443,21 +1443,7 @@ impl Screen for ReplyBox {
     }
 }
 
-/// `/secrets add NAME [value]`: the name, and the value when one follows it (VEL-205). Anything else: None.
-pub fn secret_add(text: &str) -> Option<(String, Option<String>)> {
-    let rest = text.trim().strip_prefix('/')?;
-    let mut words = rest.splitn(3, char::is_whitespace).filter(|w| !w.is_empty());
-    let (cmd, verb) = (words.next()?, words.next()?);
-    if !cmd.eq_ignore_ascii_case("secrets") || !verb.eq_ignore_ascii_case("add") {
-        return None;
-    }
-    let tail = rest[rest.find(verb)? + verb.len()..].trim();
-    let (name, value) = match tail.split_once(char::is_whitespace) {
-        Some((n, v)) => (n, Some(v.trim())),
-        None => (tail, None),
-    };
-    (!name.is_empty()).then(|| (name.to_string(), value.filter(|v| !v.is_empty()).map(str::to_string)))
-}
+pub use drafts::secret_add;
 
 #[cfg(test)]
 mod tests {
@@ -1471,6 +1457,8 @@ mod tests {
         assert_eq!(secret_add("/secrets list"), None);
         assert_eq!(secret_add("/secretsadd X"), None);
         assert_eq!(secret_add("secrets add X"), None, "not a command");
+        assert_eq!(secret_add("/secrets   add\tX"), Some(("X".into(), None)), "any spacing");
+        assert_eq!(secret_add("/secrets add X pointman://secret/X"), None, "a store's pointer is core's, posted as it is");
     }
 
     use super::*;
