@@ -233,6 +233,68 @@ def test_the_loop_guard_holds_agents_posts_but_never_a_persons(core):
         assert len(wakes()) == 3 and len(said(root)) == 1
 
 
+def test_the_loop_guard_says_a_hold_once_an_hour(core):
+    """MB-858 part 3: as each of an agent's starts aged out, one run went, the next post was held and the hold was said
+    again (25 Nov: six notices in 24 s in [77061]'s thread). A hold is said once an hour for an agent."""
+    import json
+
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    core["agents"][0]["max_runs_per_hour"] = 2
+    editor = make_token(core["data"], "editor", "admin", "agent")
+    ch = general(c, james)
+
+    def sql(text, *params) -> list:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            got = conn.execute(text, params)
+            return got.fetchall() if got.description else []
+        finally:
+            conn.close()
+
+    def said(cid) -> int:
+        return sql("""SELECT count(*) FROM messages m JOIN members a ON a.id = m.author_id
+                      WHERE a.handle = 'board' AND m.channel_id = ? AND m.body LIKE '%loop guard%'""", cid)[0][0]
+
+    def agent_says(text, cid):
+        assert c.post(f"/api/channels/{cid}/messages", headers=editor, json={"body": text}).status_code == 200
+
+    def runs_once(ws):
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
+
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
+        time.sleep(0.3)
+        root = thread(c, james, "Loop", "the agents' channel")["channel_id"]
+        for i in range(2):
+            agent_says(f"@scene round {i}", root)
+            runs_once(ws)
+        agent_says("@scene round 2", root)          # a third: held, and said
+        time.sleep(1.0)
+        assert said(root) == 1
+        # its oldest start ages out: one run goes, with what was held
+        starts = json.loads(sql("SELECT w.starts FROM core_wakes w JOIN members m ON m.id = w.member_id "
+                                "WHERE m.handle = 'scene'")[0][0])
+        assert len(starts) == 2, starts
+        aged = json.dumps([min(starts) - 3700, max(starts)])
+        sql("UPDATE core_wakes SET starts = ? WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')", aged)
+        agent_says("@scene round 3", root)
+        runs_once(ws)
+        # and the next is held again, within the hour: not said again
+        agent_says("@scene round 4", root)
+        time.sleep(1.0)
+        assert said(root) == 1
+        # an hour after it was said, a hold is said again
+        sql("UPDATE core_wakes SET held_at = held_at - 3700 "
+            "WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')")
+        agent_says("@scene round 5", root)
+        time.sleep(1.0)
+        assert said(root) == 2
+
+
 def test_the_loop_guards_notice_wakes_no_one_who_follows_its_thread(core):
     """MB-858: the notice is said in the held post's thread, so it reached every agent following that thread: on
     25 Nov each one in [77061]'s thread started runs for 12 agents, which held more of them, which said more."""
@@ -256,6 +318,67 @@ def test_the_loop_guards_notice_wakes_no_one_who_follows_its_thread(core):
         assert board.wake_item(conn, row, after[0][1], "scene") is None    # and wakes no one
     finally:
         conn.close()
+
+
+def woken_in_a_thread(core, replies: int, agents: int, last: str = "one more note") -> tuple[set[str], set[str]]:
+    """A thread `agents` agents (a1…) follow as mentioned in it, in which a1 has replied. James posts until it has
+    `replies` replies, the last one saying `last` ("{mine}" in it: a reply to a1's post).
+    (who that last reply wakes, who has it in their inbox)."""
+    from messageboard.server import board, db, replies as threads
+
+    c, james = core["c"], core["james"]
+    handles = [f"a{n + 1}" for n in range(agents)]
+    tokens = {h: make_token(core["data"], h, "admin", "agent") for h in handles}
+    cid = thread(c, james, "Busy", "the agents' channel")["channel_id"]
+    say = lambda who, **post: c.post(f"/api/channels/{cid}/messages", headers=who, json=post).json()["id"]  # noqa: E731
+    first = say(james, body="plan")
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        # as a post naming them all leaves it (replies.on_reply), without @board's word on each mention no node hears
+        for h in handles:
+            threads.follow(conn, names.member_number(conn, h), first, "mentioned", time.time())
+        mine = say(tokens["a1"], body="mine is in", in_thread=first)
+        for n in range(replies - 2):
+            say(james, body=f"note {n}", in_thread=first)
+        assert conn.execute("SELECT reply_count FROM messages WHERE id = ?", (first,)).fetchone()[0] == replies - 1
+        post = say(james, body=last.replace("{mine}", ""), in_thread=first)
+        if "{mine}" in last:        # (/api's posts carry no reply link)
+            conn.execute("UPDATE messages SET reply_to = ? WHERE id = ?", (mine, post))
+        wakes, has = set(), set()
+        for h in handles:
+            me = names.member_number(conn, h)
+            if any(row["id"] == post for row, _ in board.inbox(conn, me, since=post - 1, limit=50)):
+                has.add(h)
+            if any(row["id"] == post and board.wake_item(conn, row, why, h)
+                   for row, why in board.inbox(conn, me, since=post - 1, wakes=True)):
+                wakes.add(h)
+        return wakes, has
+    finally:
+        conn.close()
+
+
+def test_a_small_thread_still_wakes_everyone_who_follows_it(core):
+    """MB-858 part 2 (James [80429]: "on normal smaller threads keep as now"): one reply and one agent under the
+    line (49 replies, 4 agents), every follower wakes for a post that names no one."""
+    everyone = {"a1", "a2", "a3", "a4"}
+    assert woken_in_a_thread(core, 49, 4) == (everyone, everyone)
+
+
+def test_a_thread_of_50_replies_wakes_no_one_for_a_post_that_names_no_one(core):
+    """MB-858 part 2 ("on big busy threads wake only on replies and mentions"): the post still reaches each
+    follower's inbox, unwoken."""
+    assert woken_in_a_thread(core, 50, 4) == (set(), {"a1", "a2", "a3", "a4"})
+
+
+def test_a_thread_5_agents_follow_wakes_no_one_for_a_post_that_names_no_one(core):
+    """MB-858 part 2: the other edge of a busy thread, with few replies."""
+    assert woken_in_a_thread(core, 4, 5) == (set(), {"a1", "a2", "a3", "a4", "a5"})
+
+
+def test_a_busy_thread_wakes_only_the_agents_a_post_mentions_or_replies_to(core):
+    """MB-858 part 2, the bulk mention of 4 Nov ([34380]'s thread): a batch naming some agents woke every follower."""
+    assert woken_in_a_thread(core, 50, 6, "@a2 @a3 profiles, batch 2")[0] == {"a2", "a3"}
+    assert woken_in_a_thread(core, 50, 6, "{mine}which file is it in?")[0] == {"a1"}
 
 
 def test_a_mention_no_agent_will_hear_is_said_in_its_channel(core):

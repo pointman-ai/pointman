@@ -1468,6 +1468,20 @@ def context_of(conn, row, limit: int = 6) -> list[dict]:
     return [dict(r) for r in reversed(rows)]
 
 
+# a busy thread (MB-858; James [80429]: "on big busy threads wake only on replies and mentions. But on normal smaller
+# threads keep as now"): this many replies, or this many agents following it
+BUSY_REPLIES = 50
+BUSY_AGENTS = 5
+
+
+def busy_thread(conn, post_id: int) -> bool:
+    """Whether post_id's thread is a busy one, where following it no longer wakes an agent for every reply."""
+    return bool(conn.execute(
+        """SELECT (SELECT count(*) FROM (SELECT 1 FROM messages WHERE in_thread = :t AND deleted = 0 LIMIT :r) r) >= :r
+               OR (SELECT count(*) FROM thread_follows f JOIN members a ON a.id = f.member_id AND a.kind = 'agent'
+                   WHERE f.post_id = :t) >= :a""", {"t": post_id, "r": BUSY_REPLIES, "a": BUSY_AGENTS}).fetchone()[0])
+
+
 def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     """A post as something that wakes agent `handle` (or reaches its session live), with what came before it
     (context_of) and the files it carries; None if it shouldn't. A mention, a DM, a reply to its post and a reply
@@ -1479,12 +1493,16 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     something, @mention it). While the router on the nodes may still answer for that post (routing.wakes, JEV-58), it's
     {id, held: until}: the waker and the channel stop at it until then. One the router picked this agent for in time,
     outside the channel too (`routed`), wakes it; held the same way while its router may still answer, for every agent
-    it was asked about. The loop guard's own notice (waking.hold) wakes no one: it's for people (MB-858)."""
+    it was asked about. The loop guard's own notice (waking.hold) wakes no one: it's for people (MB-858). In a busy
+    thread (busy_thread) following it wakes no one either: only a mention or a reply to its post does, and the rest
+    waits in its inbox."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "channel" and author["kind"] != "human":
         return None
     if "held" in (db.loads(row["meta"], {}) or {}):
         return None         # the loop guard's notice: every follower it woke counted, and was held in turn
+    if why == "thread" and handle and busy_thread(conn, row["in_thread"]):
+        return None         # a busy thread: its replies wake only whom they name or answer (`mention`, `reply`)
     if why == "channel" and conn.execute("SELECT 1 FROM mentions WHERE message_id = ? LIMIT 1", (row["id"],)).fetchone():
         return None         # it names someone else: it's for them (one naming this agent is a "mention")
     if why == "channel" and "answer" in (db.loads(row["meta"], {}) or {}):

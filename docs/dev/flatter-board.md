@@ -218,7 +218,8 @@ with OpenDm first; ChannelRef itself is by id only.
 - an @mention;
 - a post in its DM;
 - a reply to its post;
-- a reply in a thread it follows;
+- a reply in a thread it follows, unless the thread is a busy one (50 or more replies, or 5 or more agents following
+  it), where only the first three wake it (MB-858);
 - a person's post in a channel it's in. Today that's a thread it has posted in, and being in a channel now also
   means having joined it.
 
