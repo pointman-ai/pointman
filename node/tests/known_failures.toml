@@ -24,6 +24,7 @@ known = [
   { test = "a_resize_reaches_the_shell", bug = "MB-891" },
   { test = "a_signed_shell_takes_attachs_tagged_keys_and_sealed_close", bug = "MB-892" },
   { test = "attach_types_into_a_shell_through_the_apps_relay", bug = "MB-892" },
-  # runs in its own job (node-tests.yml's `alone`), since it stops a Blacksmith Mac answering
-  { test = "what_a_node_said_just_before_the_next_came_still_counts", bug = "MB-1003" },
+  # the whole file, not a test: its tests run together stop a Blacksmith Mac answering, so it runs in its own job
+  # (node-tests.yml's `alone`), and that job not finishing counts as this
+  { test = "termkeep", bug = "MB-1003" },
 ]
