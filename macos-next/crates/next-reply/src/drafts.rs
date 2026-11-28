@@ -33,7 +33,7 @@ pub fn holds_secret(text: &str) -> bool {
 }
 
 /// `/secrets add NAME [value]` (VEL-205): its name, and the value when one follows it, for the store form. None for
-/// anything else, and for the pointer a store posts (`/secrets add NAME pointman://secret/NAME`), which is core's.
+/// anything else, and for the exact pointer a store posts (`/secrets add NAME pointman://secret/NAME`), which is core's.
 pub fn secret_add(text: &str) -> Option<(String, Option<String>)> {
     // the first word of `s` and what's after it
     fn word(s: &str) -> Option<(&str, &str)> {
@@ -48,7 +48,8 @@ pub fn secret_add(text: &str) -> Option<(String, Option<String>)> {
     }
     let (name, rest) = word(rest)?;
     let value = rest.trim();
-    if value.starts_with("pointman://secret/") {
+    // only the exact pointer for this name is core's: anything more is a value (sheepgpt [80870])
+    if value.strip_prefix("pointman://secret/") == Some(name) {
         return None;
     }
     Some((name.to_string(), (!value.is_empty()).then(|| value.to_string())))

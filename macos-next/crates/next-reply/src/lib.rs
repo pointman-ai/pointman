@@ -556,9 +556,11 @@ impl ReplyBox {
         !self.text(cx).trim().is_empty() || !self.files().is_empty()
     }
 
-    /// What `/secrets add NAME [value]` asked the window for, once (VEL-205).
-    pub fn take_secret_wanted(&mut self) -> Option<(String, Option<String>)> {
-        self.secret_wanted.take()
+    /// What `/secrets add NAME [value]` asked the window for, once, with the thread this box is in (VEL-205: the vault's
+    /// notice goes to the channel it was asked in).
+    pub fn take_secret_wanted(&mut self) -> Option<(String, Option<String>, String)> {
+        let (name, value) = self.secret_wanted.take()?;
+        Some((name, value, self.target.thread.clone()))
     }
 
     /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes. A private command
@@ -1459,6 +1461,8 @@ mod tests {
         assert_eq!(secret_add("secrets add X"), None, "not a command");
         assert_eq!(secret_add("/secrets   add\tX"), Some(("X".into(), None)), "any spacing");
         assert_eq!(secret_add("/secrets add X pointman://secret/X"), None, "a store's pointer is core's, posted as it is");
+        assert_eq!(secret_add("/secrets add X pointman://secret/Y"), Some(("X".into(), Some("pointman://secret/Y".into()))), "another name's: a value");
+        assert_eq!(secret_add("/secrets add X pointman://secret/X extra"), Some(("X".into(), Some("pointman://secret/X extra".into()))));
     }
 
     use super::*;
