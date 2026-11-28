@@ -10,6 +10,7 @@ Core's registry, the node and the apps all read the same file. `load()` parses a
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -923,6 +924,26 @@ class Link(_Strict):
         return v
 
 
+class SettingsPage(_Strict):
+    """Its page in Settings (EXT-190): these settings, in order, each drawn from its own schema. A key is an `app.*`
+    setting in settings/app.toml (core's own, which it only shows) or a property of its own [settings]."""
+    title: str | None = Field(None, min_length=1, max_length=60, description="the extension's name when not given")
+    keys: list[str] = Field(min_length=1, max_length=16)
+
+
+def app_settings() -> set[str]:
+    """settings/app.toml's keys: where core runs (the image's /app), else the repo's."""
+    for p in (Path.cwd() / "settings", Path(__file__).resolve().parents[3] / "settings"):
+        if (p / "app.toml").is_file():
+            return _app_settings(p / "app.toml")
+    raise RuntimeError("no settings/app.toml where core runs: the image copies the repo's settings/")
+
+
+@functools.cache
+def _app_settings(path: Path) -> set[str]:
+    return {s["key"] for s in tomllib.loads(path.read_text()).get("setting", [])}
+
+
 class Manifest(_Strict):
     extension: Extension
     run: Run | None = Field(default=None, description="its process; none for a service (GitHub), which runs in core")
@@ -945,6 +966,7 @@ class Manifest(_Strict):
     panels: list[Panel] = []
     panes: list[Pane] = []
     today: list[TodaySection] = Field(default=[], max_length=8)
+    settings_page: SettingsPage | None = None
 
     @property
     def service(self) -> bool:
@@ -991,6 +1013,14 @@ class Manifest(_Strict):
             if pn.targets is not None and pn.targets not in {c.kind for c in self.commands}:
                 raise ValueError(f"panes {pn.id}: targets names {pn.targets}, which isn't one of its commands")
         _unique([t.id for t in self.today], "today id")
+        if self.settings_page is not None:
+            keys = self.settings_page.keys
+            _unique(keys, "settings_page key")
+            own = (self.settings.get("properties") or {}).keys()
+            for key in keys:
+                if key not in own and not (key.startswith("app.") and key in app_settings()):
+                    raise ValueError(f"settings_page: {key!r} isn't an app.* setting in settings/app.toml or one of "
+                                     "its own [settings] properties")
         blocks = {pn.id for pn in self.panes if pn.format == "blocks"}
         for t in self.today:
             if t.pane not in blocks:

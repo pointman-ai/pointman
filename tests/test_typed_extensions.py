@@ -18,13 +18,15 @@ from tests.test_mcp_servers import store
 NEXT = "/v1/workspaces/ws_1"
 TERSE = ('[extension]\nid = "terse"\nname = "Terse"\nversion = "0.1.0"\npublisher = "aurelio"\n'
          'summary = "Short answers."\n\n[behavior]\n')
+SETTINGS_PAGE = ('\n[settings]\ntype = "object"\n[settings.properties.style]\ntype = "string"\n\n'
+                 '[settings_page]\nkeys = ["app.panes.opacity", "style"]\n')
 
 
 @pytest.fixture
 def catalogue(env):  # noqa: F811
     """Beside the workspace's defaults, an MCP server's extension (sheep) and a behaviour (terse)."""
     put_in_catalogue(env["data"] / "board.db", {"extension.toml": SHEEP})
-    put_in_catalogue(env["data"] / "board.db", {"SKILL.md": "Say less.\n", "extension.toml": TERSE})
+    put_in_catalogue(env["data"] / "board.db", {"SKILL.md": "Say less.\n", "extension.toml": TERSE + SETTINGS_PAGE})
     return env
 
 
@@ -55,6 +57,8 @@ def test_the_catalogue_and_the_workspaces_list(catalogue):
     listed = extensions(c, scene)
     assert listed["terse"]["kind"] == "KIND_BEHAVIOUR" and listed["terse"]["state"] == "STATE_AVAILABLE"
     assert listed["terse"]["adds"] == ["ADDS_GUIDANCE"] and listed["terse"]["runsIn"] == "RUNS_IN_NODE"
+    assert listed["terse"]["settingsPage"] == {"title": "Terse", "keys": ["app.panes.opacity", "style"]}  # EXT-190
+    assert "settingsPage" not in listed["sheep"]
     assert listed["sheep"]["kind"] == "KIND_EXTENSION" and "ADDS_MCP" in listed["sheep"]["adds"]
     assert listed["sheep"]["scope"] == {}                                  # on no node yet
     gh = listed["github"]

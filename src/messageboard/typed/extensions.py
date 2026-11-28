@@ -165,6 +165,8 @@ def extension_pb(c, e) -> extensions_pb2.Extension:
             out.profile.harness.id = a["harness"]
         put(out.profile, "model", a.get("model"))
     put(out, "npm", d.get("npm"))
+    if e.settings_page is not None:
+        out.settings_page.CopyFrom(E.SettingsPage(title=e.settings_page.title, keys=e.settings_page.keys))
     return out
 
 
