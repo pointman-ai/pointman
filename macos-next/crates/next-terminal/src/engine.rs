@@ -138,7 +138,7 @@ pub fn config_text(look: &Look) -> String {
         look.font_size, look.background, look.foreground, look.cursor, look.option_as_alt, look.opacity,
         // Ghostty fills its whole slot, the inset round its text its own padding in its own colour: one fill, so no
         // band where GPUI's ring and Ghostty's frame blended the same colour differently (VEL-206, James [80874])
-        pad = crate::INSET * 16.,
+        pad = crate::INSET * 16. - crate::EDGE,
     );
     if let Some(f) = look.font_family.as_ref().filter(|f| !f.contains(['\n', '"'])) {
         t.push_str(&format!("font-family = \"{f}\"\n"));
@@ -322,7 +322,7 @@ mod tests {
         let t = config_text(&glass);
         assert!(t.contains("background-opacity = 0.6\n") && t.contains("background = #0a0600\n"), "{t}");
         assert_eq!(t.matches("background-opacity").count(), 1);
-        assert!(t.contains("window-padding-x = 8\nwindow-padding-y = 8\n"), "the inset round the text is Ghostty's own: {t}");
+        assert!(t.contains("window-padding-x = 6\nwindow-padding-y = 6\n"), "the inset round the text is Ghostty's own, past its 2 pt edge: {t}");
         // kept to 0.1–1, as AppConfig's
         assert_eq!(Look::with(&night, None, &s, 0.01).opacity, next_board::LEAST_OPACITY);
         assert_eq!(Look::with(&night, None, &s, 3.).opacity, 1.);

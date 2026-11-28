@@ -190,6 +190,10 @@ pub fn driver_words(d: &TermDriver) -> String {
 /// the inset between the terminal's edge and its text, in rems (the SwiftUI app's Space.s, 8 points)
 pub const INSET: f32 = 0.5;
 
+/// how far the terminal's own view stays in from its slot, in points: clear of the panel's edge and the keys' mark on it
+/// (Parts::KEYS_EDGE_INSET), the rest of `INSET` Ghostty's padding
+pub const EDGE: f32 = next_theme::tokens::Parts::KEYS_EDGE_INSET;
+
 /// Whether terminals are native views here: AppKit's main thread. GPUI's tests run elsewhere, with no window behind
 /// them.
 pub fn native() -> bool {
@@ -1373,7 +1377,8 @@ impl Render for TerminalPane {
                         let was_hidden = h.is_hidden();
                         h.place(parent, bounds, window.content_mask().bounds);
                         // the slot's corners that are its panel's: the terminal's own view is cut round them too
-                        let r = f64::from(f32::from(pt(Radius::CARD).to_pixels(window.rem_size())));
+                        // (inside the edge: the panel's radius less it, so the two curves run together)
+                        let r = f64::from(f32::from(pt(Radius::CARD - EDGE).to_pixels(window.rem_size())));
                         h.round(if corner_top { r } else { 0. }, if corner_foot { r } else { 0. });
                         // GPUI's focus came to the pane: the terminal takes AppKit's keys; it left (or a picker is up over
                         // it): GPUI's view has them. Shown again with the focus (hiding gave the keys back): it takes them
@@ -1388,13 +1393,14 @@ impl Render for TerminalPane {
                         }
                     },
                 )
-                // the whole slot (Ghostty's padding is the inset round its text): explicit insets, as track()'s, since an
-                // absolute child with none starts inside its parent's padding and runs past its far edge
+                // the slot but its edge (Ghostty's padding is the rest of the inset round its text): a native view is over
+                // all GPUI draws, so it stays clear of the panel's edge and the keys' mark on it (sheepgpt: it hid them).
+                // Explicit insets, as track()'s, since an absolute child with none starts inside its parent's padding
                 .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .bottom_0(),
+                .top(pt(EDGE))
+                .left(pt(EDGE))
+                .right(pt(EDGE))
+                .bottom(pt(EDGE)),
             )
             // last of all this frame: whatever GPUI drew over the terminal is masked out of it
             .child(
