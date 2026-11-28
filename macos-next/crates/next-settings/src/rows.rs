@@ -337,6 +337,7 @@ pub fn slider(id: &str) -> Option<(&'static str, f64)> {
     match id {
         "terminals.opacity" => Some((next_board::TERMINAL_OPACITY_KEY, next_board::LEAST_OPACITY)),
         "appearance.pane-opacity" => Some((next_board::PANES_OPACITY_KEY, next_board::LEAST_OPACITY)),
+        "appearance.pane-blur" => Some((next_board::PANES_BLUR_KEY, 0.)),
         "appearance.vignette" => Some((next_board::VIGNETTE_KEY, 0.)),
         _ => None,
     }
@@ -347,6 +348,7 @@ pub fn slider_value<'a>(data: &'a mut Data, id: &str) -> Option<&'a mut f64> {
     match id {
         "terminals.opacity" => Some(&mut data.terminal_config.opacity),
         "appearance.pane-opacity" => Some(&mut data.look_config.opacity),
+        "appearance.pane-blur" => Some(&mut data.look_config.blur),
         "appearance.vignette" => Some(&mut data.look_config.vignette),
         _ => None,
     }
@@ -750,6 +752,15 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::stop(
                 "appearance.pane-opacity",
                 Kind::Slider { title: "Pane opacity".into(), value: look.opacity, least: next_board::LEAST_OPACITY, caption: None },
+            ));
+            out.push(Row::stop(
+                "appearance.pane-blur",
+                Kind::Slider {
+                    title: "Pane blur".into(),
+                    value: look.blur,
+                    least: 0.,
+                    caption: Some("Blurs a movie behind the window, such as ambient's".into()),
+                },
             ));
             out.push(Row::note(
                 "Below 100%, the theme's backdrop shows through panes. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.",

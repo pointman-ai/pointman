@@ -408,13 +408,13 @@ mod tests {
         });
         let b = LiveBoard::open(&url, "tok");
         assert_eq!(b.look_config(), LookConfig::default(), "app.toml's defaults until core says");
-        assert_eq!(LookConfig::default(), LookConfig { bar: PaneBar::Hover, opacity: 1., vignette: 0. });
+        assert_eq!(LookConfig::default(), LookConfig { bar: PaneBar::Hover, opacity: 1., blur: 0., vignette: 0. });
         until("the first load", || b.loaded());
-        assert_eq!(b.look_config(), LookConfig { bar: PaneBar::Hidden, opacity: 1., vignette: 0. });
+        assert_eq!(b.look_config(), LookConfig { bar: PaneBar::Hidden, opacity: 1., blur: 0., vignette: 0. });
         let event = serde_json::from_value::<next_board::pb::Event>(json!({"configUpdated": {"config": {"version": 4}}})).unwrap();
         crate::apply(&b.shared, event);
         until("GetConfig again", || b.look_config().opacity == 0.5);
-        assert_eq!(b.look_config(), LookConfig { bar: PaneBar::Hover, opacity: 0.5, vignette: 1. }, "unset: hover again; kept to 0–1");
+        assert_eq!(b.look_config(), LookConfig { bar: PaneBar::Hover, opacity: 0.5, blur: 0., vignette: 1. }, "unset: hover again; kept to 0–1");
     }
 
     /// Where a post is (GetPost, for a link to it) comes while the first load's other channels are still loading: a

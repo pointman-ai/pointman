@@ -1686,7 +1686,7 @@ fn appearance_has_the_vignette_and_the_panes_bar_and_opacity_as_the_macs(cx: &mu
     let (v, cx) = windowed(cx, "appearance-look", board.clone());
     v.update(cx, |v, cx| v.show(Page::Appearance, cx));
     let ids: Vec<String> = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| r.id.clone()).collect());
-    assert_eq!(ids, ["appearance.theme", "appearance.vignette", "appearance.pane-bar", "appearance.pane-opacity"], "Theme, Scene, Panes");
+    assert_eq!(ids, ["appearance.theme", "appearance.vignette", "appearance.pane-bar", "appearance.pane-opacity", "appearance.pane-blur"], "Theme, Scene, Panes");
     let words: Vec<String> = v.read_with(cx, |v, _| {
         v.rows()
             .iter()
