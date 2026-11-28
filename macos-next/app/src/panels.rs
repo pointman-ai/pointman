@@ -2046,9 +2046,13 @@ impl Root {
         let hovering = mode == PaneBar::Hover && !empty && (self.panels.near_top == Some(id) || lifted);
         // VEL-75 (a: one bar): a thread panel's bar says what its thread's header did, and the thread draws none while
         // the bar is always there; under a hover bar, or none, it draws its own (ThreadView.swift's `bar`)
+        // its header, when it draws one, is the panel's top: its top corners rounded as the panel's, but the right one
+        // the divider's while a side thread is beside it (VEL-202, sheepgpt: set each time, as the split comes and goes)
+        let beside = key.as_ref().is_some_and(|k| self.panels.inside.contains_key(k)) && self.side_axis(id) == Axis::H;
         let about = self.panel_thread_view(key.as_deref()).map(|v| {
             v.update(cx, |v, _| {
                 v.set_header_in_draw(!stripped);
+                v.set_header_corners(true, !beside);
                 About::of(v)
             })
         });

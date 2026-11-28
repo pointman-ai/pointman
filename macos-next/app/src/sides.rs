@@ -9,6 +9,7 @@
 
 use gpui::{AnyElement, Context, Entity, Focusable, IntoElement, Window, div, prelude::*, px, relative};
 use next_actions::{Outcome, Stroke};
+use next_board::PaneBar;
 use next_panes::tiles::{Axis, Content, TileId};
 use next_posts::ThreadView;
 use next_reply::{ReplyBox, Sent, Target};
@@ -619,9 +620,10 @@ impl Root {
                     r.go_side_root(window, cx);
                 }))
         });
-        // beside the thread in a lone panel, its top right is the panel's: rounded as the panel is (VEL-202; GPUI's mask
+        // beside the thread at a panel's top, its top right is the panel's: rounded as the panel is (VEL-202; GPUI's mask
         // is square, so a square corner would paint past it)
-        let corner = inside && self.panels.count() == 1 && self.side_axis(tile) == Axis::H;
+        // (the panel's top while no bar is always over it: a lone panel never has one)
+        let corner = inside && self.side_axis(tile) == Axis::H && (self.panels.count() == 1 || self.look.bar != PaneBar::Always);
         let header = div()
             .relative()
             .flex()
