@@ -138,6 +138,9 @@ impl gpui::EventEmitter<Sent> for ReplyBox {}
 pub struct ReplyBox {
     board: SharedBoard,
     input: Entity<TextInput>,
+    /// `/secrets add NAME [value]` sent: the name (and a value typed after it) for the window's store form, which seals
+    /// it here (VEL-205); core never hears the command
+    secret_wanted: Option<(String, Option<String>)>,
     drafts: Drafts,
     target: Target,
     title: String,
@@ -324,6 +327,7 @@ impl ReplyBox {
             picker: Picker::default(),
             shown: vec![],
             files: HashMap::new(),
+            secret_wanted: None,
             next_file: 1,
             previews: HashMap::new(),
             rects: Rects::default(),
@@ -552,6 +556,13 @@ impl ReplyBox {
         !self.text(cx).trim().is_empty() || !self.files().is_empty()
     }
 
+    /// What `/secrets add NAME [value]` asked the window for, once, with the thread this box is in (VEL-205: the vault's
+    /// notice goes to the channel it was asked in).
+    pub fn take_secret_wanted(&mut self) -> Option<(String, Option<String>, String)> {
+        let (name, value) = self.secret_wanted.take()?;
+        Some((name, value, self.target.thread.clone()))
+    }
+
     /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes. A private command
     /// (/token, /member) is run instead and never posted: its answer shows above the box, the typed text goes.
     pub fn send(&mut self, cx: &mut Context<Self>) {
@@ -567,6 +578,18 @@ impl ReplyBox {
             return;
         }
         let text = self.text(cx).trim().to_string();
+        // `/secrets add NAME [value]`: the store form, which seals it on this Mac, and never core, which turns the command
+        // down ("a secret's value goes in the vault, not a post", James [80842])
+        if let Some(wanted) = secret_add(&text) {
+            self.secret_wanted = Some(wanted);
+            self.error = None;
+            self.drafts.save("", &self.target.place(), drafts::now());
+            self.picker.text_changed("");
+            self.input.update(cx, |t, cx| t.set_text("", cx));
+            self.shown.clear();
+            cx.notify();
+            return;
+        }
         let private = next_board::private_command(&text, &self.board.borrow().commands());
         if let Some(name) = private {
             let args = text[1..].trim_start()[name.len()..].trim().to_string();
@@ -1421,8 +1444,26 @@ impl Screen for ReplyBox {
     }
 }
 
+pub use drafts::secret_add;
+
 #[cfg(test)]
 mod tests {
+    /// VEL-205 (James [80842]): `/secrets add NAME [value]` is the store form's, never core's: its name, and a value
+    /// typed after it; anything else isn't.
+    #[test]
+    fn secrets_add_is_the_store_forms() {
+        assert_eq!(secret_add("/secrets add GRAFANA_TOKEN"), Some(("GRAFANA_TOKEN".into(), None)));
+        assert_eq!(secret_add("  /Secrets ADD  linear.work  lin_api x  "), Some(("linear.work".into(), Some("lin_api x".into()))));
+        assert_eq!(secret_add("/secrets add"), None, "no name: core's usage line, as before");
+        assert_eq!(secret_add("/secrets list"), None);
+        assert_eq!(secret_add("/secretsadd X"), None);
+        assert_eq!(secret_add("secrets add X"), None, "not a command");
+        assert_eq!(secret_add("/secrets   add\tX"), Some(("X".into(), None)), "any spacing");
+        assert_eq!(secret_add("/secrets add X pointman://secret/X"), None, "a store's pointer is core's, posted as it is");
+        assert_eq!(secret_add("/secrets add X pointman://secret/Y"), Some(("X".into(), Some("pointman://secret/Y".into()))), "another name's: a value");
+        assert_eq!(secret_add("/secrets add X pointman://secret/X extra"), Some(("X".into(), Some("pointman://secret/X extra".into()))));
+    }
+
     use super::*;
     use gpui::{EntityInputHandler, TestAppContext, VisualTestContext, WindowHandle};
     use next_board::secrets::Phase;

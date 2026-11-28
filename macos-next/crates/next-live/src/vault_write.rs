@@ -59,9 +59,10 @@ pub(crate) fn record(vars: &[SecretVar]) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(serde_json::to_vec(&json!({"kind": "env", "vars": out, "plain": plain})).unwrap_or_default())
 }
 
-/// The item's ref: the vault keys items by name today (SecretRef's id is new with TYPES-19).
+/// The item's ref, by its name: a SecretRef's id is core's `secret_N`, which a name never is (core turns the name down
+/// as an id: "secret.id: does not match regex pattern", James [80846]).
 fn secret_ref(name: &str) -> Value {
-    json!({"id": name, "name": name})
+    json!({"name": name})
 }
 
 fn stored(client: &Client, d: &SecretDraft) -> Result<Stored, String> {
@@ -178,6 +179,8 @@ mod tests {
         let body = |end: &str| seen.iter().find(|(m, p, _)| m == "POST" && p.ends_with(end)).map(|(_, p, r)| (p.clone(), r.clone())).unwrap();
         let (path, made) = body("/versions");
         assert_eq!(path, "/v1/workspaces/ws_1/secrets/linear.work/versions");
+        // by its name alone: an id is core's secret_N, and a name there is turned down (James [80846])
+        assert_eq!(made["secret"], json!({"name": "linear.work"}));
         assert_eq!((made["request"]["id"].as_str(), made["channel"]["id"].as_str()), (Some("post_70007"), Some("ch_30003")));
         assert_eq!(made["access"], json!([{"id": "patchbay"}]));
         assert_eq!(made["note"], "Filing issues only", "when to use: core keeps it, agents read it");

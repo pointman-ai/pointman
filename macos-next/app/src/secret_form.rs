@@ -153,6 +153,27 @@ impl Root {
 
     /// Each frame (asset_links.rs): the sheet or the agent's form (form_panel.rs) asked for, and what a store came to.
     pub(crate) fn follow_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // VEL-205: `/secrets add NAME [value]` in a reply box (the thread's, or a side thread's): the store form for NAME,
+        // a value typed after it straight into its masked field, kept nowhere else
+        // (every box: the thread's, a side thread's beside it or in its own panel, and another thread panel's)
+        let boxes: Vec<_> = std::iter::once(self.reply.clone())
+            .chain(self.panels.inside.values().map(|s| s.reply.clone()))
+            .chain(self.panels.held.values().filter_map(|p| match p {
+                super::panels::Panel::Side(s) => Some(s.reply.clone()),
+                super::panels::Panel::Thread(Some(slot)) => Some(slot.reply.clone()),
+                _ => None,
+            }))
+            .collect();
+        if let Some((name, value, thread)) = boxes.iter().find_map(|b| b.update(cx, |r, _| r.take_secret_wanted())) {
+            let form = next_board::ext_forms::plain(&name);
+            let at = credential_fields(&form).1;
+            // in the thread the box it was typed in is in (sheepgpt [80870])
+            let thread = Some(thread).filter(|t| !t.is_empty()).or_else(|| self.current_thread());
+            self.open_secret_form(Asked { name, thread, form: Some(form), ..Default::default() }, window, cx);
+            if let (Some(v), Some(field)) = (value, self.sheet.as_ref().and_then(|s| s.fields.get(at).cloned())) {
+                field.update(cx, |t, cx| t.set_text(&v, cx));
+            }
+        }
         if let Some(a) = self.secret_wanted.take() {
             self.open_secret_form(a, window, cx);
         }
