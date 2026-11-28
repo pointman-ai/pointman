@@ -169,12 +169,14 @@ fn it_reads_a_board_and_sends_a_reply() {
     assert_eq!(body["blocks"][0]["text"]["markdown"], "Thanks.");
     assert_eq!(body["channel"]["id"], "ch_1");
     assert_eq!(posted.1, "/v1/workspaces/ws_1/posts");
-    // reading zeroes its counts here at once and tells core; what's waiting on you stays, as core keeps it (VEL-160)
+    // reading zeroes its new posts here at once and tells core; what's waiting on you stays, as core keeps it (VEL-160),
+    // and so does its @N until core counts it again: a channel's read leaves the mentions in its threads unread (VEL-200)
+    let mentions = board.channel("ch_1").unwrap().mentions;
     board.read("ch_1");
     assert_eq!(board.counts().needs_you, 1);
     assert_eq!(board.needs_you()[0].id, "ch_1");
     let planning = board.channel("ch_1").unwrap();
-    assert_eq!((planning.unread, planning.mentions), (0, 0));
+    assert_eq!((planning.unread, planning.mentions), (0, mentions));
     until("core hearing it", || seen.lock().unwrap().iter().any(|(m, p, _)| m != "GET" && p.contains("ch_1") && p != "/v1/workspaces/ws_1/posts"));
 }
 

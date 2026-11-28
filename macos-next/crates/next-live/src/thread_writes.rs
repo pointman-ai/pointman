@@ -489,7 +489,7 @@ mod tests {
         // @2 at first; core counts 1 once the thread's read
         let (url, _) = next_device::stand_in::core(move |method, path, body| {
             let path = path.split('?').next().unwrap().to_string();
-            let read = seen.lock().unwrap().iter().any(|(_, p, _)| p.contains("/posts/post_9/read"));
+            let read = seen.lock().unwrap().iter().any(|(_, p, _)| p.ends_with("/threads/post_9/readState"));
             let ch = |n: i32| json!({"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning", "joined": true, "unread": 1, "mentions": n});
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
@@ -506,11 +506,11 @@ mod tests {
         let at = |b: &LiveBoard| b.channel("ch_3").map(|c| c.mentions);
         assert_eq!(at(&b), Some(2));
         b.read("ch_3");
-        wait_for("the channel's read told", || sent.lock().unwrap().iter().any(|(_, p, _)| p.ends_with("/channels/ch_3/read")));
+        wait_for("the channel's read told", || sent.lock().unwrap().iter().any(|(_, p, _)| p.ends_with("/channels/ch_3/readState")));
         assert_eq!(at(&b), Some(2), "its threads' mentions stay: core still counts them");
         // post_9's thread isn't in any list loaded here
         b.read_thread("ch_3", "post_9");
-        wait_for("the thread's read told", || sent.lock().unwrap().iter().any(|(_, p, _)| p.ends_with("/posts/post_9/read")));
+        wait_for("the thread's read told", || sent.lock().unwrap().iter().any(|(_, p, _)| p.ends_with("/threads/post_9/readState")));
         wait_for("core's count after it", || at(&b) == Some(1));
     }
 
