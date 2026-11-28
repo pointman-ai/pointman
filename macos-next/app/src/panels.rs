@@ -1466,8 +1466,11 @@ impl Root {
                 Some(side) => self.split_element(thread, side, tile, cx),
                 None => thread,
             };
-            // no chrome of its own: only the keys' mark while it has them (PanelEdge, lone)
+            // no bar of its own, but a panel's shape (VEL-202, James [80595]): its own sky, rounded, `app.panes.opacity`
+            // of it, the keys' mark on that edge while it has them, all a little in from the column's edge (PanelEdge,
+            // lone); before, the thread filled the column square, its header past the mark and its posts on no sky
             let marked = self.marked_panel() == Some(tile);
+            let inset = pt(Parts::KEYS_EDGE_INSET);
             return div()
                 .relative()
                 .flex_1()
@@ -1476,7 +1479,18 @@ impl Root {
                 .flex()
                 .child(track(&self.rects, A_PANELS))
                 .when(card.is_some(), |d| d.child(track(&self.rects, panel_node(tile, P_PANEL))))
-                .child(thread)
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .m(inset)
+                        .rounded(pt(Radius::CARD))
+                        .overflow_hidden()
+                        .bg(sky_at(&p, self.look.opacity as f32))
+                        .child(thread),
+                )
                 .children(card)
                 .children(marked.then(|| edge(&p, true, true)))
                 .into_any_element();
