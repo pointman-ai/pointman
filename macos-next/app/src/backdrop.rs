@@ -1,10 +1,11 @@
 //! A video behind the window (EXT-182's trial): a looping, muted movie in a layer under GPUI's view, the window made
 //! see-through, and the theme's sky drawn over it at an opacity of its own, so the picture shows behind every column.
 //!
-//! Trial settings, read once at launch (the board's `app.backdrop.*` replaces them once the trial is kept):
-//! - `POINTMAN_NEXT_BACKDROP=<movie>`: the file; unset or empty, the window is as it always was;
-//! - `POINTMAN_NEXT_BACKDROP_SKY=<0..1>`: how much of the sky covers it (0.35 when unset);
-//! - `POINTMAN_NEXT_BACKDROP_BLUR=<points>`: a Gaussian blur of the picture, by Core Image (0, none, when unset).
+//! Read once at launch (the board's `app.backdrop.*` replaces them once the trial is kept), from the settings file's
+//! `[backdrop]` table, or from the environment, which wins:
+//! - `movie` / `POINTMAN_NEXT_BACKDROP=<movie>`: the file; unset or empty, the window is as it always was;
+//! - `sky` / `POINTMAN_NEXT_BACKDROP_SKY=<0..1>`: how much of the sky covers it (0.35 when unset);
+//! - `blur` / `POINTMAN_NEXT_BACKDROP_BLUR=<points>`: a Gaussian blur of the picture, by Core Image (0, none, when unset).
 //!
 //! The player's layer sits in GPUI's own content view, below GPUI's Metal view, as GPUI puts its blur view
 //! (vendor/gpui window.rs `set_background_appearance`): AppKit composites the two, so GPUI draws as before.
@@ -32,8 +33,18 @@ pub fn from(movie: Option<&str>, sky: Option<&str>, blur: Option<&str>) -> Optio
 pub fn current() -> Option<&'static Backdrop> {
     static B: OnceLock<Option<Backdrop>> = OnceLock::new();
     B.get_or_init(|| {
-        let v = |k: &str| std::env::var(k).ok();
-        from(v("POINTMAN_NEXT_BACKDROP").as_deref(), v("POINTMAN_NEXT_BACKDROP_SKY").as_deref(), v("POINTMAN_NEXT_BACKDROP_BLUR").as_deref())
+        let file: Option<toml::Table> = std::fs::read_to_string(next_theme::settings::path())
+            .ok()
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .and_then(|t| t.get("backdrop")?.as_table().cloned());
+        let v = |env: &str, key: &str| {
+            std::env::var(env).ok().or_else(|| file.as_ref()?.get(key).map(|v| v.as_str().map_or(v.to_string(), str::to_string)))
+        };
+        from(
+            v("POINTMAN_NEXT_BACKDROP", "movie").as_deref(),
+            v("POINTMAN_NEXT_BACKDROP_SKY", "sky").as_deref(),
+            v("POINTMAN_NEXT_BACKDROP_BLUR", "blur").as_deref(),
+        )
     })
     .as_ref()
 }
