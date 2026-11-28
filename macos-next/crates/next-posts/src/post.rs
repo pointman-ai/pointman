@@ -545,6 +545,3 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
     }
     row.into_any_element()
 }
-
-
-
