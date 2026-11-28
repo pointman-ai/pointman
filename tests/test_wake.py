@@ -274,3 +274,13 @@ def test_a_post_in_any_thread_goes_into_the_running_run(world):
     node.quiet()
     # one run: both posts went into it
     assert [(r["trigger_message_id"], r["status"]) for r in runs(http, james)] == [(root["id"], "done")]
+
+
+def test_a_missing_key_or_value_is_asked_for_with_ask_secrets_form():
+    """James, 2800 [80923]: agents that need a value or a secret know they can use the form (MB-1001)."""
+    from messageboard.server import mcp_tools
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "check the logs", "length": 14, "context": []}
+    rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "ask_secret" in line)
+    assert "any value only a person has" in rule and "`fields`" in rule and "Never ask for one in a post" in rule
+    assert "ask_secret's form (`fields` for several), never a post" in mcp_tools.INSTRUCTIONS_V3

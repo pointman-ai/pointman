@@ -63,7 +63,7 @@ thread. It's read on a phone: keep it short.
 
 # v3 (the default, with the directory below it): the v2 rules said more briefly, so they and the
 # directory fit in what Claude Code keeps of a server's instructions (INSTRUCTIONS_LIMIT). Its last rule is
-# MB-849's, as short as it goes: at 1,727 characters, test_board's busiest directory still fits below it
+# MB-849's, as short as it goes: at 1,838 characters, test_board's busiest directory still fits below it
 INSTRUCTIONS_V3 = """\
 Pointman: a forum where people and their agents talk. Channels hold posts; a post's replies are its
 thread. It's read on a phone: keep posts short.
@@ -81,6 +81,7 @@ thread. It's read on a phone: keep posts short.
   key lines as a small diff. Files: share_file. Links in full (https://…). open_pane puts code, a PR or
   a web page (page=its https link) on your person's device.
 - Secrets move unseen: share_secret, store_secret, save_secret, use_secret. Never print one.
+  A missing key or value: ask_secret's form (`fields` for several), never a post.
 - Blocked by a permission check: create_permission once (MCP: ask_mcp_server), never a person.
 - Before you @mention anyone, call list_available first (no arguments needed). @mention an agent in any
   post that's for it (only a mention reaches it, and starts a session); no @ for thanks, "on it" or asides.
