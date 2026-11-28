@@ -908,6 +908,8 @@ pub struct Host {
     io: *mut Arc<dyn Io>,
     font_size: f32,
     placed: Cell<Option<Placed>>,
+    /// the radii its corners are cut to now, top and foot (`round`)
+    rounded: Cell<Option<(f64, f64)>>,
     holes: RefCell<Vec<CGRect>>,
     hidden: Cell<bool>,
     /// the frame it was last placed in (`sweep`)
@@ -938,6 +940,7 @@ impl Host {
             io: Box::into_raw(Box::new(io)),
             font_size,
             placed: Cell::new(None),
+            rounded: Cell::new(None),
             holes: RefCell::new(vec![]),
             hidden: Cell::new(true),
             drawn: Cell::new(u64::MAX),
@@ -992,6 +995,27 @@ impl Host {
                     g::ghostty_surface_set_occlusion(s, true);
                 }
             }
+        }
+    }
+
+    /// Cuts the terminal round its slot's rounded corners (VEL-206): `top` and `foot` are the radii, in points, of the
+    /// slot's top and bottom corners (0: square). The clip isn't flipped, so its layer's bottom is min y.
+    pub fn round(&self, top: f64, foot: f64) {
+        if self.rounded.get() == Some((top, foot)) {
+            return;
+        }
+        self.rounded.set(Some((top, foot)));
+        let Some(layer) = (unsafe { self.clip.layer() }) else { return };
+        let mut corners = objc2_quartz_core::CACornerMask::empty();
+        if foot > 0. {
+            corners |= objc2_quartz_core::CACornerMask::LayerMinXMinYCorner | objc2_quartz_core::CACornerMask::LayerMaxXMinYCorner;
+        }
+        if top > 0. {
+            corners |= objc2_quartz_core::CACornerMask::LayerMinXMaxYCorner | objc2_quartz_core::CACornerMask::LayerMaxXMaxYCorner;
+        }
+        unsafe {
+            layer.setCornerRadius(top.max(foot));
+            layer.setMaskedCorners(corners);
         }
     }
 

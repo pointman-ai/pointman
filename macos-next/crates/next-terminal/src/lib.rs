@@ -190,6 +190,10 @@ pub fn driver_words(d: &TermDriver) -> String {
 /// the inset between the terminal's edge and its text, in rems (the SwiftUI app's Space.s, 8 points)
 pub const INSET: f32 = 0.5;
 
+/// how far the terminal's own view stays in from its slot, in points: clear of the panel's edge and the keys' mark on it
+/// (Parts::KEYS_EDGE_INSET), the rest of `INSET` Ghostty's padding
+pub const EDGE: f32 = next_theme::tokens::Parts::KEYS_EDGE_INSET;
+
 /// Whether terminals are native views here: AppKit's main thread. GPUI's tests run elsewhere, with no window behind
 /// them.
 pub fn native() -> bool {
@@ -1340,7 +1344,6 @@ impl Render for TerminalPane {
             engine::use_look(&look);
         }
         let bg: Hsla = look.background_rgba().into();
-        let margin: Hsla = look.margin_rgba().into();
         let see_through = look.see_through();
         let host = self.host.clone();
         let host2 = self.host.clone();
@@ -1349,35 +1352,19 @@ impl Render for TerminalPane {
         // Let an agent in's picker up over it: its keys are GPUI's, so the terminal doesn't take AppKit's
         let keys = focused && self.letting.is_none();
         let had_focus = self.had_focus.clone();
+        let (corner_top, corner_foot) = (self.bare && self.top_round, self.bare);
         let screen = div()
             .id("terminal-screen")
             .relative()
             .flex_1()
-            // solid: the slot is the terminal's colour, under it too; see-through: only the slot round it, at the
-            // opacity, as Ghostty fills its own frame at the same (filled under it as well, the two would add up)
+            // solid: the slot is the terminal's colour under it too; see-through: Ghostty's own fill only (its padding is
+            // the inset round the text), so nothing here adds to it (VEL-206: GPUI's ring and Ghostty's frame blended the
+            // same colour differently, a darker band)
             .when(!see_through, |d| d.bg(bg))
             // in a panel: its dark ends at the panel's rounded corners, its foot's and, with no strip over it, its top's
             // (James [80874]: square, it showed past them)
             .when(self.bare, |d| d.rounded_b(pt(Radius::CARD)))
             .when(self.bare && self.top_round, |d| d.rounded_t(pt(Radius::CARD)))
-            .when(see_through, |d| {
-                // the ring's corners the panel's as the slot's are: its foot's in a panel, its top's with no strip over it
-                let (top, foot) = (self.bare && self.top_round, self.bare);
-                d.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            let w = rems(INSET).to_pixels(window.rem_size());
-                            let r = pt(Radius::CARD).to_pixels(window.rem_size());
-                            let (t, f) = (if top { r } else { Pixels::ZERO }, if foot { r } else { Pixels::ZERO });
-                            let corners = gpui::Corners { top_left: t, top_right: t, bottom_right: f, bottom_left: f };
-                            window.paint_quad(gpui::quad(bounds, corners, gpui::transparent_black(), w, margin, gpui::BorderStyle::Solid));
-                        },
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-            })
             .track_focus(&self.focus)
             .key_context("Terminal")
             .child(track(&self.rects, A_SCREEN))
@@ -1389,6 +1376,10 @@ impl Render for TerminalPane {
                         let Some(parent) = gpui_view(window) else { return };
                         let was_hidden = h.is_hidden();
                         h.place(parent, bounds, window.content_mask().bounds);
+                        // the slot's corners that are its panel's: the terminal's own view is cut round them too
+                        // (inside the edge: the panel's radius less it, so the two curves run together)
+                        let r = f64::from((f32::from(pt(Radius::CARD).to_pixels(window.rem_size())) - EDGE).max(0.));
+                        h.round(if corner_top { r } else { 0. }, if corner_foot { r } else { 0. });
                         // GPUI's focus came to the pane: the terminal takes AppKit's keys; it left (or a picker is up over
                         // it): GPUI's view has them. Shown again with the focus (hiding gave the keys back): it takes them
                         // again.
@@ -1402,13 +1393,15 @@ impl Render for TerminalPane {
                         }
                     },
                 )
-                // inset from the slot's edges on every side, the slot's colour round it: explicit insets, as track()'s,
-                // since an absolute child with none starts inside its parent's padding and runs past its far edge
+                // the slot but its edge (Ghostty's padding is the rest of the inset round its text): a native view is over
+                // all GPUI draws, so it stays clear of the panel's edge and the keys' mark on it (sheepgpt: it hid them).
+                // Explicit insets, as track()'s, since an absolute child with none starts inside its parent's padding
+                // (window points, as the edge's stroke: not scaled by the zoom, so it clears it at every zoom)
                 .absolute()
-                .top(rems(INSET))
-                .left(rems(INSET))
-                .right(rems(INSET))
-                .bottom(rems(INSET)),
+                .top(gpui::px(EDGE))
+                .left(gpui::px(EDGE))
+                .right(gpui::px(EDGE))
+                .bottom(gpui::px(EDGE)),
             )
             // last of all this frame: whatever GPUI drew over the terminal is masked out of it
             .child(
