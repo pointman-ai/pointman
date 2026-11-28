@@ -14,6 +14,9 @@ on:
       - 'proto/**'
       - 'keys/**'
       - 'themes/**'
+      - 'settings/**'
+      - 'src/messageboard/extensions/sdk/**'
+      - 'src/pointman/descriptors.pb'
       - 'rust-toolchain.toml'
       - '.github/workflows/node-tests.yml'
   workflow_dispatch:
@@ -63,8 +66,10 @@ jobs:
         run: |
           cargo test --no-run --locked --tests --message-format=json > "$RUNNER_TEMP/build.json"
           target/debug/pointman --version
+      # a step past its timeout fails the job (and sets failure); the job's own timeout would cancel it and set nothing
       - name: tests
         working-directory: node
+        timeout-minutes: 70
         run: |
           set +e +o pipefail     # every file runs, whatever one before it did
           exes=$(python3 -c 'import json,sys
@@ -72,24 +77,32 @@ jobs:
               m = json.loads(l)
               if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]: print(m["executable"])' < "$RUNNER_TEMP/build.json")
           [ -n "$exes" ] || { echo "the build made no test executables"; exit 2; }
+          logs="$RUNNER_TEMP/logs"; mkdir -p "$logs"
           failed=0
           for t in $exes; do
             name=$(basename "$t"); name=${name%-*}
-            echo "::group::$name"
+            echo "== $name"
             start=$(date +%s)
-            perl -e 'alarm shift; exec @ARGV' 900 "$t" > "$RUNNER_TEMP/$name.log" 2>&1; rc=$?
-            cat "$RUNNER_TEMP/$name.log"
-            echo "::endgroup::"
+            # at most 10 minutes a file (alarm outlives exec), its output shown as it comes; into a file, not a pipe, so a
+            # process a test leaves behind can't hold the loop
+            : > "$logs/$name.log"; tail -f "$logs/$name.log" & shown=$!
+            perl -e 'alarm shift; exec @ARGV' 600 "$t" > "$logs/$name.log" 2>&1; rc=$?
+            sleep 1; kill $shown
             took=$(( $(date +%s) - start ))
-            grep -q '^test result: ' "$RUNNER_TEMP/$name.log" || [ $rc -eq 0 ] || echo "$name stopped before its test result (exit $rc)"
-            echo "$name: exit $rc in $took s"
+            grep -q '^test result: ' "$logs/$name.log" || [ $rc -eq 0 ] || echo "== $name stopped before its test result (exit $rc)"
+            echo "== $name: exit $rc in $took s"
             echo "| $name | $rc | $took |" >> "$RUNNER_TEMP/times.md"
             [ $rc -eq 0 ] || failed=$((failed + 1))
           done
-          { echo "### $failed test files failed"; echo; grep -h ' \.\.\. FAILED$' "$RUNNER_TEMP"/*.log | sort -u | sed 's/^/- /'
+          { echo "### $failed test files failed"; echo; grep -h ' \.\.\. FAILED$' "$logs"/*.log | sort -u | sed 's/^/- /'
             echo; echo "| file | exit | s |"; echo "|---|---|---|"; cat "$RUNNER_TEMP/times.md"; } >> "$GITHUB_STEP_SUMMARY"
-          grep -h ' \.\.\. FAILED$' "$RUNNER_TEMP"/*.log | sort -u
+          grep -h ' \.\.\. FAILED$' "$logs"/*.log | sort -u
           [ $failed -eq 0 ]
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-test-logs
+          path: ${{ runner.temp }}/logs
 
   # pointman/node-tests as a commit status, pending while this runs
   pending:
