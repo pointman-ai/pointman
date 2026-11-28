@@ -4,8 +4,8 @@ every listed test's outcome by name into the step summary.
 The same rule as the release's push checks: the status passes when the only tests that fail are in
 node/tests/known_failures.toml, and names their bugs. A shard that didn't finish, or a test file that stopped before
 libtest's summary (a crash, a hang past its cap), fails it, since a failure it didn't get to name can't be judged. The
-file run `alone` is the exception: its job not finishing, or the file stopping, counts as a failure named after the
-file, which the list may know.
+file run `alone` (one process a test) is the exception: its job not finishing, or one of its tests stopping, counts as a
+failure named after the file, which the list may know.
 
     python3 node_tests_verdict.py <the shards' artifacts> <known_failures.toml> <shards> <the file run alone>
 """
@@ -37,6 +37,8 @@ for shard in [*shards, "alone"]:
         else:
             missing.append(shard)
         continue
+    if shard == "alone":                # each of its tests run on its own: it counts as passed unless one stopped
+        seen[alone] = "ok"
     for line in files.read_text().splitlines():
         name, rc = line.split("\t")[:2]
         text = (files.parent / f"{name}.log").read_text(errors="replace")

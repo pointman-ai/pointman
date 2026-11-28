@@ -38,7 +38,7 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   SHARDS: 0 1 2 3 4 5
   # the test file whose tests, run together, stop a Blacksmith Mac answering (MB-1003; each passes alone): it runs in its
-  # own job, `alone`, whose cap is the job's
+  # own job, `alone`, one process a test, the job capped at 10 minutes
   ALONE: termkeep
 
 concurrency:
@@ -49,7 +49,7 @@ jobs:
   tests:
     if: github.event.deleted != true
     runs-on: blacksmith-6vcpu-macos-15
-    timeout-minutes: ${{ matrix.shard == 'alone' && 15 || 60 }}
+    timeout-minutes: ${{ matrix.shard == 'alone' && 10 || 60 }}
     # every sixth test file, side by side: a shard whose runner stops answering loses only its own files' log
     strategy:
       fail-fast: false
@@ -79,31 +79,39 @@ jobs:
       # a step past its timeout fails the job (and sets failure); the job's own timeout would cancel it and set nothing
       - name: tests
         working-directory: node
-        timeout-minutes: 45
+        timeout-minutes: ${{ matrix.shard == 'alone' && 7 || 45 }}
         run: |
           set +e +o pipefail     # every file runs, whatever one before it did
           exes=$(python3 -c 'import json,sys
           for l in sys.stdin:
               m = json.loads(l)
               if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]: print(m["executable"])' < "$RUNNER_TEMP/build.json" | sort)
-          if [ "${{ matrix.shard }}" = alone ]; then exes=$(echo "$exes" | grep "/$ALONE-[0-9a-f]*\$")
-          else exes=$(echo "$exes" | grep -v "/$ALONE-[0-9a-f]*\$" | awk 'NR % 6 == ${{ matrix.shard }}'); fi
-          [ -n "$exes" ] || { echo "the build made no test executables"; exit 2; }
           logs="$RUNNER_TEMP/logs"; mkdir -p "$logs"
-          for t in $exes; do
-            name=$(basename "$t"); name=${name%-*}
+          run() {  # <log name> <cap in s> <command...>
+            name=$1 cap=$2; shift 2
             echo "== $name"
             start=$(date +%s)
-            # at most 10 minutes a file (alarm outlives exec), its output shown as it comes; into a file, not a pipe, so a
-            # process a test leaves behind can't hold the loop
+            # at most <cap> s (alarm outlives exec), its output shown as it comes; into a file, not a pipe, so a process a
+            # test leaves behind can't hold the loop
             : > "$logs/$name.log"; tail -f "$logs/$name.log" & shown=$!
-            perl -e 'alarm shift; exec @ARGV' 600 "$t" > "$logs/$name.log" 2>&1; rc=$?
+            perl -e 'alarm shift; exec @ARGV' "$cap" "$@" > "$logs/$name.log" 2>&1; rc=$?
             sleep 1; kill $shown
             took=$(( $(date +%s) - start ))
             grep -q '^test result: ' "$logs/$name.log" || [ $rc -eq 0 ] || echo "== $name stopped before its test result (exit $rc)"
             echo "== $name: exit $rc in $took s, $(memory_pressure | tail -1)"
             printf '%s\t%s\t%s\n' "$name" $rc $took >> "$logs/files.tsv"
-          done
+          }
+          if [ "${{ matrix.shard }}" = alone ]; then
+            # one process a test, a minute each: run together they stop the Mac answering (MB-1003)
+            t=$(echo "$exes" | grep "/$ALONE-[0-9a-f]*\$")
+            tests=$(perl -e 'alarm 60; exec @ARGV' "$t" --list --format terse | sed -n 's/: test$//p')
+            [ -n "$tests" ] || { echo "$ALONE listed no tests"; exit 2; }
+            i=0; for test in $tests; do i=$((i + 1)); run "$ALONE-$(printf %02d $i)" 60 "$t" "$test" --exact; done
+          else
+            exes=$(echo "$exes" | grep -v "/$ALONE-[0-9a-f]*\$" | awk 'NR % 6 == ${{ matrix.shard }}')
+            [ -n "$exes" ] || { echo "the build made no test executables"; exit 2; }
+            for t in $exes; do name=$(basename "$t"); run "${name%-*}" 600 "$t"; done
+          fi
           # the result job judges the failures against node/tests/known_failures.toml; this shard only says it finished
           { echo "| file | exit | s |"; echo "|---|---|---|"; tr '\t' '|' < "$logs/files.tsv" | sed 's/^/|/; s/$/|/'
             echo; grep -h ' \.\.\. FAILED$' "$logs"/*.log | sort -u | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
@@ -155,6 +163,7 @@ jobs:
         run: >
           gh api repos/${{ github.repository }}/statuses/${{ env.SHA }}
           -f state=${{ steps.verdict.outputs.state || 'failure' }} -f context=pointman/node-tests
-          -f description="${{ steps.verdict.outputs.description || 'node tests: the result could not be judged' }}" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          -f description="$SAID" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         env:
           GH_TOKEN: ${{ github.token }}
+          SAID: ${{ steps.verdict.outputs.description || 'node tests: the result could not be judged' }}
