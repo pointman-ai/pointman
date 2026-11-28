@@ -29,7 +29,7 @@ runtime = "python3.12"
 secrets = ["demo.*"]
 
 [sessions]
-clients = ["claude"]
+harnesses = ["claude"]
 env = ["DEMO_TOKEN"]
 
 [[credentials]]
@@ -468,7 +468,7 @@ async fn a_shared_client_and_its_tokens_go_through_core() {
     assert_eq!(done["result"]["url"], go.as_str());
     let only_shared_client = json!({"post": false, "asks": [shared_client], "calls": []});
     let answers = posts_job(&mut core, &ctl, &node, 610, only_shared_client.clone()).await;
-    assert_eq!(answers[0]["result"], json!({}), "shared false, no client: {answers}");
+    assert_eq!(answers[0]["result"], json!({}), "shared false, no harness: {answers}");
 
     // with core's shared client, it comes back to the cloud's callback, and people still get core's go link
     *shared.lock().unwrap() = json!({"client_id": "1234-abc.apps.googleusercontent.com", "redirect_uri": cloud});
@@ -848,7 +848,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let dir = Scratch::new("talk");
     setup(&dir);
     // what an earlier run of the node kept: scene and editor woken here; gone, since despawned (no token file, not in
-    // wake.toml); scout (a spawned agent's token file) woken by a node from before clients and channels were kept;
+    // wake.toml); scout (a spawned agent's token file) woken by a node from before harnesses and channels were kept;
     // foreman, a resident session it started whose token is the project's own (neither a file nor wake.toml), not
     // woken since this node began (EXT-72: shipwright on mac-m4). Kept as not running, so this node doesn't start it.
     let (scene, editor, gone, scout, foreman) = (
@@ -859,15 +859,15 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         "7a3f4116-5b6c-4d7e-8f90-a1b2c3d4e5f6",
     );
     let resident = json!({"handle": "foreman", "argv": ["claude", "--resume", foreman], "folder": "/tmp/foreman",
-                          "label": "@foreman", "env": {}, "client": "claude", "model": null, "connectors": [],
+                          "label": "@foreman", "env": {}, "harness": "claude", "model": null, "connectors": [],
                           "account": null, "running": false});
     let kept = json!({"runs": [], "session_ids": {"scene": scene, "editor": editor, "gone": gone, "scout": scout,
                                                    "foreman": foreman},
                       "residents": [resident],
-                      "latest": {"scene": {"client": "claude", "channel": 1229, "folder": "/tmp/scene"},
-                                 "editor": {"client": "codex", "channel": 0},
-                                 "gone": {"client": "claude", "channel": 7},
-                                 "foreman": {"client": "claude", "channel": 2141, "folder": "/tmp/foreman"}}});
+                      "latest": {"scene": {"harness": "claude", "channel": 1229, "folder": "/tmp/scene"},
+                                 "editor": {"harness": "codex", "channel": 0},
+                                 "gone": {"harness": "claude", "channel": 7},
+                                 "foreman": {"harness": "claude", "channel": 2141, "folder": "/tmp/foreman"}}});
     std::fs::write(dir.path("wakes.json"), kept.to_string()).unwrap();
     std::fs::create_dir_all(dir.path("xdg/pointman/agents")).unwrap();
     std::fs::write(dir.path("xdg/pointman/agents/scout.token"), "mba_scout\n").unwrap();
@@ -947,14 +947,17 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         json!(["board.post", {"channel": ch(5), "text": "x", "links": ["http://example.com"]}]),
         json!(["board.post", {"channel": ch(5), "text": "Another comment on it", "inThread": {"id": "post_4400"}}]),
         json!(["board.post", {"channel": ch(5), "text": "x", "inThread": {"id": "4400"}}]),
+        // post_4400 is in ch_5
+        json!(["board.post", {"channel": ch(6), "text": "in the wrong channel", "inThread": {"id": "post_4400"}}]),
+        json!(["board.post", {"channel": ch(5), "text": "in no thread", "inThread": {"id": "post_404"}}]),
     ]);
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
     let agents = json!({"agents": [
         // each agent with both halves, its id from core's agent list (TYPES-20; the stand-in's AGENTS)
-        {"agent": {"id": "mem_108", "name": "editor"}, "client": "codex", "sessionId": editor},
-        {"agent": {"id": "mem_110", "name": "foreman"}, "client": "claude", "sessionId": foreman, "folder": "/tmp/foreman", "channel": {"id": "ch_2141"}},
-        {"agent": {"id": "mem_100", "name": "scene"}, "client": "claude", "sessionId": scene, "folder": "/tmp/scene", "channel": {"id": "ch_1229"}},
+        {"agent": {"id": "mem_108", "name": "editor"}, "harness": "codex", "sessionId": editor},
+        {"agent": {"id": "mem_110", "name": "foreman"}, "harness": "claude", "sessionId": foreman, "folder": "/tmp/foreman", "channel": {"id": "ch_2141"}},
+        {"agent": {"id": "mem_100", "name": "scene"}, "harness": "claude", "sessionId": scene, "folder": "/tmp/scene", "channel": {"id": "ch_1229"}},
         {"agent": {"id": "mem_101", "name": "scout"}, "sessionId": scout},
     ]});
     assert_eq!(answers[0]["result"], agents, "{answers}");
@@ -972,6 +975,8 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert!(refused(9).starts_with("board.post: "), "an http link: {}", refused(9));
     assert_eq!(answers[10]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     assert_eq!(refused(11), "board.post's in_thread is its thread's first post (post_<number>)");
+    assert_eq!(refused(12), "board.post: post_4400 isn't in ch_6");
+    assert_eq!(refused(13), "core didn't give the thread's post: no such post");
     // from the extension's own robot (EXT-83): CreatePost with as_extension, in the node's workspace; once each
     let posted = posted_in_core(&core);
     assert_eq!(posted.len(), 5, "{posted:?}");
@@ -990,8 +995,8 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     );
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
-    assert_eq!(answers[12]["result"]["status"], 200, "{answers}");
-    assert_eq!(answers[12]["result"]["body"]["id"], 4401, "{answers}");
+    assert_eq!(answers[14]["result"]["status"], 200, "{answers}");
+    assert_eq!(answers[14]["result"]["body"]["id"], 4401, "{answers}");
 }
 
 /// EXT-62 (James, thread 18342 [18417]): an extension keeps its own files in the workspace and reads them back,
@@ -1456,7 +1461,7 @@ async fn a_profile_is_said_to_be_installed() {
     std::fs::write(
         root.join("extension.toml"),
         "[extension]\nid = \"loupe\"\nname = \"Loupe\"\nversion = \"0.3.0\"\npublisher = \"pointman-ai\"\n\
-         summary = \"A designer.\"\n\n[agent]\npersona = \"AGENT.md\"\nclients = [\"claude\"]\n\
+         summary = \"A designer.\"\n\n[agent]\npersona = \"AGENT.md\"\nharnesses = [\"claude\"]\n\
          description = \"Designs things.\"\n",
     )
     .unwrap();

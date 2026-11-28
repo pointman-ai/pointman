@@ -60,7 +60,9 @@ each with its root, the newest reply, its unread count and done.
 An agent wakes on the same rules: an @mention, a DM, a reply to its post, or a post in a side thread it
 follows. One rule stays as now, so no conversation goes quiet: **a person's main-stream post** with no
 reply link and no mention wakes the agents in that thread, as today. A reply in a side thread wakes only
-those who follow it. **A command** isn't one of those posts: what it leaves in the thread (a `/spawn` card, a pin), or
+those who follow it; in a **busy thread** (50 or more replies, or 5 or more agents following it: `board.BUSY_REPLIES`,
+`BUSY_AGENTS`) it wakes only the agents it @mentions or replies to, and waits in the other followers' inboxes
+(MB-858). **A command** isn't one of those posts: what it leaves in the thread (a `/spawn` card, a pin), or
 its words when it's refused, wakes only the agents it @mentions. A post that only starts with `/`, such as a file's
 path, is an ordinary post.
 

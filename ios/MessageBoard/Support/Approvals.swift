@@ -2,11 +2,11 @@ import CryptoKit
 import Foundation
 import SwiftUI
 
-// Approvals (James, channel 10562 [11200]; irohnix's spec [11205], [11215]; core's routes [11221], [11245]): a
+// Approvals (James, channel 10562 [11200]; irohnix's spec [11205], [11215];/// node | mcp | harness | core's routes [11221], [11245]): a
 // command on one of your machines that acts as you (`pm import-mcp`, `pm grant`, …) asks first, and nothing that
 // can act as you stays on the machine. Its card says which machine asks, what for, the command as typed, and the
 // routes it may call and how many times, for 10 minutes. Approve asks Face ID, Touch ID or the device's password,
-// then signs the card's hash with this device's key (DeviceKey, as a terminal's open is signed); core checks it
+// then signs the card's hash with this device's key (DeviceKey, as a terminal's open is signed);/// node | mcp | harness | core checks it
 // came from one of your devices that's in, and runs the command's calls as you for 2 minutes, keeping each on the
 // card. Deny needs neither. Owners only. Cards come from GET …/approvals, then approval.created and
 // approval.updated; a push opens one. A setup card (kind `setup`, AP4 and AP5: patchbay, channel 7431 [13370]) is a
@@ -17,7 +17,7 @@ import SwiftUI
 // the node says. A kind this app doesn't know is shown, never signed: its hash may cover more than the app writes.
 // Shared with the Mac.
 
-/// One command asking to act as you, as core serves it (ApprovalOut).
+/// One command asking to act as you, as/// node | mcp | harness | core serves it (ApprovalOut).
 struct Approval: Codable, Hashable, Identifiable {
     struct Route: Codable, Hashable {
         let method: String
@@ -45,7 +45,7 @@ struct Approval: Codable, Hashable, Identifiable {
     let routes: [Route]
     /// how many calls at most (a read card's: 0, as its calls aren't counted)
     let limit: Int
-    /// what a device signs: the card's hash, as core works it out
+    /// what a device signs: the card's hash, as/// node | mcp | harness | core works it out
     let requestSHA256: String
     var state: String                // pending | approved | denied | expired | done
     let createdAt: String
@@ -90,7 +90,7 @@ struct Approval: Codable, Hashable, Identifiable {
 
         enum CodingKeys: String, CodingKey { case profile, from, to, added, personaDiff = "persona_diff" }
 
-        /// As core hashes it: no `persona_diff` key when there's none.
+        /// As/// node | mcp | harness | core hashes it: no `persona_diff` key when there's none.
         var card: CanonicalJSON {
             var fields: [String: CanonicalJSON] = [
                 "profile": .string(profile), "from": .string(from), "to": .string(to),
@@ -123,7 +123,7 @@ struct Approval: Codable, Hashable, Identifiable {
         let path: String
         var body: JSONValue? = nil
 
-        /// As core hashes it: no `body` key for a call without one. Nil when its body has a number Python would
+        /// As/// node | mcp | harness | core hashes it: no `body` key for a call without one. Nil when its body has a number Python would
         /// write otherwise (a fraction): this app can't sign that exactly.
         var card: CanonicalJSON? {
             var fields: [String: CanonicalJSON] = ["method": .string(method), "path": .string(path)]
@@ -136,12 +136,12 @@ struct Approval: Codable, Hashable, Identifiable {
     }
 
     /// A setup card's (depcore, channel 7431 [13387]): the profile, the agent and its machine, what it needs, and the
-    /// rules and capabilities it gets. Signed as core serves it.
+    /// rules and capabilities it gets. Signed as/// node | mcp | harness | core serves it.
     struct Setup: Codable, Hashable {
         /// One dependency of the profile, as that machine and the workspace have it.
         struct Need: Codable, Hashable {
             let id: String
-            /// node | mcp | client | core: where it's set up
+            /// node | mcp | harness | core: where it's set up
             let kind: String
             let required: Bool
             /// ok | missing | outdated | not_in_catalogue | unsupported | unconnected
@@ -155,7 +155,7 @@ struct Approval: Codable, Hashable, Identifiable {
             var action: String? = nil
             var name: String? = nil
 
-            /// As core hashes it: a key with no value left out.
+            /// As/// node | mcp | harness | core hashes it: a key with no value left out.
             var card: CanonicalJSON {
                 var fields: [String: CanonicalJSON] = ["id": .string(id), "kind": .string(kind), "required": .bool(required),
                                                        "state": .string(state)]
@@ -183,7 +183,7 @@ struct Approval: Codable, Hashable, Identifiable {
         }
     }
 
-    /// The kinds this app shows and signs whole (core's approvals.KINDS). Another, a newer core's, is shown with
+    /// The kinds this app shows and signs whole (core's approvals.KINDS). Another, a newer/// node | mcp | harness | core's, is shown with
     /// Approve off: its hash may cover fields this app doesn't write.
     static let kinds: Set<String> = ["command", "setup", "upgrade", "read"]
 
@@ -221,7 +221,7 @@ struct Approval: Codable, Hashable, Identifiable {
     }
 
     /// What's signed, through its hash: the command, its routes, the limit, the machine and the expiry, each as
-    /// core serves them; a setup card's `setup` and an upgrade card's `upgrade` too, with their plan (core's
+    ////// node | mcp | harness | core serves them; a setup card's `setup` and an upgrade card's `upgrade` too, with their plan (core's
     /// CORE_KINDS); a read card's `kind` and `lasts`, so the device signs how long it reads, and its `asker` when it
     /// has one.
     var card: CanonicalJSON {
@@ -240,12 +240,12 @@ struct Approval: Codable, Hashable, Identifiable {
         return .object(fields)
     }
 
-    /// SHA-256 of the card's canonical JSON, lowercase hex: what core's `request_sha256` should be.
+    /// SHA-256 of the card's canonical JSON, lowercase hex: what/// node | mcp | harness | core's `request_sha256` should be.
     var cardSHA256: String {
         SHA256.hash(data: Data(card.text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The card shown is the card core asks this device to sign, of a kind this app hashes whole (a read card with
+    /// The card shown is the card/// node | mcp | harness | core asks this device to sign, of a kind this app hashes whole (a read card with
     /// its `lasts`). When it isn't, Approve can't be pressed.
     var matchesCard: Bool {
         isKnownKind && (!isRead || lasts != nil) && (plan ?? []).allSatisfy { $0.card != nil } && cardSHA256 == requestSHA256
@@ -257,7 +257,7 @@ struct Approval: Codable, Hashable, Identifiable {
     }
 }
 
-/// JSON as core hashes it: Python's `json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`,
+/// JSON as/// node | mcp | harness | core hashes it: Python's `json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`,
 /// byte for byte. Written out here rather than left to JSONSerialization, whose escapes aren't Python's for every
 /// character (control characters, `/`) and may change between systems.
 indirect enum CanonicalJSON: Equatable {
@@ -299,7 +299,7 @@ indirect enum CanonicalJSON: Equatable {
 }
 
 extension JSONValue {
-    /// As Python's json.dumps writes it, for a hash: whole numbers as integers (as core's bodies have them). Nil for a
+    /// As Python's json.dumps writes it, for a hash: whole numbers as integers (as/// node | mcp | harness | core's bodies have them). Nil for a
     /// fraction, whose digits this app can't promise to write as Python does.
     var canonical: CanonicalJSON? {
         switch self {
@@ -345,7 +345,7 @@ enum ApprovalSigning {
         if !a.isPending { return "It's \(a.state) already." }
         if !a.isOpen(at: now) { return "It expired before it was approved: nothing ran. Run the command again." }
         if !a.isKnownKind { return Self.updateApp }
-        if !a.matchesCard { return "This card isn't the one core asks this device to sign, so it can't be approved." }
+        if !a.matchesCard { return "This card isn't the one/// node | mcp | harness | core asks this device to sign, so it can't be approved." }
         return nil
     }
 }
@@ -388,7 +388,7 @@ extension AppModel {
     /// For the badge.
     var approvalsWaiting: Int { canOpenTerminals ? approvals.filter { $0.isOpen() }.count : 0 }
 
-    /// Yours waiting on you, from core: when the events start, and when you ask (pull to refresh, ⌘R). Owners only.
+    /// Yours waiting on you, from/// node | mcp | harness | core: when the events start, and when you ask (pull to refresh, ⌘R). Owners only.
     func loadApprovals() async {
         guard let api else { return }
         let v1 = BoardV1(api)
@@ -396,7 +396,7 @@ extension AppModel {
         do {
             keepApprovals(try await v1.approvals(in: ws))
         } catch let e as BoardV1.Failure where e.status == 404 {
-            return                                                      // a core before approvals
+            return                                                      // a/// node | mcp | harness | core before approvals
         } catch {}
     }
 
@@ -451,9 +451,9 @@ extension AppModel {
         }
     }
 
-    /// Approve: the owner's check, then this device signs the card, then core runs the command's calls as you.
+    /// Approve: the owner's check, then this device signs the card, then/// node | mcp | harness | core runs the command's calls as you.
     /// Throws, in words, when it can't: expired, decided already, a card that isn't the one signed, the check
-    /// cancelled, or core's refusal (a device that isn't in). Core's 409 for a card it now has approved is this
+    /// cancelled, or/// node | mcp | harness | core's refusal (a device that isn't in). Core's 409 for a card it now has approved is this
     /// tap's own: its first send got there and only the answer was lost, so Wire sent it again (loupe, 1018 [14322]).
     func approve(_ a: Approval) async throws {
         if let why = ApprovalSigning.refusal(a) { throw VaultWrite.Problem(why) }
@@ -503,7 +503,7 @@ extension AppModel {
         a.isApproved || (a.state == "done" && a.approvedAt != nil)
     }
 
-    /// Decided or gone before the tap: the card as core has it now.
+    /// Decided or gone before the tap: the card as/// node | mcp | harness | core has it now.
     private func settle(_ a: Approval, v1: BoardV1, ws: String) async {
         if let now = try? await v1.approval(a.id, in: ws) { keepApproval(now) } else {
             approvalsDecidedHere.remove(a.id)
@@ -593,7 +593,7 @@ struct ApprovalCard: View {
         let open = a.isOpen(at: now)
         return VStack(alignment: .leading, spacing: Space.s) {
             header(now: now, open: open)
-            if !a.isSetup && !a.isUpgrade {       // core's cards' headlines say it all (loupe, channel 7431 [13429])
+            if !a.isSetup && !a.isUpgrade {       ///// node | mcp | harness | core's cards' headlines say it all (loupe, channel 7431 [13429])
                 Text(a.summary)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
@@ -877,7 +877,7 @@ struct ApprovalCard: View {
         case "done": return "Done · \(ran)"
         case "denied": return "Denied: nothing ran"
         case "expired": return "Expired: nothing ran"
-        case "pending": return "Expired: nothing ran"       // out of time here before core's event
+        case "pending": return "Expired: nothing ran"       // out of time here before/// node | mcp | harness | core's event
         default: return a.state.capitalized
         }
     }
@@ -1073,7 +1073,7 @@ enum UpgradeWords {
     }
 }
 
-/// A titled part of one of core's cards: what it needs, the rules it gets, what changed.
+/// A titled part of one of/// node | mcp | harness | core's cards: what it needs, the rules it gets, what changed.
 struct CardPart<Rows: View>: View {
     let title: String
     @ViewBuilder let rows: () -> Rows
@@ -1191,7 +1191,7 @@ enum SetupWords {
         switch kind {
         case "node": "desktopcomputer"
         case "mcp": "server.rack"
-        case "client": "terminal"
+        case "harness": "terminal"
         case "core": "cloud"
         default: "puzzlepiece.extension"
         }
@@ -1201,7 +1201,7 @@ enum SetupWords {
     static func state(_ need: Approval.Setup.Need, in setup: Approval.Setup) -> String {
         let machine = setup.machine
         let now: String = switch need.state {
-        case "ok": need.kind == "node" || need.kind == "client" ? "Ready on \(MachineNames.shared.name(machine))" : "Ready"
+        case "ok": need.kind == "node" || need.kind == "harness" ? "Ready on \(MachineNames.shared.name(machine))" : "Ready"
         case "missing": need.kind == "mcp" ? "Not given to @\(setup.agent) yet" : "Not on \(MachineNames.shared.name(machine))"
         case "outdated": "Older than \(need.version ?? "it asks for") on \(MachineNames.shared.name(machine))"
         case "not_in_catalogue": "Not in the workspace's extensions"
@@ -1244,14 +1244,14 @@ enum SetupWords {
 // MARK: - the push
 
 /// "mac-m4 asks to act as you" (core's push, `{"approval": "apr_N"}`, category `approval`): its card, read from
-/// core again, approving at once when the notification's Approve opened it. Says so when it's decided or gone.
+////// node | mcp | harness | core again, approving at once when the notification's Approve opened it. Says so when it's decided or gone.
 struct ApprovalSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let asked: ApprovalAsked
     @State private var loaded = false
     @State private var missing = false
-    /// as core has it, decided on another device or not
+    /// as/// node | mcp | harness | core has it, decided on another device or not
     @State private var fetched: Approval?
     #if os(macOS)
     @FocusState private var focused: Bool

@@ -59,7 +59,7 @@ Frame at the edge.
 ```json
 {"nodeHello": {"protocol": 2, "node": "studio", "machine": {"value": "studio"}, "version": "0.1.0",
  "offer": {"kinds": ["node_ping"], "extensions": [{"id": {"value": "resolve"}, "version": "1.0.0", "state": "running"}],
- "clients": [{"id": "claude", "how": "cask"}, {"id": "codex", "version": "0.154.0", "how": "pointman"}]}}}
+ "harnesses": [{"id": "claude", "how": "cask"}, {"id": "codex", "version": "0.154.0", "how": "pointman"}]}}}
 ```
 
 - `kinds`: the request kinds this node takes. Core sends it commands of those kinds only, so a new node
@@ -70,12 +70,12 @@ Frame at the edge.
 - `extensions`: the extensions it runs and their state (`docs/dev/extensions.md`); `kinds` includes
   each running extension's command kinds. An extension with sections for Today has `today: [{id, title,
   pane, target}]` too, from its manifest's `[[today]]` ([today.md](today.md#extensions-sections)).
-- `clients`: the coding clients installed there, which its agents can run on (James, thread 10399 [10869]:
-  no allow list; `node/src/clients.rs`). `version` is the node's copy's, else npm's when it came from npm; `how` is
+- `harnesses`: the coding harnesses installed there, which its agents can run on (James, thread 10399 [10869]:
+  no allow list; `node/src/harnesses.rs`). `version` is the node's copy's, else npm's when it came from npm; `how` is
   `pointman` for the copy the node installed, else how its person did (npm, cask, formula, native, nix, other).
-  Core refuses a spawn or wake for a client that isn't there, saying `pm add <client> --nodes <machine>`,
-  unless the node takes `client.install`: then it installs the client itself before the spawn or wake goes on, so
-  core lets both through (spawning.missing_client). Every protocol-2 node says its clients: one that leaves them
+  Core refuses a spawn or wake for a harness that isn't there, saying `pm add <harness> --nodes <machine>`,
+  unless the node takes `harness.install`: then it installs the harness itself before the spawn or wake goes on, so
+  core lets both through (spawning.missing_harness). Every protocol-2 node says its harnesses: one that leaves them
   out has none. Only with no node of the machine on the stream does the node that takes the job decide.
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
@@ -162,7 +162,7 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
 - **cancel:** a job this node has was cancelled (from the phone, or by whoever asked for it). The node
   stops it and reports it with `PATCH /v1/node/requests/{id}`.
 - **update:** what the node takes changed without reconnecting, e.g. an extension started, stopped or
-  failed, or a client was installed or removed (the node looks every 10 s, and right after `pm add`). The node
+  failed, or a harness was installed or removed (the node looks every 10 s, and right after `pm add`). The node
   sends all three: an update is the whole offer (stream.proto's UpdateFrame), so a list it leaves out is empty.
   Core starts sending the new kinds' jobs at once.
 

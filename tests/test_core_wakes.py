@@ -19,10 +19,10 @@ from tests.stream_wire import opened
 
 V1 = "/v1/workspaces/ws_1"
 
-AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "client": "claude", "model": None,
+AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "harness": "claude", "model": None,
          "mcp": "board", "idle_minutes": 30, "max_runs_per_hour": 12, "behaviors": ["karpathy"]}
 HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
-         "kinds": ["agent.wake", "agent.prompt", "agent.stop"], "clients": [{"id": "claude", "version": "", "how": "cask"}]}
+         "kinds": ["agent.wake", "agent.prompt", "agent.stop"], "harnesses": [{"id": "claude", "version": "", "how": "cask"}]}
 
 
 @pytest.fixture
@@ -231,6 +231,68 @@ def test_the_loop_guard_holds_agents_posts_but_never_a_persons(core):
         agent_says("@scene round 4", root)
         time.sleep(1.0)
         assert len(wakes()) == 3 and len(said(root)) == 1
+
+
+def test_the_loop_guard_says_a_hold_once_an_hour(core):
+    """MB-858 part 3: as each of an agent's starts aged out, one run went, the next post was held and the hold was said
+    again (25 Nov: six notices in 24 s in [77061]'s thread). A hold is said once an hour for an agent."""
+    import json
+
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    core["agents"][0]["max_runs_per_hour"] = 2
+    editor = make_token(core["data"], "editor", "admin", "agent")
+    ch = general(c, james)
+
+    def sql(text, *params) -> list:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            got = conn.execute(text, params)
+            return got.fetchall() if got.description else []
+        finally:
+            conn.close()
+
+    def said(cid) -> int:
+        return sql("""SELECT count(*) FROM messages m JOIN members a ON a.id = m.author_id
+                      WHERE a.handle = 'board' AND m.channel_id = ? AND m.body LIKE '%loop guard%'""", cid)[0][0]
+
+    def agent_says(text, cid):
+        assert c.post(f"/api/channels/{cid}/messages", headers=editor, json={"body": text}).status_code == 200
+
+    def runs_once(ws):
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
+
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
+        time.sleep(0.3)
+        root = thread(c, james, "Loop", "the agents' channel")["channel_id"]
+        for i in range(2):
+            agent_says(f"@scene round {i}", root)
+            runs_once(ws)
+        agent_says("@scene round 2", root)          # a third: held, and said
+        time.sleep(1.0)
+        assert said(root) == 1
+        # its oldest start ages out: one run goes, with what was held
+        starts = json.loads(sql("SELECT w.starts FROM core_wakes w JOIN members m ON m.id = w.member_id "
+                                "WHERE m.handle = 'scene'")[0][0])
+        assert len(starts) == 2, starts
+        aged = json.dumps([min(starts) - 3700, max(starts)])
+        sql("UPDATE core_wakes SET starts = ? WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')", aged)
+        agent_says("@scene round 3", root)
+        runs_once(ws)
+        # and the next is held again, within the hour: not said again
+        agent_says("@scene round 4", root)
+        time.sleep(1.0)
+        assert said(root) == 1
+        # an hour after it was said, a hold is said again
+        sql("UPDATE core_wakes SET held_at = held_at - 3700 "
+            "WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')")
+        agent_says("@scene round 5", root)
+        time.sleep(1.0)
+        assert said(root) == 2
 
 
 def test_the_loop_guards_notice_wakes_no_one_who_follows_its_thread(core):
@@ -644,7 +706,7 @@ def test_a_mention_refused_because_the_session_is_stuck_on_a_question_is_said(co
 
 # Claude Code's words as sr-nixos's runs failed (thread 11406), and when it resets: 06:00 UTC, two days on
 RESETS = (int(time.time()) // 86400 + 2) * 86400 + 6 * 3600
-LIMIT = {"client": "claude", "resets_at": float(RESETS),
+LIMIT = {"harness": "claude", "resets_at": float(RESETS),
          "message": "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit "
                     "claude.ai/admin-settings/usage · your weekly limit resets Oct 17, 8am (Europe/Rome)"}
 UNTIL = time.strftime("until %a %-d %b 06:00 UTC", time.gmtime(RESETS))      # "until Sat 17 Oct 06:00 UTC"
@@ -757,9 +819,9 @@ def test_a_limits_reset_time_is_kept_only_when_sane_and_its_words_never_mention_
     unheard.limited(conn, run, {**LIMIT, "resets_at": now + 3600})
     assert unheard.limits(conn, now)[scene]["resets_at"] == now + 3600
     # the client's words: a phrase only of letters, and a client core knows, else neither
-    said = unheard._out_of_usage("scene", {"client": "claude", "message": "You've hit your @james limit"}, "studio")
+    said = unheard._out_of_usage("scene", {"harness": "claude", "message": "You've hit your @james limit"}, "studio")
     assert "@james" not in said and "(it hit" not in said and "its Claude account" in said
-    said = unheard._out_of_usage("scene", {"client": "`@james`", "message": "You've hit your weekly limit"}, "studio")
+    said = unheard._out_of_usage("scene", {"harness": "`@james`", "message": "You've hit your weekly limit"}, "studio")
     assert "@james" not in said and "its account on studio is out of usage (it hit its weekly limit)" in said
     conn.close()
 
@@ -1176,7 +1238,7 @@ def test_resident_agents_come_from_the_registry(tmp_path, monkeypatch):
     conn = db.connect(tmp_path / "board.db")
     ids = dict(conn.execute("SELECT handle, id FROM members WHERE handle IN ('scene', 'editor')").fetchall())
     for handle, resident in (("scene", 1), ("editor", 0)):
-        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, client, mcp, resident,
+        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, harness, mcp, resident,
                         limits, behaviors, source, updated_at)
                         VALUES (?, 1, {names.machine_number(conn, 'studio')}, '~/x', 'claude', 'board', ?, ?, '["karpathy"]', 'core', 1)""",
                      (ids[handle], resident, '{"max_runs_per_hour": 4}'))
@@ -1422,7 +1484,7 @@ def test_a_run_whose_agent_is_gone_is_ended_by_core(tmp_path, monkeypatch):
                         VALUES ('loft', 'Loft', 'agent', 'S-old', 0)""")                  # out of the registry
         conn.execute("INSERT INTO members (handle, name, kind, despawned_at, created_at) VALUES ('gone', 'Gone', 'agent', 5, 0)")
         ids = dict(conn.execute("SELECT handle, id FROM members WHERE handle IN ('loft', 'gone', 'scene')").fetchall())
-        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, client, mcp, resident,
+        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, harness, mcp, resident,
                         limits, behaviors, source, updated_at)
                         VALUES (?, 1, {names.machine_number(conn, 'studio')}, '~/x', 'claude', 'board', 1, '{{}}', '[]', 'core', 1)""",
                      (ids["scene"],))

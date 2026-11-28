@@ -59,7 +59,7 @@ def say(ok: bool, what: str) -> None:
 def loupe(root: Path, version: str, persona: str, deps: str, rules: str) -> None:
     extension(root, "loupe",
               f'[extension]\nid = "loupe"\nname = "Loupe"\nversion = "{version}"\npublisher = "pointman-ai"\n'
-              'summary = "A designer."\n\n[agent]\npersona = "AGENT.md"\nclients = ["claude"]\n'
+              'summary = "A designer."\n\n[agent]\npersona = "AGENT.md"\nharnesses = ["claude"]\n'
               'description = "Designs things."\nresident = false\nmemory = "memory"\n\n'
               f'[dependencies]\n{deps}\n[permissions]\nrules = {rules}\n',
               {"AGENT.md": f"---\nname: loupe\n---\n\n# Loupe\n\n{persona}\n"})

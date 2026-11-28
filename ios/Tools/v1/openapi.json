@@ -35,10 +35,6 @@
       },
       "type": "array"
      },
-     "clientExtension": {
-      "$ref": "#/components/schemas/ExtensionRef",
-      "description": "The client it runs on."
-     },
      "description": {
       "type": "string"
      },
@@ -49,6 +45,10 @@
      "handle": {
       "description": "Its handle, without the @.",
       "type": "string"
+     },
+     "harness": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "The harness it runs on."
      },
      "id": {
       "type": "string"
@@ -69,7 +69,7 @@
       "type": "array"
      },
      "model": {
-      "description": "The model it runs on; unset: its client's own default.",
+      "description": "The model it runs on; unset: its harness's own default.",
       "type": "string"
      },
      "name": {
@@ -282,15 +282,15 @@
       "$ref": "#/components/schemas/ChannelRef",
       "description": "The channel the posts are in."
      },
-     "client": {
-      "description": "Its client: claude, codex, or one a manifest adds (client.install).",
-      "type": "string"
-     },
      "eyes": {
       "$ref": "#/components/schemas/PostRef",
       "description": "After it ends, core keeps the post it put 👀 on."
      },
      "folder": {
+      "type": "string"
+     },
+     "harness": {
+      "description": "Its harness: claude, codex, or one a manifest adds (harness.install).",
       "type": "string"
      },
      "mcp": {
@@ -1082,7 +1082,7 @@
     "type": "string"
    },
    "ApprovalNeedKind": {
-    "description": "Known values: NEED_KIND_UNSPECIFIED, NEED_KIND_NODE, NEED_KIND_MCP, NEED_KIND_CLIENT, NEED_KIND_CORE",
+    "description": "Known values: NEED_KIND_UNSPECIFIED, NEED_KIND_NODE, NEED_KIND_MCP, NEED_KIND_HARNESS, NEED_KIND_CORE",
     "type": "string"
    },
    "ApprovalNeedState": {
@@ -1898,7 +1898,7 @@
       "type": "string"
      },
      "outOfUsage": {
-      "description": "An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.",
+      "description": "An agent whose account is out of usage (its harness's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.",
       "type": "boolean"
      },
      "outOfUsageUntil": {
@@ -5878,7 +5878,7 @@
       "type": "array"
      },
      "kind": {
-      "description": "What it is: node, mcp, client, behaviour, profile, service.",
+      "description": "What it is: node, mcp, harness, behaviour, profile, service.",
       "type": "string"
      },
      "machines": {
@@ -7356,7 +7356,7 @@
       "type": "array"
      },
      "npm": {
-      "description": "A client: npm's package, where its newest version is said.",
+      "description": "A harness: npm's package, where its newest version is said.",
       "type": "string"
      },
      "outputs": {
@@ -7414,7 +7414,7 @@
       "type": "array"
      },
      "version": {
-      "description": "Its version; empty for a client (each node has its own) and an MCP server.",
+      "description": "Its version; empty for a harness (each node has its own) and an MCP server.",
       "type": "string"
      }
     },
@@ -7546,7 +7546,7 @@
     "type": "object"
    },
    "ExtensionInstallParams": {
-    "description": "extension.install: install or update an extension (or a client) on the machine.",
+    "description": "extension.install: install or update an extension (or a harness) on the machine.",
     "properties": {
      "extension": {
       "$ref": "#/components/schemas/ExtensionRef"
@@ -7579,7 +7579,7 @@
     "type": "object"
    },
    "ExtensionKind": {
-    "description": "Known values: KIND_UNSPECIFIED, KIND_EXTENSION, KIND_BEHAVIOUR, KIND_MCP, KIND_CLIENT, KIND_PROFILE",
+    "description": "Known values: KIND_UNSPECIFIED, KIND_EXTENSION, KIND_BEHAVIOUR, KIND_MCP, KIND_HARNESS, KIND_PROFILE",
     "type": "string"
    },
    "ExtensionLink": {
@@ -7613,7 +7613,7 @@
       "type": "object"
      },
      "how": {
-      "description": "A client: how it was installed.",
+      "description": "A harness: how it was installed.",
       "type": "string"
      },
      "machine": {
@@ -7623,7 +7623,7 @@
       "$ref": "#/components/schemas/NodeRef"
      },
      "state": {
-      "description": "As the node says: running, starting, failed, off; installed for a client.",
+      "description": "As the node says: running, starting, failed, off; installed for a harness.",
       "type": "string"
      },
      "status": {
@@ -7656,23 +7656,23 @@
    },
    "ExtensionProfile": {
     "properties": {
-     "client": {
-      "$ref": "#/components/schemas/ExtensionRef",
-      "description": "The client it spawns on; unset: the first of clients."
+     "description": {
+      "description": "The agent's profile on the board.",
+      "type": "string"
      },
-     "clients": {
-      "description": "The clients it's written for.",
+     "harness": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "The harness it spawns on; unset: the first of harnesses."
+     },
+     "harnesses": {
+      "description": "The harnesses it's written for.",
       "items": {
        "$ref": "#/components/schemas/ExtensionRef"
       },
       "type": "array"
      },
-     "description": {
-      "description": "The agent's profile on the board.",
-      "type": "string"
-     },
      "model": {
-      "description": "The model it spawns on; unset: its client's own default.",
+      "description": "The model it spawns on; unset: its harness's own default.",
       "type": "string"
      }
     },
@@ -7689,7 +7689,7 @@
     "type": "object"
    },
    "ExtensionRemoveParams": {
-    "description": "extension.remove: take an extension (or a client) off the machine.",
+    "description": "extension.remove: take an extension (or a harness) off the machine.",
     "properties": {
      "extension": {
       "$ref": "#/components/schemas/ExtensionRef"
@@ -9810,13 +9810,13 @@
     "type": "object"
    },
    "HealthPart": {
-    "description": "A part of a node: the node itself, an extension, a client, an agent profile.",
+    "description": "A part of a node: the node itself, an extension, a harness, an agent profile.",
     "properties": {
      "id": {
       "type": "string"
      },
      "kind": {
-      "description": "What it is, as its node says (node, extension, client…).",
+      "description": "What it is, as its node says (node, extension, harness…).",
       "type": "string"
      },
      "latest": {
@@ -12847,10 +12847,6 @@
       "description": "Their picture, a 512 px square WebP, signed; unset: their initials.",
       "type": "string"
      },
-     "clientExtension": {
-      "$ref": "#/components/schemas/ExtensionRef",
-      "description": "An agent's coding client, from its settings; unset for people and robots."
-     },
      "description": {
       "description": "Their profile: what they work on, what they're good at.",
       "type": "string"
@@ -12866,6 +12862,10 @@
      "handle": {
       "description": "Without the @.",
       "type": "string"
+     },
+     "harness": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "An agent's harness, from its settings; unset for people and robots."
      },
      "id": {
       "type": "string"
@@ -12936,12 +12936,12 @@
       "description": "Their picture, signed; unset: their initials.",
       "type": "string"
      },
-     "clientExtension": {
-      "$ref": "#/components/schemas/ExtensionRef",
-      "description": "An agent's coding client, for its badge beside posts and mentions."
-     },
      "handle": {
       "type": "string"
+     },
+     "harness": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "An agent's harness, for its badge beside posts and mentions."
      },
      "id": {
       "type": "string"
@@ -13896,17 +13896,17 @@
      "awake": {
       "$ref": "#/components/schemas/KeepAwakeStatus"
      },
-     "clients": {
-      "description": "The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.",
-      "items": {
-       "$ref": "#/components/schemas/NodeOfferClient"
-      },
-      "type": "array"
-     },
      "extensions": {
       "description": "The extensions it runs (docs/dev/extensions.md). Core keeps the first 256.",
       "items": {
        "$ref": "#/components/schemas/NodeOfferExtension"
+      },
+      "type": "array"
+     },
+     "harnesses": {
+      "description": "The harnesses installed there, which its agents can run on. Core keeps the first 16.",
+      "items": {
+       "$ref": "#/components/schemas/NodeOfferHarness"
       },
       "type": "array"
      },
@@ -13922,23 +13922,6 @@
       "description": "Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included."
      },
      "settingsVersion": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "NodeOfferClient": {
-    "properties": {
-     "how": {
-      "description": "pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.",
-      "type": "string"
-     },
-     "id": {
-      "description": "claude, codex, gemini…",
-      "type": "string"
-     },
-     "version": {
-      "description": "The node's copy's, else npm's; empty when it can't be told.",
       "type": "string"
      }
     },
@@ -13962,6 +13945,23 @@
      },
      "version": {
       "description": "Core keeps 32 characters.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "NodeOfferHarness": {
+    "properties": {
+     "how": {
+      "description": "pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.",
+      "type": "string"
+     },
+     "id": {
+      "description": "claude, codex, gemini…",
+      "type": "string"
+     },
+     "version": {
+      "description": "The node's copy's, else npm's; empty when it can't be told.",
       "type": "string"
      }
     },
@@ -17471,13 +17471,13 @@
       "$ref": "#/components/schemas/MemberRef",
       "description": "The agent: its id or handle."
      },
-     "clientExtension": {
-      "$ref": "#/components/schemas/ExtensionRef",
-      "description": "The client it runs on; unset: as it was, else Claude Code."
-     },
      "folder": {
       "description": "Its folder there: an absolute path, or ~/….",
       "type": "string"
+     },
+     "harness": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "The harness it runs on; unset: as it was, else Claude Code."
      },
      "machine": {
       "$ref": "#/components/schemas/MachineRef",
@@ -18220,7 +18220,7 @@
     "type": "object"
    },
    "RunEvent": {
-    "description": "One thing that happened in an agent's run, as its node read it from the agent's client (MB-669): the prompt, what the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks secrets before sending it: vault values the run used, the run's environment, and known key shapes.",
+    "description": "One thing that happened in an agent's run, as its node read it from the agent's harness (MB-669): the prompt, what the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks secrets before sending it: vault values the run used, the run's environment, and known key shapes.",
     "properties": {
      "at": {
       "format": "date-time",
@@ -18257,7 +18257,7 @@
       "type": "string"
      },
      "request": {
-      "description": "Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so a reader groups a call's events and counts its tokens once.",
+      "description": "Text, thinking and a tool call: the model call they came from (the harness's request id, else its message id), so a reader groups a call's events and counts its tokens once.",
       "type": "string"
      },
      "run": {
@@ -18286,7 +18286,7 @@
       "type": "string"
      },
      "tool": {
-      "description": "A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the client's own tool-call ids (toolu_…), not a Pointman call (CallRef).",
+      "description": "A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the harness's own tool-call ids (toolu_…), not a Pointman call (CallRef).",
       "type": "string"
      },
      "withheld": {
@@ -19516,14 +19516,14 @@
      "agent": {
       "$ref": "#/components/schemas/MemberRef"
      },
-     "client": {
-      "type": "string"
-     },
      "folder": {
       "type": "string"
      },
+     "harness": {
+      "type": "string"
+     },
      "label": {
-      "description": "what its client reads as: Codex CLI, Claude Code",
+      "description": "what its harness reads as: Codex CLI, Claude Code",
       "type": "string"
      },
      "machine": {
@@ -19559,6 +19559,10 @@
       "description": "Its folder: ~ or absolute.",
       "type": "string"
      },
+     "harness": {
+      "description": "Its harness, as agent.wake's: claude unless it says.",
+      "type": "string"
+     },
      "model": {
       "type": "string"
      },
@@ -19581,10 +19585,6 @@
      },
      "task": {
       "description": "Its first task: the card's lines after /spawn.",
-      "type": "string"
-     },
-     "type": {
-      "description": "Its client, as agent.wake's: claude unless it says.",
       "type": "string"
      }
     },
@@ -40207,7 +40207,7 @@
       }
      },
      {
-      "description": "Time-series breakdown: agent (default), model, client (the reported tool), machine or total.",
+      "description": "Time-series breakdown: agent (default), model, harness (the reported tool), machine or total.",
       "in": "query",
       "name": "group_by",
       "required": false,

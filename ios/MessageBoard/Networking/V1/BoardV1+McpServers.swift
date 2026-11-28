@@ -187,8 +187,8 @@ extension BoardV1 {
         /// An agent profile's `[agent]` table.
         struct Profile: Hashable, Sendable {
             var description: String?
-            var clients: [String]
-            var client: String?
+            var harnesses: [String]
+            var harness: String?
             var model: String?
         }
 
@@ -208,7 +208,7 @@ extension BoardV1 {
         var id: String
         var name: String
         var version: String
-        /// `extension`, `behaviour`, `mcp`, `client`, `profile`
+        /// `extension`, `behaviour`, `mcp`, `harness`, `profile`
         var kind: String?
         var summary: String?
         /// `ready`, `available`, `needs_sign_in`
@@ -283,8 +283,8 @@ extension BoardV1.Extension {
                   source: e.source.map { Source(repo: $0.repo, tag: $0.tag) }, tools: e.tools,
                   url: server?.url, command: server?.command, args: server?.args, headers: server?.headers?.additionalProperties,
                   env: server?.env?.additionalProperties, oauth: server?.oauth, signedIn: server?.signedIn?.compactMap { MachineNames.shared.key($0) },
-                  profile: e.profile.map { Profile(description: $0.description, clients: ($0.clients ?? []).compactMap(\.id),
-                                                   client: $0.client?.id, model: $0.model) },
+                  profile: e.profile.map { Profile(description: $0.description, harnesses: ($0.harnesses ?? []).compactMap(\.id),
+                                                   harness: $0.harness?.id, model: $0.model) },
                   github: e.github.map { GitHub(accounts: ($0.installations ?? []).compactMap(\.account),
                                                 follows: ($0.follows ?? []).compactMap(\.repo)) },
                   links: e.links?.compactMap { l in

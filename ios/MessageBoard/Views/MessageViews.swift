@@ -10,14 +10,14 @@ struct Avatar: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             AvatarFace(member: member, size: size)          // brand v2: the shape says person or agent, no star
-            // An agent's client logo (MB-742): its circle while it loads, nothing if it can't be had. Only a face with a
-            // client loads the catalogue.
-            if let client = ClientAvatarBadge.client(member) {
-                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { EmptyView() }
+            // An agent's harness logo (MB-742): its circle while it loads, nothing if it can't be had. Only a face with a
+            // harness loads the catalogue.
+            if let harness = HarnessBadge.harness(member) {
+                HarnessBadge(harness: harness, size: max(9, size * 0.46)) { EmptyView() }
                     .offset(x: size * 0.08, y: size * 0.08)
             }
         }
-        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
+        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(HarnessBadge.harness($0).map { ", \($0) harness" } ?? "")" } ?? "unknown")
     }
 }
 
@@ -164,7 +164,7 @@ enum TextMemo {
     /// `me`: your handle, so a mention of you is red, as in the channel (MentionsOfYou)
     static func attributed(_ text: String, me: String? = nil) -> AttributedString {
         attributed(text, .init(titles: [:], me: me, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
-                   channel: { _ in nil }).text
+                   channel: BoardLinks.channelTitle).text
     }
 }
 

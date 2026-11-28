@@ -73,7 +73,7 @@ class Frame(_message.Message):
     def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ..., call_relay: _Optional[_Union[CallRelayFrame, _Mapping]] = ..., traces_held: _Optional[_Union[TracesHeldFrame, _Mapping]] = ..., vault: _Optional[_Union[VaultFrame, _Mapping]] = ..., notes: _Optional[_Union[NotesFrame, _Mapping]] = ..., syncs: _Optional[_Union[SyncsFrame, _Mapping]] = ...) -> None: ...
 
 class NodeOffer(_message.Message):
-    __slots__ = ("kinds", "extensions", "clients", "settings", "settings_version", "awake")
+    __slots__ = ("kinds", "extensions", "harnesses", "settings", "settings_version", "awake")
     class Extension(_message.Message):
         __slots__ = ("id", "version", "state", "today")
         ID_FIELD_NUMBER: _ClassVar[int]
@@ -96,7 +96,7 @@ class NodeOffer(_message.Message):
         pane: str
         target: _struct_pb2.Struct
         def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., pane: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
-    class Client(_message.Message):
+    class Harness(_message.Message):
         __slots__ = ("id", "version", "how")
         ID_FIELD_NUMBER: _ClassVar[int]
         VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -107,17 +107,17 @@ class NodeOffer(_message.Message):
         def __init__(self, id: _Optional[str] = ..., version: _Optional[str] = ..., how: _Optional[str] = ...) -> None: ...
     KINDS_FIELD_NUMBER: _ClassVar[int]
     EXTENSIONS_FIELD_NUMBER: _ClassVar[int]
-    CLIENTS_FIELD_NUMBER: _ClassVar[int]
+    HARNESSES_FIELD_NUMBER: _ClassVar[int]
     SETTINGS_FIELD_NUMBER: _ClassVar[int]
     SETTINGS_VERSION_FIELD_NUMBER: _ClassVar[int]
     AWAKE_FIELD_NUMBER: _ClassVar[int]
     kinds: _containers.RepeatedScalarFieldContainer[str]
     extensions: _containers.RepeatedCompositeFieldContainer[NodeOffer.Extension]
-    clients: _containers.RepeatedCompositeFieldContainer[NodeOffer.Client]
+    harnesses: _containers.RepeatedCompositeFieldContainer[NodeOffer.Harness]
     settings: _node_settings_pb2.NodeSettings
     settings_version: str
     awake: _node_settings_pb2.KeepAwakeStatus
-    def __init__(self, kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[NodeOffer.Extension, _Mapping]]] = ..., clients: _Optional[_Iterable[_Union[NodeOffer.Client, _Mapping]]] = ..., settings: _Optional[_Union[_node_settings_pb2.NodeSettings, _Mapping]] = ..., settings_version: _Optional[str] = ..., awake: _Optional[_Union[_node_settings_pb2.KeepAwakeStatus, _Mapping]] = ...) -> None: ...
+    def __init__(self, kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[NodeOffer.Extension, _Mapping]]] = ..., harnesses: _Optional[_Iterable[_Union[NodeOffer.Harness, _Mapping]]] = ..., settings: _Optional[_Union[_node_settings_pb2.NodeSettings, _Mapping]] = ..., settings_version: _Optional[str] = ..., awake: _Optional[_Union[_node_settings_pb2.KeepAwakeStatus, _Mapping]] = ...) -> None: ...
 
 class NodeHelloFrame(_message.Message):
     __slots__ = ("protocol", "node", "machine", "version", "offer", "calls", "run_steps")

@@ -1,0 +1,142 @@
+{
+  "calls": [
+    {
+      "args": [
+        "run",
+        "--yes",
+        "--model",
+        "toy-large",
+        "--read",
+        "$DIR/extensions/careful/0.1.0",
+        "--session",
+        "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+        "--system",
+        "(This behaviour's files are in $DIR/extensions/careful/0.1.0; paths in it are relative to that folder.)\n\nCheck twice.",
+        "--home=$DIR/homes/toy/toyer",
+        "You are @toyer. Relight the loft."
+      ],
+      "cwd": "$DIR/work",
+      "env": {
+        "ANTHROPIC_API_KEY": null,
+        "ANTHROPIC_AUTH_TOKEN": null,
+        "CLAUDE_CODE_DISABLE_CRON": "1",
+        "CODEX_API_KEY": null,
+        "GEMINI_API_KEY": null,
+        "GOOGLE_API_KEY": null,
+        "GOOGLE_GENAI_USE_VERTEXAI": null,
+        "MB_RUN_HARNESS": "toy",
+        "MB_RUN_ID": "900",
+        "MB_RUN_PERSON": "",
+        "MB_RUN_PERSON_FILE": "$DIR/run-person/toyer",
+        "OPENAI_API_KEY": null,
+        "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "POINTMAN_CODEX_SESSION": null,
+        "POINTMAN_VIEW": "off",
+        "TOY_API_KEY": null,
+        "TOY_HOME": "$DIR/homes/toy/toyer"
+      },
+      "harness": "toy"
+    },
+    {
+      "args": [
+        "run",
+        "--yes",
+        "--read",
+        "$DIR/extensions/careful/0.1.0",
+        "--continue",
+        "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+        "--system",
+        "(This behaviour's files are in $DIR/extensions/careful/0.1.0; paths in it are relative to that folder.)\n\nCheck twice.",
+        "--home=$DIR/homes/toy/toyer",
+        "Carry on."
+      ],
+      "cwd": "$DIR/work",
+      "env": {
+        "ANTHROPIC_API_KEY": null,
+        "ANTHROPIC_AUTH_TOKEN": null,
+        "CLAUDE_CODE_DISABLE_CRON": "1",
+        "CODEX_API_KEY": null,
+        "GEMINI_API_KEY": null,
+        "GOOGLE_API_KEY": null,
+        "GOOGLE_GENAI_USE_VERTEXAI": null,
+        "MB_RUN_HARNESS": "toy",
+        "MB_RUN_ID": "901",
+        "MB_RUN_PERSON": "",
+        "MB_RUN_PERSON_FILE": "$DIR/run-person/toyer",
+        "OPENAI_API_KEY": null,
+        "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "POINTMAN_CODEX_SESSION": null,
+        "POINTMAN_VIEW": "off",
+        "TOY_API_KEY": null,
+        "TOY_HOME": "$DIR/homes/toy/toyer"
+      },
+      "harness": "toy"
+    }
+  ],
+  "home": {
+    "mcp.json": {
+      "holds": {
+        "servers": {
+          "docs": {
+            "url": "https://docs.example/mcp"
+          },
+          "local-one": {
+            "command": "l"
+          },
+          "pointman": {
+            "args": [
+              "mcp",
+              "--socket",
+              "$DIR/node.sock"
+            ],
+            "command": "$EXE",
+            "env": {
+              "MB_MACHINE": "studio",
+              "MB_SESSION": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+              "MB_TOKEN": "agent-board-token-0123"
+            }
+          },
+          "proj": {
+            "args": [
+              "--x"
+            ],
+            "command": "p"
+          }
+        }
+      },
+      "mode": "600"
+    }
+  },
+  "inputs": [],
+  "limited": [
+    {
+      "cost_usd": null,
+      "error": "error: your toy quota spent for today",
+      "limit": {
+        "harness": "toy",
+        "message": "error: your toy quota spent for today",
+        "resets_at": null
+      },
+      "status": "failed",
+      "summary": null
+    }
+  ],
+  "reports": [
+    {
+      "cost_usd": null,
+      "error": null,
+      "status": "done",
+      "summary": "Reading the thread.\nRelit the loft."
+    }
+  ],
+  "wake": {
+    "message": "@toyer's run started (new)",
+    "state": "working",
+    "status": "done"
+  },
+  "wake_again": {
+    "message": "@toyer's run started (resumed)",
+    "state": "working",
+    "status": "done"
+  }
+}

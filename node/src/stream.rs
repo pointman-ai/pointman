@@ -402,9 +402,9 @@ impl Stream {
         self.state.lock().unwrap().offer.kinds.iter().any(|k| k == kind)
     }
 
-    /// The coding clients core last heard this node has (clients.rs).
-    pub fn clients(&self) -> Vec<crate::clients::Installed> {
-        self.state.lock().unwrap().offer.clients.clone()
+    /// The coding harnesses core last heard this node has (harnesses.rs).
+    pub fn harnesses(&self) -> Vec<crate::harnesses::Installed> {
+        self.state.lock().unwrap().offer.harnesses.clone()
     }
 
     /// Changes what the node takes. Core hears at once (`update`) when the stream is up, else in the
@@ -417,8 +417,8 @@ impl Stream {
         if let Some(e) = change.extensions {
             st.offer.extensions = e;
         }
-        if let Some(c) = change.clients {
-            st.offer.clients = c;
+        if let Some(c) = change.harnesses {
+            st.offer.harnesses = c;
         }
         let sent = self.offer_changed(&mut st);
         info!("now taking {:?}{}", st.offer.kinds, if sent { "" } else { " (core hears at the next connect)" });

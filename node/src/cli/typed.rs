@@ -708,23 +708,23 @@ mod tests {
     }
 
     #[test]
-    fn agents_register_and_update_take_any_client_extension_id() {
+    fn agents_register_and_update_take_any_harness_id() {
         for cli in ["pointman agents register", "pointman agents update"] {
             let d = door(cli);
-            let field = d.fields.iter().find(|f| f.name == "client_extension").unwrap();
+            let field = d.fields.iter().find(|f| f.name == "harness").unwrap();
             assert_eq!(field.half.as_deref(), Some("id"));
-            for id in ["codex", "grok", "zcode", "my-custom-client"] {
-                let req = request(d, Some("ws_1"), &args(d, &[("client_extension", &[id])])).unwrap();
-                let client =
-                    if cli.ends_with("update") { &req["changes"]["clientExtension"] } else { &req["clientExtension"] };
-                assert_eq!(*client, json!({"id": id}), "{cli}: {req}");
+            for id in ["codex", "grok", "zcode", "my-custom-harness"] {
+                let req = request(d, Some("ws_1"), &args(d, &[("harness", &[id])])).unwrap();
+                let harness =
+                    if cli.ends_with("update") { &req["changes"]["harness"] } else { &req["harness"] };
+                assert_eq!(*harness, json!({"id": id}), "{cli}: {req}");
             }
         }
         let d = door("pointman agents get");
-        let out = json!({"agent": {"id": "mem_7", "clientExtension": {"id": "grok"}},
-                         "linked": {"members": [{"id": "mem_7", "clientExtension": {"id": "grok"}}]}});
+        let out = json!({"agent": {"id": "mem_7", "harness": {"id": "grok"}},
+                         "linked": {"members": [{"id": "mem_7", "harness": {"id": "grok"}}]}});
         assert_eq!(answer(d, &out).unwrap(), out);
-        let old = json!({"agent": {"id": "mem_7", "clientExtension": "CLIENT_CODEX"}});
+        let old = json!({"agent": {"id": "mem_7", "harness": "CLIENT_CODEX"}});
         assert!(answer(d, &old).is_err());
         let retired = json!({"agent": {"id": "mem_7", "client": "CLIENT_CODEX"}});
         assert_eq!(answer(d, &retired).unwrap(), json!({"agent": {"id": "mem_7"}}));

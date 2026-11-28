@@ -6,10 +6,10 @@
 //! to (`resolve`, requirements.json), core's package fetched, its hash checked and unpacked beside the
 //! versions already there (`from_core`), development copies, and the versions that didn't start here
 //! (failed.json). `upgrade` with no names then updates the node itself (node_update.py), and `remove`
-//! puts back a client's MCP server the node had moved (mcp_move.put_back).
+//! puts back a harness's MCP server the node had moved (mcp_move.put_back).
 //!
-//! A coding client (claude, codex, gemini: kind `client` in core's catalogue) is added, removed, listed and upgraded
-//! by the same commands (James, thread 10399 [10869]): the node's own copy from the client's maker (clients.rs),
+//! A coding harness (claude, codex, gemini: kind `harness` in core's catalogue) is added, removed, listed and upgraded
+//! by the same commands (James, thread 10399 [10869]): the node's own copy from the harness's maker (harnesses.rs),
 //! never core's, with no allowlist to edit.
 //!
 //! Adding, removing and upgrading ask core as this machine's node, with nothing to approve and no list of
@@ -43,7 +43,7 @@ use crate::extensions::version;
 
 #[derive(clap::Args)]
 pub struct AddArgs {
-    /// Its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', rota@latest; a client agents run
+    /// Its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', rota@latest; a harness agents run
     /// on (claude, codex, gemini), at its newest; or its repo (owner/pointman-rota); or a folder, for development;
     /// or, with --url or --command, an MCP server's name
     pub spec: String,
@@ -71,7 +71,7 @@ pub struct UpgradeArgs {
 
 #[derive(clap::Args)]
 pub struct RemoveArgs {
-    /// An extension, an MCP server, or a client `pointman add` installed (one you installed yourself stays)
+    /// An extension, an MCP server, or a harness `pointman add` installed (one you installed yourself stays)
     pub name: String,
     #[command(flatten)]
     pub nodes: NodesArg,
@@ -90,6 +90,8 @@ pub struct ListArgs {
 /// What went wrong, where it changes what's said.
 #[derive(Debug)]
 enum Fail {
+    StartupUpgradeTimeout,
+    Retryable(String),
     /// Core has no package for it (extensions.py's NotInCatalogue).
     NotInCatalogue(String),
     /// Core couldn't be reached, or wouldn't answer a read (httpx's HTTPError there).
@@ -101,7 +103,8 @@ enum Fail {
 impl Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Fail::NotInCatalogue(m) | Fail::Unreachable(m) | Fail::Said(m) => f.write_str(m),
+            Fail::StartupUpgradeTimeout => f.write_str("startup extension upgrade timed out"),
+            Fail::NotInCatalogue(m) | Fail::Unreachable(m) | Fail::Retryable(m) | Fail::Said(m) => f.write_str(m),
         }
     }
 }
@@ -422,6 +425,7 @@ struct Raw {
     server: String,
     token: String,
     agent: ureq::Agent,
+    deadline: Option<Instant>,
 }
 
 struct Answer {
@@ -473,7 +477,7 @@ impl Raw {
         if server.starts_with("https://") {
             config = config.tls_config(api::tls()?);
         }
-        Ok(Raw { server, token: token.to_string(), agent: config.build().new_agent() })
+        Ok(Raw { server, token: token.to_string(), agent: config.build().new_agent(), deadline: None })
     }
 
     /// GET `path` within `timeout`: its status and headers, and its body unless `body` is false (the
@@ -485,8 +489,18 @@ impl Raw {
             .uri(format!("{}{path}", self.server))
             .header("Authorization", format!("Bearer {}", self.token))
             .body(())?;
+        let timeout = self.deadline.map_or(timeout, |end| timeout.min(end.saturating_duration_since(Instant::now())));
+        if timeout.is_zero() {
+            return Err(Fail::StartupUpgradeTimeout.into());
+        }
         let req = self.agent.configure_request(req).timeout_global(Some(timeout)).build();
-        let unreachable = |e: ureq::Error| Fail::Unreachable(format!("can't reach {}: {e}", self.server));
+        let unreachable = |e: ureq::Error| {
+            if self.deadline.is_some() && matches!(e, ureq::Error::Timeout(_)) {
+                Fail::StartupUpgradeTimeout
+            } else {
+                Fail::Unreachable(format!("can't reach {}: {e}", self.server))
+            }
+        };
         let mut r = self.agent.run(req).map_err(unreachable)?;
         let bytes =
             if body { r.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(unreachable)? } else { vec![] };
@@ -932,7 +946,14 @@ fn resolve(raw: &Raw, id: &str, want: Option<&str>) -> Result<Option<String>> {
     let versions = match package_versions(raw, id)? {
         Ok(v) => v,
         Err(r) if r.status == 404 => return Err(Fail::NotInCatalogue(format!("{id} isn't in core's catalogue")).into()),
-        Err(r) => bail!("core didn't say {id}'s versions: {} {}", r.status, r.text(200)),
+        Err(r) => {
+            let why = format!("core didn't say {id}'s versions: {} {}", r.status, r.text(200));
+            return Err(if raw.deadline.is_some() && (500..600).contains(&r.status) {
+                Fail::Retryable(why).into()
+            } else {
+                anyhow::anyhow!(why)
+            });
+        }
     };
     let approved = versions.iter().filter(|v| v["state"] == "STATE_APPROVED").map(|v| s(&v["version"]));
     let have: Vec<String> = approved.filter(|v| version::valid(v)).map(str::to_string).collect();
@@ -1019,6 +1040,77 @@ fn is_profile(root: &Path) -> bool {
     Manifest::load(root).is_ok_and(|m| m.agent.is_some())
 }
 
+/// Recover refused harnesses before hello. Ordinary extensions and transient harness failures
+/// are handed to the running node with any failure reason already known.
+pub(crate) fn upgrade_refused_extensions(
+    server: &str, token: &str, dir: &Path, state: &Path,
+) -> Vec<(String, String, Option<String>)> {
+    let ext_state = state.join("extensions");
+    let mut pending = Vec::new();
+    for id in crate::extensions::turned_on(dir, &ext_state, &[]) {
+        let Some((version, harness)) = crate::extensions::refused_release(dir, &ext_state, &id).flatten() else {
+            continue;
+        };
+        if !harness {
+            pending.push((id, version, None));
+            continue;
+        }
+        if let Err(e) = upgrade_refused_extension(server, token, dir, state, &id, &version) {
+            tracing::warn!("{id}: couldn't upgrade its refused manifest: {e:#}");
+            if retryable_upgrade(&e) {
+                pending.push((id, version, Some(e.to_string())));
+            }
+        }
+    }
+    crate::harnessmanifest::forget();
+    pending
+}
+
+pub(crate) fn retryable_upgrade(e: &anyhow::Error) -> bool {
+    is(e, |f| matches!(f, Fail::StartupUpgradeTimeout | Fail::Unreachable(_) | Fail::Retryable(_)))
+}
+
+/// Retry only while the timed-out release is still the enabled candidate. An error keeps the retry pending.
+pub(crate) fn retry_refused_extension(
+    server: &str, token: &str, dir: &Path, state: &Path, id: &str, previous: &str,
+) -> Result<()> {
+    if still_refused(dir, state, id, previous)? {
+        upgrade_refused_extension(server, token, dir, state, id, previous)?;
+    }
+    Ok(())
+}
+
+fn still_refused(dir: &Path, state: &Path, id: &str, version: &str) -> Result<bool> {
+    let ext_state = state.join("extensions");
+    if !crate::extensions::turned_on(dir, &ext_state, &[]).iter().any(|name| name == id) {
+        return Ok(false);
+    }
+    let refused = crate::extensions::refused_release(dir, &ext_state, id)
+        .ok_or_else(|| Fail::Retryable(format!("{id}'s installed manifests could not be read yet")))?;
+    Ok(refused.is_some_and(|(v, _)| v == version))
+}
+
+fn upgrade_refused_extension(server: &str, token: &str, dir: &Path, state: &Path, id: &str, previous: &str) -> Result<()> {
+    let mut raw = Raw::new(server, token)?;
+    // One budget for version lookup, every page, and the download, with a fresh budget for each extension.
+    raw.deadline = Some(Instant::now() + Duration::from_secs(30));
+    let wanted = requirements(state);
+    let pick = resolve(&raw, id, wanted.get(id).map(String::as_str))?;
+    let (got, _) = from_core_checked(&raw, id, dir, state, pick.as_deref(), |_, version| {
+        if !version::cmp(version, previous).is_gt() {
+            bail!("core has no newer release");
+        }
+        if !still_refused(dir, state, id, previous)? {
+            bail!("{id}'s selected release changed during recovery");
+        }
+        Ok(())
+    })?;
+    crate::harnessmanifest::forget();
+    crate::harnesses::changed();
+    tracing::info!("{id}: upgraded extension {previous} → {}", got.version());
+    Ok(())
+}
+
 /// The one way an extension is installed or upgraded on a node (MB-230; extensions.py's `from_core`): core's
 /// package (its newest, or `version`), fetched with the node's token, its hash checked, and unpacked into
 /// `<extensions_dir>/<id>/<version>` beside any version already there, which goes on running until the node
@@ -1030,6 +1122,17 @@ fn from_core(
     extensions_dir: &Path,
     state_dir: &Path,
     version: Option<&str>,
+) -> Result<(Manifest, PathBuf)> {
+    from_core_checked(raw, id, extensions_dir, state_dir, version, |_, _| Ok(()))
+}
+
+fn from_core_checked(
+    raw: &Raw,
+    id: &str,
+    extensions_dir: &Path,
+    state_dir: &Path,
+    version: Option<&str>,
+    check: impl FnOnce(&Path, &str) -> Result<()>,
 ) -> Result<(Manifest, PathBuf)> {
     if !crate::behaviors::valid_id(id) {
         bail!("no extension {}", repr(id));
@@ -1057,7 +1160,12 @@ fn from_core(
         return Err(Fail::NotInCatalogue(format!("{id}{v} isn't in core's catalogue")).into());
     }
     if r.status != 200 {
-        bail!("core didn't give the package: {} {}", r.status, r.text(200));
+        let why = format!("core didn't give the package: {} {}", r.status, r.text(200));
+        return Err(if raw.deadline.is_some() && (500..600).contains(&r.status) {
+            Fail::Retryable(why).into()
+        } else {
+            anyhow::anyhow!(why)
+        });
     }
     if sha256_hex(&r.body) != r.header("x-mb-sha256") {
         bail!("the package doesn't match its hash; not installed");
@@ -1070,10 +1178,16 @@ fn from_core(
     if let Some(asked) = version.filter(|a| *a != got_version) {
         bail!("core gave {id} {got_version}, not {asked}");
     }
+    // Recovery can run alongside an explicit install. Stage each download separately and serialize publication.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+    static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let base = extensions_dir.join(id);
-    let (dest, tmp) = (base.join(&got_version), base.join(format!(".{got_version}.partial")));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).with_context(|| format!("making {}", tmp.display()))?;
+    let dest = base.join(&got_version);
+    let stage = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+    let tmp = base.join(format!(".{got_version}.{}.{stage}.partial", std::process::id()));
+    std::fs::create_dir_all(&base).with_context(|| format!("making {}", base.display()))?;
+    std::fs::create_dir(&tmp).with_context(|| format!("making {}", tmp.display()))?;
     let checked = (|| {
         unpack(&r.body, &tmp)?;
         let got = Manifest::load(&tmp)?;
@@ -1088,14 +1202,16 @@ fn from_core(
                 bail!("{id} {got_version}'s {cmd} isn't there to run; not installed");
             }
         }
+        let _publish = PUBLISH.lock().unwrap();
+        check(&tmp, &got_version)?;
+        let _ = std::fs::remove_dir_all(&dest);
+        std::fs::rename(&tmp, &dest).with_context(|| format!("moving it to {}", dest.display()))?;
+        clear_failed(state_dir, id, &got_version)?;
         Ok(got)
     })();
     let got = checked.inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&tmp);
     })?;
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::rename(&tmp, &dest).with_context(|| format!("moving it to {}", dest.display()))?;
-    clear_failed(state_dir, id, &got_version)?;
     Ok((got, dest))
 }
 
@@ -1428,9 +1544,9 @@ fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bo
         Some((o, r)) => (text(&node.install_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
         None => parse_spec(spec)?,
     };
-    // a client an extension adds takes the extension's way below: core's package, then its program (AGC-86)
-    if crate::clients::built_in(&name) {
-        return add_client(here, &node, &name, want.as_deref(), pick);
+    // a harness an extension adds takes the extension's way below: core's package, then its program (AGC-86)
+    if crate::harnesses::built_in(&name) {
+        return add_harness(here, &node, &name, want.as_deref(), pick);
     }
     // one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
     let exact = want.as_deref().filter(|w| w.starts_with("==") && !w.contains(',')).map(|w| format!("v{}", &w[2..]));
@@ -1456,12 +1572,12 @@ fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bo
         match add_on_this_node(here, &raw, &node, &name, want.clone(), exact.as_deref()) {
             Ok(got) => {
                 took.push(here.board.name.clone());
-                if crate::clientmanifest::is_client(&got.1) {
-                    crate::clientmanifest::forget();
-                    // a client that isn't built in (AGC-76): its manifest is in, so it's known now; its program next
-                    let search = crate::clients::Search::here(None);
-                    match crate::clients::install(&search, &name, &here.board.name) {
-                        Ok(line) => println!("{line}\n{CLIENT_HEARD}"),
+                if crate::harnessmanifest::is_harness(&got.1) {
+                    crate::harnessmanifest::forget();
+                    // a harness that isn't built in (AGC-76): its manifest is in, so it's known now; its program next
+                    let search = crate::harnesses::Search::here(None);
+                    match crate::harnesses::install(&search, &name, &here.board.name) {
+                        Ok(line) => println!("{line}\n{HARNESS_HEARD}"),
                         Err(e) => {
                             println!("{}: {e}", here.board.name);
                             bad += 1;
@@ -1637,20 +1753,20 @@ fn add_on_this_node(
     Ok((got, dest))
 }
 
-// ------------------------------------------------------------------------------- clients
+// ------------------------------------------------------------------------------- harnesses
 
-/// What a client added or removed here says after its line: the running node tells core itself.
-const CLIENT_HEARD: &str = "this node tells core within 10 s, and agents on it can run on it from then on";
+/// What a harness added or removed here says after its line: the running node tells core itself.
+const HARNESS_HEARD: &str = "this node tells core within 10 s, and agents on it can run on it from then on";
 
-/// `pointman add codex` (James, thread 10399 [10869]): a client, its newest (clients.rs), on every node or each `--nodes`
+/// `pointman add codex` (James, thread 10399 [10869]): a harness, its newest (harnesses.rs), on every node or each `--nodes`
 /// names. Every node: core sends each one a job, this one too, and remembers it for a node that joins later. One
 /// named here is installed by this command; the others by core's jobs. A node where the person installed it
 /// themselves keeps theirs. True when a node didn't take it.
-fn add_client(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &Pick) -> Result<bool> {
+fn add_harness(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &Pick) -> Result<bool> {
     if want.is_some_and(|w| !w.is_empty()) {
         return Err(said(format!(
             "pointman add: {} is installed at its newest, so it takes no version: pointman add {name}",
-            crate::clients::label(name)
+            crate::harnesses::label(name)
         )));
     }
     // not in the workspace's catalogue (taken out, or never put in): its pointman-<name> repo's release first, as
@@ -1658,17 +1774,17 @@ fn add_client(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &P
     if !catalogue(&here.raw()?)?.contains_key(name) {
         node.install_extension(name, None)?;
     }
-    let search = crate::clients::Search::here(None);
+    let search = crate::harnesses::Search::here(None);
     if here.only_here(pick) {
-        println!("{}", crate::clients::install(&search, name, &here.board.name).map_err(said)?);
-        println!("{CLIENT_HEARD}");
+        println!("{}", crate::harnesses::install(&search, name, &here.board.name).map_err(said)?);
+        println!("{HARNESS_HEARD}");
         return Ok(false);
     }
     let r = reach(here, pick)?;
     let mut bad = r.bad;
     let every = matches!(pick, Pick::All);
     if r.here && !every {
-        match crate::clients::install(&search, name, &here.board.name) {
+        match crate::harnesses::install(&search, name, &here.board.name) {
             Ok(line) => println!("{line}"),
             Err(e) => {
                 println!("{}: {e}", here.board.name);
@@ -1690,18 +1806,18 @@ fn add_client(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &P
 }
 
 /// `pointman remove codex`: the copy `pointman add` installed, off every node or each `--nodes` names, as
-/// [`add_client`] adds it. One the person installed stays. True when a node didn't take it.
-fn remove_client(here: &Here, name: &str, pick: &Pick) -> Result<bool> {
-    let search = crate::clients::Search::here(None);
+/// [`add_harness`] adds it. One the person installed stays. True when a node didn't take it.
+fn remove_harness(here: &Here, name: &str, pick: &Pick) -> Result<bool> {
+    let search = crate::harnesses::Search::here(None);
     if here.only_here(pick) {
-        println!("{}", crate::clients::remove(&search, name, &here.board.name).map_err(said)?);
+        println!("{}", crate::harnesses::remove(&search, name, &here.board.name).map_err(said)?);
         return Ok(false);
     }
     let r = reach(here, pick)?;
     let mut bad = r.bad;
     let every = matches!(pick, Pick::All);
     if r.here && !every {
-        match crate::clients::remove(&search, name, &here.board.name) {
+        match crate::harnesses::remove(&search, name, &here.board.name) {
             Ok(line) => println!("{line}"),
             Err(e) => {
                 println!("{}: {e}", here.board.name);
@@ -1859,41 +1975,41 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     Ok(())
 }
 
-/// `pointman upgrade`'s extensions (each named, else every one installed here): a line each, the clients built into
+/// `pointman upgrade`'s extensions (each named, else every one installed here): a line each, the harnesses built into
 /// the node that `pointman add` installed first (to their newest; one you installed is yours to update), then the
-/// packages, then the programs of the clients a package adds. Returns whether one went wrong.
+/// packages, then the programs of the harnesses a package adds. Returns whether one went wrong.
 fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
-    let search = crate::clients::Search::here(None);
+    let search = crate::harnesses::Search::here(None);
     let ours = |built_in: bool| -> Vec<&'static str> {
-        search.ours_here().into_iter().filter(|n| crate::clients::built_in(n) == built_in).collect()
+        search.ours_here().into_iter().filter(|n| crate::harnesses::built_in(n) == built_in).collect()
     };
     let built_in: Vec<&str> = if asked.is_empty() {
         ours(true)
     } else {
-        asked.iter().map(String::as_str).filter(|n| crate::clients::built_in(n)).collect()
+        asked.iter().map(String::as_str).filter(|n| crate::harnesses::built_in(n)).collect()
     };
     let mut trouble = upgrade_programs(&search, &built_in, &here.board.name);
-    let others: Vec<&String> = asked.iter().filter(|n| !crate::clients::built_in(n)).collect();
+    let others: Vec<&String> = asked.iter().filter(|n| !crate::harnesses::built_in(n)).collect();
     if !asked.is_empty() && others.is_empty() {
-        return Ok(trouble); // only built-in clients were named
+        return Ok(trouble); // only built-in harnesses were named
     }
     trouble = upgrade_packages(here, &others, built_in.is_empty())? || trouble;
-    // a client an extension adds (zcode, grok…) is its package and its program: the program comes after, from the
-    // manifest now installed, whose [client.install] may name a new source; before, it came from the old one (AGC-86)
-    crate::clientmanifest::forget();
+    // a harness an extension adds (zcode, grok…) is its package and its program: the program comes after, from the
+    // manifest now installed, whose [harness.install] may name a new source; before, it came from the old one (AGC-86)
+    crate::harnessmanifest::forget();
     let added: Vec<&str> = if asked.is_empty() {
         ours(false)
     } else {
-        others.iter().map(|n| n.as_str()).filter(|n| crate::clients::named(n).is_some()).collect()
+        others.iter().map(|n| n.as_str()).filter(|n| crate::harnesses::named(n).is_some()).collect()
     };
     Ok(upgrade_programs(&search, &added, &here.board.name) || trouble)
 }
 
-/// Each client's program upgraded, as [`crate::clients::upgrade`] does it: a line each. Whether one went wrong.
-fn upgrade_programs(search: &crate::clients::Search, names: &[&str], machine: &str) -> bool {
+/// Each harness's program upgraded, as [`crate::harnesses::upgrade`] does it: a line each. Whether one went wrong.
+fn upgrade_programs(search: &crate::harnesses::Search, names: &[&str], machine: &str) -> bool {
     let mut trouble = false;
     for name in names {
-        match crate::clients::upgrade(search, name, machine) {
+        match crate::harnesses::upgrade(search, name, machine) {
             Ok(line) => println!("{line}"),
             Err(e) => {
                 println!("{e}");
@@ -2071,7 +2187,7 @@ fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>>
 /// `pointman remove <name>` (James, thread 2255 [3341]): off every node, or each `--nodes` names (thread 10562
 /// [10776]): this one here, the others by core's jobs, each followed to how it went, with nothing to approve (James,
 /// thread 649 [12177]). It's turned off; its files and the workspace's catalogue stay, for a quick add back. An MCP
-/// server it had moved goes back to its client's config. An MCP server of the catalogue's (kind `mcp`) goes from
+/// server it had moved goes back to its harness's config. An MCP server of the catalogue's (kind `mcp`) goes from
 /// every node.
 pub fn remove(a: RemoveArgs) -> Result<()> {
     let here = Here::load()?;
@@ -2089,8 +2205,8 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
         return mcp_servers::remove(&core, &ws, name).or_else(|e| exit(format!("pointman remove: {e:#}")));
     }
     let pick = nodes::pick_all(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman remove: {e}")));
-    if crate::clients::named(name).is_some() {
-        match remove_client(&here, name, &pick) {
+    if crate::harnesses::named(name).is_some() {
+        match remove_harness(&here, name, &pick) {
             Ok(false) => return Ok(()),
             Ok(true) => std::process::exit(1),
             Err(e) => exit(e),
@@ -2130,7 +2246,7 @@ fn remove_on_this_node(here: &Here, name: &str) -> Result<()> {
     let back = put_back(&here.state_dir, name, &claude, &|argv: &[String], cwd: &Path| {
         run(argv, Some(cwd), Duration::from_secs(60))
     })
-    .unwrap_or_else(|e| exit(format!("couldn't put {name}'s server back in its client's config: {e:#}")));
+    .unwrap_or_else(|e| exit(format!("couldn't put {name}'s server back in its harness's config: {e:#}")));
     let line = remove_local(here, name)?;
     println!("{line}{}", back.map(|b| format!("\n{b}")).unwrap_or_default());
     set_requirement(&here.state_dir, name, None)
@@ -2313,16 +2429,16 @@ fn list_here(here: &Here) -> Result<()> {
     if let Some(why) = why {
         println!("  (core couldn't be reached, so its versions aren't shown: {why})");
     }
-    // the clients agents run on here: those `pointman add` installed, and your own, which it leaves alone
-    let clients = crate::clients::installed(&crate::clients::Search::here(None));
-    for c in &clients {
+    // the harnesses agents run on here: those `pointman add` installed, and your own, which it leaves alone
+    let harnesses = crate::harnesses::installed(&crate::harnesses::Search::here(None));
+    for c in &harnesses {
         let version = if c.version.is_empty() { "?" } else { c.version.as_str() };
         let (state, how) =
-            if c.how == "pointman" { ("added", "") } else { ("yours", crate::clients::how_said(&c.how)) };
-        let line = format!("  {:<14} {version:<10} {:<9} {state:<12} {how}", c.id, "client");
+            if c.how == "pointman" { ("added", "") } else { ("yours", crate::harnesses::how_said(&c.how)) };
+        let line = format!("  {:<14} {version:<10} {:<9} {state:<12} {how}", c.id, "harness");
         println!("{}", line.trim_end());
     }
-    if rows.is_empty() && clients.is_empty() {
+    if rows.is_empty() && harnesses.is_empty() {
         println!("  nothing added yet: pointman add <name>");
     }
     Ok(())
@@ -2588,7 +2704,7 @@ fn restart_node(s: &Service, said: &str) {
 
 // ------------------------------------------------------------------------------- moved MCP servers
 
-/// What a client's config says for a server moved behind the node (mcp_move.py's `entry`): the Python
+/// What a harness's config says for a server moved behind the node (mcp_move.py's `entry`): the Python
 /// node's own `pointman` in its uv tool, as it wrote it.
 fn moved_entry(id: &str) -> Value {
     let beside = config::home().join(".local/share/uv/tools/message-board/bin/pointman");
@@ -2602,7 +2718,7 @@ fn moved_entry(id: &str) -> Value {
 
 type Runner<'a> = &'a dyn Fn(&[String], &Path) -> Result<Output>;
 
-/// A client's own OAuth MCP server that the node had moved behind it (MB-49), put back in its client's
+/// A harness's own OAuth MCP server that the node had moved behind it (MB-49), put back in its harness's
 /// config as it was, and its extension turned off (mcp_move.py's put_back). None: `id` wasn't one.
 fn put_back(state_dir: &Path, id: &str, claude: &Path, run: Runner) -> Result<Option<String>> {
     let file = state_dir.join("mcp-moved.json");
@@ -2614,13 +2730,13 @@ fn put_back(state_dir: &Path, id: &str, claude: &Path, run: Runner) -> Result<Op
     Ok(Some(format!("{} is back in {} as it was", py(&s["name"]), py(&s["file"]))))
 }
 
-/// Replace the server's entry in its client's config with `new` (`old`: what's there now, put back if
+/// Replace the server's entry in its harness's config with `new` (`old`: what's there now, put back if
 /// Claude Code takes the one out and not the other in).
 fn switch(moved: &Value, new: &Value, claude: &Path, run: Runner, old: &Value) -> Result<()> {
     let m = moved;
     let name = s(&m["name"]);
-    let client = m["client"].as_str().unwrap_or("claude");
-    if client == "claude" {
+    let harness = m["client"].as_str().unwrap_or("claude");
+    if harness == "claude" {
         // every Claude Code session rewrites ~/.claude.json: only Claude Code's own writer changes it
         let scope = m["scope"].as_str().unwrap_or("user");
         let cwd = PathBuf::from(s(&m["cwd"]));
@@ -2641,7 +2757,7 @@ fn switch(moved: &Value, new: &Value, claude: &Path, run: Runner, old: &Value) -
     }
     let path = PathBuf::from(s(&m["path"]));
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    if client == "codex" {
+    if harness == "codex" {
         // the person's own config.toml: everything else in it stays as it was
         let mut doc: toml_edit::DocumentMut =
             text.parse().with_context(|| format!("{} isn't valid TOML", path.display()))?;

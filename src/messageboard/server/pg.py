@@ -1889,7 +1889,7 @@ CREATE TABLE IF NOT EXISTS unheard (
 -- spend limit, kept until the reset it gave (resets_at, unix seconds; NULL: it didn't say) or a run that works
 CREATE TABLE IF NOT EXISTS agent_limits (
     member_id bigint PRIMARY KEY,
-    client text NOT NULL,
+    harness text NOT NULL,
     resets_at double precision,
     message text NOT NULL,
     at double precision NOT NULL
@@ -1969,7 +1969,7 @@ CREATE TABLE IF NOT EXISTS agent_settings (
     workspace_id bigint NOT NULL,
     machine_id bigint REFERENCES machines(id),
     folder text,
-    client text NOT NULL DEFAULT 'claude',
+    harness text NOT NULL DEFAULT 'claude',
     model text,
     mcp text NOT NULL DEFAULT 'board',
     resident integer NOT NULL DEFAULT 0,
@@ -1996,6 +1996,14 @@ ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS memory_seed text;
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS voice text;
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS voice_speed double precision NOT NULL DEFAULT 1;
 CREATE UNIQUE INDEX IF NOT EXISTS agent_settings_voice ON agent_settings(workspace_id, voice) WHERE voice IS NOT NULL;
+-- an agent's client became its harness (AGC-94): the columns renamed once, on a board from before
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+               AND table_name = 'agent_settings' AND column_name = 'client') THEN
+        ALTER TABLE agent_settings RENAME COLUMN client TO harness;
+        ALTER TABLE agent_limits RENAME COLUMN client TO harness;
+    END IF;
+END $$;
 CREATE OR REPLACE FUNCTION events_agent() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'agent.updated',
@@ -2008,7 +2016,7 @@ CREATE OR REPLACE TRIGGER events_agent_settings_new AFTER INSERT ON agent_settin
     FOR EACH ROW EXECUTE FUNCTION events_agent();
 CREATE OR REPLACE TRIGGER events_agent_settings_changed AFTER UPDATE ON agent_settings
     FOR EACH ROW WHEN (new.machine_id IS DISTINCT FROM old.machine_id OR new.folder IS DISTINCT FROM old.folder
-                       OR new.client IS DISTINCT FROM old.client OR new.model IS DISTINCT FROM old.model
+                       OR new.harness IS DISTINCT FROM old.harness OR new.model IS DISTINCT FROM old.model
                        OR new.mcp IS DISTINCT FROM old.mcp OR new.resident IS DISTINCT FROM old.resident
                        OR new.limits IS DISTINCT FROM old.limits OR new.behaviors IS DISTINCT FROM old.behaviors
                        OR new.mcp_servers IS DISTINCT FROM old.mcp_servers

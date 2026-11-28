@@ -30,7 +30,7 @@ from ..names import JOBS
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, channel_row
 from .health import node
-from .models import (NewSecret, NodeClientSignIn, NodeJournal, NodeSecret, NodeVaultSync, SealTarget, Seals, SecretLogOut, SecretMade,
+from .models import (NewSecret, NodeHarnessSignIn, NodeJournal, NodeSecret, NodeVaultSync, SealTarget, Seals, SecretLogOut, SecretMade,
                      SecretOut, SecretReveal, SecretRevealed, SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut)
 
 router = APIRouter()
@@ -310,7 +310,7 @@ EXTENSION_ITEM = re.compile(r"^([a-z][a-z0-9_]{1,31})\.[A-Za-z0-9_.-]{1,63}$")  
 
 def _for_extension(c: sqlite3.Connection, p, machine: str, ext: str) -> tuple[str, int]:
     """The machine, checked against the node's token, and its workspace, once the node has reported
-    the extension installed (node health), with catalogue kind checked for the client namespace."""
+    the extension installed (node health), with catalogue kind checked for the harness namespace."""
     machine = sessions.clean_machine(machine)
     if not machine:
         raise ApiError(400, "invalid_request", "machine")
@@ -695,22 +695,22 @@ def _signin_machine(c: sqlite3.Connection, p, machine: str) -> str:
 
 
 @router.post("/node/signins", response_model=SecretMade, status_code=201, include_in_schema=False)
-def node_store_signin(body: NodeClientSignIn, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
-    """A client's sign-in file, changed in its machine's home, as the next version of `<client>.signin` (AGC-93):
-    so a person signs in once, on any machine, and every node the client is on uses it. The name is made here, never
-    given: a node stores only a client's sign-in item, of a client its manifest says has that file, installed on the
+def node_store_signin(body: NodeHarnessSignIn, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
+    """A harness's sign-in file, changed in its machine's home, as the next version of `<harness>.signin` (AGC-93):
+    so a person signs in once, on any machine, and every node the harness is on uses it. The name is made here, never
+    given: a node stores only a harness's sign-in item, of a harness its manifest says has that file, installed on the
     node's own machine. It's the machine owner's item, as if they had stored it, sealed to this machine and every
-    other the client is on; the node seals it and sends the copies to PUT …/node/signins/{id}/seals."""
+    other the harness is on; the node seals it and sends the copies to PUT …/node/signins/{id}/seals."""
     machine = _signin_machine(c, p, body.machine)
-    machine, ws = _for_extension(c, p, machine, body.client)
-    entry = extension_releases.catalogue(c, workspace_id=ws).get(body.client)
-    client = entry.manifest.client if entry is not None else None
-    if client is None or client.sign_in is None or body.file >= len(client.sign_in.files):
-        raise ApiError(403, "forbidden", f"{body.client} has no sign-in file {body.file} to share")
+    machine, ws = _for_extension(c, p, machine, body.harness)
+    entry = extension_releases.catalogue(c, workspace_id=ws).get(body.harness)
+    harness = entry.manifest.harness if entry is not None else None
+    if harness is None or harness.sign_in is None or body.file >= len(harness.sign_in.files):
+        raise ApiError(403, "forbidden", f"{body.harness} has no sign-in file {body.file} to share")
     owner = person_config.owner_of(c, machine)
     if owner is None or owner not in approvals.owners(c, ws):
         raise ApiError(403, "forbidden", f"{machine} has no owner core knows, to store it as")
-    name = f"{body.client}.signin" + (f".{body.file}" if body.file else "")
+    name = f"{body.harness}.signin" + (f".{body.file}" if body.file else "")
     it = vault.item(c, name)
     if it is not None and it["revoked_at"] is not None and it["created_by"] == owner:
         # their no holds: a node storing it again would undo the revoke. They share it again themselves:
@@ -719,10 +719,10 @@ def node_store_signin(body: NodeClientSignIn, p=Depends(node), c: sqlite3.Connec
     try:
         with core_db.transaction(c):
             sid = vault.store(c, name=name, member_id=owner, machine=machine, grant=[], hours=None,
-                              note=f"{body.client}'s sign-in, shared by its nodes", channel_id=None, text="")
+                              note=f"{body.harness}'s sign-in, shared by its nodes", channel_id=None, text="")
             c.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (ws, name))
             v = vault.get(c, sid)
-            audit.record(c, owner, "secret.store", name, {"via": f"node {machine}", "client": body.client,
+            audit.record(c, owner, "secret.store", name, {"via": f"node {machine}", "harness": body.harness,
                                                           "version": v["version"]}, workspace_id=ws)
     except board.BoardError as e:
         raise ApiError(403, "forbidden", str(e)) from None
@@ -732,11 +732,11 @@ def node_store_signin(body: NodeClientSignIn, p=Depends(node), c: sqlite3.Connec
 
 
 def _signin_info(c: sqlite3.Connection, item: str) -> dict:
-    """What a sign-in item holds: its client's file, named as in its manifest (the node seals the whole file)."""
-    client, _, n = item.partition(".signin")
+    """What a sign-in item holds: its harness's file, named as in its manifest (the node seals the whole file)."""
+    harness, _, n = item.partition(".signin")
     it = vault.item(c, item)
-    entry = extension_releases.catalogue(c, workspace_id=it["workspace_id"] if it else None).get(client)
-    sign_in = entry.manifest.client.sign_in if entry and entry.manifest.client else None
+    entry = extension_releases.catalogue(c, workspace_id=it["workspace_id"] if it else None).get(harness)
+    sign_in = entry.manifest.harness.sign_in if entry and entry.manifest.harness else None
     files = sign_in.files if sign_in else []
     i = int(n[1:]) if n else 0
     return {"kind": "file", "name": files[i].rsplit("/", 1)[-1] if i < len(files) else item}
@@ -744,7 +744,7 @@ def _signin_info(c: sqlite3.Connection, item: str) -> dict:
 
 @router.put("/node/signins/{secret}/seals", include_in_schema=False)
 def node_store_signin_seals(secret: str, body: Seals, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """The sealed copies of a client's sign-in version, from the node that stored it: kept, and it goes live. Once."""
+    """The sealed copies of a harness's sign-in version, from the node that stored it: kept, and it goes live. Once."""
     v = vault.get(c, decode("secret", secret))
     if v is None or not v["item"] or not SIGNIN_ITEM.fullmatch(v["item"]):
         raise not_found("secret")

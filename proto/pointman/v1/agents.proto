@@ -31,9 +31,9 @@ message Agent {
   optional MachineRef machine = 5;
   // Its project folder there: an absolute path, or ~/….
   optional string folder = 6 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
-  // The client it runs on.
-  optional ExtensionRef client_extension = 23;
-  // The model it runs on; unset: its client's own default.
+  // The harness it runs on.
+  optional ExtensionRef harness = 23;
+  // The model it runs on; unset: its harness's own default.
   optional string model = 8 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/#-]{1,100}$"];
   // Which tools its runs get: the board's only (faster), or every connector.
   optional Tools tools = 9;
@@ -246,7 +246,7 @@ message Available {
   optional LastPost last_post = 10;
   // How good a suggestion they are here; the list is best first.
   double score = 11;
-  // An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from
+  // An agent whose account is out of usage (its harness's limit, as its node said): a mention can't get an answer from
   // it until it resets, and it shows as away.
   optional bool out_of_usage = 12;
   // When that limit resets, as its node said; unset while out of usage: it didn't say when.

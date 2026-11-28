@@ -191,7 +191,6 @@ fn chat_opens_a_session_from_the_node_alone_and_ctrl_bracket_dot_comes_back() {
     let (mut master, seen, mut child) = on_a_terminal(c);
     wait_for(&seen, "no agent config");
     master.write_all(b"\t\t").unwrap();
-    wait_for(&seen, "Sessions on");
     wait_for(&seen, "@loupe");
     master.write_all(b"\r").unwrap();
     // its screen, drawn here: rows cut at the edge, not wrapped

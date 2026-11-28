@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 
 use super::api::{self, Core};
 use super::nodes::Pick;
-use crate::clientspec::DEFAULT;
+use crate::harnessspec::DEFAULT;
 use crate::{behaviors, config, connectors, profiles, wakes};
 
 // ------------------------------------------------------------------------------- the machine
@@ -1214,7 +1214,7 @@ impl WakeConfig {
                 ));
             }
             if a.kind != DEFAULT {
-                let name = crate::clients::label(&a.kind);
+                let name = crate::harnesses::label(&a.kind);
                 lines.push(format!("type = {}   # {name}", q(&a.kind)));
             }
             if !a.mcp_servers.is_empty() {
@@ -1381,14 +1381,14 @@ pub struct Spawn<'a> {
 /// core (`/spawn …`, core's answer, [`command`], or its error), and opening it here.
 pub struct SpawnWith<'a> {
     pub here: &'a str,
-    /// The workspace catalogue's client ids, including clients installed only on another node.
-    pub clients: &'a [String],
+    /// The workspace catalogue's harness ids, including harnesses installed only on another node.
+    pub harnesses: &'a [String],
     pub on_this_node: &'a dyn Fn() -> bool,
     pub run_command: &'a mut dyn FnMut(&str) -> Result<Value>,
     pub open: &'a mut dyn FnMut(&str) -> Result<()>,
 }
 
-/// `pointman spawn <name> [client] [node] [~/folder] [--profile <id>]` (cmd_spawn; James, thread 2255
+/// `pointman spawn <name> [harness] [node] [~/folder] [--profile <id>]` (cmd_spawn; James, thread 2255
 /// [3327]): the same as /spawn, as you. An agent that already runs on this node opens here, in its folder,
 /// as it on the board, with its behaviours (what `node open` did); a new one, or one brought back, opens
 /// here once this node has set it up. `--no-open` only spawns it. `--profile` (AP1, MB-399; a flag since thread 7431
@@ -1399,16 +1399,16 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
     let handle = a.name.trim_start_matches('@').to_lowercase();
     // the words after the name, by what they look like, as /spawn reads them
     let folder = a.rest.iter().find(|w| w.starts_with('~') || w.starts_with('/'));
-    // a type may name its model, `claude:haiku` (James, thread 2484 [4732]); gemini goes to core as one too, which
+    // a harness may name its model, `claude:haiku` (James, thread 2484 [4732]); gemini goes to core as one too, which
     // says it can't run on a node yet (AGC-21)
-    let is_type = |word: &&String| {
+    let is_harness = |word: &&String| {
         let id = word.split(':').next().unwrap_or_default().to_lowercase();
-        w.clients.iter().any(|c| c == &id) || crate::clients::named(&id).is_some()
+        w.harnesses.iter().any(|c| c == &id) || crate::harnesses::named(&id).is_some()
     };
-    let kind = a.rest.iter().find(is_type);
+    let kind = a.rest.iter().find(is_harness);
     let others: Vec<&String> = a.rest.iter().filter(|w| Some(*w) != folder && Some(*w) != kind).collect();
     if others.len() > 1 {
-        bail!("pointman spawn <name> [client] [node] [~/folder] [--profile <profile>]");
+        bail!("pointman spawn <name> [harness] [node] [~/folder] [--profile <profile>]");
     }
     let node = a.node.filter(|n| !n.is_empty()).or(others.first().map(|s| s.as_str()));
     let here = node.is_none_or(|n| n == w.here);
@@ -1851,19 +1851,19 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
         super::slash::send(person.as_ref().expect("set above"), text, channel.as_deref())
     };
     let mut open = |handle: &str| open_here(handle, &p, &here);
-    // A client on another machine needn't have a spec installed here. Read the workspace's catalogue with
-    // this node's token when the words don't already name a locally known client (or only a folder).
+    // A harness on another machine needn't have a spec installed here. Read the workspace's catalogue with
+    // this node's token when the words don't already name a locally known harness (or only a folder).
     let local_type = a
         .rest
         .iter()
-        .any(|word| crate::clients::named(&word.split(':').next().unwrap_or_default().to_lowercase()).is_some());
+        .any(|word| crate::harnesses::named(&word.split(':').next().unwrap_or_default().to_lowercase()).is_some());
     let needs_catalogue = !local_type && a.rest.iter().any(|word| !word.starts_with(['~', '/']));
-    let clients = if needs_catalogue {
+    let harnesses = if needs_catalogue {
         let catalogue = super::mcp_servers::catalogue(&board.core(None)?, &board.workspace()?)?;
         catalogue
             .extensions
             .iter()
-            .filter(|e| e["kind"] == "KIND_CLIENT")
+            .filter(|e| e["kind"] == "KIND_HARNESS")
             .filter_map(|e| e["id"].as_str().map(str::to_string))
             .collect()
     } else {
@@ -1871,7 +1871,7 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
     };
     let with = SpawnWith {
         here: &here,
-        clients: &clients,
+        harnesses: &harnesses,
         on_this_node: &on_this_node,
         run_command: &mut run,
         open: &mut open,
@@ -2953,7 +2953,7 @@ mod tests {
             };
             let mut out = Vec::new();
             let with =
-                SpawnWith { here: "studio", clients: &[], on_this_node: &on, run_command: &mut run, open: &mut open };
+                SpawnWith { here: "studio", harnesses: &[], on_this_node: &on, run_command: &mut run, open: &mut open };
             let r = spawn(&a, with, m, &mut out);
             r.map(|_| text(out)).map_err(|e| e.to_string())
         };
@@ -3030,7 +3030,7 @@ mod tests {
             &mut m,
             &spawning,
         );
-        assert_eq!(r.unwrap_err(), "pointman spawn <name> [client] [node] [~/folder] [--profile <profile>]");
+        assert_eq!(r.unwrap_err(), "pointman spawn <name> [harness] [node] [~/folder] [--profile <profile>]");
         // gemini goes to core as a type, and core's words come back (AGC-21)
         let no = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)";
         let r = go(
@@ -3072,9 +3072,9 @@ mod tests {
     }
 
     #[test]
-    fn spawn_recognizes_a_catalogue_client_installed_only_on_another_node() {
-        let clients = vec!["grok".to_string(), "a-custom-client".to_string()];
-        for id in ["grok", "grok:fast", "a-custom-client"] {
+    fn spawn_recognizes_a_catalogue_harness_installed_only_on_another_node() {
+        let harnesses = vec!["grok".to_string(), "a-custom-harness".to_string()];
+        for id in ["grok", "grok:fast", "a-custom-harness"] {
             let rest = vec![id.to_string(), "nixos".into(), "~/work".into()];
             let a = Spawn { name: "scout", rest: &rest, profile: None, node: None, no_open: true, channel: Some("ch_5") };
             let mut command = String::new();
@@ -3085,7 +3085,7 @@ mod tests {
             let mut open = |_: &str| -> Result<()> { panic!("a remote agent doesn't open here") };
             let with = SpawnWith {
                 here: "studio",
-                clients: &clients,
+                harnesses: &harnesses,
                 on_this_node: &|| false,
                 run_command: &mut run,
                 open: &mut open,
@@ -3110,7 +3110,7 @@ mod tests {
                 Ok(())
             };
             let with =
-                SpawnWith { here: "studio", clients: &[], on_this_node: &on, run_command: &mut run, open: &mut open };
+                SpawnWith { here: "studio", harnesses: &[], on_this_node: &on, run_command: &mut run, open: &mut open };
             let (mut m, mut out) = (Fake { tty: true, ..Default::default() }, Vec::new());
             let a = Spawn { name: "ux2", rest: &[], profile: Some("loupe"), node: None, no_open: false, channel: Some("ch_5") };
             spawn(&a, with, &mut m, &mut out).unwrap();

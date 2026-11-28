@@ -68,7 +68,7 @@ HAND_WRITTEN: list[dict] = [
      "usage": f"/add <extension>[==version|range] [--unverified] {NODES} · /add <name> --url <url> [--oauth] "
               f"[--header K=secret:NAME] {NODES} · /add <name> --command <program> [--env K=secret:NAME] {NODES} "
               "[--args …]",
-     "summary": "Add an extension, a client agents run on (claude, codex) or an MCP server, on every node or "
+     "summary": "Add an extension, a harness agents run on (claude, codex) or an MCP server, on every node or "
                 "those named"},
     {"name": "remove", "private": True, "usage": f"/remove <extension> {NODES}",
      "summary": "Stop an extension and take it off every node or those named (the catalogue keeps it); an MCP server "
@@ -77,7 +77,7 @@ HAND_WRITTEN: list[dict] = [
      "summary": "Move extensions to the newest version in their range, then each node to core's build, on every node "
                 "or those named"},
     {"name": "list", "private": True, "usage": f"/list {NODES}",
-     "summary": "The workspace's extensions, clients and MCP servers, with the nodes that have each"},
+     "summary": "The workspace's extensions, harnesses and MCP servers, with the nodes that have each"},
     {"name": "sign-in", "private": True, "usage": f"/sign-in <name> {NODES}",
      "summary": "Sign in to an MCP server (OAuth) or an extension that runs in core, once for you: the link to open"},
     {"name": "ext", "private": True, "usage": "/ext list · /ext remove <id>", "verbs": ["list", "remove"],
@@ -202,7 +202,7 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
     hand = [
         menu("spawn", [
             {"name": "name", "hint": "a new handle: lowercase letters, digits, - and _"},
-            # each type, then each type with a model its client knows (`claude:opus`), so a model is
+            # each type, then each type with a model its harness knows (`claude:opus`), so a model is
             # picked rather than guessed (James, thread 1018 [5839])
             {"name": "type", "choices": spawning.type_choices(conn, ws)},
             {"name": "machine", "optional": True, "rest": True, "choices": spawning.machines(conn)},

@@ -35,9 +35,9 @@ async fn start(dir: &Scratch, claude: &Path) -> (Mock, Node, UnboundedSender<Ctl
 /// [`start`], with more of the node's environment.
 async fn start_with(dir: &Scratch, claude: &Path, env: &[(&str, &Path)]) -> (Mock, Node, UnboundedSender<Ctl>) {
     let mut core = Mock::start(Opts::default()).await;
-    // clients only from bin/ (clients.rs), never this computer's own, and nothing downloaded but stand-ins
+    // harnesses only from bin/ (harnesses.rs), never this computer's own, and nothing downloaded but stand-ins
     let bin = dir.path("bin");
-    let mut all: Vec<(&str, &Path)> = vec![("HOME", dir.0.as_path()), ("POINTMAN_CLIENTS_IN", &bin)];
+    let mut all: Vec<(&str, &Path)> = vec![("HOME", dir.0.as_path()), ("POINTMAN_HARNESSES_IN", &bin)];
     all.extend_from_slice(env);
     let node = Node::start_with_env(
         dir,
@@ -47,8 +47,8 @@ async fn start_with(dir: &Scratch, claude: &Path, env: &[(&str, &Path)]) -> (Moc
         &all,
     );
     let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
-    // and it installs a client a spawn needs first (clients.rs): core lets those through
-    for k in KINDS.split(',').chain(["client.install"]) {
+    // and it installs a harness a spawn needs first (harnesses.rs): core lets those through
+    for k in KINDS.split(',').chain(["harness.install"]) {
         assert!(hello["kinds"].as_array().unwrap().contains(&json!(k)), "{hello}");
     }
     (core, node, ctl)
@@ -84,7 +84,7 @@ async fn a_spawn_makes_its_folder_and_token_file_and_core_closes_it() {
         &ctl,
         41,
         "spawn",
-        json!({"handle": "scout", "type": "claude", "dir": "~/elsewhere/scout/work", "channel_id": 5,
+        json!({"handle": "scout", "harness": "claude", "dir": "~/elsewhere/scout/work", "channel_id": 5,
                "spawned_by": 1, "card_id": 6}),
     );
     let ready = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/spawns/41/ready").await;
@@ -113,14 +113,14 @@ async fn a_spawn_in_a_relative_folder_or_of_another_type_is_refused() {
     let (core, node, ctl) = start(&dir, &dir.path("bin/claude")).await;
 
     // not an absolute folder: refused, and no folder_not_allowed for core to ask a person about
-    send(&ctl, 42, "spawn", json!({"handle": "scout", "type": "claude", "dir": "elsewhere/x"}));
+    send(&ctl, 42, "spawn", json!({"handle": "scout", "harness": "claude", "dir": "elsewhere/x"}));
     let f = core.seen(0, 10.0, |f| f["method"] == "PATCH" && f["path"] == "/v1/node/requests/42").await.unwrap();
     assert_eq!(f["body"]["status"], "failed");
     assert!(f["body"]["message"].as_str().unwrap().contains("isn't an absolute path"), "{f}");
     assert!(f["body"]["result"].is_null(), "{f}");
 
-    // a client that isn't installed here, and can't be (nowhere to download it from): why
-    send(&ctl, 45, "spawn", json!({"handle": "scout", "type": "codex", "dir": "~/agents/scout"}));
+    // a harness that isn't installed here, and can't be (nowhere to download it from): why
+    send(&ctl, 45, "spawn", json!({"handle": "scout", "harness": "codex", "dir": "~/agents/scout"}));
     let (status, message) = ended(&core, 45, &node).await;
     assert_eq!(status, "failed");
     assert!(
@@ -128,20 +128,20 @@ async fn a_spawn_in_a_relative_folder_or_of_another_type_is_refused() {
             && message.ends_with(": this node has nowhere to download it from"),
         "{message}"
     );
-    send(&ctl, 48, "spawn", json!({"handle": "scout", "type": "gemini", "dir": "~/agents/scout"}));
+    send(&ctl, 48, "spawn", json!({"handle": "scout", "harness": "gemini", "dir": "~/agents/scout"}));
     let (status, message) = ended(&core, 48, &node).await;
     assert_eq!(
         (status.as_str(), message.as_str()),
         ("failed", "Gemini CLI agents don't run on nodes yet: they run claude, codex")
     );
 
-    send(&ctl, 49, "spawn", json!({"handle": "scout", "type": "not-here", "dir": "~/agents/scout"}));
+    send(&ctl, 49, "spawn", json!({"handle": "scout", "harness": "not-here", "dir": "~/agents/scout"}));
     assert_eq!(
         ended(&core, 49, &node).await,
-        ("failed".into(), "no client called not-here here: `pm add not-here`".into())
+        ("failed".into(), "no harness called not-here here: `pm add not-here`".into())
     );
 
-    send(&ctl, 46, "spawn", json!({"handle": "../evil", "type": "claude", "dir": "~/agents/evil"}));
+    send(&ctl, 46, "spawn", json!({"handle": "../evil", "harness": "claude", "dir": "~/agents/evil"}));
     let (status, message) = ended(&core, 46, &node).await;
     assert_eq!(status, "failed");
     assert!(message.contains("isn't a handle this node runs"), "{message}");
@@ -153,8 +153,8 @@ async fn a_spawn_in_a_relative_folder_or_of_another_type_is_refused() {
 }
 
 #[tokio::test]
-async fn a_spawn_resolves_an_installed_manifest_client() {
-    let dir = home("custom-client");
+async fn a_spawn_resolves_an_installed_manifest_harness() {
+    let dir = home("custom-harness");
     let ext = dir.path("extensions/toy/0.1.0");
     std::fs::create_dir_all(&ext).unwrap();
     std::fs::write(
@@ -163,13 +163,13 @@ async fn a_spawn_resolves_an_installed_manifest_client() {
 id = "toy"
 name = "Toy CLI"
 version = "0.1.0"
-[client]
+[harness]
 binaries = ["toy"]
 protocol = "text"
-[client.install]
+[harness.install]
 from = "npm"
 package = "@toy/cli"
-[client.run]
+[harness.run]
 args = ["{prompt}"]
 "#,
     )
@@ -179,7 +179,7 @@ args = ["{prompt}"]
     let config = dir.path("custom.toml");
     std::fs::write(&config, format!("extensions_dir = {:?}\n", dir.path("extensions"))).unwrap();
     let (core, node, ctl) = start_with(&dir, &dir.path("bin/claude"), &[("POINTMAN_AGENT_CONFIG", &config)]).await;
-    send(&ctl, 41, "spawn", json!({"handle": "scout", "type": "toy", "dir": "~/agents/scout"}));
+    send(&ctl, 41, "spawn", json!({"handle": "scout", "harness": "toy", "dir": "~/agents/scout"}));
     assert!(
         core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/spawns/41/ready").await.is_some(),
         "never ready: {}",
@@ -194,14 +194,14 @@ async fn a_spawn_core_turns_down_fails_saying_why() {
     let dir = home("core");
     let (core, node, ctl) = start(&dir, &dir.path("bin/claude")).await;
     // cancelled before the node asked for its token
-    send(&ctl, 951, "spawn", json!({"handle": "late", "type": "claude", "dir": "~/agents/late"}));
+    send(&ctl, 951, "spawn", json!({"handle": "late", "harness": "claude", "dir": "~/agents/late"}));
     assert_eq!(
         ended(&core, 951, &node).await,
         ("failed".to_string(), "the board didn't give @late a token: 400 request 951 isn't a spawn in progress".into())
     );
     assert!(!dir.path("xdg/pointman/agents/late.token").exists());
     // cancelled while it was being set up: its ready refused
-    send(&ctl, 901, "spawn", json!({"handle": "later", "type": "claude", "dir": "~/agents/later"}));
+    send(&ctl, 901, "spawn", json!({"handle": "later", "harness": "claude", "dir": "~/agents/later"}));
     assert_eq!(
         ended(&core, 901, &node).await,
         (
@@ -216,7 +216,7 @@ async fn a_spawn_where_claude_can_t_be_installed_fails_saying_why() {
     let dir = home("noclaude");
     std::fs::remove_file(dir.path("bin/claude")).unwrap();
     let (core, node, ctl) = start(&dir, &dir.path("bin/no-claude-here")).await;
-    send(&ctl, 47, "spawn", json!({"handle": "scout", "type": "claude", "dir": "~/agents/scout"}));
+    send(&ctl, 47, "spawn", json!({"handle": "scout", "harness": "claude", "dir": "~/agents/scout"}));
     let (status, message) = ended(&core, 47, &node).await;
     assert_eq!(status, "failed");
     assert!(
@@ -227,7 +227,7 @@ async fn a_spawn_where_claude_can_t_be_installed_fails_saying_why() {
     assert!(!dir.path("agents/scout").exists());
 }
 
-/// This machine as Claude Code's native builds name it (clients.rs, claude_platform).
+/// This machine as Claude Code's native builds name it (harnesses.rs, claude_platform).
 fn claude_platform() -> String {
     let arch = if std::env::consts::ARCH == "aarch64" { "arm64" } else { "x64" };
     if std::env::consts::OS == "macos" {
@@ -257,14 +257,14 @@ fn claude_release(dir: &Scratch) {
 
 #[tokio::test]
 async fn a_spawn_where_claude_isnt_installed_installs_it_first() {
-    // James, thread 13661 [14112]: a new machine needs nothing installed first; the spawn installs its client
+    // James, thread 13661 [14112]: a new machine needs nothing installed first; the spawn installs its harness
     let dir = home("installclaude");
     std::fs::remove_file(dir.path("bin/claude")).unwrap();
     claude_release(&dir);
     let sources = dir.path("sources");
     let (core, node, ctl) =
-        start_with(&dir, &dir.path("bin/no-claude-here"), &[("POINTMAN_CLIENT_SOURCES", &sources)]).await;
-    send(&ctl, 49, "spawn", json!({"handle": "scout", "type": "claude", "dir": "~/agents/scout"}));
+        start_with(&dir, &dir.path("bin/no-claude-here"), &[("POINTMAN_HARNESS_SOURCES", &sources)]).await;
+    send(&ctl, 49, "spawn", json!({"handle": "scout", "harness": "claude", "dir": "~/agents/scout"}));
     let ready = core.seen(0, 20.0, |f| f["path"] == "/v1/node/agent/spawns/49/ready").await;
     assert!(ready.is_some(), "never ready:\n{}", node.log_text());
     // Anthropic's installer ran here, in this home, and its claude is where it puts it

@@ -119,7 +119,7 @@ def mcp_server_pb(c, e) -> extensions_pb2.McpServer:
 
 def extension_pb(c, e) -> extensions_pb2.Extension:
     """Today's WorkspaceExtensionOut as an Extension: its `detail` as typed fields (GitHub's, an MCP server's, a
-    profile's, a client's npm package, its links)."""
+    profile's, a harness's npm package, its links)."""
     out = E(id=e.id, name=e.name, version=e.version, platforms=e.platforms,
             commands=[command_pb(cmd) for cmd in e.commands], tools=e.tools, settings=struct(e.settings),
             panes=[pane_pb(p) for p in e.panes], kind=enum(E.Kind, e.kind), scope=scope_pb(e.scope),
@@ -160,9 +160,9 @@ def extension_pb(c, e) -> extensions_pb2.Extension:
     if d.get("agent"):
         a = d["agent"]
         out.profile.description = a.get("description") or ""
-        out.profile.clients.extend(refs_pb2.ExtensionRef(id=cl) for cl in a.get("clients") or [])
-        if a.get("client"):
-            out.profile.client.id = a["client"]
+        out.profile.harnesses.extend(refs_pb2.ExtensionRef(id=cl) for cl in a.get("harnesses") or [])
+        if a.get("harness"):
+            out.profile.harness.id = a["harness"]
         put(out.profile, "model", a.get("model"))
     put(out, "npm", d.get("npm"))
     return out

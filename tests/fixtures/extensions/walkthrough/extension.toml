@@ -11,4 +11,4 @@ summary = "Show people how in a shell on their screen, one step at a time, and t
 
 [behavior]
 skill = "SKILL.md"
-clients = ["claude", "codex", "gemini"]
+harnesses = ["claude", "codex", "gemini"]

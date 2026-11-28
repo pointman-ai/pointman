@@ -240,18 +240,18 @@ def test_kinds_from_each_dependencys_own_manifest(core, monkeypatch):
     put_in_catalogue(core.data / "board.db", tool("sheep", more='[mcp]\nurl = "https://sheep.dev/mcp"\n'))
     m = needy("sheep = {}\ncodex = {}\nblender = {}\nwalkthrough = {}")
     got = check(core, m, "studio")
-    assert {i: n["kind"] for i, n in got.items()} == {"sheep": "mcp", "codex": "client", "blender": "node",
+    assert {i: n["kind"] for i, n in got.items()} == {"sheep": "mcp", "codex": "harness", "blender": "node",
                                                       "walkthrough": "node"}
     # a client: as the machine's stream node says, else its health
-    monkeypatch.setattr(dependencies, "stream_clients", lambda machine: [{"id": "codex", "version": "0.50.0"}])
+    monkeypatch.setattr(dependencies, "stream_harnesses", lambda machine: [{"id": "codex", "version": "0.50.0"}])
     assert check(core, m, "studio")["codex"]["state"] == "ok"
     # a client's range is npm's, as its node says it, not its extension's in the catalogue
     assert [check(core, needy('codex = { version = ">=1" }'), "studio")["codex"][k] for k in ("state", "action")] \
         == ["outdated", "upgrade"]
-    monkeypatch.setattr(dependencies, "stream_clients", lambda machine: [])
+    monkeypatch.setattr(dependencies, "stream_harnesses", lambda machine: [])
     assert check(core, m, "studio")["codex"]["state"] == "missing"
-    monkeypatch.setattr(dependencies, "stream_clients", lambda machine: None)
-    health(core.c, core.mac, "studio", {"id": "client/codex", "kind": "client", "version": "0.50.0", "state": "ok"})
+    monkeypatch.setattr(dependencies, "stream_harnesses", lambda machine: None)
+    health(core.c, core.mac, "studio", {"id": "harness/codex", "kind": "harness", "version": "0.50.0", "state": "ok"})
     assert check(core, m, "studio")["codex"]["state"] == "ok"
 
 
@@ -753,8 +753,8 @@ def test_a_profile_entry_says_what_its_agents_are(world):
     assert r.status_code == 200 and not r.json().get("page", {}).get("next"), r.text
     exts = {e["id"]: e for e in r.json()["extensions"]}
     a = parse(LOUPE.format(more="")).agent
-    assert exts["loupe"]["profile"] == {"description": a.description, "clients": [{"id": "claude"}, {"id": "codex"}],
-                                        "client": {"id": "claude"}, "model": "opus"}
+    assert exts["loupe"]["profile"] == {"description": a.description, "harnesses": [{"id": "claude"}, {"id": "codex"}],
+                                        "harness": {"id": "claude"}, "model": "opus"}
     assert all("profile" not in e for i, e in exts.items() if e["kind"] != "KIND_PROFILE")
 
 

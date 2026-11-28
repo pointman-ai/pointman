@@ -1,0 +1,221 @@
+{
+  "calls": [
+    {
+      "args": [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--replay-user-messages",
+        "--permission-mode",
+        "plan",
+        "--name",
+        "board @scene",
+        "--allowedTools=mcp__message-board,Read,mcp__pointman,Bash(pointman post:*),Bash(pointman push:*),Bash(pointman projects:*),Bash(pointman secrets run:*),Bash(pointman mcp:*),Bash(pointman channel:*),Bash(pointman machine fingerprint:*),Bash(pointman restart:*),Bash(pointman agents list:*),Bash(pointman list:*),Bash(pointman status:*)",
+        "--mcp-config",
+        "$DIR/agents-mcp/scene.json",
+        "--settings",
+        {
+          "json": {
+            "hooks": {
+              "Notification": [
+                {
+                  "hooks": [
+                    {
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' Notification || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "PermissionRequest": [
+                {
+                  "hooks": [
+                    {
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' PermissionRequest || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "PostToolUse": [
+                {
+                  "hooks": [
+                    {
+                      "async": true,
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' PostToolUse || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "PostToolUseFailure": [
+                {
+                  "hooks": [
+                    {
+                      "async": true,
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' PostToolUseFailure || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "PreToolUse": [
+                {
+                  "hooks": [
+                    {
+                      "async": true,
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' PreToolUse || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "SessionEnd": [
+                {
+                  "hooks": [
+                    {
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' SessionEnd || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "SessionStart": [
+                {
+                  "hooks": [
+                    {
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' SessionStart || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "Stop": [
+                {
+                  "hooks": [
+                    {
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' Stop || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "StopFailure": [
+                {
+                  "hooks": [
+                    {
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' StopFailure || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ],
+              "UserPromptSubmit": [
+                {
+                  "hooks": [
+                    {
+                      "command": "'$EXE' hook --socket '$DIR/node.sock' UserPromptSubmit || true",
+                      "timeout": 3,
+                      "type": "command"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "--resume",
+        "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d"
+      ],
+      "cwd": "$DIR/work",
+      "env": {
+        "ANTHROPIC_API_KEY": null,
+        "ANTHROPIC_AUTH_TOKEN": null,
+        "CLAUDE_CODE_DISABLE_CRON": "1",
+        "CODEX_API_KEY": null,
+        "GEMINI_API_KEY": null,
+        "GOOGLE_API_KEY": null,
+        "GOOGLE_GENAI_USE_VERTEXAI": null,
+        "MB_RUN_HARNESS": "claude",
+        "MB_RUN_ID": "6",
+        "MB_RUN_LOGS": "$DIR/runs",
+        "MB_RUN_PERSON": "",
+        "MB_RUN_PERSON_FILE": "$DIR/run-person/scene",
+        "OPENAI_API_KEY": null,
+        "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "POINTMAN_CODEX_SESSION": null,
+        "POINTMAN_VIEW": "off"
+      },
+      "harness": "claude"
+    }
+  ],
+  "inputs": [
+    {
+      "call": 0,
+      "line": {
+        "message": {
+          "content": "-starts with a dash",
+          "role": "user"
+        },
+        "type": "user"
+      }
+    }
+  ],
+  "mcp": {
+    "scene.json": {
+      "holds": {
+        "mcpServers": {
+          "message-board": {
+            "args": [
+              "mcp",
+              "--socket",
+              "$DIR/node.sock"
+            ],
+            "command": "$EXE",
+            "env": {
+              "MB_MACHINE": "studio",
+              "MB_SESSION": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d",
+              "MB_TOKEN": "agent-board-token-0123"
+            },
+            "type": "stdio"
+          }
+        }
+      },
+      "mode": "600"
+    }
+  },
+  "reports": [
+    {
+      "activity": "Searching the code",
+      "steps": 1
+    },
+    {
+      "cost_usd": null,
+      "error": "You've hit your weekly limit · resets Oct 17, 8am (Europe/Rome)",
+      "limit": {
+        "harness": "claude",
+        "message": "You've hit your weekly limit · resets Oct 17, 8am (Europe/Rome)",
+        "resets_at": 1790000000
+      },
+      "status": "failed",
+      "summary": null
+    }
+  ],
+  "wake": {
+    "message": "@scene's run started (resumed)",
+    "state": "working",
+    "status": "done"
+  }
+}

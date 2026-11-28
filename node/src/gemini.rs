@@ -1,12 +1,12 @@
-//! Gemini CLI, as a client the node knows (clientspec.rs): installed from npm with the node's own Node.js, and
+//! Gemini CLI, as a harness the node knows (harnessspec.rs): installed from npm with the node's own Node.js, and
 //! checked by health, but its agents don't run on nodes yet.
 
 use std::path::Path;
 
-use crate::clients::{Client, Source};
-use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Protocol, Session, SignIn};
+use crate::harnesses::{Harness, Source};
+use crate::harnessspec::{Check, HarnessSpec, CommandLine, Event, McpVia, Protocol, Session, SignIn};
 
-pub static CLIENT: Client = Client {
+pub static HARNESS: Harness = Harness {
     name: "gemini",
     npm: "@google/gemini-cli",
     label: "Gemini CLI",
@@ -16,9 +16,9 @@ pub static CLIENT: Client = Client {
 
 pub struct Gemini;
 
-impl ClientSpec for Gemini {
-    fn client(&self) -> &'static Client {
-        &CLIENT
+impl HarnessSpec for Gemini {
+    fn harness(&self) -> &'static Harness {
+        &HARNESS
     }
 
     fn sign_in(&self) -> SignIn {
@@ -42,11 +42,11 @@ impl ClientSpec for Gemini {
     }
 
     fn command(&self, _: &Session<'_>) -> Result<CommandLine, String> {
-        Err(format!("{} agents don't run on nodes yet", CLIENT.label))
+        Err(format!("{} agents don't run on nodes yet", HARNESS.label))
     }
 
     fn keep(&self, logs: &Path, run: i64, _: &[String]) -> i32 {
-        crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", CLIENT.label))
+        crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", HARNESS.label))
     }
 
     fn events(&self, _: &str) -> Vec<Event> {

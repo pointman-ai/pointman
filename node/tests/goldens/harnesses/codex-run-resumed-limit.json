@@ -1,0 +1,108 @@
+{
+  "calls": [
+    {
+      "args": [
+        "exec",
+        "resume",
+        "--json",
+        "--skip-git-repo-check",
+        "-c",
+        "sandbox_mode=\"read-only\"",
+        "-c",
+        "approval_policy=\"never\"",
+        "-c",
+        "sandbox_workspace_write.network_access=false",
+        "22222222-3333-4444-5555-666666666666",
+        "-"
+      ],
+      "cwd": "$DIR/work",
+      "env": {
+        "ANTHROPIC_API_KEY": null,
+        "ANTHROPIC_AUTH_TOKEN": null,
+        "CLAUDE_CODE_DISABLE_CRON": "1",
+        "CODEX_API_KEY": null,
+        "CODEX_HOME": "$DIR/codex/astra",
+        "GEMINI_API_KEY": null,
+        "GOOGLE_API_KEY": null,
+        "GOOGLE_GENAI_USE_VERTEXAI": null,
+        "MB_RUN_HARNESS": "codex",
+        "MB_RUN_ID": "501",
+        "MB_RUN_PERSON": "",
+        "MB_RUN_PERSON_FILE": "$DIR/run-person/astra",
+        "OPENAI_API_KEY": null,
+        "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "POINTMAN_CODEX_SESSION": "5d86c3e4-2f6a-4b7c-8d8e-9f0a1b2c3d4e",
+        "POINTMAN_VIEW": "off"
+      },
+      "harness": "codex"
+    }
+  ],
+  "home": {
+    "auth.json": {
+      "link": "$DIR/home/.codex/auth.json"
+    },
+    "config.toml": {
+      "holds": {
+        "approval_policy": "never",
+        "cli_auth_credentials_store": "file",
+        "mcp_servers": {
+          "message-board": {
+            "args": [
+              "mcp",
+              "--socket",
+              "$DIR/node.sock"
+            ],
+            "command": "$EXE",
+            "default_tools_approval_mode": "approve",
+            "env": {
+              "MB_MACHINE": "studio",
+              "MB_SESSION": "5d86c3e4-2f6a-4b7c-8d8e-9f0a1b2c3d4e",
+              "MB_TOKEN": "agent-board-token-0123"
+            },
+            "required": true
+          },
+          "theirs": {
+            "command": "t"
+          }
+        },
+        "sandbox_mode": "read-only",
+        "sandbox_workspace_write": {
+          "network_access": false
+        }
+      },
+      "mode": "600"
+    },
+    "pointman-5d86c3e4-2f6a-4b7c-8d8e-9f0a1b2c3d4e.thread": {
+      "holds": "22222222-3333-4444-5555-666666666666",
+      "mode": "600"
+    }
+  },
+  "inputs": [
+    {
+      "call": 0,
+      "stdin": "Carry on."
+    }
+  ],
+  "reports": [
+    {
+      "activity": "rg loft",
+      "steps": 1
+    },
+    {
+      "cost_usd": null,
+      "error": "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again later.",
+      "limit": {
+        "harness": "codex",
+        "message": "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again later.",
+        "resets_at": null
+      },
+      "status": "failed",
+      "summary": null
+    }
+  ],
+  "wake": {
+    "message": "@astra's run started (resumed)",
+    "state": "working",
+    "status": "done"
+  }
+}

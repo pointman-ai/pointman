@@ -365,7 +365,7 @@ Requests queue while the Mac is offline ("runs when the Mac is back").
 
 `TelemetryView` (`Charts/TelemetryView.swift`, shared):
 - Loads `GetTelemetry` (`GET /v1/workspaces/{workspace}/telemetry`) with `days=1|7|30`, `tz` (minutes east of UTC), and `group_by` (Swift: `groupBy`).
-- The breakdown picker selects Agent (default), Model, Client, Machine or Total. Client is the transcript's reported client (`usage.tool`).
+- The breakdown picker selects Agent (default), Model, Harness, Machine or Total. Harness is the transcript's reported harness (`usage.tool`).
 - Refreshes about once per minute while visible and the app is active, and when the period or breakdown changes.
 - Output tokens, working time and API-price cost over time show the top five groups for each metric across the selected period, plus Other. Today uses quarter hours; longer periods use days. Total combines all groups.
 - Lays them out in a grid of 4 columns, or 2 when narrower than 560 pt. Small takes one column, medium two, full the whole row.
@@ -886,7 +886,7 @@ they took /v1's place (`next` before it). Everything else that builds a typed pa
 |---|---|---|---|
 | Settings › Apps signed in as you | (none) | `GET /v1/apps`, `DELETE /v1/apps/{id}` | built; hidden on a core without `/v1` |
 | Machines: each machine's nodes | `GET /api/status` | `GET /v1/workspaces/{ws}/nodes` (the workspace from `GET /v1/me`) | built; `/api/status` still gives each Python node's publishing and disk |
-| An agent's profile: how it runs | (none) | `GET`/`PATCH /v1/workspaces/{ws}/agents/{handle}` | built: machine, folder, client and model, tools, resident, limits, and where they came from; owners and admins edit them on a pushed form that sends only what changed (`Profiles/AgentSettings.swift`) |
+| An agent's profile: how it runs | (none) | `GET`/`PATCH /v1/workspaces/{ws}/agents/{handle}` | built: machine, folder, harness and model, tools, resident, limits, and where they came from; owners and admins edit them on a pushed form that sends only what changed (`Profiles/AgentSettings.swift`) |
 | Docs inside the apps | the browser | a link to a Spacesheep page, or to `docs/dev/<name>.md` that has one, opens rendered in the app (`Support/Docs.swift`): Safari's in-app view on the iPhone (its sign-in lasts, and Google's works there), a web view in the Mac's thread column | built; a doc without a page still opens on GitHub |
 | Links on file cards (was Claude Design) | (none) | `meta.link` on a version (`/api`), `link` on `/v1` files | built: the link's button under a card and in its file's menu. Claude Design was dropped for Open Design (649 [2034]): core no longer sends `designs`, so "Can make designs" doesn't show, and its code can go |
 | A thread's new posts (live) | `/api/changes`, then the thread again | `GET /v1/workspaces/{ws}/events` | built: shown at once (below) |

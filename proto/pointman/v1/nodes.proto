@@ -238,10 +238,10 @@ message Health {
     ACTION_RESTART = 3;
     ACTION_CHECK = 4;    // the node checks it again (CheckHealth)
   }
-  // A part of a node: the node itself, an extension, a client, an agent profile.
+  // A part of a node: the node itself, an extension, a harness, an agent profile.
   message Part {
     string id = 1;
-    // What it is, as its node says (node, extension, client…).
+    // What it is, as its node says (node, extension, harness…).
     string kind = 2;
     optional string parent = 3;
     optional string name = 4;

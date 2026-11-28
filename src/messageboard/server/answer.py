@@ -49,7 +49,7 @@ class Rows:
         """A member the reader may see: in the workspace, or one who `wrote` a post they may see (`authors`)."""
         r = self.members.get(n)
         return r if (r is not None and "avatar_sha" in r
-                     and (r["kind"] != "agent" or "client_extension" in r)
+                     and (r["kind"] != "agent" or "harness" in r)
                      and ((n, workspace) in self.here or n in wrote)) else None
 
     def authors(self, workspace: int) -> set[int]:

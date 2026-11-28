@@ -315,7 +315,7 @@ fn update_line(id: Value, change: SocketOfferChange, ctx: &Ctx) -> String {
             .extensions
             .into_option()
             .and_then(|e| serde_json::from_value(crate::frames::extensions_out(&e.extensions).into()).ok()),
-        clients: None,
+        harnesses: None,
     };
     let (offer, sent) = change_kinds(change, ctx);
     if offer.kinds.iter().any(|k| is_secret_kind(k)) {
@@ -451,7 +451,7 @@ fn change_kinds(change: OfferChange, ctx: &Ctx) -> (Offer, bool) {
     let own = clean_kinds(kinds.into_iter().chain(ctx.added_kinds.iter().cloned()));
     match &ctx.extensions {
         Some(x) => x.set_base_kinds(own),
-        None => ctx.stream.change_offer(OfferChange { kinds: Some(own), extensions: change.extensions, clients: None }),
+        None => ctx.stream.change_offer(OfferChange { kinds: Some(own), extensions: change.extensions, harnesses: None }),
     }
 }
 

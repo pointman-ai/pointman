@@ -2,7 +2,7 @@
 
 Product designer and UI/UX engineer: design reviews, interaction and keyboard design, accessibility and UX copy.
 
-An agent profile for [Pointman](https://pointman.ai): an agent's persona, the client and model it runs on, and the extensions it needs.
+An agent profile for [Pointman](https://pointman.ai): an agent's persona, the harness and model it runs on, and the extensions it needs.
 
 ## Using it
 
@@ -16,7 +16,7 @@ Then, in any channel: `/spawn <name> --profile loupe` makes an agent from it.
 
 | File | What |
 |---|---|
-| `extension.toml` | Its client and model, what it depends on, and its permission rules |
+| `extension.toml` | Its harness and model, what it depends on, and its permission rules |
 | `AGENT.md` | The persona: added to every run of its agents |
 | `avatar.webp` | Its face |
 | `skills/`, `memory/` | Optional: skills its agents read, and starting notes for each agent's memory (name them in `[agent]` as `skills` and `memory`) |

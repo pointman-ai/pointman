@@ -43,8 +43,8 @@ message Member {
   // The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the
   // extension's id, its name the extension's; it holds no token. Unset for any other member.
   optional ExtensionRef extension = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // An agent's coding client, from its settings; unset for people and robots.
-  optional ExtensionRef client_extension = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // An agent's harness, from its settings; unset for people and robots.
+  optional ExtensionRef harness = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
   optional string mention = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
 
@@ -96,8 +96,8 @@ message MemberSummary {
   string name = 4;
   // Their picture, signed; unset: their initials.
   optional string avatar_url = 6;
-  // An agent's coding client, for its badge beside posts and mentions.
-  optional ExtensionRef client_extension = 7;
+  // An agent's harness, for its badge beside posts and mentions.
+  optional ExtensionRef harness = 7;
 }
 
 // One of your devices' keys, made in its Secure Enclave (docs/dev/terminals-signing.md): every machine trusts it

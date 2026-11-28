@@ -2,10 +2,10 @@
 //! node started for it failed at once on Claude Code's `You've hit your org's monthly spend limit · … · your
 //! weekly limit resets Oct 17, 8am (Europe/Rome)`, and only the node's log said so). A run (runs.rs) or a
 //! resident session's turn (wakes.rs, from its StopFailure hook) that stopped at its account's usage or spend
-//! limit ends failed with `limit` (`{client, resets_at, message}`) on `PATCH /v1/node/runs/{id}`, so core says
+//! limit ends failed with `limit` (`{harness, resets_at, message}`) on `PATCH /v1/node/runs/{id}`, so core says
 //! in the thread that the agent is out of usage until then (unheard.py).
 //!
-//! - **A limit:** Claude Code's last `rate_limit_event` said `rejected`, or the client's words say a usage or
+//! - **A limit:** Claude Code's last `rate_limit_event` said `rejected`, or the harness's words say a usage or
 //!   spend limit was hit: Claude Code's `You've hit your session limit` (weekly, monthly spend, org's …) and its
 //!   older `Claude AI usage limit reached|<unix time>`, Codex's `You've hit your usage limit`. A server's rate
 //!   limit (a 429 that passes) isn't.
@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 use regex::{Captures, Regex};
 use serde_json::{json, Value};
 
-/// The most of the client's words core takes (app.py's RunLimit).
+/// The most of the harness's words core takes (app.py's RunLimit).
 const MAX_MESSAGE: usize = 1000;
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -29,16 +29,16 @@ const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "au
 /// An account out of usage, as core is told it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Limit {
-    pub client: String,
-    /// When it resets, in unix seconds; None when the client didn't say (or said it in another zone).
+    pub harness: String,
+    /// When it resets, in unix seconds; None when the harness didn't say (or said it in another zone).
     pub resets_at: Option<i64>,
-    /// The client's own words.
+    /// The harness's own words.
     pub message: String,
 }
 
 impl Limit {
     pub fn json(&self) -> Value {
-        json!({"client": self.client, "resets_at": self.resets_at, "message": self.message})
+        json!({"harness": self.harness, "resets_at": self.resets_at, "message": self.message})
     }
 }
 
@@ -46,7 +46,7 @@ fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).unwrap())
 }
 
-/// Whether the client's words say its account hit a usage or spend limit.
+/// Whether the harness's words say its account hit a usage or spend limit.
 pub fn said_limit(words: &str) -> bool {
     static LIMIT: OnceLock<Regex> = OnceLock::new();
     re(
@@ -57,29 +57,29 @@ pub fn said_limit(words: &str) -> bool {
 }
 
 /// A failed run's limit, if it stopped at one: its error, and its last `rate_limit_event` (Claude Code's).
-pub fn of_run(client: &str, error: Option<&str>, limits: Option<&Value>, now: i64) -> Option<Limit> {
-    of_run_in(client, error, limits, now, &Machine)
+pub fn of_run(harness: &str, error: Option<&str>, limits: Option<&Value>, now: i64) -> Option<Limit> {
+    of_run_in(harness, error, limits, now, &Machine)
 }
 
-/// [`of_run`], the client's own words for its limit counting too (its manifest's `[client.limits]`, clientmanifest.rs).
+/// [`of_run`], the harness's own words for its limit counting too (its manifest's `[harness.limits]`, harnessmanifest.rs).
 pub fn of_run_also(
-    client: &str,
+    harness: &str,
     error: Option<&str>,
     limits: Option<&Value>,
     now: i64,
     also: &dyn Fn(&str) -> bool,
 ) -> Option<Limit> {
-    of_run(client, error, limits, now).or_else(|| {
+    of_run(harness, error, limits, now).or_else(|| {
         let words = error.unwrap_or_default().trim();
         (!words.is_empty() && also(words)).then(|| Limit {
-            client: client.into(),
+            harness: harness.into(),
             resets_at: resets_at(words, now, &Machine),
             message: words.chars().take(MAX_MESSAGE).collect(),
         })
     })
 }
 
-fn of_run_in(client: &str, error: Option<&str>, limits: Option<&Value>, now: i64, here: &dyn Zone) -> Option<Limit> {
+fn of_run_in(harness: &str, error: Option<&str>, limits: Option<&Value>, now: i64, here: &dyn Zone) -> Option<Limit> {
     let words = error.unwrap_or_default().trim();
     let rejected = limits.filter(|l| l["status"] == "rejected");
     if rejected.is_none() && !said_limit(words) {
@@ -93,10 +93,10 @@ fn of_run_in(client: &str, error: Option<&str>, limits: Option<&Value>, now: i64
     } else {
         words.to_string()
     };
-    Some(Limit { client: client.into(), resets_at, message: message.chars().take(MAX_MESSAGE).collect() })
+    Some(Limit { harness: harness.into(), resets_at, message: message.chars().take(MAX_MESSAGE).collect() })
 }
 
-/// When the client's words say its limit resets, in unix seconds.
+/// When the harness's words say its limit resets, in unix seconds.
 fn resets_at(words: &str, now: i64, here: &dyn Zone) -> Option<i64> {
     static EPOCH: OnceLock<Regex> = OnceLock::new();
     static WALL: OnceLock<Regex> = OnceLock::new();
@@ -127,7 +127,7 @@ fn resets_at(words: &str, now: i64, here: &dyn Zone) -> Option<i64> {
     now.checked_add(secs)
 }
 
-/// A wall time the client said, here: the next one when it gave no year (or no date).
+/// A wall time the harness said, here: the next one when it gave no year (or no date).
 fn wall_time(c: &Captures, now: i64, here: &dyn Zone) -> Option<i64> {
     if let (Some(named), Some(ours)) = (c.name("zone"), here.name()) {
         if named.as_str() != ours {
@@ -169,7 +169,7 @@ struct Wall {
     minute: u32,
 }
 
-/// The machine's time zone, as its clients say times in it.
+/// The machine's time zone, as its harnesses say times in it.
 trait Zone {
     /// Its name (`Europe/Rome`), when that can be told.
     fn name(&self) -> Option<String>;
@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_is_a_rejected_event_or_the_clients_words_never_a_servers_429() {
+    fn a_limit_is_a_rejected_event_or_the_harnesses_words_never_a_servers_429() {
         for said in [
             "You've hit your session limit · resets 1:40am (Asia/Makassar)",
             "You've hit your monthly spend limit · raise it at claude.ai/settings/usage · your session limit resets 7pm (Asia/Makassar)",
@@ -349,8 +349,8 @@ mod tests {
         let said = "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit \
                     claude.ai/admin-settings/usage · your session limit resets 1:40pm (Asia/Makassar)";
         let limit = of_run_in("claude", Some(said), Some(&event), 0, &ROME).unwrap();
-        assert_eq!(limit, Limit { client: "claude".into(), resets_at: Some(1791429600), message: said.into() });
-        assert_eq!(limit.json(), json!({"client": "claude", "resets_at": 1791429600, "message": said}));
+        assert_eq!(limit, Limit { harness: "claude".into(), resets_at: Some(1791429600), message: said.into() });
+        assert_eq!(limit.json(), json!({"harness": "claude", "resets_at": 1791429600, "message": said}));
         let quiet = of_run_in("claude", Some(""), Some(&event), 0, &ROME).unwrap();
         assert_eq!(quiet.message, "its five-hour limit was reached");
         // an allowed one isn't a limit

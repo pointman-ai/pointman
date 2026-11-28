@@ -73,7 +73,7 @@ def test_no_one_is_marked_as_making_designs(env):  # noqa: F811
     conn = db.connect(env["data"] / "board.db")
     try:
         editor = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()["id"]
-        conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, client, resident, source, updated_at)
+        conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, harness, resident, source, updated_at)
                         VALUES (?, 1, 'claude', 1, 'core', ?)""", (editor, db.now()))
     finally:
         conn.close()

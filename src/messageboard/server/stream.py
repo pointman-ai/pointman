@@ -75,8 +75,8 @@ class Node:
     kinds: list[str]
     token_name: str
     extensions: list[dict] = field(default_factory=list)   # [{id, version, state}] (docs/dev/extensions.md)
-    # the coding clients installed there, [{id, version, how}] (node/src/clients.rs): a protocol-2 node always says
-    clients: list[dict] = field(default_factory=list)
+    # the harnesses installed there, [{id, version, how}] (node/src/harnesses.rs): a protocol-2 node always says
+    harnesses: list[dict] = field(default_factory=list)
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
@@ -90,7 +90,7 @@ class Node:
 
     def out(self) -> dict:
         return {"node": self.name, "machine": self.machine, "version": self.version, "via": "stream",
-                "protocol": self.protocol, "kinds": self.kinds, "extensions": self.extensions, "clients": self.clients,
+                "protocol": self.protocol, "kinds": self.kinds, "extensions": self.extensions, "harnesses": self.harnesses,
                 "online": True,
                 "since": self.since, "last_seen": self.last_seen}
 
@@ -146,15 +146,15 @@ class Streams:
         return any(n.machine == machine and n.bound and n.workspace_id == workspace_id and kind in n.kinds
                    for n in list(self.nodes.values()))
 
-    def clients_on(self, machine: str | None) -> set[str] | None:
-        """The coding clients the stream nodes on this machine have installed (node/src/clients.rs), or None when
+    def harnesses_on(self, machine: str | None) -> set[str] | None:
+        """The harnesses the stream nodes on this machine have installed (node/src/harnesses.rs), or None when
         none is on the stream."""
-        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine]
+        said = [n.harnesses for n in list(self.nodes.values()) if machine and n.machine == machine]
         return {c["id"] for cs in said for c in cs} if said else None
 
-    def clients_of(self, machine: str | None) -> list[dict] | None:
-        """clients_on, each as its node says it ({id, version, how}): None when none is on the stream."""
-        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine]
+    def harnesses_of(self, machine: str | None) -> list[dict] | None:
+        """harnesses_on, each as its node says it ({id, version, how}): None when none is on the stream."""
+        said = [n.harnesses for n in list(self.nodes.values()) if machine and n.machine == machine]
         return [c for cs in said for c in cs] if said else None
 
     def kinds_on(self, machine: str | None) -> set[str]:
@@ -200,8 +200,8 @@ def _extensions(value) -> list[dict]:
             for e in (value or []) if isinstance(e, dict) and e.get("id")][:MAX_EXTENSIONS]
 
 
-def _clients(value) -> list[dict]:
-    """A node's clients as it said them: a protocol-2 hello and update always do, if only as none."""
+def _harnesses(value) -> list[dict]:
+    """A node's harnesses as it said them: a protocol-2 hello and update always do, if only as none."""
     if not isinstance(value, list):
         return []
     return [{"id": str(c["id"])[:32], "version": str(c.get("version") or "")[:32], "how": str(c.get("how") or "")[:16]}
@@ -572,7 +572,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
-                    clients=_clients(hello.get("clients")), send=send, bound=bound, workspace_id=workspace_id)
+                    harnesses=_harnesses(hello.get("harnesses")), send=send, bound=bound, workspace_id=workspace_id)
         if _settings(node, hello):
             await settings_said(node)
         streams.nodes[conn_id] = node
@@ -585,7 +585,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             def missing_installs() -> list[int]:
                 conn = db.connect(db_path)
                 try:
-                    has = {e["id"] for e in node.extensions} | {c["id"] for c in node.clients or []}
+                    has = {e["id"] for e in node.extensions} | {c["id"] for c in node.harnesses or []}
                     # one that drives an app goes where its last heartbeat said it's detected (none yet: on the next)
                     return ext_scope.connected(conn, workspace_id, node.machine, has,
                                                ext_scope.detected_on(conn, p.name))
@@ -848,8 +848,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                         node.kinds = _kinds(msg.get("kinds"))
                     if "extensions" in msg:
                         node.extensions = _extensions(msg.get("extensions"))
-                    if "clients" in msg:
-                        node.clients = _clients(msg.get("clients"))
+                    if "harnesses" in msg:
+                        node.harnesses = _harnesses(msg.get("harnesses"))
                     if _settings(node, msg):                 # its node.toml or keep-awake changed (MB-782)
                         await settings_said(node)
                     nodes_changed(node.workspace_id)

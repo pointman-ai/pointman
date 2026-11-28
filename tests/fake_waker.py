@@ -18,15 +18,15 @@ from tests.test_server import make_token
 from tests.stream_wire import Typed
 
 KINDS = ["agent.wake", "agent.prompt", "agent.stop", "agent.run", "spawn", "despawn", "rename_agent"]
-CLIENTS = ("claude", "codex")      # spawning.TYPES: both clients core knows, unless a test says otherwise
+HARNESSES = ("claude", "codex")      # spawning.TYPES: both harnesses core knows, unless a test says otherwise
 
 
 class FakeNode:
     """A node on core's stream for one machine. Commands come in on a thread of their own; take() hands
     them out by kind and does what the Rust node does when it gets one."""
 
-    def __init__(self, http, headers, data, machine="studio", kinds=KINDS, clients: tuple[str, ...] = CLIENTS):
-        """`clients`: the coding clients it says it has (node/src/clients.rs), as a protocol-2 node always does."""
+    def __init__(self, http, headers, data, machine="studio", kinds=KINDS, harnesses: tuple[str, ...] = HARNESSES):
+        """`harnesses`: the harnesses it says it has (node/src/harnesses.rs), as a protocol-2 node always does."""
         self.http, self.headers, self.data, self.machine, self.kinds = http, headers, data, machine, kinds
         self.got: queue.Queue = queue.Queue()
         self.held: list[dict] = []           # taken from the stream, not yet asked for
@@ -35,15 +35,15 @@ class FakeNode:
         self.ws = Typed(self._ws.__enter__())       # protocol 2: stream.proto's frames (tests/stream_wire.py)
         self.ws.send_json({"t": "hello", "protocol": 2, "node": f"{machine}-rs", "machine": machine,
                            "version": "0.1.0", "kinds": kinds,
-                           "clients": [{"id": n, "version": "", "how": "cask"} for n in clients]})
+                           "harnesses": [{"id": n, "version": "", "how": "cask"} for n in harnesses]})
         assert self.ws.receive_json()["t"] == "welcome"
         threading.Thread(target=self._read, daemon=True).start()
 
-    def say_clients(self, clients: list[str]) -> None:
-        """The clients installed here changed (`pm add codex`): an update says which, with all it offers, as the
+    def say_harnesses(self, harnesses: list[str]) -> None:
+        """The harnesses installed here changed (`pm add codex`): an update says which, with all it offers, as the
         node's does (an update is the whole offer)."""
-        self.ws.send_json({"t": "update", "kinds": self.kinds, "clients": [{"id": n, "version": "1.0.0", "how": "pointman"}
-                                                                           for n in clients]})
+        self.ws.send_json({"t": "update", "kinds": self.kinds, "harnesses": [{"id": n, "version": "1.0.0", "how": "pointman"}
+                                                                           for n in harnesses]})
 
     def _read(self):
         while True:
@@ -133,17 +133,17 @@ class FakeNode:
         return f"requests {jobs}; core_wakes {wakes}; held {[c['kind'] for c in self.held]}"
 
 
-def on_node(data, handle: str, machine: str = "studio", folder: str | None = None, client: str = "claude",
+def on_node(data, handle: str, machine: str = "studio", folder: str | None = None, harness: str = "claude",
             model: str | None = None, **settings) -> None:
     """An agent woken on `machine`, as core keeps it once the Rust node has set it up (spawning.ready): on
-    the wake list, with its folder, client and model in core's registry; `settings` (behaviors, limits,
+    the wake list, with its folder, harness and model in core's registry; `settings` (behaviors, limits,
     resident, …) as a person sets them in the apps."""
     conn = db.connect(data / "board.db")
     try:
         with db.transaction(conn):
             mid = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
             conn.execute("UPDATE members SET wake = 1, wake_machine_id = ? WHERE id = ?", (names.machine_number(conn, machine), mid))
-            agent_registry.from_spawn(conn, mid, machine, folder or f"~/{handle}", client, model)
+            agent_registry.from_spawn(conn, mid, machine, folder or f"~/{handle}", harness, model)
             if settings:
                 row = agent_registry.check(settings)
                 conn.execute(f"UPDATE agent_settings SET {', '.join(f'{k} = ?' for k in row)} WHERE member_id = ?",

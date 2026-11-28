@@ -129,13 +129,13 @@ fn reply(r: &str) -> (u16, Value) {
 }
 
 #[test]
-fn spawn_uses_the_catalogue_for_a_client_installed_only_on_a_remote_node() {
+fn spawn_uses_the_catalogue_for_a_harness_installed_only_on_a_remote_node() {
     let core = Core::start(vec![
         me(),
         (
             200,
             json!({"extensions": [
-                {"id": "grok", "kind": "KIND_CLIENT"},
+                {"id": "grok", "kind": "KIND_HARNESS"},
                 {"id": "docs", "kind": "KIND_EXTENSION"}
             ]}),
         ),

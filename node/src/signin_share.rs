@@ -1,11 +1,11 @@
-//! A client's sign-in, shared by every machine it's on (AGC-93; James, thread 73497 [75335]: "the sign in should be
-//! shared across all nodes"). Before a wake of a client whose manifest names `[client.sign_in] files`, the node
-//! compares each file in the machine's home with the vault's `<client>.signin` (its `n`th file: `.signin.<n>`):
+//! A harness's sign-in, shared by every machine it's on (AGC-93; James, thread 73497 [75335]: "the sign in should be
+//! shared across all nodes"). Before a wake of a harness whose manifest names `[harness.sign_in] files`, the node
+//! compares each file in the machine's home with the vault's `<harness>.signin` (its `n`th file: `.signin.<n>`):
 //!
 //! - signed in here since it last looked (the file's sign-in changed), it stores the file as the next version,
-//!   sealed to every machine the client is on (core's POST /v1/node/signins);
+//!   sealed to every machine the harness is on (core's POST /v1/node/signins);
 //! - signed in on another machine (the vault's version is newer), it writes that version into the machine's home,
-//!   owner-only, through a temp file and a rename, so a running client never reads half a file;
+//!   owner-only, through a temp file and a rename, so a running harness never reads half a file;
 //! - the same sign-in on both, it only notes so (the stop-gap copy a helper wrote; an access token refreshed).
 //!
 //! What counts as the sign-in is the manifest's `key`, a dotted JSON field (agy: `token.refresh_token`), so a token
@@ -72,12 +72,12 @@ pub fn decide(local: Option<&str>, vault: Option<(i64, &str)>, seen: Option<&See
     }
 }
 
-/// The vault item for a client's `n`th sign-in file, as core names it.
-pub fn item(client: &str, n: usize) -> String {
+/// The vault item for a harness's `n`th sign-in file, as core names it.
+pub fn item(harness: &str, n: usize) -> String {
     if n == 0 {
-        format!("{client}.signin")
+        format!("{harness}.signin")
     } else {
-        format!("{client}.signin.{n}")
+        format!("{harness}.signin.{n}")
     }
 }
 
@@ -140,7 +140,7 @@ async fn core(
     Ok((r.status, v))
 }
 
-/// Each of a client's sign-in files, in step with the vault. Never fails a wake: what goes wrong is logged, and
+/// Each of a harness's sign-in files, in step with the vault. Never fails a wake: what goes wrong is logged, and
 /// the run goes ahead with what the machine has.
 #[allow(clippy::too_many_arguments)]
 pub async fn sync(
@@ -149,7 +149,7 @@ pub async fn sync(
     machine: &str,
     home: &Path,
     state: &Path,
-    client: &str,
+    harness: &str,
     files: &[String],
     key: Option<&str>,
 ) {
@@ -157,8 +157,8 @@ pub async fn sync(
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE.lock().await;
     for (n, file) in files.iter().enumerate() {
-        let name = item(client, n);
-        if let Err(e) = sync_one(stream, vault, machine, &home.join(file), state, client, n, &name, key).await {
+        let name = item(harness, n);
+        if let Err(e) = sync_one(stream, vault, machine, &home.join(file), state, harness, n, &name, key).await {
             warn!("sign-in {name}: {e}");
         }
     }
@@ -171,7 +171,7 @@ async fn sync_one(
     machine: &str,
     path: &Path,
     state: &Path,
-    client: &str,
+    harness: &str,
     n: usize,
     name: &str,
     key: Option<&str>,
@@ -187,14 +187,14 @@ async fn sync_one(
             let sealed = got.get("sealed").and_then(Value::as_str).ok_or("core gave no seal")?;
             let bytes = pointman_vault::unseal(sealed, &mk, id).map_err(|e| format!("opening it: {e}"))?;
             // the vault's whole-file kind only: anything else (a value, as `secrets add` without --file keeps)
-            // would overwrite the sign-in with something no client reads
+            // would overwrite the sign-in with something no harness reads
             let (_, data) = pointman_vault::file_bytes(&bytes)
                 .map_err(|e| format!("the vault's isn't a whole file ({e}), so this machine's is left as it is"))?;
             let text = String::from_utf8(data).map_err(|_| "it isn't text".to_string())?;
             Some((got.get("version").and_then(Value::as_i64).unwrap_or(0), text))
         }
         404 => None,
-        // 403: core doesn't have the client here yet (node health), so it can't share it: nothing to do
+        // 403: core doesn't have the harness here yet (node health), so it can't share it: nothing to do
         403 => return Ok(()),
         s => return Err(format!("core answered {s}")),
     };
@@ -215,7 +215,7 @@ async fn sync_one(
         }
         Some(Step::Store) => {
             let text = local.unwrap();
-            let v = store(stream, machine, client, n, path, &text).await?;
+            let v = store(stream, machine, harness, n, path, &text).await?;
             info!("sign-in {name}: this machine's, stored as version {v}");
             save(state, name, &Seen { version: v, key: key_of(&text, key) })
         }
@@ -231,8 +231,8 @@ fn file_payload(path: &Path, text: &str) -> Vec<u8> {
 }
 
 /// This machine's sign-in file as the item's next version, sealed to each machine core names.
-async fn store(stream: &Stream, machine: &str, client: &str, n: usize, path: &Path, text: &str) -> Result<i64, String> {
-    let body = json!({"machine": machine, "client": client, "file": n});
+async fn store(stream: &Stream, machine: &str, harness: &str, n: usize, path: &Path, text: &str) -> Result<i64, String> {
+    let body = json!({"machine": machine, "harness": harness, "file": n});
     let (status, made) = core(stream, "POST", "/v1/node/signins", Map::new(), Some(body)).await?;
     if status >= 300 {
         return Err(format!("core wouldn't store it ({status}): {}", made.get("detail").unwrap_or(&Value::Null)));
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn a_written_sign_in_is_whole_and_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("pm-signin-share-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join(".gemini/antigravity-cli/antigravity-oauth-token");
@@ -332,11 +332,11 @@ mod tests {
     }
 
     /// A wake's sign-in sync, through core: this machine's first sign-in goes up, sealed; another machine's newer one
-    /// comes down (core's `secret` is a number); a client core hasn't here does nothing; and once its owner revokes it
+    /// comes down (core's `secret` is a number); a harness core hasn't here does nothing; and once its owner revokes it
     /// (gone from the vault, the same sign-in still here), nothing goes up again.
     #[tokio::test]
     async fn a_wake_stores_a_new_sign_in_takes_a_newer_one_and_keeps_to_a_revoke() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("pm-signin-sync-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (home, state) = (dir.join("home"), dir.join("state"));
@@ -364,7 +364,7 @@ mod tests {
             ("PUT", "/v1/node/signins/sec_5/seals", 200, json!({"item": "antigravity.signin", "version": 1})),
         ];
         let ((), sent) = tokio::join!(wake!(), core_says(&mut rx, &stream, calls));
-        assert_eq!(sent[1], json!({"machine": "studio", "client": "antigravity", "file": 0}));
+        assert_eq!(sent[1], json!({"machine": "studio", "harness": "antigravity", "file": 0}));
         let sealed = sent[2]["seals"][0]["sealed"].as_str().unwrap();
         assert_eq!(sent[2]["seals"][0]["machine"], "studio");
         let opened = pointman_vault::unseal(sealed, &mk, 5).unwrap();
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(seen(), Some(Seen { version: 2, key: key_of(&newer, key) }));
         assert!(rx.try_recv().is_err());
 
-        // 403, core hasn't the client here: nothing
+        // 403, core hasn't the harness here: nothing
         let ((), _) = tokio::join!(wake!(), core_says(&mut rx, &stream, vec![("GET", get, 403, json!({}))]));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         assert!(rx.try_recv().is_err());

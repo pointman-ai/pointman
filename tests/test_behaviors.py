@@ -16,23 +16,23 @@ summary = "How to work, after Andrej Karpathy's notes on coding agents."
 
 [behavior]
 skill = "SKILL.md"
-{clients}
+{harnesses}
 """
 
 
 def test_a_behaviour_is_an_extension_with_guidance_and_no_process():
-    m = parse(MANIFEST.format(clients=""))
-    assert m.behavior.skill == "SKILL.md" and m.behavior.clients == ["claude", "codex", "gemini"]
+    m = parse(MANIFEST.format(harnesses=""))
+    assert m.behavior.skill == "SKILL.md" and m.behavior.harnesses == ["claude", "codex", "gemini"]
     assert not m.service and m.guidance_only          # installed on nodes, unlike GitHub, which runs in core
     with pytest.raises(ManifestError, match="guidance only"):
-        parse(MANIFEST.format(clients="") + '\n[[files]]\nextensions = [".md"]\n')
+        parse(MANIFEST.format(harnesses="") + '\n[[files]]\nextensions = [".md"]\n')
     with pytest.raises(ManifestError, match="skill"):
-        parse(MANIFEST.format(clients="").replace('"SKILL.md"', '"../../.ssh/id.md"'))
+        parse(MANIFEST.format(harnesses="").replace('"SKILL.md"', '"../../.ssh/id.md"'))
     with pytest.raises(ManifestError, match="inside the package"):
-        parse(MANIFEST.format(clients='files = ["../../.ssh"]'))
-    assert parse(MANIFEST.format(clients='clients = ["cursor"]')).behavior.clients == ["cursor"]
-    with pytest.raises(ManifestError, match="clients"):
-        parse(MANIFEST.format(clients='clients = ["bad/client"]'))
+        parse(MANIFEST.format(harnesses='files = ["../../.ssh"]'))
+    assert parse(MANIFEST.format(harnesses='harnesses = ["cursor"]')).behavior.harnesses == ["cursor"]
+    with pytest.raises(ManifestError, match="harnesses"):
+        parse(MANIFEST.format(harnesses='harnesses = ["bad/harness"]'))
 
 
 @pytest.mark.parametrize("form", [False, True])
@@ -54,7 +54,7 @@ item = "karpathy.key"
 secrets = ["karpathy.key"]
 '''
     with pytest.raises(ManifestError, match="need a process"):
-        parse(MANIFEST.format(clients="") + command)
+        parse(MANIFEST.format(harnesses="") + command)
 
 
 RESOLVE = """[extension]
@@ -84,15 +84,15 @@ def test_a_process_may_carry_a_behaviour_and_stays_a_process():
     assert m.run is not None and m.behavior.skill == "SKILLS.md" and m.behavior.files == ["skills"]
     assert not m.guidance_only and not m.service
     assert marketplace.kind_of(m, "pointman-ai/pointman-resolve")[0] == "process"
-    assert marketplace.kind_of(parse(MANIFEST.format(clients="")), "jamescalam/pointman-karpathy")[0] == "behavior"
+    assert marketplace.kind_of(parse(MANIFEST.format(harnesses="")), "jamescalam/pointman-karpathy")[0] == "behavior"
     # with [run], file types too (a behaviour alone may not have them)
     typed = parse(RESOLVE + '\n[[files]]\nextensions = [".drp"]\nopen_with = "DaVinci Resolve"\n')
     assert typed.files[0].extensions == [".drp"]
-    with pytest.raises(ManifestError, match="a client stands alone"):
-        parse(RESOLVE + '\n[client]\nbinaries = ["codex"]\nprotocol = "codex-exec"\n'
-                        '[client.install]\nfrom = "native"\n')
+    with pytest.raises(ManifestError, match="a harness stands alone"):
+        parse(RESOLVE + '\n[harness]\nbinaries = ["codex"]\nprotocol = "codex-exec"\n'
+                        '[harness.install]\nfrom = "native"\n')
     with pytest.raises(ManifestError, match="a profile is an agent"):
-        parse(RESOLVE + '\n[agent]\npersona = "AGENT.md"\nclients = ["claude"]\ndescription = "Edits."\n')
+        parse(RESOLVE + '\n[agent]\npersona = "AGENT.md"\nharnesses = ["claude"]\ndescription = "Edits."\n')
     with pytest.raises(ManifestError, match="inside the package"):
         parse(RESOLVE.replace('files = ["skills"]', 'files = ["../skills"]'))
 
@@ -100,13 +100,13 @@ def test_a_process_may_carry_a_behaviour_and_stays_a_process():
 def test_a_behaviours_rules_reach_every_run_and_are_checked_as_a_grant_is():
     """`[permissions] rules` beside `[behavior]` (a CLI's commands, which its guidance says to use): the node adds
     them to every run's --allowedTools, so each is checked as create_permission checks one."""
-    m = parse(MANIFEST.format(clients="") + '\n[permissions]\nrules = ["Bash(spacesheep:*)", " mcp__linear__get_issue"]\n')
+    m = parse(MANIFEST.format(harnesses="") + '\n[permissions]\nrules = ["Bash(spacesheep:*)", " mcp__linear__get_issue"]\n')
     assert m.permissions.rules == ["Bash(spacesheep:*)", "mcp__linear__get_issue"]
-    assert parse(MANIFEST.format(clients="")).permissions.rules == []
+    assert parse(MANIFEST.format(harnesses="")).permissions.rules == []
     for bad, why in [("Bash(*)", "every command"), ("Bash(pointman post:*)", "Pointman's own"), ("Bash", "every command"),
                      ("Cursor(x)", "isn't a tool"), ("Bash(sudo rm:*)", "another user"), ("--yolo", "permission rule")]:
         with pytest.raises(ManifestError, match=why):
-            parse(MANIFEST.format(clients="") + f'\n[permissions]\nrules = ["{bad}"]\n')
+            parse(MANIFEST.format(harnesses="") + f'\n[permissions]\nrules = ["{bad}"]\n')
 
 
 def test_spacesheep_is_a_behaviour_with_its_cli():

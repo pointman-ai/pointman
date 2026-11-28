@@ -2,12 +2,12 @@
 //! (user scope, and the agents' folders'), Codex's and Gemini CLI's, and the person's claude.ai
 //! connectors (connectors.py's `states`).
 //!
-//! - **Parts:** each server as its client starts it, the board's own left out (the node reports itself
+//! - **Parts:** each server as its harness starts it, the board's own left out (the node reports itself
 //!   and its extensions). Claude Code holds its OAuth servers' sign-ins, so `claude mcp get` says whether
 //!   one is signed in, run from the folder it's set for; Codex says so in `codex mcp list --json`; Gemini
 //!   CLI can't without connecting, so its are `unknown`. One pinned to a version (`npx pkg@1.2`,
 //!   `uvx pkg==1.2`) needs an update when its registry has a newer one.
-//! - **Fixes:** auth says how to sign in on this machine; update moves the pin where the client keeps it
+//! - **Fixes:** auth says how to sign in on this machine; update moves the pin where the harness keeps it
 //!   (Claude Code's through `claude mcp`, since every session rewrites ~/.claude.json; Codex's
 //!   config.toml and Gemini's settings.json edited in place, the rest of each kept). A connector is
 //!   connected again on claude.ai.
@@ -38,7 +38,7 @@ const CONNECT_URL: &str = "https://claude.ai/settings/connectors";
 static NPM_PIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(@?[^@\s]+)(@)(\d[\w.+-]*)$").unwrap());
 static PYPI_PIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_.-]+)(==|@)(\d[\w.+-]*)$").unwrap());
 
-/// One server in a client's config (health.py's dicts).
+/// One server in a harness's config (health.py's dicts).
 #[derive(Clone, Debug)]
 struct Server {
     id: String,
@@ -46,8 +46,8 @@ struct Server {
     /// As Claude Code's config has it: `{command, args}` or `{url}`.
     server: Value,
     /// claude, codex or gemini.
-    client: &'static str,
-    /// Where its client starts it from: home, or the agent folder it's set for.
+    harness: &'static str,
+    /// Where its harness starts it from: home, or the agent folder it's set for.
     cwd: PathBuf,
     /// The file it's set in, as people read it (`~/.claude.json`).
     file: String,
@@ -66,7 +66,7 @@ impl Server {
         id: String,
         name: &str,
         server: &Value,
-        client: &'static str,
+        harness: &'static str,
         cwd: PathBuf,
         path: PathBuf,
         file: String,
@@ -75,7 +75,7 @@ impl Server {
             id,
             name: name.into(),
             server: server.clone(),
-            client,
+            harness,
             cwd,
             file,
             path,
@@ -87,8 +87,8 @@ impl Server {
     }
 }
 
-fn client_name(client: &str) -> &'static str {
-    match client {
+fn harness_name(harness: &str) -> &'static str {
+    match harness {
         "codex" => "Codex",
         "gemini" => "Gemini CLI",
         _ => "Claude Code",
@@ -246,7 +246,7 @@ fn read_codex(text: &str, env: &Env) -> Vec<Server> {
     out
 }
 
-// ------------------------------------------------------------------------------- each client's servers
+// ------------------------------------------------------------------------------- each harness's servers
 
 /// The agents' folders that are there, each once.
 fn folders(env: &Env) -> Vec<PathBuf> {
@@ -446,9 +446,9 @@ fn codex_part(env: &Env, s: &Server) -> Part {
     }
 }
 
-/// A Codex or Gemini server's part: what its client says, named for it.
+/// A Codex or Gemini server's part: what its harness says, named for it.
 fn config_part(env: &Env, s: &Server, state: &str, needs: Vec<&str>, why: Option<String>) -> Part {
-    let title = if s.client == "codex" { "Codex" } else { "Gemini" };
+    let title = if s.harness == "codex" { "Codex" } else { "Gemini" };
     part(env, s, format!("{} ({title})", s.name), state, needs, why)
 }
 
@@ -487,29 +487,29 @@ pub fn fix(env: &Env, pid: &str, action: &str, _person: Option<&str>) -> Fixed {
     if !ACTIONS.contains(&action) {
         return Err(format!("no action '{action}': update, auth or restart"));
     }
-    let client = if pid.starts_with("mcp/codex/") {
+    let harness = if pid.starts_with("mcp/codex/") {
         "codex"
     } else if pid.starts_with("mcp/gemini/") {
         "gemini"
     } else {
         "claude"
     };
-    let found = match client {
+    let found = match harness {
         "codex" => codex_servers(env),
         "gemini" => gemini_servers(env),
         _ => claude_servers(env),
     };
     let name = pid.strip_prefix("mcp/").unwrap_or(pid);
     let Some(s) = found.into_iter().find(|s| s.id == pid) else {
-        if client == "claude" && is_connector(name) {
+        if harness == "claude" && is_connector(name) {
             return connector_fix(env, name, action);
         }
-        return Err(format!("no MCP server '{name}' in {}'s config on {}", client_name(client), env.machine));
+        return Err(format!("no MCP server '{name}' in {}'s config on {}", harness_name(harness), env.machine));
     };
     match action {
         "auth" => {
             let (w, n) = (where_(env, &s), &s.name);
-            let how = match client {
+            let how = match harness {
                 "codex" => format!("run `codex mcp login {n}`"),
                 "gemini" => format!("run /mcp auth {n} in Gemini CLI{w}"),
                 _ => format!("run /mcp in Claude Code{w} and pick {n}"),
@@ -541,7 +541,7 @@ fn update(env: &Env, s: &Server) -> Fixed {
         return Ok((format!("{} stays at {}@{}: nothing newer is out", s.name, p.package, p.version), None));
     };
     let server = repinned(&s.server, &p, &latest);
-    match s.client {
+    match s.harness {
         "codex" => repin_codex(env, s, &p, &server)?,
         "gemini" => repin_gemini(s, &server)?,
         _ => repin_claude(env, s, &server)?,
@@ -935,7 +935,7 @@ mod tests {
             "Sign in on studio: run /mcp auth spark in Gemini CLI in ~/spark"
         );
 
-        // an update changes only the version, where the client keeps it, and the file keeps its mode
+        // an update changes only the version, where the harness keeps it, and the file keeps its mode
         let (msg, _) = fix(&env, "mcp/codex/time", "update", None).unwrap();
         assert!(msg.starts_with("time: mcp-server-time 1.9.0 → 2.0.1 in ~/.codex/config.toml"), "{msg}");
         assert_eq!(std::fs::read_to_string(&env.codex_config).unwrap(), toml.replace("1.9.0", "2.0.1"));
