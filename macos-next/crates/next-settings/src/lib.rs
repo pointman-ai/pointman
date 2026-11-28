@@ -679,6 +679,13 @@ impl SettingsView {
                 self.list.scroll_to(ListOffset { item_ix: h, offset_in_item: space });
             }
         }
+        // a row the list hasn't laid out yet counts as no height to `scroll_to_reveal_item`, so one far below the
+        // top (a jump to it, or a page longer than the window) stayed out of sight: put its section's head at the top
+        // instead, and the next frame's measure keeps it in view
+        if ix > top.item_ix && self.list.bounds_for_item(ix).is_none() {
+            self.list.scroll_to(ListOffset { item_ix: from, offset_in_item: px(0.) });
+            return;
+        }
         self.list.scroll_to_reveal_item(ix);
     }
 
