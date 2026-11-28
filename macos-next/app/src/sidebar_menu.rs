@@ -327,10 +327,8 @@ impl Root {
             Scope::Alerts(_) => {
                 let mut items: Vec<(String, &'static str, bool)> =
                     self.lists.alert_items.iter().zip(tw::ALERT_RUNS).map(|(a, run)| (tw::alert_line(a), run, false)).collect();
-                if let Some(last) = items.last_mut() {
-                    last.2 = true;
-                }
-                items.push(("Open Channel".into(), "side.open", false));
+                // a menu item's line goes over it: Open Channel's, under the posts (its still had it over the last post)
+                items.push(("Open Channel".into(), "side.open", true));
                 items
             }
             _ => vec![],
@@ -854,6 +852,8 @@ mod tests {
         assert!(matches!(menu.scope, Scope::Alerts(_)), "{:?}", menu.scope);
         assert!(items.len() >= 3 && items.len() <= tw::ALERT_ROWS + 1, "{items:?}");
         assert_eq!(items.last().map(|i| i.0.as_str()), Some("Open Channel"));
+        // the menu's one line is over Open Channel, under the posts
+        assert_eq!(items.iter().filter(|i| i.2).map(|i| i.0.as_str()).collect::<Vec<_>>(), ["Open Channel"]);
         assert!(items.iter().all(|(w, _, _)| w.chars().count() <= tw::ALERT_CHARS && (w == "Open Channel" || w.contains(": "))), "{items:?}");
         let run = items[0].1;
         root.update_in(cx, |r, window, cx| r.side_menu_run(&menu.scope, run, window, cx));
