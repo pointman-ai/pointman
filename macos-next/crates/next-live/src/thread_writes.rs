@@ -214,9 +214,6 @@ pub(crate) fn find_mention(shared: &Arc<Shared>, client: &Client, channel: &str)
     });
 }
 
-/// The most pages of unread mentions read for a badge's menu (200 each).
-const MENTION_PAGES: usize = 10;
-
 /// Asks core for the posts behind a channel's badge (VEL-200): its unread mentions of you (each read for its author
 /// and words, at once), else its newest posts by others, as many as it has new; what they come to waits in
 /// `Kept::alerts`.
@@ -232,24 +229,31 @@ pub(crate) fn find_alerts(shared: &Arc<Shared>, client: &Client, channel: &str, 
     send_work(shared, client, Work::Run {
         run: Box::new(move |_, c| {
             let posts: Vec<pb::Post> = if mentions {
-                // core's are oldest first: every page, then the newest (sheepgpt [80580]: one page of 50 left the
-                // newest out), at most MENTION_PAGES of them
-                let mut ids: Vec<String> = vec![];
+                // core's are oldest first: every page to the last, keeping only the newest `most` (sheepgpt [80580],
+                // [80588]: a cap on pages left the newest out); a cursor core gives twice ends it
+                let mut kept: std::collections::VecDeque<String> = std::collections::VecDeque::with_capacity(most + 1);
                 let mut after: Option<String> = None;
-                for _ in 0..MENTION_PAGES {
+                loop {
                     let mut page = json!({"limit": 200});
                     if let Some(a) = &after {
                         page["after"] = json!(a);
                     }
                     let got: Value = call(c, "ListUnreadMentions", json!({"channel": {"id": ch}, "page": page}))?;
-                    ids.extend(got.get("unreadMentions").and_then(Value::as_array).into_iter().flatten()
-                        .filter_map(|m| m.pointer("/post/id").and_then(Value::as_str).map(str::to_string)));
-                    after = got.pointer("/page/next").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string);
-                    if after.is_none() {
+                    for id in got.get("unreadMentions").and_then(Value::as_array).into_iter().flatten()
+                        .filter_map(|m| m.pointer("/post/id").and_then(Value::as_str))
+                    {
+                        kept.push_back(id.to_string());
+                        if kept.len() > most {
+                            kept.pop_front();
+                        }
+                    }
+                    let next = got.pointer("/page/next").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string);
+                    if next.is_none() || next == after {
                         break;
                     }
+                    after = next;
                 }
-                let ids: Vec<String> = ids.into_iter().rev().take(most).collect();
+                let ids: Vec<String> = kept.into_iter().rev().collect();
                 std::thread::scope(|s| {
                     let reads: Vec<_> = ids.iter().map(|id| {
                         let c = c.clone();
@@ -536,13 +540,15 @@ mod tests {
     fn a_badges_mentions_are_every_page_newest_first() {
         let (url, _) = next_device::stand_in::core(move |method, path, _| {
             let (route, query) = path.split_once('?').unwrap_or((path, ""));
-            let ch = json!({"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning", "joined": true, "mentions": 3});
+            let ch = json!({"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning", "joined": true, "mentions": 12});
             let mention = |n: u32| json!({"post": {"id": format!("post_{n}")}, "channel": {"id": "ch_3"}});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [ch]})),
-                ("GET", r) if r.ends_with("/mentions") && query.contains("cur_2") => (200, json!({"unreadMentions": [mention(3)]})),
-                ("GET", r) if r.ends_with("/mentions") => (200, json!({"unreadMentions": [mention(1), mention(2)], "page": {"next": "cur_2"}})),
+                // 12 over three pages, oldest first: the menu wants the newest 9, the last page's included
+                ("GET", r) if r.ends_with("/mentions") && query.contains("cur_8") => (200, json!({"unreadMentions": (9..=12).map(mention).collect::<Vec<_>>()})),
+                ("GET", r) if r.ends_with("/mentions") && query.contains("cur_4") => (200, json!({"unreadMentions": (5..=8).map(mention).collect::<Vec<_>>(), "page": {"next": "cur_8"}})),
+                ("GET", r) if r.ends_with("/mentions") => (200, json!({"unreadMentions": (1..=4).map(mention).collect::<Vec<_>>(), "page": {"next": "cur_4"}})),
                 ("GET", r) if r.contains("/posts/post_") => {
                     let id = r.rsplit('/').next().unwrap();
                     (200, json!({"post": {"id": id, "author": {"id": "mem_2", "name": "shipwright"},
@@ -559,8 +565,9 @@ mod tests {
             got.is_some()
         });
         let got = got.unwrap().expect("found");
-        assert_eq!(got.iter().map(|a| a.post.as_str()).collect::<Vec<_>>(), ["post_3", "post_2", "post_1"], "every page, newest first");
-        assert_eq!((got[0].author.as_str(), got[0].words.as_str()), ("shipwright", "words of post_3"));
+        let want: Vec<String> = (4..=12).rev().map(|n| format!("post_{n}")).collect();
+        assert_eq!(got.iter().map(|a| a.post.clone()).collect::<Vec<_>>(), want, "every page, the newest 9, newest first");
+        assert_eq!((got[0].author.as_str(), got[0].words.as_str()), ("shipwright", "words of post_12"));
     }
 
     #[test]
