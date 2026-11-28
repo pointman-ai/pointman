@@ -91,17 +91,12 @@ impl Look {
         gpui::rgba((v << 8) | 0xff)
     }
 
-    /// whether the backdrop shows through it (TerminalLook.seeThrough): then GPUI fills only the slot round the
-    /// terminal, at the opacity, and Ghostty its own frame at the same, so the two don't add up to a darker one
+    /// whether the backdrop shows through it (TerminalLook.seeThrough): then only Ghostty fills its slot, at the
+    /// opacity, its padding the inset round the text
     pub fn see_through(&self) -> bool {
         self.opacity < 1.
     }
 
-    /// the slot round the terminal as GPUI fills it: the terminal's colour at its opacity (Looks.swift's
-    /// terminalBackground)
-    pub fn margin_rgba(&self) -> gpui::Rgba {
-        gpui::Rgba { a: self.opacity as f32, ..self.background_rgba() }
-    }
 }
 
 /// the settings' `[terminal] option_as_meta` as Ghostty's macos-option-as-alt says it
@@ -131,7 +126,7 @@ fn over(top: gpui::Rgba, below: gpui::Rgba) -> gpui::Rgba {
 pub fn config_text(look: &Look) -> String {
     let mut t = format!(
         "font-size = {}\nbackground = {}\nforeground = {}\ncursor-color = {}\ncursor-style = block\n\
-         window-padding-x = 0\nwindow-padding-y = 0\nwindow-padding-balance = false\n\
+         window-padding-x = {pad}\nwindow-padding-y = {pad}\nwindow-padding-balance = false\n\
          macos-option-as-alt = {}\nconfirm-close-surface = false\nshell-integration = none\n\
          term = xterm-256color\nwindow-inherit-working-directory = false\n\
          keybind = clear\n\
@@ -140,7 +135,10 @@ pub fn config_text(look: &Look) -> String {
          keybind = shift+page_up=scroll_page_up\nkeybind = shift+page_down=scroll_page_down\n\
          keybind = super+home=scroll_to_top\nkeybind = super+end=scroll_to_bottom\n\
          background-opacity = {}\n",
-        look.font_size, look.background, look.foreground, look.cursor, look.option_as_alt, look.opacity
+        look.font_size, look.background, look.foreground, look.cursor, look.option_as_alt, look.opacity,
+        // Ghostty fills its whole slot, the inset round its text its own padding in its own colour: one fill, so no
+        // band where GPUI's ring and Ghostty's frame blended the same colour differently (VEL-206, James [80874])
+        pad = crate::INSET * 16.,
     );
     if let Some(f) = look.font_family.as_ref().filter(|f| !f.contains(['\n', '"'])) {
         t.push_str(&format!("font-family = \"{f}\"\n"));
@@ -324,8 +322,7 @@ mod tests {
         let t = config_text(&glass);
         assert!(t.contains("background-opacity = 0.6\n") && t.contains("background = #0a0600\n"), "{t}");
         assert_eq!(t.matches("background-opacity").count(), 1);
-        assert_eq!(glass.margin_rgba(), gpui::Rgba { a: 0.6, ..gpui::rgb(0x0a0600) });
-        assert_eq!(picked.margin_rgba(), gpui::rgb(0x0a0600), "solid: the slot as it's always been");
+        assert!(t.contains("window-padding-x = 8\nwindow-padding-y = 8\n"), "the inset round the text is Ghostty's own: {t}");
         // kept to 0.1–1, as AppConfig's
         assert_eq!(Look::with(&night, None, &s, 0.01).opacity, next_board::LEAST_OPACITY);
         assert_eq!(Look::with(&night, None, &s, 3.).opacity, 1.);
