@@ -1862,6 +1862,13 @@ pub trait Board {
     fn take_mention(&mut self, _thread: &str) -> Option<thread_writes::Found> {
         None
     }
+    /// Asks for the posts behind a channel's sidebar badge (VEL-200): its unread mentions of you (`mentions`, the red
+    /// @N), else its new posts (the blue N); newest first, at most ALERT_ROWS + 1
+    fn find_alerts(&mut self, _channel: &str, _mentions: bool) {}
+    /// What that came to, once; None while it's on its way (or nothing was asked)
+    fn take_alerts(&mut self, _channel: &str) -> Option<thread_writes::Alerts> {
+        None
+    }
     /// Closes an open task as done, not needed or a duplicate (TransitionTask {task, to: done, outcome, duplicate_of};
     /// task_close.rs), shown closed at once
     fn close_task(&mut self, _task: &str, _how: task_close::TaskClose) -> Result<(), String> {
@@ -4351,6 +4358,12 @@ impl Board for FixtureBoard {
     }
     fn take_mention(&mut self, thread: &str) -> Option<thread_writes::Found> {
         self.take_mention_now(thread)
+    }
+    fn find_alerts(&mut self, channel: &str, mentions: bool) {
+        self.find_alerts_now(channel, mentions)
+    }
+    fn take_alerts(&mut self, channel: &str) -> Option<thread_writes::Alerts> {
+        self.take_alerts_now(channel)
     }
     fn close_task(&mut self, task: &str, how: task_close::TaskClose) -> Result<(), String> {
         self.write_close(task, &how)

@@ -2135,7 +2135,7 @@ impl Root {
     /// (MainWindow.swift's `Label` rows and SidebarChannelRow: a channel is semibold and primary while it has something
     /// new, else quiet). `lead`: its icon column in from its picked row's edge, a `Label`'s or a channel's (Shell).
     #[allow(clippy::too_many_arguments)]
-    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: AnyElement, lead: f32, indent: u8, new: Option<bool>, mentions: u32) -> AnyElement {
+    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<AnyElement>, icon: AnyElement, lead: f32, indent: u8, new: Option<bool>) -> AnyElement {
         let (weight, color) = match new {
             Some(true) => (gpui::FontWeight::SEMIBOLD, p.text),
             Some(false) => (gpui::FontWeight::NORMAL, p.dim),
@@ -2144,12 +2144,14 @@ impl Root {
         base.pl(pt(lead + Shell::GROUP_INDENT * indent as f32))
             .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(icon))
             .child(div().flex_1().min_w_0().truncate().font_weight(weight).text_color(color).child(title.to_string()))
-            .when_some(badge, |d, n| {
-                // red "@N" for mentions of you, else red for what waits on you, else the accent for what's new
-                let text = if mentions > 0 { format!("@{mentions}") } else { format!("{n}") };
-                d.child(Self::count_badge(p, text, tone == Tone::NeedsYou || mentions > 0))
-            })
+            .children(badge)
             .into_any_element()
+    }
+
+    /// A sidebar row's count: red "@N" for mentions of you, else red for what waits on you, else the accent for what's new.
+    fn side_badge(p: &next_theme::Palette, n: u32, tone: Tone, mentions: u32) -> gpui::Div {
+        let text = if mentions > 0 { format!("@{mentions}") } else { format!("{n}") };
+        Self::count_badge(p, text, tone == Tone::NeedsYou || mentions > 0)
     }
 
     /// A row's mark in its 18 pt column: a project's key in its tile (ProjectBoard.swift ProjectKey), a DM's avatar
@@ -2319,10 +2321,36 @@ impl Root {
                 let mark = Self::side_mark(&p, icon, title, matches!(place, Place::Project(_)));
                 // a channel's or DM's row starts further left than a `Label`'s (SidebarChannelRow)
                 let lead = if matches!(place, Place::Channel(_)) { Shell::CHANNEL_LEAD } else { Shell::LABEL_LEAD };
-                Self::side_item(base, &p, title, *badge, *tone, mark, lead, *indent, *new, *mentions)
+                let count = badge.map(|n| Self::side_badge(&p, n, *tone, *mentions));
+                let count = match (count, place) {
+                    // a channel's badge opens what's behind it (VEL-200), not the channel: the row's click stops here.
+                    // Its hit area 24 pt high, with a hover.
+                    (Some(b), Place::Channel(_)) => {
+                        let hover = alpha(p.text, Fill::CHIP);
+                        Some(div()
+                            .id(("side-badge", i))
+                            .flex_none()
+                            .h(pt(24.))
+                            .px(pt(3.))
+                            .mr(pt(-3.))
+                            .flex()
+                            .items_center()
+                            .rounded(pt(Radius::CONTROL))
+                            .hover(move |s| s.bg(hover))
+                            .child(b)
+                            .on_click(cx.listener(move |r, _, _, cx| {
+                                cx.stop_propagation();
+                                r.badge_clicked(i, cx);
+                            }))
+                            .into_any_element())
+                    }
+                    (b, _) => b.map(IntoElement::into_any_element),
+                };
+                Self::side_item(base, &p, title, count, mark, lead, *indent, *new)
             }
             Row::Panel { title, badge, tone, icon, .. } => {
-                Self::side_item(base, &p, title, *badge, *tone, Self::side_mark(&p, icon, title, false), Shell::LABEL_LEAD, 0, None, 0)
+                let count = badge.map(|n| Self::side_badge(&p, n, *tone, 0).into_any_element());
+                Self::side_item(base, &p, title, count, Self::side_mark(&p, icon, title, false), Shell::LABEL_LEAD, 0, None)
             }
         }
     }

@@ -26,6 +26,7 @@ use next_ui::track;
 
 use super::sheets::Kind;
 use super::thread_writes::{RowMenu, Scope};
+use next_board::thread_writes as tw;
 use super::{A_SIDE_ROW, Root};
 
 /// Move to's submenu's node ids: the menu, its field, then its rows (the row menu's are 9_750..9_762)
@@ -241,10 +242,10 @@ impl Root {
             ("sidebar.delete", Some(t)) => self.side_delete(&t, window, cx),
             ("sidebar.move_up", Some(t)) => self.side_step(&t, -1),
             ("sidebar.move_down", Some(t)) => self.side_step(&t, 1),
+            // @: what its badge's click does (VEL-200)
             ("sidebar.mention", Some(Target::Channel(c))) => {
-                self.board.borrow_mut().find_mention(&c);
-                self.lists.mention = Some(c);
-                true
+                let at = self.side_row_point(self.cursor);
+                self.open_alerts(&c, at)
             }
             ("sidebar.move_to", Some(Target::Channel(c))) => {
                 let at = self.side_row_point(self.cursor);
@@ -256,6 +257,27 @@ impl Root {
         };
         cx.notify();
         done
+    }
+
+    /// A channel's badge clicked, or @ on its row (VEL-200, James [80520]): core finds the posts behind it, its unread
+    /// mentions of you while it shows @N, else its new posts; one opens, two or more are a menu at `at`
+    /// (`row_menu_frame`). False: it has no badge.
+    pub(super) fn open_alerts(&mut self, channel: &str, at: Point<Pixels>) -> bool {
+        let counts = self.board.borrow().channel(channel).map(|c| (c.mentions, c.unread));
+        let Some((mentions, unread)) = counts.filter(|(m, u)| *m > 0 || *u > 0) else { return false };
+        self.lists.menu = None;
+        self.board.borrow_mut().find_alerts(channel, mentions > 0);
+        self.lists.alerts = Some((channel.to_string(), at, if mentions > 0 { mentions } else { unread }));
+        true
+    }
+
+    /// The badge on sidebar row `i` clicked: its menu opens under the row.
+    pub(super) fn badge_clicked(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(Target::Channel(c)) = self.side_target_at(i) else { return };
+        self.cursor = i;
+        let at = self.side_row_point(i);
+        self.open_alerts(&c, at);
+        cx.notify();
     }
 
     /// Where a sidebar row's menu opens from the keys or VoiceOver: over its words.
@@ -301,6 +323,16 @@ impl Root {
                 channel_items(unread)
             }
             Scope::Group(_) => group_items(),
+            // the badge's posts, "name: message…" each, then Open Channel under a line
+            Scope::Alerts(_) => {
+                let mut items: Vec<(String, &'static str, bool)> =
+                    self.lists.alert_items.iter().zip(tw::ALERT_RUNS).map(|(a, run)| (tw::alert_line(a), run, false)).collect();
+                if let Some(last) = items.last_mut() {
+                    last.2 = true;
+                }
+                items.push(("Open Channel".into(), "side.open", false));
+                items
+            }
             _ => vec![],
         }
     }
@@ -310,6 +342,17 @@ impl Root {
         let target = match scope {
             Scope::Channel(c) => Target::Channel(c.clone()),
             Scope::Group(g) => Target::Group(g.clone()),
+            Scope::Alerts(c) => {
+                let items = std::mem::take(&mut self.lists.alert_items);
+                if let Some(a) = tw::alert_at(run).and_then(|i| items.get(i)) {
+                    self.open_link(&format!("pm:post:{}", a.post), cx);
+                } else if run == "side.open" {
+                    self.open_place(Place::Channel(c.clone()));
+                    self.area = super::Area::List;
+                }
+                cx.notify();
+                return;
+            }
             _ => return,
         };
         match (run, &target) {
@@ -789,6 +832,66 @@ mod tests {
                 })
                 .expect("a channel in no group")
         })
+    }
+
+    /// VEL-200 (James [80520]): a channel's badge opens what's behind it, not the channel: one post at once, two or more
+    /// as a menu of "name: message…" lines, short, then Open Channel; an item opens its post.
+    #[gpui::test]
+    fn a_badge_opens_its_post_or_a_short_menu_of_them(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx);
+        let i = root.read_with(cx, |r, _| {
+            r.rows.iter().position(|row| matches!(row, Row::Item { place: Place::Channel(_), badge: Some(_), .. })).expect("a channel with a badge")
+        });
+        root.update(cx, |r, cx| r.badge_clicked(i, cx));
+        draw(cx);
+        let menu = root.read_with(cx, |r, _| {
+            assert!(r.lists.alerts.is_none(), "found");
+            assert_ne!(r.status, tw::NO_ALERTS);
+            r.lists.menu.clone().map(|m| (m.clone(), r.side_menu_items(&m.scope)))
+        });
+        // one post: opened at once, no menu
+        let Some((menu, items)) = menu else { return };
+        assert!(matches!(menu.scope, Scope::Alerts(_)), "{:?}", menu.scope);
+        assert!(items.len() >= 3 && items.len() <= tw::ALERT_ROWS + 1, "{items:?}");
+        assert_eq!(items.last().map(|i| i.0.as_str()), Some("Open Channel"));
+        assert!(items.iter().all(|(w, _, _)| w.chars().count() <= tw::ALERT_CHARS && (w == "Open Channel" || w.contains(": "))), "{items:?}");
+        let run = items[0].1;
+        root.update_in(cx, |r, window, cx| r.side_menu_run(&menu.scope, run, window, cx));
+        draw(cx);
+        root.read_with(cx, |r, _| assert!(r.lists.menu.is_none() && r.lists.alert_items.is_empty(), "closed, its post opened"));
+    }
+
+    /// VEL-200 (sheepgpt [80580]): two alerts that read the same each open their own post, and the menu takes the keys:
+    /// ↓ moves its highlight, ↩ opens the highlighted post, Esc closes it.
+    #[gpui::test]
+    fn alike_alerts_open_their_own_post_from_the_keys(cx: &mut TestAppContext) {
+        let (root, cx, f) = window(cx);
+        let posts = f.borrow().posts("ch_17421");
+        assert!(posts.len() >= 2, "a channel with two posts");
+        let alike = |p: &next_board::Post| tw::Alert { post: p.id.clone(), author: "velocity".into(), words: "the same words".into() };
+        let open = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |r, cx| {
+                r.lists.alert_items = vec![alike(&posts[0]), alike(&posts[1])];
+                r.lists.menu = Some(RowMenu { thread: String::new(), at: gpui::point(px(40.), px(120.)), scope: Scope::Alerts("ch_17421".into()), unread: false });
+                r.lists.hi = Some(0);
+                cx.notify();
+            });
+        };
+        let key = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, k: &str| {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.row_menu_key(&gpui::Keystroke::parse(k).unwrap(), window, cx)))
+        };
+        open(&root, cx);
+        let items = root.read_with(cx, |r, _| r.side_menu_items(&Scope::Alerts("ch_17421".into())));
+        assert_eq!(items[0].0, items[1].0, "they read the same");
+        assert_ne!(items[0].1, items[1].1, "each its own run");
+        assert!(key(&root, cx, "down"));
+        assert!(key(&root, cx, "enter"));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"));
+        assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(1), "the second alert's post, not the first");
+        open(&root, cx);
+        assert!(key(&root, cx, "escape"));
+        assert!(root.read_with(cx, |r, _| r.lists.menu.is_none()), "Esc closes it");
     }
 
     fn group_name(f: &Fixture, channel: &str) -> Option<String> {
