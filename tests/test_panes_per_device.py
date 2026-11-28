@@ -238,29 +238,31 @@ def test_the_layout_from_before_goes_to_the_first_device_that_reads_it(core):
     conn.execute("ALTER TABLE layouts DROP COLUMN device_id, DROP COLUMN unclaimed")
     conn.execute("ALTER TABLE devices DROP COLUMN share_panes")
     conn.execute("ALTER TABLE layouts ADD PRIMARY KEY (member_id, workspace_id)")
+    c.__exit__(None, None, None)   # core stops first, as before any restart: its reads can deadlock with the script (MB-986)
     pg.create_schema(conn)
-    assert rows(core, "SELECT device_id, unclaimed, version FROM layouts") == [
-        {"device_id": None, "unclaimed": True, "version": 2}]
-    # an agent looking before any device has read it sees it on each of them, as they still show it
-    text, err = call(c, core["scene"], "read_pane_layout")
-    assert not err and [list(placed(s)) for s in screens(text).values()] == [
-        ["mac-mini:w1:t1:p1", "mac-mini:w1:t1:p2", "mac-mini:w1:t1:p3"],
-        ["iphone:w1:t1:p1", "iphone:w1:t1:p2", "iphone:w1:t1:p3"]], text
-    with stream(c, core["mac"]) as mac:
-        got = layout(c, core["mac"])                                            # the Mac reads first: it keeps it
-        assert channels_in(got) == ["ch_1", "ch_2", "ch_3"] and got["version"] == 2
-        assert got["device"] == {"id": core["mac_id"], "name": "James's Mac mini"}     # not sharing
-        assert next_of(mac, "event")["type"] == "layout.updated"
-    phone = layout(c, core["phone"])
-    assert "version" not in phone and "windows" not in phone and "shares" not in phone["device"]
-    assert "version" not in layout(c, core["cli"])
-    assert save(c, core["mac"], 2, "ch_1")["version"] == 3                   # the Mac saves from what it had
-    assert rows(core, "SELECT device_id, unclaimed FROM layouts") == [
-        {"device_id": int(core["mac_id"][4:]), "unclaimed": False}]
-    # a new layout is never one from before
-    save(c, core["cli"], 0, "ch_4")
-    assert rows(core, "SELECT unclaimed FROM layouts WHERE device_id IS NULL") == [{"unclaimed": False}]
-    assert "version" not in layout(c, core["phone"])
+    with TestClient(create_app(core["data"])) as c:
+        assert rows(core, "SELECT device_id, unclaimed, version FROM layouts") == [
+            {"device_id": None, "unclaimed": True, "version": 2}]
+        # an agent looking before any device has read it sees it on each of them, as they still show it
+        text, err = call(c, core["scene"], "read_pane_layout")
+        assert not err and [list(placed(s)) for s in screens(text).values()] == [
+            ["mac-mini:w1:t1:p1", "mac-mini:w1:t1:p2", "mac-mini:w1:t1:p3"],
+            ["iphone:w1:t1:p1", "iphone:w1:t1:p2", "iphone:w1:t1:p3"]], text
+        with stream(c, core["mac"]) as mac:
+            got = layout(c, core["mac"])                                            # the Mac reads first: it keeps it
+            assert channels_in(got) == ["ch_1", "ch_2", "ch_3"] and got["version"] == 2
+            assert got["device"] == {"id": core["mac_id"], "name": "James's Mac mini"}     # not sharing
+            assert next_of(mac, "event")["type"] == "layout.updated"
+        phone = layout(c, core["phone"])
+        assert "version" not in phone and "windows" not in phone and "shares" not in phone["device"]
+        assert "version" not in layout(c, core["cli"])
+        assert save(c, core["mac"], 2, "ch_1")["version"] == 3                   # the Mac saves from what it had
+        assert rows(core, "SELECT device_id, unclaimed FROM layouts") == [
+            {"device_id": int(core["mac_id"][4:]), "unclaimed": False}]
+        # a new layout is never one from before
+        save(c, core["cli"], 0, "ch_4")
+        assert rows(core, "SELECT unclaimed FROM layouts WHERE device_id IS NULL") == [{"unclaimed": False}]
+        assert "version" not in layout(c, core["phone"])
 
 
 def test_a_device_that_saves_first_after_the_deploy_keeps_the_layout_from_before(core):

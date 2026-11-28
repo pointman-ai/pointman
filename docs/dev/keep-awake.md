@@ -17,7 +17,7 @@ step. The research behind it, with a source for every claim, is wakeresearch's n
 | Where it's set | `~/.config/pointman/node.toml`, or `pointman config set node.keep_awake true` on that machine; reread every 2 s | `nodetoml.rs` |
 | Status | Node health part `node/awake` | health |
 | Linux, Windows | Nothing, and says so | |
-| Agents mid-turn | Claude Code starts its own `caffeinate -i -t 300` (parent `claude`, under `pointman-node`), so a Mac stays up while a Claude agent is in a turn; other clients, extension jobs and waits between wakes get nothing | measured on mac-m4 |
+| Agents mid-turn | Claude Code starts its own `caffeinate -i -t 300` (parent `claude`, under `pointman-node`), so a Mac stays up while a Claude agent is in a turn; other harnesses, extension jobs and waits between wakes get nothing | measured on mac-m4 |
 | Menu bar | None; the Mac app runs the node as an SMAppService launch agent | `ThisMacNode.swift` |
 | Remote change | None: core never sees `node.toml` | |
 
@@ -90,7 +90,7 @@ and reports `KeepAwakeStatus` in node health, `node.state`, and to core (`Node.s
 | Mode | Holds |
 |---|---|
 | `off` | Never: macOS decides. The default |
-| `working` | While a run, job, call or terminal goes here, and `linger` (10 min) after; every client, not just Claude |
+| `working` | While a run, job, call or terminal goes here, and `linger` (10 min) after; every harness, not just Claude |
 | `always` | While the node runs (today's `keep_awake = true`) |
 | `schedule` | In `windows`, else off |
 

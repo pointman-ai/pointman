@@ -311,8 +311,8 @@ message AgentWakeParams {
   reserved 3;
   reserved "thread";
   optional string folder = 4 [(buf.validate.field).string.max_len = 500];
-  // Its client: claude, codex, or one a manifest adds (client.install).
-  optional string client = 5 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
+  // Its harness: claude, codex, or one a manifest adds (harness.install).
+  optional string harness = 5 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
   optional string model = 6 [(buf.validate.field).string.max_len = 100];
   optional Agent.Tools mcp = 7;
   Session session = 8;
@@ -392,8 +392,8 @@ message AgentStopResult {}
 // spawn: make an agent on this machine (its folder, its token), from a /spawn card.
 message SpawnParams {
   MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
-  // Its client, as agent.wake's: claude unless it says.
-  optional string type = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
+  // Its harness, as agent.wake's: claude unless it says.
+  optional string harness = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
   // Its folder: ~ or absolute.
   string dir = 3 [(buf.validate.field).string.min_len = 1];
   reserved 4;
@@ -773,7 +773,7 @@ message HealthFixResult {
 
 // ---------------------------------------------------------------- extensions
 
-// extension.install: install or update an extension (or a client) on the machine.
+// extension.install: install or update an extension (or a harness) on the machine.
 message ExtensionInstallParams {
   ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "id"];
   // The version core approved.
@@ -782,7 +782,7 @@ message ExtensionInstallParams {
   optional string want = 3 [(buf.validate.field).string.max_len = 64];
 }
 
-// extension.remove: take an extension (or a client) off the machine.
+// extension.remove: take an extension (or a harness) off the machine.
 message ExtensionRemoveParams {
   ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "id"];
 }

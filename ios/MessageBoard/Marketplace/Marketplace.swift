@@ -37,7 +37,7 @@ enum Marketplace {
     /// The kinds Browse's chips filter by, with their words: what an extension is (`kind`), then what it offers
     /// (`kinds`). The `kind` filter matches either.
     static let kinds: [(id: String, label: String)] = [
-        ("pane", "Panes"), ("mcp", "MCP servers"), ("behavior", "Behaviours"), ("client", "Clients"),
+        ("pane", "Panes"), ("mcp", "MCP servers"), ("behavior", "Behaviours"), ("harness", "Harnesses"),
         ("commands", "Commands"), ("video", "Video"), ("board", "Boards"), ("today", "Today"), ("links", "Links"),
         ("process", "Processes"), ("core", "In core"), ("profile", "Profiles"),
     ]
@@ -202,8 +202,8 @@ enum Marketplace {
         /// its accounts, by title (never their values)
         var credentials: [Credential] = []
         var permissions = Permissions()
-        /// the clients its guidance or sessions are for (claude, codex, gemini)
-        var clients: [String] = []
+        /// the harnesses its guidance or sessions are for (claude, codex, gemini)
+        var harnesses: [String] = []
         var links: [Link] = []
 
         struct Command: Decodable, Hashable { let kind: String; let title: String }
@@ -250,7 +250,7 @@ enum Marketplace {
             }
         }
 
-        enum CodingKeys: String, CodingKey { case commands, panes, settings, credentials, permissions, clients, links }
+        enum CodingKeys: String, CodingKey { case commands, panes, settings, credentials, permissions, harnesses, links }
 
         init() {}
 
@@ -261,7 +261,7 @@ enum Marketplace {
             settings = try c.decodeIfPresent(JSONValue.self, forKey: .settings) ?? .object([:])
             credentials = try c.decodeIfPresent([Credential].self, forKey: .credentials) ?? []
             permissions = try c.decodeIfPresent(Permissions.self, forKey: .permissions) ?? Permissions()
-            clients = try c.decodeIfPresent([String].self, forKey: .clients) ?? []
+            harnesses = try c.decodeIfPresent([String].self, forKey: .harnesses) ?? []
             links = try c.decodeIfPresent([Link].self, forKey: .links) ?? []
         }
 
@@ -417,13 +417,13 @@ enum Marketplace {
     }
 
     /// The workspace's own record of a card's extension, by id (unique across the index), if it has one: a packaged one
-    /// (or a client, for a client's card), never an MCP server made here that happens to share the name (`linear`).
+    /// (or a harness, for a harness's card), never an MCP server made here that happens to share the name (`linear`).
     static func record(_ card: Card, in list: [BoardV1.Extension]?) -> BoardV1.Extension? {
         (list ?? []).first { e in
             guard e.id == card.id else { return false }
             switch e.kind ?? "extension" {
             case "extension", "behaviour", "profile": return true
-            case "client": return card.kind == "client"
+            case "harness": return card.kind == "harness"
             default: return false
             }
         }

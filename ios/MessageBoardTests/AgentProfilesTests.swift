@@ -10,8 +10,8 @@ import XCTest
 final class AgentProfilesTests: XCTestCase {
     nonisolated static let list = """
     {"extensions": [
-      {"id": "loupe", "name": "Loupe", "version": "0.3.0", "summary": "A designer and UI/UX engineer with taste.", "source": {"repo": "pointman-ai/pointman-loupe", "tag": "v0.3.0"}, "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.3.0", "state": "installed"}], "agents": [{"id": "mem_16"}, {"id": "mem_12"}], "profile": {"description": "Designer and UI/UX engineer for the apps.", "clients": [{"id": "claude"}, {"id": "codex"}], "clientExtension": {"id": "claude"}, "model": "opus"}},
-      {"id": "cairn", "name": "Cairn", "version": "0.1.0", "summary": "Keeps a project moving.", "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_AVAILABLE", "profile": {"description": "Project manager: shapes epics and tasks.", "clients": [{"id": "claude"}]}},
+      {"id": "loupe", "name": "Loupe", "version": "0.3.0", "summary": "A designer and UI/UX engineer with taste.", "source": {"repo": "pointman-ai/pointman-loupe", "tag": "v0.3.0"}, "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.3.0", "state": "installed"}], "agents": [{"id": "mem_16"}, {"id": "mem_12"}], "profile": {"description": "Designer and UI/UX engineer for the apps.", "harnesses": [{"id": "claude"}, {"id": "codex"}], "harness": {"id": "claude"}, "model": "opus"}},
+      {"id": "cairn", "name": "Cairn", "version": "0.1.0", "summary": "Keeps a project moving.", "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_AVAILABLE", "profile": {"description": "Project manager: shapes epics and tasks.", "harnesses": [{"id": "claude"}]}},
       {"id": "shipwright", "name": "Shipwright", "version": "0.1.0", "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_AVAILABLE"},
       {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}]},
       {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"id": "mem_12"}], "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "agents": [{"id": "mem_12"}]}}],
@@ -23,7 +23,7 @@ final class AgentProfilesTests: XCTestCase {
     /// A ListExtensions answer as the app keeps its extensions.
     nonisolated static func extensions(_ json: String = list) throws -> [BoardV1.Extension] { try Typed.extensions(json) }
 
-    /// /spawn as core lists it (flagcore, channel 7431 [13561]): its type's choices are the clients and their models, and
+    /// /spawn as core lists it (flagcore, channel 7431 [13561]): its type's choices are the harnesses and their models, and
     /// its last argument is the `--profile` flag, the workspace's profiles its choices.
     static let spawn = BoardCommand(
         name: "spawn", usage: "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]",
@@ -37,20 +37,20 @@ final class AgentProfilesTests: XCTestCase {
                      optional: true, rest: nil, prefixes: nil, choicesBy: nil, flag: "--profile")])
 
     func testOpenCodeLabelsAndModelComeFromTheCatalogue() throws {
-        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_CLIENT"},{"id":"other","name":"Other client","kind":"KIND_CLIENT"},{"id":"unrelated","name":"Not a client","kind":"KIND_MCP"}]}"#)
-        XCTAssertEqual(AgentSettings.clients(in: catalogue, current: "opencode").map(\.id), ["opencode", "other"])
-        XCTAssertEqual(AgentSettings.client("opencode", catalogue: catalogue), "OpenCode")
-        XCTAssertEqual(AgentSettings.client("other", catalogue: catalogue), "Other client")
-        XCTAssertEqual(AgentSettings.client("unrelated", catalogue: catalogue), "unrelated")
-        XCTAssertEqual(AgentSettings.client("opencode"), "opencode", "keep the id while loading")
-        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","clientExtension":{"id":"opencode"},"model":"zai-coding-plan/glm-5.3"}"#.utf8))
+        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_HARNESS"},{"id":"other","name":"Other harness","kind":"KIND_HARNESS"},{"id":"unrelated","name":"Not a harness","kind":"KIND_MCP"}]}"#)
+        XCTAssertEqual(AgentSettings.harnesses(in: catalogue, current: "opencode").map(\.id), ["opencode", "other"])
+        XCTAssertEqual(AgentSettings.harness("opencode", catalogue: catalogue), "OpenCode")
+        XCTAssertEqual(AgentSettings.harness("other", catalogue: catalogue), "Other harness")
+        XCTAssertEqual(AgentSettings.harness("unrelated", catalogue: catalogue), "unrelated")
+        XCTAssertEqual(AgentSettings.harness("opencode"), "opencode", "keep the id while loading")
+        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","harness":{"id":"opencode"},"model":"zai-coding-plan/glm-5.3"}"#.utf8))
         let agent = try XCTUnwrap(BoardV1.Agent(raw, linked: .none))
-        XCTAssertEqual(AgentSettings.rows(agent, catalogue: catalogue).first { $0.0 == "Runs in" }?.1,
+        XCTAssertEqual(AgentSettings.rows(agent, catalogue: catalogue).first { $0.0 == "Harness" }?.1,
                        "OpenCode · model zai-coding-plan/glm-5.3")
         let profile = AgentProfile(id: "helper", name: "Helper", version: "1", description: nil,
-                                   clients: ["opencode", "other"], client: "opencode", model: "zai-coding-plan/glm-5.3")
+                                   harnesses: ["opencode", "other"], harness: "opencode", model: "zai-coding-plan/glm-5.3")
         XCTAssertEqual(ExtensionList.runsIn(profile, catalogue: catalogue),
-                       "OpenCode (zai-coding-plan/glm-5.3), or Other client")
+                       "OpenCode (zai-coding-plan/glm-5.3), or Other harness")
     }
 
     func testSpawnOffersOpenCodeProviderModelAndCompletesItsWholeValue() throws {
@@ -64,57 +64,57 @@ final class AgentProfilesTests: XCTestCase {
                                             prefixes: nil, choicesBy: nil), arg])
         XCTAssertEqual(CommandInput.takingFirst("/spawn helper opencode:zai", commands: [cmd], profiles: []),
                        "/spawn helper \(choice)")
-        XCTAssertEqual(AgentSettings.clientExtension("opencode"), "opencode")
-        let member = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"opencode"}}"#.utf8))
-        XCTAssertEqual(V1Models.member(member).client, "opencode")
+        XCTAssertEqual(AgentSettings.harnessExtension("opencode"), "opencode")
+        let member = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","harness":{"id":"opencode"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(member).harness, "opencode")
     }
 
-    func testSpawnVariantAndIconsUseTheClientCatalogue() throws {
+    func testSpawnVariantAndIconsUseTheHarnessCatalogue() throws {
         let choice = "opencode:zai-coding-plan/glm-5.3#high"
         let arg = BoardCommand.Arg(name: "type", hint: nil, choices: [choice], optional: true, rest: nil,
                                    prefixes: nil, choicesBy: nil)
         let cmd = BoardCommand(name: "spawn", usage: "/spawn <type>", summary: "Start", args: [arg])
         XCTAssertEqual(CommandInput.takingFirst("/spawn opencode:zai", commands: [cmd], profiles: []), "/spawn \(choice)")
-        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_CLIENT"},{"id":"unrelated","name":"Not a client","kind":"KIND_MCP"}]}"#)
-        XCTAssertEqual(CommandInput.clientExtension(choice, arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
-        XCTAssertEqual(CommandInput.clientExtension("opencode", arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
-        XCTAssertNil(CommandInput.clientExtension("unrelated", arg: "type", in: cmd, catalogue: catalogue))
-        XCTAssertNil(CommandInput.clientExtension(choice, arg: "folder", in: cmd, catalogue: catalogue))
-        XCTAssertNil(CommandInput.clientExtension(choice, arg: "type", in: cmd, catalogue: []))
+        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_HARNESS"},{"id":"unrelated","name":"Not a harness","kind":"KIND_MCP"}]}"#)
+        XCTAssertEqual(CommandInput.harnessExtension(choice, arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
+        XCTAssertEqual(CommandInput.harnessExtension("opencode", arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
+        XCTAssertNil(CommandInput.harnessExtension("unrelated", arg: "type", in: cmd, catalogue: catalogue))
+        XCTAssertNil(CommandInput.harnessExtension(choice, arg: "folder", in: cmd, catalogue: catalogue))
+        XCTAssertNil(CommandInput.harnessExtension(choice, arg: "type", in: cmd, catalogue: []))
     }
 
-    func testClientChoicesComeFromTheCatalogueAndKeepTheCurrentValue() throws {
-        let list = try extensions(#"{"extensions":[{"id":"grok","name":"Grok Build","kind":"KIND_CLIENT"},{"id":"custom","name":"A custom client","kind":"KIND_CLIENT"},{"id":"linear","name":"Linear","kind":"KIND_MCP"}]}"#)
-        let choices = AgentSettings.clients(in: list, current: "grok")
+    func testHarnessChoicesComeFromTheCatalogueAndKeepTheCurrentValue() throws {
+        let list = try extensions(#"{"extensions":[{"id":"grok","name":"Grok Build","kind":"KIND_HARNESS"},{"id":"custom","name":"A custom harness","kind":"KIND_HARNESS"},{"id":"linear","name":"Linear","kind":"KIND_MCP"}]}"#)
+        let choices = AgentSettings.harnesses(in: list, current: "grok")
         XCTAssertEqual(choices.map(\.id), ["custom", "grok"])
-        XCTAssertEqual(choices.map(\.name), ["A custom client", "Grok Build"])
-        XCTAssertEqual(AgentSettings.clients(in: [], current: "claude").map(\.id), ["claude"])
-        XCTAssertEqual(AgentSettings.clients(in: list, current: "removed").map(\.id), ["custom", "grok", "removed"])
+        XCTAssertEqual(choices.map(\.name), ["A custom harness", "Grok Build"])
+        XCTAssertEqual(AgentSettings.harnesses(in: [], current: "claude").map(\.id), ["claude"])
+        XCTAssertEqual(AgentSettings.harnesses(in: list, current: "removed").map(\.id), ["custom", "grok", "removed"])
     }
 
-    func testClientReferencesDecodeAndUpdateWithoutAnEnum() throws {
-        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","clientExtension":{"id":"grok"}}"#.utf8))
+    func testHarnessReferencesDecodeAndUpdateWithoutAnEnum() throws {
+        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","harness":{"id":"grok"}}"#.utf8))
         let agent = try XCTUnwrap(BoardV1.Agent(raw, linked: .none))
-        XCTAssertEqual(agent.client, "grok")
-        let request = BoardV1.AgentChanges(client: "custom-client").request("helper")
-        XCTAssertEqual(request.changes?.clientExtension?.id, "custom-client")
-        XCTAssertEqual(request.updateMask, "clientExtension")
+        XCTAssertEqual(agent.harness, "grok")
+        let request = BoardV1.AgentChanges(harness: "custom-harness").request("helper")
+        XCTAssertEqual(request.changes?.harness?.id, "custom-harness")
+        XCTAssertEqual(request.updateMask, "harness")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         let changes = try XCTUnwrap(json["changes"] as? [String: Any])
-        XCTAssertEqual(changes["clientExtension"] as? [String: String], ["id": "custom-client"])
-        let member = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"grok"}}"#.utf8))
-        XCTAssertEqual(V1Models.member(member).client, "grok")
-        let summary = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"custom-client"}}"#.utf8))
-        XCTAssertEqual(V1Models.member(summary).client, "custom-client")
+        XCTAssertEqual(changes["harness"] as? [String: String], ["id": "custom-harness"])
+        let member = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","harness":{"id":"grok"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(member).harness, "grok")
+        let summary = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","harness":{"id":"custom-harness"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(summary).harness, "custom-harness")
         let person = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_2","handle":"james","kind":"KIND_PERSON"}"#.utf8))
-        XCTAssertNil(V1Models.member(person).client)
+        XCTAssertNil(V1Models.member(person).harness)
     }
 
-    func testSpawnAcceptsNewCatalogueClientChoicesFromCore() throws {
-        let arg = BoardCommand.Arg(name: "type", hint: nil, choices: ["grok", "grok:fast", "custom-client"],
+    func testSpawnAcceptsNewCatalogueHarnessChoicesFromCore() throws {
+        let arg = BoardCommand.Arg(name: "type", hint: nil, choices: ["grok", "grok:fast", "custom-harness"],
                                    optional: true, rest: nil, prefixes: nil, choicesBy: nil)
-        XCTAssertEqual(CommandInput.choices(for: arg, partial: ""), ["grok", "grok:fast", "custom-client"])
-        XCTAssertEqual(CommandInput.choices(for: arg, partial: "cu"), ["custom-client"])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: ""), ["grok", "grok:fast", "custom-harness"])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: "cu"), ["custom-harness"])
         XCTAssertEqual(CommandInput.choices(for: arg, partial: "", within: ["grok"]), ["grok", "grok:fast"])
     }
 
@@ -124,11 +124,11 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertTrue(list.allSatisfy(ExtensionList.isKnown), "a profile is a kind this app knows")
         let loupe = try XCTUnwrap(ExtensionList.profile(list[0]))
         XCTAssertEqual(loupe.description, "Designer and UI/UX engineer for the apps.")
-        XCTAssertEqual(loupe.clients, ["claude", "codex"])
-        XCTAssertEqual(loupe.defaultClient, "claude")
+        XCTAssertEqual(loupe.harnesses, ["claude", "codex"])
+        XCTAssertEqual(loupe.defaultHarness, "claude")
         XCTAssertEqual(ExtensionList.runsIn(loupe), "Claude Code (opus), or Codex")
         let cairn = try XCTUnwrap(ExtensionList.profile(list[1]))
-        XCTAssertEqual(cairn.defaultClient, "claude", "no client named: the first of its clients")
+        XCTAssertEqual(cairn.defaultHarness, "claude", "no harness named: the first of its harnesses")
         XCTAssertEqual(ExtensionList.runsIn(cairn), "Claude Code")
         XCTAssertNil(ExtensionList.profile(list[3]), "a behaviour isn't a profile")
         XCTAssertEqual(ExtensionList.profiles(list).map(\.id), ["cairn", "loupe", "shipwright"])
@@ -138,8 +138,8 @@ final class AgentProfilesTests: XCTestCase {
     func testAProfileWithoutItsAgentTableShowsWhatItHas() throws {
         let shipwright = try XCTUnwrap(ExtensionList.profile(try extensions()[2]))
         XCTAssertNil(shipwright.description)
-        XCTAssertEqual(shipwright.clients, [])
-        XCTAssertNil(shipwright.defaultClient)
+        XCTAssertEqual(shipwright.harnesses, [])
+        XCTAssertNil(shipwright.defaultHarness)
         XCTAssertNil(ExtensionList.runsIn(shipwright))
     }
 
@@ -179,7 +179,7 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(Marketplace.path(of: list[0]), "pointman-ai/loupe")
     }
 
-    /// After the name, /spawn offers the clients and models as chips and `--profile` (with its hint) beside them, in the
+    /// After the name, /spawn offers the harnesses and models as chips and `--profile` (with its hint) beside them, in the
     /// place of any argument or past them all, until it's given; never before the name, nor once what's typed isn't it.
     func testSpawnOffersTheProfileFlagAfterTheName() throws {
         let cmd = Self.spawn
@@ -204,7 +204,7 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(flags("/spawn ux2 -"), ["--profile"])
         XCTAssertEqual(flags("/spawn ux2 --pr"), ["--profile"])
         XCTAssertEqual(flags("/spawn ux2 --profile"), ["--profile"], "the whole word, no space yet")
-        XCTAssertEqual(flags("/spawn ux2 cl"), [], "a client's being typed")
+        XCTAssertEqual(flags("/spawn ux2 cl"), [], "a harness's being typed")
         XCTAssertEqual(at("/spawn ux2 claude mac-m4 ")?.index, 3, "the folder")
         XCTAssertEqual(flags("/spawn ux2 claude mac-m4 "), ["--profile"])
         XCTAssertEqual(flags("/spawn ux2 claude mac-m4 ~/x "), ["--profile"], "past the arguments, only the flag")
@@ -225,7 +225,7 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(CommandInput.flags(pin, index: 0, partial: "", earlier: [:]).count, 0)
     }
 
-    /// After `--profile `, its choices are the profiles as rows (their descriptions and clients), not chips; what's typed
+    /// After `--profile `, its choices are the profiles as rows (their descriptions and harnesses), not chips; what's typed
     /// narrows them, and the arguments before it still count. The type is no place for a profile now.
     func testAfterTheFlagItsChoicesAreTheProfiles() throws {
         let profiles = ExtensionList.profiles(try extensions())
@@ -265,24 +265,24 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(CommandInput.profileWords(pin, index: 0, profiles), [])
     }
 
-    /// Once `--profile` names a profile this app knows, the type chips are only its clients and their models: core
-    /// refuses another (loupe, channel 7431 [13668]). An id it doesn't know, or a profile with no clients listed, leaves them all.
+    /// Once `--profile` names a profile this app knows, the type chips are only its harnesses and their models: core
+    /// refuses another (loupe, channel 7431 [13668]). An id it doesn't know, or a profile with no harnesses listed, leaves them all.
     func testANamedProfileNarrowsTheType() throws {
         let profiles = ExtensionList.profiles(try extensions())
         let cmd = Self.spawn
         func types(_ text: String) -> [String]? {
             guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]), i == 1 else { return nil }
             return CommandInput.choices(for: cmd.args[i], partial: p, earlier: e, except: CommandInput.profileWords(cmd, index: i, profiles),
-                                        within: CommandInput.profileClients(cmd, index: i, earlier: e, profiles))
+                                        within: CommandInput.profileHarnesses(cmd, index: i, earlier: e, profiles))
         }
         XCTAssertEqual(types("/spawn ux2 --profile loupe "), ["claude", "codex", "claude:opus"], "loupe runs on Claude Code or Codex")
         XCTAssertEqual(types("/spawn ux2 --profile cairn "), ["claude", "claude:opus"])
         XCTAssertEqual(types("/spawn ux2 --profile Loupe "), ["claude", "codex", "claude:opus"], "its id as typed")
-        XCTAssertEqual(types("/spawn ux2 --profile shipwright "), ["claude", "codex", "claude:opus"], "no clients listed")
+        XCTAssertEqual(types("/spawn ux2 --profile shipwright "), ["claude", "codex", "claude:opus"], "no harnesses listed")
         XCTAssertEqual(types("/spawn ux2 --profile scout "), ["claude", "codex", "claude:opus"], "an id it doesn't know")
         XCTAssertEqual(types("/spawn ux2 "), ["claude", "codex", "claude:opus"], "no profile yet")
         XCTAssertEqual(types("/spawn ux2 --profile cairn c"), ["claude", "claude:opus"])
-        XCTAssertNil(CommandInput.profileClients(cmd, index: 2, earlier: ["profile": "loupe"], profiles), "only the type")
+        XCTAssertNil(CommandInput.profileHarnesses(cmd, index: 2, earlier: ["profile": "loupe"], profiles), "only the type")
         // and Tab takes from those
         func tab(_ text: String) -> String? { CommandInput.takingFirst(text, commands: [cmd], profiles: profiles) }
         XCTAssertEqual(tab("/spawn ux2 --profile cairn co"), nil, "codex isn't cairn's")
@@ -397,7 +397,7 @@ final class AgentProfilesTests: XCTestCase {
                 return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
-                return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "clientExtension": {"id": "claude"}, "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "profile": {"id": "loupe"}, "notes": "Our brand is blue: #2A6F8F. Never ship a screen without a dark render.", "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
+                return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "harness": {"id": "claude"}, "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "profile": {"id": "loupe"}, "notes": "Our brand is blue: #2A6F8F. Never ship a screen without a dark render.", "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
             }
             if path.contains("/health") { return (200, Data(PendingProfileTests.health.utf8)) }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
@@ -753,12 +753,12 @@ final class PendingProfileTests: XCTestCase {
         XCTAssertEqual(UpkeepModel.kindTitle("profile"), "Agent profiles", "a machine's profiles are a group of their own")
     }
 
-    /// An agent runs in its client, which is an extension with a page: the profile's "Runs in" is its pill (MB-691;
-    /// James, 24195 [24198]). With no client said, it's Claude Code's.
-    func testRunsInIsItsClientsExtension() {
-        XCTAssertEqual(AgentSettings.clientExtension(nil), "claude")
-        XCTAssertEqual(AgentSettings.clientExtension(""), "claude")
-        XCTAssertEqual(AgentSettings.clientExtension("codex"), "codex")
-        XCTAssertEqual(AgentSettings.client("codex"), "Codex", "its name as the words say it")
+    /// An agent runs in its harness, which is an extension with a page: the profile's "Harness" is its pill (MB-691;
+    /// James, 24195 [24198]). With no harness said, it's Claude Code's.
+    func testRunsInIsItsHarnessesExtension() {
+        XCTAssertEqual(AgentSettings.harnessExtension(nil), "claude")
+        XCTAssertEqual(AgentSettings.harnessExtension(""), "claude")
+        XCTAssertEqual(AgentSettings.harnessExtension("codex"), "codex")
+        XCTAssertEqual(AgentSettings.harness("codex"), "Codex", "its name as the words say it")
     }
 }

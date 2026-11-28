@@ -10,7 +10,7 @@ checked as the route checks it (protovalidate, the method's callers), and the im
 
 Tools see the caller's own workspace; the request's `workspace` is filled from it. They're /mcp's tools from the
 switch (TYPES-12), beside the few written by hand in server/mcp_tools.py: those that run on the agent's own machine or
-act on its person's panes. A method marked `always_load` comes with an agent's session, not behind its client's tool
+act on its person's panes. A method marked `always_load` comes with an agent's session, not behind its harness's tool
 search (the Anthropic `alwaysLoad` meta)."""
 
 from __future__ import annotations

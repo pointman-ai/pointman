@@ -41,7 +41,7 @@ Core: hand-built dicts, checked by hand (`stream.py`; `terminals.frame`, `panes.
 | panes_held | app → core | dict | — | `[String: Any]` (PaneHub.swift) |
 
 - **Sub-ops:** 11 `term_ctl` ops, 11 `pane_ctl` ops and 5 `pane` ops. Core lists them in `APP_OPS`/`NODE_OPS` tuples, the node in `match` arms, and Swift in `switch`es.
-- **Job kinds:** there are 38 built in (`NODE_KINDS`' 28 plus pane.open, oauth_*, credential.*, publish, rescan, docs.publish, client.install, render.join), plus every extension's own. Core builds the params as dicts. The node reads them by index (117 `p["…"]` sites) and decodes **0** into a type.
+- **Job kinds:** there are 38 built in (`NODE_KINDS`' 28 plus pane.open, oauth_*, credential.*, publish, rescan, docs.publish, harness.install, render.join), plus every extension's own. Core builds the params as dicts. The node reads them by index (117 `p["…"]` sites) and decodes **0** into a type.
 - **REST over `call`:** the node runtime calls 63 v1 paths and the CLI 81 (~123 path strings in all). **74 are `/v1/node/*`, kept out of OpenAPI** (`include_in_schema=False`). Most of their bodies are pydantic in core, but nothing is generated for the node: it builds them with `json!` (1,213 object literals in node/src).
 
 ## 2. core ⇄ apps
@@ -137,9 +137,9 @@ As of TYPES-6 (step 3, `typesstream/step3`): what's fixed, and what's left, with
 | [7ee36350](https://github.com/pointman-ai/pointman/commit/7ee363509019cf33982dd20f7044723ab2e4a650) | core → apps, all JSON | core passed on NaN and numbers over 2^53 that Swift can't take |
 | [99d65fdd](https://github.com/pointman-ai/pointman/commit/99d65fddf7524f5e41afba0e7c4cc3be516907b5) | node → apps, pane blocks | node checked only that `columns` is a list; apps crashed on none |
 | [c1b0b2fc](https://github.com/pointman-ai/pointman/commit/c1b0b2fc329fda48163f082c359a5c8b89666149) | Python stand-in vs Rust node | JSON Patch `replace` on `/b/<id>` behaved differently |
-| [dce9971d](https://github.com/pointman-ai/pointman/commit/dce9971dd6c3d27625ca3abbca8d1337b8960ff9) | core vs node, client manifest | core's regexes accepted what the node's engine refuses |
+| [dce9971d](https://github.com/pointman-ai/pointman/commit/dce9971dd6c3d27625ca3abbca8d1337b8960ff9) | core vs node, harness manifest | core's regexes accepted what the node's engine refuses |
 
-Stopgaps in use: `tests/fixtures/{mcp_servers_contract,client_manifest_refusals,approval_vector}.json`, each read by both sides' tests.
+Stopgaps in use: `tests/fixtures/{mcp_servers_contract,harness_manifest_refusals,approval_vector}.json`, each read by both sides' tests.
 
 ## Tooling check (no installs; docs read and one local run)
 

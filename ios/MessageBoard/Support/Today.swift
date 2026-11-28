@@ -814,9 +814,9 @@ struct WorkingNowSheet: View {
 
 #if os(iOS)
 extension AppModel {
-    /// A ring's list: Needs you or Machines, as a tile on the iPad (James, channel 5179 [12954]); on the iPhone its tab (the
-    /// Inbox, with Needs you on its top, when only that's one of yours), or its sheet when it isn't one. Asked: the Inbox,
-    /// at Asked of you (MB-849).
+    /// A ring's list: Needs you or Machines, as a tile on the iPad (James, channel 5179 [12954]); on the iPhone its tab, or
+    /// its page on Home or You (showList; MB-972). In the iPad's narrow window its tab as the sidebar has it (the Inbox, with
+    /// Needs you on its top, when only that's one of yours), or its sheet. Asked: the Inbox, at Asked of you (MB-849).
     func go(to place: TodayPlace) {
         if place == .asked { showAsked = true }
         let tab: Tab = switch place {
@@ -828,6 +828,7 @@ extension AppModel {
             openTile?(tab)
             return
         }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return showList(tab) }
         let layout = sidebarLayout
         showList(tab == .needsYou && !layout.shows(.needsYou) && layout.shows(.inbox) ? .inbox : tab)
     }

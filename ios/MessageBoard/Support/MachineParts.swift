@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Node health in the apps (James, channel 2255 [2265]; core's GET/POST …/health, shipwright 7e1ed1d;
-// MB-51, MB-32): what each machine runs (the node, its clients, extensions and MCP servers), and
+// MB-51, MB-32): what each machine runs (the node, its harnesses, extensions and MCP servers), and
 // what needs an update, a sign-in or a restart, fixed one at a time or all at once. A fix is a job on
 // the machine; its progress shows on the row until it's done. Who can do what is core's rule: a
 // sign-in is its own person's, updates and restarts are owners' and admins'. Shared with the Mac.
@@ -16,10 +16,10 @@ extension BoardV1 {
         var summary: String
     }
 
-    /// One part: the node, a client, an extension, an MCP server or a credential.
+    /// One part: the node, a harness, an extension, an MCP server or a credential.
     struct Part: Hashable, Sendable {
         var id: String
-        /// `node`, `client`, `extension`, `mcp`, `credential`…
+        /// `node`, `harness`, `extension`, `mcp`, `credential`…
         var kind: String
         var latest: String? = nil
         var name: String? = nil
@@ -303,7 +303,7 @@ final class UpkeepModel {
     static func icon(_ kind: String) -> String {
         switch kind {
         case "node": "cpu"
-        case "client": "terminal"
+        case "harness": "terminal"
         case "extension": "puzzlepiece.extension"
         case "behavior": "sparkles"
         case "profile": "person.text.rectangle"
@@ -316,7 +316,7 @@ final class UpkeepModel {
     static func kindTitle(_ kind: String) -> String {
         switch kind {
         case "node": "Node"
-        case "client": "Clients"
+        case "harness": "Harnesses"
         case "extension": "Extensions"
         case "behavior": "Behaviours"
         case "profile": "Agent profiles"
@@ -465,7 +465,7 @@ struct UpkeepRow: View {
     }
 }
 
-/// Everything one machine runs, by kind: the node, clients, extensions, behaviours, agent profiles and MCP servers, each
+/// Everything one machine runs, by kind: the node, harnesses, extensions, behaviours, agent profiles and MCP servers, each
 /// with its version and how it's doing (MB-32).
 struct MachinePartsList: View {
     @Environment(AppModel.self) private var model
@@ -477,7 +477,7 @@ struct MachinePartsList: View {
             Text(model.upkeep.loadedOnce ? "\(MachineNames.shared.name(machine)) hasn't reported what it runs yet." : "Loading…")
                 .foregroundStyle(.secondary)
         }
-        ForEach(["node", "client", "extension", "behavior", "profile", "mcp"], id: \.self) { kind in
+        ForEach(["node", "harness", "extension", "behavior", "profile", "mcp"], id: \.self) { kind in
             let some = parts.filter { $0.kind == kind && $0.parent == nil }
             if !some.isEmpty {
                 Section(UpkeepModel.kindTitle(kind)) {
@@ -562,7 +562,7 @@ struct PartRow: View {
 }
 
 /// A part's name: a link to the extension it is or belongs to, or to the machine for its node (MB-660); words for
-/// the rest (a client, a behaviour, a profile, an MCP server have no page of their own).
+/// the rest (a harness, a behaviour, a profile, an MCP server have no page of their own).
 struct PartName: View {
     let part: BoardV1.Part
     var machine: String? = nil

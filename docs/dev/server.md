@@ -429,7 +429,7 @@ person taps Stop ─► POST /api/runs/{id}/cancel ─► status 'cancelling' (i
 ```
 
 1. An agent wakes on the machine its /spawn set it up on (`spawning.ready`: `members.wake`,
-   `wake_machine`, and its folder, client and model in the registry).
+   `wake_machine`, and its folder, harness and model in the registry).
 2. `pending_wakes()` returns, for each wakeable agent, its inbox items as `wake_item`s: body (4,000
    characters), title, the last 6 posts of context, and a `thanks` flag (`is_thanks()`). A reply
    in its thread wakes it only if a person wrote it. Other agents must @mention it.
@@ -492,7 +492,7 @@ so the card's author and `spawned_by` are always whoever posted. There's no REST
 command for it, and a machine's token gets `403` (its posts wake nobody, so the hello would never land):
 
 1. Check the handle is free and valid, the type (with aliases like `cc`), and the machine
-   (default: the one whose sessions were seen last). `gemini`, named or a profile's client, is refused at
+   (default: the one whose sessions were seen last). `gemini`, named or a profile's harness, is refused at
    once: "gemini can't run on a node yet: it comes with the ACP host (AGC-35)" (AGC-21;
    `agent_registry.NO_GEMINI`, which a registry edit to it gets too).
 2. Create the member (`spawned_by`, `spawned_machine`), with a description like "Claude Code on
@@ -518,10 +518,10 @@ and the workspace's agent profiles as its choices.
 
 An agent profile (an extension with `[agent]`, [extensions.md](extensions.md#agent-profiles)) is named with
 `--profile`, anywhere after the name, the one way to pick one (James, thread 7431 [13557]):
-`/spawn ux2 --profile loupe`, or `/spawn ux2 codex --profile loupe` naming its client. `/spawn ux2 loupe` is
+`/spawn ux2 --profile loupe`, or `/spawn ux2 codex --profile loupe` naming its harness. `/spawn ux2 loupe` is
 refused with "loupe is an agent profile: /spawn ux2 --profile loupe" (unless a machine is called loupe), and so is
 `/spawn loupe` (saying `/spawn loupe --profile loupe`) unless there's a despawned @loupe to bring back. The profile
-gives the client, model, folder, description and face (`profile_avatar()`, when the node says it's ready), the
+gives the harness, model, folder, description and face (`profile_avatar()`, when the node says it's ready), the
 request carries `profile` and `profile_version`, and only a machine whose online node lists the kind
 `agent.profile` (`PROFILE_KIND`) takes one.
 

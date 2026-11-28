@@ -286,7 +286,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
                 return (200, Data(#"{"member": {"id": "mem_1", "handle": "\#(handle)", "name": "\#(handle)", "kind": "\#(kind)"}, "profile": {}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
-                return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "clientExtension": {"id": "claude"}, "tools": "TOOLS_BOARD", "resident": false, "voice": "af_heart", "voiceSpeed": 1.2, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
+                return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "harness": {"id": "claude"}, "tools": "TOOLS_BOARD", "resident": false, "voice": "af_heart", "voiceSpeed": 1.2, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -358,7 +358,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
             return (200, Data(#"{"member": {"id": "mem_12", "handle": "ux2", "name": "UX2", "kind": "KIND_AGENT", "description": "Designer and UI/UX engineer for the apps."}, "profile": {}}"#.utf8))
         }
         if path.hasSuffix("/agents/ux2") {
-            return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "clientExtension": {"id": "claude"}, "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "voice": "af_heart", "voiceSpeed": 1.2, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
+            return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "harness": {"id": "claude"}, "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "voice": "af_heart", "voiceSpeed": 1.2, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
         }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })

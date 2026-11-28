@@ -17,7 +17,7 @@
       "state": "failed"
      }
     ],
-    "clients": [
+    "harnesses": [
      {
       "id": "codex",
       "version": "0.154.0",
@@ -39,7 +39,7 @@
         "state": "failed"
        }
       ],
-      "clients": [
+      "harnesses": [
        {
         "id": "codex",
         "version": "0.154.0",

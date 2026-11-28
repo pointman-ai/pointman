@@ -656,7 +656,7 @@ async fn a_shared_screen_reaches_the_agent_as_it_was_when_the_person_finished_sp
     opts.live.lock().unwrap().push_back((
         201,
         json!({"run_id": 501, "handle": "scene", "channel": 1, "folder": dir.path("scene").to_string_lossy(),
-               "client": "claude", "model": null, "mcp": "board",
+               "harness": "claude", "model": null, "mcp": "board",
                "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "resume"},
                "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
                "notes": null, "missing": [], "voice": "am_michael", "voice_speed": 1.0}),

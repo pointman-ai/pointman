@@ -2,7 +2,7 @@
 //! headless without anyone needing to give permissions all the time"). macOS holds a program's first read of
 //! ~/Documents, ~/Desktop, ~/Downloads, iCloud Drive or another volume while it asks the person at the screen, and a
 //! network mount that has gone holds one the same way. On 22 Oct mac-m4's node waited 4 h 47 min before its socket,
-//! on one extension linked into ~/Documents (its client manifest, clientmanifest.rs), with nobody at the Mac.
+//! on one extension linked into ~/Documents (its harness manifest, harnessmanifest.rs), with nobody at the Mac.
 //!
 //! - **[`look`]** makes a read on a thread of its own and waits up to [`WAIT`] for it. One that hasn't answered is
 //!   left out, and nothing looks at the same key again until it has, so nothing piles up behind it. The
@@ -131,7 +131,7 @@ pub fn not_answering(folder: &str) -> String {
     }
 }
 
-/// [`look`] at one extension's folder in `dir`, with `read(dir, id)`: every scan of that folder (its client, its
+/// [`look`] at one extension's folder in `dir`, with `read(dir, id)`: every scan of that folder (its harness, its
 /// behaviour, its health) shares the one key, so a single look at it is out at a time.
 pub fn extension<T: Send + 'static>(
     dir: &Path,

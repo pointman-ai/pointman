@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use tokio::process::Command;
 use tracing::{info, warn};
 
-use crate::clientspec::{ClientSpec, Event, LiveEvent, Outcome};
+use crate::harnessspec::{HarnessSpec, Event, LiveEvent, Outcome};
 use crate::extensions::wire::{
     self, agents_left_request, agents_tool_request, session_ended_request, AgentsLeftRequest, AgentsTextRequest,
     AgentsToolRequest, AgentsTurnRequest, SessionEndedRequest, SessionPrepareRequest,
@@ -121,11 +121,11 @@ pub fn user_line_shown(text: &str, shown: &[crate::types::pointman::v1::call_rel
     line
 }
 
-/// What a run's stream says so far, read by its client's spec ([`ClientSpec::events`]): steps, what it's doing now,
+/// What a run's stream says so far, read by its harness's spec ([`HarnessSpec::events`]): steps, what it's doing now,
 /// and its result once it has one.
 #[derive(Clone)]
 pub struct Seen {
-    spec: &'static dyn ClientSpec,
+    spec: &'static dyn HarnessSpec,
     pub steps: u64,
     pub activity: Option<String>,
     pub result: Option<Outcome>,
@@ -138,7 +138,7 @@ pub struct Seen {
 }
 
 impl Seen {
-    pub fn new(spec: &'static dyn ClientSpec) -> Seen {
+    pub fn new(spec: &'static dyn HarnessSpec) -> Seen {
         Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false, context: None }
     }
 
@@ -162,7 +162,7 @@ impl Seen {
                 }
                 Event::Background { tasks } => self.background = tasks,
                 Event::Context { tokens } => self.context = Some(tokens),
-                // the account's limits are read from its log as the run ends ([`ClientSpec::last_limits`])
+                // the account's limits are read from its log as the run ends ([`HarnessSpec::last_limits`])
                 Event::Started { .. } | Event::Limit { .. } | Event::Turn { .. } | Event::PermissionRequest { .. } => {}
             }
         }
@@ -210,9 +210,9 @@ pub struct Prepared {
 }
 
 impl Prepared {
-    fn without_hooks(spec: &dyn ClientSpec) -> Self {
+    fn without_hooks(spec: &dyn HarnessSpec) -> Self {
         Self {
-            error: spec.client_key().map(|_| "the client's vault key delivery is not available".into()),
+            error: spec.harness_key().map(|_| "the harness's vault key delivery is not available".into()),
             ..Default::default()
         }
     }
@@ -246,7 +246,7 @@ pub trait Hooks: Send + Sync {
 fn preparing(
     run_id: i64,
     handle: &str,
-    client: &str,
+    harness: &str,
     folder: &Path,
     model: Option<&str>,
     connectors: &[String],
@@ -254,7 +254,7 @@ fn preparing(
     SessionPrepareRequest {
         run: wire::run_id(run_id).into(),
         agent: wire::member(handle).into(),
-        client: client.to_string(),
+        harness: harness.to_string(),
         folder: folder.to_string_lossy().into_owned(),
         model: model.map(str::to_string),
         connectors: connectors.to_vec(),
@@ -274,7 +274,7 @@ fn ended_with(
     SessionEndedRequest {
         run: wire::run_id(run_id).into(),
         agent: wire::member(&meta.handle).into(),
-        client: meta.client.clone(),
+        harness: meta.harness.clone(),
         account: meta.account.clone(),
         status: match status {
             "done" => Status::STATUS_DONE,
@@ -432,13 +432,13 @@ struct Launch {
 
 /// `pointman-node run-keep` (hidden): holds one run's input and output, so the run outlives a restart of the
 /// node (an update, a crash). The node starts it in a session of its own with the run's folder and environment,
-/// and the client's spec keeps it ([`ClientSpec::keep`]): a stream-json one's as [`keep_stream`].
-pub fn keep(logs: &Path, run_id: i64, client: &str, extensions: Option<&Path>, argv: &[String]) -> i32 {
+/// and the harness's spec keeps it ([`HarnessSpec::keep`]): a stream-json one's as [`keep_stream`].
+pub fn keep(logs: &Path, run_id: i64, harness: &str, extensions: Option<&Path>, argv: &[String]) -> i32 {
     crate::termkeep::own_session();
     if let Some(dir) = extensions {
-        crate::clientmanifest::set_dir(dir);
+        crate::harnessmanifest::set_dir(dir);
     }
-    match crate::clientspec::resolve(client) {
+    match crate::harnessspec::resolve(harness) {
         Ok(spec) => spec.keep(logs, run_id, argv),
         Err(why) => keep_failed(logs, run_id, &why),
     }
@@ -591,7 +591,7 @@ impl Keeper {
 }
 
 struct Live {
-    spec: &'static dyn ClientSpec,
+    spec: &'static dyn HarnessSpec,
     handle: String,
     /// The channel of the post that woke it (for the run's record): posts from any channel go into it.
     channel: u64,
@@ -737,8 +737,9 @@ fn say_whole(_fifo: &Path, _line: &str, _wait: std::time::Duration, _still: impl
 /// What a run's `run-<id>.meta.json` keeps, so a node started later picks it up.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Meta {
-    #[serde(default = "claude_client")]
-    client: String,
+    // Keep the field name used by existing keepers across a node restart.
+    #[serde(rename = "client", default = "claude_harness")]
+    harness: String,
     run_id: i64,
     handle: String,
     /// The channel of the post that woke it (0: none known, as a run from before the flatter board).
@@ -765,8 +766,8 @@ struct Meta {
     live: bool,
 }
 
-fn claude_client() -> String {
-    crate::clientspec::DEFAULT.into()
+fn claude_harness() -> String {
+    crate::harnessspec::DEFAULT.into()
 }
 
 /// The node's headless CLI runs, by run id.
@@ -788,7 +789,7 @@ pub struct Runs {
 }
 
 pub struct Start<'a> {
-    pub client: &'a str,
+    pub harness: &'a str,
     pub run_id: i64,
     pub handle: &'a str,
     pub channel: u64,
@@ -841,9 +842,9 @@ impl Runs {
         self.traces.note_values(run, &values);
     }
 
-    /// The secrets in what a run's part runs with, noted for its trace to hide (a client whose logs it reads): the
+    /// The secrets in what a run's part runs with, noted for its trace to hide (a harness whose logs it reads): the
     /// node's env, which it inherits, its own and the hooks'.
-    fn note_env(&self, spec: &dyn ClientSpec, run_id: i64, env: &[(String, String)], prepared: &[(String, String)]) {
+    fn note_env(&self, spec: &dyn HarnessSpec, run_id: i64, env: &[(String, String)], prepared: &[(String, String)]) {
         if spec.traced() {
             let all: Vec<(String, String)> =
                 std::env::vars().chain(env.iter().cloned()).chain(prepared.iter().cloned()).collect();
@@ -862,14 +863,14 @@ impl Runs {
     pub async fn prepare(&self, info: Value) -> Option<Prepared> {
         let hooks = self.hooks.lock().unwrap().clone();
         let Some(hooks) = hooks else {
-            let spec = crate::clientspec::named(info["client"].as_str().unwrap_or(""))?;
-            return spec.client_key().map(|_| Prepared::without_hooks(spec));
+            let spec = crate::harnessspec::named(info["harness"].as_str().unwrap_or(""))?;
+            return spec.harness_key().map(|_| Prepared::without_hooks(spec));
         };
         let text = |k: &str| info[k].as_str().unwrap_or("").to_string();
         let connectors: Vec<String> =
             info["connectors"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
         let run = info["run"].as_i64().unwrap_or(0);
-        let ask = preparing(run, &text("handle"), &text("client"), Path::new(&text("folder")), info["model"].as_str(), &connectors);
+        let ask = preparing(run, &text("handle"), &text("harness"), Path::new(&text("folder")), info["model"].as_str(), &connectors);
         Some(hooks.prepare(ask).await)
     }
 
@@ -905,8 +906,8 @@ impl Runs {
                 continue;
             };
             let Some(pid) = meta.keeper else { continue };
-            let Some(spec) = crate::clientspec::named(&meta.client) else {
-                warn!("run {id}: its client {:?} isn't one this node knows", meta.client);
+            let Some(spec) = crate::harnessspec::named(&meta.harness) else {
+                warn!("run {id}: its harness {:?} isn't one this node knows", meta.harness);
                 continue;
             };
             let stopped = file(&self.logs, meta.run_id, "stopped").exists();
@@ -934,13 +935,13 @@ impl Runs {
 
     /// Starts one; it reports its own progress and end to core.
     pub async fn start(self: &Arc<Self>, s: Start<'_>) -> Result<u32, String> {
-        let spec = crate::clientspec::named(s.client).ok_or_else(|| format!("no client {:?}", s.client))?;
+        let spec = crate::harnessspec::named(s.harness).ok_or_else(|| format!("no harness {:?}", s.harness))?;
         std::fs::create_dir_all(&self.logs).map_err(|e| format!("the runs' logs: {e}"))?;
         // the account it runs on (rota): the hooks say, before it starts
         let hooks = self.hooks.lock().unwrap().clone();
         let prepared = match &hooks {
             Some(h) => {
-                h.prepare(preparing(s.run_id, s.handle, s.client, s.folder, s.model.as_deref(), &s.connectors)).await
+                h.prepare(preparing(s.run_id, s.handle, s.harness, s.folder, s.model.as_deref(), &s.connectors)).await
             }
             None => Prepared::without_hooks(spec),
         };
@@ -972,7 +973,7 @@ impl Runs {
         })?;
         let pid = child.id();
         let meta = Meta {
-            client: s.client.into(),
+            harness: s.harness.into(),
             run_id: s.run_id,
             handle: s.handle.into(),
             channel: s.channel,
@@ -1001,7 +1002,7 @@ impl Runs {
     /// and environment (the node's own API keys taken out, the hooks' added).
     fn spawn_keeper(
         &self,
-        spec: &dyn ClientSpec,
+        spec: &dyn HarnessSpec,
         run_id: i64,
         argv: &[String],
         env: &[(String, String)],
@@ -1014,9 +1015,9 @@ impl Runs {
             .arg(&self.logs)
             .arg("--run")
             .arg(run_id.to_string())
-            .arg("--client")
-            .arg(spec.client().name)
-            // a client that's an extension: its keeper reads its manifest there
+            .arg("--harness")
+            .arg(spec.harness().name)
+            // a harness that's an extension: its keeper reads its manifest there
             .args(spec.manifest_dir().map(|d| ["--extensions".as_ref(), d.as_os_str()]).into_iter().flatten())
             .arg("--")
             .args(argv)
@@ -1026,13 +1027,13 @@ impl Runs {
             .stderr(Stdio::null());
         // in a session of its own, which it makes itself ([`keep`]): no pre_exec, so this is a posix_spawn,
         // never a fork() of the node's threads (termkeep::start)
-        // every client's API keys (runs are on its own login), and what the node gives each agent's runs itself
-        for k in crate::clientspec::all().iter().flat_map(|s| s.not_inherited()) {
+        // every harness's API keys (runs are on its own login), and what the node gives each agent's runs itself
+        for k in crate::harnessspec::all().iter().flat_map(|s| s.not_inherited()) {
             cmd.env_remove(k);
         }
         cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.envs(prepared.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        // an agent's plain `pm` prints help, whatever its client runs it in (cli/view.rs)
+        // an agent's plain `pm` prints help, whatever its harness runs it in (cli/view.rs)
         cmd.env(crate::cli::view::OFF.0, crate::cli::view::OFF.1);
         // where `pointman secrets run` notes what it gives the run, for its trace to hide (traces.rs)
         if spec.traced() {
@@ -1047,7 +1048,7 @@ impl Runs {
     /// the account the hooks (rota) pick next, twice at most (wake.py's `_move_on`, MB-42).
     fn follow(
         self: &Arc<Self>,
-        spec: &'static dyn ClientSpec,
+        spec: &'static dyn HarnessSpec,
         mut meta: Meta,
         mut keeper: Keeper,
         stopped: bool,
@@ -1194,7 +1195,7 @@ impl Runs {
             let limits = spec.last_limits(&p("json"));
             if let Some(limit) = (status == "failed")
                 .then(|| {
-                    crate::limits::of_run_also(&meta.client, error.as_deref(), limits.as_ref(), now, &|w| {
+                    crate::limits::of_run_also(&meta.harness, error.as_deref(), limits.as_ref(), now, &|w| {
                         spec.said_limit(w)
                     })
                 })
@@ -1230,7 +1231,7 @@ impl Runs {
     #[allow(clippy::too_many_arguments)] // the run's own pieces, each the follow loop's
     async fn part(
         &self,
-        spec: &'static dyn ClientSpec,
+        spec: &'static dyn HarnessSpec,
         run_id: i64,
         keeper: &mut Keeper,
         open: &std::sync::atomic::AtomicBool,
@@ -1336,7 +1337,7 @@ impl Runs {
     /// account the hooks pick now.
     async fn start_again(
         &self,
-        spec: &dyn ClientSpec,
+        spec: &dyn HarnessSpec,
         meta: &mut Meta,
         launch: Option<&Launch>,
         fresh: bool,
@@ -1356,11 +1357,11 @@ impl Runs {
         let hooks = self.hooks.lock().unwrap().clone();
         let got = match hooks {
             Some(h) => {
-                let (handle, client) = (&meta.handle, &meta.client);
+                let (handle, harness) = (&meta.handle, &meta.harness);
                 h.prepare(preparing(
                     run_id,
                     handle,
-                    client,
+                    harness,
                     &launch.folder,
                     launch.model.as_deref(),
                     &launch.connectors,
@@ -1402,7 +1403,7 @@ impl Runs {
 
     async fn move_on(
         &self,
-        spec: &dyn ClientSpec,
+        spec: &dyn HarnessSpec,
         meta: &mut Meta,
         launch: Option<&Launch>,
         n: u32,
@@ -1418,7 +1419,7 @@ impl Runs {
             .prepare(preparing(
                 run_id,
                 &meta.handle,
-                &meta.client,
+                &meta.harness,
                 &launch.folder,
                 launch.model.as_deref(),
                 &launch.connectors,
@@ -1462,7 +1463,7 @@ impl Runs {
     /// keeper starts. None: it can't (no launch kept, nothing to resume), and it fails as it would have.
     async fn carry_on_after_restart(
         &self,
-        spec: &dyn ClientSpec,
+        spec: &dyn HarnessSpec,
         meta: &mut Meta,
         launch: Option<&Launch>,
     ) -> Option<tokio::process::Child> {
@@ -1476,11 +1477,11 @@ impl Runs {
         let hooks = self.hooks.lock().unwrap().clone();
         let got = match hooks {
             Some(h) => {
-                let (handle, client) = (&meta.handle, &meta.client);
+                let (handle, harness) = (&meta.handle, &meta.harness);
                 h.prepare(preparing(
                     run_id,
                     handle,
-                    client,
+                    harness,
                     &launch.folder,
                     launch.model.as_deref(),
                     &launch.connectors,
@@ -1548,7 +1549,7 @@ impl Runs {
 
     /// Its session's running cost as a run begins, from its command line: a new session's (`--session-id`)
     /// is none; a resumed one's is what its last run here left it at; None when that isn't known.
-    fn cost_before(&self, spec: &dyn ClientSpec, argv: &[String]) -> Option<f64> {
+    fn cost_before(&self, spec: &dyn HarnessSpec, argv: &[String]) -> Option<f64> {
         // a run's own cost needs nothing taken off it
         if spec.cost_per_run() {
             return Some(0.0);
@@ -1670,7 +1671,7 @@ impl Runs {
     fn live_input(
         &self,
         run_id: i64,
-    ) -> Result<(Arc<std::sync::atomic::AtomicBool>, Input, Out, &'static dyn ClientSpec), String> {
+    ) -> Result<(Arc<std::sync::atomic::AtomicBool>, Input, Out, &'static dyn HarnessSpec), String> {
         let live = self.live.lock().unwrap();
         let l = live.get(&run_id).ok_or_else(|| format!("no live session {run_id} here"))?;
         let out = l.out.clone().ok_or_else(|| format!("run {run_id} isn't a live session"))?;
@@ -1703,7 +1704,7 @@ impl Runs {
     /// what it had said.
     pub async fn interrupt(&self, run_id: i64) -> Result<(), String> {
         let (open, input, out, spec) = self.live_input(run_id)?;
-        let line = spec.interrupt_line().ok_or("its client can't be interrupted")?;
+        let line = spec.interrupt_line().ok_or("its harness can't be interrupted")?;
         *out.interrupted.lock().unwrap() = Some(std::time::Instant::now());
         self.write_line(run_id, line, open, input).await
     }
@@ -1829,7 +1830,7 @@ mod tests {
         ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Prepared> + Send + '_>> {
             Box::pin(async {
                 Prepared {
-                    error: Some("the client's vault key could not be opened".into()),
+                    error: Some("the harness's vault key could not be opened".into()),
                     // A conflicting account/env must not bypass the error on a limit retry.
                     account: Some("another".into()),
                     env: vec![("VENDOR_KEY".into(), "fixture-secret-value".into())],
@@ -1861,7 +1862,7 @@ mod tests {
         let argv = vec!["claude".into(), "--session-id".into(), "fixture-session".into()];
         let error = runs
             .start(Start {
-                client: "claude",
+                harness: "claude",
                 run_id: 1,
                 handle: "scene",
                 channel: 9,
@@ -1879,7 +1880,7 @@ mod tests {
         assert!(error.contains("vault key"));
         let launch = Launch { argv, env: vec![], folder: dir.clone(), model: None, connectors: vec![] };
         let mut meta = Meta {
-            client: "claude".into(),
+            harness: "claude".into(),
             run_id: 1,
             handle: "scene".into(),
             channel: 9,

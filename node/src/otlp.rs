@@ -93,10 +93,10 @@ pub async fn ready(within: Duration) {
 }
 
 /// What a session gets in its environment for Claude Code's exporter: nothing while the relay isn't
-/// listening, and nothing for a client other than Claude Code.
-pub fn env(client: &str, handle: &str) -> Vec<(String, String)> {
+/// listening, and nothing for a harness other than Claude Code.
+pub fn env(harness: &str, handle: &str) -> Vec<(String, String)> {
     match ON.get() {
-        Some(on) if crate::clientspec::named(client).is_some_and(|s| s.telemetry()) => on.env(handle),
+        Some(on) if crate::harnessspec::named(harness).is_some_and(|s| s.telemetry()) => on.env(handle),
         _ => Vec::new(),
     }
 }
@@ -614,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_while_the_relay_isnt_listening_or_for_another_client() {
+    fn nothing_while_the_relay_isnt_listening_or_for_another_harness() {
         // this test binary's relay never starts
         assert!(env("claude", "thumbs").is_empty());
         assert!(env("codex", "thumbs").is_empty());

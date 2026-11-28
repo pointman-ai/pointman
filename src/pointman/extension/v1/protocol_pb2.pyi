@@ -412,22 +412,22 @@ class PaneEventRequest(_message.Message):
     def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., event: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class SessionPrepareRequest(_message.Message):
-    __slots__ = ("run", "agent", "client", "folder", "model", "connectors", "key_labels")
+    __slots__ = ("run", "agent", "harness", "folder", "model", "connectors", "key_labels")
     RUN_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     CONNECTORS_FIELD_NUMBER: _ClassVar[int]
     KEY_LABELS_FIELD_NUMBER: _ClassVar[int]
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
-    client: str
+    harness: str
     folder: str
     model: str
     connectors: _containers.RepeatedScalarFieldContainer[str]
     key_labels: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., folder: _Optional[str] = ..., model: _Optional[str] = ..., connectors: _Optional[_Iterable[str]] = ..., key_labels: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., harness: _Optional[str] = ..., folder: _Optional[str] = ..., model: _Optional[str] = ..., connectors: _Optional[_Iterable[str]] = ..., key_labels: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SessionPrepareResponse(_message.Message):
     __slots__ = ("env", "account", "key_label")
@@ -447,7 +447,7 @@ class SessionPrepareResponse(_message.Message):
     def __init__(self, env: _Optional[_Mapping[str, str]] = ..., account: _Optional[str] = ..., key_label: _Optional[str] = ...) -> None: ...
 
 class SessionEndedRequest(_message.Message):
-    __slots__ = ("run", "agent", "client", "account", "status", "error", "limits")
+    __slots__ = ("run", "agent", "harness", "account", "status", "error", "limits")
     class Status(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATUS_UNSPECIFIED: _ClassVar[SessionEndedRequest.Status]
@@ -462,19 +462,19 @@ class SessionEndedRequest(_message.Message):
     STATUS_LIMITED: SessionEndedRequest.Status
     RUN_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
     ACCOUNT_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     LIMITS_FIELD_NUMBER: _ClassVar[int]
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
-    client: str
+    harness: str
     account: str
     status: SessionEndedRequest.Status
     error: str
     limits: _struct_pb2.Struct
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., account: _Optional[str] = ..., status: _Optional[_Union[SessionEndedRequest.Status, str]] = ..., error: _Optional[str] = ..., limits: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., harness: _Optional[str] = ..., account: _Optional[str] = ..., status: _Optional[_Union[SessionEndedRequest.Status, str]] = ..., error: _Optional[str] = ..., limits: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class SessionEndedResponse(_message.Message):
     __slots__ = ()
@@ -1026,18 +1026,18 @@ class AgentsSessionsResponse(_message.Message):
     def __init__(self, agents: _Optional[_Iterable[_Union[AgentSessionOnMachine, _Mapping]]] = ...) -> None: ...
 
 class AgentSessionOnMachine(_message.Message):
-    __slots__ = ("agent", "client", "session_id", "folder", "channel")
+    __slots__ = ("agent", "harness", "session_id", "folder", "channel")
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     agent: _refs_pb2.MemberRef
-    client: str
+    harness: str
     session_id: str
     folder: str
     channel: _refs_pb2.ChannelRef
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., session_id: _Optional[str] = ..., folder: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., harness: _Optional[str] = ..., session_id: _Optional[str] = ..., folder: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class BoardPostRequest(_message.Message):
     __slots__ = ("text", "blocks", "tasks", "links", "channel", "in_thread")

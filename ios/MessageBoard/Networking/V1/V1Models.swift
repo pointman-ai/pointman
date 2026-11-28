@@ -266,7 +266,7 @@ enum V1Models {
         }
         return Member(id: BoardV1.number(m.id) ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered, client: m.clientExtension?.id,
+                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered, harness: m.harness?.id,
                       mention: m.mention)
     }
 
@@ -291,7 +291,7 @@ enum V1Models {
         var member = Directory.shared.member(handle)
             ?? Member(id: BoardV1.number(s.id) ?? 0, handle: handle, name: s.name ?? handle, kind: BoardV1.word(s.kind, "KIND_") ?? "person",
                       description: nil, lastSeen: nil, wake: nil, avatar: avatar(s.avatarUrl))
-        if let client = s.clientExtension?.id { member.client = client }
+        if let harness = s.harness?.id { member.harness = harness }
         return member
     }
 
@@ -388,7 +388,7 @@ enum V1Models {
         }
         return SecretRequest(name: r.name ?? "", why: r.why ?? "", by: linked.member(ask.asker)?.handle ?? "",
                              status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle,
-                             fields: fields?.isEmpty == false ? fields : nil)
+                             fields: fields?.isEmpty == false ? fields : nil, title: r.title)
     }
 
     /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block: who spawned it is the post's
@@ -396,7 +396,7 @@ enum V1Models {
     static func spawn(_ s: Components.Schemas.Spawn, by: String?, linked: Linked) -> JSONValue? {
         guard let handle = linked.member(s.agent)?.handle else { return nil }
         var card: [String: JSONValue] = ["handle": .string(handle), "status": .string(BoardV1.word(s.state, "STATE_") ?? "spawning")]
-        for (key, value) in [("type", s.client), ("label", s.label), ("machine", MachineNames.shared.key(s.machine)), ("dir", s.folder), ("note", s.note),
+        for (key, value) in [("type", s.harness), ("label", s.label), ("machine", MachineNames.shared.key(s.machine)), ("dir", s.folder), ("note", s.note),
                              ("task", s.task), ("by", by)] {
             if let value { card[key] = .string(value) }
         }
