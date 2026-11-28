@@ -3179,6 +3179,12 @@ impl Board for LiveBoard {
     fn take_mention(&mut self, thread: &str) -> Option<next_board::thread_writes::Found> {
         self.shared.state.lock().unwrap().lists.found.remove(thread)
     }
+    fn find_alerts(&mut self, channel: &str, mentions: bool) {
+        thread_writes::find_alerts(&self.shared, &self.client, channel, mentions)
+    }
+    fn take_alerts(&mut self, channel: &str) -> Option<next_board::thread_writes::Alerts> {
+        self.shared.state.lock().unwrap().lists.alerts.remove(channel)
+    }
 
     fn close_task(&mut self, task: &str, how: next_board::task_close::TaskClose) -> Result<(), String> {
         if let Some(why) = self.withheld("closing the task", None) {

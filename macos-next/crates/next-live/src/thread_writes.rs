@@ -28,6 +28,8 @@ use crate::{Shared, State, call, find};
 pub(crate) struct Kept {
     /// a thread's next mention, as a find came to it, until the app takes it
     pub(crate) found: HashMap<String, tw::Found>,
+    /// a channel's badge's posts, as a find came to them, until the app takes them (VEL-200)
+    pub(crate) alerts: HashMap<String, tw::Alerts>,
 }
 
 /// Each copy of a thread kept here; whether there was one.
@@ -208,6 +210,52 @@ pub(crate) fn find_mention(shared: &Arc<Shared>, client: &Client, channel: &str)
         }),
         took: Box::new(move |st, v| {
             st.lists.found.insert(took_th, Ok(tw::first_mention(&v)));
+        }),
+    });
+}
+
+/// Asks core for the posts behind a channel's badge (VEL-200): its unread mentions of you (each read for its author
+/// and words, at once), else its newest posts by others, as many as it has new; what they come to waits in
+/// `Kept::alerts`.
+pub(crate) fn find_alerts(shared: &Arc<Shared>, client: &Client, channel: &str, mentions: bool) {
+    let (unread, me) = {
+        let mut st = shared.state.lock().unwrap();
+        st.lists.alerts.remove(channel);
+        let unread = st.channels.iter().chain(st.extra.values()).find(|c| c.id == channel).map_or(0, |c| c.unread.max(0) as usize);
+        (unread, st.me_id.clone())
+    };
+    let most = tw::ALERT_ROWS + 1;
+    let (ch, back_ch, took_ch) = (channel.to_string(), channel.to_string(), channel.to_string());
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |_, c| {
+            let posts: Vec<pb::Post> = if mentions {
+                let got: Value = call(c, "ListUnreadMentions", json!({"channel": {"id": ch}, "page": {"limit": 50}}))?;
+                let mut ids: Vec<String> = got.get("unreadMentions").and_then(Value::as_array).into_iter().flatten()
+                    .filter_map(|m| m.pointer("/post/id").and_then(Value::as_str).map(str::to_string)).collect();
+                // core's are oldest first: the newest, as the menu lists them
+                ids.reverse();
+                ids.truncate(most);
+                std::thread::scope(|s| {
+                    let reads: Vec<_> = ids.iter().map(|id| {
+                        let c = c.clone();
+                        s.spawn(move || call::<pb::GetPostResponse>(&c, "GetPost", json!({"post": {"id": id}})))
+                    }).collect();
+                    reads.into_iter().filter_map(|r| r.join().ok()?.ok()?.post.into_option()).collect()
+                })
+            } else {
+                let got: pb::ListPostsResponse = call(c, "ListPosts", json!({"channel": {"id": ch}, "order": "ORDER_NEWEST", "page": {"limit": most + 5}}))?;
+                got.posts.into_iter().filter(|p| p.author.as_option().is_none_or(|a| a.id != me)).take(unread.min(most)).collect()
+            };
+            Ok(Value::Array(posts.iter().map(tw::alert_of).map(|a| json!({"post": a.post, "author": a.author, "words": a.words})).collect()))
+        }),
+        back: Box::new(move |st, e| {
+            st.lists.alerts.insert(back_ch, Err(format!("{}: {}", tw::ALERTS_REFUSED, words(e))));
+            None
+        }),
+        took: Box::new(move |st, v| {
+            let field = |a: &Value, k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            let found = v.as_array().into_iter().flatten().map(|a| tw::Alert { post: field(a, "post"), author: field(a, "author"), words: field(a, "words") }).collect();
+            st.lists.alerts.insert(took_ch, Ok(found));
         }),
     });
 }

@@ -148,6 +148,42 @@ pub fn needs_posts(needs: &[crate::notify::Item], asked: &[crate::notify::Item],
 }
 
 pub const NO_MENTION: &str = "No mentions of you left in this channel";
+pub const NO_ALERTS: &str = "Nothing new in this channel";
+pub const ALERTS_REFUSED: &str = "Couldn't find what's new";
+
+/// One post behind a sidebar badge (VEL-200): an unread post that @mentions you (the red @N), or one new in the
+/// channel (the blue N).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    pub post: String,
+    /// its author's handle
+    pub author: String,
+    /// its words, whole: [`alert_line`] cuts them
+    pub words: String,
+}
+
+/// What a badge's find came to: its posts newest first, or core's words.
+pub type Alerts = Result<Vec<Alert>, String>;
+
+/// The most a badge's menu lists; past them, Open Channel.
+pub const ALERT_ROWS: usize = 8;
+/// An alert's line at most (James [80520]: "keeping the message quite short so it fits nicely").
+pub const ALERT_CHARS: usize = 44;
+
+/// An alert's line in its badge's menu: "name: message…", cut at [`ALERT_CHARS`].
+pub fn alert_line(a: &Alert) -> String {
+    let line = format!("{}: {}", a.author, crate::preview_line(&a.words));
+    if line.chars().count() <= ALERT_CHARS {
+        return line;
+    }
+    let cut: String = line.chars().take(ALERT_CHARS - 1).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
+/// A post as its badge's menu has it.
+pub fn alert_of(p: &crate::Post) -> Alert {
+    Alert { post: p.id.clone(), author: p.author.as_option().map(|a| a.name.clone()).unwrap_or_default(), words: crate::post_text(p) }
+}
 pub const MENTION_REFUSED: &str = "Couldn't find your mentions";
 
 /// A record's act (NeedsTarget.record): a done one is seen (AcknowledgeNeedRecord), a blocked or failed one dismissed
@@ -184,6 +220,8 @@ pub struct ListsFixture {
     pub cleared_records: Vec<String>,
     /// a thread's next mention, as a find came to it, until it's taken
     pub mentions: Vec<(String, Found)>,
+    /// a channel's badge's posts, as a find came to them, until they're taken
+    pub alerts: Vec<(String, Alerts)>,
 }
 
 impl FixtureBoard {
@@ -353,6 +391,28 @@ impl FixtureBoard {
         self.lists.mentions.retain(|(t, _)| t != channel);
         self.lists.mentions.push((channel.to_string(), Ok(found)));
         self.changes += 1;
+    }
+
+    /// The fixture's posts behind a channel's badge, newest first: those that @mention you (`mentions`), else its newest
+    /// as many as it has unread.
+    pub(crate) fn find_alerts_now(&mut self, channel: &str, mentions: bool) {
+        let me = format!("@{}", crate::Board::me(self));
+        let unread = crate::Board::channel(self, channel).map_or(0, |c| c.unread.max(0) as usize);
+        let posts = crate::Board::posts(self, channel);
+        let newest = posts.iter().rev();
+        let found: Vec<Alert> = if mentions {
+            newest.filter(|p| crate::post_text(p).contains(&me)).take(ALERT_ROWS + 1).map(alert_of).collect()
+        } else {
+            newest.take(unread.min(ALERT_ROWS + 1)).map(alert_of).collect()
+        };
+        self.lists.alerts.retain(|(t, _)| t != channel);
+        self.lists.alerts.push((channel.to_string(), Ok(found)));
+        self.changes += 1;
+    }
+
+    pub(crate) fn take_alerts_now(&mut self, channel: &str) -> Option<Alerts> {
+        let at = self.lists.alerts.iter().position(|(t, _)| t == channel)?;
+        Some(self.lists.alerts.remove(at).1)
     }
 
     pub(crate) fn take_mention_now(&mut self, thread: &str) -> Option<Found> {
