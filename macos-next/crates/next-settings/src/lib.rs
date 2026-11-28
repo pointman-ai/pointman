@@ -1069,13 +1069,18 @@ impl SettingsView {
     /// Out of the field: `keep` writes what's typed to its key (empty: back to its default; a number's field that
     /// isn't one says so and keeps nothing), then the keys go `by` rows on.
     pub fn ext_leave_field(&mut self, keep: bool, by: i32, cx: &mut Context<Self>) {
+        self.ext_leave(keep, by, true, cx);
+    }
+
+    /// As `ext_leave_field`; `refocus`: the page takes the keys back (not when another input has them already).
+    fn ext_leave(&mut self, keep: bool, by: i32, refocus: bool, cx: &mut Context<Self>) {
         let Some(id) = self.ext_typing.take() else { return };
         let text = self.ext_field.read(cx).value().to_string();
         self.ext_field.update(cx, |f, cx| {
             f.set_menu_open(false);
             f.set_text("", cx);
         });
-        self.focus_pages = true;
+        self.focus_pages |= refocus;
         if keep && let Some(s) = ext_pages::setting(&self.data, &id) {
             match ext_pages::typed_value(&s, &text) {
                 Some(v) if Some(&v) != self.data.config.get(&s.key).or(Some(&serde_json::Value::Null)) => self.send_config(&s.key, v, cx),
@@ -1543,8 +1548,9 @@ impl SettingsView {
             if self.ext_field.focus_handle(cx).is_focused(window) {
                 return false;
             }
-            // it let go of the keys some other way (a click): what's typed is kept
-            self.ext_leave_field(true, 0, cx);
+            // it let go of the keys some other way (a click, the search): what's typed is kept, and whatever has the
+            // keys now keeps them
+            self.ext_leave(true, 0, false, cx);
         }
         // the GitHub sheet, a removal's question, the MCP server form and its field (mcp_form.rs)
         if let Some(handled) = self.mcp_key(&s, window, cx) {
