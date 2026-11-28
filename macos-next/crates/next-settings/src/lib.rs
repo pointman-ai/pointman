@@ -158,6 +158,8 @@ pub struct SettingsView {
     /// move bumps `opacity_moves`
     opacity_moving: Option<(String, f64)>,
     opacity_moves: u64,
+    /// The slider row a press is dragging: it follows the pointer anywhere in the window until the button comes up.
+    slider_drag: Option<usize>,
     zoom_to_apply: Option<f32>,
     /// the page the window's title last named (Swift's Settings window is titled with its page: "General")
     titled: Option<Page>,
@@ -325,6 +327,7 @@ impl SettingsView {
             editing: None,
             opacity_moving: None,
             opacity_moves: 0,
+            slider_drag: None,
             zoom_to_apply: None,
             titled: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
@@ -2169,7 +2172,7 @@ impl SettingsView {
                         }
                     }
                 };
-                let drag = to.clone();
+                let (drag, dragging, this) = (to.clone(), self.slider_drag == Some(ix), cx.weak_entity());
                 self.card(ix, &p)
                     .items_center()
                     .gap(pt(Space::M))
@@ -2185,7 +2188,36 @@ impl SettingsView {
                             .h(pt(20.))
                             .flex()
                             .items_center()
-                            .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
+                            .child(
+                                gpui::canvas(
+                                    move |b, _, _| at.set(Some(b)),
+                                    move |_, _, window, _| {
+                                        if !dragging {
+                                            return;
+                                        }
+                                        // held: the window's moves, so it keeps following off the strip, as macOS's do
+                                        let (this, up) = (this.clone(), this.clone());
+                                        window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                                            if phase == gpui::DispatchPhase::Bubble {
+                                                let _ = this.update(cx, |v, cx| match e.pressed_button {
+                                                    Some(gpui::MouseButton::Left) => drag(v, e.position.x, cx),
+                                                    _ => v.slider_drag = None,
+                                                });
+                                            }
+                                        });
+                                        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                                            if phase == gpui::DispatchPhase::Bubble {
+                                                let _ = up.update(cx, |v, cx| {
+                                                    v.slider_drag = None;
+                                                    cx.notify();
+                                                });
+                                            }
+                                        });
+                                    },
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
                             .child(
                                 div().w_full().h(pt(4.)).rounded_full().bg(p.track).child(
                                     div().relative().h_full().w(gpui::relative(fill)).rounded_full().bg(p.accent).child(
@@ -2193,12 +2225,14 @@ impl SettingsView {
                                     ),
                                 ),
                             )
-                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| to(v, e.position.x, cx)))
-                            .on_mouse_move(cx.listener(move |v, e: &gpui::MouseMoveEvent, _, cx| {
-                                if e.pressed_button == Some(gpui::MouseButton::Left) {
-                                    drag(v, e.position.x, cx)
-                                }
-                            })),
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                                    v.slider_drag = Some(ix);
+                                    to(v, e.position.x, cx);
+                                    cx.notify();
+                                }),
+                            ),
                     )
                     .child(
                         div()
