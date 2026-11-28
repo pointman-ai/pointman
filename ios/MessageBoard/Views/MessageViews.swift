@@ -164,7 +164,7 @@ enum TextMemo {
     /// `me`: your handle, so a mention of you is red, as in the channel (MentionsOfYou)
     static func attributed(_ text: String, me: String? = nil) -> AttributedString {
         attributed(text, .init(titles: [:], me: me, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
-                   channel: { _ in nil }).text
+                   channel: BoardLinks.channelTitle).text
     }
 }
 

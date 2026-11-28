@@ -161,9 +161,10 @@ struct ProfileView: View {
                 }
                 if post.channel?.isDM == true { Text("Direct message").font(.caption).foregroundStyle(.secondary) }
                 // as plain words, as the lists show posts: a code block came out as "swift struct ZoomBox…" in one run
-                Text(MessageText.attributed(BoardSearch.flatten(post.message.body))).font(.callout).foregroundStyle(.secondary).lineLimit(4)
+                Text(MessageText.attributed(BoardSearch.flatten(post.message.body))).font(.callout).foregroundStyle(.secondary).lineLimit(4).linksUntapped()
             }
             .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
         // the links in its text, which the row's own tap passes over
         .contextMenu {
