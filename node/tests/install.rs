@@ -383,7 +383,7 @@ async fn refused_extensions_upgrade_before_the_first_wake() {
         &["--kinds", "agent.wake", "--health-tools", tools.to_str().unwrap(), "--agents-dir", agents.to_str().unwrap()],
     );
     let (_, hello, _, ctl) = core.hello(10.0).await.unwrap_or_else(|| panic!("no hello:\n{}", node.log_text()));
-    assert_eq!(hello["version"], "0.6.0", "{hello}");
+    assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"), "{hello}");
     assert!(takes(&hello, "agent.wake"), "{hello}");
     assert_eq!(hello["harnesses"][0]["id"], "toy", "{hello}");
     assert_eq!(std::fs::read_to_string(dir.path("ext/toy/0.2.0/extension.toml")).unwrap(), manifest);
@@ -395,7 +395,7 @@ async fn refused_extensions_upgrade_before_the_first_wake() {
     for id in ["guide", "toy"] {
         assert!(requests.iter().any(|(request, agent)| {
             request.starts_with(&format!("GET /v1/extensions/{id}/package?"))
-                && agent.as_deref() == Some("pointman/0.6.0")
+                && agent.as_deref() == Some(concat!("pointman/", env!("CARGO_PKG_VERSION")))
         }), "{requests:?}");
     }
     assert!(requests.iter().any(|(request, _)| {
