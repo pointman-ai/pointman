@@ -27,8 +27,10 @@ pub mod today_edit;
 // VEL-105 step 7 (dd-machines): Keep awake's Update <machine>'s node
 pub mod awake_update;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, Keystroke,
@@ -2154,6 +2156,20 @@ impl SettingsView {
                 .into_any_element(),
             Kind::Slider { title, value, least, caption } => {
                 let fill = ((value - least) / (1. - least).max(f64::EPSILON)).clamp(0., 1.) as f32;
+                // a press or a drag along the track sets the value where the pointer is, as macOS's sliders do
+                let at: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>> = Rc::default();
+                let to = {
+                    let (at, id) = (at.clone(), row.id.clone());
+                    move |v: &mut Self, x: gpui::Pixels, cx: &mut Context<Self>| {
+                        let (Some(b), Some(id)) = (at.get(), id.as_deref()) else { return };
+                        let next = rows::slid(f32::from(x - b.origin.x) / f32::from(b.size.width).max(1.), least);
+                        v.select(ix, cx);
+                        if next != value {
+                            v.set_slider(id, next, cx);
+                        }
+                    }
+                };
+                let drag = to.clone();
                 self.card(ix, &p)
                     .items_center()
                     .gap(pt(Space::M))
@@ -2163,12 +2179,26 @@ impl SettingsView {
                     }))
                     .child(
                         div()
+                            .relative()
                             .flex_none()
                             .w(rems(10.))
-                            .h(pt(4.))
-                            .rounded_full()
-                            .bg(p.track)
-                            .child(div().h_full().w(gpui::relative(fill)).rounded_full().bg(p.accent)),
+                            .h(pt(20.))
+                            .flex()
+                            .items_center()
+                            .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
+                            .child(
+                                div().w_full().h(pt(4.)).rounded_full().bg(p.track).child(
+                                    div().relative().h_full().w(gpui::relative(fill)).rounded_full().bg(p.accent).child(
+                                        div().absolute().right(pt(-6.)).top(pt(-4.)).size(pt(12.)).rounded_full().bg(p.text),
+                                    ),
+                                ),
+                            )
+                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| to(v, e.position.x, cx)))
+                            .on_mouse_move(cx.listener(move |v, e: &gpui::MouseMoveEvent, _, cx| {
+                                if e.pressed_button == Some(gpui::MouseButton::Left) {
+                                    drag(v, e.position.x, cx)
+                                }
+                            })),
                     )
                     .child(
                         div()

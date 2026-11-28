@@ -326,6 +326,12 @@ pub fn stepped(value: f64, by: i32, least: f64) -> f64 {
     (((value + 0.05 * by as f64) * 100.).round() / 100.).clamp(least, 1.)
 }
 
+/// Where a press on a slider's track puts it: `at` is how far along the track (0 at its left end, 1 at its right), kept
+/// to `least`–100% in whole percents.
+pub fn slid(at: f32, least: f64) -> f64 {
+    stepped(least + f64::from(at.clamp(0., 1.)) * (1. - least), 0, least)
+}
+
 /// What a slider row changes, by its id: its key in your settings and the least it goes to.
 pub fn slider(id: &str) -> Option<(&'static str, f64)> {
     match id {
