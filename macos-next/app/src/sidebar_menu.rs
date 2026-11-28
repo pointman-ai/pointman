@@ -26,6 +26,7 @@ use next_ui::track;
 
 use super::sheets::Kind;
 use super::thread_writes::{RowMenu, Scope};
+use next_board::thread_writes as tw;
 use super::{A_SIDE_ROW, Root};
 
 /// Move to's submenu's node ids: the menu, its field, then its rows (the row menu's are 9_750..9_762)
@@ -241,10 +242,10 @@ impl Root {
             ("sidebar.delete", Some(t)) => self.side_delete(&t, window, cx),
             ("sidebar.move_up", Some(t)) => self.side_step(&t, -1),
             ("sidebar.move_down", Some(t)) => self.side_step(&t, 1),
+            // @: what its badge's click does (VEL-200)
             ("sidebar.mention", Some(Target::Channel(c))) => {
-                self.board.borrow_mut().find_mention(&c);
-                self.lists.mention = Some(c);
-                true
+                let at = self.side_row_point(self.cursor);
+                self.open_alerts(&c, at)
             }
             ("sidebar.move_to", Some(Target::Channel(c))) => {
                 let at = self.side_row_point(self.cursor);
@@ -256,6 +257,27 @@ impl Root {
         };
         cx.notify();
         done
+    }
+
+    /// A channel's badge clicked, or @ on its row (VEL-200, James [80520]): core finds the posts behind it, its unread
+    /// mentions of you while it shows @N, else its new posts; one opens, two or more are a menu at `at`
+    /// (`row_menu_frame`). False: it has no badge.
+    pub(super) fn open_alerts(&mut self, channel: &str, at: Point<Pixels>) -> bool {
+        let counts = self.board.borrow().channel(channel).map(|c| (c.mentions > 0, c.unread > 0));
+        let Some((mentions, _)) = counts.filter(|(m, u)| *m || *u) else { return false };
+        self.lists.menu = None;
+        self.board.borrow_mut().find_alerts(channel, mentions);
+        self.lists.alerts = Some((channel.to_string(), at));
+        true
+    }
+
+    /// The badge on sidebar row `i` clicked: its menu opens under the row.
+    pub(super) fn badge_clicked(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(Target::Channel(c)) = self.side_target_at(i) else { return };
+        self.cursor = i;
+        let at = self.side_row_point(i);
+        self.open_alerts(&c, at);
+        cx.notify();
     }
 
     /// Where a sidebar row's menu opens from the keys or VoiceOver: over its words.
@@ -301,6 +323,16 @@ impl Root {
                 channel_items(unread)
             }
             Scope::Group(_) => group_items(),
+            // the badge's posts, "name: message…" each, then Open Channel under a line
+            Scope::Alerts(_) => {
+                let mut items: Vec<(String, &'static str, bool)> =
+                    self.lists.alert_items.iter().take(tw::ALERT_ROWS).map(|a| (tw::alert_line(a), "side.alert", false)).collect();
+                if let Some(last) = items.last_mut() {
+                    last.2 = true;
+                }
+                items.push(("Open Channel".into(), "side.open", false));
+                items
+            }
             _ => vec![],
         }
     }
@@ -310,6 +342,23 @@ impl Root {
         let target = match scope {
             Scope::Channel(c) => Target::Channel(c.clone()),
             Scope::Group(g) => Target::Group(g.clone()),
+            Scope::Alerts(c) => {
+                let items = std::mem::take(&mut self.lists.alert_items);
+                match run {
+                    "side.alert" => {
+                        if let Some(a) = items.iter().find(|a| tw::alert_line(a) == words) {
+                            self.open_link(&format!("pm:post:{}", a.post), cx);
+                        }
+                    }
+                    "side.open" => {
+                        self.open_place(Place::Channel(c.clone()));
+                        self.area = super::Area::List;
+                    }
+                    _ => {}
+                }
+                cx.notify();
+                return;
+            }
             _ => return,
         };
         match (run, &target) {
@@ -789,6 +838,33 @@ mod tests {
                 })
                 .expect("a channel in no group")
         })
+    }
+
+    /// VEL-200 (James [80520]): a channel's badge opens what's behind it, not the channel: one post at once, two or more
+    /// as a menu of "name: message…" lines, short, then Open Channel; an item opens its post.
+    #[gpui::test]
+    fn a_badge_opens_its_post_or_a_short_menu_of_them(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx);
+        let i = root.read_with(cx, |r, _| {
+            r.rows.iter().position(|row| matches!(row, Row::Item { place: Place::Channel(_), badge: Some(_), .. })).expect("a channel with a badge")
+        });
+        root.update(cx, |r, cx| r.badge_clicked(i, cx));
+        draw(cx);
+        let menu = root.read_with(cx, |r, _| {
+            assert!(r.lists.alerts.is_none(), "found");
+            assert_ne!(r.status, tw::NO_ALERTS);
+            r.lists.menu.clone().map(|m| (m.clone(), r.side_menu_items(&m.scope)))
+        });
+        // one post: opened at once, no menu
+        let Some((menu, items)) = menu else { return };
+        assert!(matches!(menu.scope, Scope::Alerts(_)), "{:?}", menu.scope);
+        assert!(items.len() >= 3 && items.len() <= tw::ALERT_ROWS + 1, "{items:?}");
+        assert_eq!(items.last().map(|i| i.0.as_str()), Some("Open Channel"));
+        assert!(items.iter().all(|(w, _, _)| w.chars().count() <= tw::ALERT_CHARS && (w == "Open Channel" || w.contains(": "))), "{items:?}");
+        let first = items[0].0.clone();
+        root.update_in(cx, |r, window, cx| r.side_menu_run(&menu.scope, "side.alert", &first, window, cx));
+        draw(cx);
+        root.read_with(cx, |r, _| assert!(r.lists.menu.is_none() && r.lists.alert_items.is_empty(), "closed, its post opened"));
     }
 
     fn group_name(f: &Fixture, channel: &str) -> Option<String> {

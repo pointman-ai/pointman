@@ -102,6 +102,8 @@ pub enum Scope {
     Channel(String),
     /// a group's heading in the sidebar, by its name
     Group(String),
+    /// a channel's sidebar badge: the posts behind it (VEL-200; sidebar_menu.rs)
+    Alerts(String),
 }
 
 /// A row's menu, open where it was right-clicked.
@@ -133,6 +135,10 @@ pub struct Lists {
     pub undo: Option<super::sidebar_menu::Undo>,
     /// a workflow link's workflow, opened in the Workflows panel (which is, once it's true) when it has come
     pub workflow: Option<(String, bool)>,
+    /// a sidebar badge's channel and where its menu opens, while core finds the posts behind it (VEL-200)
+    pub alerts: Option<(String, Point<Pixels>)>,
+    /// the posts behind the badge whose menu is open, newest first
+    pub alert_items: Vec<tw::Alert>,
 }
 
 /// A row's menu items: their words, what they do, and whether a line goes over it (Swift's Divider after the
@@ -540,7 +546,7 @@ impl Root {
                 let button = self.record_of(id).and_then(|r| r.button.map(|(label, _)| label));
                 record_items(button.as_deref())
             }
-            Scope::Channel(_) | Scope::Group(_) => self.side_menu_items(&menu.scope),
+            Scope::Channel(_) | Scope::Group(_) | Scope::Alerts(_) => self.side_menu_items(&menu.scope),
         }
     }
 
@@ -864,6 +870,25 @@ impl Root {
             }
             cx.notify();
         }
+        // a sidebar badge's posts: one opens, two or more are its menu (VEL-200)
+        if let Some((channel, at)) = self.lists.alerts.clone() {
+            let found = self.board.borrow_mut().take_alerts(&channel);
+            if let Some(found) = found {
+                self.lists.alerts = None;
+                match found {
+                    Ok(v) if v.is_empty() => self.status = tw::NO_ALERTS.into(),
+                    Ok(v) if v.len() == 1 => {
+                        self.open_link(&format!("pm:post:{}", v[0].post), cx);
+                    }
+                    Ok(v) => {
+                        self.lists.alert_items = v;
+                        self.lists.menu = Some(RowMenu { thread: String::new(), at, scope: Scope::Alerts(channel), unread: false });
+                    }
+                    Err(why) => self.status = why,
+                }
+                cx.notify();
+            }
+        }
         if let Some(thread) = self.lists.mention.clone() {
             let found = self.board.borrow_mut().take_mention(&thread);
             if let Some(found) = found {
@@ -1070,7 +1095,7 @@ impl Root {
                     Scope::Post { post, .. } => self.clear_one(post, dismissed),
                     Scope::Record(id) => self.clear_record_now(id, dismissed),
                     // a sidebar row's menu has no Mark Complete (its runs are side.*)
-                    Scope::Channel(_) | Scope::Group(_) => {}
+                    Scope::Channel(_) | Scope::Group(_) | Scope::Alerts(_) => {}
                 }
             }
             // a record's button: what it opens, as its row's click

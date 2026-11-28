@@ -430,6 +430,16 @@ mod tests {
         FixtureBoard::new()
     }
 
+    /// VEL-200: a badge's menu line is "name: message", its first line only, cut short with an ellipsis.
+    #[test]
+    fn an_alerts_line_is_its_author_and_words_cut_short() {
+        let a = |w: &str| Alert { post: "post_1".into(), author: "shipwright".into(), words: w.into() };
+        assert_eq!(alert_line(&a("\n  Holding.\nmore")), "shipwright: Holding.");
+        let long = alert_line(&a("The rename release is ready to start from main, but mac-m4 is on battery"));
+        assert_eq!(long.chars().count(), ALERT_CHARS);
+        assert!(long.starts_with("shipwright: The rename") && long.ends_with('\u{2026}'), "{long}");
+    }
+
     /// A run's link opens its thread at the post that started it; one not on the board says so.
     #[test]
     fn a_runs_link_goes_to_the_post_that_started_it() {
