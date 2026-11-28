@@ -2744,8 +2744,10 @@ impl Board for LiveBoard {
     fn post_channel(&self, post: &str) -> Option<String> {
         {
             let st = self.shared.state.lock().unwrap();
-            if let Some((t, _)) = st.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)) {
-                return Some(t.clone());
+            // the channel core says it's in, before the list it was found in: a post can show in another (VEL-207)
+            if let Some((t, p)) = st.posts.iter().find_map(|(t, ps)| ps.iter().find(|p| p.id == post).map(|p| (t, p))) {
+                let own = p.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty());
+                return Some(own.unwrap_or_else(|| t.clone()));
             }
             if let Some(known) = st.post_threads.get(post) {
                 return known.clone();

@@ -4019,10 +4019,11 @@ impl Board for FixtureBoard {
     }
 
     fn post_channel(&self, post: &str) -> Option<String> {
+        // its own channel first, as core says it (VEL-207), then the list it's in
         self.posts
             .iter()
-            .find(|(_, ps)| ps.iter().any(|p| p.id == post))
-            .map(|(t, _)| t.clone())
+            .find_map(|(t, ps)| ps.iter().find(|p| p.id == post).map(|p| (t, p)))
+            .map(|(t, p)| p.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| t.clone()))
             .or_else(|| self.sides.iter().find(|(_, _, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _, _)| t.clone()))
     }
 
