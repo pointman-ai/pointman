@@ -46,7 +46,8 @@ pub(crate) fn parse_checked<T: serde::de::DeserializeOwned>(text: &str) -> Resul
         (
             "",
             &["extension", "run", "detect", "permissions", "settings", "commands", "tools", "events", "files", "mcp",
-              "links", "behavior", "harness", "agent", "dependencies", "sessions", "credentials", "panels", "panes", "today"],
+              "links", "behavior", "harness", "agent", "dependencies", "sessions", "credentials", "panels", "panes", "today",
+              "settings_page"],
         ),
         ("behavior", &["skill", "harnesses", "files"]),
         ("sessions", &["harnesses", "env", "path"]),
@@ -579,6 +580,13 @@ mod tests {
         assert!(m.command("rota.status").is_some() && m.command("rota.swap").is_none());
         assert_eq!(m.command("rota.status").unwrap().params_schema(), Some(serde_json::json!({"type": "object"})));
         assert_eq!(m.sessions.unwrap().harnesses, ["claude"]);
+    }
+
+    #[test]
+    fn a_settings_page_is_a_known_table() {
+        let text = "[extension]\nid = \"ambient\"\nversion = \"0.1.0\"\n\
+                    [settings_page]\nkeys = [\"app.panes.opacity\"]\n";
+        assert!(parse_checked::<Manifest>(text).is_ok());
     }
 
     #[test]

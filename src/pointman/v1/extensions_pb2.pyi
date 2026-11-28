@@ -153,7 +153,7 @@ class PackageVersion(_message.Message):
     def __init__(self, version: _Optional[str] = ..., state: _Optional[_Union[PackageVersion.State, str]] = ..., added: _Optional[_Union[PackageVersion.Added, _Mapping]] = ..., persona_changed: _Optional[bool] = ...) -> None: ...
 
 class Extension(_message.Message):
-    __slots__ = ("id", "name", "version", "summary", "platforms", "commands", "tools", "settings", "source", "panes", "kind", "scope", "runs_in", "adds", "state", "sign_in", "nodes", "could_add", "agents", "outputs", "files", "links", "github", "mcp_server", "profile", "npm")
+    __slots__ = ("id", "name", "version", "summary", "platforms", "commands", "tools", "settings", "source", "panes", "kind", "scope", "runs_in", "adds", "state", "sign_in", "nodes", "could_add", "agents", "outputs", "files", "links", "github", "mcp_server", "profile", "npm", "settings_page")
     class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         KIND_UNSPECIFIED: _ClassVar[Extension.Kind]
@@ -206,6 +206,13 @@ class Extension(_message.Message):
     STATE_READY: Extension.State
     STATE_AVAILABLE: Extension.State
     STATE_NEEDS_SIGN_IN: Extension.State
+    class SettingsPage(_message.Message):
+        __slots__ = ("title", "keys")
+        TITLE_FIELD_NUMBER: _ClassVar[int]
+        KEYS_FIELD_NUMBER: _ClassVar[int]
+        title: str
+        keys: _containers.RepeatedScalarFieldContainer[str]
+        def __init__(self, title: _Optional[str] = ..., keys: _Optional[_Iterable[str]] = ...) -> None: ...
     class Scope(_message.Message):
         __slots__ = ("all", "machines")
         ALL_FIELD_NUMBER: _ClassVar[int]
@@ -332,6 +339,7 @@ class Extension(_message.Message):
     MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
     PROFILE_FIELD_NUMBER: _ClassVar[int]
     NPM_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_PAGE_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
     version: str
@@ -358,7 +366,8 @@ class Extension(_message.Message):
     mcp_server: McpServer
     profile: Extension.Profile
     npm: str
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., summary: _Optional[str] = ..., platforms: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[_Union[Package.Command, _Mapping]]] = ..., tools: _Optional[_Iterable[str]] = ..., settings: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[Package.Source, _Mapping]] = ..., panes: _Optional[_Iterable[_Union[Package.Pane, _Mapping]]] = ..., kind: _Optional[_Union[Extension.Kind, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., runs_in: _Optional[_Union[Extension.RunsIn, str]] = ..., adds: _Optional[_Iterable[_Union[Extension.Adds, str]]] = ..., state: _Optional[_Union[Extension.State, str]] = ..., sign_in: _Optional[_Union[Extension.SignInState, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[Extension.OnNode, _Mapping]]] = ..., could_add: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., outputs: _Optional[_Iterable[str]] = ..., files: _Optional[_Iterable[_Union[Extension.Files, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[Extension.Link, _Mapping]]] = ..., github: _Optional[_Union[Extension.GithubDetail, _Mapping]] = ..., mcp_server: _Optional[_Union[McpServer, _Mapping]] = ..., profile: _Optional[_Union[Extension.Profile, _Mapping]] = ..., npm: _Optional[str] = ...) -> None: ...
+    settings_page: Extension.SettingsPage
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., summary: _Optional[str] = ..., platforms: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[_Union[Package.Command, _Mapping]]] = ..., tools: _Optional[_Iterable[str]] = ..., settings: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[Package.Source, _Mapping]] = ..., panes: _Optional[_Iterable[_Union[Package.Pane, _Mapping]]] = ..., kind: _Optional[_Union[Extension.Kind, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., runs_in: _Optional[_Union[Extension.RunsIn, str]] = ..., adds: _Optional[_Iterable[_Union[Extension.Adds, str]]] = ..., state: _Optional[_Union[Extension.State, str]] = ..., sign_in: _Optional[_Union[Extension.SignInState, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[Extension.OnNode, _Mapping]]] = ..., could_add: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., outputs: _Optional[_Iterable[str]] = ..., files: _Optional[_Iterable[_Union[Extension.Files, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[Extension.Link, _Mapping]]] = ..., github: _Optional[_Union[Extension.GithubDetail, _Mapping]] = ..., mcp_server: _Optional[_Union[McpServer, _Mapping]] = ..., profile: _Optional[_Union[Extension.Profile, _Mapping]] = ..., npm: _Optional[str] = ..., settings_page: _Optional[_Union[Extension.SettingsPage, _Mapping]] = ...) -> None: ...
 
 class ExtensionSummary(_message.Message):
     __slots__ = ("id", "name", "state", "version", "update")

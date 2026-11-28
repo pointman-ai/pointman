@@ -620,6 +620,11 @@ class ExtensionPaneOut(BaseModel):
                                                   "({targets: [{target, name, key}]}), for the Project pane's Add")
 
 
+class ExtensionSettingsPageOut(BaseModel):
+    title: str = Field(examples=["Ambient"], description="the extension's name when its manifest gives none")
+    keys: list[str] = Field(description="each an app.* setting (settings/app.toml) or a property of its own settings")
+
+
 class ExtensionOut(BaseModel):
     id: str = Field(examples=["resolve"])
     name: str
@@ -634,6 +639,8 @@ class ExtensionOut(BaseModel):
                                                   "none for one core ships")
     panes: list[ExtensionPaneOut] = Field([], description="the panes it fills, so the apps know which opens "
                                                           "for a link it claims (loupe, thread 5179 [5301])")
+    settings_page: ExtensionSettingsPageOut | None = Field(None, description="its page in Settings: these settings, "
+                                                                            "in order (EXT-190)")
 
 
 class ExtensionOnNodeOut(BaseModel):

@@ -37,8 +37,8 @@ from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_f
 from .conversations import actor
 from .github import _error as github_error
 from .models import (ExtensionCommandOut, ExtensionFilesOut, ExtensionInstallIn, ExtensionJobOut, ExtensionJobsOut,
-                     ExtensionNodesIn, ExtensionOnNodeOut, ExtensionOut, ExtensionPaneOut, ExtensionSignInOut,
-                     ExtensionSignInStart, ExtensionSignInStateOut, McpExtensionIn, WorkspaceExtensionOut)
+                     ExtensionNodesIn, ExtensionOnNodeOut, ExtensionOut, ExtensionPaneOut, ExtensionSettingsPageOut,
+                     ExtensionSignInOut, ExtensionSignInStart, ExtensionSignInStateOut, McpExtensionIn, WorkspaceExtensionOut)
 from .secrets import person_in_app, sign_in_error, sign_in_out
 
 router = APIRouter()
@@ -54,7 +54,9 @@ def extension_out(m, source: dict | None = None) -> ExtensionOut:
                                                       cancellable=c.cancellable) for c in m.commands],
                         tools=[t.name for t in m.tools], settings=m.settings, source=source,
                         panes=[ExtensionPaneOut(id=p.id, title=p.title, format=p.format, opens=list(p.opens), targets=p.targets)
-                               for p in m.panes])
+                               for p in m.panes],
+                        settings_page=m.settings_page and ExtensionSettingsPageOut(
+                            title=m.settings_page.title or e.name, keys=m.settings_page.keys))
 
 
 @router.get("/extensions", response_model=list[ExtensionOut], tags=["extensions"])
