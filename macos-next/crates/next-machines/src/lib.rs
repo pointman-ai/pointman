@@ -135,7 +135,7 @@ pub enum Stop {
     Fold(String, Fold),
     /// by its place in New agents
     Agent(usize),
-    /// VEL-105 step 7: Fix all N; a part's fix, by its row's key ("mac-m4/client/claude"); Check now
+    /// VEL-105 step 7: Fix all N; a part's fix, by its row's key ("mac-m4/harness/claude"); Check now
     FixAll,
     Fix(String),
     CheckNow,

@@ -40,11 +40,14 @@ enum Replies {
     static func inMainStream(_ m: Message) -> Bool { m.inThread == nil || m.alsoInChannel == true }
     static func inMainStream(_ a: PostAnswer?) -> Bool { a?.inThread == nil || a?.alsoInChannel == true }
 
-    /// The quote's words on one line: its start with the breaks and runs of spaces closed up, and markdown's
-    /// marks left as they are (it's a glimpse, a tap away from the post).
+    /// The quote's words on one line, without markdown's marks, as the lists show a post (BoardSearch.flatten). It's a post's
+    /// first 140 characters, so a link at its end can be cut off: its words.
     static func quoteText(_ q: ReplyQuote) -> String {
-        let flat = q.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return flat.isEmpty ? "Deleted post" : flat
+        let said = q.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if said.isEmpty { return "Deleted post" }
+        let whole = q.text.replacingOccurrences(of: #"\[([^\]\n]*)\]\([^)\s]*$"#, with: "$1", options: .regularExpression)
+        let flat = BoardSearch.flatten(whole)
+        return flat.isEmpty ? said : flat
     }
 
     /// For VoiceOver and a quote's tooltip: "Replying to James: the words".
@@ -105,8 +108,9 @@ enum Replies {
         return channel.isDM ? "Write to \(name)" : "Write in \(name)"
     }
 
-    /// A thread's symbol, wherever it's named: one bubble with lines, where a channel has two.
+    /// A thread's symbol, wherever it's named, and a channel's: # (VEL-196).
     static let threadSymbol = "text.bubble"
+    static let channelSymbol = "number"
 }
 
 /// Why something's in your inbox (docs/dev/replies.md: mention, dm, reply, follow, needs), as its row says it.

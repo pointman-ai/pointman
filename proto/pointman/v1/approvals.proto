@@ -150,7 +150,7 @@ message Approval {
     NEED_KIND_UNSPECIFIED = 0;
     NEED_KIND_NODE = 1;
     NEED_KIND_MCP = 2;
-    NEED_KIND_CLIENT = 3;
+    NEED_KIND_HARNESS = 3;
     NEED_KIND_CORE = 4;
   }
   enum NeedState {

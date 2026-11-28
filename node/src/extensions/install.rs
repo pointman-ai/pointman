@@ -5,7 +5,7 @@
 //! already running goes on until the new one is. Removing stops it and turns it off. What this machine could add
 //! (the heartbeat's `detected`) is reports.rs's.
 //!
-//! A coding client (kind `client`: claude, codex, gemini) is installed and removed here too, from its maker (clients.rs),
+//! A coding harness (kind `harness`: claude, codex, gemini) is installed and removed here too, from its maker (harnesses.rs),
 //! never from core's packages and with no allowlist; core hears at once.
 
 use std::sync::Arc;
@@ -24,7 +24,7 @@ use crate::types::pointman::v1::{ExtensionInstallParams, ExtensionRemoveParams};
 /// The apps' kinds for adding an extension to this machine and taking it off.
 pub const KINDS: &[&str] = &["extension.install", "extension.remove"];
 
-/// What one of [`KINDS`] is given, read through its message: the extension (or client), and for an install the
+/// What one of [`KINDS`] is given, read through its message: the extension (or harness), and for an install the
 /// range to keep it to.
 fn manage_params(kind: &str, params: &Value) -> Result<(String, Option<String>), String> {
     if kind == "extension.remove" {
@@ -40,33 +40,33 @@ impl Extensions {
         *self.core.lock().unwrap() = Some((server, token));
     }
 
-    /// Where clients are looked for, as the node reports them (the claude it was given, if any).
-    pub fn set_clients(&self, search: crate::clients::Search) {
-        *self.clients.lock().unwrap() = Some(search);
+    /// Where harnesses are looked for, as the node reports them (the claude it was given, if any).
+    pub fn set_harnesses(&self, search: crate::harnesses::Search) {
+        *self.harnesses.lock().unwrap() = Some(search);
     }
 
-    fn client_search(&self) -> crate::clients::Search {
-        self.clients.lock().unwrap().clone().unwrap_or_else(|| crate::clients::Search::here(None))
+    fn harness_search(&self) -> crate::harnesses::Search {
+        self.harnesses.lock().unwrap().clone().unwrap_or_else(|| crate::harnesses::Search::here(None))
     }
 
-    /// A client's install or removal (clients.rs), off the runtime's threads; then core hears what's here, and
+    /// A harness's install or removal (harnesses.rs), off the runtime's threads; then core hears what's here, and
     /// node health reports again. What to say.
-    async fn client_job(&self, id: &str, remove: bool, want: Option<&str>) -> Result<String, String> {
+    async fn harness_job(&self, id: &str, remove: bool, want: Option<&str>) -> Result<String, String> {
         if want.is_some_and(|w| !w.is_empty()) {
-            return Err(format!("a client is installed at its newest: `pm add {id}`, with no version"));
+            return Err(format!("a harness is installed at its newest: `pm add {id}`, with no version"));
         }
-        let (search, id_, machine) = (self.client_search(), id.to_string(), self.opts.machine.clone());
+        let (search, id_, machine) = (self.harness_search(), id.to_string(), self.opts.machine.clone());
         let s = search.clone();
         let out = tokio::task::spawn_blocking(move || {
             if remove {
-                crate::clients::remove(&s, &id_, &machine)
+                crate::harnesses::remove(&s, &id_, &machine)
             } else {
-                crate::clients::install(&s, &id_, &machine)
+                crate::harnesses::install(&s, &id_, &machine)
             }
         })
         .await
         .unwrap_or_else(|e| Err(format!("{id}: {e}")));
-        if crate::clients::refresh(&self.stream, &search).await {
+        if crate::harnesses::refresh(&self.stream, &search).await {
             self.changed.notify_one();
         }
         out
@@ -92,10 +92,10 @@ impl Extensions {
         };
         let (id, want) = (id.as_str(), want.as_deref());
         let remove = cmd.kind == "extension.remove";
-        // a client an extension adds goes through install(), which fetches core's newest package and then its
-        // program: by client_job alone, its manifest would stay the version first installed (AGC-86)
-        let out = if crate::clients::built_in(id) || (remove && crate::clients::named(id).is_some()) {
-            self.client_job(id, remove, want).await
+        // a harness an extension adds goes through install(), which fetches core's newest package and then its
+        // program: by harness_job alone, its manifest would stay the version first installed (AGC-86)
+        let out = if crate::harnesses::built_in(id) || (remove && crate::harnesses::named(id).is_some()) {
+            self.harness_job(id, remove, want).await
         } else if remove {
             self.remove(id).await
         } else {
@@ -134,10 +134,10 @@ impl Extensions {
         };
         let name = if got.extension.name.is_empty() { id } else { got.extension.name.as_str() };
         let (version, machine) = (got.version(), &self.opts.machine);
-        if crate::clientmanifest::is_client(&dest) {
-            crate::clientmanifest::forget();
-            // a client that isn't built in (AGC-76): its manifest is in, so it's known here; now its program, from its maker
-            let program = self.client_job(id, false, None).await?;
+        if crate::harnessmanifest::is_harness(&dest) {
+            crate::harnessmanifest::forget();
+            // a harness that isn't built in (AGC-76): its manifest is in, so it's known here; now its program, from its maker
+            let program = self.harness_job(id, false, None).await?;
             return Ok(format!("{name} {version} installed on {machine}; {program}"));
         }
         let base = dest.parent().unwrap_or(&dest);

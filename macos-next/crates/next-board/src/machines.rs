@@ -131,7 +131,7 @@ fn health() -> Vec<pb::Health> {
         from(json!({"machine": {"id": "machine_1", "name": "mac-m4"}, "reportedAt": "2026-11-07T08:00:00Z", "stale": false,
             "summary": "2 need you", "parts": [
                 {"id": "node", "kind": "node", "name": "Pointman node", "version": "0.4.12", "latest": "0.4.12", "state": "STATE_OK"},
-                {"id": "client/claude", "kind": "client", "name": "Claude Code", "version": "2.4.1", "latest": "2.4.3",
+                {"id": "harness/claude", "kind": "harness", "name": "Claude Code", "version": "2.4.1", "latest": "2.4.3",
                  "state": "STATE_OK", "needs": ["ACTION_UPDATE"]},
                 {"id": "extension/desktop", "kind": "extension", "name": "desktop", "version": "0.9.1", "latest": "0.9.1", "state": "STATE_OK"},
                 {"id": "extension/resolve", "kind": "extension", "name": "resolve", "version": "0.12.0", "state": "STATE_FAILING",
@@ -154,7 +154,7 @@ fn health() -> Vec<pb::Health> {
             "summary": "Not heard from in 10 h", "parts": [
                 {"id": "node", "kind": "node", "name": "Pointman node", "version": "0.4.11", "latest": "0.4.12", "state": "STATE_OK",
                  "needs": ["ACTION_UPDATE", "ACTION_RESTART"]},
-                {"id": "client/claude", "kind": "client", "name": "Claude Code", "version": "2.4.0", "state": "STATE_OK"},
+                {"id": "harness/claude", "kind": "harness", "name": "Claude Code", "version": "2.4.0", "state": "STATE_OK"},
                 {"id": "extension/browser", "kind": "extension", "name": "browser", "version": "0.6.0", "state": "STATE_STOPPED"}]})),
     ]
 }

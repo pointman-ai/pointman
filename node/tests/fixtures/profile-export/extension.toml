@@ -10,8 +10,8 @@ summary = "Product designer and UI/UX engineer: design reviews, interaction and 
 
 [agent]
 persona = "AGENT.md"
-clients = ["claude"]
-client = "claude"
+harnesses = ["claude"]
+harness = "claude"
 model = "opus"
 description = "Product designer and UI/UX engineer: design reviews, interaction and keyboard design, accessibility and UX copy. Builds SwiftUI changes."
 avatar = "avatar.webp"

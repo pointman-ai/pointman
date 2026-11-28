@@ -32,7 +32,7 @@ from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import usage_pb2 as pointman_dot_v1_dot_usage__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/usage_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16google/type/date.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x17pointman/v1/usage.proto\"\x93\x01\n\x0fGetUsageRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1c\n\x04\x64\x61ys\x18\x02 \x01(\x05\x42\t\xbaH\x06\x1a\x04\x18Z(\x01H\x00\x88\x01\x01\x12$\n\x02tz\x18\x03 \x01(\x05\x42\x13\xbaH\x10\x1a\x0e\x18\xc8\x06(\xb8\xf9\xff\xff\xff\xff\xff\xff\xff\x01H\x01\x88\x01\x01\x42\x07\n\x05_daysB\x05\n\x03_tz\"Z\n\x10GetUsageResponse\x12!\n\x05usage\x18\x01 \x01(\x0b\x32\x12.pointman.v1.Usage\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe8\x01\n\x13GetTelemetryRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1c\n\x04\x64\x61ys\x18\x02 \x01(\x05\x42\t\xbaH\x06\x1a\x04\x18Z(\x01H\x00\x88\x01\x01\x12$\n\x02tz\x18\x03 \x01(\x05\x42\x13\xbaH\x10\x1a\x0e\x18\xc8\x06(\xb8\xf9\xff\xff\xff\xff\xff\xff\xff\x01H\x01\x88\x01\x01\x12\x42\n\x08group_by\x18\x04 \x01(\tB+\xbaH(r&R\x05\x61gentR\x05modelR\x06\x63lientR\x07machineR\x05totalH\x02\x88\x01\x01\x42\x07\n\x05_daysB\x05\n\x03_tzB\x0b\n\t_group_by\"A\n\x14GetTelemetryResponse\x12)\n\ttelemetry\x18\x01 \x01(\x0b\x32\x16.pointman.v1.Telemetry\"\x7f\n\x1cUpdateTelemetryLayoutRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x31\n\x06panels\x18\x02 \x03(\x0b\x32\x17.pointman.v1.PanelPlaceB\x08\xbaH\x05\x92\x01\x02\x10<\"W\n\x1dUpdateTelemetryLayoutResponse\x12\x36\n\x10telemetry_layout\x18\x01 \x01(\x0b\x32\x1c.pointman.v1.TelemetryLayout\"\xea\x01\n\x1aListTelemetryEventsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x19\n\x06\x65vents\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@\x12+\n\x08\x66rom_day\x18\x03 \x01(\x0b\x32\x11.google.type.DateB\x06\xbaH\x03\xc8\x01\x01\x12)\n\x06to_day\x18\x04 \x01(\x0b\x32\x11.google.type.DateB\x06\xbaH\x03\xc8\x01\x01\x12$\n\x02tz\x18\x05 \x01(\x05\x42\x13\xbaH\x10\x1a\x0e\x18\xc8\x06(\xb8\xf9\xff\xff\xff\xff\xff\xff\xff\x01H\x00\x88\x01\x01\x42\x05\n\x03_tz\"T\n\x1bListTelemetryEventsResponse\x12\x35\n\x10telemetry_events\x18\x01 \x03(\x0b\x32\x1b.pointman.v1.TelemetryEvent\"\x92\x03\n\x14RecordTimingsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x06\x64\x65vice\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01\x12/\n\x03\x61pp\x18\x03 \x01(\x0e\x32\x16.pointman.v1.TimingAppB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12\x17\n\x05\x62uild\x18\x04 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01\x12@\n\x05items\x18\x05 \x03(\x0b\x32&.pointman.v1.RecordTimingsRequest.ItemB\t\xbaH\x06\x92\x01\x03\x10\xc8\x01\x1a\xa5\x01\n\x04Item\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\'\n\x04took\x18\x02 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x13\n\x06origin\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x13\n\x06\x64\x65tail\x18\x04 \x01(\tH\x01\x88\x01\x01\x12&\n\x02\x61t\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\t\n\x07_originB\t\n\x07_detail\"\x17\n\x15RecordTimingsResponse\"\xc9\x01\n\x12ListTimingsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1a\n\x04name\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x18 H\x00\x88\x01\x01\x12.\n\x05since\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12&\n\x04page\x18\x04 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_nameB\x08\n\x06_since\"\x85\x01\n\x13ListTimingsResponse\x12$\n\x07timings\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Timing\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo2`\n\x0cUsageService\x12P\n\x08GetUsage\x12\x1c.pointman.v1.GetUsageRequest\x1a\x1d.pointman.v1.GetUsageResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32p\n\x10TelemetryService\x12\\\n\x0cGetTelemetry\x12 .pointman.v1.GetTelemetryRequest\x1a!.pointman.v1.GetTelemetryResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\x88\x01\n\x16TelemetryLayoutService\x12n\n\x15UpdateTelemetryLayout\x12).pointman.v1.UpdateTelemetryLayoutRequest\x1a*.pointman.v1.UpdateTelemetryLayoutResponse2\x8a\x01\n\x15TelemetryEventService\x12q\n\x13ListTelemetryEvents\x12\'.pointman.v1.ListTelemetryEventsRequest\x1a(.pointman.v1.ListTelemetryEventsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\xc7\x01\n\rTimingService\x12]\n\rRecordTimings\x12!.pointman.v1.RecordTimingsRequest\x1a\".pointman.v1.RecordTimingsResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0bListTimings\x12\x1f.pointman.v1.ListTimingsRequest\x1a .pointman.v1.ListTimingsResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/usage_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16google/type/date.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x17pointman/v1/usage.proto\"\x93\x01\n\x0fGetUsageRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1c\n\x04\x64\x61ys\x18\x02 \x01(\x05\x42\t\xbaH\x06\x1a\x04\x18Z(\x01H\x00\x88\x01\x01\x12$\n\x02tz\x18\x03 \x01(\x05\x42\x13\xbaH\x10\x1a\x0e\x18\xc8\x06(\xb8\xf9\xff\xff\xff\xff\xff\xff\xff\x01H\x01\x88\x01\x01\x42\x07\n\x05_daysB\x05\n\x03_tz\"Z\n\x10GetUsageResponse\x12!\n\x05usage\x18\x01 \x01(\x0b\x32\x12.pointman.v1.Usage\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe9\x01\n\x13GetTelemetryRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1c\n\x04\x64\x61ys\x18\x02 \x01(\x05\x42\t\xbaH\x06\x1a\x04\x18Z(\x01H\x00\x88\x01\x01\x12$\n\x02tz\x18\x03 \x01(\x05\x42\x13\xbaH\x10\x1a\x0e\x18\xc8\x06(\xb8\xf9\xff\xff\xff\xff\xff\xff\xff\x01H\x01\x88\x01\x01\x12\x43\n\x08group_by\x18\x04 \x01(\tB,\xbaH)r\'R\x05\x61gentR\x05modelR\x07harnessR\x07machineR\x05totalH\x02\x88\x01\x01\x42\x07\n\x05_daysB\x05\n\x03_tzB\x0b\n\t_group_by\"A\n\x14GetTelemetryResponse\x12)\n\ttelemetry\x18\x01 \x01(\x0b\x32\x16.pointman.v1.Telemetry\"\x7f\n\x1cUpdateTelemetryLayoutRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x31\n\x06panels\x18\x02 \x03(\x0b\x32\x17.pointman.v1.PanelPlaceB\x08\xbaH\x05\x92\x01\x02\x10<\"W\n\x1dUpdateTelemetryLayoutResponse\x12\x36\n\x10telemetry_layout\x18\x01 \x01(\x0b\x32\x1c.pointman.v1.TelemetryLayout\"\xea\x01\n\x1aListTelemetryEventsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x19\n\x06\x65vents\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@\x12+\n\x08\x66rom_day\x18\x03 \x01(\x0b\x32\x11.google.type.DateB\x06\xbaH\x03\xc8\x01\x01\x12)\n\x06to_day\x18\x04 \x01(\x0b\x32\x11.google.type.DateB\x06\xbaH\x03\xc8\x01\x01\x12$\n\x02tz\x18\x05 \x01(\x05\x42\x13\xbaH\x10\x1a\x0e\x18\xc8\x06(\xb8\xf9\xff\xff\xff\xff\xff\xff\xff\x01H\x00\x88\x01\x01\x42\x05\n\x03_tz\"T\n\x1bListTelemetryEventsResponse\x12\x35\n\x10telemetry_events\x18\x01 \x03(\x0b\x32\x1b.pointman.v1.TelemetryEvent\"\x92\x03\n\x14RecordTimingsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x06\x64\x65vice\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01\x12/\n\x03\x61pp\x18\x03 \x01(\x0e\x32\x16.pointman.v1.TimingAppB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12\x17\n\x05\x62uild\x18\x04 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01\x12@\n\x05items\x18\x05 \x03(\x0b\x32&.pointman.v1.RecordTimingsRequest.ItemB\t\xbaH\x06\x92\x01\x03\x10\xc8\x01\x1a\xa5\x01\n\x04Item\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\'\n\x04took\x18\x02 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x13\n\x06origin\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x13\n\x06\x64\x65tail\x18\x04 \x01(\tH\x01\x88\x01\x01\x12&\n\x02\x61t\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\t\n\x07_originB\t\n\x07_detail\"\x17\n\x15RecordTimingsResponse\"\xc9\x01\n\x12ListTimingsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1a\n\x04name\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x18 H\x00\x88\x01\x01\x12.\n\x05since\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12&\n\x04page\x18\x04 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_nameB\x08\n\x06_since\"\x85\x01\n\x13ListTimingsResponse\x12$\n\x07timings\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Timing\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo2`\n\x0cUsageService\x12P\n\x08GetUsage\x12\x1c.pointman.v1.GetUsageRequest\x1a\x1d.pointman.v1.GetUsageResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32p\n\x10TelemetryService\x12\\\n\x0cGetTelemetry\x12 .pointman.v1.GetTelemetryRequest\x1a!.pointman.v1.GetTelemetryResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\x88\x01\n\x16TelemetryLayoutService\x12n\n\x15UpdateTelemetryLayout\x12).pointman.v1.UpdateTelemetryLayoutRequest\x1a*.pointman.v1.UpdateTelemetryLayoutResponse2\x8a\x01\n\x15TelemetryEventService\x12q\n\x13ListTelemetryEvents\x12\'.pointman.v1.ListTelemetryEventsRequest\x1a(.pointman.v1.ListTelemetryEventsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\xc7\x01\n\rTimingService\x12]\n\rRecordTimings\x12!.pointman.v1.RecordTimingsRequest\x1a\".pointman.v1.RecordTimingsResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0bListTimings\x12\x1f.pointman.v1.ListTimingsRequest\x1a .pointman.v1.ListTimingsResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -48,7 +48,7 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GETTELEMETRYREQUEST'].fields_by_name['tz']._loaded_options = None
   _globals['_GETTELEMETRYREQUEST'].fields_by_name['tz']._serialized_options = b'\272H\020\032\016\030\310\006(\270\371\377\377\377\377\377\377\377\001'
   _globals['_GETTELEMETRYREQUEST'].fields_by_name['group_by']._loaded_options = None
-  _globals['_GETTELEMETRYREQUEST'].fields_by_name['group_by']._serialized_options = b'\272H(r&R\005agentR\005modelR\006clientR\007machineR\005total'
+  _globals['_GETTELEMETRYREQUEST'].fields_by_name['group_by']._serialized_options = b'\272H)r\'R\005agentR\005modelR\007harnessR\007machineR\005total'
   _globals['_UPDATETELEMETRYLAYOUTREQUEST'].fields_by_name['panels']._loaded_options = None
   _globals['_UPDATETELEMETRYLAYOUTREQUEST'].fields_by_name['panels']._serialized_options = b'\272H\005\222\001\002\020<'
   _globals['_LISTTELEMETRYEVENTSREQUEST'].fields_by_name['events']._loaded_options = None
@@ -84,35 +84,35 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GETUSAGERESPONSE']._serialized_start=418
   _globals['_GETUSAGERESPONSE']._serialized_end=508
   _globals['_GETTELEMETRYREQUEST']._serialized_start=511
-  _globals['_GETTELEMETRYREQUEST']._serialized_end=743
-  _globals['_GETTELEMETRYRESPONSE']._serialized_start=745
-  _globals['_GETTELEMETRYRESPONSE']._serialized_end=810
-  _globals['_UPDATETELEMETRYLAYOUTREQUEST']._serialized_start=812
-  _globals['_UPDATETELEMETRYLAYOUTREQUEST']._serialized_end=939
-  _globals['_UPDATETELEMETRYLAYOUTRESPONSE']._serialized_start=941
-  _globals['_UPDATETELEMETRYLAYOUTRESPONSE']._serialized_end=1028
-  _globals['_LISTTELEMETRYEVENTSREQUEST']._serialized_start=1031
-  _globals['_LISTTELEMETRYEVENTSREQUEST']._serialized_end=1265
-  _globals['_LISTTELEMETRYEVENTSRESPONSE']._serialized_start=1267
-  _globals['_LISTTELEMETRYEVENTSRESPONSE']._serialized_end=1351
-  _globals['_RECORDTIMINGSREQUEST']._serialized_start=1354
-  _globals['_RECORDTIMINGSREQUEST']._serialized_end=1756
-  _globals['_RECORDTIMINGSREQUEST_ITEM']._serialized_start=1591
-  _globals['_RECORDTIMINGSREQUEST_ITEM']._serialized_end=1756
-  _globals['_RECORDTIMINGSRESPONSE']._serialized_start=1758
-  _globals['_RECORDTIMINGSRESPONSE']._serialized_end=1781
-  _globals['_LISTTIMINGSREQUEST']._serialized_start=1784
-  _globals['_LISTTIMINGSREQUEST']._serialized_end=1985
-  _globals['_LISTTIMINGSRESPONSE']._serialized_start=1988
-  _globals['_LISTTIMINGSRESPONSE']._serialized_end=2121
-  _globals['_USAGESERVICE']._serialized_start=2123
-  _globals['_USAGESERVICE']._serialized_end=2219
-  _globals['_TELEMETRYSERVICE']._serialized_start=2221
-  _globals['_TELEMETRYSERVICE']._serialized_end=2333
-  _globals['_TELEMETRYLAYOUTSERVICE']._serialized_start=2336
-  _globals['_TELEMETRYLAYOUTSERVICE']._serialized_end=2472
-  _globals['_TELEMETRYEVENTSERVICE']._serialized_start=2475
-  _globals['_TELEMETRYEVENTSERVICE']._serialized_end=2613
-  _globals['_TIMINGSERVICE']._serialized_start=2616
-  _globals['_TIMINGSERVICE']._serialized_end=2815
+  _globals['_GETTELEMETRYREQUEST']._serialized_end=744
+  _globals['_GETTELEMETRYRESPONSE']._serialized_start=746
+  _globals['_GETTELEMETRYRESPONSE']._serialized_end=811
+  _globals['_UPDATETELEMETRYLAYOUTREQUEST']._serialized_start=813
+  _globals['_UPDATETELEMETRYLAYOUTREQUEST']._serialized_end=940
+  _globals['_UPDATETELEMETRYLAYOUTRESPONSE']._serialized_start=942
+  _globals['_UPDATETELEMETRYLAYOUTRESPONSE']._serialized_end=1029
+  _globals['_LISTTELEMETRYEVENTSREQUEST']._serialized_start=1032
+  _globals['_LISTTELEMETRYEVENTSREQUEST']._serialized_end=1266
+  _globals['_LISTTELEMETRYEVENTSRESPONSE']._serialized_start=1268
+  _globals['_LISTTELEMETRYEVENTSRESPONSE']._serialized_end=1352
+  _globals['_RECORDTIMINGSREQUEST']._serialized_start=1355
+  _globals['_RECORDTIMINGSREQUEST']._serialized_end=1757
+  _globals['_RECORDTIMINGSREQUEST_ITEM']._serialized_start=1592
+  _globals['_RECORDTIMINGSREQUEST_ITEM']._serialized_end=1757
+  _globals['_RECORDTIMINGSRESPONSE']._serialized_start=1759
+  _globals['_RECORDTIMINGSRESPONSE']._serialized_end=1782
+  _globals['_LISTTIMINGSREQUEST']._serialized_start=1785
+  _globals['_LISTTIMINGSREQUEST']._serialized_end=1986
+  _globals['_LISTTIMINGSRESPONSE']._serialized_start=1989
+  _globals['_LISTTIMINGSRESPONSE']._serialized_end=2122
+  _globals['_USAGESERVICE']._serialized_start=2124
+  _globals['_USAGESERVICE']._serialized_end=2220
+  _globals['_TELEMETRYSERVICE']._serialized_start=2222
+  _globals['_TELEMETRYSERVICE']._serialized_end=2334
+  _globals['_TELEMETRYLAYOUTSERVICE']._serialized_start=2337
+  _globals['_TELEMETRYLAYOUTSERVICE']._serialized_end=2473
+  _globals['_TELEMETRYEVENTSERVICE']._serialized_start=2476
+  _globals['_TELEMETRYEVENTSERVICE']._serialized_end=2614
+  _globals['_TIMINGSERVICE']._serialized_start=2617
+  _globals['_TIMINGSERVICE']._serialized_end=2816
 # @@protoc_insertion_point(module_scope)

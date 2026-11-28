@@ -100,10 +100,10 @@ fn listed_within(claude: &Path, refresh: Duration, stale_ok: Duration) -> Option
 
 fn list(claude: &Path) -> Option<Vec<String>> {
     let started = Instant::now();
-    // started again while Linux says it's "Text file busy" (clients::start; MB-579)
+    // started again while Linux says it's "Text file busy" (harnesses::start; MB-579)
     let mut cmd = Command::new(claude);
     cmd.args(["mcp", "list"]).current_dir(crate::config::home()).stdin(Stdio::null());
-    let out = crate::clients::start(cmd.stdout(Stdio::piped()).stderr(Stdio::piped())).ok()?.wait_with_output().ok()?;
+    let out = crate::harnesses::start(cmd.stdout(Stdio::piped()).stderr(Stdio::piped())).ok()?.wait_with_output().ok()?;
     if !out.status.success() {
         return None;
     }

@@ -397,7 +397,7 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
         "rule": asked["rule"], "list": "permissions.allow", "machine": _machine(data, "studio"),
         "why": "the Mac's key stops asking", "id": asked["id"], "file": "~/.claude/settings.json"}}
     s = got(c, james, spawn)
-    assert s["blocks"][0]["spawn"] == {"agent": {"id": f"mem_{_member(data, 'thumbs')}", "name": "thumbs"}, "client": "claude",
+    assert s["blocks"][0]["spawn"] == {"agent": {"id": f"mem_{_member(data, 'thumbs')}", "name": "thumbs"}, "harness": "claude",
                                        "label": "Claude Code", "machine": _machine(data, "studio"),
                                        "folder": before[spawn]["meta"]["spawn"]["dir"], "state": "STATE_SPAWNING"}
     assert all(kept(data, x) == before[x] for x in before)       # kept as before: the words are the body

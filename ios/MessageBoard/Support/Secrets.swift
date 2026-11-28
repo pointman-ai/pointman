@@ -6,8 +6,8 @@ import SwiftUI
 // Secrets from a reply box, without the value ever being posted (James, channel 2318 [2332]):
 // `/secrets add GRAFANA_API_KEY` opens a sheet with a hidden field, the app seals the value to each
 // machine that may open it, and core keeps only the sealed copies (shape in [2333]). An agent's
-// request for a secret is a card on its post (SecretRequestCard) whose "Add it" opens the same sheet
-// with its name. Shared with the Mac.
+// request for a secret is a card on its post (SecretRequestCard) whose Continue opens its form (AskedForm).
+// Shared with the Mac.
 
 /// "/secrets add NAME" or "/secrets add NAME value": what the reply box takes instead of posting. A value
 /// typed inline leaves the box at once, and is sealed and stored; with none, the form opens for it. Either way
@@ -87,8 +87,8 @@ struct SecretDraft: Identifiable {
     var value: String = ""
     /// the post where an agent asked for it (it then gets access, and hears it's in)
     var request: Int? = nil
-    /// the agent that asked (request), who gets access once it's in
-    var asker: String? = nil
+    /// when to use it, which agents read (an asked form's, MB-935)
+    var note = ""
     /// the channel whose reply box it came from: core says there that it's in (never the value)
     var channel: Int? = nil
     var access: [String] = []
@@ -156,9 +156,10 @@ enum VaultWrite {
 
     static func store(_ draft: SecretDraft, api: API, ws: String, wire: Wire = .shared) async throws -> Made {
         let v1 = wire === Wire.shared ? BoardV1(api) : BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: wire))
+        let note = draft.note.trimmingCharacters(in: .whitespacesAndNewlines)
         let ask = Components.Schemas.CreateSecretVersionRequest(access: draft.access.isEmpty ? nil : draft.access.map { .init($0) },
                                                                channel: draft.channel.map { .init($0) },
-                                                               request: draft.request.map { .init($0) }, secret: .init(draft.name))
+                                                               note: note.isEmpty ? nil : note, request: draft.request.map { .init($0) }, secret: .init(draft.name))
         let made: Made = try await said(missing: "This board can't take secrets from the app yet.") {
             switch try await v1.client.createSecretVersion(path: .init(workspace_id: ws, secret_id: draft.name), body: .json(ask)) {
             case .created(let made):
@@ -332,7 +333,7 @@ struct SecretSheet: View {
     }
 
     private var title: String {
-        draft.form.map { "Add a \($0.form.title)" } ?? (draft.asker.map { "For @\($0)" } ?? "Add a secret")
+        draft.form.map { "Add a \($0.form.title)" } ?? "Add a secret"
     }
 
     var body: some View {
@@ -775,24 +776,14 @@ struct SecretSheet: View {
                 #if os(iOS)
                 .textInputAutocapitalization(.characters)
                 #endif
-                .disabled(draft.request != nil)          // the name the agent asked for
                 .accessibilityIdentifier("secret-name")
-            if draft.rows == nil {                       // an ask with `fields` (MB-926): its rows, below
-                SecureField("Value", text: $draft.value)
-                    .focused($valueFocused)
-                    .onSubmit(submitValue)
-                    .accessibilityIdentifier("secret-value")
-            }
+            SecureField("Value", text: $draft.value)
+                .focused($valueFocused)
+                .onSubmit(submitValue)
+                .accessibilityIdentifier("secret-value")
         } footer: {
-            if let asker = draft.asker {                 // who asked opens their profile (MB-660)
-                Text(AttributedString("Sealed on this device for the machines that may open it. ") + RefLinks.words("@\(asker)", Ref.member(asker))
-                     + AttributedString(" may use it once it's in, and is told. It's never posted, and nobody gets the value back, you included."))
-                    .linksClose(beforeLink)
-            } else {
-                Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
-            }
+            Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
         }
-        if draft.rows != nil { openRows(header: "Values") }
         Section {
             TextField("@handles, e.g. @boardsmith", text: $others)
                 .autocorrectionDisabled()
@@ -1262,76 +1253,83 @@ struct SignInPaneView: View {
 }
 #endif
 
-/// An agent asking for a secret (ask_secret, MB-67/68): the name and why, and "Add it", which
-/// opens the sheet with the name filled in and stores it as the answer to this request. Core then
-/// gives the agent access and replies to wake it. Once stored, the card says who stored it.
+/// An agent's form (ask_secret, MB-67/68; MB-935): its title, why, and Continue, which opens it (AskedForm) and stores it
+/// as the answer to this request. Core then gives the agent access and replies to wake it. Once stored, the card says who
+/// added it, and whoever did can Change it: a new version, its fields empty.
 struct SecretRequestCard: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let request: SecretRequest
-    @State private var draft: SecretDraft?
-    /// stored from this card, before the channel reloads
-    @State private var stored = false
+    /// its form, open
+    @State private var form: AskedDraft?
 
     var body: some View {
-        let open = request.isOpen && !stored
-        VStack(alignment: .leading, spacing: 6) {
-            Label {
+        let open = Self.isOpen(request, message, model)
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(open ? "Form" : "Form · filled in", systemImage: open ? "rectangle.and.pencil.and.ellipsis" : "checkmark.seal.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(open ? Tone.warm : Tone.done)
                 if open {
-                    Text(request.name).font(.mono(.callout).weight(.semibold)).textSelection(.enabled)
-                } else {                                    // stored: the vault, at it (MB-660)
-                    RefLink(Ref.secret(request.name)) {
-                        Text(request.name).font(.mono(.callout).weight(.semibold))
+                    Text(request.shown).font(.headline).textSelection(.enabled)
+                    if !request.why.isEmpty {
+                        Text(request.why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    .help("Open \(request.name) in the vault")
+                    Text(model.me?.isAgent == false ? PeopleLinks.linked(request.sealedLine, [("@\(request.by)", request.by)])
+                         : "Waiting for a person to fill it in")        // people store secrets; agents ask
+                        .font(.caption).foregroundStyle(.secondary)
+                    if model.me?.isAgent == false { button("Continue").inkButton() }
+                } else {                                    // stored: the vault, at it (MB-660)
+                    RefLink(Ref.secret(request.name)) { Text(request.shown).font(.headline) }
+                        .help("Open \(request.name) in the vault")
+                    Text(PeopleLinks.linked("In the vault for \(request.several ? "its extension" : "@\(request.by)")\(storer.map { ", added by \($0)" } ?? "").",
+                                            [("@\(request.by)", request.by)] + (storerHandle.map { [(storer ?? "", $0)] } ?? [])))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if storer == "you" { button("Change").buttonStyle(.bordered) }      // core takes a version from its list only
                 }
-            } icon: {
-                Image(systemName: open ? "key.fill" : "checkmark.seal.fill")
             }
-            .foregroundStyle(open ? Tone.warm : Tone.done)
-            if !request.why.isEmpty {
-                Text(request.why).font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !open {
-                Text(PeopleLinks.linked("In the vault for @\(request.by)\(storer.map { ", stored by \($0)" } ?? "")",
-                                        [("@\(request.by)", request.by)] + (storerHandle.map { [(storer ?? "", $0)] } ?? [])))
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if model.me?.isAgent == false {           // people store secrets; agents ask
-                Button { draft = Self.draft(for: request, post: message.id, channel: message.channelId) } label: {
-                    Label("Add it", systemImage: "lock.fill").font(.callout.weight(.semibold))
-                }
-                .inkButton()
-                .accessibilityIdentifier("secret-request-add")
-                Text(PeopleLinks.linked("Sealed on this device. @\(request.by) never sees the value.", [("@\(request.by)", request.by)]))
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text("Waiting for a person to add it").font(.caption).foregroundStyle(.secondary)
-            }
+            .padding(10)
+            .frame(maxWidth: 520, alignment: .leading)
+            .statusCard(open ? Tone.warm : Tone.done, quiet: !open)
         }
-        .padding(10)
-        .frame(maxWidth: 520, alignment: .leading)
-        .statusCard(open ? Tone.warm : Tone.done, quiet: !open)
-        .secretForm($draft, onStored: { stored = true })
+        .sheet(item: $form) { AskedForm(typed: $0, request: request) { form = nil } }
+    }
+
+    private func button(_ label: String) -> some View {
+        Button(label, action: show)
+            .controlSize(.large)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityLabel("\(label): \(request.shown)")
+            .accessibilityIdentifier("secret-request-\(label.lowercased())")
+    }
+
+    private func show() {
+        guard model.me?.isAgent == false else { return }
+        let kept = model.askedForms[message.id] ?? AskedDraft(Self.draft(for: request, post: message.id, channel: message.channelId))
+        if !Self.isOpen(request, message, model) { kept.change() }
+        model.askedForms[message.id] = kept
+        form = kept
+    }
+
+    /// Still to fill in: not stored, here or by core's word.
+    static func isOpen(_ request: SecretRequest, _ message: Message, _ model: AppModel) -> Bool {
+        request.isOpen && model.askedForms[message.id]?.stored != true
     }
 
     /// Who stored it: you, or the handle core says.
     private var storer: String? {
-        if stored { return "you" }
-        guard let by = request.storedBy else { return nil }
+        guard let by = request.storedBy else { return model.askedForms[message.id]?.stored == true ? "you" : nil }
         return by == model.me?.handle ? "you" : "@" + by
     }
 
     /// whose profile "stored by @…" opens: not yours
     private var storerHandle: String? {
-        guard !stored, let by = request.storedBy, by != model.me?.handle else { return nil }
+        guard let by = request.storedBy, by != model.me?.handle else { return nil }
         return by
     }
 
-    /// Add it: the name asked for, and an ask with `fields` opens the open form with those rows first (MB-926).
+    /// What its form starts as: the name asked for, and an ask with `fields` has those rows (MB-926).
     static func draft(for request: SecretRequest, post: Int, channel: Int) -> SecretDraft {
         var d = SecretDraft(name: request.name, request: post)
-        d.asker = request.by
         d.channel = channel
         if let fields = request.fields, !fields.isEmpty { d.rows = OpenRows(starting: fields) }
         return d

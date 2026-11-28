@@ -71,7 +71,7 @@ final class MarketplaceTests: XCTestCase {
     }
 
     /// Every page of the stand-in's index decodes, the manifest as mktindex sends it ([12569]): every key there,
-    /// settings a JSON Schema, secrets as the manifest says them, clients the behaviour's and sessions' ones.
+    /// settings a JSON Schema, secrets as the manifest says them, harnesses the behaviour's and sessions' ones.
     /// What an extension may do with its machine's agents (channel 6914 [15602]): `agents` and `post` decode, either is
     /// something asked for, and a manifest from before them asks for neither.
     func testAgentsAndPostPermissions() throws {
@@ -105,7 +105,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertEqual(rota.manifest.permissions.secrets, ["rota.*"])
         XCTAssertTrue(rota.manifest.permissions.network)
         XCTAssertEqual(rota.manifest.credentials.map(\.title), ["Claude account"])
-        XCTAssertEqual(rota.manifest.clients, ["claude", "codex"])
+        XCTAssertEqual(rota.manifest.harnesses, ["claude", "codex"])
         let spacesheep = try XCTUnwrap(all.first { $0.card.id == "spacesheep" })
         XCTAssertEqual(spacesheep.manifest.permissions.rules, ["Bash(spacesheep:*)", "Bash(npx -y spacesheep@latest:*)"])
         XCTAssertEqual(spacesheep.manifest.links.first?.kind, "page")
@@ -113,7 +113,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertEqual(resolve.manifest.permissions.drivesApps, ["DaVinci Resolve"])
         XCTAssertTrue(resolve.manifest.permissions.gpu)
         let codex = try XCTUnwrap(all.first { $0.card.id == "codex" })
-        XCTAssertEqual(codex.manifest.clients, [], "a client's own id is the client")
+        XCTAssertEqual(codex.manifest.harnesses, [], "a harness's own id is the harness")
         XCTAssertEqual(codex.manifest.settingTitles, [])
         XCTAssertEqual(rota.manifest.settingTitles, ["Check minutes", "Cooldown minutes", "Threshold"], "untitled: the key as words")
     }
@@ -124,7 +124,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertEqual(TrustWords.platforms([]), "Any machine")
         XCTAssertEqual(TrustWords.secret("cam.*"), "Every vault secret whose name starts cam.")
         XCTAssertEqual(TrustWords.secret("cam.key"), "The vault secret cam.key")
-        XCTAssertEqual(TrustWords.client("codex"), "Codex CLI")
+        XCTAssertEqual(TrustWords.harness("codex"), "Codex CLI")
     }
 
     // MARK: asking

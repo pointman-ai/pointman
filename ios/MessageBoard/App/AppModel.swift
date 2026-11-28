@@ -2,13 +2,16 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// The iPhone's tabs, and the lists each shows; which are tabs, and their order, are app.sidebar.items' (SidebarLayout.tabs).
+/// The iPhone's tabs, and the lists each shows; which are tabs, and their order, are app.phone.tabs' (PhoneTabs), and on an
+/// iPad in a narrow window app.sidebar.items' (SidebarLayout.tabs).
 enum Tab: String, Hashable {
     case today, needsYou, extensions, board, inbox, projects, mac
     /// a trigger, then saved steps (docs/dev/workflows.md, FLOW-4)
     case workflows
     /// your pinned posts and threads (MB-624)
     case pinned
+    /// the threads you follow, and you: your profile and every place that isn't a tab (MB-972)
+    case threads, you
 }
 
 enum Route: Hashable {
@@ -17,6 +20,7 @@ enum Route: Hashable {
     case requests
     case channel(Int, focus: Int? = nil)      // a channel's posts (focus: one of them)
     case thread(Int, root: Int, focus: Int? = nil)   // a post's thread, in its channel (focus: a reply in it; Support/Threads.swift)
+    case list(Tab)                           // a list that isn't a tab, on top of the one its row is in (MB-972)
     case post(Int)                           // a post by its number alone (pointman://message/2578): core says where it is
     case message(Int)                        // every attachment of one post
     case profile(String)                     // someone's profile and posts (by handle)
@@ -60,6 +64,8 @@ struct RouteLink<Label: View>: View {
 /// [12954]: openTile; FLOW-6).
 enum SidebarPick: Hashable {
     case today, projects, board
+    /// the threads you follow, from Home's row (MB-972)
+    case threads
 
     /// the iPhone's tab for it
     var tab: Tab {
@@ -67,6 +73,7 @@ enum SidebarPick: Hashable {
         case .today: .today
         case .projects: .projects
         case .board: .board
+        case .threads: .threads
         }
     }
 
@@ -76,7 +83,8 @@ enum SidebarPick: Hashable {
         case .today: self = .today
         case .projects: self = .projects
         case .board: self = .board
-        case .needsYou, .inbox, .extensions, .mac, .pinned, .workflows: return nil
+        case .threads: self = .threads
+        case .needsYou, .inbox, .extensions, .mac, .pinned, .workflows, .you: return nil
         }
     }
 }
@@ -96,6 +104,8 @@ extension Tab: Identifiable {
         case .mac: "Machines"
         case .workflows: "Workflows"
         case .pinned: "Pinned"
+        case .threads: "Threads"
+        case .you: "You"
         }
     }
 
@@ -110,6 +120,8 @@ extension Tab: Identifiable {
         case .mac: "desktopcomputer"
         case .workflows: "arrow.triangle.branch"
         case .pinned: "pin.fill"
+        case .threads: "text.bubble.fill"
+        case .you: "person.crop.circle.fill"
         }
     }
 
@@ -183,18 +195,20 @@ final class AppModel {
     /// On the iPad, a project or the Roadmap picked in Projects, in a tile as a channel goes (James, channel 2141 [15646],
     /// [16126]); TouchTiles.connect sets it
     @ObservationIgnored var showBoard: ((PanelContent) -> Void)?
-    /// your tabs (app.sidebar.items), in your order
-    var tabs: [Tab] { sidebarLayout.tabs }
+    /// your tabs, in your order: the iPhone's own (app.phone.tabs), an iPad's as its sidebar (app.sidebar.items)
+    var tabs: [Tab] { UIDevice.current.userInterfaceIdiom == .pad ? sidebarLayout.tabs : PhoneTabs(config).tabs }
 
     /// a tab's count, and its row's in the iPad's sidebar
     func badge(_ tab: Tab) -> Int {
         switch tab {
         case .needsYou: needsYou
-        case .board: boardBadge
+        case .board: boardBadge + (columns || tabs.contains(.needsYou) ? 0 : needsYou)    // Needs you is a row there
         case .inbox: inboxUnread
         case .mac: machinesBadge
         case .today: todayWaiting
         case .extensions, .projects, .workflows, .pinned: 0
+        case .threads: followed.unread(self)
+        case .you: PhoneTabs.places(tabs).map(badge).reduce(0, +)
         }
     }
     var detailRoot: Route?
@@ -451,8 +465,12 @@ final class AppModel {
     var threadRevs: [Int: String] = [:]
     /// the threads you follow (GET …/follows), once asked for; `follow.updated` keeps them current
     var follows: [ThreadFollow]?
+    /// what else is known of them: the list kept on this device, each one's replies (MB-972)
+    let followed = FollowedThreads()
     /// files added to a draft, by its place, while you're elsewhere (Support/Drafts.swift, MB-179)
     @ObservationIgnored var draftFiles: [String: [PendingUpload]] = [:]
+    /// agents' forms opened here, by their posts, with what's typed in them (Support/AskedForm.swift, MB-935)
+    var askedForms: [Int: AskedDraft] = [:]
     /// what's going on in a channel as `channel.status` events say, by channel (Support/ChannelStatus.swift)
     var channelStatus: [Int: [StatusLine]] = [:]
     /// who's in a channel as `channel.present` events say, by channel
@@ -1166,7 +1184,10 @@ final class AppModel {
                 continue
             }
             if e.type == "thread.updated" {                 // a thread's line: its replies now (docs/dev/replies.md)
-                if let root = e.root, let s = e.thread { threads[root] = s }
+                if let root = e.root, let s = e.thread {
+                    threads[root] = s
+                    followed.heard(root, s, self)
+                }
                 continue
             }
             if e.type == "follow.updated" {                 // one of yours followed, unfollowed, read or done
@@ -1761,6 +1782,8 @@ final class AppModel {
         recordDismissMissing = false
         pins.forget()
         archives.forget()
+        follows = nil                                    // another board's
+        followed.forget()
         calls.reset(api: callsAPI, me: me.map { "mem_\($0.id)" })
         recordsAsked = false
         coreRecords = []
@@ -1768,6 +1791,7 @@ final class AppModel {
         needsRecords = []
         restoring = false
         approvals = []                                   // another board's, or none
+        askedForms = [:]
         approvalsDecidedHere = []
         countNeedsYou()
     }

@@ -1,5 +1,5 @@
 //! What the node downloads for itself, so a machine needs nothing installed first (James, thread 13661 [14112]):
-//! its own uv (uv.rs), and the clients' standalone builds and its own Node.js (clients.rs). Each over HTTPS with the
+//! its own uv (uv.rs), and the harnesses' standalone builds and its own Node.js (harnesses.rs). Each over HTTPS with the
 //! node's TLS (or from `file://`, for tests), checked against the sha-256 its vendor publishes or this source pins,
 //! and unpacked from its .tar.gz without a `tar` on the machine.
 

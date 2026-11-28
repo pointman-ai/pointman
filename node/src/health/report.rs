@@ -4,7 +4,7 @@
 //! the fixes asked from the apps (`health.fix`, {part, action}).
 //!
 //! - **Parts:** `node` (this pointman-node: core's build for its platform, or another), its resident sessions, the
-//!   coding clients (clients.rs), the extensions and what each reports under itself
+//!   coding harnesses (harnesses.rs), the extensions and what each reports under itself
 //!   (extensions/mod.rs), the behaviours, and the MCP servers and connectors (mcp.rs).
 //! - **Fixes** never run a command from core: the node knows how. Updating and restarting are core's to ask for
 //!   (James, thread 649 [12181]: no allowlist); a sign-in only makes a link or says how.
@@ -29,7 +29,7 @@ use tracing::{info, warn};
 
 use super::appswap::{self, AppSwap};
 use super::common::{self, short, Env, Fixed, Part, ACTIONS};
-use super::{accounts, clients, mcp, NODE_PART, SESSIONS_PART};
+use super::{accounts, harnesses, mcp, NODE_PART, SESSIONS_PART};
 use crate::extensions::Extensions;
 use crate::jobparams;
 use crate::jobs::Outcome;
@@ -79,11 +79,13 @@ pub struct Options {
     pub extensions_dir: PathBuf,
     /// The extensions' state folder, whose `enabled.json` says which are turned off.
     pub extension_state: PathBuf,
+    /// Refused releases whose automatic upgrade failed, by extension id with version and reason.
+    pub startup_upgrade_failures: Arc<Mutex<BTreeMap<String, (String, String)>>>,
     /// health.json here: the builds of this node core gave it.
     pub state_dir: PathBuf,
     pub wake_toml: PathBuf,
     pub claude: Option<PathBuf>,
-    /// Where the clients, brew and npm are found, and nowhere else (tests: no real claude runs).
+    /// Where the harnesses, brew and npm are found, and nowhere else (tests: no real claude runs).
     pub tools: Option<PathBuf>,
     pub claude_json: PathBuf,
     /// Codex's config.toml and Gemini's settings.json, whose MCP servers are parts too (tests: a scratch folder's, never
@@ -238,8 +240,8 @@ impl Health {
                 }
             }
         });
-        // a client installed or removed here (`pm add`, or a spawn's or wake's: clients.rs): reported again
-        let (me, mut installs) = (self.clone(), crate::clients::watch_installs());
+        // a harness installed or removed here (`pm add`, or a spawn's or wake's: harnesses.rs): reported again
+        let (me, mut installs) = (self.clone(), crate::harnesses::watch_installs());
         tokio::spawn(async move {
             while installs.changed().await.is_ok() {
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -289,8 +291,8 @@ impl Health {
             claude,
             cli: Arc::new(move |n: &str| match &tools {
                 Some(t) => Some(t.join(n)).filter(|p| p.exists()),
-                // a client as wakes find it, the node's own copy too (clients.rs)
-                None if crate::clients::named(n).is_some() => crate::clients::Search::here(None).find(n),
+                // a harness as wakes find it, the node's own copy too (harnesses.rs)
+                None if crate::harnesses::named(n).is_some() => crate::harnesses::Search::here(None).find(n),
                 None => common::find_cli(n, &h),
             }),
             claude_json: self.o.claude_json.clone(),
@@ -299,9 +301,9 @@ impl Health {
             folders: vec![], // agent_folders(), off the runtime's threads
             runner: self.runner.clone(),
             registry: self.registry.clone(),
-            clients: match &self.o.tools {
-                Some(t) => crate::clients::Search::only(t.clone(), None),
-                None => crate::clients::Search::here(None),
+            harnesses: match &self.o.tools {
+                Some(t) => crate::harnesses::Search::only(t.clone(), None),
+                None => crate::harnesses::Search::here(None),
             },
             home,
         }
@@ -340,29 +342,31 @@ impl Health {
         // holds up only this check)
         let (mut env, folders) = (self.env(), self.agent_folders());
         let (dir, state) = (self.o.extensions_dir.clone(), self.o.extension_state.clone());
+        let startup_failures = self.o.startup_upgrade_failures.lock().unwrap().clone();
         let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
         let (profiles, machine) = (self.o.missing_profiles.lock().unwrap().clone(), self.o.machine.clone());
         let workspace = self.o.workspace_mcp.clone();
-        let (clients, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
+        let (harnesses, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
-            let mut behaviors = behavior_parts(&dir, &state);
+            let mut behaviors = startup_upgrade_parts(&dir, &state, startup_failures);
+            behaviors.extend(behavior_parts(&dir, &state));
             behaviors.extend(profile_parts(&dir, &state, &machine, &profiles));
-            let (clients, login) = clients::parts_and_login(&env);
+            let (harnesses, login) = harnesses::parts_and_login(&env);
             let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
             let mut servers = mcp::parts(&env);
             servers.extend(workspace.map(|w| w()).unwrap_or_default());
-            (clients, behaviors, servers, seen)
+            (harnesses, behaviors, servers, seen)
         })
         .await
         .unwrap_or_default();
-        out.extend(clients.iter().map(Part::value));
+        out.extend(harnesses.iter().map(Part::value));
         let account = accounts::default_part(seen.login.as_ref(), seen.heard.as_ref(), &self.o.machine);
         out.extend(account.map(|p| p.value()));
         *self.accounts.lock().unwrap() = seen;
+        out.extend(behaviors.iter().map(Part::value));
         if let Some(x) = &self.o.extensions {
             out.extend(x.health_parts().await);
         }
-        out.extend(behaviors.iter().map(Part::value));
         out.extend(servers.iter().map(Part::value));
         // core refuses a report that names a part twice
         let mut seen = BTreeSet::new();
@@ -568,9 +572,9 @@ impl Health {
             return super::fix(&json!({"part": pid, "action": action}).to_string(), m)
                 .map(|v| (short(&Value::from(v.message), 300).unwrap_or_else(|| format!("{action} done for {pid}")), None));
         }
-        if let Some(name) = pid.strip_prefix("client/") {
+        if let Some(name) = pid.strip_prefix("harness/") {
             let (env, name, action) = (self.env(), name.to_string(), action.to_string());
-            return tokio::task::spawn_blocking(move || clients::fix(&env, &name, &action, &|| 0))
+            return tokio::task::spawn_blocking(move || harnesses::fix(&env, &name, &action, &|| 0))
                 .await
                 .map_err(|e| e.to_string())?;
         }
@@ -855,17 +859,42 @@ impl Health {
     }
 }
 
-/// An installed extension's manifest, its folder read with a limit: none for a folder that isn't one, can't be
-/// read, or doesn't answer (macOS asking about ~/Documents, MB-612; guarded.rs). Its link is never followed out here:
+/// An installed extension's manifest, its folder read with a limit: none for a folder that isn't one
+/// or doesn't answer (macOS asking about ~/Documents, MB-612; guarded.rs). Its link is never followed out here:
 /// `is_dir` on one would wait as the read does.
-fn manifest(extensions_dir: &Path, id: &str) -> Option<crate::extensions::manifest::Manifest> {
-    let read =
-        |dir: &Path, id: &str| crate::extensions::manifest::Manifest::load(&crate::behaviors::find(dir, id)?).ok();
+fn manifest(extensions_dir: &Path, id: &str) -> Option<anyhow::Result<crate::extensions::manifest::Manifest>> {
+    let read = |dir: &Path, id: &str| {
+        Some(crate::extensions::manifest::Manifest::load(&crate::behaviors::find(dir, id)?))
+    };
     crate::guarded::extension(extensions_dir, id, read).flatten()
+}
+
+fn startup_upgrade_parts(dir: &Path, state: &Path, failures: BTreeMap<String, (String, String)>) -> Vec<Part> {
+    if failures.is_empty() {
+        return vec![];
+    }
+    let on = crate::extensions::turned_on(dir, state, &[]);
+    failures
+        .into_iter()
+        .filter(|(id, (version, _))| {
+            on.contains(id)
+                && crate::extensions::refused_release(dir, state, id)
+                    .is_none_or(|refused| refused.is_some_and(|(v, _)| v == *version))
+        })
+        .map(|(id, (version, why))| {
+            Part::new(format!("extension/{id}"), "extension")
+                .name(&id)
+                .version(Some(version))
+                .state("failing")
+                .needs(&["update"])
+                .why(Some(why))
+        })
+        .collect()
 }
 
 /// Behaviours (thread 2484): each one installed here, kind `behavior`, ids `extension/<id>`. One not turned off
 /// is in every run here (James, thread 6914 [9835]); no agent asks for one, so none is ever missing.
+/// This scan also reports unknown agent table keys, before the host can supply a less specific failure.
 pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
     let on = crate::extensions::turned_on(extensions_dir, state, &[]);
     let mut ids: Vec<String> = std::fs::read_dir(extensions_dir)
@@ -873,12 +902,26 @@ pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
         .flatten()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.'))
+        .filter(|n| crate::behaviors::valid_id(n))
         .collect();
     ids.sort();
     let mut out = vec![];
     for id in ids {
-        let Some(m) = manifest(extensions_dir, &id) else { continue };
+        let m = match manifest(extensions_dir, &id) {
+            Some(Ok(m)) => m,
+            Some(Err(e)) => {
+                let (name, why) = match e.downcast_ref::<crate::extensions::manifest::UnknownManifestKey>() {
+                    Some(key) => (key.name.as_str(), key.to_string()),
+                    None => (id.as_str(), format!("{e:#}")),
+                };
+                out.push(Part::new(format!("extension/{id}"), "extension")
+                    .name(name)
+                    .state("failing")
+                    .why(Some(why)));
+                continue;
+            }
+            None => continue,
+        };
         // a process's guidance isn't a part of its own: it's the extension's (health_parts)
         if !m.guidance_only() || m.id() != id {
             continue;
@@ -916,7 +959,7 @@ pub fn profile_parts(
     let on = crate::extensions::turned_on(extensions_dir, state, &[]);
     let (mut out, mut have) = (vec![], BTreeSet::new());
     for id in ids {
-        let Some(m) = manifest(extensions_dir, &id) else { continue };
+        let Some(Ok(m)) = manifest(extensions_dir, &id) else { continue };
         if m.agent.is_none() || m.id() != id {
             continue;
         }
@@ -1071,6 +1114,7 @@ mod tests {
                 missing_profiles: Arc::default(),
                 extensions_dir: d.join("extensions"),
                 extension_state: d.join("extension-state"),
+                startup_upgrade_failures: Arc::default(),
                 state_dir: d.join("state"),
                 wake_toml: d.join("wake.toml"),
                 claude: None,
@@ -1298,7 +1342,7 @@ mod tests {
         assert_eq!((&back["parts"][1]["for"], &back["parts"][1]["want"]), (&json!("james"), &json!(">=0.3,<1")));
         assert_eq!(
             back["parts"][2],
-            json!({"id": "client/codex", "kind": "client", "parent": "node", "state": "unknown"})
+            json!({"id": "harness/codex", "kind": "harness", "parent": "node", "state": "unknown"})
         );
 
         let out = h.perform(&raw("health.fix", crate::jobs::fixture_params("health.fix"))).await;
@@ -1324,6 +1368,26 @@ mod tests {
             assert_eq!(fix_result(Some(r.clone())).unwrap(), Some(r));
         }
         assert_eq!(fix_result(None).unwrap(), None);
+    }
+
+    #[test]
+    fn startup_upgrade_timeout_clears_when_compatible_release_is_selected() {
+        let d = scratch("startup-upgrade");
+        let extensions = d.join("extensions");
+        let state = d.join("extension-state");
+        let root = extensions.join("demo/0.1.0");
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = "[extension]\nid = \"demo\"\nversion = \"0.1.0\"\n";
+        std::fs::write(root.join("extension.toml"), format!("{manifest}[client]\n")).unwrap();
+        let timeouts = BTreeMap::from([("demo".to_string(), ("0.1.0".to_string(), "startup extension upgrade timed out".to_string()))]);
+        let parts = startup_upgrade_parts(&extensions, &state, timeouts.clone());
+        assert_eq!(parts[0].value()["state"], "failing");
+
+        let updated = extensions.join("demo/0.2.0");
+        std::fs::create_dir_all(&updated).unwrap();
+        std::fs::write(updated.join("extension.toml"), manifest.replace("0.1.0", "0.2.0")).unwrap();
+        assert!(startup_upgrade_parts(&extensions, &state, timeouts).is_empty());
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[tokio::test]
@@ -1353,6 +1417,37 @@ mod tests {
         assert_eq!((got[0]["name"].clone(), got[0]["version"].clone()), (json!("Karpathy"), json!("0.2.0")));
         assert_eq!(got[1]["state"], "stopped");
         assert!(got[1]["why"].as_str().unwrap().contains("turned off here, so runs leave it out"));
+    }
+
+    #[tokio::test]
+    async fn unknown_agent_manifest_keys_fail_health_with_the_extension_name() {
+        let d = scratch("unknown-agent-manifest-key");
+        let h = health(&d);
+        let ext = d.join("extensions");
+        for table in ["agent", "behavior", "sessions"] {
+            let root = ext.join(table).join("0.1.0");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(
+                root.join("extension.toml"),
+                format!("[extension]\nid = \"{table}\"\nname = \"Named {table}\"\nversion = \"0.1.0\"\n[{table}]\nunknown = true\n"),
+            ).unwrap();
+        }
+        let root = ext.join("root/0.1.0");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("extension.toml"),
+            "[extension]\nid = \"root\"\nname = \"Named root\"\nversion = \"0.1.0\"\n[unrecognized]\n").unwrap();
+        let parts = h.check(false).await;
+        for table in ["agent", "behavior", "sessions"] {
+            let part = parts.iter().find(|p| p["id"] == format!("extension/{table}")).unwrap();
+            assert_eq!(part["state"], "failing", "{part}");
+            assert_eq!(part["name"], format!("Named {table}"), "{part}");
+            assert_eq!(part["why"], format!("Named {table}: unknown manifest key {table}.unknown"), "{part}");
+        }
+        let root = parts.iter().find(|p| p["id"] == "extension/root").unwrap();
+        assert_eq!(root["state"], "failing", "{root}");
+        assert_eq!(root["why"], "Named root: unknown manifest key unrecognized", "{root}");
+        assert!(crate::behaviors::installed(&ext, &h.o.extension_state).is_empty());
+        assert!(crate::profiles::load(&ext, &h.o.extension_state, "agent").unwrap_err().contains("agent.unknown"));
     }
 
     #[tokio::test]

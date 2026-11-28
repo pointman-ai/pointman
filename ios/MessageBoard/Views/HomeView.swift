@@ -2,11 +2,11 @@ import SwiftUI
 
 // The home list on the iPhone and iPad (MB-827, docs/dev/flatter-board.md): your groups in your order, the channels in
 // none, your direct messages, then Browse channels. What's new is bold with a blue count, a mention of you a red @count
-// (CountBadge). A channel has an icon, never "#", and a second line (Channel.secondLine). It opens on what it showed
+// (CountBadge). A channel has #, and a second line (Channel.secondLine). It opens on what it showed
 // last (AppModel's channels and groups, kept on this device) and refreshes underneath. Its shape and what you do to it
 // are in Support/GroupsModel.swift; its sheets and prompts are `homeAsks`.
 
-/// The Board's list: the sections, the search over them, and + for a channel, a message, a group or a pane.
+/// Home: the sections, the search over them, and + for a channel, a message, a group or a pane.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var home = GroupsModel()
@@ -24,7 +24,7 @@ struct HomeView: View {
                 }
             }
             .overlay { BoardSearchView(query: $query) }         // while searching: the results, over the list
-            .navigationTitle("Board")
+            .navigationTitle("Home")
             .searchable(text: $query, prompt: "Search the board")
             .refreshable { await home.refresh(model) }
             .toolbar {
@@ -41,7 +41,7 @@ struct HomeAddMenu: View {
 
     var body: some View {
         Menu {
-            Button { home.asking = .newChannel(group: nil) } label: { Label("New Channel", systemImage: "plus.bubble") }
+            Button { home.asking = .newChannel(group: nil) } label: { Label("New Channel", systemImage: Replies.channelSymbol) }
             Button { home.asking = .newMessage } label: { Label("New Message", systemImage: "square.and.pencil") }
             Button { home.asking = .newGroup(with: nil) } label: { Label("New Group", systemImage: "folder.badge.plus") }
             Button { home.asking = .browse } label: { Label("Browse Channels", systemImage: "magnifyingglass") }
@@ -62,6 +62,10 @@ struct HomeSections: View {
 
     var body: some View {
         let groups = home.groups(model)
+        let rows = model.columns ? [Tab.threads] : PhoneTabs.homeRows(model.tabs)
+        if !rows.isEmpty {
+            Section { ForEach(rows) { place($0).homeRow(open: false) } }
+        }
         if model.channels.isEmpty && groups.isEmpty, let failure = model.boardError ?? home.failure {
             LoadFailedRow(failure: failure) { await home.refresh(model) }.homeRow()
         } else if home.waits(model) || (model.channels.isEmpty && model.me == nil) {
@@ -82,6 +86,24 @@ struct HomeSections: View {
                 .homeRow()
                 .accessibilityIdentifier("browse-channels")
             }
+        }
+    }
+
+    /// Today, Needs you or Threads over your groups: on top of Home; on the iPad, Threads in Home's place.
+    @ViewBuilder private func place(_ tab: Tab) -> some View {
+        if model.columns {
+            Button { model.sidebarPick = SidebarPick(tab) } label: {
+                HStack {
+                    PlaceLabel(title: tab.name, symbol: tab.symbol)
+                    Spacer(minLength: Space.s)
+                    PlaceBadge(tab: tab)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("place-\(tab.rawValue)")
+        } else {
+            PlaceRow(tab: tab)
         }
     }
 }
@@ -251,12 +273,10 @@ struct HomeRow: View {
     }
 }
 
-/// A DM's face (two people's and more: the group's icon); a channel's icon. Never "#".
+/// A DM's face (two people's and more: the group's icon); a channel's #.
 struct HomeIcon: View {
     @Environment(AppModel.self) private var model
     let channel: Channel
-
-    static let channel = "bubble.left.and.bubble.right"
 
     private var others: [Member] {
         let all = channel.members ?? []
@@ -269,7 +289,7 @@ struct HomeIcon: View {
             if channel.isDM, others.count == 1 {
                 Avatar(member: others.first, size: HomeRow.icon)
             } else {
-                Image(systemName: channel.isDM ? "person.2" : HomeIcon.channel)
+                Image(systemName: channel.isDM ? "person.2" : Replies.channelSymbol)
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: HomeRow.icon, height: HomeRow.icon)
                     .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
@@ -374,7 +394,7 @@ private struct HomeGroupItems: View {
 
     var body: some View {
         let at = groups.firstIndex { $0.id == group.id } ?? 0
-        Button { home.asking = .newChannel(group: group.id) } label: { Label("New Channel…", systemImage: "plus.bubble") }
+        Button { home.asking = .newChannel(group: group.id) } label: { Label("New Channel…", systemImage: Replies.channelSymbol) }
         Button { home.asking = .renameGroup(group) } label: { Label("Rename Group…", systemImage: "pencil") }
         Button { home.change(.place(group.id, after: at > 1 ? groups[at - 2].id : nil), model) } label: {
             Label("Move Up", systemImage: "arrow.up")

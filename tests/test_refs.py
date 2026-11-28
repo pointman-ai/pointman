@@ -205,6 +205,7 @@ def test_workflow_refs_stored_by_name_become_their_ids_once(env):  # noqa: F811
     c, james = env["client"], env["james"]
     flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"][5:])
     pid = first(start(c, james, "Old links", "see the workflows"))
+    c.__exit__(None, None, None)   # core stops first, as before any restart: its reads can deadlock with the script (MB-986)
     conn = db.connect(env["data"] / "board.db")
     try:
         for at, target in enumerate(("say", f"flow_{flow}", "nothing")):

@@ -53,7 +53,7 @@ CHANNEL_GRACE = 10
 # much each call: 98% of mac-m4's tokens were cache reads, at a median 365k a call ([23766])
 ROTATE_AT = 200_000
 
-SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
+SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder, s.harness, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
                      s.permissions, s.profile, s.notes, s.resident
               FROM agent_settings s JOIN members m ON m.id = s.member_id AND m.kind = 'agent'"""
 
@@ -61,7 +61,7 @@ SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder,
 def _settings(r) -> dict:
     limits = db.loads(r["limits"], {}) or {}
     return {"handle": r["handle"], "machine": r["machine"], "folder": r["folder"], "resident": bool(r["resident"]),
-            "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
+            "harness": r["harness"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
             "idle_minutes": limits.get("idle_minutes", 30),
             "max_runs_per_hour": limits.get("max_runs_per_hour") or RUNS_PER_HOUR,
             "behaviors": db.loads(r["behaviors"], []) or [],
@@ -70,7 +70,7 @@ def _settings(r) -> dict:
 
 
 def resident_agents(conn, every: bool = False) -> list[dict]:
-    """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
+    """The registry's resident agents (agent_registry.py): {handle, machine, folder, harness, model, mcp,
     idle_minutes, max_runs_per_hour, behaviors, profile, notes, resident}; with `every`, the others too (for a node
     taking RUNS). How long an idle session stays is the registry's limit, else 30 minutes. The permission mode
     and the tools allowed without asking aren't core's at all: the node sets them."""
@@ -154,12 +154,12 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
 
 def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
     """The agents core wakes now: their machine has a node on the stream taking agent.wake, either they're
-    resident or that node takes RUNS too, and it has their client installed (spawning.missing_client; an agent
-    whose client isn't there keeps its posts until it is, and unheard.py says why). `agents` from
+    resident or that node takes RUNS too, and it has their harness installed (spawning.missing_harness; an agent
+    whose harness isn't there keeps its posts until it is, and unheard.py says why). `agents` from
     resident_agents(conn, every=True)."""
     return {a["handle"]: a for a in agents
             if "agent.wake" in (k := kinds_on(a.get("machine"))) and (a.get("resident", True) or RUNS in k)
-            and not spawning.missing_client(a.get("machine"), a.get("client"))}
+            and not spawning.missing_harness(a.get("machine"), a.get("harness"))}
 
 
 # the request kinds the stream nodes on a machine take now (app.py sets it to Streams.kinds_on), for wakeable()
@@ -213,7 +213,7 @@ def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str
 def outgrown(conn, session_id: str | None) -> bool:
     """Whether a session has grown past ROTATE_AT: the last of its runs that said its context (its node, at the run's
     end) ended above it (MB-684). A `claude -p` run says it, and a resident session's run since MB-897 (its node reads
-    its transcript); a session whose client doesn't carries on as before."""
+    its transcript); a session whose harness doesn't carries on as before."""
     if not session_id:
         return False
     row = conn.execute("""SELECT context_tokens FROM agent_runs WHERE session_id = ? AND context_tokens IS NOT NULL
@@ -230,7 +230,7 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, channel: i
     workspace = audit.workspace_of(conn, member_id)
     return ({"person": person} if person else {}) | {
         "run_id": run, "handle": handle, "channel": channel, "folder": a.get("folder"),
-        "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
+        "harness": a.get("harness") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
         # no permission mode or tools allowed without asking: those are the node's alone
         # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
         "session": {"id": session[0], "how": session[1]},
@@ -450,15 +450,16 @@ def keep_session(conn, handle: str, session_id: str) -> None:
 
 
 def hold(conn, handle: str, woke: dict, since: float) -> None:
-    """The loop guard holds an agent's wake, its hour's runs counted from `since`: said once where the post it holds
-    is, by @board, naming the agent without waking it (a mention would only be held too). Logged each time."""
+    """The loop guard holds an agent's wake, its hour's runs counted from `since`: said where the post it holds is, by
+    @board, naming the agent without waking it (a mention would only be held too), and once an hour at most: each
+    start that aged out let one run go and the next post was held and said again (MB-858). Logged each time."""
     until = since + 3600
     log.info("waking: @%s held by the loop guard until %s (post %s)", handle,
              time.strftime("%H:%M:%S", time.gmtime(until)), woke["id"])
     row = conn.execute("""SELECT w.held_at FROM core_wakes w JOIN members m ON m.id = w.member_id
                           WHERE m.handle = ?""", (handle,)).fetchone()
-    if row is not None and row["held_at"] is not None and row["held_at"] >= since:
-        return                  # said already, for this hour's runs
+    if row is not None and row["held_at"] is not None and row["held_at"] > db.now() - 3600:
+        return                  # said already, within the hour
     from . import thread_status
 
     with db.transaction(conn):
@@ -469,7 +470,7 @@ def hold(conn, handle: str, woke: dict, since: float) -> None:
         board.post(conn, held["channel_id"], me,
                    f"⏸ `@{handle}` has started its most runs an hour from other agents' posts (the loop guard), so this "
                    f"waits until {time.strftime('%H:%M', time.gmtime(until))} UTC. A person's post wakes it now.",
-                   in_thread=held["in_thread"])
+                   in_thread=held["in_thread"], meta={"held": handle})
         conn.execute("UPDATE core_wakes SET held_at = ? WHERE member_id = (SELECT id FROM members WHERE handle = ?)",
                      (db.now(), handle))
 
@@ -660,13 +661,14 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     # the same session
                     "resident": a.get("resident", True)}
             rid = _queue(conn, kind, params, a.get("machine"), m["id"], items[0]["id"])
-            # a person's (or a machine's) wake doesn't count, nor end a hold the thread was told of; an agent's does
+            # a person's (or a machine's) wake doesn't count; an agent's does. Neither ends a hold the thread was told
+            # of (hold says it once an hour)
             if uncounted:
                 conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE member_id = ?",
                              (through, m["id"]))
             else:
-                conn.execute("""UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL, held_at = NULL
-                                WHERE member_id = ?""", (through, json.dumps(starts + [now]), m["id"]))
+                conn.execute("UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL WHERE member_id = ?",
+                             (through, json.dumps(starts + [now]), m["id"]))
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (trigger["id"],)).fetchone()
         if posted:
             otel.woke(handle, db.now() - posted[0])

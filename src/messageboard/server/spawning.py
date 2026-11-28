@@ -14,18 +14,18 @@ its type and machine, and its state: spawning, ready, failed or despawned), whic
 Who may despawn: a person, any spawned agent; an agent, only those it spawned itself (so agents a
 person spawned are theirs to remove). Its posts stay; its token and wake entry go.
 
-A machine runs a type when its node has the client installed (James, thread 10399 [10869]: no allow list, clients
+A machine runs a type when its node has the harness installed (James, thread 10399 [10869]: no allow list, harnesses
 are extensions): its node says which on the stream, and a /spawn for one it hasn't got is refused here, saying
-`pm add <client> --nodes <machine>`. A node that hasn't said decides itself.
+`pm add <harness> --nodes <machine>`. A node that hasn't said decides itself.
 
-A type can name its model (`claude:haiku`), and the "/" menu suggests the ones its client knows
+A type can name its model (`claude:haiku`), and the "/" menu suggests the ones its harness knows
 (models). A spawned agent whose run fails before it has said a word (a model Claude Code doesn't know)
 is despawned, its card says why, and @board tells whoever spawned it (never_started).
 
 An agent profile (an extension with `[agent]`; docs/dev/extensions.md, "Agent profiles") is named with a flag,
 the one way to pick one (James, thread 7431 [13557]): `/spawn ux2 --profile loupe` (or `codex --profile loupe`,
-naming its client) makes @ux2 from the loupe profile. A name alone never picks one: `/spawn loupe` brings back a
-despawned @loupe, and with none, says to write `/spawn loupe --profile loupe`. The profile gives its client, model,
+naming its harness) makes @ux2 from the loupe profile. A name alone never picks one: `/spawn loupe` brings back a
+despawned @loupe, and with none, says to write `/spawn loupe --profile loupe`. The profile gives its harness, model,
 folder, description and face, and the registry row records it. Only a machine whose node lists PROFILE_KIND runs one.
 
 A profile (installed on the machine, as its node needs) and its required dependencies (dependencies.py; AP4, MB-402,
@@ -53,7 +53,7 @@ log = logging.getLogger("messageboard.spawning")
 TYPES = {"claude": "Claude Code", "codex": "Codex CLI"}
 ALIASES = {"claude-code": "claude", "claudecode": "claude", "cc": "claude", "codex-cli": "codex"}
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-# a client's own names for the latest of each model (`claude --help`: "an alias for the latest model");
+# a harness's own names for the latest of each model (`claude --help`: "an alias for the latest model");
 # the full names /spawn suggests come from what the machines have run (models)
 LATEST = {"claude": ["fable", "opus", "sonnet", "haiku"]}
 RUN_MODEL = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/#\[\]-]{0,99}$")  # no synthetic markers, spaces or flags
@@ -65,48 +65,48 @@ class SpawnError(board.BoardError):
     pass
 
 
-# the coding clients the stream nodes on a machine have installed, or None when its node hasn't said (app.py sets it
-# to Streams.clients_on)
-stream_clients = lambda machine: None  # noqa: E731
+# the harnesses the stream nodes on a machine have installed, or None when its node hasn't said (app.py sets it
+# to Streams.harnesses_on)
+stream_harnesses = lambda machine: None  # noqa: E731
 # the request kinds the stream nodes on a machine take, or None when none is on (app.py sets it from Streams.kinds_on)
 stream_kinds = lambda machine: None  # noqa: E731
 
 
-CLIENT_INSTALL = "client.install"     # a node that installs a missing client itself, before a spawn or wake goes on
+HARNESS_INSTALL = "harness.install"     # a node that installs a missing harness itself, before a spawn or wake goes on
 
 
-def missing_client(machine: str | None, client: str | None) -> str | None:
-    """The client (as TYPES calls it) an agent of this type needs and its machine's node says it hasn't got; None
-    when it has, or hasn't said, or its node installs one it lacks on demand (it takes `client.install`: James,
-    thread 13661 [14115], [14116], no client is ever preinstalled). So a spawn there goes on, a wake isn't held and
-    a mention gets no "no client" note (waking.core_woken, unheard.reason); a node that doesn't still refuses."""
-    have, client = stream_clients(machine), client or "claude"
-    if have is None or client in have or CLIENT_INSTALL in (stream_kinds(machine) or ()):
+def missing_harness(machine: str | None, harness: str | None) -> str | None:
+    """The harness (as TYPES calls it) an agent of this type needs and its machine's node says it hasn't got; None
+    when it has, or hasn't said, or its node installs one it lacks on demand (it takes `harness.install`: James,
+    thread 13661 [14115], [14116], no harness is ever preinstalled). So a spawn there goes on, a wake isn't held and
+    a mention gets no "no harness" note (waking.core_woken, unheard.reason); a node that doesn't still refuses."""
+    have, harness = stream_harnesses(machine), harness or "claude"
+    if have is None or harness in have or HARNESS_INSTALL in (stream_kinds(machine) or ()):
         return None
-    return TYPES.get(client, client)
+    return TYPES.get(harness, harness)
 
 
-# whether the node's built-in clients' agents can join a voice call, as their code says (ClientSpec's live,
+# whether the node's built-in harnesses' agents can join a voice call, as their code says (HarnessSpec's live,
 # node/src/claude.rs; AGC-69): a node takes no manifest for them, so neither does core
 BUILT_IN_LIVE = {"claude": True, "codex": False, "gemini": False}
 
 
-def live_client(conn, registry, workspace_id: int, client: str | None) -> bool:
-    """Whether an agent on this client can join a voice call (docs/dev/call.md, AGC-69): its live session takes words
-    mid-turn, streams its text and stops when asked. A built-in client as the node's code says (Claude Code only);
-    any other as its `[client]` in the workspace's catalogue says, with a command line a node can run it by (the
-    node's ManifestClient: live and runs)."""
-    client = client or "claude"
-    if client in BUILT_IN_LIVE:
-        return BUILT_IN_LIVE[client]
-    got = extension_releases.manifests(registry, conn, workspace_id=workspace_id).get(client)
-    spec = got[0].client if got else None
+def live_harness(conn, registry, workspace_id: int, harness: str | None) -> bool:
+    """Whether an agent on this harness can join a voice call (docs/dev/call.md, AGC-69): its live session takes words
+    mid-turn, streams its text and stops when asked. A built-in harness as the node's code says (Claude Code only);
+    any other as its `[harness]` in the workspace's catalogue says, with a command line a node can run it by (the
+    node's ManifestHarness: live and runs)."""
+    harness = harness or "claude"
+    if harness in BUILT_IN_LIVE:
+        return BUILT_IN_LIVE[harness]
+    got = extension_releases.manifests(registry, conn, workspace_id=workspace_id).get(harness)
+    spec = got[0].harness if got else None
     return bool(spec and spec.live and spec.run is not None)
 
 
-def add_hint(client: str | None, machine: str | None) -> str:
-    """How to install a client there: `pm add codex --nodes nixos`."""
-    return f"`pm add {client or 'claude'} --nodes {machine}`"
+def add_hint(harness: str | None, machine: str | None) -> str:
+    """How to install a harness there: `pm add codex --nodes nixos`."""
+    return f"`pm add {harness or 'claude'} --nodes {machine}`"
 
 
 STALE_DAYS = 7     # a machine neither its node nor a session has been heard from in this long isn't offered
@@ -136,25 +136,25 @@ def machines(conn) -> list[str]:
 
 
 def models(conn, days: int = 30, limit: int = 8, workspace_id: int = 1) -> dict[str, list[str]]:
-    """What /spawn suggests after a type and a colon (`claude:` …), by type: its client's names for the
-    latest of each model, then the full names that client has run on the machines in the last 30 days
+    """What /spawn suggests after a type and a colon (`claude:` …), by type: its harness's names for the
+    latest of each model, then the full names that harness has run on the machines in the last 30 days
     (their usage), most recently run first (James, thread 1018 [5839]). Suggestions, not a check: a
     model no one has run yet still spawns, and an agent that can't start on it is dropped
     (never_started)."""
-    clients = agent_registry.clients(conn, workspace_id)
-    ran: dict[str, list[str]] = {kind: [] for kind in clients}
+    harnesses = agent_registry.harnesses(conn, workspace_id)
+    ran: dict[str, list[str]] = {kind: [] for kind in harnesses}
     for tool, model in conn.execute("SELECT tool, model FROM usage WHERE hour > ? GROUP BY tool, model "
                                     "ORDER BY MAX(hour) DESC", (db.now() - days * 86400,)):
         names = ran.get(ALIASES.get(tool, tool))
         if names is not None and RUN_MODEL.match(model or ""):
             names.append(model)
     return {kind: LATEST.get(kind, []) + [m for m in ran[kind] if m not in LATEST.get(kind, [])][:limit]
-            for kind in clients}
+            for kind in harnesses}
 
 
 def type_choices(conn, workspace_id: int = 1) -> list[str]:
     """/spawn's type as the apps suggest it: each type, then each type with a model (`claude:opus`)."""
-    return [*agent_registry.clients(conn, workspace_id),
+    return [*agent_registry.harnesses(conn, workspace_id),
             *(f"{kind}:{m}" for kind, names in models(conn, workspace_id=workspace_id).items() for m in names)]
 
 
@@ -191,10 +191,10 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
     return ranked(everywhere), {m: ranked(used[m]) for m in machines(conn) if m in used}
 
 
-USAGE = "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
+USAGE = "/spawn <name> [harness] [machine] [~/folder] [--profile <profile>]"
 
 
-def parse(text: str, profiles=(), machines=(), clients=None) -> tuple[str, ...] | None:
+def parse(text: str, profiles=(), machines=(), harnesses=None) -> tuple[str, ...] | None:
     """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None, None); a last part that
     starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x', None));
     '/despawn thumbs' -> ('despawn', 'thumbs'); None if the post is neither. Only the first line is
@@ -222,9 +222,9 @@ def parse(text: str, profiles=(), machines=(), clients=None) -> tuple[str, ...] 
     if len(parts) < 2:
         raise SpawnError(f"usage: {USAGE}")
     # the type can be left out when bringing an agent back: it keeps its own (James, 1018 [2457])
-    word, _, client = (parts[2] if len(parts) > 2 else "").partition(":")
+    word, _, harness = (parts[2] if len(parts) > 2 else "").partition(":")
     if profile is None and word.lower() in profiles and word.lower() not in {m.lower() for m in machines}:
-        meant = ["/spawn", parts[1], *filter(None, [client]), *parts[3:], "--profile", word.lower()]
+        meant = ["/spawn", parts[1], *filter(None, [harness]), *parts[3:], "--profile", word.lower()]
         raise SpawnError(f"{word.lower()} is an agent profile: {' '.join(meant)}")
     # The first look has no catalogue yet; the final parse supplies it (even an empty one).
     kind = None
@@ -232,9 +232,9 @@ def parse(text: str, profiles=(), machines=(), clients=None) -> tuple[str, ...] 
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
     machine = " ".join(rest[:at]).lower()
     # A known machine can follow a name alone when respawning (including multi-word names).
-    # Every other client word, even an unknown one, reaches spawn's catalogue check.
-    if word.lower() in {*TYPES, *ALIASES, *(clients or ())} or (
-            clients is not None and word and not parts[2].startswith(("~", "/"))
+    # Every other harness word, even an unknown one, reaches spawn's catalogue check.
+    if word.lower() in {*TYPES, *ALIASES, *(harnesses or ())} or (
+            harnesses is not None and word and not parts[2].startswith(("~", "/"))
             and machine not in {m.lower() for m in machines}):
         kind, rest = parts[2], parts[3:]
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
@@ -285,7 +285,7 @@ def run(conn, actor_id: int, text: str, *, channel_id: int, in_thread: int | Non
         audit.record(conn, actor_id, "agent.despawn", f"@{parsed[1].lstrip('@').lower()}")
         return out["message_id"]
     found = profiles(conn, ctx, workspace_of(conn, actor_id, channel_id))
-    parsed = parse(text, found, machines(conn), agent_registry.clients(conn, workspace_of(conn, actor_id, channel_id)))
+    parsed = parse(text, found, machines(conn), agent_registry.harnesses(conn, workspace_of(conn, actor_id, channel_id)))
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], channel_id=channel_id,
                 in_thread=in_thread, task=brief(text), profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
@@ -314,7 +314,7 @@ def from_terminal(conn, actor_id: int, text: str, ctx=None, *, channel_id: int |
     if channel_id is None:
         raise SpawnError("say which channel the new agent's card goes in: its id (ch_N), where it says hello")
     found = profiles(conn, ctx, workspace_of(conn, actor_id, channel_id))
-    parsed = parse(text, found, machines(conn), agent_registry.clients(conn, workspace_of(conn, actor_id, channel_id)))
+    parsed = parse(text, found, machines(conn), agent_registry.harnesses(conn, workspace_of(conn, actor_id, channel_id)))
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], channel_id=channel_id,
                 in_thread=in_thread, task=brief(text), profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
@@ -336,7 +336,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
           channel_id: int, in_thread: int | None = None, task: str | None = None,
           profile: str | None = None, profiles: dict | None = None) -> dict:
     """Its card goes in `channel_id`, or in in_thread's thread there. `profile`: the agent profile the /spawn names
-    (`kind` is then its `:client`, if any), from `profiles` (the workspace's: profiles())."""
+    (`kind` is then its `:harness`, if any), from `profiles` (the workspace's: profiles())."""
     handle = name.strip().lstrip("@")
     shown = handle if handle != handle.lower() or not re.fullmatch(r"[a-z0-9_-]*", handle) else None
     if shown is not None:        # a handle as shown, `Atlas [Grokbot]`: its slug underneath (MB-948)
@@ -384,24 +384,24 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         made = made[0]
     # the type may name its model, `claude:haiku` (James, thread 2484 [4732]: small models for small work);
     # brought back without one, it keeps the model it had. Made from a profile (not brought back as it was),
-    # the profile's client and model, unless the /spawn names its client (`codex --profile loupe`)
+    # the profile's harness and model, unless the /spawn names its harness (`codex --profile loupe`)
     fresh = made is not None and (existing is None or named)
     kind, _, model = (kind or "").partition(":")
     model = model.strip() or (None if fresh else prev.get("model"))
-    kind = kind or (None if fresh else prev.get("type")) or (made.agent.client if made is not None else None)
-    if fresh and not model and kind == made.agent.client:
+    kind = kind or (None if fresh else prev.get("harness")) or (made.agent.harness if made is not None else None)
+    if fresh and not model and kind == made.agent.harness:
         model = made.agent.model
     if model and not agent_registry.MODEL.match(model):
         raise SpawnError(f"model {model!r}: a model's name, like haiku or claude-sonnet-5-5")
-    clients = agent_registry.clients(conn, workspace_of(conn, spawner_id, channel_id))
+    harnesses = agent_registry.harnesses(conn, workspace_of(conn, spawner_id, channel_id))
     if not kind:
-        raise SpawnError(f"usage: {USAGE}, a new agent's type one of {', '.join(clients)}, or --profile and an "
+        raise SpawnError(f"usage: {USAGE}, a new agent's type one of {', '.join(harnesses)}, or --profile and an "
                          f"agent profile")
     kind = ALIASES.get(kind.strip().lower(), kind.strip().lower())
-    if kind not in clients:
-        raise SpawnError(f"client {kind!r} isn't a client extension in the workspace's catalogue (pm add {kind})")
-    if made is not None and kind not in made.agent.clients:
-        raise SpawnError(f"the {profile} profile is written for {', '.join(made.agent.clients)}, not {kind}")
+    if kind not in harnesses:
+        raise SpawnError(f"harness {kind!r} isn't a harness extension in the workspace's catalogue (pm add {kind})")
+    if made is not None and kind not in made.agent.harnesses:
+        raise SpawnError(f"the {profile} profile is written for {', '.join(made.agent.harnesses)}, not {kind}")
     known = machines(conn)
     if not known:
         raise SpawnError("no Mac agent has checked in yet, so there's nowhere to run it")
@@ -429,7 +429,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                          for n in cant)
         raise SpawnError(f"{machine} can't run what the {profile} profile needs ({runs}): "
                          + (f"spawn it on {', '.join(can)}" if can else "no machine here can"))
-    if missing := missing_client(machine, kind):
+    if missing := missing_harness(machine, kind):
         raise SpawnError(f"{machine} doesn't have {missing}: {add_hint(kind, machine)} installs it, then spawn again")
     # a node from before profiles can't read [agent]: one that's on the stream must say it runs them (with none
     # on, the spawn waits for it, as any does)
@@ -439,7 +439,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                                                            else f"~/agents/{handle}")
     if not board.can_see(conn, board.channel(conn, channel_id), spawner_id):
         raise SpawnError("that's someone else's DM")
-    label = clients[kind] + (f" ({model})" if model else "")
+    label = harnesses[kind] + (f" ({model})" if model else "")
     version = made.extension.version if made is not None else None
     source = f" from the {profile} profile ({version})" if made is not None else ""
     spawner = board.member(conn, spawner_id)
@@ -465,7 +465,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     if plan:
         deciders, what = _deciders(conn, ws, spawner), _what(plan)
         whom = [f"@{board.member(conn, d)['handle']}" for d in deciders]
-        command = f"/spawn {handle}" + (f" {kind}" if kind != made.agent.client else "") + \
+        command = f"/spawn {handle}" + (f" {kind}" if kind != made.agent.harness else "") + \
             f" {machine} {folder} --profile {profile}"
         shown = {"profile": profile, "version": version, "agent": handle, "machine": machine,
                  "needs": [dependencies.shown(n) for n in needs], "rules": list(made.permissions.rules),
@@ -489,7 +489,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                                                 status, workspace_id)
                           VALUES ('spawn', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps(jobparams.params("spawn", {
-                           "handle": handle, "type": kind, "dir": folder,
+                           "handle": handle, "harness": kind, "dir": folder,
                            "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid,
                            **({"model": model} if model else {}),
                            # the node checks it has the package; ready() seeds the registry from it
@@ -689,7 +689,7 @@ def ready(conn, rid: int) -> int | None:
     # hello: core's wakes take them from here (MB-349)
     member_id = board.member_by_handle(conn, p["handle"])["id"]
     try:
-        agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["type"], p.get("model"),
+        agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["harness"], p.get("model"),
                                   p.get("profile"), p.get("resident") if p.get("profile") else None)
     except agent_registry.Invalid as e:
         _end_spawn(conn, r, f"@{p['handle']} was set up on {r['machine']}, but nothing would wake it: {e}")
@@ -698,7 +698,7 @@ def ready(conn, rid: int) -> int | None:
                  (names.known_machine(conn, r["machine"]), member_id))
     if p.get("profile"):
         seed_memory(conn, r, p, member_id)
-    where = f"{TYPES.get(p['type'], p['type'])} on {r['machine']}, working in `{p['dir']}`"
+    where = f"{TYPES.get(p['harness'], p['harness'])} on {r['machine']}, working in `{p['dir']}`"
     if p.get("task"):
         by = board.member(conn, p["spawned_by"])["handle"]
         hello = (f"@{p['handle']} you've just been spawned by @{by} to take one part of the work: {where}.\n\n"
@@ -720,7 +720,7 @@ def seed_memory(conn, req, p: dict, member_id: int) -> int:
     folder copied into the agent's own core memories (memory.seed, the agent's), one per .md file in it, its text as
     written, the first SEED_FILES by path (one over SEED_BYTES left out), and agent_settings.memory_seed set to
     `<profile>@<version>` either way. Once: never on a later spawn, a bring-back or an upgrade, nor for an agent
-    already made from a profile before (an earlier spawn of it that's done). Its folder and its client's own memory
+    already made from a profile before (an earlier spawn of it that's done). Its folder and its harness's own memory
     are left alone. How many it copied (inside the caller's transaction)."""
     earlier = conn.execute(f"""SELECT params FROM requests WHERE kind = 'spawn' AND status = 'done' AND id <> ?
                                AND {db.json_text('params', 'handle')} = ?""", (req["id"], p["handle"])).fetchall()
@@ -882,7 +882,7 @@ def never_started(conn, member_id: int, error: str | None) -> int | None:
     _take_away(conn, m, board.member(conn, me))
     update_card(conn, p["card_id"], status="failed", note=why[:200])
     audit.record(conn, me, "agent.despawn", f"@{m['handle']}", {"why": why[:200]})
-    kind, model = p.get("type") or "claude", p.get("model")
+    kind, model = p.get("harness") or "claude", p.get("model")
     # bringing it back with no model keeps this one, so the way back names another: the nearest it knows
     again = f"/spawn {m['handle']}" + (f" {kind}:{_nearest(conn, kind, model) or '<model>'}" if model else "")
     spawner = board.member(conn, p["spawned_by"])
@@ -893,7 +893,7 @@ def never_started(conn, member_id: int, error: str | None) -> int | None:
 
 
 def _nearest(conn, kind: str, model: str) -> str | None:
-    """The model this client knows that's nearest what was typed: `sonnet-5.5` → claude-sonnet-5-5 once
+    """The model this harness knows that's nearest what was typed: `sonnet-5.5` → claude-sonnet-5-5 once
     a machine has run it, else sonnet."""
     known = {re.sub(r"^claude-", "", k): k for k in models(conn).get(kind, [])}
     near = difflib.get_close_matches(re.sub(r"^claude-", "", model.lower().replace(".", "-")), list(known), n=1,

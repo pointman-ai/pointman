@@ -8,7 +8,7 @@
 //!   `<extensions_dir>/<id>/extension.toml`, or the newest `<extensions_dir>/<id>/<version>/`; allowed:
 //!   named in `node-allow.toml`'s `extensions`. By id, each once.
 //! - **Exactly what the bench tested:** each body (the skill file without its frontmatter, trimmed)
-//!   goes after the prompt as `"\n\n" + body + "\n"`. One written for other clients is left out.
+//!   goes after the prompt as `"\n\n" + body + "\n"`. One written for other harnesses is left out.
 //! - **Files** (`files = ["references"]`): the body starts with where they are, and the session gets
 //!   the folder with `--add-dir`.
 //! - **Rules** (`[permissions] rules = ["Bash(spacesheep:*)"]`): into every run's `--allowedTools`, each
@@ -64,8 +64,8 @@ struct Permissions {
 struct Behavior {
     #[serde(default = "default_skill")]
     skill: String,
-    #[serde(default = "all_clients")]
-    clients: Vec<String>,
+    #[serde(default = "all_harnesses")]
+    harnesses: Vec<String>,
     #[serde(default)]
     files: Vec<String>,
 }
@@ -74,8 +74,8 @@ fn default_skill() -> String {
     "SKILL.md".into()
 }
 
-fn all_clients() -> Vec<String> {
-    crate::clients::all().map(|c| c.name.to_string()).collect()
+fn all_harnesses() -> Vec<String> {
+    crate::harnesses::all().map(|c| c.name.to_string()).collect()
 }
 
 /// The installed extension's folder: `<dir>/<id>` holding extension.toml, or the newest
@@ -135,8 +135,8 @@ pub fn installed(dir: &Path, state: &Path) -> Vec<Installed> {
                 Some((std::fs::read_to_string(root.join("extension.toml")).ok()?, root))
             };
             let (text, root) = crate::guarded::extension(dir, &id, read).flatten()?;
-            let m: Manifest = toml::from_str(&text)
-                .map_err(|e| tracing::warn!("extension {id}: {} isn't a manifest: {e}", root.display()))
+            let m: Manifest = crate::extensions::manifest::parse_checked(&text)
+                .map_err(|e| tracing::warn!("extension {id}: {} isn't a manifest: {e:#}", root.display()))
                 .ok()?;
             (m.extension.id == id && m.agent.is_none()).then_some(())?;
             Some(Installed { id, root, behavior: m.behavior, rules: m.permissions.rules })
@@ -168,11 +168,11 @@ pub struct Added {
 }
 
 /// The prompt with the guidance of each behaviour installed here ([`installed`]) after it, by id.
-pub fn add(prompt: &str, client: &str, exts: &[Installed]) -> Added {
+pub fn add(prompt: &str, harness: &str, exts: &[Installed]) -> Added {
     let mut out = Added { prompt: prompt.to_string(), ..Default::default() };
     for e in exts {
         let Some(b) = &e.behavior else { continue };
-        if !b.clients.iter().any(|c| c == client) {
+        if !b.harnesses.iter().any(|c| c == harness) {
             continue;
         }
         let read = valid_skill(&b.skill).then(|| std::fs::read_to_string(e.root.join(&b.skill)).ok()).flatten();
@@ -232,7 +232,7 @@ mod tests {
         package(&dir.join("karpathy/0.1.0"), "karpathy", "[behavior]\n", SKILL);
         package(&dir.join("karpathy/0.2.0"), "karpathy", "[behavior]\n", "---\nname: k\n---\nNewest.");
         package(&dir.join("youtube"), "youtube", "[behavior]\nfiles = [\"references\"]\n", "Titles.");
-        package(&dir.join("codexonly"), "codexonly", "[behavior]\nclients = [\"codex\"]\n", "Codex only.");
+        package(&dir.join("codexonly"), "codexonly", "[behavior]\nharnesses = [\"codex\"]\n", "Codex only.");
         package(&dir.join("other"), "different", "[behavior]\n", "Its id isn't its folder's.");
         package(&dir.join("removed"), "removed", "[behavior]\n", "Turned off by pointman remove.");
         package(&dir.join("sheep"), "sheep", "[permissions]\nsecrets = [\"sheep.*\"]\n", "Not a behaviour.");

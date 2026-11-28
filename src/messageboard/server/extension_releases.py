@@ -6,7 +6,7 @@ services (registry.py), and none since its own extensions/ folder emptied (threa
 - **Core fetches, nodes never do:** on GitHub's `release` delivery (`released`: not a draft or a
   prerelease), or when an owner adds one (`pointman add rota`, or its repo), core asks GitHub for the
   tag's commit and its tarball with the installation's token. Its extension.toml must check, have the
-  repo's id and the tag's version, and run on a node: a process, a behaviour, a client or an agent profile (a
+  repo's id and the tag's version, and run on a node: a process, a behaviour, a harness or an agent profile (a
   service runs in core, so only core's own are).
   Core packs it (`pack`): the same bytes for the same files, so the SHA-256 names it. The tag, commit and hash are kept with the package, and a version once kept never changes, even
   if its tag is moved.
@@ -40,7 +40,7 @@ services (registry.py), and none since its own extensions/ folder emptied (threa
   GitHub's release deliveries only reach the App's installations, so core polls such repos for later
   releases (`poll`), at the index first: GitHub is only asked when there's a new one.
 - **Every workspace's defaults** (MB_DEFAULT_EXTENSIONS; thread 9921 [12842]): the extensions core shipped in its
-  extensions/ folder until each had its own pointman-ai repo (the clients, the behaviours, Blender, Resolve…).
+  extensions/ folder until each had its own pointman-ai repo (the harnesses, the behaviours, Blender, Resolve…).
   Core puts each one's newest release in every workspace's catalogue once (`fill`), as it starts and with each
   poll; from then on they're a repo's like any other.
 """
@@ -363,7 +363,7 @@ def fetch(installation: int | None, repo: str, tag: str | None = None) -> Releas
         raise ReleaseError(f"{repo}'s release {tag} has version {got.extension.version} in its extension.toml: "
                            "the tag and the version must match")
     if got.service:
-        raise ReleaseError(f"{ext} has no [run], [behavior], [client] or [agent], so there's nothing for a node "
+        raise ReleaseError(f"{ext} has no [run], [behavior], [harness] or [agent], so there's nothing for a node "
                            "to run")
     packages = _builds(installation, repo, tag, assets, got, files) if got.binary else {"": pack(files)}
     rel = Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages,
@@ -689,8 +689,8 @@ def _newest_tag(repo: str, owner: str) -> str | None:
 
 # ---------------------------------------------------------------- every workspace's defaults
 
-# gemini stays out until its client runs through the ACP host (AGC-35): core refuses it now (AGC-21), so a catalogue
-# that offered it would offer a client that can't start
+# gemini stays out until its harness runs through the ACP host (AGC-35): core refuses it now (AGC-21), so a catalogue
+# that offered it would offer a harness that can't start
 DEFAULTS = "blender,claude,codex,dailies,opendesign,resolve,spacesheep,walkthrough"
 DEFAULTS_OWNER = "pointman-ai"
 
@@ -819,7 +819,7 @@ def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = 
             f"SELECT id, manifest FROM extension_releases WHERE id IN ({','.join('?' * len(new))})", new))
     # newest first (by version, then by when it came; ties as they came), so once one of an extension's is in, its
     # older ones aren't read: an old manifest core's checks have since tightened is left out without a word each time
-    # (AGC-17's v1 clients warned ~90 times a minute, thread 16150)
+    # (AGC-17's v1 harnesses warned ~90 times a minute, thread 16150)
     for r in sorted(rows, key=lambda r: (_version_key(r["version"]), r["created_at"]), reverse=True):
         if r["platform"]:
             builds.setdefault((r["workspace_id"], r["ext"], r["version"]), {})[r["platform"]] = r["sha256"]

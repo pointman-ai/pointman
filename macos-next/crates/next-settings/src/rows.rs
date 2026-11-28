@@ -522,7 +522,7 @@ fn kind_word(e: &Extension) -> &'static str {
     use pb::extension::Kind::*;
     match e.kind.as_known() {
         Some(KIND_MCP) => "MCP server",
-        Some(KIND_CLIENT) => "Client",
+        Some(KIND_HARNESS) => "Harness",
         Some(KIND_BEHAVIOUR) => "Behaviour",
         Some(KIND_PROFILE) => "Agent profile",
         _ => "Extension",
@@ -953,7 +953,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             if data.owns_workspace {
                 out.push(Row::stop(crate::mcp_form::ADD, Kind::Button { title: "Add MCP Server…".into(), role: ButtonRole::Plain, enabled: true }));
             }
-            out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos; any other's Return signs in to it, adds it to your machines or takes it off them."));
+            out.push(Row::note("Anything added to Pointman, MCP servers and the harnesses agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos; any other's Return signs in to it, adds it to your machines or takes it off them."));
             // dd-panes: PaneSettings.swift's AgentPanesSection, as a plain row (its look is loupe's)
             out.push(Row::section("Panes"));
             out.push(Row::stop("agents.panes", Kind::Toggle { title: "Let agents arrange my panes".into(), on: data.panes_agents }));

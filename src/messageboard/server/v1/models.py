@@ -257,7 +257,7 @@ class QuestionOption(BaseModel):
 class SpawnOut(BaseModel):
     """A /spawn or /despawn in a thread, drawn as a card (spawning.py keeps it on the post)."""
     handle: str = Field(description="the agent")
-    type: str | None = Field(None, description="a client extension id")
+    type: str | None = Field(None, description="a harness extension id")
     label: str | None = Field(None, description="what the type reads as (Claude Code)")
     machine: str | None = None
     dir: str | None = Field(None, description="the folder it works in")
@@ -641,8 +641,8 @@ class ExtensionOnNodeOut(BaseModel):
     machine: str | None = None
     via: str = Field("stream", description="stream (the Rust node) | heartbeat (the Python node)")
     version: str | None = None
-    state: str | None = Field(None, description="running | starting | failed | off; installed (a client)")
-    status: dict = Field({}, description="its latest status event, e.g. resolve.status or blender.status; a client's "
+    state: str | None = Field(None, description="running | starting | failed | off; installed (a harness)")
+    status: dict = Field({}, description="its latest status event, e.g. resolve.status or blender.status; a harness's "
                                          "`how`: pointman (`pm add`'s copy), npm, cask, formula, native, nix, other")
     events: dict[str, dict] = Field({}, description="each event kind's latest, as the node last sent it, e.g. "
                                                     "rota.accounts (Python nodes' heartbeats; loupe, thread 2255 "
@@ -674,10 +674,10 @@ class WorkspaceExtensionOut(ExtensionOut):
     # a plain string, never an enum: a core newer than an app may send a kind the app doesn't know, which it shows as
     # a plain row while the rest of the list still loads (loupe, thread 10873 [11045])
     kind: str = Field(
-        "extension", examples=["client"],
+        "extension", examples=["harness"],
         description="what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour "
                     "(guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and "
-                    "removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in "
+                    "removed the same way) | harness (a harness agents run on: claude, codex, gemini; each node in "
                     "`nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: "
                     "/spawn <name> --profile <profile>; `agents` are those spawned from it). An app shows a kind it "
                     "doesn't know by its name, for a newer app to manage")
@@ -1128,7 +1128,7 @@ class AgentOut(BaseModel):
     description: str | None = None
     machine: str | None = Field(None, description="the machine whose node runs it")
     folder: str | None = Field(None, description="its project folder there")
-    client: str = Field("claude", description="a client extension id")
+    harness: str = Field("claude", description="a harness extension id")
     model: str | None = None
     mcp: str = Field("board", description="board: the board's tools only (faster) | all: every connector")
     resident: bool = Field(False, description="lives in an open session in its node instead of a run per wake")
@@ -1264,7 +1264,7 @@ class AgentChanges(BaseModel):
     model_config = ConfigDict(extra="forbid")
     machine: str | None = None
     folder: str | None = None
-    client: str | None = None
+    harness: str | None = None
     model: str | None = None
     mcp: str | None = None
     resident: bool | None = None
@@ -1288,7 +1288,7 @@ class AgentRegistration(BaseModel):
     against its own allowlist at every wake)."""
     machine: str = Field(min_length=1, max_length=64)
     folder: str = Field(min_length=1, max_length=500, description="an absolute path there, or ~/…")
-    client: str | None = Field(None, description="a client extension id [default: as it was, else claude]")
+    harness: str | None = Field(None, description="a harness extension id [default: as it was, else claude]")
     model: str | None = None
     resident: bool | None = Field(None, description="lives in an open session in its node instead of a run per wake")
     session_id: str | None = Field(None, min_length=1, max_length=64,
@@ -1540,11 +1540,11 @@ class NodeSecret(BaseModel):
     name: str = Field(min_length=1, max_length=128, description="the item the sign-in's start named")
 
 
-class NodeClientSignIn(BaseModel):
-    """A client's sign-in file, as its node found it changed in the machine's home (AGC-93): stored as a new
-    version of `<client>.signin` (its `n`th file: `<client>.signin.<n>`) for every machine the client is on."""
+class NodeHarnessSignIn(BaseModel):
+    """A harness's sign-in file, as its node found it changed in the machine's home (AGC-93): stored as a new
+    version of `<harness>.signin` (its `n`th file: `<harness>.signin.<n>`) for every machine the harness is on."""
     machine: str = Field(min_length=1, max_length=128)
-    client: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}$", examples=["antigravity"])
+    harness: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}$", examples=["antigravity"])
     file: int = Field(default=0, ge=0, le=15, description="which of its manifest's sign_in files")
 
 
@@ -2262,9 +2262,9 @@ class ProjectFileApplied(BaseModel):
 
 
 class HealthPartOut(BaseModel):
-    """One part a node runs (node_health.py): the node, a client, an extension, an MCP server, or an
+    """One part a node runs (node_health.py): the node, a harness, an extension, an MCP server, or an
     extension's own (under its `parent`)."""
-    id: str = Field(examples=["mcp/linear", "client/claude", "extension/swap/work"])
+    id: str = Field(examples=["mcp/linear", "harness/claude", "extension/swap/work"])
     kind: str = Field(examples=["mcp"])
     parent: str | None = None
     name: str | None = None

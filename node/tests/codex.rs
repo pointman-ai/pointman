@@ -74,7 +74,7 @@ fn start(dir: &Scratch, core: &Mock) -> Node {
 }
 
 fn wake(dir: &Scratch, run: i64, prompt: &str) -> Value {
-    json!({"run_id": run, "handle": "astra", "channel": 2800, "client": "codex",
+    json!({"run_id": run, "handle": "astra", "channel": 2800, "harness": "codex",
         "folder": dir.path("workspace"), "session": {"id": SESSION, "how": "resume"},
         "prompt": prompt, "resident": true, "model": "test-model",
         "mcp_records": [{"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "none"}]})
@@ -101,7 +101,7 @@ async fn codex_spawn_runs_and_resumes_queued_posts_across_a_node_restart() {
     let mut core = Mock::start(Opts::default()).await;
     let mut node = start(&dir, &core);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
-    send(&ctl, 20, "spawn", json!({"handle": "astra", "type": "codex", "dir": dir.path("workspace")}));
+    send(&ctl, 20, "spawn", json!({"handle": "astra", "harness": "codex", "dir": dir.path("workspace")}));
     // ready closes the spawn in core (there is no second request completion).
     core.call(10.0, |f| f["path"] == "/v1/node/agent/spawns/20/ready").await.expect("Codex ready");
     send(&ctl, 21, "agent.wake", wake(&dir, 500, "wait for another post"));
@@ -181,7 +181,7 @@ async fn codex_provider_failure_and_stop_are_reported() {
     let ended = end(&mut core, 602).await;
     let said = "You've hit your usage limit. Try again in 2 hours 30 minutes.";
     assert_eq!(
-        (&ended["status"], &ended["limit"]["client"], &ended["limit"]["message"]),
+        (&ended["status"], &ended["limit"]["harness"], &ended["limit"]["message"]),
         (&json!("failed"), &json!("codex"), &json!(said))
     );
     let resets = ended["limit"]["resets_at"].as_i64().unwrap() - 9000;

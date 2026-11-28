@@ -50,6 +50,7 @@ def constraint(conn, table: str, kind: str) -> list[str]:
 
 
 def test_a_board_from_before_moves_to_machines_numbers_once(env):  # noqa: F811
+    env["client"].__exit__(None, None, None)   # core stops first, as before any restart: its reads can deadlock with the script (MB-986)
     conn = db.connect(env["data"] / "board.db")
     try:
         before(conn)
@@ -89,6 +90,7 @@ def test_cards_keep_their_machine_and_signed_hash_through_the_move(env):  # noqa
     """A node's card names its machine; core's upgrade card names the machines that have the profile, or none
     (upgrades.ask), and its device signs that text (approvals.card_sha256): it stays the card's, and no machine is
     made of it."""
+    env["client"].__exit__(None, None, None)   # core stops first, as before any restart: its reads can deadlock with the script (MB-986)
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute("ALTER TABLE approvals DROP COLUMN machines, DROP COLUMN machine_id, ADD COLUMN machine text NOT NULL")

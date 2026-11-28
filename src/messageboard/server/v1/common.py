@@ -290,13 +290,13 @@ class Workspace:
 def workspace(ws: str, p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> Workspace:
     from .. import agent_registry
     row = c.execute(f"""SELECT w.id, w.slug, w.name, m.role, me.kind, me.handle, me.name AS member_name, me.avatar_sha,
-                              {agent_registry.member_client_columns('me')}
+                              {agent_registry.member_harness_columns('me')}
                        FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id AND m.member_id = ?
-                       JOIN members me ON me.id = m.member_id {agent_registry.member_client_joins('me')}
+                       JOIN members me ON me.id = m.member_id {agent_registry.member_harness_joins('me')}
                        WHERE w.id = ?""", (p.member_id, decode("workspace", ws))).fetchone()
     if row is None:
         raise not_found("workspace")
     # the caller, a member of it: for a typed answer's Linked to take (answer.py)
     answer.members([{"id": p.member_id, "kind": row["kind"], "handle": row["handle"], "name": row["member_name"],
-                     "avatar_sha": row["avatar_sha"], "client_extension": row["client_extension"]}], row["id"])
+                     "avatar_sha": row["avatar_sha"], "harness": row["harness"]}], row["id"])
     return Workspace(row["id"], row["slug"], row["name"], row["role"])

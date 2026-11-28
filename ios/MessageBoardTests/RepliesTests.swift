@@ -99,6 +99,18 @@ final class RepliesTests: XCTestCase {
         XCTAssertEqual(Replies.quoteText(ReplyQuote(id: 1, handle: "james", name: "James", text: "")), "Deleted post")
     }
 
+    /// Markdown's marks aren't shown, as in every list of posts; the quote is a post's first 140 characters, so its last link
+    /// or code can be cut off (MB-984).
+    func testAQuoteHasNoMarks() {
+        func quoted(_ text: String) -> String { Replies.quoteText(ReplyQuote(id: 1, handle: "atlas", name: "Atlas", text: text)) }
+        XCTAssertEqual(quoted("**B** is the terminal close up, with `pointman` in view. It is in the [plan](https://example.com/plan)."),
+                       "B is the terminal close up, with pointman in view. It is in the plan.")
+        XCTAssertEqual(quoted("**B** is the terminal close up, with `pointma"), "B is the terminal close up, with pointma")
+        XCTAssertEqual(quoted("It is in the [plan](https://exam"), "It is in the plan")
+        XCTAssertEqual(quoted("## Ship\n- one\n- two"), "Ship one two")
+        XCTAssertEqual(quoted("```"), "```", "marks alone: not a deleted post")
+    }
+
     func testAQuoteMadeHereIsCoresShape() {
         let long = String(repeating: "a", count: 300)
         let q = Replies.quote(of: message(5, body: long))

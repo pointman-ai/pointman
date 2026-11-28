@@ -411,13 +411,13 @@ message Ask {
 
 message Spawn {
   MemberRef agent = 1;
-  optional string client = 2;
+  optional string harness = 2;
   optional MachineRef machine = 3;
   optional string folder = 4;
   State state = 5;
   optional string task = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   optional string note = 7;
-  optional string label = 8;  // what its client reads as: Codex CLI, Claude Code
+  optional string label = 8;  // what its harness reads as: Codex CLI, Claude Code
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_SPAWNING = 1;

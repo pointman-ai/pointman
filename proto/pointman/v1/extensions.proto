@@ -1,5 +1,5 @@
 // Extensions (TYPES-5): anything added to Pointman. Each runs in core (GitHub) or on nodes (Resolve, Rota, an MCP
-// server, a behaviour, an agent profile, a coding client). A package is an extension as the catalogue keeps it; an
+// server, a behaviour, an agent profile, a harness). A package is an extension as the catalogue keeps it; an
 // Extension is one as a workspace has it: where it runs, whether it's ready, its sign-in. An extension's own
 // settings (a JSON Schema) and the events its nodes report are its own, so they stay free-form.
 syntax = "proto3";
@@ -127,7 +127,7 @@ message Extension {
     (google.api.field_behavior) = IDENTIFIER
   ];
   string name = 2;
-  // Its version; empty for a client (each node has its own) and an MCP server.
+  // Its version; empty for a harness (each node has its own) and an MCP server.
   string version = 3;
   optional string summary = 4;
   repeated string platforms = 5;
@@ -165,7 +165,7 @@ message Extension {
   optional McpServer mcp_server = 24;
   // An agent profile: what an agent spawned from it is.
   optional Profile profile = 25;
-  // A client: npm's package, where its newest version is said.
+  // A harness: npm's package, where its newest version is said.
   optional string npm = 26;
 
   enum Kind {
@@ -173,7 +173,7 @@ message Extension {
     KIND_EXTENSION = 1;   // packaged: from core or its own repo
     KIND_BEHAVIOUR = 2;   // guidance an agent is given
     KIND_MCP = 3;         // an MCP server
-    KIND_CLIENT = 4;      // a coding client agents run on
+    KIND_HARNESS = 4;     // a harness agents run on: Claude Code, Codex…
     KIND_PROFILE = 5;     // an agent profile: /spawn <name> --profile <profile>
   }
   enum RunsIn {
@@ -221,9 +221,9 @@ message Extension {
     optional MachineRef machine = 2;
     Via via = 3;
     optional string version = 4;
-    // As the node says: running, starting, failed, off; installed for a client.
+    // As the node says: running, starting, failed, off; installed for a harness.
     optional string state = 5;
-    // A client: how it was installed.
+    // A harness: how it was installed.
     optional string how = 6;
     // Its latest status event (resolve.status): the extension's own, so free-form.
     google.protobuf.Struct status = 7;
@@ -262,11 +262,11 @@ message Extension {
   message Profile {
     // The agent's profile on the board.
     string description = 1;
-    // The clients it's written for.
-    repeated ExtensionRef clients = 2;
-    // The client it spawns on; unset: the first of clients.
-    optional ExtensionRef client = 3;
-    // The model it spawns on; unset: its client's own default.
+    // The harnesses it's written for.
+    repeated ExtensionRef harnesses = 2;
+    // The harness it spawns on; unset: the first of harnesses.
+    optional ExtensionRef harness = 3;
+    // The model it spawns on; unset: its harness's own default.
     optional string model = 4;
   }
 }
@@ -359,7 +359,7 @@ message Dependency {
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"
   ];
-  // What it is: node, mcp, client, behaviour, profile, service.
+  // What it is: node, mcp, harness, behaviour, profile, service.
   string kind = 2;
   bool required = 3;
   optional string why = 4;

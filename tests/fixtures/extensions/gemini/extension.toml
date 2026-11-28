@@ -1,6 +1,6 @@
-# Gemini CLI: a client (kind `client`; James, thread 10399 [10869]). `pm add gemini` installs it on every node that
+# Gemini CLI: a harness (kind `harness`; James, thread 10399 [10869]). `pm add gemini` installs it on every node that
 # has none, from npm with the node's own Node.js; one a person installed stays theirs. Its runs talk ACP, so nodes
-# don't run agents on it until the ACP host lands (AGC-35). [client] v2: AGC-17.
+# don't run agents on it until the ACP host lands (AGC-35). [harness] v2: AGC-17.
 # Format: docs/dev/extensions.md.
 
 [extension]
@@ -10,15 +10,15 @@ version = "0.2.0"
 publisher = "aurelio"
 summary = "Google's coding agent. Nodes don't run agents on it yet."
 
-[client]
+[harness]
 npm = "@google/gemini-cli"                  # where its newest version is said
 binaries = ["gemini"]
 protocol = "acp"
 api_keys = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"]   # never passed to a run
 
-[client.install]
+[harness.install]
 from = "npm"                                # the node's own Node.js, never the machine's npm
 package = "@google/gemini-cli"
 
-[client.sign_in]
+[harness.sign_in]
 how = "gemini"

@@ -192,12 +192,12 @@ so the apps show it working and Stop ends it. Core's part is one route.
 | 404 `agent` | The agent isn't registered on `machine` (a folder there), in its workspace, or it's despawned |
 | 404 `call pane` | `pane` isn't an open call pane on `machine` (`format = 'call'`, `closed_at IS NULL`) |
 | 403 | The pane's person (`panes.member_id`) can't see the thread: a deleted channel, a DM they're not in, none |
-| 409 | Its client can't go live, saying it can't take words mid-turn |
+| 409 | Its harness can't go live, saying it can't take words mid-turn |
 | 409 | It has a run going (or stopping), with `{run, thread}` beside the message |
 
-- **A client goes live** as the node says (AGC-69): its built-in clients by their code (`ClientSpec::live`:
-  Claude Code only), any other by its `[client]` in the workspace's catalogue, `live = true` with a `[client.run]`
-  (`spawning.live_client`).
+- **A harness goes live** as the node says (AGC-69): its built-in harnesses by their code (`HarnessSpec::live`:
+  Claude Code only), any other by its `[harness]` in the workspace's catalogue, `live = true` with a `[harness.run]`
+  (`spawning.live_harness`).
 - `thread` is any post in the thread: the run is in its root.
 
 **The run:** `agent_runs`, status `running`, in the thread's channel and root, with no trigger post, and:
@@ -214,7 +214,7 @@ the agent is, that the session is fresh and where its memory is, then its 10 new
 oldest first, each with its thread so far (thanks alone left out; the last 5,000 posts searched):
 
 ```json
-{"run_id": 412, "handle": "scene", "thread": 17032, "folder": "~/scene", "client": "claude", "model": null,
+{"run_id": 412, "handle": "scene", "thread": 17032, "folder": "~/scene", "harness": "claude", "model": null,
  "mcp": "board", "session": {"id": "…", "how": "new"}, "behaviors": [], "mcp_servers": [],
  "mcp_records": [], "permissions": [], "profile": null, "notes": null, "missing": [],
  "voice": "af_heart", "voice_speed": 1.0, "prompt": "You are @scene on Pointman … joining a voice call. …"}
@@ -239,7 +239,7 @@ The voice extension asks its node, with `agents = true` in its permissions, as `
 | `agents.leave` | `{live}` | `{}`: its input closes, which ends it; the run is done |
 
 - **`agents.join`** takes one of the extension's own open call panes (its key checked), and the thread its open named
-  (`context.thread`). The node asks core's route above, then starts the session as a wake's run (its folder, client,
+  (`context.thread`). The node asks core's route above, then starts the session as a wake's run (its folder, harness,
   servers, hooks and account), with three differences: it **starts the session core names** (a fresh one each call,
   VOICE-49; never a fork: one agent, one session), it's given **no first message**, and core's primer (the answer's
   `prompt`), then what the node adds to a run's first message (its persona, the workspace's notes, its behaviours),

@@ -5,7 +5,7 @@ profiles, which /spawn makes agents from), and some have a sign-in of their own.
 
 - **The workspace's list,** what Settings › Extensions shows: its catalogue (extensions from their own repos,
   extension_releases.py), core's GitHub (registry.py), the workspace's MCP servers (kind `mcp`,
-  mcp_servers.py; James, thread 10562 [10780]), the coding clients agents run on (kind `client`: James, thread 10399
+  mcp_servers.py; James, thread 10562 [10780]), the harnesses agents run on (kind `harness`: James, thread 10399
   [10869]; each node installs one itself, from its maker), the nodes that run each, from the stream and from the Python
   nodes' heartbeats, where each is meant to be (`scope`, ext_scope.py), whether it's signed in, and what
   tells an app how to show a file (loupe, thread 868 [1763]).
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import re
 import sqlite3
 import time
 
@@ -108,7 +109,7 @@ def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace,
             on.setdefault(e["id"], []).append(ExtensionOnNodeOut(node=encode("node", tokens[n.token_name]),
                                                                  machine=n.machine, via="stream",
                                                                  version=e.get("version"), state=e.get("state")))
-        for cl in n.clients or []:          # a client: installed there, by `pm add` (how: pointman) or its person
+        for cl in n.harnesses or []:          # a harness: installed there, by `pm add` (how: pointman) or its person
             on.setdefault(cl["id"], []).append(ExtensionOnNodeOut(
                 node=encode("node", tokens[n.token_name]), machine=n.machine, via="stream",
                 version=cl.get("version") or None, state="installed", status={"how": cl.get("how") or ""}))
@@ -210,22 +211,22 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
             # on once it's on for an agent (a profile: an agent's from it); its node adds it to their runs. A process
             # with a [behavior] is a process: its state is its nodes', and `adds` says it has guidance
             state = "ready" if agents().get(i) else "available"
-        elif m.client is not None:          # agents run on it on each node that has it
+        elif m.harness is not None:          # agents run on it on each node that has it
             state = "ready" if nodes else "available"
         else:
             state = "available" if not running else \
                 "needs_sign_in" if sign_in and not running & set(sign_in.machines) else "ready"
-        detail = {"server": m.mcp.url or m.mcp.command} if m.mcp else {"npm": m.client.npm} if m.client and m.client.npm else {}
+        detail = {"server": m.mcp.url or m.mcp.command} if m.mcp else {"npm": m.harness.npm} if m.harness and m.harness.npm else {}
         if m.links:                         # its links in posts, drawn as pills where it runs (649 [3299])
             detail["links"] = [x.model_dump() for x in m.links]
         if m.agent is not None:             # a profile: what an agent spawned from it is (apapps, 7431 [13379])
-            detail["agent"] = {"description": m.agent.description, "clients": list(m.agent.clients),
-                               "client": m.agent.client, "model": m.agent.model}
+            detail["agent"] = {"description": m.agent.description, "harnesses": list(m.agent.harnesses),
+                               "harness": m.agent.harness, "model": m.agent.model}
         base = extension_out(m, source).model_dump()
-        if m.client is not None:
+        if m.harness is not None:
             base["version"] = ""            # npm's, on each node (`nodes`): the entry's own isn't one anybody runs
         out.append(WorkspaceExtensionOut(
-            **base, kind="behaviour" if m.guidance_only else "client" if m.client is not None
+            **base, kind="behaviour" if m.guidance_only else "harness" if m.harness is not None
             else "profile" if m.agent is not None else "extension",
             scope=scopes()(i), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
             nodes=nodes,
@@ -282,15 +283,27 @@ def extension_package(ext: str, request: Request, version: str | None = None,
                                                    examples=["macos-arm64"]),
                       p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """An extension's package: the newest release core keeps from its own repo for one of the caller's
-    workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A client extension (`[client]`, AGC-17) is served like any other: the node
-    unpacks its manifest, then installs the client's program from its maker (AGC-76). A compiled one (`runtime = "binary"`) has a package per platform:
+    workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A harness extension (`[harness]`, AGC-17) is served like any other: the node
+    unpacks its manifest, then installs the harness's program from its maker (AGC-76). A compiled one (`runtime = "binary"`) has a package per platform:
     `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
     says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
     `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
     the hash. Only approved versions: an agent profile's that waits for an owner's OK (upgrades.py) is a 409,
-    `pending_approval`, and one an owner turned down `refused`."""
+    `pending_approval`, and one an owner turned down `refused`. Only versions the asking node runs (AGC-94): a node
+    says its version in its User-Agent (`pointman/0.6.0`), and a release whose `[extension] node` range leaves it
+    out isn't served to it: the newest is the newest it runs, and one it asks for by name, or none it runs, is a 409,
+    `node_too_old`, as the versions list says."""
     build = ""
     got = extension_releases.catalogue(c, member_id=p.member_id, only=(ext, version) if version else None).get(ext)
+    if got is not None and not _runs(request, got.manifest):
+        if version:
+            raise ApiError(409, "node_too_old", f"{ext} {version} needs a node {got.manifest.extension.node}: update "
+                                                "this one first", more={"node": got.manifest.extension.node})
+        need = got.manifest.extension.node
+        got = next((e for e in _readable(c, p, ext) if _runs(request, e.manifest)), None)
+        if got is None and ext not in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
+            raise ApiError(409, "node_too_old", f"no version of {ext} runs on pointman {_node(request)}; the latest "
+                                                f"requires {need}", more={"node": need})
     if got is None and version and (held := _held(c, p, ext, version)):
         raise ApiError(409, "pending_approval" if held == "pending" else "refused",
                        f"{ext} {version} waits for an owner to approve its upgrade" if held == "pending" else
@@ -317,6 +330,25 @@ def extension_package(ext: str, request: Request, version: str | None = None,
         "Content-Disposition": f'attachment; filename="{name}.tar.gz"'})
 
 
+def _node(request: Request) -> str | None:
+    """The asking node's version, from its User-Agent (`pointman/0.6.0`); None for a caller that doesn't say (an app)."""
+    said = re.fullmatch(r"pointman/(\d+\.\d+\.\d+)", request.headers.get("user-agent", ""))
+    return said and said[1]
+
+
+def _runs(request: Request, m) -> bool:
+    """Whether the asking node runs a release, by its `node` range; a caller that doesn't say takes any."""
+    return (v := _node(request)) is None or m.works_with(v)
+
+
+def _readable(c: sqlite3.Connection, p, ext: str):
+    """Each approved release of `ext`, newest first, as the catalogue reads it: one whose stored manifest core's
+    checks have since tightened is left out, as `catalogue()` leaves it out."""
+    for v in extension_releases.versions(c, member_id=p.member_id).get(ext, []):
+        if (e := extension_releases.catalogue(c, member_id=p.member_id, only=(ext, v)).get(ext)) is not None:
+            yield e
+
+
 def _held(c: sqlite3.Connection, p, ext: str, version: str) -> str | None:
     """How a version in one of the caller's workspaces is held (pending or refused), or None."""
     cond, arg = extension_releases._whose(None, p.member_id)
@@ -330,10 +362,17 @@ def extension_versions(ext: str, request: Request, p=Depends(caller), c: sqlite3
     """Every approved version of an extension the caller can install, newest first: core keeps each release from
     its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does. `pending`: an agent profile's versions
     newer than those that wait for an owner's OK (upgrades.py), newest first, each {version, added: {dependencies,
-    rules, capabilities}, persona_changed}; one an owner turned down isn't there."""
-    got = extension_releases.versions(c, member_id=p.member_id).get(ext)
-    if not got or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
+    rules, capabilities}, persona_changed}; one an owner turned down isn't there, nor one the asking node doesn't run
+    (its `node` range: the package's), nor one whose stored manifest core can no longer read. A node that runs none
+    of them is a 409, `node_too_old`, that says which node the latest needs."""
+    readable = list(_readable(c, p, ext))
+    if not readable or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
+    got = [e.manifest.extension.version for e in readable if _runs(request, e.manifest)]  # the node's (AGC-94)
+    if not got:
+        need = readable[0].manifest.extension.node
+        raise ApiError(409, "node_too_old", f"no version of {ext} runs on pointman {_node(request)}; the latest "
+                                            f"requires {need}", more={"node": need})
     return {"id": ext, "versions": got, "pending": upgrades.pending(c, member_id=p.member_id).get(ext, [])}
 
 
@@ -460,8 +499,8 @@ def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: W
                       p=Depends(person_node_or_agent), c: sqlite3.Connection = Depends(conn)):
     """Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`
     names some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,
-    which it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind
-    `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
+    which it keeps to from then on), checks it, installs it in its own folder and starts it. A harness (kind
+    `harness`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
     node that's off, or joins later, is sent one when it connects. Follow each job. Its `[dependencies]` come back
     as `needs`, and the required ones are added to the catalogue and installed with it, before it (a community
     publisher's only with `allow_unverified`; docs/dev/extensions.md, "Dependencies")."""
@@ -512,7 +551,7 @@ def _install(c: sqlite3.Connection, w: Workspace, p, ext: str, m, every: bool, m
         # A non-posting extension needs an identity too, so a person can grant its
         # named vault items before its first command. This creates no token or grant.
         robots.extension_robot(c, w.id, ext)
-    jobs = _jobs(c, w, p, ext, "extension.install", machines, want, None if m.client is not None else m.extension.version)
+    jobs = _jobs(c, w, p, ext, "extension.install", machines, want, None if m.harness is not None else m.extension.version)
     ext_scope.changed(c, w.id, ext, "installed", by=p.member_id)
     audit.by(c, p, "extension.install", ext, {"nodes": ext_scope.ALL if every else machines, "scope": scope,
                                               "jobs": [j.job for j in jobs], **({"for": why} if why else {})}, w.id)
@@ -566,7 +605,7 @@ def _needs_out(on: dict, added: dict[str, str | None], jobs: dict[str, list[Exte
 def uninstall_extension(ext: str, body: ExtensionNodesIn, request: Request, w: Workspace = Depends(workspace),
                         p=Depends(person_node_or_agent), c: sqlite3.Connection = Depends(conn)):
     """Stop an extension on nodes and turn it off there (owners and admins, or one of the workspace's nodes):
-    every node unless `nodes` names some. It stays in the workspace's catalogue. A client goes from where `pm add`
+    every node unless `nodes` names some. It stays in the workspace's catalogue. A harness goes from where `pm add`
     installed it; one its person installed stays."""
     _packaged(request, c, w, p, ext)
     every = body.nodes is None or body.nodes == ext_scope.ALL

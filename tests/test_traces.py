@@ -556,6 +556,7 @@ def test_the_workspaces_james_owns_keep_everything_when_the_setting_comes(core):
     sql(core, "UPDATE workspace_members SET role = 'owner' WHERE workspace_id = 1 AND member_id = "
               "(SELECT id FROM members WHERE handle = 'james')")
     sql(core, "ALTER TABLE workspaces DROP COLUMN trace_days")
+    core["c"].__exit__(None, None, None)   # core stops first, as before any restart: its reads can deadlock with the script (MB-986)
     conn = db.connect(core["data"] / "board.db")
     try:
         pg.create_schema(conn)

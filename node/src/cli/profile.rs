@@ -1,6 +1,6 @@
 //! `pointman agents export <name> [folder]` (AP2, MB-400; the design doc in thread 7431, "Save a live agent as a
 //! profile"): an agent as the repo of an agent profile, to change and release as `pointman-<id>`. Its extension.toml
-//! has `[agent]` from the agent's settings in core (client, model, resident, behaviours and MCP servers as
+//! has `[agent]` from the agent's settings in core (harness, model, resident, behaviours and MCP servers as
 //! dependencies, permission rules), then its face, an AGENT.md persona to write, a README and an MIT licence: the
 //! layout of every profile repo (approf, thread 7431 [13369]). `sdk/agent-template` is the same files for no agent in
 //! particular, which `pointman-ai/pointman-agent-template` publishes. Reading the agent's settings acts as you (one
@@ -20,7 +20,7 @@ pub struct Agent {
     pub handle: String,
     pub name: String,
     pub description: String,
-    pub client: String,
+    pub harness: String,
     pub model: Option<String>,
     pub resident: bool,
     /// Its folder where it runs now, said beside `folder` (which stays the default).
@@ -132,8 +132,8 @@ fn manifest(a: &Agent, r: &Repo) -> String {
     let _ = writeln!(t, "summary = {}", q(&first_sentence(&a.description)));
     let _ = writeln!(t, "\n[agent]");
     let _ = writeln!(t, "persona = \"AGENT.md\"");
-    let _ = writeln!(t, "clients = [{}]", q(&a.client));
-    let _ = writeln!(t, "client = {}", q(&a.client));
+    let _ = writeln!(t, "harnesses = [{}]", q(&a.harness));
+    let _ = writeln!(t, "harness = {}", q(&a.harness));
     if let Some(model) = a.model.as_deref().filter(|m| !m.is_empty()) {
         let _ = writeln!(t, "model = {}", q(model));
     }
@@ -203,11 +203,11 @@ fn persona(a: &Agent) -> String {
 fn readme(a: &Agent, r: &Repo) -> String {
     let (name, id, p) = (within(&a.name, 60), &r.id, &r.publisher);
     format!(
-        "# {name}\n\n{}\n\nAn agent profile for [Pointman](https://pointman.ai): an agent's persona, the client and \
+        "# {name}\n\n{}\n\nAn agent profile for [Pointman](https://pointman.ai): an agent's persona, the harness and \
          model it runs on, and the extensions it needs.\n\n## Using it\n\n```\npointman add {p}/pointman-{id}\n```\n\n\
          Then, in any channel: `/spawn <name> --profile {id}` makes an agent from it.\n\n## What's here\n\n\
          | File | What |\n|---|---|\n\
-         | `extension.toml` | Its client and model, what it depends on, and its permission rules |\n| `AGENT.md` | The \
+         | `extension.toml` | Its harness and model, what it depends on, and its permission rules |\n| `AGENT.md` | The \
          persona: added to every run of its agents |\n{}| `skills/`, `memory/` | Optional: skills its agents read, and \
          starting notes for each agent's memory (name them in `[agent]` as `skills` and `memory`) |\n\n## Releasing \
          it\n\nBump `version` in extension.toml, then publish a GitHub release tagged with it (`v0.1.0`). A workspace with \
@@ -342,11 +342,11 @@ pub fn agent_of(row: &Value, catalogue: &[Value]) -> Agent {
         .filter_map(|e| e["id"].as_str().map(str::to_string))
         .collect();
     let s = |k: &str| row[k].as_str().filter(|v| !v.is_empty()).map(str::to_string);
-    let client = row["clientExtension"]["id"].as_str().filter(|c| !c.is_empty()).map(str::to_string);
+    let harness = row["harness"]["id"].as_str().filter(|c| !c.is_empty()).map(str::to_string);
     Agent {
         name: s("name").unwrap_or_else(|| handle.clone()),
         description: s("description").unwrap_or_else(|| format!("@{handle}, as an agent profile.")),
-        client: client.unwrap_or_else(|| "claude".into()),
+        harness: harness.unwrap_or_else(|| "claude".into()),
         model: s("model"),
         resident: row["resident"] == true,
         folder: s("folder"),
@@ -417,7 +417,7 @@ mod tests {
                 "What your agent does, in a sentence or two: it's on each agent's profile on the board, and in \
                           the marketplace."
                     .into(),
-            client: "claude".into(),
+            harness: "claude".into(),
             ..Agent::default()
         };
         let r = Repo {
@@ -431,10 +431,10 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_client_survives_profile_export() {
-        let row = json!({"handle": "scout", "clientExtension": {"id": "my-custom-client"}});
+    fn a_custom_harness_survives_profile_export() {
+        let row = json!({"handle": "scout", "harness": {"id": "my-custom-harness"}});
         let a = agent_of(&row, &[]);
-        assert_eq!(a.client, "my-custom-client");
+        assert_eq!(a.harness, "my-custom-harness");
         let r = Repo {
             id: "scout".into(),
             publisher: "pointman-ai".into(),
@@ -445,15 +445,15 @@ mod tests {
         let made = files(&a, &r);
         let text = std::str::from_utf8(&made[0].1).unwrap();
         let manifest: toml::Value = toml::from_str(text).unwrap();
-        assert_eq!(manifest["agent"]["client"].as_str(), Some("my-custom-client"));
-        assert_eq!(manifest["agent"]["clients"][0].as_str(), Some("my-custom-client"));
-        assert_eq!(agent_of(&json!({"handle": "scout"}), &[]).client, crate::clientspec::DEFAULT);
+        assert_eq!(manifest["agent"]["harness"].as_str(), Some("my-custom-harness"));
+        assert_eq!(manifest["agent"]["harnesses"][0].as_str(), Some("my-custom-harness"));
+        assert_eq!(agent_of(&json!({"handle": "scout"}), &[]).harness, crate::harnessspec::DEFAULT);
     }
 
     #[test]
     fn an_agent_exports_its_settings_and_face() {
         // GetAgent's agent, and ListExtensions' extensions
-        let row = json!({"id": "mem_7", "handle": "loupe", "name": "Loupe", "clientExtension": {"id": "claude"},
+        let row = json!({"id": "mem_7", "handle": "loupe", "name": "Loupe", "harness": {"id": "claude"},
             "model": "opus", "resident": true, "folder": "~/Documents/message-board",
             "description": "Product designer and UI/UX engineer: design reviews, interaction and keyboard design, \
                             accessibility and UX copy. Builds SwiftUI changes.",

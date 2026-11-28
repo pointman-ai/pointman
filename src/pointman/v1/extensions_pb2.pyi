@@ -160,13 +160,13 @@ class Extension(_message.Message):
         KIND_EXTENSION: _ClassVar[Extension.Kind]
         KIND_BEHAVIOUR: _ClassVar[Extension.Kind]
         KIND_MCP: _ClassVar[Extension.Kind]
-        KIND_CLIENT: _ClassVar[Extension.Kind]
+        KIND_HARNESS: _ClassVar[Extension.Kind]
         KIND_PROFILE: _ClassVar[Extension.Kind]
     KIND_UNSPECIFIED: Extension.Kind
     KIND_EXTENSION: Extension.Kind
     KIND_BEHAVIOUR: Extension.Kind
     KIND_MCP: Extension.Kind
-    KIND_CLIENT: Extension.Kind
+    KIND_HARNESS: Extension.Kind
     KIND_PROFILE: Extension.Kind
     class RunsIn(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
@@ -296,16 +296,16 @@ class Extension(_message.Message):
         app: _github_pb2.GithubApp
         def __init__(self, connected: _Optional[bool] = ..., hook_url: _Optional[str] = ..., follows: _Optional[_Iterable[_Union[_github_pb2.GithubFollow, _Mapping]]] = ..., installations: _Optional[_Iterable[_Union[_github_pb2.GithubInstallation, _Mapping]]] = ..., app: _Optional[_Union[_github_pb2.GithubApp, _Mapping]] = ...) -> None: ...
     class Profile(_message.Message):
-        __slots__ = ("description", "clients", "client", "model")
+        __slots__ = ("description", "harnesses", "harness", "model")
         DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
-        CLIENTS_FIELD_NUMBER: _ClassVar[int]
-        CLIENT_FIELD_NUMBER: _ClassVar[int]
+        HARNESSES_FIELD_NUMBER: _ClassVar[int]
+        HARNESS_FIELD_NUMBER: _ClassVar[int]
         MODEL_FIELD_NUMBER: _ClassVar[int]
         description: str
-        clients: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ExtensionRef]
-        client: _refs_pb2.ExtensionRef
+        harnesses: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ExtensionRef]
+        harness: _refs_pb2.ExtensionRef
         model: str
-        def __init__(self, description: _Optional[str] = ..., clients: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., client: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ...) -> None: ...
+        def __init__(self, description: _Optional[str] = ..., harnesses: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ...) -> None: ...
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]

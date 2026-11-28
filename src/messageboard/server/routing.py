@@ -354,13 +354,16 @@ def model_input(lines: list[str], candidates: list[str], wake: dict[str, dict], 
 
 def woken(conn, m, p: dict, wake: dict[str, dict]) -> list[str]:
     """Everyone a person's post with no @mention wakes today (board.WAKE_RULES and wake_item): the agent it replies to,
-    the agents following its thread, those its `needs` names, and for a post in the channel itself that replies to
-    nothing, the agents in the channel `wakes` leaves (its rules', else all of them)."""
+    the agents following its thread (unless it's a busy one, board.busy_thread), those its `needs` names, and for a
+    post in the channel itself that replies to nothing, the agents in the channel `wakes` leaves (its rules', else all
+    of them)."""
+    from . import board          # (it's imported by what imports this module)
+
     out: list[str] = []
     if m["reply_to"]:
         out += [r[0] for r in conn.execute("SELECT a.handle FROM messages x JOIN members a ON a.id = x.author_id "
                                            "WHERE x.id = ?", (m["reply_to"],))]
-    if m["in_thread"]:
+    if m["in_thread"] and not board.busy_thread(conn, m["in_thread"]):
         out += [r[0] for r in conn.execute("""SELECT a.handle FROM thread_follows f JOIN members a ON a.id = f.member_id
                                               WHERE f.post_id = ? AND f.followed_at <= ? ORDER BY f.followed_at, a.id""",
                                            (m["in_thread"], m["created_at"]))]
