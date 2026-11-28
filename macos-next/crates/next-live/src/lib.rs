@@ -141,8 +141,8 @@ enum Want {
     Run(String),
     Attention,
     Read(String),
-    /// a post's thread read, all of it (UpdateThreadReadState)
-    ReadThread(String),
+    /// a post's thread read, all of it (UpdateThreadReadState): its channel, its first post
+    ReadThread(String, String),
     /// your terminals open now (ListTerminals)
     Terminals,
     /// the workspace's nodes, online or not (ListNodes)
@@ -1148,11 +1148,11 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateChannelReadState", json!({"channel": ws(t)}))?;
-            Ok(())
+            recount(shared, client, t)
         }
-        Want::ReadThread(root) => {
+        Want::ReadThread(channel, root) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"post": ws(root)}))?;
-            Ok(())
+            recount(shared, client, channel)
         }
         Want::Health => health_fix::health_of(shared, client),
         Want::Stop => Ok(()),
@@ -1218,6 +1218,21 @@ fn channels_of(client: &Client) -> Result<(Vec<Channel>, HashMap<String, LastPos
         }
     }
     Ok((all, last))
+}
+
+/// A channel's unread and @N as core counts them now, after a read (VEL-200): core sends no event when a thread is
+/// read, and a channel's read leaves the mentions in its threads unread, so neither count is guessed here.
+fn recount(shared: &Shared, client: &Client, channel: &str) -> Result<(), String> {
+    let got: pb::GetChannelResponse = call_as(client, "GetChannel", json!({"channel": ws(channel)})).map_err(|e| e.to_string())?;
+    let Some(now) = got.channel.into_option() else { return Ok(()) };
+    let mut st = shared.state.lock().unwrap();
+    let st = &mut *st;
+    for c in st.channels.iter_mut().chain(st.extra.values_mut()).filter(|c| c.id == channel) {
+        (c.unread, c.mentions) = (now.unread, now.mentions);
+    }
+    drop(st);
+    shared.changed();
+    Ok(())
 }
 
 /// GetChannel: one that isn't in your list (the Inbox's, a link's). One core doesn't give isn't asked for again until
@@ -2208,13 +2223,13 @@ impl Board for LiveBoard {
     fn read(&mut self, thread: &str) {
         {
             let mut st = self.shared.state.lock().unwrap();
+            // its own posts' count only: the mentions in its threads stay until each is read, as core keeps them, and
+            // core's count comes back once it's marked (`recount`, VEL-200: @N came back after it was zeroed here)
             for c in st.channels.iter_mut().filter(|c| c.id == thread) {
                 c.unread = 0;
-                c.mentions = 0;
             }
             if let Some(c) = st.extra.get_mut(thread) {
                 c.unread = 0;
-                c.mentions = 0;
             }
             // VEL-197: it stays in the Inbox, read, as core's ListInbox keeps it: core's next answer says when it leaves,
             // so the row you opened doesn't leave the list under you
@@ -2233,7 +2248,8 @@ impl Board for LiveBoard {
         }
     }
 
-    /// Its line's unread here at once, then core; nothing to say when nothing was unread.
+    /// Its line's unread here at once, then core, always: a thread not in the lists loaded here (an older one, one
+    /// opened from the Inbox or a link) can still hold a mention of you, and its @N cleared only when core heard (VEL-200).
     fn read_thread(&mut self, channel: &str, root: &str) {
         let had = {
             let mut st = self.shared.state.lock().unwrap();
@@ -2248,10 +2264,9 @@ impl Board for LiveBoard {
             }
             had
         };
-        if !had {
-            return;
+        if had {
+            self.shared.changed();
         }
-        self.shared.changed();
         // a write on core: quietly not while it may not write there (nobody asked for it)
         let may = match &self.writes {
             Writes::All => true,
@@ -2259,7 +2274,7 @@ impl Board for LiveBoard {
             Writes::None => false,
         };
         if may {
-            self.shared.want(Want::ReadThread(root.to_string()));
+            self.shared.want(Want::ReadThread(channel.to_string(), root.to_string()));
         }
     }
 

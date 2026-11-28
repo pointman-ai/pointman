@@ -431,6 +431,41 @@ mod tests {
         });
     }
 
+    /// VEL-200: a thread read tells core even when it isn't among the threads loaded here (an older one, one opened from
+    /// the Inbox), and the channel's @N is core's count after it, not a guess: a channel's own read leaves its threads'
+    /// mentions unread, so its @N isn't zeroed here.
+    #[test]
+    fn reads_tell_core_and_take_its_count_after() {
+        let sent: Sent = Arc::default();
+        let seen = sent.clone();
+        // @2 at first; core counts 1 once the thread's read
+        let (url, _) = next_device::stand_in::core(move |method, path, body| {
+            let path = path.split('?').next().unwrap().to_string();
+            let read = seen.lock().unwrap().iter().any(|(_, p, _)| p.contains("/posts/post_9/read"));
+            let ch = |n: i32| json!({"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning", "joined": true, "unread": 1, "mentions": n});
+            match (method, path.as_str()) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [ch(2)]})),
+                ("GET", r) if r.ends_with("/channels/ch_3") => (200, json!({"channel": ch(if read { 1 } else { 2 })})),
+                ("GET", _) => (200, json!({})),
+                (m, p) => {
+                    seen.lock().unwrap().push((m.to_string(), p.to_string(), body.clone()));
+                    (200, json!({}))
+                }
+            }
+        });
+        let mut b = open(&url);
+        let at = |b: &LiveBoard| b.channel("ch_3").map(|c| c.mentions);
+        assert_eq!(at(&b), Some(2));
+        b.read("ch_3");
+        wait_for("the channel's read told", || sent.lock().unwrap().iter().any(|(_, p, _)| p.ends_with("/channels/ch_3/read")));
+        assert_eq!(at(&b), Some(2), "its threads' mentions stay: core still counts them");
+        // post_9's thread isn't in any list loaded here
+        b.read_thread("ch_3", "post_9");
+        wait_for("the thread's read told", || sent.lock().unwrap().iter().any(|(_, p, _)| p.ends_with("/posts/post_9/read")));
+        wait_for("core's count after it", || at(&b) == Some(1));
+    }
+
     #[test]
     fn a_scratch_board_withholds_them_outside_its_thread() {
         let (url, sent) = core("", json!([]));
