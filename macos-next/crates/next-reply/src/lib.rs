@@ -1170,7 +1170,9 @@ impl Render for ReplyBox {
         let edge = if self.focused { alpha(p.highlight, 0.5) } else { secondary(p, 0.25) };
         let send = icons::symbol("arrow.up.circle.fill", 22., if can { p.highlight } else { secondary(p, 0.5) });
         let clip = icons::weighted("paperclip", 15., FontWeight::MEDIUM, p.dim);
-        let (sky, surface) = (p.bottom, p.surface);
+        let surface = p.surface;
+        // on the panel's own sky, no fill of its own (VEL-202, James [80833]): the panel is rounded and its foot is the
+        // sky's bottom colour, while a square fill here painted past the panel's bottom corners
         div()
             .id("reply-box")
             .key_context("ReplyBox")
@@ -1180,9 +1182,6 @@ impl Render for ReplyBox {
             .gap(pt(6.))
             .px(pt(16.))
             .py(pt(10.))
-            .bg(sky)
-            // the sky's own colour, darker toward the window's edges with your vignette (Looks.swift skyEdgeBackground)
-            .child(next_theme::vignette::shade())
             .on_action(cx.listener(|v, _: &Attach, window, cx| v.choose(window, cx)))
             .on_action(cx.listener(|v, _: &FocusReply, _, cx| v.focus(cx)))
             .capture_key_down(cx.listener(Self::vim_key))
