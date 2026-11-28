@@ -3254,8 +3254,8 @@ impl Render for Root {
             .size_full()
             // the theme's sky behind every column, under the see-through title bar (Looks.swift SkyBackground), darker
             // toward the window's edges with your vignette
-            // over a video behind the window, only `backdrop::sky_opacity` of it (EXT-182)
-            .bg(next_theme::tokens::sky_at(&p, crate::backdrop::sky_opacity()))
+            // over a video behind the window, only your Pane opacity of it, as each panel (EXT-182)
+            .bg(next_theme::tokens::sky_at(&p, crate::backdrop::sky_opacity(self.look.opacity)))
             .child(next_theme::vignette::shade())
             .text_color(p.text)
             .font_family(p.font.family())
