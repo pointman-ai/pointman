@@ -41,7 +41,7 @@ concurrency:
 jobs:
   tests:
     if: github.event.deleted != true
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 60
     steps:
       - uses: useblacksmith/checkout@v1
@@ -50,7 +50,7 @@ jobs:
       - name: newest Xcode and an iPhone simulator
         run: |
           ls -d /Applications/Xcode*.app
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
           xcodebuild -version
           id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
           d = json.load(sys.stdin)["devices"]
