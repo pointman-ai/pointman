@@ -559,9 +559,8 @@ pub fn strip(set: &Set, open: bool, ctx: &Rc<PostCtx>, end: &dyn Fn(&Run) -> Opt
             .px(pt(INSET))
             .pt(pt(8.))
             .w_full()
-            // the sky's own bottom colour, as the reply box under it (skyEdgeBackground(top: false))
-            .bg(p.bottom)
-            .child(next_theme::vignette::shade())
+            // on the panel's own sky, as the reply box under it: no band of its own (James [80874]: an opaque band over
+            // the see-through posts, and square past the panel's corners)
             .children(kids)
             .into_any_element(),
     )

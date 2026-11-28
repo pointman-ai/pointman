@@ -453,6 +453,7 @@ mod elsewhere {
         Took(String),
         Close,
         Back,
+        Focused,
     }
 
     /// A terminal panel: here it only says terminals are the Mac's.

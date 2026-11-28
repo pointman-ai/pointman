@@ -160,6 +160,9 @@ pub enum PanelEvent {
     Close,
     /// Esc with nothing typed: back to What goes here?
     Back,
+    /// its terminal took the focus (a click in it, which GPUI never sees, or the keys): it's the window's active panel
+    /// now, and the panels' mark goes to it (James [80874])
+    Focused,
 }
 
 /// What a row of Open a terminal opens.
@@ -260,6 +263,8 @@ pub struct TerminalPanelView {
     /// the terminal it shows
     pane: Option<Entity<TerminalPane>>,
     watch: Option<Subscription>,
+    /// its terminal taking the focus (`PanelEvent::Focused`)
+    focus_in: Option<Subscription>,
     /// what it opened last: Open … again, and what a layout keeps
     again: Option<Spec>,
     query: String,
@@ -293,6 +298,7 @@ impl TerminalPanelView {
             terminals,
             pane: None,
             watch: None,
+            focus_in: None,
             again,
             query: String::new(),
             at: 0,
@@ -567,6 +573,7 @@ impl TerminalPanelView {
         let p = pane(&self.board, t, wid, cx);
         self.again = Some(Spec::of(t, self.again.as_ref()));
         self.watch = Some(cx.observe_in(&p, window, |v, _, window, cx| v.check(window, cx)));
+        self.focus_in = Some(cx.on_focus_in(&p.focus_handle(cx), window, |_, _, cx| cx.emit(PanelEvent::Focused)));
         self.pane = Some(p.clone());
         self.waiting = None;
         self.opening = None;
