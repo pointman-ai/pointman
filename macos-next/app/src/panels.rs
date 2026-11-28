@@ -515,8 +515,9 @@ pub enum Kind {
     Workflows,
     Extensions,
     Traces,
-    /// one of the panes the board lists, by its place in that list, in a panel of its own (VEL-89; PanelChooser's menu
-    /// panes, after its kinds)
+    /// one of the panes the running extensions declare to be picked by hand, by its place in that list
+    /// (`next_board::extensions::menu_panes`), in a panel of its own (VEL-89, VEL-203; PanelChooser's menu panes, after its
+    /// kinds)
     Pane(u16),
 }
 
@@ -560,7 +561,7 @@ pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(70
 
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
 /// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
-/// Extensions is the extensions manager, as the Mac app's (VEL-189); the panes extensions have open follow the kinds.
+/// Extensions is the extensions manager, as the Mac app's (VEL-189); the panes extensions declare follow the kinds.
 pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Thread, "Channel", None),
     (Kind::Project, "Project", None),
@@ -1211,10 +1212,10 @@ impl Root {
             Kind::NeedsYou => Panel::NeedsYou,
             // VEL-103: rota's Claude accounts, on the first machine that runs rota (Swift's PaneRequest.accounts)
             Kind::Rota => self.pane_panel(rota_spec(None), None, window, cx),
-            // a pane the board lists, kept as Swift's spec with its id
+            // a pane an extension declares, as Swift's spec: core opens it where a node runs the extension
             Kind::Pane(i) => {
-                let pane = self.board.borrow().panes().into_iter().nth(i as usize)?;
-                self.pane_panel(next_panes::one::spec_of(&pane), None, window, cx)
+                let pane = self.menu_pane(i)?;
+                self.pane_panel(pane.spec(), None, window, cx)
             }
             _ => return None,
         };
@@ -1231,6 +1232,17 @@ impl Root {
         if let Some((_, title, Some(why))) = ROWS.iter().find(|(k, _, _)| *k == kind) {
             self.status = format!("{title}: {why}");
             return false;
+        }
+        // VEL-203: a declared pane a panel shows already: that panel takes the focus, and this empty one goes
+        if let Kind::Pane(i) = kind
+            && let Some(open) = self.menu_pane(i).and_then(|p| self.pane_tile(&p.spec(), cx))
+        {
+            self.close_panel(Some(tile), window, cx);
+            self.panels.tiles.zoomed = None;
+            self.panels.tiles.focus(open);
+            self.status.clear();
+            self.enter_panel(false, window, cx);
+            return true;
         }
         let Some(panel) = self.make_panel(kind, window, cx) else { return false };
         let key = self.panels.fresh_key();
@@ -1254,8 +1266,14 @@ impl Root {
         true
     }
 
-    /// What goes here?'s rows for what's typed: its kinds (`Panels::rows`), then each pane the board lists (not closed),
-    /// numbered on after them, its extension beside it; the best match first, the list's order among equals.
+    /// The `i`th pane the running extensions declare to be picked by hand (`Kind::Pane`).
+    fn menu_pane(&self, i: u16) -> Option<next_board::extensions::MenuPane> {
+        next_board::extensions::menu_panes(&self.board.borrow().extensions()).into_iter().nth(i as usize)
+    }
+
+    /// What goes here?'s rows for what's typed: its kinds (`Panels::rows`), then each pane the running extensions declare
+    /// to be picked by hand (VEL-203: not the panes open now), numbered on after them, its extension beside it; the best
+    /// match first, the list's order among equals.
     pub fn picker_rows(&self, query: &str) -> Vec<Row> {
         let q = query.trim().to_lowercase();
         let mut found: Vec<(u8, Row)> = ROWS
@@ -1263,14 +1281,13 @@ impl Root {
             .enumerate()
             .filter_map(|(i, (k, t, why))| match_score(t, &q).map(|s| (s, Row { n: i + 1, kind: *k, title: (*t).into(), why: *why, detail: None })))
             .collect();
-        // numbered on after the kinds, as the board lists them (a closed one has no row, nor a number)
-        let panes = self.board.borrow().panes();
-        for (j, (i, pane)) in panes.iter().enumerate().filter(|(_, p)| !next_panes::content::is_closed(p)).enumerate() {
-            let title = next_panes::content::title(pane);
-            let ext = pane.extension.as_option().map(|e| e.id.clone()).unwrap_or_default();
+        // numbered on after the kinds, as the extensions list them
+        let panes = next_board::extensions::menu_panes(&self.board.borrow().extensions());
+        for (j, pane) in panes.into_iter().enumerate() {
+            let (title, ext) = (pane.title, pane.extension);
             let Some(score) = match_score(&title, &q).max(match_score(&ext, &q)) else { continue };
-            let detail = (!ext.is_empty() && !title.to_lowercase().starts_with(&ext.to_lowercase())).then(|| ext.into());
-            found.push((score, Row { n: ROWS.len() + 1 + j, kind: Kind::Pane(i as u16), title: title.into(), why: None, detail }));
+            let detail = (!title.to_lowercase().starts_with(&ext.to_lowercase())).then(|| ext.into());
+            found.push((score, Row { n: ROWS.len() + 1 + j, kind: Kind::Pane(j as u16), title: title.into(), why: None, detail }));
         }
         found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.n.cmp(&b.1.n)));
         found.into_iter().map(|(_, r)| r).collect()
@@ -4720,38 +4737,52 @@ mod tests {
         let _ = std::fs::remove_file(&file);
     }
 
-    /// What goes here? lists each pane the board has after its kinds, as PanelChooser lists extensions' menu panes, its
-    /// extension dim beside it where its title doesn't say it; typing finds one, and ↩ puts it in the panel on its own.
+    /// What goes here? lists, after its kinds, each pane the running extensions declare to be picked by hand (VEL-203; as
+    /// PanelChooser lists extensions' menu panes), its extension dim beside it where its title doesn't say it: not the
+    /// panes open now, nor one opened only for something (release's notes), nor one no node runs (clock's). Typing finds
+    /// one, and ↩ puts it in the panel; picked again, the panel showing it takes the focus and the empty one goes.
     #[gpui::test]
-    fn what_goes_here_lists_each_pane_and_picks_one_into_a_panel_of_its_own(cx: &mut TestAppContext) {
+    fn what_goes_here_lists_the_panes_extensions_declare_and_goes_to_one_already_open(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         act(&root, cx, "panels.split_right");
         root.read_with(cx, |r, _| {
             let rows = r.picker_rows("");
-            assert_eq!(rows.len(), ROWS.len() + 7, "the kinds, then the fixture's seven panes");
             let panes: Vec<(usize, String, Option<String>)> =
                 rows.iter().filter(|r| matches!(r.kind, Kind::Pane(_))).map(|r| (r.n, r.title.to_string(), r.detail.as_ref().map(|d| d.to_string()))).collect();
-            assert_eq!(panes[0], (ROWS.len() + 1, "Linear".into(), None), "numbered on after the kinds; Linear's name says its extension");
-            assert_eq!(panes[2], (ROWS.len() + 3, "VEL-29 plan".into(), Some("spacesheep".into())));
-            let found = r.picker_rows("plan");
-            assert_eq!(found[0].title.as_ref(), "VEL-29 plan", "typing finds a pane by its name");
-            assert!(r.picker_rows("youtube").iter().any(|r| r.title.as_ref() == "Demo cut"), "or by its extension");
+            let want = vec![(ROWS.len() + 1, "Release".to_string(), None), (ROWS.len() + 2, "Issue queue".to_string(), Some("triage".to_string()))];
+            assert_eq!(panes, want, "numbered on after the kinds; Release's name says its extension");
+            assert_eq!(rows.len(), ROWS.len() + 2, "and nothing else: no row for each pane open now (Linear, GitHub, Demo cut)");
+            assert_eq!(r.picker_rows("queue")[0].title.as_ref(), "Issue queue", "typing finds a pane by its name");
+            assert!(r.picker_rows("triage").iter().any(|r| r.title.as_ref() == "Issue queue"), "or by its extension");
         });
         let key = |k: &str| Keystroke::parse(k).unwrap();
-        for k in ["r", "e", "l", "e", "a", "s", "e", "enter"] {
-            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key(k), window, cx)));
-        }
-        draw(cx);
-        root.read_with(cx, |r, cx| match r.panels.focused_panel() {
-            Some(Panel::Pane(v, None)) => {
-                assert_eq!(v.read(cx).shown_pane().and_then(|p| p.id.as_deref()), Some("pane_6"), "Release 18, on its own");
-                assert_eq!(v.read(cx).spec().and_then(|s| s.get("extension").cloned()), Some(serde_json::json!("release")));
+        let type_in = |root: &Entity<Root>, cx: &mut VisualTestContext, keys: &[&str]| {
+            for k in keys {
+                cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key(k), window, cx)));
             }
-            _ => panic!("a pane panel"),
+            draw(cx);
+        };
+        type_in(&root, cx, &["i", "s", "s", "u", "e", "enter"]);
+        let tile = root.read_with(cx, |r, cx| {
+            match r.panels.focused_panel() {
+                Some(Panel::Pane(v, None)) => {
+                    let spec = v.read(cx).spec().expect("a spec");
+                    assert_eq!((spec.get("extension"), spec.get("open")), (Some(&serde_json::json!("triage")), Some(&serde_json::json!("triage"))));
+                    assert_eq!(spec.get("machine"), None, "core opens it where a node runs triage");
+                    assert_eq!(v.read(cx).shown_pane().and_then(|p| p.id.as_deref()), Some("pane_7"), "the board's triage pane, on its own");
+                }
+                _ => panic!("a pane panel"),
+            }
+            r.panels.tiles.focused
         });
-        let window = root.read_with(cx, |r, _| r.window_id);
-        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Release 18")));
-        assert!(named, "named for its pane in the window's tree");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2);
+        act(&root, cx, "panels.split_down");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 3);
+        type_in(&root, cx, &["q", "u", "e", "u", "e", "enter"]);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), 2, "the empty panel went");
+            assert_eq!(r.panels.tiles.focused, tile, "and the panel showing it has the focus, no second one opened");
+        });
     }
 
     /// The row the keys are on stays in sight as ↓ and ↑ walk What goes here? in a panel too short for all its rows (the
@@ -4780,7 +4811,7 @@ mod tests {
         };
         let top = field(&root, cx);
         let rows = root.read_with(cx, |r, _| r.picker_rows("").len());
-        assert_eq!(rows, ROWS.len() + 7);
+        assert_eq!(rows, ROWS.len() + 2);
         for at in 1..rows.min(P_ROWS as usize) {
             cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("down"), window, cx)));
             draw(cx);
