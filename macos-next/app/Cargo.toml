@@ -42,6 +42,9 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 # wake.rs: NSWorkspace's didWake, observed with a block
 block2 = "0.6"
 raw-window-handle = "0.6"
+# backdrop.rs: a looping movie under the window (EXT-182 trial)
+objc2-av-foundation = "0.3"
+objc2-quartz-core = "0.3"
 # stills.rs: the SIGUSR1 handler and its pipe, and the channel to the main thread
 libc = "0.2"
 futures = "0.3"
