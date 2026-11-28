@@ -134,6 +134,8 @@ struct AppConfig: Codable, Equatable {
     static let opacityKey = "app.panes.opacity"
     static let terminalOpacityKey = "app.panes.terminal.opacity"
     static let terminalThemeKey = "app.panes.terminal.theme"
+    /// How much a movie behind the window blurs, 0 to 1 (Next's ambient backdrop; this app shows none).
+    static let blurKey = "app.panes.blur"
     /// a terminal in the colours of the theme showing
     static let automaticTerminal = "auto"
     /// the most see-through a pane goes, so it's never gone
@@ -144,6 +146,11 @@ struct AppConfig: Codable, Equatable {
     var panesOpacity: Double { Self.opacity(values[Self.opacityKey]) }
     /// A terminal's background, 0.1 to 1: the sky shows behind its text.
     var terminalOpacity: Double { Self.opacity(values[Self.terminalOpacityKey]) }
+    /// Pane blur, 0 (sharp, unless set) to 1.
+    var panesBlur: Double {
+        guard let v = values[Self.blurKey]?.double, v.isFinite else { return 0 }
+        return min(1, max(0, v))
+    }
     /// "auto" (the theme showing's terminal colours), or the id of the theme whose colours it has.
     var terminalTheme: String {
         guard let id = values[Self.terminalThemeKey]?.string, !id.isEmpty else { return Self.automaticTerminal }
@@ -197,6 +204,7 @@ struct AppConfig: Codable, Equatable {
         barKey: { .string($0.panesBar.rawValue) },
         linksKey: { .string($0.linksOpen.rawValue) },
         opacityKey: { .number($0.panesOpacity) },
+        blurKey: { .number($0.panesBlur) },
         terminalOpacityKey: { .number($0.terminalOpacity) },
         terminalThemeKey: { .string($0.terminalTheme) },
         vignetteKey: { .number($0.vignette) },
