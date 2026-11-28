@@ -1038,6 +1038,9 @@ impl Root {
                 .gap(pt(6.))
                 .border_t_1()
                 .border_color(p.edge)
+                // at its panel's foot: rounded as the panel is, so its tint doesn't paint past the panel's bottom corners
+                // (VEL-202; GPUI's mask is square)
+                .rounded_b(pt(Radius::CARD))
                 .bg(alpha(p.highlight, Fill::BAR.of(&p)))
                 .typed(TypeStyle::Callout, &p)
                 .text_color(p.dim)
