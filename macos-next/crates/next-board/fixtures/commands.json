@@ -2,7 +2,7 @@
  "commands": [
   {
    "name": "spawn",
-   "usage": "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]",
+   "usage": "/spawn <name> [harness] [machine] [~/folder] [--profile <profile>]",
    "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, which it starts on at once",
    "args": [
     {
@@ -10,7 +10,7 @@
      "hint": "a name for the agent"
     },
     {
-     "name": "client",
+     "name": "harness",
      "omittable": true,
      "choices": [
       "claude",
@@ -185,7 +185,7 @@
   {
    "name": "add",
    "usage": "/add <extension>[==version|range] [--unverified] [--nodes a,b|all] · /add <name> --url <url> [--oauth] [--header K=secret:NAME] [--nodes a,b|all] · /add <name> --command <program> [--env K=secret:NAME] [--nodes a,b|all] [--args …]",
-   "summary": "Add an extension, a client agents run on (claude, codex) or an MCP server, on every node or those named"
+   "summary": "Add an extension, a harness agents run on (claude, codex) or an MCP server, on every node or those named"
   },
   {
    "name": "remove",
@@ -200,7 +200,7 @@
   {
    "name": "list",
    "usage": "/list [--nodes a,b|all]",
-   "summary": "The workspace's extensions, clients and MCP servers, with the nodes that have each"
+   "summary": "The workspace's extensions, harnesses and MCP servers, with the nodes that have each"
   },
   {
    "name": "status",

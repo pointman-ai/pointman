@@ -1289,7 +1289,7 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
     let folds = task.is_some() || note.is_some() || folder.is_some();
     let id = format!("{key}-open");
     let open = folds && ctx.state.borrow().expanded.contains(&id);
-    let kind = s.label.clone().or(s.client.clone()).filter(|k| !k.is_empty());
+    let kind = s.label.clone().or(s.harness.clone()).filter(|k| !k.is_empty());
     let machine = s.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty());
     let dot = || div().text_color(p.faint).child("·");
 

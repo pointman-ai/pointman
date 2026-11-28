@@ -47,7 +47,7 @@ pub const CONNECTOR: &str = "claude.ai ";
 /// Each setting as a label and its value in words (AgentSettings.rows).
 pub fn rows(a: &pb::Agent, catalogue: &[Extension]) -> Vec<(&'static str, String)> {
     let machine = a.machine.as_option().map(|m| m.name.clone()).filter(|n| !n.is_empty());
-    let runs_in = [Some(client(a, catalogue)), a.model.clone().filter(|m| !m.is_empty()).map(|m| format!("model {m}"))]
+    let runs_in = [Some(harness(a, catalogue)), a.model.clone().filter(|m| !m.is_empty()).map(|m| format!("model {m}"))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -55,22 +55,22 @@ pub fn rows(a: &pb::Agent, catalogue: &[Extension]) -> Vec<(&'static str, String
     vec![
         ("Machine", machine.unwrap_or_else(|| "Not set".into())),
         ("Folder", a.folder.clone().filter(|f| !f.is_empty()).unwrap_or_else(|| "Not set".into())),
-        ("Runs in", runs_in),
+        ("Harness", runs_in),
         ("Tools", tools(a)),
         ("Session", if a.resident == Some(true) { "Stays open between posts" } else { "A new run each time it's woken" }.into()),
         ("Limits", limits(a.limits.as_option())),
     ]
 }
 
-/// The extension it runs in: its client's id, Claude Code's when unset.
-pub fn client_id(a: &pb::Agent) -> String {
-    a.client_extension.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| "claude".into())
+/// The extension it runs in: its harness's id, Claude Code's when unset.
+pub fn harness_id(a: &pb::Agent) -> String {
+    a.harness.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| "claude".into())
 }
 
-/// Its client's name: the catalogue's, else the names kept for older servers, else its id.
-pub fn client(a: &pb::Agent, catalogue: &[Extension]) -> String {
-    let id = client_id(a);
-    if let Some(e) = catalogue.iter().find(|e| is_client(e) && e.id == id).filter(|e| !e.name.is_empty()) {
+/// Its harness's name: the catalogue's, else the names kept for older servers, else its id.
+pub fn harness(a: &pb::Agent, catalogue: &[Extension]) -> String {
+    let id = harness_id(a);
+    if let Some(e) = catalogue.iter().find(|e| is_harness(e) && e.id == id).filter(|e| !e.name.is_empty()) {
         return e.name.clone();
     }
     match id.as_str() {
@@ -136,7 +136,7 @@ pub fn source(a: &pb::Agent, now: i64) -> String {
         Some(SOURCE_CORE) => {
             let who = a.updated_by.as_option().map(|m| format!("@{}", m.name)).filter(|w| w.len() > 1).unwrap_or_else(|| "someone".into());
             let when = a.updated_at.as_option().map(|t| format!(" {}", ago(t.seconds, now))).unwrap_or_default();
-            format!("Edited by {who}{when}. Its machine still checks every wake against the folders and apps it allows.")
+            format!("Edited by {who}{when}. Its machine still checks every wake against the folders and harnesses it allows.")
         }
         Some(SOURCE_NODE) => "As its machine's wake.toml says, until someone edits it here.".into(),
         _ => "Not set up to wake yet.".into(),
@@ -196,8 +196,8 @@ pub fn notes_request(handle: &str, text: &str) -> Value {
 
 // ---- Extensions
 
-pub fn is_client(e: &Extension) -> bool {
-    e.kind.as_known() == Some(pb::extension::Kind::KIND_CLIENT)
+pub fn is_harness(e: &Extension) -> bool {
+    e.kind.as_known() == Some(pb::extension::Kind::KIND_HARNESS)
 }
 
 pub fn is_profile(e: &Extension) -> bool {
@@ -224,12 +224,12 @@ pub fn granted(handle: &str, all: &[Extension]) -> Vec<Extension> {
     sorted(all.iter().filter(|e| has(e, handle) && !is_profile(e)).cloned().collect())
 }
 
-/// Those it could be given: not given yet, not in core (GitHub is everyone's), not a client or a profile, and a kind
+/// Those it could be given: not given yet, not in core (GitHub is everyone's), not a harness or a profile, and a kind
 /// this app knows.
 pub fn offered(handle: &str, all: &[Extension]) -> Vec<Extension> {
     sorted(
         all.iter()
-            .filter(|e| !has(e, handle) && !crate::agents_writes::runs_in_core(e) && e.kind.as_known().is_some() && !is_client(e) && !is_profile(e))
+            .filter(|e| !has(e, handle) && !crate::agents_writes::runs_in_core(e) && e.kind.as_known().is_some() && !is_harness(e) && !is_profile(e))
             .cloned()
             .collect(),
     )
@@ -279,8 +279,8 @@ pub const LIMITS_TITLE: &str = "Limits";
 pub const LIMITS_FOOTER: &str = "0 means no limit.";
 /// the form's rows, in Tab's order
 pub const FORM_LABELS: [&str; 9] =
-    ["Machine", "Folder", "App", "Model", "Tools", "Keep its session open", "Stop a run after (min)", "Runs an hour", "Budget a run ($)"];
-/// the rows that are choices, not typed: Machine, App, Tools, and the switch
+    ["Machine", "Folder", "Harness", "Model", "Tools", "Keep its session open", "Stop a run after (min)", "Runs an hour", "Budget a run ($)"];
+/// the rows that are choices, not typed: Machine, Harness, Tools, and the switch
 pub const FORM_CHOICES: [usize; 4] = [0, 2, 4, 5];
 pub const FORM_SWITCH: usize = 5;
 pub const BOARD_TOOLS: &str = "The board's only (starts faster)";
@@ -301,13 +301,13 @@ pub fn machine_choices(a: &pb::Agent, machines: &[String]) -> Vec<String> {
     out
 }
 
-/// The apps it can run in: the catalogue's clients, and its own even when the catalogue hasn't it, by name (Swift's
-/// AgentSettings.clients): (id, name).
-pub fn client_choices(a: &pb::Agent, catalogue: &[Extension]) -> Vec<(String, String)> {
-    let current = client_id(a);
-    let mut out: Vec<(String, String)> = catalogue.iter().filter(|e| is_client(e)).map(|e| (e.id.clone(), e.name.clone())).collect();
+/// The harnesses it can run in: the catalogue's harnesses, and its own even when the catalogue hasn't it, by name (Swift's
+/// AgentSettings.harnesses): (id, name).
+pub fn harness_choices(a: &pb::Agent, catalogue: &[Extension]) -> Vec<(String, String)> {
+    let current = harness_id(a);
+    let mut out: Vec<(String, String)> = catalogue.iter().filter(|e| is_harness(e)).map(|e| (e.id.clone(), e.name.clone())).collect();
     if !out.iter().any(|(id, _)| *id == current) {
-        let name = client(a, &[]);
+        let name = harness(a, &[]);
         out.push((current, name));
     }
     out.sort_by_key(|(id, name)| (name.to_lowercase(), id.clone()));
@@ -318,8 +318,8 @@ pub fn client_choices(a: &pb::Agent, catalogue: &[Extension]) -> Vec<(String, St
 pub fn form_of(a: &pb::Agent, machines: &[String], catalogue: &[Extension]) -> Vec<String> {
     let l = a.limits.as_option();
     let machine = a.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty()).or_else(|| machine_choices(a, machines).first().cloned());
-    let id = client_id(a);
-    let app = client_choices(a, catalogue).into_iter().find(|(i, _)| *i == id).map(|(_, n)| n).unwrap_or(id);
+    let id = harness_id(a);
+    let app = harness_choices(a, catalogue).into_iter().find(|(i, _)| *i == id).map(|(_, n)| n).unwrap_or(id);
     vec![
         machine.unwrap_or_default(),
         a.folder.clone().unwrap_or_default(),
@@ -333,12 +333,12 @@ pub fn form_of(a: &pb::Agent, machines: &[String], catalogue: &[Extension]) -> V
     ]
 }
 
-/// A choice row's next value, ← or → (`by` -1 or 1), going round: its machines, its apps by name, the two tool
+/// A choice row's next value, ← or → (`by` -1 or 1), going round: its machines, its harnesses by name, the two tool
 /// choices, On and Off.
-pub fn cycled(row: usize, now: &str, by: i32, machines: &[String], clients: &[(String, String)]) -> String {
+pub fn cycled(row: usize, now: &str, by: i32, machines: &[String], harnesses: &[(String, String)]) -> String {
     let list: Vec<String> = match row {
         0 => machines.to_vec(),
-        2 => clients.iter().map(|(_, n)| n.clone()).collect(),
+        2 => harnesses.iter().map(|(_, n)| n.clone()).collect(),
         4 => vec![BOARD_TOOLS.into(), ALL_TOOLS.into()],
         FORM_SWITCH => vec![OFF.into(), ON.into()],
         _ => return now.to_string(),
@@ -356,9 +356,9 @@ pub fn cycled(row: usize, now: &str, by: i32, machines: &[String], clients: &[(S
 pub struct AgentChanges {
     pub machine: Option<String>,
     pub folder: Option<String>,
-    /// its client's id
-    pub client: Option<String>,
-    /// "" clears it: its client's own default
+    /// its harness's id
+    pub harness: Option<String>,
+    /// "" clears it: its harness's own default
     pub model: Option<String>,
     pub tools_all: Option<bool>,
     pub resident: Option<bool>,
@@ -367,7 +367,7 @@ pub struct AgentChanges {
 }
 
 /// The form's rows as changes, or why a number won't do ("Runs an hour isn't a number").
-pub fn changes_of(a: &pb::Agent, form: &[String], clients: &[(String, String)]) -> Result<Option<AgentChanges>, String> {
+pub fn changes_of(a: &pb::Agent, form: &[String], harnesses: &[(String, String)]) -> Result<Option<AgentChanges>, String> {
     let row = |i: usize| form.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
     let number = |i: usize| -> Result<f64, String> {
         let t = row(i);
@@ -384,9 +384,9 @@ pub fn changes_of(a: &pb::Agent, form: &[String], clients: &[(String, String)]) 
         ..Default::default()
     };
     let app = row(2);
-    let id = clients.iter().find(|(_, n)| *n == app).map(|(i, _)| i.clone()).unwrap_or(app);
-    if id != client_id(a) {
-        c.client = Some(id);
+    let id = harnesses.iter().find(|(_, n)| *n == app).map(|(i, _)| i.clone()).unwrap_or(app);
+    if id != harness_id(a) {
+        c.harness = Some(id);
     }
     let all = row(4) == ALL_TOOLS;
     if all != (tools(a) == ALL_TOOLS) {
@@ -426,9 +426,9 @@ pub fn update_request(handle: &str, c: &AgentChanges) -> Value {
             changes.insert("folder".into(), json!(f));
         }
     }
-    if let Some(id) = &c.client {
-        mask.push("clientExtension");
-        changes.insert("clientExtension".into(), json!({"id": id}));
+    if let Some(id) = &c.harness {
+        mask.push("harness");
+        changes.insert("harness".into(), json!({"id": id}));
     }
     if let Some(m) = &c.model {
         mask.push("model");
@@ -467,7 +467,7 @@ impl Default for FixtureAgentProfiles {
     fn default() -> Self {
         let velocity: pb::Agent = from(json!({
             "id": "mem_5", "handle": "velocity", "name": "Velocity",
-            "machine": {"name": "mac-m4"}, "folder": "~/vel29", "clientExtension": {"id": "claude"}, "model": "opus",
+            "machine": {"name": "mac-m4"}, "folder": "~/vel29", "harness": {"id": "claude"}, "model": "opus",
             "tools": "TOOLS_BOARD", "resident": true,
             "limits": {"maxDuration": "5400s", "maxRunsPerHour": 10},
             "mcpServers": ["claude.ai Gmail"],
@@ -522,8 +522,8 @@ impl FixtureBoard {
         if c.folder.is_some() {
             a.folder = answer.folder.clone();
         }
-        if c.client.is_some() {
-            a.client_extension = answer.client_extension.clone();
+        if c.harness.is_some() {
+            a.harness = answer.harness.clone();
         }
         if c.model.is_some() {
             a.model = answer.model.clone();
@@ -582,7 +582,7 @@ mod tests {
         }
     }
 
-    /// How it runs, as Swift's rows say it: its machine, folder, client and model, tools, session and limits; its
+    /// How it runs, as Swift's rows say it: its machine, folder, harness and model, tools, session and limits; its
     /// voice read-only; who edited it last and when. Someone without settings is core's 404: no sections.
     #[test]
     fn how_it_runs_says_each_setting_in_words() {
@@ -595,7 +595,7 @@ mod tests {
             [
                 ("Machine", "mac-m4"),
                 ("Folder", "~/vel29"),
-                ("Runs in", "Claude Code · model opus"),
+                ("Harness", "Claude Code · model opus"),
                 ("Tools", "The board's only (starts faster)"),
                 ("Session", "Stays open between posts"),
                 ("Limits", "Stops after 90 min · 10 runs an hour"),
@@ -603,7 +603,7 @@ mod tests {
         );
         assert_eq!(voice(&a), "Heart · 1×");
         let now = a.updated_at.as_option().unwrap().seconds + 2 * 86_400;
-        assert_eq!(source(&a, now), "Edited by @james 2\u{a0}days\u{a0}ago. Its machine still checks every wake against the folders and apps it allows.");
+        assert_eq!(source(&a, now), "Edited by @james 2\u{a0}days\u{a0}ago. Its machine still checks every wake against the folders and harnesses it allows.");
         assert_eq!(b.agent_settings("nobody"), Some(AgentRead::Missing));
 
         let none: pb::Agent = from(json!({"handle": "x"}));
@@ -648,22 +648,22 @@ mod tests {
         let mut b = FixtureBoard::new();
         let a = velocity(&b);
         let machines = vec!["nixos".to_string(), "jamess-macbook-air".to_string()];
-        let clients = client_choices(&a, &b.extensions());
+        let harnesses = harness_choices(&a, &b.extensions());
         let form = form_of(&a, &machines, &b.extensions());
         assert_eq!(form[0], "mac-m4");
         assert_eq!((form[4].as_str(), form[5].as_str(), form[6].as_str(), form[7].as_str(), form[8].as_str()), (BOARD_TOOLS, ON, "90", "10", "0"));
-        assert_eq!(changes_of(&a, &form, &clients), Ok(None), "as it was: nothing to save");
+        assert_eq!(changes_of(&a, &form, &harnesses), Ok(None), "as it was: nothing to save");
         assert_eq!(machine_choices(&a, &machines), ["jamess-macbook-air", "mac-m4", "nixos"]);
-        assert_eq!(cycled(0, "nixos", 1, &machine_choices(&a, &machines), &clients), "jamess-macbook-air", "goes round");
-        assert_eq!(cycled(FORM_SWITCH, ON, 1, &[], &clients), OFF);
-        assert_eq!(cycled(4, BOARD_TOOLS, -1, &[], &clients), ALL_TOOLS);
+        assert_eq!(cycled(0, "nixos", 1, &machine_choices(&a, &machines), &harnesses), "jamess-macbook-air", "goes round");
+        assert_eq!(cycled(FORM_SWITCH, ON, 1, &[], &harnesses), OFF);
+        assert_eq!(cycled(4, BOARD_TOOLS, -1, &[], &harnesses), ALL_TOOLS);
 
         let mut edit = form.clone();
         edit[0] = "nixos".into();
         edit[3] = "".into();
         edit[4] = ALL_TOOLS.into();
         edit[7] = "12".into();
-        let c = changes_of(&a, &edit, &clients).unwrap().expect("changes");
+        let c = changes_of(&a, &edit, &harnesses).unwrap().expect("changes");
         assert_eq!(c, AgentChanges { machine: Some("nixos".into()), model: Some("".into()), tools_all: Some(true), limits: Some((90.0, 12.0, 0.0)), ..Default::default() });
         assert_eq!(
             update_request("velocity", &c),
@@ -671,7 +671,7 @@ mod tests {
                    "changes": {"machine": {"name": "nixos"}, "tools": "TOOLS_ALL", "limits": {"maxDuration": "5400s", "maxRunsPerHour": 12, "maxBudgetUsd": 0.0}}})
         );
         edit[8] = "five".into();
-        assert_eq!(changes_of(&a, &edit, &clients), Err("Budget a run ($) isn't a number".into()));
+        assert_eq!(changes_of(&a, &edit, &harnesses), Err("Budget a run ($) isn't a number".into()));
 
         edit[8] = "0".into();
         b.update_agent("velocity", &c).unwrap();
@@ -681,17 +681,17 @@ mod tests {
         assert_eq!(tools(&after), ALL_TOOLS);
         assert_eq!(limits(after.limits.as_option()), "Stops after 90 min · 12 runs an hour");
         assert_eq!(after.updated_by.as_option().map(|m| m.name.clone()).as_deref(), Some("james"));
-        assert_eq!(changes_of(&after, &edit, &clients), Ok(None), "the form now matches it");
+        assert_eq!(changes_of(&after, &edit, &harnesses), Ok(None), "the form now matches it");
     }
 
     /// Extensions: what it's been given (not its profile), MCP servers first; what it could be given (not in core, not a
-    /// client or a profile); giving one moves it across, taking it away moves it back; a connector leaves its own list.
+    /// harness or a profile); giving one moves it across, taking it away moves it back; a connector leaves its own list.
     #[test]
     fn extensions_are_given_and_taken_away_on_the_fixture() {
         let mut b = FixtureBoard::new();
         let before = granted("velocity", &b.extensions());
         let offer = offered("velocity", &b.extensions());
-        assert!(offer.iter().all(|e| !is_client(e) && !is_profile(e) && !crate::agents_writes::runs_in_core(e)));
+        assert!(offer.iter().all(|e| !is_harness(e) && !is_profile(e) && !crate::agents_writes::runs_in_core(e)));
         assert!(before.iter().all(|e| !is_profile(e)));
         let Some(first) = offer.first().cloned() else { return };
         b.grant_extension("velocity", &first.id, true).unwrap();

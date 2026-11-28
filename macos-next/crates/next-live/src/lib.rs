@@ -166,7 +166,7 @@ enum Want {
     Follows,
     /// everyone in the workspace (ListMembers), when first asked for (create.rs)
     Members,
-    /// everything added to the workspace: extensions, MCP servers, clients, profiles (ListExtensions; mcp_writes.rs)
+    /// everything added to the workspace: extensions, MCP servers, harnesses, profiles (ListExtensions; mcp_writes.rs)
     Extensions,
     /// the workspace's workflows (ListWorkflows; workflow_writes.rs), when first asked for
     Workflows,

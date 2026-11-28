@@ -498,7 +498,7 @@ impl Need {
 pub fn part_icon(kind: &str) -> &'static str {
     match kind {
         "node" => "cpu",
-        "client" => "terminal",
+        "harness" => "terminal",
         "extension" => "puzzlepiece.extension",
         "behavior" => "sparkles",
         "profile" => "person.text.rectangle",
@@ -547,7 +547,7 @@ pub fn part_line(p: &pb::health::Part, action: &str) -> String {
 
 /// the kinds a machine's parts are listed by, in order, with their headings
 pub const PART_KINDS: [(&str, &str); 6] =
-    [("node", "Node"), ("client", "Clients"), ("extension", "Extensions"), ("behavior", "Behaviours"), ("profile", "Agent profiles"), ("mcp", "MCP servers")];
+    [("node", "Node"), ("harness", "Harnesses"), ("extension", "Extensions"), ("behavior", "Behaviours"), ("profile", "Agent profiles"), ("mcp", "MCP servers")];
 
 /// A machine's parts by kind: (heading, [(part, whether it's under another)]), only kinds it has.
 pub fn parts_by_kind(parts: &[pb::health::Part]) -> Vec<(&'static str, Vec<(pb::health::Part, bool)>)> {

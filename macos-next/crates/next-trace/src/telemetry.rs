@@ -2,7 +2,7 @@
 //! wrote to whom, and each machine's CPU, memory, GPU and temperature. The board keeps the layout (which panels, how
 //! big, in what order) and turns each panel into a chart; this draws them in a grid of 4 columns (2 when narrow): a
 //! small panel takes one, medium half the row, full all of it. A period (Today, 7 days, 30 days) and a breakdown
-//! (agent, model, client, machine, total) pick what it asks for; panels can be added and taken off.
+//! (agent, model, harness, machine, total) pick what it asks for; panels can be added and taken off.
 
 use std::time::Duration;
 
@@ -38,7 +38,7 @@ const WATCH: Duration = Duration::from_millis(500);
 const RELOAD_TICKS: u32 = 120;
 
 pub const PERIODS: [(i32, &str); 3] = [(1, "Today"), (7, "7 days"), (30, "30 days")];
-pub const BREAKDOWNS: [&str; 5] = ["agent", "model", "client", "machine", "total"];
+pub const BREAKDOWNS: [&str; 5] = ["agent", "model", "harness", "machine", "total"];
 
 pub struct TelemetryView {
     board: SharedBoard,

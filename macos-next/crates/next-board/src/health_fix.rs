@@ -108,7 +108,7 @@ impl Fix {
     }
 }
 
-/// A row's key: "mac-m4/client/claude" (PartNeed.id).
+/// A row's key: "mac-m4/harness/claude" (PartNeed.id).
 pub fn key(machine: &str, part: &str) -> String {
     format!("{machine}/{part}")
 }
@@ -514,7 +514,7 @@ mod tests {
         assert_eq!(fix("m", "mcp/linear", &["update", "auth"]).action(), "auth");
         assert_eq!(fix("m", "x", &["check"]).action(), "check");
         assert_eq!(verb("credential", "auth"), "Add");
-        assert_eq!((verb("client", "update"), verb("mcp", "auth"), verb("node", "restart"), verb("node", "check")), ("Update".into(), "Sign in".into(), "Restart".into(), "Check".into()));
+        assert_eq!((verb("harness", "update"), verb("mcp", "auth"), verb("node", "restart"), verb("node", "check")), ("Update".into(), "Sign in".into(), "Restart".into(), "Check".into()));
         assert_eq!((doing("update"), doing("auth"), doing("restart"), doing("check")), ("Updating…", "Getting the sign-in page…", "Restarting…", "Working…"));
         assert_eq!(fix_all(3), "Fix all 3");
     }
@@ -546,14 +546,14 @@ mod tests {
 
     #[test]
     fn a_job_finds_its_row_by_machine_and_part_then_part_then_the_only_one() {
-        let fixes = [fix("mac-m4", "client/claude", &["update"]), fix("nixos", "node", &["update"])];
+        let fixes = [fix("mac-m4", "harness/claude", &["update"]), fix("nixos", "node", &["update"])];
         let job = |machine: &str, part: Option<&str>| HealthJob { job: "job_1".into(), machine: machine.into(), part: part.map(str::to_string) };
         assert_eq!(row_for(&job("nixos", Some("node")), &fixes).map(|f| f.machine.as_str()), Some("nixos"));
-        assert_eq!(row_for(&job("node_7", Some("client/claude")), &fixes).map(|f| f.machine.as_str()), Some("mac-m4"), "the machine named by its node");
+        assert_eq!(row_for(&job("node_7", Some("harness/claude")), &fixes).map(|f| f.machine.as_str()), Some("mac-m4"), "the machine named by its node");
         assert_eq!(row_for(&job("nixos", None), &fixes), None, "two asked: no guess");
         assert_eq!(row_for(&job("nixos", None), &fixes[1..]).map(|f| f.part.as_str()), Some("node"));
         let jobs = jobs_of(&json!({"jobs": [
-            {"job": {"id": "job_1"}, "machine": {"id": "machine_1", "name": "mac-m4"}, "part": "client/claude", "action": "ACTION_UPDATE"},
+            {"job": {"id": "job_1"}, "machine": {"id": "machine_1", "name": "mac-m4"}, "part": "harness/claude", "action": "ACTION_UPDATE"},
             {"job": {"id": "job_2"}, "machine": {"id": "machine_3"}, "part": "node"},
             {"machine": {"name": "nixos"}, "part": "node"},
         ]}));
@@ -578,17 +578,17 @@ mod tests {
     #[test]
     fn a_fix_under_way_isnt_asked_again_and_one_core_made_no_job_for_says_so() {
         let mut f = Fixes::default();
-        let asked = vec![fix("mac-m4", "client/claude", &["update"]), fix("nixos", "node", &["update", "restart"])];
+        let asked = vec![fix("mac-m4", "harness/claude", &["update"]), fix("nixos", "node", &["update", "restart"])];
         assert_eq!(f.start(asked.clone()).len(), 2);
         assert_eq!(f.progress["nixos/node"], Progress::doing("update"));
         assert!(f.start(asked.clone()).is_empty(), "both under way");
         assert!(f.start(vec![fix("mac-m4", "extension/rota", &["check"])]).is_empty(), "only a check: nothing core takes");
         assert!(!f.progress.contains_key("mac-m4/extension/rota"), "and its row says nothing");
-        let followed = f.made(&asked, &[HealthJob { job: "job_9".into(), machine: "mac-m4".into(), part: Some("client/claude".into()) }]);
-        assert_eq!(followed, [("job_9".to_string(), "mac-m4/client/claude".to_string())]);
+        let followed = f.made(&asked, &[HealthJob { job: "job_9".into(), machine: "mac-m4".into(), part: Some("harness/claude".into()) }]);
+        assert_eq!(followed, [("job_9".to_string(), "mac-m4/harness/claude".to_string())]);
         assert_eq!(f.progress["nixos/node"], Progress::failed(NO_JOB));
-        assert!(!f.heard("mac-m4/client/claude", &JobNow::Going(None)));
-        assert!(f.heard("mac-m4/client/claude", &JobNow::Done { words: None, link: Some("https://x".into()) }));
+        assert!(!f.heard("mac-m4/harness/claude", &JobNow::Going(None)));
+        assert!(f.heard("mac-m4/harness/claude", &JobNow::Done { words: None, link: Some("https://x".into()) }));
         assert_eq!(f.take_link().as_deref(), Some("https://x"));
         assert_eq!(f.take_link(), None, "once");
         f.gave_up("nixos/node");
@@ -600,20 +600,20 @@ mod tests {
     #[test]
     fn the_fixtures_jobs_go_updating_then_done_and_nixoss_fail() {
         let mut fx = FixtureFixes { takes: Duration::from_secs(3600), ..Default::default() };
-        fx.ask(vec![fix("mac-m4", "client/claude", &["update"]), fix("nixos", "node", &["update", "restart"])]);
-        assert_eq!(fx.progress()["mac-m4/client/claude"], Progress::doing("update"));
+        fx.ask(vec![fix("mac-m4", "harness/claude", &["update"]), fix("nixos", "node", &["update", "restart"])]);
+        assert_eq!(fx.progress()["mac-m4/harness/claude"], Progress::doing("update"));
         assert_eq!(fx.asked.len(), 3);
-        fx.ask(vec![fix("mac-m4", "client/claude", &["update"])]);
+        fx.ask(vec![fix("mac-m4", "harness/claude", &["update"])]);
         assert_eq!(fx.asked.len(), 3, "under way: not asked again");
         assert_eq!(fx.moves(), 0);
         fx.takes = Duration::ZERO;
         fx.reports = Duration::from_secs(3600);
-        assert_eq!(fx.progress()["mac-m4/client/claude"], Progress { words: "Done".into(), running: false, failed: false });
+        assert_eq!(fx.progress()["mac-m4/harness/claude"], Progress { words: "Done".into(), running: false, failed: false });
         assert_eq!(fx.progress()["nixos/node"], Progress::failed("It didn't work"));
         assert_eq!(fx.moves(), 2);
         // once it's reported again, the part's fixed
         let h: Vec<pb::Health> = crate::machines::MachinesFixture::default().health.unwrap();
-        let claude = |h: &[pb::Health]| h[0].parts.iter().find(|p| p.id == "client/claude").unwrap().clone();
+        let claude = |h: &[pb::Health]| h[0].parts.iter().find(|p| p.id == "harness/claude").unwrap().clone();
         assert!(!claude(&fx.applied(h.clone())).needs.is_empty(), "not reported yet");
         fx.reports = Duration::ZERO;
         let after = fx.applied(h);
@@ -632,8 +632,8 @@ mod tests {
         assert_eq!(fx.asked, [("mac-m4".to_string(), "mcp/linear".to_string(), "auth".to_string())], "only a check: not asked");
         assert!(!fx.progress().contains_key("mac-m4/extension/rota"));
         fx.refuse = Some("Not yours to fix".into());
-        fx.ask(vec![fix("mac-m4", "client/claude", &["update"])]);
-        assert_eq!(fx.progress()["mac-m4/client/claude"], Progress::failed("Not yours to fix"));
+        fx.ask(vec![fix("mac-m4", "harness/claude", &["update"])]);
+        assert_eq!(fx.progress()["mac-m4/harness/claude"], Progress::failed("Not yours to fix"));
         fx.check();
         assert!(!fx.checking(), "takes nothing here");
         assert_eq!(fx.checks, 1);
