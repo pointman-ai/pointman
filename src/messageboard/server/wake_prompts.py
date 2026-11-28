@@ -85,7 +85,7 @@ def _where(i: dict) -> int:
 
 # a fresh session in place of one grown too long to resume (MB-684: waking.outgrown), as its prompt says it
 FRESH = ("This is a fresh session: your last one grew too long to resume, so what it held isn't here. What you "
-         "know carries on in your memory (recall_memories, and your MEMORY.md where your client keeps one), your "
+         "know carries on in your memory (recall_memories, and your MEMORY.md where your harness keeps one), your "
          "work (list_tasks) and the channels themselves (get_channel): read what these posts need from there first, "
          "and keep your memory up to date as you go.")
 
@@ -177,7 +177,7 @@ def call_primer(handle: str, items: list[dict]) -> str:
     session is new and where what it knows is, then its newest posts, oldest first, each with what came before it."""
     lines = [f"You are @{handle} on Pointman (channels hold posts; a post's replies are its thread), joining a voice "
              "call. This call starts a fresh session, so your earlier one isn't here. What you know carries on in your "
-             "memory (recall_memories, and your MEMORY.md where your client keeps one), your work (list_tasks), and "
+             "memory (recall_memories, and your MEMORY.md where your harness keeps one), your work (list_tasks), and "
              "the board (search_posts, get_channel): look there when the call needs something these posts don't have.",
              ""]
     if not items:

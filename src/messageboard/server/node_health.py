@@ -3,10 +3,10 @@ runs, what needs doing, and doing it, from the CLI (`mb health`) and the apps.
 
 - **Each node reports its parts** (`POST /v1/node/health`) hourly, after a fix, and on a `health.check`
   job (core's "check now"): the node itself,
-  the coding clients, extensions, MCP servers, and what an extension knows of its own (its `parent`,
+  the harnesses, extensions, MCP servers, and what an extension knows of its own (its `parent`,
   like the swap extension's accounts). A part is {id, kind, parent, name, version, latest, state,
   needs, why, for, want, platform}; `want` is the versions an extension is kept to (`pointman add rota==0.3.0`),
-  and the `node` part's `platform` is the machine's as manifests name them (macos-arm64: dependencies.py). Ids are `node`, `client/claude`, `extension/blender`, `mcp/<name>` (user scope) or
+  and the `node` part's `platform` is the machine's as manifests name them (macos-arm64: dependencies.py). Ids are `node`, `harness/claude`, `extension/blender`, `mcp/<name>` (user scope) or
   `mcp/<name>@<folder>` (a project's), and `extension/swap/<id>` under parent `extension/swap`. state
   is ok, failing, stopped or unknown; `needs` is any of update, auth, restart, with `why` in a line;
   `for` is the person an `auth` is theirs to do. Each report replaces that node's last.
@@ -57,7 +57,7 @@ def clean(parts) -> list[dict]:
             raise HealthError("each part has an id")
         part = {k: str(p[k]).strip()[:n] for k, n in FIELDS.items() if p.get(k) not in (None, "")}
         if not part.get("kind"):
-            raise HealthError(f"part {part['id']}: a kind (node, client, extension, mcp, or the extension's own)")
+            raise HealthError(f"part {part['id']}: a kind (node, harness, extension, mcp, or the extension's own)")
         if part["id"] in seen:
             raise HealthError(f"part {part['id']} twice")
         seen.add(part["id"])

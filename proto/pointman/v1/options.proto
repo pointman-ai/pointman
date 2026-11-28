@@ -88,7 +88,7 @@ extend google.protobuf.MessageOptions {
 
 extend google.protobuf.MethodOptions {
   repeated Caller callers = 51010;
-  // Its MCP tool comes with an agent's session, not behind its client's tool search: what a woken run answers with
+  // Its MCP tool comes with an agent's session, not behind its harness's tool search: what a woken run answers with
   // first (MB-203: finding a tool first is a whole model turn). Set on few: each costs every session its schema.
   bool always_load = 51011;
   // It works on the caller's own machine (TYPES-14: a secret read, sealed or saved there; a file sent from there): core

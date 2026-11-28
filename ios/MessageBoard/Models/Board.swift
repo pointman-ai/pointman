@@ -21,8 +21,8 @@ struct Member: Codable, Hashable, Identifiable {
     var machine: String? = nil
     /// in the workspace's agent registry (ListAgents); nil when the app hasn't read it with this member
     var registered: Bool? = nil
-    /// The client extension this agent runs on, as linked members carry it.
-    var client: String? = nil
+    /// The harness extension this agent runs on, as linked members carry it.
+    var harness: String? = nil
     /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948): what a post writes after @ for them
     var mention: String? = nil
 
@@ -419,7 +419,7 @@ struct Message: Codable, Hashable, Identifiable {
     var machine: String? = nil        // the computer an agent posted it from ("Mac", "PC")
     /// an agent's question with options, answered with a tap (Support/DecisionCard.swift)
     var decision: Decision? = nil
-    /// an agent asking for a secret, answered with "Add it" (Support/Secrets.swift)
+    /// an agent asking for a secret, answered with its form (Support/Secrets.swift)
     var secretRequest: SecretRequest? = nil
     /// an extension's answer to a slash command or a button, and what to draw (Support/ExtensionBlocks.swift)
     var extensionAnswer: ExtensionAnswer? = nil
@@ -482,8 +482,10 @@ struct SecretRequest: Codable, Hashable {
     var storedBy: String? = nil
     /// the values it asked for by name (MB-926): the card's form starts with them as rows, and seals one record
     var fields: [CredentialField]? = nil
+    /// what its form is called, in plain words (MB-935); none: its name
+    var title: String? = nil
 
-    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by", fields }
+    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by", fields, title }
 
     var isOpen: Bool { status == "open" }
 }
@@ -883,7 +885,7 @@ struct ThreadInfo: Codable, Hashable {
 
 /// A thread you follow (GET …/follows): its first post, the channel it's in, its newest reply, what you
 /// haven't read, whether you're done with it, and why you follow it (started, replied, mentioned, manual).
-struct ThreadFollow: Hashable, Identifiable {
+struct ThreadFollow: Codable, Hashable, Identifiable {
     let root: Message
     let channel: ChannelBrief
     let latest: Message?

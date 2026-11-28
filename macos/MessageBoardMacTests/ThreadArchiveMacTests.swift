@@ -30,7 +30,7 @@ final class ThreadArchiveMacTests: XCTestCase {
         model.archives.hear(1018, ThreadArchive(at: 1, by: james), channel: 3)
         XCTAssertEqual(BoardCommands.archiveTitle(model, nav), "Unarchive Thread")
         XCTAssertEqual(Keys.shared.action("thread.archive")?.defaults.map(\.description), ["ctrl+cmd+e"])
-        XCTAssertEqual(Keys.shared.action("thread.archive")?.name, "Archive or Unarchive Thread")
+        XCTAssertEqual(Keys.shared.action("thread.archive")?.name, "Archive or Unarchive Channel")
     }
 
     /// "Archived by James · Unarchive" in a 420 pt panel, and the fold's header, light and dark (render-chunk lines).

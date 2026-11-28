@@ -73,12 +73,12 @@ pub struct Given<'a> {
     pub can: &'a Result<Vec<mk::Can>, String>,
 }
 
-/// The machines Remove takes it from: for a coding client, those Pointman added it to (a person's own is left alone).
+/// The machines Remove takes it from: for a harness, those Pointman added it to (a person's own is left alone).
 fn removable(e: &Extension) -> Vec<String> {
     if runs_in_core(e) {
         return vec![];
     }
-    if e.kind != pb::extension::Kind::KIND_CLIENT {
+    if e.kind != pb::extension::Kind::KIND_HARNESS {
         return installed_on(e);
     }
     on_machines(e).into_iter().filter(|o| e.nodes.iter().any(|n| n.how.as_deref() == Some("pointman") && named(n) == o.machine)).map(|o| o.machine).collect()
@@ -105,13 +105,13 @@ pub fn update(e: &Extension) -> Option<Change> {
     Some(Change::Update(older))
 }
 
-/// Remove's machines: every one (None), where there's one it can be taken from; a coding client's, only those named.
+/// Remove's machines: every one (None), where there's one it can be taken from; a harness's, only those named.
 pub fn remove(e: &Extension) -> Option<Option<Vec<String>>> {
     let from = removable(e);
     if from.is_empty() {
         return None;
     }
-    Some((e.kind == pb::extension::Kind::KIND_CLIENT).then_some(from))
+    Some((e.kind == pb::extension::Kind::KIND_HARNESS).then_some(from))
 }
 
 /// "Extension · 0.9.1", "MCP server".

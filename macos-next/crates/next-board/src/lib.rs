@@ -1095,7 +1095,7 @@ pub trait Board {
     fn telemetry_events(&self, _events: &str, _days: i32) -> Option<Vec<pb::TelemetryEvent>> {
         None
     }
-    /// everything added to Pointman: extensions, MCP servers, clients, behaviours, profiles (`ListExtensions`)
+    /// everything added to Pointman: extensions, MCP servers, harnesses, behaviours, profiles (`ListExtensions`)
     fn extensions(&self) -> Vec<Extension> {
         vec![]
     }
@@ -1366,7 +1366,7 @@ pub trait Board {
     fn traces(&self, _days: i32) -> pb::TracesView {
         pb::TracesView::default()
     }
-    /// the telemetry board (`GetTelemetry {days, group_by}`): `group_by` is agent, model, client, machine or total
+    /// the telemetry board (`GetTelemetry {days, group_by}`): `group_by` is agent, model, harness, machine or total
     /// None: not here. `telemetry_problem` says whether it's on its way or core didn't answer.
     fn telemetry(&self, _days: i32, _group_by: &str) -> Option<pb::Telemetry> {
         None
@@ -1860,6 +1860,13 @@ pub trait Board {
     /// What a find for `thread`'s (or a channel's) next mention came to, once: the post, none left, or core's words;
     /// None while it's on its way (or nothing was asked)
     fn take_mention(&mut self, _thread: &str) -> Option<thread_writes::Found> {
+        None
+    }
+    /// Asks for the posts behind a channel's sidebar badge (VEL-200): its unread mentions of you (`mentions`, the red
+    /// @N), else its new posts (the blue N); newest first, at most ALERT_ROWS + 1
+    fn find_alerts(&mut self, _channel: &str, _mentions: bool) {}
+    /// What that came to, once; None while it's on its way (or nothing was asked)
+    fn take_alerts(&mut self, _channel: &str) -> Option<thread_writes::Alerts> {
         None
     }
     /// Closes an open task as done, not needed or a duplicate (TransitionTask {task, to: done, outcome, duplicate_of};
@@ -4352,6 +4359,12 @@ impl Board for FixtureBoard {
     fn take_mention(&mut self, thread: &str) -> Option<thread_writes::Found> {
         self.take_mention_now(thread)
     }
+    fn find_alerts(&mut self, channel: &str, mentions: bool) {
+        self.find_alerts_now(channel, mentions)
+    }
+    fn take_alerts(&mut self, channel: &str) -> Option<thread_writes::Alerts> {
+        self.take_alerts_now(channel)
+    }
     fn close_task(&mut self, task: &str, how: task_close::TaskClose) -> Result<(), String> {
         self.write_close(task, &how)
     }
@@ -4839,7 +4852,7 @@ pub fn stored_preview(p: &Post) -> String {
         Some(s) if p.blocks.iter().all(|b| !matches!(b.family, Some(F::Text(_)))) => {
             let who = s.agent.as_option().map(|a| a.name.clone()).unwrap_or_default();
             let on = s.machine.as_option().map(|m| m.name.clone()).unwrap_or_default();
-            let what = s.label.clone().or_else(|| s.client.clone()).unwrap_or_default();
+            let what = s.label.clone().or_else(|| s.harness.clone()).unwrap_or_default();
             format!("⏳ Spawning {who}: {what} on {on}, working in {}.", s.folder.clone().unwrap_or_default())
         }
         _ => post_text(p),
@@ -4854,7 +4867,7 @@ mod tests {
     #[test]
     fn a_spawn_cards_preview_is_cores_status_line_not_a_bracket() {
         let spawn: Post = from(json!({"id": "post_1", "blocks": [{"spawn": {"agent": {"id": "mem_9", "name": "patchbay"},
-            "client": "claude", "label": "Claude", "machine": {"id": "machine_1", "name": "mac-m4"}, "folder": "~/x"}}]}));
+            "harness": "claude", "label": "Claude", "machine": {"id": "machine_1", "name": "mac-m4"}, "folder": "~/x"}}]}));
         assert_eq!(stored_preview(&spawn), "⏳ Spawning patchbay: Claude on mac-m4, working in ~/x.");
         let text: Post = from(json!({"id": "post_2", "blocks": [{"text": {"markdown": "On it."}}]}));
         assert_eq!(stored_preview(&text), "On it.");

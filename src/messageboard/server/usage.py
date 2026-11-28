@@ -18,8 +18,8 @@ from . import charts as chart_specs
 from . import db, names, notes, prices
 
 TOKENS = ("input", "output", "cache_read", "cache_write")
-GroupBy = Literal["agent", "model", "client", "machine", "total"]
-GROUPS = ("agent", "model", "client", "machine", "total")
+GroupBy = Literal["agent", "model", "harness", "machine", "total"]
+GROUPS = ("agent", "model", "harness", "machine", "total")
 QUARTER = 900       # machines report usage per quarter hour, and Today is drawn in them
 
 
@@ -99,7 +99,7 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0, group_by: GroupBy | Non
             unpriced.add(r["model"])
         buckets = [total, *(by[k][v] for k, v in keys.items())]
         if group_by and group_by != "total":
-            dimension = "tool" if group_by == "client" else group_by
+            dimension = "tool" if group_by == "harness" else group_by
             buckets.append(grouped[keys["time" if days == 1 else "day"]][keys[dimension]])
         for bucket in buckets:
             for k in TOKENS + ("turns",):

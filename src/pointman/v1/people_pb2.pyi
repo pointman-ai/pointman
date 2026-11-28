@@ -15,7 +15,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Member(_message.Message):
-    __slots__ = ("id", "kind", "handle", "name", "description", "role", "online", "machine", "last_seen_at", "despawned_at", "avatar_url", "session", "unlock_all", "extension", "client_extension", "mention")
+    __slots__ = ("id", "kind", "handle", "name", "description", "role", "online", "machine", "last_seen_at", "despawned_at", "avatar_url", "session", "unlock_all", "extension", "harness", "mention")
     class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         KIND_UNSPECIFIED: _ClassVar[Member.Kind]
@@ -54,7 +54,7 @@ class Member(_message.Message):
     SESSION_FIELD_NUMBER: _ClassVar[int]
     UNLOCK_ALL_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
-    CLIENT_EXTENSION_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
     MENTION_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: Member.Kind
@@ -70,9 +70,9 @@ class Member(_message.Message):
     session: AgentSession
     unlock_all: bool
     extension: _refs_pb2.ExtensionRef
-    client_extension: _refs_pb2.ExtensionRef
+    harness: _refs_pb2.ExtensionRef
     mention: str
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., role: _Optional[_Union[Member.Role, str]] = ..., online: _Optional[bool] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., despawned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., avatar_url: _Optional[str] = ..., session: _Optional[_Union[AgentSession, _Mapping]] = ..., unlock_all: _Optional[bool] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., client_extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., mention: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., role: _Optional[_Union[Member.Role, str]] = ..., online: _Optional[bool] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., despawned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., avatar_url: _Optional[str] = ..., session: _Optional[_Union[AgentSession, _Mapping]] = ..., unlock_all: _Optional[bool] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., mention: _Optional[str] = ...) -> None: ...
 
 class AgentSession(_message.Message):
     __slots__ = ("machine", "folder", "open", "parent", "agent", "session_id")
@@ -91,20 +91,20 @@ class AgentSession(_message.Message):
     def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., open: _Optional[bool] = ..., parent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session_id: _Optional[str] = ...) -> None: ...
 
 class MemberSummary(_message.Message):
-    __slots__ = ("id", "kind", "handle", "name", "avatar_url", "client_extension")
+    __slots__ = ("id", "kind", "handle", "name", "avatar_url", "harness")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     HANDLE_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     AVATAR_URL_FIELD_NUMBER: _ClassVar[int]
-    CLIENT_EXTENSION_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: Member.Kind
     handle: str
     name: str
     avatar_url: str
-    client_extension: _refs_pb2.ExtensionRef
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., avatar_url: _Optional[str] = ..., client_extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ...) -> None: ...
+    harness: _refs_pb2.ExtensionRef
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., avatar_url: _Optional[str] = ..., harness: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ...) -> None: ...
 
 class Device(_message.Message):
     __slots__ = ("id", "label", "kind", "fingerprint", "state", "approved_by", "created_at", "key", "current", "name", "shares", "roots_on", "app")

@@ -9,7 +9,7 @@ from tests.test_v1 import app_token, machine_ref as machine
 WS = "/v1/workspaces/ws_1"
 PARTS = [
     {"id": "node", "kind": "node", "version": "0.1.0", "state": "ok"},
-    {"id": "client/claude", "kind": "client", "name": "claude", "version": "2.1.2", "latest": "2.1.4", "state": "ok",
+    {"id": "harness/claude", "kind": "harness", "name": "claude", "version": "2.1.2", "latest": "2.1.4", "state": "ok",
      "needs": ["update"], "why": "2.1.2 → 2.1.4"},
     {"id": "extension/blender", "kind": "extension", "version": "0.0.9", "state": "ok"},
     {"id": "mcp/linear", "kind": "mcp", "name": "linear", "state": "failing", "needs": ["auth"], "for": "@Scene",
@@ -36,7 +36,7 @@ def test_nodes_report_and_core_says_what_needs_doing(env):  # noqa: F811
     assert [n["machine"] for n in nodes] == [studio] and not nodes[0].get("stale")
     parts = {p["id"]: p for p in nodes[0]["parts"]}
     # only what needs something (or is failing); core adds blender's latest from its catalogue
-    assert set(parts) == {"client/claude", "extension/blender", "mcp/linear", "extension/swap/work"}
+    assert set(parts) == {"harness/claude", "extension/blender", "mcp/linear", "extension/swap/work"}
     assert parts["extension/blender"]["latest"] == "0.1.1" and parts["extension/blender"]["needs"] == ["ACTION_UPDATE"]
     handles = {m["id"]: m["handle"] for m in got["linked"]["members"]}
     assert handles[parts["mcp/linear"]["person"]["id"]] == "scene" and parts["mcp/linear"]["person"]["name"] == "scene"
@@ -72,17 +72,17 @@ def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811
     fix = lambda h, *items: c.post(f"{WS}/health:fix", headers=h, json={"fixes": [  # noqa: E731
         {"machine": {"name": m}, "part": part, "action": f"ACTION_{action.upper()}"} for m, part, action in items]})
     # owners update; a sign-in is its person's; all or nothing
-    r = fix(james, ("studio", "client/claude", "update"), ("studio", "extension/swap/work", "auth"))
+    r = fix(james, ("studio", "harness/claude", "update"), ("studio", "extension/swap/work", "auth"))
     assert r.status_code == 200, r.text
     jobs = r.json()["jobs"]
-    assert [(j["part"], j["action"]) for j in jobs] == [("client/claude", "ACTION_UPDATE"),
+    assert [(j["part"], j["action"]) for j in jobs] == [("harness/claude", "ACTION_UPDATE"),
                                                         ("extension/swap/work", "ACTION_AUTH")]
     assert fix(james, ("studio", "mcp/linear", "auth")).status_code == 403          # scene's to do
     assert fix(scene, ("studio", "mcp/linear", "auth")).status_code == 200
-    assert fix(scene, ("studio", "client/claude", "update")).status_code == 403     # not an owner
-    r = fix(james, ("studio", "client/claude", "restart"))
+    assert fix(scene, ("studio", "harness/claude", "update")).status_code == 403     # not an owner
+    r = fix(james, ("studio", "harness/claude", "restart"))
     assert r.status_code == 400 and "doesn't need 'restart'" in r.json()["error"]["message"]
-    assert fix(james, ("laptop", "client/claude", "update")).status_code == 400
+    assert fix(james, ("laptop", "harness/claude", "update")).status_code == 400
     # the node takes them as jobs, with what to fix and for whom
     conn = db.connect(env["data"] / "board.db")
     try:
@@ -143,7 +143,7 @@ def test_the_summary_shortens_commits():
     node = {"machine": "studio", "stale": False, "parts": [
         {"id": "node", "kind": "node", "version": "731eb13e273a0936cb0eeb13a24f93867bddbcf3",
          "latest": "3a784f90102773b4251581d549512d6d5754002f", "needs": ["update"]},
-        {"id": "client/claude", "kind": "client", "name": "claude", "version": "2.1.284", "latest": "2.1.289",
+        {"id": "harness/claude", "kind": "harness", "name": "claude", "version": "2.1.284", "latest": "2.1.289",
          "needs": ["update"]}]}
     assert summary(node) == "studio: outdated: node 731eb13 → 3a784f9, claude 2.1.284 → 2.1.289"
 

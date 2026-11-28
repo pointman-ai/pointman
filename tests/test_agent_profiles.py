@@ -42,7 +42,7 @@ summary = "A designer and UI/UX engineer with taste."
 
 [agent]
 persona = "AGENT.md"
-clients = ["claude", "codex"]
+harnesses = ["claude", "codex"]
 model = "opus"
 description = "Designer and UI/UX engineer. Designs with Open Design, builds the screens, and reviews others'."
 avatar = "avatar.png"
@@ -90,17 +90,17 @@ def to_catalogue(data, files: dict[str, bytes], workspace_id: int = 1) -> None:
 def test_a_profile_is_an_extension_with_an_agent_table():
     m = parse(LOUPE.format(more=""))
     a = m.agent
-    assert (a.persona, a.clients, a.client, a.model) == ("AGENT.md", ["claude", "codex"], "claude", "opus")
+    assert (a.persona, a.harnesses, a.harness, a.model) == ("AGENT.md", ["claude", "codex"], "claude", "opus")
     assert (a.folder_for("ux2"), a.resident, a.skills, a.memory) == ("~/agents/ux2", False, "skills", None)
     assert a.wakes.channels == ["#design"] and a.wakes.schedule == []
     assert m.dependencies["opendesign"].version == ">=0.1,<1" and not m.dependencies["opendesign"].optional
     assert m.dependencies["karpathy"].optional and m.dependencies["karpathy"].why is None
     assert m.permissions.rules == ["Bash(xcodebuild:*)"] and m.permissions.capabilities == []
     assert not m.service                  # installed on nodes, as a behaviour is
-    more = ('client = "codex"\nfolder = "~/design/{name}"\nresident = true\nmemory = "memory/"\n'
+    more = ('harness = "codex"\nfolder = "~/design/{name}"\nresident = true\nmemory = "memory/"\n'
             '[[agent.wakes.schedule]]\nat = "07:00"\ndays = "mon-fri"\nprompt = "Check the open reviews."\n')
     m = parse(LOUPE.format(more=more))
-    assert (m.agent.client, m.agent.folder_for("ux2"), m.agent.resident, m.agent.memory) == (
+    assert (m.agent.harness, m.agent.folder_for("ux2"), m.agent.resident, m.agent.memory) == (
         "codex", "~/design/ux2", True, "memory")
     assert m.agent.wakes.schedule[0].days == "mon-fri"
     shipwright = LOUPE.format(more="") + 'capabilities = ["extensions", "agents", "projects", "health"]\n'
@@ -110,10 +110,10 @@ def test_a_profile_is_an_extension_with_an_agent_table():
 @pytest.mark.parametrize("change, why", [
     (('persona = "AGENT.md"\n', ""), "persona"),
     (('persona = "AGENT.md"', 'persona = "../AGENT.md"'), "persona"),
-    (('clients = ["claude", "codex"]', 'clients = []'), "clients"),
-    (('clients = ["claude", "codex"]', 'clients = ["../cursor"]'), "clients"),
-    (('clients = ["claude", "codex"]', 'clients = ["claude", "claude"]'), "appears twice"),
-    (('model = "opus"', 'model = "opus"\nclient = "gemini"'), "must be one of its clients"),
+    (('harnesses = ["claude", "codex"]', 'harnesses = []'), "harnesses"),
+    (('harnesses = ["claude", "codex"]', 'harnesses = ["../cursor"]'), "harnesses"),
+    (('harnesses = ["claude", "codex"]', 'harnesses = ["claude", "claude"]'), "appears twice"),
+    (('model = "opus"', 'model = "opus"\nharness = "gemini"'), "must be one of its harnesses"),
     (('description = "Designer', 'description = "' + "x" * 600), "description"),
     (('avatar = "avatar.png"', 'avatar = "../../avatar.png"'), "avatar"),
     (('avatar = "avatar.png"', 'avatar = "avatar.svg"'), "avatar"),
@@ -238,13 +238,13 @@ def test_spawn_from_a_profile(world):
     assert member["description"] == parse(LOUPE.format(more="")).agent.description
     cmd = node.take("spawn")
     p = cmd["params"]
-    assert (p["handle"], p["type"], p["model"], p["dir"], p["profile"], p["profile_version"]) == (
+    assert (p["handle"], p["harness"], p["model"], p["dir"], p["profile"], p["profile_version"]) == (
         "ux2", "claude", "opus", "~/agents/ux2", "loupe", "0.3.0")
     face = avatars.square(png())
     assert kept(data, "SELECT avatar_sha FROM members WHERE handle = 'ux2'") == hashlib.sha256(face).hexdigest()
     # the registry has the profile, and each wake sends it to the node, which adds the persona
     got = agent(c, james, "ux2")
-    assert (got["profile"], got["clientExtension"], got["model"], got["folder"], got.get("resident", False)) == (
+    assert (got["profile"], got["harness"], got["model"], got["folder"], got.get("resident", False)) == (
         {"id": "loupe"}, {"id": "claude"}, "opus", "~/agents/ux2", False)
     wake = node.take("agent.wake")["params"]
     assert (wake["handle"], wake["profile"], wake["model"]) == ("ux2", "loupe", "opus")
@@ -275,15 +275,15 @@ def test_a_profiles_folder_client_and_residence(world):
     assert post["body"] == ("⏳ Spawning **ux3** from the loupe profile (0.4.0): Codex CLI on studio, working in "
                             "`~/design/ux3`.")
     p = node.take("spawn")["params"]
-    assert (p["type"], "model" in p, p["dir"], p["profile_version"], p["resident"]) == (
+    assert (p["harness"], "model" in p, p["dir"], p["profile_version"], p["resident"]) == (
         "codex", False, "~/design/ux3", "0.4.0", True)
     got = agent(c, james, "ux3")
-    assert (got["clientExtension"], got.get("model"), got["resident"], got["profile"]) == (
+    assert (got["harness"], got.get("model"), got["resident"], got["profile"]) == (
         {"id": "codex"}, None, True, {"id": "loupe"})
     # a folder the /spawn gives wins, and so does a model with the client
     say(c, james, ch, "/spawn ux4 --profile loupe codex:o4-mini studio ~/work/site")
     p = node.take("spawn")["params"]
-    assert (p["type"], p["model"], p["dir"]) == ("codex", "o4-mini", "~/work/site")
+    assert (p["harness"], p["model"], p["dir"]) == ("codex", "o4-mini", "~/work/site")
     # The catalogue's Gemini client is valid, but this profile isn't written for it.
     r = say(c, james, ch, "/spawn ux5 gemini --profile loupe")
     assert r.status_code == 400 and "profile is written for claude, codex, not gemini" in r.json()["detail"]
@@ -292,8 +292,8 @@ def test_a_profiles_folder_client_and_residence(world):
 def test_a_profiles_client_needs_its_node_and_enum_inputs_are_refused(world):
     """Catalogue clients are open; the node still needs its install and enum input is no longer accepted."""
     c, james, ch, node, data = world["c"], world["james"], world["ch"], world["node"], world["data"]
-    to_catalogue(data, profile_files(LOUPE.format(more="").replace('clients = ["claude", "codex"]',
-                                                                   'clients = ["gemini", "claude"]')
+    to_catalogue(data, profile_files(LOUPE.format(more="").replace('harnesses = ["claude", "codex"]',
+                                                                   'harnesses = ["gemini", "claude"]')
                                      .replace('version = "0.3.0"', 'version = "0.4.0"')))
     for text in ("/spawn ux2 --profile loupe", "/spawn ux2 gemini:pro --profile loupe studio"):
         r = say(c, james, ch, text)
@@ -305,15 +305,15 @@ def test_a_profiles_client_needs_its_node_and_enum_inputs_are_refused(world):
     assert r.status_code == 400 and r.json()["detail"] == "the loupe profile is written for gemini, claude, not codex"
     node.quiet(0.3)
     say(c, james, ch, "/spawn ux2 claude --profile loupe")
-    assert node.take("spawn")["params"]["type"] == "claude"
+    assert node.take("spawn")["params"]["harness"] == "claude"
     woke(node)
-    # (a typed client is claude or codex: gemini isn't one to send)
-    r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"clientExtension": "CLIENT_GEMINI"}}, headers=james)
-    assert r.status_code == 400 and "client" in r.json()["error"]["message"], r.text
+    # (a typed harness is claude or codex: gemini isn't one to send)
+    r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"harness": "CLIENT_GEMINI"}}, headers=james)
+    assert r.status_code == 400 and "harness" in r.json()["error"]["message"], r.text
     r = c.post(f"{BASE}/agents/ux2:register", json={"machine": {"name": "studio"}, "folder": "~/agents/ux2",
-                                                     "clientExtension": "CLIENT_GEMINI"}, headers=james)
-    assert r.status_code == 400 and "client" in r.json()["error"]["message"], r.text
-    assert agent(c, james, "ux2")["clientExtension"] == {"id": "claude"}
+                                                     "harness": "CLIENT_GEMINI"}, headers=james)
+    assert r.status_code == 400 and "harness" in r.json()["error"]["message"], r.text
+    assert agent(c, james, "ux2")["harness"] == {"id": "claude"}
 
 
 def test_spawn_with_just_the_profiles_name(world):
@@ -337,7 +337,7 @@ def test_spawn_with_just_the_profiles_name(world):
     assert post["body"] == ("⏳ Bringing **loupe** back from the loupe profile (0.3.0): Claude Code (opus) on studio, "
                             "working in `~/agents/loupe`.")
     p = node.take("spawn")["params"]
-    assert (p["profile"], p["type"], p["model"], p["dir"]) == ("loupe", "claude", "opus", "~/agents/loupe")
+    assert (p["profile"], p["harness"], p["model"], p["dir"]) == ("loupe", "claude", "opus", "~/agents/loupe")
     assert agent(c, james, "loupe")["profile"] == {"id": "loupe"}
     woke(node)
     # brought back as a plain agent: its client named, no profile
@@ -346,7 +346,7 @@ def test_spawn_with_just_the_profiles_name(world):
     post = say(c, james, ch, "/spawn loupe codex").json()
     assert post["body"].startswith("⏳ Bringing **loupe** back: Codex CLI")
     p = node.take("spawn")["params"]
-    assert "profile" not in p and p["type"] == "codex"
+    assert "profile" not in p and p["harness"] == "codex"
     assert "profile" not in agent(c, james, "loupe")
     woke(node)
     # and a despawned plain agent with a profile's name comes back plain
@@ -400,7 +400,7 @@ def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or --profile and an agent " \
         "profile" in r.json()["detail"]
     r = say(c, james, ch, "/spawn ux2 nope")
-    assert r.status_code == 400 and "client 'nope' isn't a client extension in the workspace's catalogue" in \
+    assert r.status_code == 400 and "harness 'nope' isn't a harness extension in the workspace's catalogue" in \
         r.json()["detail"]
     node.quiet(0.3)
 
@@ -507,7 +507,7 @@ def test_the_marketplace_lists_a_profile_as_one():
     m = parse(LOUPE.format(more="").replace('publisher = "aurelio"', 'publisher = "pointman-ai"'))
     assert m.extension.publisher == "pointman-ai"
     assert marketplace.kind_of(m, "pointman-ai/pointman-loupe") == ("profile", ["profile"])
-    assert marketplace.parts(m)["clients"] == ["claude", "codex"]
+    assert marketplace.parts(m)["harnesses"] == ["claude", "codex"]
     assert marketplace.parts(m)["permissions"]["rules"] == ["Bash(xcodebuild:*)"]
     for bad in ("-pointman", "pointman ai", "x" * 40):
         with pytest.raises(ManifestError, match="publisher"):

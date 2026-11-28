@@ -78,7 +78,7 @@ struct BrowseChannelsView: View {
         } else if !browse.loaded {
             LoadingView()
         } else if browse.words.isEmpty {
-            ContentUnavailableView("You're in every channel", systemImage: HomeIcon.channel,
+            ContentUnavailableView("You're in every channel", systemImage: Replies.channelSymbol,
                                    description: Text("A channel someone makes shows here until you join it."))
         } else {
             ContentUnavailableView.search(text: browse.words)
@@ -133,7 +133,7 @@ private struct BrowseRow: View {
             MarkLoader().controlSize(.small).frame(minWidth: 44, minHeight: 44).accessibilityLabel("Joining")
         } else {
             Button("Join", action: join)
-                .buttonStyle(.bordered).foregroundStyle(Tone.new)
+                .buttonStyle(.bordered)
                 .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("Join \(channel.title)")
                 .accessibilityIdentifier("join-\(channel.id)")

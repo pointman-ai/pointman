@@ -1,10 +1,10 @@
 //! A video behind the window (EXT-182's trial): a looping, muted movie in a layer under GPUI's view, the window made
-//! see-through, and the theme's sky drawn over it at an opacity of its own, so the picture shows behind every column.
+//! see-through, and the theme's sky drawn over it at your Pane opacity (`app.panes.opacity`, the one transparency
+//! setting, as each panel's), so the picture shows behind every column and panel alike.
 //!
 //! Read once at launch (the board's `app.backdrop.*` replaces them once the trial is kept), from the settings file's
 //! `[backdrop]` table, or from the environment, which wins:
 //! - `movie` / `POINTMAN_NEXT_BACKDROP=<movie>`: the file; unset or empty, the window is as it always was;
-//! - `sky` / `POINTMAN_NEXT_BACKDROP_SKY=<0..1>`: how much of the sky covers it (0.35 when unset);
 //! - `blur` / `POINTMAN_NEXT_BACKDROP_BLUR=<points>`: a Gaussian blur of the picture, by Core Image (0, none, when unset).
 //!
 //! The player's layer sits in GPUI's own content view, below GPUI's Metal view, as GPUI puts its blur view
@@ -17,16 +17,14 @@ use std::sync::OnceLock;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Backdrop {
     pub movie: PathBuf,
-    pub sky: f32,
     pub blur: f64,
 }
 
 /// What `POINTMAN_NEXT_BACKDROP*` say: None when there's no movie.
-pub fn from(movie: Option<&str>, sky: Option<&str>, blur: Option<&str>) -> Option<Backdrop> {
+pub fn from(movie: Option<&str>, blur: Option<&str>) -> Option<Backdrop> {
     let movie = movie.map(str::trim).filter(|m| !m.is_empty())?;
-    let sky = sky.and_then(|s| s.trim().parse::<f32>().ok()).unwrap_or(0.35).clamp(0., 1.);
     let blur = blur.and_then(|b| b.trim().parse::<f64>().ok()).unwrap_or(0.).max(0.);
-    Some(Backdrop { movie: PathBuf::from(movie), sky, blur })
+    Some(Backdrop { movie: PathBuf::from(movie), blur })
 }
 
 /// This launch's backdrop, if it has one.
@@ -42,16 +40,15 @@ pub fn current() -> Option<&'static Backdrop> {
         };
         from(
             v("POINTMAN_NEXT_BACKDROP", "movie").as_deref(),
-            v("POINTMAN_NEXT_BACKDROP_SKY", "sky").as_deref(),
             v("POINTMAN_NEXT_BACKDROP_BLUR", "blur").as_deref(),
         )
     })
     .as_ref()
 }
 
-/// How much of the sky the root draws: all of it with no backdrop.
-pub fn sky_opacity() -> f32 {
-    current().map_or(1., |b| b.sky)
+/// How much of the sky the root draws: all of it with no backdrop, else your Pane opacity, as each panel draws.
+pub fn sky_opacity(panes: f64) -> f32 {
+    current().map_or(1., |_| panes as f32)
 }
 
 #[cfg(target_os = "macos")]
@@ -128,17 +125,14 @@ mod tests {
 
     #[test]
     fn no_movie_is_no_backdrop() {
-        assert_eq!(from(None, Some("0.5"), None), None);
-        assert_eq!(from(Some("  "), None, None), None);
+        assert_eq!(from(None, Some("4")), None);
+        assert_eq!(from(Some("  "), None), None);
     }
 
     #[test]
     fn a_movie_takes_the_defaults_and_clamps() {
-        let b = from(Some("/m.mp4"), None, None).unwrap();
-        assert_eq!((b.sky, b.blur), (0.35, 0.));
-        let b = from(Some("/m.mp4"), Some("4"), Some("-2")).unwrap();
-        assert_eq!((b.sky, b.blur), (1., 0.));
-        let b = from(Some("/m.mp4"), Some("x"), Some("12")).unwrap();
-        assert_eq!((b.sky, b.blur), (0.35, 12.));
+        assert_eq!(from(Some("/m.mp4"), None).unwrap().blur, 0.);
+        assert_eq!(from(Some("/m.mp4"), Some("-2")).unwrap().blur, 0.);
+        assert_eq!(from(Some("/m.mp4"), Some("12")).unwrap().blur, 12.);
     }
 }

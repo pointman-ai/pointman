@@ -134,7 +134,7 @@ pub const ITEMS: &[Item] = &[
     item("terminals.on-exit", "When a terminal ends", Terminals, "exit close retry app.panes.terminal.on_exit"),
     item("terminals.theme", "Terminal theme", Terminals, "colours colors terminal app.panes.terminal.theme"),
     item("terminals.opacity", "Terminal opacity", Terminals, "transparent see-through app.panes.terminal.opacity"),
-    item("agents.extensions", "Extensions", Agents, "integrations plugins mcp servers tools connectors github linear clients sign in nodes"),
+    item("agents.extensions", "Extensions", Agents, "integrations plugins mcp servers tools connectors github linear harnesses sign in nodes"),
     item("agents.mcp-add", "Add MCP Server", Agents, "mcp server new url command stdio http connect"),
     item("agents.profiles", "Agent profiles", Agents, "profile spawn agents packaged marketplace"),
     item("machines.list", "Keep awake", Machines, "machines nodes awake sleep online version disk sessions node.toml caffeinate"),

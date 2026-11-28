@@ -811,23 +811,23 @@ struct ExtensionIcon: View {
     }
 }
 
-// The client mark belongs to its extension, never inferred from a model or an agent's name.
+// The harness mark belongs to its extension, never inferred from a model or an agent's name.
 // Shared by Mac, iPad and iPhone avatars, including the compact thread faces (MB-706). It takes the star's place
 // (MB-742; James, channel 649 [28153]): its circle while the logo loads, then the logo in it, no star under it; `star`
 // once the logo can't be had (no card, no icon, offline, not an image), never an empty circle for good.
-struct ClientAvatarBadge<Star: View>: View {
+struct HarnessBadge<Star: View>: View {
     @Environment(AppModel.self) private var model: AppModel?
-    let client: String
+    let harness: String
     let size: CGFloat
     @ViewBuilder let star: Star
     @State private var loaded: (url: URL, image: Image)?
     /// the logo can't be had: the star in its place, until a later look finds it
     @State private var failed = false
-    private var catalogue: ClientBadgeCatalogue { .shared }
-    private typealias Plain = ClientAvatarBadge<EmptyView>
+    private var catalogue: HarnessBadgeCatalogue { .shared }
+    private typealias Plain = HarnessBadge<EmptyView>
 
     var body: some View {
-        let url = Plain.url(catalogue.icon(for: client, in: model?.extensions))
+        let url = Plain.url(catalogue.icon(for: harness, in: model?.extensions))
         let image = url.flatMap { url in loaded?.url == url ? loaded?.image : catalogue.drawn[url] }
         // A ZStack, not a Group: SwiftUI never runs a task on an empty Group, which kept every logo from loading (MB-742).
         ZStack {
@@ -839,24 +839,24 @@ struct ClientAvatarBadge<Star: View>: View {
         }
         // One task a face (MB-716: a task on every row's face cost each post): the catalogue only while the logo's link
         // isn't known, then the logo, done at once when it's been drawn before.
-        .task(id: ClientBadgeCatalogue.Key(client: client, extensions: model?.extensions)) {
+        .task(id: HarnessBadgeCatalogue.Key(harness: harness, extensions: model?.extensions)) {
             guard let model else {
                 failed = true
-                return ClientBadgeLog.once("\(client): no app model around the avatar")
+                return HarnessBadgeLog.once("\(harness): no app model around the avatar")
             }
-            var url = Plain.url(catalogue.icon(for: client, in: model.extensions))
+            var url = Plain.url(catalogue.icon(for: harness, in: model.extensions))
             if url == nil {
                 await catalogue.load(model)
-                url = Plain.url(catalogue.icon(for: client, in: model.extensions))
+                url = Plain.url(catalogue.icon(for: harness, in: model.extensions))
             }
             guard !Task.isCancelled else { return }
             guard let url else {
-                catalogue.check(client, in: model)
+                catalogue.check(harness, in: model)
                 failed = true
                 return
             }
             guard loaded?.url != url, catalogue.drawn[url] == nil else { failed = false; return }
-            let data = await ClientBadgeImages.shared.data(url)
+            let data = await HarnessBadgeImages.shared.data(url)
             guard !Task.isCancelled else { return }
             #if os(macOS)
             let decoded = data.flatMap { NSImage(data: $0) }.map { Image(nsImage: $0) }
@@ -864,7 +864,7 @@ struct ClientAvatarBadge<Star: View>: View {
             let decoded = data.flatMap { UIImage(data: $0) }.map { Image(uiImage: $0) }
             #endif
             guard let decoded else {
-                if let data { ClientBadgeLog.once("\(client): \(url.absoluteString) isn't an image (\(data.count) bytes)") }
+                if let data { HarnessBadgeLog.once("\(harness): \(url.absoluteString) isn't an image (\(data.count) bytes)") }
                 failed = true
                 return
             }
@@ -875,14 +875,14 @@ struct ClientAvatarBadge<Star: View>: View {
     }
 }
 
-extension ClientAvatarBadge where Star == EmptyView {
-    static func client(_ member: Member?) -> String? {
+extension HarnessBadge where Star == EmptyView {
+    static func harness(_ member: Member?) -> String? {
         guard let member, member.isAgent else { return nil }
-        guard let client = member.client, !client.isEmpty else {
-            if member.handle != "mac" { ClientBadgeLog.once("@\(member.handle): an agent with no client from core, so the star") }
+        guard let harness = member.harness, !harness.isEmpty else {
+            if member.handle != "mac" { HarnessBadgeLog.once("@\(member.handle): an agent with no harness from core, so the star") }
             return nil
         }
-        return client
+        return harness
     }
 
     static func url(_ icon: String?) -> URL? {
@@ -907,11 +907,11 @@ extension ClientAvatarBadge where Star == EmptyView {
     }
 }
 
-/// Where the client logo's chain stops (member.client → the workspace's client extension → its publisher's cards →
-/// the card's icon → its image), in the log under category client-badge, each once a launch:
-/// `log show --last 1h --predicate 'category == "client-badge"'`.
-enum ClientBadgeLog {
-    static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "client-badge")
+/// Where the harness logo's chain stops (member.harness → the workspace's harness extension → its publisher's cards →
+/// the card's icon → its image), in the log under category harness-badge, each once a launch:
+/// `log show --last 1h --predicate 'category == "harness-badge"'`.
+enum HarnessBadgeLog {
+    static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "harness-badge")
     private static let told = OSAllocatedUnfairLock(initialState: Set<String>())
 
     static func once(_ what: String) {
@@ -922,11 +922,11 @@ enum ClientBadgeLog {
 
 /// One catalogue request for all the avatars that arrive together. The model owns the answer and
 /// updates the views if a catalogue refresh changes an icon's content-versioned URL.
-@MainActor @Observable final class ClientBadgeCatalogue {
+@MainActor @Observable final class HarnessBadgeCatalogue {
     /// the apps' one; a stand-in marketplace's in tests
-    static var shared = ClientBadgeCatalogue()
+    static var shared = HarnessBadgeCatalogue()
     struct Key: Hashable {
-        let client: String?
+        let harness: String?
         let extensions: [BoardV1.Extension]?
     }
 
@@ -938,8 +938,8 @@ enum ClientBadgeLog {
     init(cards: MarketplaceStore? = nil) { self.cards = cards ?? MarketplaceStore() }
     @ObservationIgnored private var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    func icon(for client: String, in extensions: [BoardV1.Extension]?) -> String? {
-        guard let ext = extensions?.first(where: { $0.id == client && $0.kind == "client" }) else { return nil }
+    func icon(for harness: String, in extensions: [BoardV1.Extension]?) -> String? {
+        guard let ext = extensions?.first(where: { $0.id == harness && $0.kind == "harness" }) else { return nil }
         return cards.card(for: ext)?.icon
     }
 
@@ -948,7 +948,7 @@ enum ClientBadgeLog {
         if let task = loading[key] { await task.value; return }
         let task = Task {
             if model.extensions == nil { await model.refreshExtensions() }
-            let sources = Set((model.extensions ?? []).filter { $0.kind == "client" }.map {
+            let sources = Set((model.extensions ?? []).filter { $0.kind == "harness" }.map {
                 "\($0.id)|\($0.version)|\($0.source?.repo ?? "")|\($0.source?.tag ?? "")"
             })
             if sources != sourceKey { cards.refresh(); sourceKey = sources }
@@ -959,32 +959,32 @@ enum ClientBadgeLog {
         loading[key] = nil
     }
 
-    /// After a load: where `client`'s logo stops, if it has none, in the log (ClientBadgeLog).
-    func check(_ client: String, in model: AppModel) {
+    /// After a load: where `harness`'s logo stops, if it has none, in the log (HarnessBadgeLog).
+    func check(_ harness: String, in model: AppModel) {
         guard let list = model.extensions else {
-            return ClientBadgeLog.once("\(client): the workspace's extensions didn't load (\(model.extensionsFailure?.message ?? "no answer"))")
+            return HarnessBadgeLog.once("\(harness): the workspace's extensions didn't load (\(model.extensionsFailure?.message ?? "no answer"))")
         }
-        guard let ext = list.first(where: { $0.id == client && $0.kind == "client" }) else {
-            let kinds = list.filter { $0.id == client }.map { $0.kind ?? "extension" }
-            return ClientBadgeLog.once("\(client): no client extension of that id among the workspace's \(list.count)"
+        guard let ext = list.first(where: { $0.id == harness && $0.kind == "harness" }) else {
+            let kinds = list.filter { $0.id == harness }.map { $0.kind ?? "extension" }
+            return HarnessBadgeLog.once("\(harness): no harness extension of that id among the workspace's \(list.count)"
                                        + (kinds.isEmpty ? "" : " (one of kind \(kinds.joined(separator: ", ")))"))
         }
         guard Marketplace.isInstalled(ext) else {
-            return ClientBadgeLog.once("\(client): not on any node nor ready, so its publisher's cards aren't asked for")
+            return HarnessBadgeLog.once("\(harness): not on any node nor ready, so its publisher's cards aren't asked for")
         }
         guard let card = cards.card(for: ext) else {
-            return ClientBadgeLog.once("\(client): no card for it from \(Marketplace.publisher(of: ext) ?? "?") at \(Marketplace.base.absoluteString)")
+            return HarnessBadgeLog.once("\(harness): no card for it from \(Marketplace.publisher(of: ext) ?? "?") at \(Marketplace.base.absoluteString)")
         }
-        guard let icon = card.icon else { return ClientBadgeLog.once("\(client): its card has no icon") }
-        if ClientAvatarBadge.url(icon) == nil { ClientBadgeLog.once("\(client): its icon isn't an http(s) link: \(icon)") }
+        guard let icon = card.icon else { return HarnessBadgeLog.once("\(harness): its card has no icon") }
+        if HarnessBadge.url(icon) == nil { HarnessBadgeLog.once("\(harness): its icon isn't an http(s) link: \(icon)") }
     }
 }
 
 /// Public catalogue images: no workspace credentials. Cache by the entire URL, including `?v=sha`,
 /// and coalesce simultaneous faces. URLCache keeps bytes on disk across app launches.
-actor ClientBadgeImages {
+actor HarnessBadgeImages {
     /// the apps' one; a stand-in's in tests
-    @MainActor static var shared = ClientBadgeImages()
+    @MainActor static var shared = HarnessBadgeImages()
     private let memory = NSCache<NSURL, NSData>()
     private var loading: [URL: Task<Data?, Never>] = [:]
     private let session: URLSession
@@ -994,7 +994,7 @@ actor ClientBadgeImages {
         else {
             let config = URLSessionConfiguration.default
             config.urlCache = URLCache(memoryCapacity: 2 * 1024 * 1024, diskCapacity: 16 * 1024 * 1024,
-                                       diskPath: "client-badges")
+                                       diskPath: "harness-badges")
             self.session = URLSession(configuration: config)
         }
         memory.totalCostLimit = 4 * 1024 * 1024
@@ -1009,12 +1009,12 @@ actor ClientBadgeImages {
                 let (data, response) = try await session.data(from: url)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard (200..<300).contains(status), !data.isEmpty, data.count <= 2 * 1024 * 1024 else {
-                    ClientBadgeLog.once("\(url.absoluteString): answered \(status) with \(data.count) bytes")
+                    HarnessBadgeLog.once("\(url.absoluteString): answered \(status) with \(data.count) bytes")
                     return nil
                 }
                 return data
             } catch {
-                ClientBadgeLog.once("\(url.absoluteString): \(error.localizedDescription)")   // error-words: only to the log (ClientBadgeLog, category client-badge), never shown
+                HarnessBadgeLog.once("\(url.absoluteString): \(error.localizedDescription)")   // error-words: only to the log (HarnessBadgeLog, category harness-badge), never shown
                 return nil
             }
         }
@@ -1041,7 +1041,7 @@ extension Marketplace {
     }
 
     /// An installed one's marketplace page: its repo's owner and its id (one from core's own, pointman-ai's); none for
-    /// an MCP server made here or a client.
+    /// an MCP server made here or a harness.
     static func path(of e: BoardV1.Extension) -> String? {
         guard e.kind == nil || e.kind == "extension" || e.kind == "behaviour" || e.kind == "profile" else { return nil }
         let repo = e.source?.repo
@@ -1050,9 +1050,9 @@ extension Marketplace {
     }
 
     /// The publisher whose cards would have an installed one's: its repo's owner (pointman-ai for core's own and the
-    /// clients); none for an MCP server made here, which the index can't have.
+    /// harnesses); none for an MCP server made here, which the index can't have.
     static func publisher(of e: BoardV1.Extension) -> String? {
-        guard ["extension", "behaviour", "profile", "client"].contains(e.kind ?? "extension") else { return nil }
+        guard ["extension", "behaviour", "profile", "harness"].contains(e.kind ?? "extension") else { return nil }
         return e.source?.repo?.split(separator: "/").first.map(String.init) ?? "pointman-ai"
     }
 

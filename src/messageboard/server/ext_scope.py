@@ -59,13 +59,13 @@ def forget(conn, workspace_id: int, extension: str) -> None:
 
 
 def packaged(conn, workspace_id: int) -> dict:
-    """The workspace's own packaged extensions, each one's newest manifest: not its MCP servers, nor clients
+    """The workspace's own packaged extensions, each one's newest manifest: not its MCP servers, nor harnesses
     (they're installed from their makers, and say where they are themselves)."""
     from . import extension_releases
 
     servers = {r["name"] for r in conn.execute("SELECT name FROM mcp_servers WHERE workspace_id = ?", (workspace_id,))}
     return {i: e.manifest for i, e in extension_releases.catalogue(conn, workspace_id=workspace_id).items()
-            if i not in servers and e.manifest.client is None}
+            if i not in servers and e.manifest.harness is None}
 
 
 def gated(m) -> bool:

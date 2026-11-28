@@ -334,8 +334,8 @@ pub fn simulators(xcrun: &Path) -> Vec<Sim> {
 
 /// A command's output, or Err once it has run for `wait` (it's killed then).
 fn run_within(cmd: &mut Command, wait: Duration) -> Result<std::process::Output, String> {
-    // started again while Linux says the program is "Text file busy" (clients::start; MB-579)
-    let child = crate::clients::start(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))
+    // started again while Linux says the program is "Text file busy" (harnesses::start; MB-579)
+    let child = crate::harnesses::start(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))
         .map_err(|e| e.to_string())?;
     let pid = child.id() as i32;
     let (tx, rx) = std::sync::mpsc::channel();

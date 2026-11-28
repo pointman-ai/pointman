@@ -3025,7 +3025,7 @@ struct ReplySmokeStub: ClientTransport {
                      prefixes: nil, choicesBy: nil, flag: "--profile")])]
     model.commandMenuAt = Date()
     let profile = #"{"extensions": [{"id": "loupe", "name": "Loupe", "version": "0.3.0", "kind": "KIND_PROFILE", "adds": ["ADDS_AGENT"], "#
-        + #""profile": {"description": "Designer.", "clients": [{"id": "claude"}, {"id": "codex"}], "client": {"id": "claude"}}}]}"#
+        + #""profile": {"description": "Designer.", "harnesses": [{"id": "claude"}, {"id": "codex"}], "harness": {"id": "claude"}}}]}"#
     model.extensions = (try? BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(profile.utf8))).map(BoardV1.Extension.listed)
     nav.replyFocus = true
     await settle(0.6)

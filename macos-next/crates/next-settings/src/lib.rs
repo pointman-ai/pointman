@@ -27,8 +27,10 @@ pub mod today_edit;
 // VEL-105 step 7 (dd-machines): Keep awake's Update <machine>'s node
 pub mod awake_update;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, Keystroke,
@@ -156,6 +158,8 @@ pub struct SettingsView {
     /// move bumps `opacity_moves`
     opacity_moving: Option<(String, f64)>,
     opacity_moves: u64,
+    /// The slider row a press is dragging: it follows the pointer anywhere in the window until the button comes up.
+    slider_drag: Option<usize>,
     zoom_to_apply: Option<f32>,
     /// the page the window's title last named (Swift's Settings window is titled with its page: "General")
     titled: Option<Page>,
@@ -323,6 +327,7 @@ impl SettingsView {
             editing: None,
             opacity_moving: None,
             opacity_moves: 0,
+            slider_drag: None,
             zoom_to_apply: None,
             titled: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
@@ -678,6 +683,13 @@ impl SettingsView {
             if top.item_ix > h || (top.item_ix == h && top.offset_in_item > space) {
                 self.list.scroll_to(ListOffset { item_ix: h, offset_in_item: space });
             }
+        }
+        // a row the list hasn't laid out yet counts as no height to `scroll_to_reveal_item`, so one far below the
+        // top (a jump to it, or a page longer than the window) stayed out of sight: put its section's head at the top
+        // instead, and the next frame's measure keeps it in view
+        if ix > top.item_ix && self.list.bounds_for_item(ix).is_none() {
+            self.list.scroll_to(ListOffset { item_ix: from, offset_in_item: px(0.) });
+            return;
         }
         self.list.scroll_to_reveal_item(ix);
     }
@@ -2147,6 +2159,20 @@ impl SettingsView {
                 .into_any_element(),
             Kind::Slider { title, value, least, caption } => {
                 let fill = ((value - least) / (1. - least).max(f64::EPSILON)).clamp(0., 1.) as f32;
+                // a press or a drag along the track sets the value where the pointer is, as macOS's sliders do
+                let at: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>> = Rc::default();
+                let to = {
+                    let (at, id) = (at.clone(), row.id.clone());
+                    move |v: &mut Self, x: gpui::Pixels, cx: &mut Context<Self>| {
+                        let (Some(b), Some(id)) = (at.get(), id.as_deref()) else { return };
+                        let next = rows::slid(f32::from(x - b.origin.x) / f32::from(b.size.width).max(1.), least);
+                        v.select(ix, cx);
+                        if next != value {
+                            v.set_slider(id, next, cx);
+                        }
+                    }
+                };
+                let (drag, dragging, this) = (to.clone(), self.slider_drag == Some(ix), cx.weak_entity());
                 self.card(ix, &p)
                     .items_center()
                     .gap(pt(Space::M))
@@ -2156,12 +2182,57 @@ impl SettingsView {
                     }))
                     .child(
                         div()
+                            .relative()
                             .flex_none()
                             .w(rems(10.))
-                            .h(pt(4.))
-                            .rounded_full()
-                            .bg(p.track)
-                            .child(div().h_full().w(gpui::relative(fill)).rounded_full().bg(p.accent)),
+                            .h(pt(20.))
+                            .flex()
+                            .items_center()
+                            .child(
+                                gpui::canvas(
+                                    move |b, _, _| at.set(Some(b)),
+                                    move |_, _, window, _| {
+                                        if !dragging {
+                                            return;
+                                        }
+                                        // held: the window's moves, so it keeps following off the strip, as macOS's do
+                                        let (this, up) = (this.clone(), this.clone());
+                                        window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                                            if phase == gpui::DispatchPhase::Bubble {
+                                                let _ = this.update(cx, |v, cx| match e.pressed_button {
+                                                    Some(gpui::MouseButton::Left) => drag(v, e.position.x, cx),
+                                                    _ => v.slider_drag = None,
+                                                });
+                                            }
+                                        });
+                                        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                                            if phase == gpui::DispatchPhase::Bubble {
+                                                let _ = up.update(cx, |v, cx| {
+                                                    v.slider_drag = None;
+                                                    cx.notify();
+                                                });
+                                            }
+                                        });
+                                    },
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .child(
+                                div().w_full().h(pt(4.)).rounded_full().bg(p.track).child(
+                                    div().relative().h_full().w(gpui::relative(fill)).rounded_full().bg(p.accent).child(
+                                        div().absolute().right(pt(-6.)).top(pt(-4.)).size(pt(12.)).rounded_full().bg(p.text),
+                                    ),
+                                ),
+                            )
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                                    v.slider_drag = Some(ix);
+                                    to(v, e.position.x, cx);
+                                    cx.notify();
+                                }),
+                            ),
                     )
                     .child(
                         div()

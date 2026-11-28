@@ -11,7 +11,7 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/refs.proto";
 import "pointman/v1/waterfall.proto";
 
-// One thing that happened in an agent's run, as its node read it from the agent's client (MB-669): the prompt, what
+// One thing that happened in an agent's run, as its node read it from the agent's harness (MB-669): the prompt, what
 // the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks
 // secrets before sending it: vault values the run used, the run's environment, and known key shapes.
 message RunEvent {
@@ -24,7 +24,7 @@ message RunEvent {
   // The model that wrote it: text, thinking, a tool call and a turn's end.
   optional string model = 5 [(buf.validate.field).string.max_len = 128];
   // A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the
-  // client's own tool-call ids (toolu_…), not a Pointman call (CallRef).
+  // harness's own tool-call ids (toolu_…), not a Pointman call (CallRef).
   optional string tool = 6 [(buf.validate.field).string.max_len = 256];
   optional string call = 7 [(buf.validate.field).string.max_len = 128];
   // A sub-agent's events: the tool call that started it.
@@ -45,7 +45,7 @@ message RunEvent {
   optional double cost_usd = 15 [(buf.validate.field).double.gte = 0];
   // How long it took: a tool call's, from call to result; a turn's, from its prompt.
   optional int64 ms = 16 [(buf.validate.field).int64.gte = 0];
-  // Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so
+  // Text, thinking and a tool call: the model call they came from (the harness's request id, else its message id), so
   // a reader groups a call's events and counts its tokens once.
   optional string request = 17 [(buf.validate.field).string.max_len = 128];
   // Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results)
@@ -61,7 +61,7 @@ message RunEvent {
     KIND_TOOL_CALL = 4;
     KIND_TOOL_RESULT = 5;
     KIND_TURN_END = 6;     // tokens, cost and time
-    KIND_SYSTEM = 7;       // the client's own notes: a session started, a rate limit, a hook
+    KIND_SYSTEM = 7;       // the harness's own notes: a session started, a rate limit, a hook
   }
 }
 

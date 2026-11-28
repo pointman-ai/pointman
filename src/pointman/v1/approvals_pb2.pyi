@@ -49,12 +49,12 @@ class Approval(_message.Message):
         NEED_KIND_UNSPECIFIED: _ClassVar[Approval.NeedKind]
         NEED_KIND_NODE: _ClassVar[Approval.NeedKind]
         NEED_KIND_MCP: _ClassVar[Approval.NeedKind]
-        NEED_KIND_CLIENT: _ClassVar[Approval.NeedKind]
+        NEED_KIND_HARNESS: _ClassVar[Approval.NeedKind]
         NEED_KIND_CORE: _ClassVar[Approval.NeedKind]
     NEED_KIND_UNSPECIFIED: Approval.NeedKind
     NEED_KIND_NODE: Approval.NeedKind
     NEED_KIND_MCP: Approval.NeedKind
-    NEED_KIND_CLIENT: Approval.NeedKind
+    NEED_KIND_HARNESS: Approval.NeedKind
     NEED_KIND_CORE: Approval.NeedKind
     class NeedState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()

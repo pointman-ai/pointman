@@ -703,7 +703,7 @@
        "id": "mem_21025",
        "name": "vel29-posts"
       },
-      "client": "claude",
+      "harness": "claude",
       "machine": {
        "id": "machine_16530",
        "name": "jamess-macbook-air"

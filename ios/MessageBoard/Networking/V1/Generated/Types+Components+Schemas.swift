@@ -55,10 +55,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/behaviors`.
             internal var behaviors: [Components.Schemas.ExtensionRef]?
-            /// The client it runs on.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Agent/clientExtension`.
-            internal var clientExtension: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/Agent/description`.
             internal var description: Swift.String?
             /// Its project folder there: an absolute path, or ~/….
@@ -69,6 +65,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/handle`.
             internal var handle: Swift.String?
+            /// The harness it runs on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Agent/harness`.
+            internal var harness: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/Agent/id`.
             internal var id: Swift.String?
             /// When its node stops a run.
@@ -83,7 +83,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/mcpServers`.
             internal var mcpServers: [Swift.String]?
-            /// The model it runs on; unset: its client's own default.
+            /// The model it runs on; unset: its harness's own default.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/model`.
             internal var model: Swift.String?
@@ -135,15 +135,15 @@ extension Components {
             ///
             /// - Parameters:
             ///   - behaviors: The behaviours it's been given (extensions' ids): its node adds them to each wake's prompt.
-            ///   - clientExtension: The client it runs on.
             ///   - description:
             ///   - folder: Its project folder there: an absolute path, or ~/….
             ///   - handle: Its handle, without the @.
+            ///   - harness: The harness it runs on.
             ///   - id:
             ///   - limits: When its node stops a run.
             ///   - machine: The machine whose node runs it.
             ///   - mcpServers: The MCP servers and claude.ai connectors it's been given, by name.
-            ///   - model: The model it runs on; unset: its client's own default.
+            ///   - model: The model it runs on; unset: its harness's own default.
             ///   - name:
             ///   - notes: The workspace's notes for it, added after its persona; empty clears them.
             ///   - permissions: Claude Code permission rules a person granted it, like Bash(gh pr merge:*): its runs do these without asking.
@@ -158,10 +158,10 @@ extension Components {
             ///   - wakes: A node wakes it when it's mentioned.
             internal init(
                 behaviors: [Components.Schemas.ExtensionRef]? = nil,
-                clientExtension: Components.Schemas.ExtensionRef? = nil,
                 description: Swift.String? = nil,
                 folder: Swift.String? = nil,
                 handle: Swift.String? = nil,
+                harness: Components.Schemas.ExtensionRef? = nil,
                 id: Swift.String? = nil,
                 limits: Components.Schemas.AgentLimits? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
@@ -181,10 +181,10 @@ extension Components {
                 wakes: Swift.Bool? = nil
             ) {
                 self.behaviors = behaviors
-                self.clientExtension = clientExtension
                 self.description = description
                 self.folder = folder
                 self.handle = handle
+                self.harness = harness
                 self.id = id
                 self.limits = limits
                 self.machine = machine
@@ -205,10 +205,10 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case behaviors
-                case clientExtension
                 case description
                 case folder
                 case handle
+                case harness
                 case id
                 case limits
                 case machine
@@ -482,16 +482,16 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/channel`.
             internal var channel: Components.Schemas.ChannelRef?
-            /// Its client: claude, codex, or one a manifest adds (client.install).
-            ///
-            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/client`.
-            internal var client: Swift.String?
             /// After it ends, core keeps the post it put 👀 on.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/eyes`.
             internal var eyes: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/folder`.
             internal var folder: Swift.String?
+            /// Its harness: claude, codex, or one a manifest adds (harness.install).
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/harness`.
+            internal var harness: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/mcp`.
             internal var mcp: Components.Schemas.AgentTools?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/mcpRecords`.
@@ -537,9 +537,9 @@ extension Components {
             ///   - allowedTools:
             ///   - behaviors: Its behaviours (extension ids).
             ///   - channel: The channel the posts are in.
-            ///   - client: Its client: claude, codex, or one a manifest adds (client.install).
             ///   - eyes: After it ends, core keeps the post it put 👀 on.
             ///   - folder:
+            ///   - harness: Its harness: claude, codex, or one a manifest adds (harness.install).
             ///   - mcp:
             ///   - mcpRecords:
             ///   - mcpServers: claude.ai connectors it may use.
@@ -559,9 +559,9 @@ extension Components {
                 allowedTools: [Swift.String]? = nil,
                 behaviors: [Components.Schemas.ExtensionRef]? = nil,
                 channel: Components.Schemas.ChannelRef? = nil,
-                client: Swift.String? = nil,
                 eyes: Components.Schemas.PostRef? = nil,
                 folder: Swift.String? = nil,
+                harness: Swift.String? = nil,
                 mcp: Components.Schemas.AgentTools? = nil,
                 mcpRecords: [Components.Schemas.McpRecord]? = nil,
                 mcpServers: [Swift.String]? = nil,
@@ -581,9 +581,9 @@ extension Components {
                 self.allowedTools = allowedTools
                 self.behaviors = behaviors
                 self.channel = channel
-                self.client = client
                 self.eyes = eyes
                 self.folder = folder
+                self.harness = harness
                 self.mcp = mcp
                 self.mcpRecords = mcpRecords
                 self.mcpServers = mcpServers
@@ -604,9 +604,9 @@ extension Components {
                 case allowedTools
                 case behaviors
                 case channel
-                case client
                 case eyes
                 case folder
+                case harness
                 case mcp
                 case mcpRecords
                 case mcpServers
@@ -1771,7 +1771,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalNeedAction`.
         internal typealias ApprovalNeedAction = Swift.String
-        /// Known values: NEED_KIND_UNSPECIFIED, NEED_KIND_NODE, NEED_KIND_MCP, NEED_KIND_CLIENT, NEED_KIND_CORE
+        /// Known values: NEED_KIND_UNSPECIFIED, NEED_KIND_NODE, NEED_KIND_MCP, NEED_KIND_HARNESS, NEED_KIND_CORE
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalNeedKind`.
         internal typealias ApprovalNeedKind = Swift.String
@@ -2852,7 +2852,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Available/mention`.
             internal var mention: Swift.String?
-            /// An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
+            /// An agent whose account is out of usage (its harness's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
             ///
             /// - Remark: Generated from `#/components/schemas/Available/outOfUsage`.
             internal var outOfUsage: Swift.Bool?
@@ -2881,7 +2881,7 @@ extension Components {
             ///   - machine: An agent session's machine.
             ///   - member:
             ///   - mention: What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
-            ///   - outOfUsage: An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
+            ///   - outOfUsage: An agent whose account is out of usage (its harness's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
             ///   - outOfUsageUntil: When that limit resets, as its node said; unset while out of usage: it didn't say when.
             ///   - registered: An agent: in the registry with a machine and folder, so a mention wakes it (unset: a person).
             ///   - score: How good a suggestion they are here; the list is best first.
@@ -6065,6 +6065,33 @@ extension Components {
                 case summary
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CompleteFollowRequest`.
+        internal struct CompleteFollowRequest: Codable, Hashable, Sendable {
+            /// The post whose thread you follow.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CompleteFollowRequest/post`.
+            internal var post: Components.Schemas.PostRef
+            /// - Remark: Generated from `#/components/schemas/CompleteFollowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `CompleteFollowRequest`.
+            ///
+            /// - Parameters:
+            ///   - post: The post whose thread you follow.
+            ///   - workspace:
+            internal init(
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.post = post
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CompleteFollowResponse`.
+        internal typealias CompleteFollowResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/CompleteUploadRequest`.
         internal struct CompleteUploadRequest: Codable, Hashable, Sendable {
             /// The upload.
@@ -8873,7 +8900,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Dependency/jobs`.
             internal var jobs: [Components.Schemas.ExtensionJob]?
-            /// What it is: node, mcp, client, behaviour, profile, service.
+            /// What it is: node, mcp, harness, behaviour, profile, service.
             ///
             /// - Remark: Generated from `#/components/schemas/Dependency/kind`.
             internal var kind: Swift.String?
@@ -8909,7 +8936,7 @@ extension Components {
             ///   - error: Why it wasn't added.
             ///   - id:
             ///   - jobs: The installs this call sent for it.
-            ///   - kind: What it is: node, mcp, client, behaviour, profile, service.
+            ///   - kind: What it is: node, mcp, harness, behaviour, profile, service.
             ///   - machines: Where that state holds.
             ///   - name:
             ///   - repo: One not in the catalogue that the extensions index lists: its GitHub repo (someone/pointman-notes), for `pointman add` to name.
@@ -11592,7 +11619,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/nodes`.
             internal var nodes: [Components.Schemas.ExtensionOnNode]?
-            /// A client: npm's package, where its newest version is said.
+            /// A harness: npm's package, where its newest version is said.
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/npm`.
             internal var npm: Swift.String?
@@ -11632,7 +11659,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/tools`.
             internal var tools: [Swift.String]?
-            /// Its version; empty for a client (each node has its own) and an MCP server.
+            /// Its version; empty for a harness (each node has its own) and an MCP server.
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/version`.
             internal var version: Swift.String?
@@ -11651,7 +11678,7 @@ extension Components {
             ///   - mcpServer: An MCP server, or an extension that serves one (its [mcp]): the server.
             ///   - name:
             ///   - nodes: The workspace's nodes that have it.
-            ///   - npm: A client: npm's package, where its newest version is said.
+            ///   - npm: A harness: npm's package, where its newest version is said.
             ///   - outputs: The kinds of output it makes, which every app already draws.
             ///   - panes:
             ///   - platforms:
@@ -11664,7 +11691,7 @@ extension Components {
             ///   - state:
             ///   - summary:
             ///   - tools: The tools it gives agents.
-            ///   - version: Its version; empty for a client (each node has its own) and an MCP server.
+            ///   - version: Its version; empty for a harness (each node has its own) and an MCP server.
             internal init(
                 adds: [Components.Schemas.ExtensionAdds]? = nil,
                 agents: [Components.Schemas.MemberRef]? = nil,
@@ -11971,7 +11998,7 @@ extension Components {
                 case installations
             }
         }
-        /// extension.install: install or update an extension (or a client) on the machine.
+        /// extension.install: install or update an extension (or a harness) on the machine.
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams`.
         internal struct ExtensionInstallParams: Codable, Hashable, Sendable {
@@ -12033,7 +12060,7 @@ extension Components {
                 case machine
             }
         }
-        /// Known values: KIND_UNSPECIFIED, KIND_EXTENSION, KIND_BEHAVIOUR, KIND_MCP, KIND_CLIENT, KIND_PROFILE
+        /// Known values: KIND_UNSPECIFIED, KIND_EXTENSION, KIND_BEHAVIOUR, KIND_MCP, KIND_HARNESS, KIND_PROFILE
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionKind`.
         internal typealias ExtensionKind = Swift.String
@@ -12100,7 +12127,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNode/events`.
             internal var events: Components.Schemas.ExtensionOnNode.EventsPayload?
-            /// A client: how it was installed.
+            /// A harness: how it was installed.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNode/how`.
             internal var how: Swift.String?
@@ -12108,7 +12135,7 @@ extension Components {
             internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNode/node`.
             internal var node: Components.Schemas.NodeRef?
-            /// As the node says: running, starting, failed, off; installed for a client.
+            /// As the node says: running, starting, failed, off; installed for a harness.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNode/state`.
             internal var state: Swift.String?
@@ -12124,10 +12151,10 @@ extension Components {
             ///
             /// - Parameters:
             ///   - events: Each event kind's latest, as the node last sent it (rota.accounts): the extension's own, so free-form.
-            ///   - how: A client: how it was installed.
+            ///   - how: A harness: how it was installed.
             ///   - machine:
             ///   - node:
-            ///   - state: As the node says: running, starting, failed, off; installed for a client.
+            ///   - state: As the node says: running, starting, failed, off; installed for a harness.
             ///   - status: Its latest status event (resolve.status): the extension's own, so free-form.
             ///   - version:
             ///   - via:
@@ -12167,44 +12194,44 @@ extension Components {
         internal typealias ExtensionOnNodeVia = Swift.String
         /// - Remark: Generated from `#/components/schemas/ExtensionProfile`.
         internal struct ExtensionProfile: Codable, Hashable, Sendable {
-            /// The client it spawns on; unset: the first of clients.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ExtensionProfile/client`.
-            internal var client: Components.Schemas.ExtensionRef?
-            /// The clients it's written for.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ExtensionProfile/clients`.
-            internal var clients: [Components.Schemas.ExtensionRef]?
             /// The agent's profile on the board.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionProfile/description`.
             internal var description: Swift.String?
-            /// The model it spawns on; unset: its client's own default.
+            /// The harness it spawns on; unset: the first of harnesses.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionProfile/harness`.
+            internal var harness: Components.Schemas.ExtensionRef?
+            /// The harnesses it's written for.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionProfile/harnesses`.
+            internal var harnesses: [Components.Schemas.ExtensionRef]?
+            /// The model it spawns on; unset: its harness's own default.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionProfile/model`.
             internal var model: Swift.String?
             /// Creates a new `ExtensionProfile`.
             ///
             /// - Parameters:
-            ///   - client: The client it spawns on; unset: the first of clients.
-            ///   - clients: The clients it's written for.
             ///   - description: The agent's profile on the board.
-            ///   - model: The model it spawns on; unset: its client's own default.
+            ///   - harness: The harness it spawns on; unset: the first of harnesses.
+            ///   - harnesses: The harnesses it's written for.
+            ///   - model: The model it spawns on; unset: its harness's own default.
             internal init(
-                client: Components.Schemas.ExtensionRef? = nil,
-                clients: [Components.Schemas.ExtensionRef]? = nil,
                 description: Swift.String? = nil,
+                harness: Components.Schemas.ExtensionRef? = nil,
+                harnesses: [Components.Schemas.ExtensionRef]? = nil,
                 model: Swift.String? = nil
             ) {
-                self.client = client
-                self.clients = clients
                 self.description = description
+                self.harness = harness
+                self.harnesses = harnesses
                 self.model = model
             }
             internal enum CodingKeys: String, CodingKey {
-                case client
-                case clients
                 case description
+                case harness
+                case harnesses
                 case model
             }
         }
@@ -12227,7 +12254,7 @@ extension Components {
                 case id
             }
         }
-        /// extension.remove: take an extension (or a client) off the machine.
+        /// extension.remove: take an extension (or a harness) off the machine.
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionRemoveParams`.
         internal struct ExtensionRemoveParams: Codable, Hashable, Sendable {
@@ -15663,13 +15690,13 @@ extension Components {
                 case part
             }
         }
-        /// A part of a node: the node itself, an extension, a client, an agent profile.
+        /// A part of a node: the node itself, an extension, a harness, an agent profile.
         ///
         /// - Remark: Generated from `#/components/schemas/HealthPart`.
         internal struct HealthPart: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/HealthPart/id`.
             internal var id: Swift.String?
-            /// What it is, as its node says (node, extension, client…).
+            /// What it is, as its node says (node, extension, harness…).
             ///
             /// - Remark: Generated from `#/components/schemas/HealthPart/kind`.
             internal var kind: Swift.String?
@@ -15707,7 +15734,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - id:
-            ///   - kind: What it is, as its node says (node, extension, client…).
+            ///   - kind: What it is, as its node says (node, extension, harness…).
             ///   - latest: The newest approved version.
             ///   - name:
             ///   - needs:
@@ -20387,10 +20414,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Member/avatarUrl`.
             internal var avatarUrl: Swift.String?
-            /// An agent's coding client, from its settings; unset for people and robots.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Member/clientExtension`.
-            internal var clientExtension: Components.Schemas.ExtensionRef?
             /// Their profile: what they work on, what they're good at.
             ///
             /// - Remark: Generated from `#/components/schemas/Member/description`.
@@ -20405,6 +20428,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Member/handle`.
             internal var handle: Swift.String?
+            /// An agent's harness, from its settings; unset for people and robots.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Member/harness`.
+            internal var harness: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/Member/id`.
             internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Member/kind`.
@@ -20441,11 +20468,11 @@ extension Components {
             ///
             /// - Parameters:
             ///   - avatarUrl: Their picture, a 512 px square WebP, signed; unset: their initials.
-            ///   - clientExtension: An agent's coding client, from its settings; unset for people and robots.
             ///   - description: Their profile: what they work on, what they're good at.
             ///   - despawnedAt:
             ///   - _extension: The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member.
             ///   - handle: Without the @.
+            ///   - harness: An agent's harness, from its settings; unset for people and robots.
             ///   - id:
             ///   - kind:
             ///   - lastSeenAt:
@@ -20458,11 +20485,11 @@ extension Components {
             ///   - unlockAll: Everything the apps unlock is open to them, for testing.
             internal init(
                 avatarUrl: Swift.String? = nil,
-                clientExtension: Components.Schemas.ExtensionRef? = nil,
                 description: Swift.String? = nil,
                 despawnedAt: Foundation.Date? = nil,
                 _extension: Components.Schemas.ExtensionRef? = nil,
                 handle: Swift.String? = nil,
+                harness: Components.Schemas.ExtensionRef? = nil,
                 id: Swift.String? = nil,
                 kind: Components.Schemas.MemberKind? = nil,
                 lastSeenAt: Foundation.Date? = nil,
@@ -20475,11 +20502,11 @@ extension Components {
                 unlockAll: Swift.Bool? = nil
             ) {
                 self.avatarUrl = avatarUrl
-                self.clientExtension = clientExtension
                 self.description = description
                 self.despawnedAt = despawnedAt
                 self._extension = _extension
                 self.handle = handle
+                self.harness = harness
                 self.id = id
                 self.kind = kind
                 self.lastSeenAt = lastSeenAt
@@ -20493,11 +20520,11 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case avatarUrl
-                case clientExtension
                 case description
                 case despawnedAt
                 case _extension = "extension"
                 case handle
+                case harness
                 case id
                 case kind
                 case lastSeenAt
@@ -20555,12 +20582,12 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MemberSummary/avatarUrl`.
             internal var avatarUrl: Swift.String?
-            /// An agent's coding client, for its badge beside posts and mentions.
-            ///
-            /// - Remark: Generated from `#/components/schemas/MemberSummary/clientExtension`.
-            internal var clientExtension: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/MemberSummary/handle`.
             internal var handle: Swift.String?
+            /// An agent's harness, for its badge beside posts and mentions.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberSummary/harness`.
+            internal var harness: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/MemberSummary/id`.
             internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MemberSummary/kind`.
@@ -20571,30 +20598,30 @@ extension Components {
             ///
             /// - Parameters:
             ///   - avatarUrl: Their picture, signed; unset: their initials.
-            ///   - clientExtension: An agent's coding client, for its badge beside posts and mentions.
             ///   - handle:
+            ///   - harness: An agent's harness, for its badge beside posts and mentions.
             ///   - id:
             ///   - kind:
             ///   - name:
             internal init(
                 avatarUrl: Swift.String? = nil,
-                clientExtension: Components.Schemas.ExtensionRef? = nil,
                 handle: Swift.String? = nil,
+                harness: Components.Schemas.ExtensionRef? = nil,
                 id: Swift.String? = nil,
                 kind: Components.Schemas.MemberKind? = nil,
                 name: Swift.String? = nil
             ) {
                 self.avatarUrl = avatarUrl
-                self.clientExtension = clientExtension
                 self.handle = handle
+                self.harness = harness
                 self.id = id
                 self.kind = kind
                 self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
                 case avatarUrl
-                case clientExtension
                 case handle
+                case harness
                 case id
                 case kind
                 case name
@@ -21937,14 +21964,14 @@ extension Components {
         internal struct NodeOffer: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NodeOffer/awake`.
             internal var awake: Components.Schemas.KeepAwakeStatus?
-            /// The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
-            ///
-            /// - Remark: Generated from `#/components/schemas/NodeOffer/clients`.
-            internal var clients: [Components.Schemas.NodeOfferClient]?
             /// The extensions it runs (docs/dev/extensions.md). Core keeps the first 256.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOffer/extensions`.
             internal var extensions: [Components.Schemas.NodeOfferExtension]?
+            /// The harnesses installed there, which its agents can run on. Core keeps the first 16.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOffer/harnesses`.
+            internal var harnesses: [Components.Schemas.NodeOfferHarness]?
             /// The job kinds it takes: core's own and its running extensions' commands. Core keeps the first 512, each at most 64 characters.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOffer/kinds`.
@@ -21959,68 +21986,33 @@ extension Components {
             ///
             /// - Parameters:
             ///   - awake:
-            ///   - clients: The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
             ///   - extensions: The extensions it runs (docs/dev/extensions.md). Core keeps the first 256.
+            ///   - harnesses: The harnesses installed there, which its agents can run on. Core keeps the first 16.
             ///   - kinds: The job kinds it takes: core's own and its running extensions' commands. Core keeps the first 512, each at most 64 characters.
             ///   - settings: Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included.
             ///   - settingsVersion:
             internal init(
                 awake: Components.Schemas.KeepAwakeStatus? = nil,
-                clients: [Components.Schemas.NodeOfferClient]? = nil,
                 extensions: [Components.Schemas.NodeOfferExtension]? = nil,
+                harnesses: [Components.Schemas.NodeOfferHarness]? = nil,
                 kinds: [Swift.String]? = nil,
                 settings: Components.Schemas.NodeSettings? = nil,
                 settingsVersion: Swift.String? = nil
             ) {
                 self.awake = awake
-                self.clients = clients
                 self.extensions = extensions
+                self.harnesses = harnesses
                 self.kinds = kinds
                 self.settings = settings
                 self.settingsVersion = settingsVersion
             }
             internal enum CodingKeys: String, CodingKey {
                 case awake
-                case clients
                 case extensions
+                case harnesses
                 case kinds
                 case settings
                 case settingsVersion
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/NodeOfferClient`.
-        internal struct NodeOfferClient: Codable, Hashable, Sendable {
-            /// pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.
-            ///
-            /// - Remark: Generated from `#/components/schemas/NodeOfferClient/how`.
-            internal var how: Swift.String?
-            /// claude, codex, gemini…
-            ///
-            /// - Remark: Generated from `#/components/schemas/NodeOfferClient/id`.
-            internal var id: Swift.String?
-            /// The node's copy's, else npm's; empty when it can't be told.
-            ///
-            /// - Remark: Generated from `#/components/schemas/NodeOfferClient/version`.
-            internal var version: Swift.String?
-            /// Creates a new `NodeOfferClient`.
-            ///
-            /// - Parameters:
-            ///   - how: pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.
-            ///   - id: claude, codex, gemini…
-            ///   - version: The node's copy's, else npm's; empty when it can't be told.
-            internal init(
-                how: Swift.String? = nil,
-                id: Swift.String? = nil,
-                version: Swift.String? = nil
-            ) {
-                self.how = how
-                self.id = id
-                self.version = version
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case how
-                case id
-                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/NodeOfferExtension`.
@@ -22061,6 +22053,41 @@ extension Components {
                 case id
                 case state
                 case today
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NodeOfferHarness`.
+        internal struct NodeOfferHarness: Codable, Hashable, Sendable {
+            /// pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferHarness/how`.
+            internal var how: Swift.String?
+            /// claude, codex, gemini…
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferHarness/id`.
+            internal var id: Swift.String?
+            /// The node's copy's, else npm's; empty when it can't be told.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOfferHarness/version`.
+            internal var version: Swift.String?
+            /// Creates a new `NodeOfferHarness`.
+            ///
+            /// - Parameters:
+            ///   - how: pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.
+            ///   - id: claude, codex, gemini…
+            ///   - version: The node's copy's, else npm's; empty when it can't be told.
+            internal init(
+                how: Swift.String? = nil,
+                id: Swift.String? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.how = how
+                self.id = id
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case how
+                case id
                 case version
             }
         }
@@ -28449,7 +28476,7 @@ extension Components {
                 case decides
             }
         }
-        /// One thing that happened in an agent's run, as its node read it from the agent's client (MB-669): the prompt, what the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks secrets before sending it: vault values the run used, the run's environment, and known key shapes.
+        /// One thing that happened in an agent's run, as its node read it from the agent's harness (MB-669): the prompt, what the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks secrets before sending it: vault values the run used, the run's environment, and known key shapes.
         ///
         /// - Remark: Generated from `#/components/schemas/RunEvent`.
         internal struct RunEvent: Codable, Hashable, Sendable {
@@ -28481,7 +28508,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RunEvent/parentCall`.
             internal var parentCall: Swift.String?
-            /// Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so a reader groups a call's events and counts its tokens once.
+            /// Text, thinking and a tool call: the model call they came from (the harness's request id, else its message id), so a reader groups a call's events and counts its tokens once.
             ///
             /// - Remark: Generated from `#/components/schemas/RunEvent/request`.
             internal var request: Swift.String?
@@ -28503,7 +28530,7 @@ extension Components {
             internal var tokensIn: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RunEvent/tokensOut`.
             internal var tokensOut: Swift.String?
-            /// A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the client's own tool-call ids (toolu_…), not a Pointman call (CallRef).
+            /// A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the harness's own tool-call ids (toolu_…), not a Pointman call (CallRef).
             ///
             /// - Remark: Generated from `#/components/schemas/RunEvent/tool`.
             internal var tool: Swift.String?
@@ -28523,14 +28550,14 @@ extension Components {
             ///   - model: The model that wrote it: text, thinking, a tool call and a turn's end.
             ///   - ms: How long it took: a tool call's, from call to result; a turn's, from its prompt.
             ///   - parentCall: A sub-agent's events: the tool call that started it.
-            ///   - request: Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so a reader groups a call's events and counts its tokens once.
+            ///   - request: Text, thinking and a tool call: the model call they came from (the harness's request id, else its message id), so a reader groups a call's events and counts its tokens once.
             ///   - run:
             ///   - seq: Its place in the run, from 0 with no gaps.
             ///   - text: The words: the prompt, the text or thinking, a tool call's input (JSON) or its result. At most 16 KB here; the run's log (AttachRunLog) keeps the whole of it.
             ///   - tokensCached:
             ///   - tokensIn: Tokens: a turn's end has its totals and cost; text, thinking and a tool call have the usage of the model call they came from (the same on each of that call's events: count it once per `request`). In is new input plus what it wrote to the cache; cached is what it read back from it.
             ///   - tokensOut:
-            ///   - tool: A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the client's own tool-call ids (toolu_…), not a Pointman call (CallRef).
+            ///   - tool: A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the harness's own tool-call ids (toolu_…), not a Pointman call (CallRef).
             ///   - withheld: Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in an open channel can read a DM. Everyone else who sees its channel gets the rest: kinds, tools, timings, tokens, cost.
             internal init(
                 at: Foundation.Date? = nil,
@@ -30160,11 +30187,11 @@ extension Components {
         internal struct Spawn: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Spawn/agent`.
             internal var agent: Components.Schemas.MemberRef?
-            /// - Remark: Generated from `#/components/schemas/Spawn/client`.
-            internal var client: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Spawn/folder`.
             internal var folder: Swift.String?
-            /// what its client reads as: Codex CLI, Claude Code
+            /// - Remark: Generated from `#/components/schemas/Spawn/harness`.
+            internal var harness: Swift.String?
+            /// what its harness reads as: Codex CLI, Claude Code
             ///
             /// - Remark: Generated from `#/components/schemas/Spawn/label`.
             internal var label: Swift.String?
@@ -30180,17 +30207,17 @@ extension Components {
             ///
             /// - Parameters:
             ///   - agent:
-            ///   - client:
             ///   - folder:
-            ///   - label: what its client reads as: Codex CLI, Claude Code
+            ///   - harness:
+            ///   - label: what its harness reads as: Codex CLI, Claude Code
             ///   - machine:
             ///   - note:
             ///   - state:
             ///   - task:
             internal init(
                 agent: Components.Schemas.MemberRef? = nil,
-                client: Swift.String? = nil,
                 folder: Swift.String? = nil,
+                harness: Swift.String? = nil,
                 label: Swift.String? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
                 note: Swift.String? = nil,
@@ -30198,8 +30225,8 @@ extension Components {
                 task: Swift.String? = nil
             ) {
                 self.agent = agent
-                self.client = client
                 self.folder = folder
+                self.harness = harness
                 self.label = label
                 self.machine = machine
                 self.note = note
@@ -30208,8 +30235,8 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
-                case client
                 case folder
+                case harness
                 case label
                 case machine
                 case note
@@ -30235,6 +30262,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/dir`.
             internal var dir: Swift.String?
+            /// Its harness, as agent.wake's: claude unless it says.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/harness`.
+            internal var harness: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SpawnParams/model`.
             internal var model: Swift.String?
             /// The agent profile it's made from, and the version core picked.
@@ -30255,10 +30286,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/task`.
             internal var task: Swift.String?
-            /// Its client, as agent.wake's: claude unless it says.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SpawnParams/type`.
-            internal var _type: Swift.String?
             /// Creates a new `SpawnParams`.
             ///
             /// - Parameters:
@@ -30266,6 +30293,7 @@ extension Components {
             ///   - card: The spawn card.
             ///   - channel: The channel it was spawned in.
             ///   - dir: Its folder: ~ or absolute.
+            ///   - harness: Its harness, as agent.wake's: claude unless it says.
             ///   - model:
             ///   - profile: The agent profile it's made from, and the version core picked.
             ///   - profileVersion:
@@ -30273,25 +30301,25 @@ extension Components {
             ///   - setup: Approvals it waits on before it's sent.
             ///   - spawnedBy:
             ///   - task: Its first task: the card's lines after /spawn.
-            ///   - _type: Its client, as agent.wake's: claude unless it says.
             internal init(
                 agent: Components.Schemas.MemberRef,
                 card: Components.Schemas.PostRef? = nil,
                 channel: Components.Schemas.ChannelRef? = nil,
                 dir: Swift.String? = nil,
+                harness: Swift.String? = nil,
                 model: Swift.String? = nil,
                 profile: Components.Schemas.ExtensionRef? = nil,
                 profileVersion: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
                 setup: Components.Schemas.SpawnParamsSetup? = nil,
                 spawnedBy: Components.Schemas.MemberRef? = nil,
-                task: Swift.String? = nil,
-                _type: Swift.String? = nil
+                task: Swift.String? = nil
             ) {
                 self.agent = agent
                 self.card = card
                 self.channel = channel
                 self.dir = dir
+                self.harness = harness
                 self.model = model
                 self.profile = profile
                 self.profileVersion = profileVersion
@@ -30299,13 +30327,13 @@ extension Components {
                 self.setup = setup
                 self.spawnedBy = spawnedBy
                 self.task = task
-                self._type = _type
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
                 case card
                 case channel
                 case dir
+                case harness
                 case model
                 case profile
                 case profileVersion
@@ -30313,7 +30341,6 @@ extension Components {
                 case setup
                 case spawnedBy
                 case task
-                case _type = "type"
             }
         }
         /// - Remark: Generated from `#/components/schemas/SpawnParamsSetup`.

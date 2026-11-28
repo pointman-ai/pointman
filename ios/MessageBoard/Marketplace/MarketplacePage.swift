@@ -335,7 +335,7 @@ private struct PageKeys: ViewModifier {
 /// What an extension can do, from its manifest, before it's installed: who vouches for it, where it runs, what it
 /// asks for (its machine's agents, posting as its machine, the network, vault secrets, permission rules for its node's
 /// runs, folders, apps it drives, the GPU),
-/// its commands, panes, settings and accounts, the clients it's for and the links it draws as pills.
+/// its commands, panes, settings and accounts, the harnesses it's for and the links it draws as pills.
 struct TrustCard: View {
     let detail: Marketplace.Detail
 
@@ -358,8 +358,8 @@ struct TrustCard: View {
             if !m.credentials.isEmpty {
                 line("person.badge.key", "Accounts it asks for", m.credentials.map(\.title).joined(separator: " · "))
             }
-            if !m.clients.isEmpty {
-                line("terminal", "For", m.clients.map(TrustWords.client).joined(separator: " · "))
+            if !m.harnesses.isEmpty {
+                line("terminal", "For", m.harnesses.map(TrustWords.harness).joined(separator: " · "))
             }
             if !m.links.isEmpty {
                 line("link", "Link pills", m.links.map { "\($0.kind): \(TrustWords.shortMatch($0.match))" }.joined(separator: " · "))
@@ -431,7 +431,7 @@ enum TrustWords {
         case "process": "Runs on your machines' nodes"
         case "behavior", "behaviour": "Guidance for agents: no program runs"
         case "mcp": "An MCP server for agents"
-        case "client": "A coding client agents run on"
+        case "harness": "A harness agents run on"
         case "core": "Runs in core, so it works with every machine off"
         case "profile": "An agent profile"
         default: "An extension"
@@ -460,7 +460,7 @@ enum TrustWords {
         s.hasSuffix(".*") ? "Every vault secret whose name starts \(s.dropLast())" : "The vault secret \(s)"
     }
 
-    static func client(_ id: String) -> String {
+    static func harness(_ id: String) -> String {
         switch id {
         case "claude": "Claude Code"
         case "codex": "Codex CLI"

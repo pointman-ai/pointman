@@ -909,7 +909,7 @@ class Spawn(Message):
         STATE_SETUP = 5
 
     agent: MemberRef | None = None
-    client: str | None = None
+    harness: str | None = None
     machine: MachineRef | None = None
     folder: str | None = None
     state: Spawn.State = 0
@@ -1068,7 +1068,7 @@ class Health:
 
     @dataclass(kw_only=True)
     class Part(Message):
-        """A part of a node: the node itself, an extension, a client, an agent profile."""
+        """A part of a node: the node itself, an extension, a harness, an agent profile."""
 
         class State(enum.IntEnum):
             STATE_UNSPECIFIED = 0
@@ -1077,7 +1077,7 @@ class Health:
             STATE_STOPPED = 3
 
         id: str = ""
-        # What it is, as its node says (node, extension, client…).
+        # What it is, as its node says (node, extension, harness…).
         kind: str = ""
         parent: str | None = None
         name: str | None = None
@@ -1611,16 +1611,16 @@ class SessionPrepareRequest(Message):
     run: RunRef | None = None
     # The agent.
     agent: MemberRef | None = None
-    # Its client: claude, codex, gemini…
-    client: str = ""
+    # Its harness: claude, codex, gemini…
+    harness: str = ""
     # The folder it runs in.
     folder: str = ""
     model: str | None = None
     # The connectors its run has.
     connectors: list[str] = _field(default_factory=list)
-    # Which of the client's sealed keys this machine holds, for `key_label` to pick from (EXT-113): the label of each
-    # `<client.key.secret>.<label>`, and "" for `<client.key.secret>` itself. Names only, so a hook can pick a key
-    # without being able to open one. Empty for a client with no vault key.
+    # Which of the harness's sealed keys this machine holds, for `key_label` to pick from (EXT-113): the label of each
+    # `<harness.key.secret>.<label>`, and "" for `<harness.key.secret>` itself. Names only, so a hook can pick a key
+    # without being able to open one. Empty for a harness with no vault key.
     key_labels: list[str] = _field(default_factory=list)
 
 
@@ -1631,8 +1631,8 @@ class SessionPrepareResponse(Message):
     env: dict[str, str] = _field(default_factory=dict)
     # The account it chose, for the run's log.
     account: str | None = None
-    # Which of the client's sealed keys the run uses (EXT-113): the node reads the vault item `<client.key.secret>.<label>`
-    # instead of `<client.key.secret>`. A label is [a-z0-9-], at most 32. Only the key's item changes; the hook still
+    # Which of the harness's sealed keys the run uses (EXT-113): the node reads the vault item `<harness.key.secret>.<label>`
+    # instead of `<harness.key.secret>`. A label is [a-z0-9-], at most 32. Only the key's item changes; the hook still
     # can't set the key itself.
     key_label: str | None = None
 
@@ -1650,7 +1650,7 @@ class SessionEndedRequest(Message):
 
     run: RunRef | None = None
     agent: MemberRef | None = None
-    client: str = ""
+    harness: str = ""
     # The account SessionPrepare chose.
     account: str | None = None
     status: SessionEndedRequest.Status = 0
@@ -2221,7 +2221,7 @@ class AgentSessionOnMachine(Message):
 
     agent: MemberRef | None = None
     # Unset: not woken since the node began keeping them.
-    client: str | None = None
+    harness: str | None = None
     # What the node resumes it with.
     session_id: str = ""
     # The folder that wake started it in.
@@ -2333,7 +2333,7 @@ Ask.Question.Option._SPEC = (('key', 'key', 'string', None, 'one', None), ('labe
 Ask.Question._SPEC = (('text', 'text', 'string', None, 'one', None), ('options', 'options', 'message', Ask.Question.Option, 'rep', None), ('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'enum', Ask.Question.Kind, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('pane', 'pane', 'string', None, 'opt', None))
 Ask._SPEC = (('state', 'state', 'enum', Ask.State, 'one', None), ('asker', 'asker', 'message', MemberRef, 'opt', None), ('decides', 'decides', 'message', MemberRef, 'rep', None), ('answer', 'answer', 'message', Ask.Answer, 'opt', None), ('choice', 'choice', 'message', Ask.Choice, 'opt', 'kind'), ('permission', 'permission', 'message', Ask.Permission, 'opt', 'kind'), ('secret', 'secret', 'message', Ask.Secret, 'opt', 'kind'), ('question', 'question', 'message', Ask.Question, 'opt', 'kind'))
 Ask._ONEOFS = {'kind': ('choice', 'permission', 'secret', 'question')}
-Spawn._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None), ('state', 'state', 'enum', Spawn.State, 'one', None), ('task', 'task', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('label', 'label', 'string', None, 'opt', None))
+Spawn._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('harness', 'harness', 'string', None, 'opt', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None), ('state', 'state', 'enum', Spawn.State, 'one', None), ('task', 'task', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('label', 'label', 'string', None, 'opt', None))
 Input.Checklist.Item._SPEC = (('id', 'id', 'string', None, 'one', None), ('text', 'text', 'string', None, 'one', None), ('done', 'done', 'bool', None, 'one', None), ('link', 'link', 'string', None, 'opt', None))
 Input.Checklist._SPEC = (('items', 'items', 'message', Input.Checklist.Item, 'rep', None), ('add', 'add', 'bool', None, 'one', None), ('reorder', 'reorder', 'bool', None, 'one', None), ('placeholder', 'placeholder', 'string', None, 'opt', None))
 Input.Actions.Button._SPEC = (('id', 'id', 'string', None, 'one', None), ('title', 'title', 'string', None, 'one', None), ('tone', 'tone', 'enum', Tone, 'one', None), ('confirm', 'confirm', 'string', None, 'opt', None))
@@ -2403,9 +2403,9 @@ PaneAudioRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('c
 PaneAudioRequest._ONEOFS = {'sound': ('aac', 'opus')}
 PaneFlushRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None),)
 PaneEventRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('event', 'event', 'struct', None, 'opt', None))
-SessionPrepareRequest._SPEC = (('run', 'run', 'message', RunRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'one', None), ('model', 'model', 'string', None, 'opt', None), ('connectors', 'connectors', 'string', None, 'rep', None), ('key_labels', 'keyLabels', 'string', None, 'rep', None))
+SessionPrepareRequest._SPEC = (('run', 'run', 'message', RunRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('harness', 'harness', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'one', None), ('model', 'model', 'string', None, 'opt', None), ('connectors', 'connectors', 'string', None, 'rep', None), ('key_labels', 'keyLabels', 'string', None, 'rep', None))
 SessionPrepareResponse._SPEC = (('env', 'env', 'string', None, 'map', None), ('account', 'account', 'string', None, 'opt', None), ('key_label', 'keyLabel', 'string', None, 'opt', None))
-SessionEndedRequest._SPEC = (('run', 'run', 'message', RunRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'one', None), ('account', 'account', 'string', None, 'opt', None), ('status', 'status', 'enum', SessionEndedRequest.Status, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('limits', 'limits', 'struct', None, 'opt', None))
+SessionEndedRequest._SPEC = (('run', 'run', 'message', RunRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('harness', 'harness', 'string', None, 'one', None), ('account', 'account', 'string', None, 'opt', None), ('status', 'status', 'enum', SessionEndedRequest.Status, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('limits', 'limits', 'struct', None, 'opt', None))
 SessionEndedResponse._SPEC = ()
 HealthCheckRequest._SPEC = (('people', 'people', 'message', MemberRef, 'rep', None),)
 HealthCheckResponse._SPEC = (('parts', 'parts', 'message', Health.Part, 'rep', None),)
@@ -2471,7 +2471,7 @@ FilesGetRequest._SPEC = (('path', 'path', 'string', None, 'one', None), ('versio
 FilesGetResponse._SPEC = (('file', 'file', 'message', OwnFile, 'opt', None),)
 AgentsSessionsRequest._SPEC = ()
 AgentsSessionsResponse._SPEC = (('agents', 'agents', 'message', AgentSessionOnMachine, 'rep', None),)
-AgentSessionOnMachine._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None))
+AgentSessionOnMachine._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('harness', 'harness', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None))
 BoardPostRequest._SPEC = (('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None), ('in_thread', 'inThread', 'message', PostRef, 'opt', None))
 BoardPostResponse._SPEC = (('post', 'post', 'message', PostRef, 'opt', None),)
 CoreCallRequest._SPEC = (('method', 'method', 'string', None, 'one', None), ('path', 'path', 'string', None, 'one', None), ('query', 'query', 'struct', None, 'opt', None), ('body', 'body', 'value', None, 'opt', None), ('gzip', 'gzip', 'bool', None, 'one', None))

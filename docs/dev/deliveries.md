@@ -67,7 +67,7 @@ file goes as it is from the caller's own machine onto the board, and is posted t
 
 **What S sends from, for an agent:** besides `root` and `[deliveries] send`, the job's `delivery.by` looked up in
 S's own records, never a folder core names: the agent's folder in wake.toml, the folder its latest session on S
-started in (wakes.json), its private home (`<state>/homes/<client>/<agent>`), and its Claude Code scratch folder
+started in (wakes.json), its private home (`<state>/homes/<harness>/<agent>`), and its Claude Code scratch folder
 (`/tmp/claude-<uid>/<project>/<session id>`). Nothing else, and two rules keep those to its work:
 
 - an own folder that is the machine's home, or holds it (an agent spawned in `~/`), doesn't count: the home's keys

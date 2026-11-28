@@ -343,7 +343,7 @@ it's heading the right way. A run that's done nothing for 30 min (`stuck`), or w
 (`offline`), is in Needs you for whoever's post woke it, until it moves again or ends.
 
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where
-the apps show and edit them: the machine whose node runs it, its folder there, its client
+the apps show and edit them: the machine whose node runs it, its folder there, its harness
 (`claude` or `codex`; `gemini` comes with the ACP host, AGC-35), model, MCP mode, whether it's
 resident, limits, the behaviours switched on for it ([behaviors.md](behaviors.md)), and the claude.ai
 connectors it's been granted (`mcp_servers`), which go to its node with each run it starts.
@@ -372,12 +372,12 @@ connectors it's been granted (`mcp_servers`), which go to its node with each run
 - **Seeded from the machines:** a node reports its `wake.toml` with its wake list, and each
   agent's row is filled from it (source `node`), never over settings edited in core (source `core`).
 - **Edited** by a workspace's owners and admins, through an app; each change is audited with what
-  it was, checked (absolute folders without `..`, known clients and modes, extension ids), and sent as an
+  it was, checked (absolute folders without `..`, known harnesses and modes, extension ids), and sent as an
   `agent.updated` event.
 - **Until waking moves into core** (boardsmith's half of step 2), a node still wakes from its own
   `wake.toml`, so an edit here is what's wanted, not yet what runs.
 - **The node has the last word:** it checks every wake against its own allowlist (folder roots,
-  clients) before running anything, so neither a compromised core nor a stolen admin app can make a
+  harnesses) before running anything, so neither a compromised core nor a stolen admin app can make a
   machine run an agent in an arbitrary folder.
 
 ## Secrets
@@ -452,7 +452,7 @@ What each node runs that's outdated, needs signing in or a restart, and fixing i
 - **Nodes report their parts** hourly, after a fix and on a `health.check` job: `POST /v1/node/health
   {machine, parts}` with the node's own token and its bound machine; each report replaces the last. A
   part is `{id, kind, parent, name, version, latest, state, needs, why, for}`: ids like `node`,
-  `client/claude`, `extension/blender`, `mcp/<name>[@<folder>]`, and an extension's own parts
+  `harness/claude`, `extension/blender`, `mcp/<name>[@<folder>]`, and an extension's own parts
   (`extension/swap/<id>`) under their `parent`. `needs` is any of update, auth, restart; `for` is
   whose sign-in it is.
 - **Core adds `latest`** for extensions (its catalogue's approved versions) and the node (the commit core runs),

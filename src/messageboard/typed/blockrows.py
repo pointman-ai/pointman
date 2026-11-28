@@ -629,7 +629,7 @@ def spawn_pb(sp, by_handle) -> blocks_pb2.Spawn:
         out.agent.CopyFrom(m)
     if sp.machine:
         out.machine.name = sp.machine
-    for name, value in (("client", sp.type), ("label", sp.label), ("folder", sp.dir), ("task", sp.task),
+    for name, value in (("harness", sp.type), ("label", sp.label), ("folder", sp.dir), ("task", sp.task),
                         ("note", sp.note)):
         if value is not None:
             setattr(out, name, value)

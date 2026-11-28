@@ -1,5 +1,5 @@
 """The agent registry (PRD step 2): each agent's settings in core, where the apps can see and edit
-them. Which machine runs it, in which folder, with which client and model, its MCP mode, whether
+them. Which machine runs it, in which folder, with which harness and model, its MCP mode, whether
 it's resident, and its limits.
 
 - **Seeded by spawning.** A /spawn its node has set up fills the agent's row (`from_spawn`, source
@@ -49,7 +49,7 @@ MCP_MODES = ("board", "all")
 # each limit is 0 to its top (iobugs, thread 7376): a run of a week, a budget no run comes near, a run a second
 LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}
 LIMITS = tuple(LIMIT_TOPS)
-FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits", "behaviors", "mcp_servers",
+FIELDS = ("machine", "folder", "harness", "model", "mcp", "resident", "limits", "behaviors", "mcp_servers",
           "permissions", "profile", "notes", "voice", "voice_speed")
 MAX_NOTES = 4000
 VOICE = re.compile(r"^[a-z0-9_]{1,32}$")    # a voice's id in the engine (Kokoro's af_heart)
@@ -118,9 +118,9 @@ def check(changes: dict) -> dict:
                 if not (value == "~" or value.startswith("/") or value.startswith("~/")) or "\x00" in value \
                         or "\n" in value or len(value) > 500 or "/../" in value + "/":
                     raise Invalid("folder: an absolute path (or ~, or ~/…), without ..")
-        elif key == "client":
+        elif key == "harness":
             if not isinstance(value, str) or not BEHAVIOR.fullmatch(value):
-                raise Invalid("client: a client extension's id (a-z, 0-9 and _)")
+                raise Invalid("harness: a harness extension's id (a-z, 0-9 and _)")
         elif key == "model":
             if value is not None and not MODEL.match(str(value)):
                 raise Invalid("model: a model's name")
@@ -205,59 +205,59 @@ def mcp_servers_of(conn, member_id: int) -> list[str]:
     return behaviors(row["mcp_servers"]) if row else []
 
 
-def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, model: str | None,
+def from_spawn(conn, member_id: int, machine: str, folder: str, harness: str, model: str | None,
                profile: str | None = None, resident: bool | None = None) -> None:
-    """A spawned agent its machine has set up (spawning.ready): its machine, folder, client and model as the
+    """A spawned agent its machine has set up (spawning.ready): its machine, folder, harness and model as the
     /spawn gave them, and the profile it's from (none: it isn't), as a node's wake.toml would have said
     (source `node`, so never over settings edited in core). `resident` is a profile's say; None leaves it
     as it was, as are its other settings. The Rust node keeps no wake.toml (MB-349): core's wakes learn
     them here. Invalid for a setting the registry can't keep: the spawn says so (MB-587), never "ready" for an
     agent nothing would wake."""
-    row = check({"machine": machine, "folder": folder, "client": client, "model": model, "profile": profile,
+    row = check({"machine": machine, "folder": folder, "harness": harness, "model": model, "profile": profile,
                  "resident": bool(resident)})
     keep = "agent_settings.resident" if resident is None else "excluded.resident"
     ws = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
                       "LIMIT 1", (member_id,)).fetchone()
-    conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, client, model, profile,
+    conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, harness, model, profile,
                                                 resident, source, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'node', ?)
                     ON CONFLICT(member_id) DO UPDATE SET machine_id = excluded.machine_id, folder = excluded.folder,
-                        client = excluded.client, model = excluded.model, profile = excluded.profile,
+                        harness = excluded.harness, model = excluded.model, profile = excluded.profile,
                         resident = {keep}, updated_at = excluded.updated_at
                     WHERE agent_settings.source = 'node'""",
                  (member_id, ws[0] if ws else 1, names.known_machine(conn, row["machine"]), row["folder"],
-                  row["client"], row["model"],
+                  row["harness"], row["model"],
                   row["profile"], row["resident"], db.now()))
 
 
-def clients(conn, workspace_id: int) -> dict[str, str]:
-    """Coding clients in this workspace's catalogue, by extension id."""
+def harnesses(conn, workspace_id: int) -> dict[str, str]:
+    """Harnesses in this workspace's catalogue, by extension id."""
     return {i: e.manifest.extension.name for i, e in
-            sorted(extension_releases.catalogue(conn, workspace_id=workspace_id).items()) if e.manifest.client is not None}
+            sorted(extension_releases.catalogue(conn, workspace_id=workspace_id).items()) if e.manifest.harness is not None}
 
 
-def member_client_columns(alias: str = "m") -> str:
-    """An agent or session's client, read with its member row (never for people or robots)."""
-    return (f"CASE WHEN {alias}.kind = 'agent' THEN COALESCE(cs.client, cps.client, "
+def member_harness_columns(alias: str = "m") -> str:
+    """An agent or session's harness, read with its member row (never for people or robots)."""
+    return (f"CASE WHEN {alias}.kind = 'agent' THEN COALESCE(cs.harness, cps.harness, "
             f"CASE WHEN cs.member_id IS NOT NULL OR cps.member_id IS NOT NULL THEN 'claude' END) "
-            f"END AS client_extension")
+            f"END AS harness")
 
 
-def member_client_joins(alias: str = "m") -> str:
+def member_harness_joins(alias: str = "m") -> str:
     return (f"LEFT JOIN agent_settings cs ON cs.member_id = {alias}.id "
             f"LEFT JOIN agent_settings cps ON cps.member_id = {alias}.parent_id")
 
 
-def require_client(conn, workspace_id: int, client: str) -> None:
-    if client not in clients(conn, workspace_id):
-        raise Invalid(f"client: {client!r} isn't a client extension in the workspace's catalogue (pm add {client})")
+def require_harness(conn, workspace_id: int, harness: str) -> None:
+    if harness not in harnesses(conn, workspace_id):
+        raise Invalid(f"harness: {harness!r} isn't a harness extension in the workspace's catalogue (pm add {harness})")
 
 
 def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict) -> tuple[dict, dict]:
     """Change an agent's settings (checked first). Returns (before, after), for the audit."""
     changes = check(changes)
-    if "client" in changes:
-        require_client(conn, workspace_id, changes["client"])
+    if "harness" in changes:
+        require_harness(conn, workspace_id, changes["harness"])
     old = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
                        (member_id,)).fetchone()
     before = {k: old[k] for k in FIELDS} if old else {}
@@ -307,7 +307,7 @@ UNREGISTERED_DAYS = 14     # an agent that posted (or was renamed) this recently
 
 
 def register(conn, member_id: int, workspace_id: int, editor_id: int, machine: str, folder: str,
-             client: str | None = None, model: str | None = None, resident: bool | None = None,
+             harness: str | None = None, model: str | None = None, resident: bool | None = None,
              own: bool = False) -> tuple[dict, dict]:
     """An agent core wakes from now on: its machine and folder in the registry (edit(), checked and audited by
     the caller), and woken on that machine as spawning.ready does for a spawned one. A session's member too: a
@@ -318,7 +318,7 @@ def register(conn, member_id: int, workspace_id: int, editor_id: int, machine: s
     if not machine or not folder:
         raise Invalid("machine and folder: where it runs")
     changes = {"machine": machine, "folder": folder}
-    changes |= {k: v for k, v in (("client", client), ("model", model), ("resident", resident)) if v is not None}
+    changes |= {k: v for k, v in (("harness", harness), ("model", model), ("resident", resident)) if v is not None}
     # a person or an agent naming another machine: a lookup ("no machine called X"); only a node registering on its
     # own machine makes one (shipwright, thread 24392 [25253])
     machine = check(changes)["machine"]

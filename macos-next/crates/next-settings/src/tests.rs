@@ -706,6 +706,13 @@ fn press(cx: &mut VisualTestContext, keys: &str) {
 }
 
 #[test]
+fn a_press_on_a_sliders_track_sets_it_where_the_pointer_is_in_whole_percents() {
+    assert_eq!((rows::slid(0., 0.1), rows::slid(1., 0.1), rows::slid(0.5, 0.1)), (0.1, 1., 0.55));
+    assert_eq!((rows::slid(-0.3, 0.1), rows::slid(1.4, 0.)), (0.1, 1.), "past an end is that end");
+    assert_eq!(rows::slid(0.333, 0.), 0.33, "whole percents");
+}
+
+#[test]
 fn traces_kept_for_steps_through_its_choices_without_wrapping_and_shorter_deletes() {
     assert_eq!(rows::trace_choices(90), [30, 90, 365, 0]);
     assert_eq!(rows::trace_choices(7), [7, 30, 90, 365, 0], "a number core holds that isn't a choice is among them");

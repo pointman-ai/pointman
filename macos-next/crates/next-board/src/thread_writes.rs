@@ -148,6 +148,52 @@ pub fn needs_posts(needs: &[crate::notify::Item], asked: &[crate::notify::Item],
 }
 
 pub const NO_MENTION: &str = "No mentions of you left in this channel";
+pub const NO_ALERTS: &str = "Nothing new in this channel";
+pub const ALERTS_REFUSED: &str = "Couldn't find what's new";
+
+/// One post behind a sidebar badge (VEL-200): an unread post that @mentions you (the red @N), or one new in the
+/// channel (the blue N).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    pub post: String,
+    /// its author's handle
+    pub author: String,
+    /// its words, whole: [`alert_line`] cuts them
+    pub words: String,
+}
+
+/// What a badge's find came to: its posts newest first, or core's words.
+pub type Alerts = Result<Vec<Alert>, String>;
+
+/// The most a badge's menu lists; past them, Open Channel.
+pub const ALERT_ROWS: usize = 8;
+/// An alert's line at most (James [80520]: "keeping the message quite short so it fits nicely").
+pub const ALERT_CHARS: usize = 44;
+
+/// Each alert's item in its badge's menu, by its place in the list (sheepgpt [80580]: two alike lines each open their
+/// own post).
+pub const ALERT_RUNS: [&str; ALERT_ROWS] =
+    ["side.alert0", "side.alert1", "side.alert2", "side.alert3", "side.alert4", "side.alert5", "side.alert6", "side.alert7"];
+
+/// The alert an item's run names: its place in the list.
+pub fn alert_at(run: &str) -> Option<usize> {
+    ALERT_RUNS.iter().position(|r| *r == run)
+}
+
+/// An alert's line in its badge's menu: "name: message…", cut at [`ALERT_CHARS`].
+pub fn alert_line(a: &Alert) -> String {
+    let line = format!("{}: {}", a.author, crate::preview_line(&a.words));
+    if line.chars().count() <= ALERT_CHARS {
+        return line;
+    }
+    let cut: String = line.chars().take(ALERT_CHARS - 1).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
+/// A post as its badge's menu has it.
+pub fn alert_of(p: &crate::Post) -> Alert {
+    Alert { post: p.id.clone(), author: p.author.as_option().map(|a| a.name.clone()).unwrap_or_default(), words: crate::post_text(p) }
+}
 pub const MENTION_REFUSED: &str = "Couldn't find your mentions";
 
 /// A record's act (NeedsTarget.record): a done one is seen (AcknowledgeNeedRecord), a blocked or failed one dismissed
@@ -184,6 +230,8 @@ pub struct ListsFixture {
     pub cleared_records: Vec<String>,
     /// a thread's next mention, as a find came to it, until it's taken
     pub mentions: Vec<(String, Found)>,
+    /// a channel's badge's posts, as a find came to them, until they're taken
+    pub alerts: Vec<(String, Alerts)>,
 }
 
 impl FixtureBoard {
@@ -355,6 +403,28 @@ impl FixtureBoard {
         self.changes += 1;
     }
 
+    /// The fixture's posts behind a channel's badge, newest first: those that @mention you (`mentions`), else its newest
+    /// as many as it has unread.
+    pub(crate) fn find_alerts_now(&mut self, channel: &str, mentions: bool) {
+        let me = format!("@{}", crate::Board::me(self));
+        let unread = crate::Board::channel(self, channel).map_or(0, |c| c.unread.max(0) as usize);
+        let posts = crate::Board::posts(self, channel);
+        let newest = posts.iter().rev();
+        let found: Vec<Alert> = if mentions {
+            newest.filter(|p| crate::post_text(p).contains(&me)).take(ALERT_ROWS + 1).map(alert_of).collect()
+        } else {
+            newest.take(unread.min(ALERT_ROWS + 1)).map(alert_of).collect()
+        };
+        self.lists.alerts.retain(|(t, _)| t != channel);
+        self.lists.alerts.push((channel.to_string(), Ok(found)));
+        self.changes += 1;
+    }
+
+    pub(crate) fn take_alerts_now(&mut self, channel: &str) -> Option<Alerts> {
+        let at = self.lists.alerts.iter().position(|(t, _)| t == channel)?;
+        Some(self.lists.alerts.remove(at).1)
+    }
+
     pub(crate) fn take_mention_now(&mut self, thread: &str) -> Option<Found> {
         let at = self.lists.mentions.iter().position(|(t, _)| t == thread)?;
         Some(self.lists.mentions.remove(at).1)
@@ -368,6 +438,26 @@ mod tests {
 
     fn board() -> FixtureBoard {
         FixtureBoard::new()
+    }
+
+    /// VEL-200: each place in a badge's menu has its own run, and that run names its place.
+    #[test]
+    fn each_alert_has_its_own_run() {
+        for (i, run) in ALERT_RUNS.iter().enumerate() {
+            assert_eq!(alert_at(run), Some(i));
+        }
+        assert_eq!(alert_at("side.open"), None);
+    }
+
+    /// VEL-200: a badge's menu line is "name: message", its first line only, cut short with an ellipsis.
+    #[test]
+    fn an_alerts_line_is_its_author_and_words_cut_short() {
+        let a = |w: &str| Alert { post: "post_1".into(), author: "shipwright".into(), words: w.into() };
+        assert_eq!(alert_line(&a("\n  Holding.\nmore")), "shipwright: Holding.");
+        let long = alert_line(&a("The rename release is ready to start from main, but mac-m4 is on battery"));
+        // at most ALERT_CHARS: a space at the cut is trimmed before the ellipsis
+        assert!(long.chars().count() <= ALERT_CHARS, "{long}");
+        assert!(long.starts_with("shipwright: The rename") && long.ends_with('\u{2026}'), "{long}");
     }
 
     /// A run's link opens its thread at the post that started it; one not on the board says so.

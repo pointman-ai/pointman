@@ -113,6 +113,29 @@ pub fn toggle(cx: &mut App, post: &str) {
     cx.default_global::<OpenPosts>().toggle(post);
 }
 
+/// The block a long post's Show more (or, open, Show less) goes under: folded, the text block its words are cut in
+/// (where the fold's lines run out); open, its last text block. None when it has no words.
+pub fn anchor(post: &Post, folded: bool) -> Option<usize> {
+    let texts = post.blocks.iter().enumerate().filter_map(|(i, b)| match &b.family {
+        Some(Family::Text(t)) => Some((i, t.markdown.as_str())),
+        _ => None,
+    });
+    if !folded {
+        return texts.last().map(|(i, _)| i);
+    }
+    let mut left = FOLD_LINES;
+    let mut last = None;
+    for (i, words) in texts {
+        last = Some(i);
+        let (_, used) = cut(words, left);
+        left -= used;
+        if left == 0 {
+            break;
+        }
+    }
+    last
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +147,27 @@ mod tests {
             .map(|(i, t)| serde_json::json!({"id": format!("b{i}"), "text": {"markdown": t}}))
             .collect();
         serde_json::from_value(serde_json::json!({"id": "post_1", "blocks": blocks})).unwrap()
+    }
+
+    /// VEL-204 (James, thread 1018 [80701]): Show more goes under the words it opens, not under a decision or a chart
+    /// after them: folded, the text block its words are cut in; open, the last text block.
+    #[test]
+    fn show_more_goes_under_the_words_it_opens() {
+        let lines_of = |n: usize| (1..=n).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let ask = serde_json::json!({"id": "ask", "ask": {"choice": {"options": ["A", "B"]}}});
+        let with = |blocks: Vec<serde_json::Value>| -> Post { serde_json::from_value(serde_json::json!({"id": "post_1", "blocks": blocks})).unwrap() };
+        let text = |id: &str, t: String| serde_json::json!({"id": id, "text": {"markdown": t}});
+        // words, then a decision: under the words, folded or open
+        let p = with(vec![text("a", lines_of(14)), ask.clone()]);
+        assert_eq!((anchor(&p, true), anchor(&p, false)), (Some(0), Some(0)));
+        // words cut in a second text block, a decision after: under that block
+        let p = with(vec![text("a", lines_of(3)), text("b", lines_of(9)), ask.clone()]);
+        assert_eq!((anchor(&p, true), anchor(&p, false)), (Some(1), Some(1)));
+        // words, a decision, more words the fold reaches: under the words it's cut in, the last
+        let p = with(vec![text("a", lines_of(3)), ask, text("c", lines_of(9))]);
+        assert_eq!((anchor(&p, true), anchor(&p, false)), (Some(2), Some(2)));
+        // no words: nothing to go under
+        assert_eq!(anchor(&with(vec![]), true), None);
     }
 
     #[test]

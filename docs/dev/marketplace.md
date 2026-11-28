@@ -70,7 +70,7 @@ version and for us.
 
 - **`q`:** words in the name, id, summary, keywords and publisher, best match first.
 - **`tier`:** `official`, `verified` or `community`, or several joined by commas.
-- **`kind`:** what the extension is, from its manifest: `process`, `behavior`, `mcp`, `client`, `core`
+- **`kind`:** what the extension is, from its manifest: `process`, `behavior`, `mcp`, `harness`, `core`
   (it runs in core, like GitHub) or `profile` (an `[agent]` table: [extensions.md](extensions.md#agent-profiles)). `kinds` adds what it offers, for filters and chips:
   `pane`, `video`, `board`, `commands`, `today`, `links`. The `kind` filter matches either.
 - **`sort`:** `relevance` (the default with `q`), `popular` (stars), `updated` (the default without `q`)
@@ -82,7 +82,7 @@ version and for us.
 - `readme`: the tag's README as markdown, with relative links and images made absolute; and `readme_html`,
   the same rendered and sanitised (no scripts, no iframes), for the site.
 - `manifest`: the parts people choose by: commands (kind, title), panes (id, title, format), settings,
-  credentials (titles only), permissions (network, secrets' prefixes, rules), clients, links.
+  credentials (titles only), permissions (network, secrets' prefixes, rules), harnesses, links.
 - `versions`: `[{version, tag, released_at, notes, notes_html}]`, newest first: `notes` is the release's
   text as markdown, and `notes_html` the same rendered and sanitised as `readme_html` is (gtm, [12589]).
 - `license`, `homepage`, `keywords`: from the GitHub repo, since the manifest has none of them. `license` is

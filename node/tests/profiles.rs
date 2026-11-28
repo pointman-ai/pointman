@@ -31,7 +31,7 @@ fn loupe(root: &Path) {
     std::fs::write(
         root.join("extension.toml"),
         "[extension]\nid = \"loupe\"\nname = \"Loupe\"\nversion = \"0.3.0\"\npublisher = \"pointman-ai\"\n\
-         summary = \"A designer.\"\n\n[agent]\npersona = \"AGENT.md\"\nclients = [\"claude\"]\n\
+         summary = \"A designer.\"\n\n[agent]\npersona = \"AGENT.md\"\nharnesses = [\"claude\"]\n\
          description = \"Designs things.\"\n\n[dependencies]\nopendesign = { version = \">=0.1,<1\" }\n\n\
          [permissions]\nrules = [\"Bash(xcodebuild:*)\"]\n",
     )
@@ -90,7 +90,7 @@ async fn a_woken_run_has_its_persona_before_its_behaviours_and_goes_ahead_withou
     }
     let claude_json = dir.path("claude.json");
     std::fs::write(&claude_json, "{}").unwrap();
-    let tools = dir.path("tools"); // no clients for health to find: nothing real runs
+    let tools = dir.path("tools"); // no harnesses for health to find: nothing real runs
     std::fs::create_dir_all(&tools).unwrap();
 
     let mut core = Mock::start(Opts::default()).await;
@@ -120,7 +120,7 @@ async fn a_woken_run_has_its_persona_before_its_behaviours_and_goes_ahead_withou
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
 
     let wake = |run: i64, handle: &str, profile: &str| {
-        json!({"run_id": run, "handle": handle, "channel": 9, "folder": folder.to_string_lossy(), "client": "claude",
+        json!({"run_id": run, "handle": handle, "channel": 9, "folder": folder.to_string_lossy(), "harness": "claude",
                "mcp": "board", "permission_mode": "auto", "resident": false,
                "session": {"id": format!("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b{run:02}"), "how": "new"},
                "prompt": format!("You are @{handle}. Design it."), "profile": profile})
@@ -207,7 +207,7 @@ fn spawn_home(tag: &str) -> Scratch {
     dir
 }
 
-/// A node that takes `kinds`, its clients only from the scratch bin/.
+/// A node that takes `kinds`, its harnesses only from the scratch bin/.
 fn spawn_node(dir: &Scratch, core: &Mock, kinds: &str) -> Node {
     let claude = dir.path("bin/claude");
     Node::start_with_env(
@@ -215,7 +215,7 @@ fn spawn_node(dir: &Scratch, core: &Mock, kinds: &str) -> Node {
         &core.url(),
         TOKEN,
         &["--kinds", kinds, "--claude-bin", claude.to_str().unwrap()],
-        &[("HOME", dir.0.as_path()), ("POINTMAN_CLIENTS_IN", &dir.path("bin"))],
+        &[("HOME", dir.0.as_path()), ("POINTMAN_HARNESSES_IN", &dir.path("bin"))],
     )
 }
 
@@ -241,7 +241,7 @@ async fn a_spawn_from_a_profile_needs_it_here_and_says_which_it_lacks() {
     for (id, profile, why) in
         [(51, "gone", "gone isn't installed"), (52, "karpathy", "karpathy isn't an agent profile")]
     {
-        send(id, json!({"handle": "ux2", "type": "claude", "dir": "~/agents/ux2", "profile": profile}));
+        send(id, json!({"handle": "ux2", "harness": "claude", "dir": "~/agents/ux2", "profile": profile}));
         let f = ended(id).await.unwrap_or_else(|| panic!("{id} never ended:\n{}", node.log_text()));
         assert_eq!(f["body"]["status"], "failed");
         assert_eq!(f["body"]["result"], json!({"profile_missing": profile}));
@@ -255,7 +255,7 @@ async fn a_spawn_from_a_profile_needs_it_here_and_says_which_it_lacks() {
     // installed: spawned as ever
     send(
         53,
-        json!({"handle": "ux2", "type": "claude", "dir": "~/agents/ux2", "profile": "loupe",
+        json!({"handle": "ux2", "harness": "claude", "dir": "~/agents/ux2", "profile": "loupe",
                     "profile_version": "0.3.0"}),
     );
     let ready = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/spawns/53/ready").await;

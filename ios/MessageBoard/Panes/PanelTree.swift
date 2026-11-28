@@ -46,7 +46,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .channel: "bubble.left.and.bubble.right"
+        case .channel: Replies.channelSymbol
         case .accounts: "gauge.with.dots.needle.50percent"
         case .terminal: "apple.terminal"
         case .file: "doc"

@@ -77,6 +77,7 @@ struct SplitView: View {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
         case .projects: ProjectsView()
         case .board: HomeView()
+        case .threads: ThreadsListView()
         case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
         }
     }
@@ -149,7 +150,7 @@ struct BoardSidebar: View {
         switch pick {
         case .today: .today
         case .projects: .projects
-        case .board: .board
+        case .board, .threads: .board
         }
     }
 
@@ -223,12 +224,18 @@ extension AppModel {
         }
     }
 
-    /// A list on the iPhone: its tab, or when it isn't one of yours, its sheet over the tabs (loupe, channel 9921
+    /// A list on the iPhone: its tab; or when it isn't one of yours, its page on top of Home or You, as its row there opens
+    /// it (MB-972); where neither has it, and on an iPad in a narrow window, its sheet over the tabs (loupe, channel 9921
     /// [12943]: a ring or a link that did nothing would read as broken).
     func showList(_ list: Tab) {
         if tabs.contains(list) {
             listSheet = nil
             tab = list
+        } else if UIDevice.current.userInterfaceIdiom != .pad, let host = PhoneTabs.host(of: list, in: tabs) {
+            listSheet = nil
+            let on = tab == host ? paths[host] ?? [] : []      // from one of its pages: on top of it
+            if on.last != .list(list) { paths[host] = on + [.list(list)] }
+            tab = host
         } else if listSheet != list {
             paths[list] = []
             listSheet = list

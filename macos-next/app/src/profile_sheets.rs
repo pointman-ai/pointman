@@ -7,7 +7,7 @@
 //! @velocity", "… 120/4000", Save off while they're unchanged or too long; trimmed, empty clears them).
 //!
 //! VEL-105 step 6b: and an agent's Edit how it runs (sheets.rs's `Kind::Agent`), as Swift's AgentSettingsEditor: Machine,
-//! Folder, App, Model, Tools, Keep its session open and three limits. Machine, App, Tools and the switch are choices that
+//! Folder, Harness, Model, Tools, Keep its session open and three limits. Machine, Harness, Tools and the switch are choices that
 //! ←→ or Space (or a click) turn; the rest are typed. Save sends only what changed, and stays off until something has.
 //!
 //! A profile panel asks for it (`ProfileEvent::Describe`, `ProfileEvent::Notes`, `ProfileEvent::EditAgent`); the sheet
@@ -41,7 +41,7 @@ pub struct AgentSheet {
     pub agent: next_board::pb::Agent,
     pub machines: Vec<String>,
     /// (id, name)
-    pub clients: Vec<(String, String)>,
+    pub harnesses: Vec<(String, String)>,
 }
 
 /// A words sheet asked for, with what's there now.
@@ -99,14 +99,14 @@ impl Root {
             (a, machines, b.extensions())
         };
         let machines = ap::machine_choices(&agent, &machines);
-        let clients = ap::client_choices(&agent, &catalogue);
+        let harnesses = ap::harness_choices(&agent, &catalogue);
         let form = ap::form_of(&agent, &machines, &catalogue);
         if !self.open_sheet(Kind::Agent, window, cx) {
             return;
         }
         let Some(s) = self.sheet.as_mut() else { return };
         let fields = s.fields.clone();
-        s.agent_form = Some(AgentSheet { handle, agent, machines, clients });
+        s.agent_form = Some(AgentSheet { handle, agent, machines, harnesses });
         s.at = 1;
         for (f, text) in fields.iter().zip(form.iter()) {
             f.update(cx, |f, cx| f.set_text(text, cx));
@@ -131,7 +131,7 @@ impl Root {
         let Some(a) = self.agent_now().cloned() else { return };
         let Some(field) = self.sheet.as_ref().and_then(|s| s.fields.get(row).cloned()) else { return };
         let now = field.read(cx).value().to_string();
-        let next = ap::cycled(row, &now, by, &a.machines, &a.clients);
+        let next = ap::cycled(row, &now, by, &a.machines, &a.harnesses);
         field.update(cx, |f, cx| f.set_text(&next, cx));
         cx.notify();
     }
@@ -139,19 +139,19 @@ impl Root {
     /// What's wrong with the form, said under it: a word where a number goes.
     pub(crate) fn agent_wrong(&self, cx: &gpui::App) -> Option<String> {
         let a = self.agent_now()?;
-        ap::changes_of(&a.agent, &self.sheet_values(cx), &a.clients).err()
+        ap::changes_of(&a.agent, &self.sheet_values(cx), &a.harnesses).err()
     }
 
     /// Save will do: something changed, and every number is one.
     pub(crate) fn agent_ready(&self, v: &[String]) -> bool {
-        self.agent_now().is_some_and(|a| matches!(ap::changes_of(&a.agent, v, &a.clients), Ok(Some(_))))
+        self.agent_now().is_some_and(|a| matches!(ap::changes_of(&a.agent, v, &a.harnesses), Ok(Some(_))))
     }
 
     /// Save: only what changed, sent; the sheet put away. One the board won't send keeps it up with why.
     pub(crate) fn agent_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let v = self.sheet_values(cx);
         let Some(a) = self.agent_now().cloned() else { return };
-        let done = match ap::changes_of(&a.agent, &v, &a.clients) {
+        let done = match ap::changes_of(&a.agent, &v, &a.harnesses) {
             Ok(Some(c)) => self.board.borrow_mut().update_agent(&a.handle, &c),
             Ok(None) => return,
             Err(why) => Err(why),

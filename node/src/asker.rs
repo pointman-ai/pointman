@@ -9,7 +9,7 @@
 //! person to check before they approve, and an asker with no terminal of its own is refused.
 //!
 //! macOS keeps the environment of its own programs (`/bin/zsh`, `login`) to itself, as it does another user's: such a
-//! parent is passed over. `pm` and the agents' clients aren't the system's, so their marks are read.
+//! parent is passed over. `pm` and the agents' harnesses aren't the system's, so their marks are read.
 
 use crate::cli::view::OFF;
 

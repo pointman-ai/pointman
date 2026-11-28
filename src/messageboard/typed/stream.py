@@ -238,9 +238,9 @@ def _offer(d: dict) -> S.NodeOffer:
         for t in _list(e.get("today"), "today"):
             x.today.add(id=_str(t["id"], "today.id"), title=_str(t["title"], "today.title"),
                         pane=_str(t["pane"], "today.pane"), target=_struct(t.get("target", {}), "today.target"))
-    for c in _list(d.get("clients"), "clients"):
-        out.clients.add(id=_str(c["id"], "clients.id"), version=_str(c.get("version") or "", "clients.version"),
-                        how=_str(c.get("how") or "", "clients.how"))
+    for c in _list(d.get("harnesses"), "harnesses"):
+        out.harnesses.add(id=_str(c["id"], "harnesses.id"), version=_str(c.get("version") or "", "harnesses.version"),
+                        how=_str(c.get("how") or "", "harnesses.how"))
     # its node.toml, its version and its keep-awake status (MB-782): the messages' standard JSON in the dict
     for k in ("settings", "awake"):
         if d.get(k) is not None:
@@ -677,7 +677,7 @@ def _offer_out(o: S.NodeOffer) -> dict:
             x["today"] = [{"id": t.id, "title": t.title, "pane": t.pane, "target": as_json(t.target)} for t in e.today]
         exts.append(x)
     out = {"kinds": list(o.kinds), "extensions": exts,
-           "clients": [{"id": c.id, "version": c.version, "how": c.how} for c in o.clients]}
+           "harnesses": [{"id": c.id, "version": c.version, "how": c.how} for c in o.harnesses]}
     # only those it sent: an update without them (a node from before MB-782) leaves core's as they were
     for k in ("settings", "awake"):
         if o.HasField(k):

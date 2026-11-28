@@ -257,7 +257,7 @@ struct TelemetryPanels: View {
 
 /// The typed API's groupBy values, shared by the selector and the request.
 enum TelemetryBreakdown: String, CaseIterable, Identifiable {
-    case agent, model, client, machine, total
+    case agent, model, harness, machine, total
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
 }

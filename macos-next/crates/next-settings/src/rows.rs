@@ -326,6 +326,12 @@ pub fn stepped(value: f64, by: i32, least: f64) -> f64 {
     (((value + 0.05 * by as f64) * 100.).round() / 100.).clamp(least, 1.)
 }
 
+/// Where a press on a slider's track puts it: `at` is how far along the track (0 at its left end, 1 at its right), kept
+/// to `least`–100% in whole percents.
+pub fn slid(at: f32, least: f64) -> f64 {
+    stepped(least + f64::from(at.clamp(0., 1.)) * (1. - least), 0, least)
+}
+
 /// What a slider row changes, by its id: its key in your settings and the least it goes to.
 pub fn slider(id: &str) -> Option<(&'static str, f64)> {
     match id {
@@ -843,7 +849,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             if data.owns_workspace {
                 out.push(Row::stop(crate::mcp_form::ADD, Kind::Button { title: "Add MCP Server…".into(), role: ButtonRole::Plain, enabled: true }));
             }
-            out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos; any other's Return signs in to it, adds it to your machines or takes it off them."));
+            out.push(Row::note("Anything added to Pointman, MCP servers and the harnesses agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos; any other's Return signs in to it, adds it to your machines or takes it off them."));
             // dd-panes: PaneSettings.swift's AgentPanesSection, as a plain row (its look is loupe's)
             out.push(Row::section("Panes"));
             out.push(Row::stop("agents.panes", Kind::Toggle { title: "Let agents arrange my panes".into(), on: data.panes_agents }));

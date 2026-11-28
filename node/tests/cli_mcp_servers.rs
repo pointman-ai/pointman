@@ -749,7 +749,7 @@ fn spawn_here_opens_with_its_profile() {
         std::fs::write(
             pkg.join("extension.toml"),
             "[extension]\nid = \"loupe\"\nname = \"Loupe\"\nversion = \"0.3.0\"\n\n[agent]\npersona = \"AGENT.md\"\n\
-             clients = [\"claude\"]\ndescription = \"Designs.\"\n\n[permissions]\nrules = [\"Bash(xcodebuild:*)\"]\n",
+             harnesses = [\"claude\"]\ndescription = \"Designs.\"\n\n[permissions]\nrules = [\"Bash(xcodebuild:*)\"]\n",
         )
         .unwrap();
         std::fs::write(pkg.join("AGENT.md"), "---\nname: loupe\n---\n# Loupe\n\nYou design.\n").unwrap();

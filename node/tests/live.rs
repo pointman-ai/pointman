@@ -305,7 +305,7 @@ fn live_answer(run: i64, folder: &Path) -> (u16, Value) {
     (
         201,
         json!({"run_id": run, "handle": "scene", "channel": 17032, "folder": folder.to_string_lossy(),
-               "client": "claude", "model": null, "mcp": "board", "session": {"id": SESSION, "how": "resume"},
+               "harness": "claude", "model": null, "mcp": "board", "session": {"id": SESSION, "how": "resume"},
                "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
                "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1, "prompt": PRIMER}),
     )

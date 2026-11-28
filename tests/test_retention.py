@@ -83,6 +83,7 @@ def test_the_start_takes_deleted_posts_words_out_of_the_audit_from_before(env):
     ok(c.delete(f"/v1/workspaces/ws_1/posts/{gone}", headers=james))
     kept = new_post(c, scene, t["id"], "honeydew")["id"]
     edit(c, scene, kept, "kiwi")
+    c.__exit__(None, None, None)   # core stops first, as before any restart: its reads can deadlock with the script (MB-986)
     conn = db.connect(env["data"] / "board.db")
     try:
         # the rows as they were written before

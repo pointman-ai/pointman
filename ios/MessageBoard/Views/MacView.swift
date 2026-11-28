@@ -109,7 +109,7 @@ struct MacView: View {
                         Label("Permissions", systemImage: "lock.shield")
                     }
                 } footer: {
-                    Text("The node, Claude Code and the other clients, extensions and MCP servers, with what needs an update or a sign-in.")
+                    Text("The node, Claude Code and the other harnesses, extensions and MCP servers, with what needs an update or a sign-in.")
                 }
             }
             resolveSection
@@ -457,7 +457,7 @@ struct FileBrowserView: View {
     @ViewBuilder
     private func menu(_ entry: FileEntry) -> some View {
         Button { sharing = entry } label: {
-            Label(entry.dir ? "Share everything in here…" : "Share to a channel…", systemImage: "bubble.left.and.bubble.right")
+            Label(entry.dir ? "Share everything in here…" : "Share to a channel…", systemImage: Replies.channelSymbol)
         }
         if let sync = entry.sync, sync.path == entry.path {
             Button(role: .destructive) { Task { await stopSync(sync) } } label: {

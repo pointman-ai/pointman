@@ -181,8 +181,8 @@ fn updates_and_sign_ins_sign_ins_first_then_by_machine() {
             // VEL-105 step 7: the fixture's credential its node still needs: a sign-in, by part id before Linear's
             ("rota: Claude account".into(), "mac-m4 · No Claude account yet: /rota add in any channel".into(), None),
             ("Linear".into(), "mac-m4 · Needs @james to sign in".into(), Some("@james's".into())),
-            ("Claude Code".into(), "mac-m4 · 2.4.1 → 2.4.3".into(), None),
             ("resolve".into(), "mac-m4 · DaVinci Resolve isn't running".into(), Some("Failing".into())),
+            ("Claude Code".into(), "mac-m4 · 2.4.1 → 2.4.3".into(), None),
             ("Node".into(), "nixos · 0.4.11 → 0.4.12, then a restart".into(), None),
         ]
     );
@@ -195,7 +195,7 @@ fn what_a_machine_runs_by_kind_with_each_parts_status() {
     let health = MachinesFixture::default().health.unwrap();
     let groups = parts_by_kind(&health[0].parts);
     let titles: Vec<&str> = groups.iter().map(|g| g.0).collect();
-    assert_eq!(titles, ["Node", "Clients", "Extensions", "Behaviours", "Agent profiles", "MCP servers"]);
+    assert_eq!(titles, ["Node", "Harnesses", "Extensions", "Behaviours", "Agent profiles", "MCP servers"]);
     let ext: Vec<(String, bool, String)> =
         groups[2].1.iter().map(|(p, under)| (p.id.clone(), *under, part_status(p).0)).collect();
     assert_eq!(
@@ -636,9 +636,9 @@ fn each_part_you_may_fix_has_its_button_and_fix_all_does_the_rest(cx: &mut TestA
     let fix_all = a11y(&v, cx, A_FIX_ALL).unwrap();
     assert_eq!((fix_all.label(), fix_all.author_id()), (Some("Fix all 3"), Some("upkeep-fix-all")));
     let verbs: Vec<Option<String>> = (0..5).map(|i| label(&v, cx, A_FIX0 + i)).collect();
-    assert_eq!(verbs, [Some("Add".into()), Some("Sign in".into()), Some("Update".into()), None, Some("Update".into())], "resolve is failing with no fix");
-    assert_eq!(a11y(&v, cx, A_FIX0 + 2).unwrap().author_id(), Some("upkeep-update-client/claude"));
-    assert_eq!(a11y(&v, cx, A_NEED0 + 3).unwrap().description(), Some("Failing"));
+    assert_eq!(verbs, [Some("Add".into()), Some("Sign in".into()), None, Some("Update".into()), Some("Update".into())], "resolve is failing with no fix");
+    assert_eq!(a11y(&v, cx, A_FIX0 + 3).unwrap().author_id(), Some("upkeep-update-harness/claude"));
+    assert_eq!(a11y(&v, cx, A_NEED0 + 2).unwrap().description(), Some("Failing"));
     // Fix all, from the keys
     cx.update(|window, cx| v.update(cx, |v, cx| {
         v.take_keys(window, cx);
@@ -652,15 +652,15 @@ fn each_part_you_may_fix_has_its_button_and_fix_all_does_the_rest(cx: &mut TestA
         asked,
         [
             want("mac-m4", "mcp/linear", "auth"),
-            want("mac-m4", "client/claude", "update"),
+            want("mac-m4", "harness/claude", "update"),
             want("nixos", "node", "update"),
             want("nixos", "node", "restart"),
         ],
         "every one but the form, an update with its restart"
     );
     assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: Getting the sign-in page…"));
-    assert_eq!(label(&v, cx, A_NEED0 + 2).as_deref(), Some("Claude Code: Updating…"));
-    assert!(a11y(&v, cx, A_FIX0 + 2).unwrap().is_disabled(), "running: no button to press again");
+    assert_eq!(label(&v, cx, A_NEED0 + 3).as_deref(), Some("Claude Code: Updating…"));
+    assert!(a11y(&v, cx, A_FIX0 + 3).unwrap().is_disabled(), "running: no button to press again");
     assert!(a11y(&v, cx, A_FIX_ALL).is_none(), "nothing left for Fix all");
     assert!(events.borrow().is_empty());
     // the jobs end; the machines haven't reported again yet
@@ -668,7 +668,7 @@ fn each_part_you_may_fix_has_its_button_and_fix_all_does_the_rest(cx: &mut TestA
     reload(&v, cx);
     // the fixture opens no page (a stills run would pop a browser): its row says which it would
     assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: Would open https://example.com/pointman-fixture/sign-in (the fixture opens nothing)"));
-    assert_eq!(label(&v, cx, A_NEED0 + 2).as_deref(), Some("Claude Code: Done"));
+    assert_eq!(label(&v, cx, A_NEED0 + 3).as_deref(), Some("Claude Code: Done"));
     assert_eq!(label(&v, cx, A_NEED0 + 4).as_deref(), Some("Node: It didn't work"));
     assert_eq!(fb.borrow_mut().take_fix_link(), None, "nothing to open");
     // they've reported: what was fixed has gone; nixos's still needs its update, and can be tried again
@@ -709,7 +709,7 @@ fn a_member_signs_in_but_doesnt_update(cx: &mut TestAppContext) {
     assert_eq!(verbs, [None, Some("Sign in".into()), None, None, None]);
     assert!(a11y(&v, cx, A_FIX_ALL).is_none(), "one fix is no Fix all");
     let stops = v.read_with(cx, |v, _| v.stops());
-    assert!(stops.contains(&Stop::Fix("mac-m4/mcp/linear".into())) && !stops.contains(&Stop::Fix("mac-m4/client/claude".into())));
+    assert!(stops.contains(&Stop::Fix("mac-m4/mcp/linear".into())) && !stops.contains(&Stop::Fix("mac-m4/harness/claude".into())));
 }
 
 /// With nothing to fix: Check now beside "Everything's up to date", which asks every machine to look again.
