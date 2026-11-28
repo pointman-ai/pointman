@@ -298,6 +298,8 @@ pub struct TerminalPane {
     generation: u64,
     /// shown in a panel (TerminalPanel.swift's TerminalPane): no bar or border of its own, the panel's strip says it
     bare: bool,
+    /// in a panel with no bar over it: its top is the panel's, so its top corners are rounded as the panel's (VEL-206)
+    top_round: bool,
     /// VEL-105 step 5b: open in your own terminal app (Settings › Terminals › Open terminals in), as the board has it
     /// at the last frame; the pane is its placeholder then (TerminalPane.swift's OutsideTerminalPlaceholder)
     outside: Option<Outside>,
@@ -427,6 +429,7 @@ impl TerminalPane {
             had_focus: Rc::default(),
             generation: 0,
             bare: false,
+            top_round: false,
             outside: None,
             input: None,
             driver: None,
@@ -441,6 +444,11 @@ impl TerminalPane {
     /// Whoever shows it says so as it draws it.
     pub fn set_bare(&mut self, bare: bool) {
         self.bare = bare;
+    }
+
+    /// Whether its top is its panel's (no bar over it), so its top corners are the panel's rounded ones (VEL-206).
+    pub fn set_top_round(&mut self, on: bool) {
+        self.top_round = on;
     }
 
     /// What a panel's strip says under its title, as its bar would (PanelTitles.subtitle's terminal): the path its bytes
@@ -1348,15 +1356,22 @@ impl Render for TerminalPane {
             // solid: the slot is the terminal's colour, under it too; see-through: only the slot round it, at the
             // opacity, as Ghostty fills its own frame at the same (filled under it as well, the two would add up)
             .when(!see_through, |d| d.bg(bg))
-            // in a panel: its dark ends at the panel's rounded bottom corners, square under the strip
+            // in a panel: its dark ends at the panel's rounded corners, its foot's and, with no strip over it, its top's
+            // (James [80874]: square, it showed past them)
             .when(self.bare, |d| d.rounded_b(pt(Radius::CARD)))
+            .when(self.bare && self.top_round, |d| d.rounded_t(pt(Radius::CARD)))
             .when(see_through, |d| {
+                // the ring's corners the panel's as the slot's are: its foot's in a panel, its top's with no strip over it
+                let (top, foot) = (self.bare && self.top_round, self.bare);
                 d.child(
                     canvas(
                         |_, _, _| (),
                         move |bounds, _, window, _| {
                             let w = rems(INSET).to_pixels(window.rem_size());
-                            window.paint_quad(gpui::quad(bounds, Pixels::ZERO, gpui::transparent_black(), w, margin, gpui::BorderStyle::Solid));
+                            let r = pt(Radius::CARD).to_pixels(window.rem_size());
+                            let (t, f) = (if top { r } else { Pixels::ZERO }, if foot { r } else { Pixels::ZERO });
+                            let corners = gpui::Corners { top_left: t, top_right: t, bottom_right: f, bottom_left: f };
+                            window.paint_quad(gpui::quad(bounds, corners, gpui::transparent_black(), w, margin, gpui::BorderStyle::Solid));
                         },
                     )
                     .absolute()

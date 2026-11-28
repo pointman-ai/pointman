@@ -453,6 +453,7 @@ mod elsewhere {
         Took(String),
         Close,
         Back,
+        Focused,
     }
 
     /// A terminal panel: here it only says terminals are the Mac's.
@@ -461,6 +462,11 @@ mod elsewhere {
     }
 
     impl gpui::EventEmitter<PanelEvent> for TerminalPanel {}
+
+    impl TerminalPanel {
+        /// (the Mac's: its terminal's top corners the panel's)
+        pub fn set_top_round(&mut self, _: bool, _: &mut gpui::Context<Self>) {}
+    }
 
     impl gpui::Focusable for TerminalPanel {
         fn focus_handle(&self, _: &App) -> FocusHandle {

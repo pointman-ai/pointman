@@ -518,8 +518,6 @@ impl Root {
     pub(super) fn side_element(&self, side: &Side, tile: TileId, inside: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let base = A_SIDES + Self::side_place(tile) * 10;
-        let keyed = self.panels.focused_key().is_some_and(|k| self.side_of_key(&k).is_some_and(|s| s.posts == side.posts))
-            && (!inside || self.panels.focused_key().is_some_and(|k| self.panels.keyed.contains(&k)));
         // SideThread.swift:513's header: what it is and whose post, the thread it's in, Follow, and (inside a panel) out
         // and close; then the post it's on as a quote's line, which goes to it in the thread
         let (title, thread_title, root) = {
@@ -645,7 +643,7 @@ impl Root {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(keyed, |d| d.border_1().border_color(p.accent))
+            // no box round it while it has the keys (James [80874]): its reply box's highlight says where they are
             .child(track(&self.rects, base + S_SIDE))
             .child(header)
             .child(div().relative().flex_1().w_full().min_h_0().child(side.posts.clone()))

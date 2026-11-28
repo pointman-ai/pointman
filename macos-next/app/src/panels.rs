@@ -106,7 +106,7 @@ pub fn panel_node(tile: TileId, part: u64) -> u64 {
 }
 
 use next_theme::icon;
-use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, over, pt, sky_at};
+use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, alpha, over, pt, sky_at};
 
 /// KeyPicker.swift's fills: its field and rows (the text colour at 0.05), and the row Return picks (the accent at 0.22,
 /// its edge at 0.6). // vel63-token
@@ -218,20 +218,19 @@ fn unavailable(p: &next_theme::Palette, symbol: &'static str, title: &str, note:
 }
 
 /// A panel's edge (PanelEdge), over what it shows: the theme's edge, or the keys' mark (the chrome, 1.5) while it has
-/// them. A lone panel's mark is a little in from its edge. A stroke only: it takes no clicks.
+/// them, on its own edge. A stroke only: it takes no clicks.
 /// a panel's edge line (points): the keys' while it has them
 fn edge_width(marked: bool) -> f32 {
     if marked { Parts::KEYS_EDGE } else { 1. }
 }
 
-fn edge(p: &next_theme::Palette, marked: bool, lone: bool) -> gpui::Div {
-    let inset = pt(if lone { Parts::KEYS_EDGE_INSET } else { 0. });
+fn edge(p: &next_theme::Palette, marked: bool) -> gpui::Div {
     div()
         .absolute()
-        .top(inset)
-        .left(inset)
-        .right(inset)
-        .bottom(inset)
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
         .rounded(pt(Radius::CARD))
         .border(gpui::px(edge_width(marked)))
         .border_color(if marked { p.chrome } else { p.edge })
@@ -1492,7 +1491,9 @@ impl Root {
             // of it, the keys' mark on that edge while it has them, all a little in from the column's edge (PanelEdge,
             // lone); before, the thread filled the column square, its header past the mark and its posts on no sky
             let marked = self.marked_panel() == Some(tile);
-            let inset = pt(Parts::KEYS_EDGE_INSET);
+            // in from the window as the sidebar's card is, on its sides and its foot (James [80874]: equal spacing, its
+            // foot level with the sidebar's); a little under the band at its top. The keys' mark is on its own edge.
+            let side = pt(Shell::SIDEBAR_INSET);
             return div()
                 .relative()
                 .flex_1()
@@ -1507,14 +1508,17 @@ impl Root {
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .m(inset)
+                        .mt(pt(Parts::KEYS_EDGE_INSET))
+                        .ml(side)
+                        .mr(side)
+                        .mb(side)
                         .rounded(pt(Radius::CARD))
                         .overflow_hidden()
                         .bg(sky_at(&p, self.look.opacity as f32))
-                        .child(thread),
+                        .child(thread)
+                        .children(marked.then(|| edge(&p, true))),
                 )
                 .children(card)
-                .children(marked.then(|| edge(&p, true, true)))
                 .into_any_element();
         }
         let mut thread = Some(thread);
@@ -1537,6 +1541,8 @@ impl Root {
             .h_full()
             .flex()
             .flex_col()
+            // the layouts' line's foot level with the sidebar card's (James [80882])
+            .pb(pt(Shell::SIDEBAR_INSET))
             .child(div().relative().flex_1().min_h_0().flex().p(pt(Parts::PANEL_GAP)).child(track(&self.rects, A_PANELS)).child(tree))
             .child(line)
             .into_any_element()
@@ -2066,6 +2072,10 @@ impl Root {
         // its header, when it draws one, is the panel's top: its top corners rounded as the panel's, but the right one
         // the divider's while a side thread is beside it (VEL-202, sheepgpt: set each time, as the split comes and goes)
         let beside = key.as_ref().is_some_and(|k| self.panels.inside.contains_key(k)) && self.side_axis(id) == Axis::H;
+        // a terminal with no strip over it: its top corners are the panel's (VEL-206)
+        if let Some(Panel::Terminal(v, _)) = key.as_ref().and_then(|k| self.panels.held.get(k)) {
+            v.update(cx, |v, cx| v.set_top_round(!stripped, cx));
+        }
         let about = self.panel_thread_view(key.as_deref()).map(|v| {
             v.update(cx, |v, _| {
                 v.set_header_in_draw(!stripped);
@@ -2110,7 +2120,7 @@ impl Root {
             .child(div().relative().flex_1().min_h_0().flex().child(body).children(instructions))
             .children(corner)
             .children(band)
-            .child(edge(&p, marked, false))
+            .child(edge(&p, marked))
             .children(self.drop_highlight(id, cx))
             // a panel dragged by its bar lands beside this one, on the side the pointer is nearest
             .on_drag_move(cx.listener(move |r, e: &gpui::DragMoveEvent<PanelDrag>, _, cx| {
@@ -3552,6 +3562,16 @@ impl Root {
                         .collect();
                     for o in others {
                         terminals::panel_let_go(&o, id, cx);
+                    }
+                }
+                // its terminal took the focus (a click GPUI never sees): this panel is the active one, the mark on it
+                PanelEvent::Focused => {
+                    if let Some(tile) = r.terminal_tile(v)
+                        && (r.panels.tiles.focused != tile || r.area != Area::Thread)
+                    {
+                        r.panels.tiles.focus(tile);
+                        r.area = Area::Thread;
+                        cx.notify();
                     }
                 }
                 PanelEvent::Close if r.panels.count() > 1 => {
