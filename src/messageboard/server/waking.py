@@ -450,15 +450,16 @@ def keep_session(conn, handle: str, session_id: str) -> None:
 
 
 def hold(conn, handle: str, woke: dict, since: float) -> None:
-    """The loop guard holds an agent's wake, its hour's runs counted from `since`: said once where the post it holds
-    is, by @board, naming the agent without waking it (a mention would only be held too). Logged each time."""
+    """The loop guard holds an agent's wake, its hour's runs counted from `since`: said where the post it holds is, by
+    @board, naming the agent without waking it (a mention would only be held too), and once an hour at most: each
+    start that aged out let one run go and the next post was held and said again (MB-858). Logged each time."""
     until = since + 3600
     log.info("waking: @%s held by the loop guard until %s (post %s)", handle,
              time.strftime("%H:%M:%S", time.gmtime(until)), woke["id"])
     row = conn.execute("""SELECT w.held_at FROM core_wakes w JOIN members m ON m.id = w.member_id
                           WHERE m.handle = ?""", (handle,)).fetchone()
-    if row is not None and row["held_at"] is not None and row["held_at"] >= since:
-        return                  # said already, for this hour's runs
+    if row is not None and row["held_at"] is not None and row["held_at"] > db.now() - 3600:
+        return                  # said already, within the hour
     from . import thread_status
 
     with db.transaction(conn):
@@ -660,13 +661,14 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     # the same session
                     "resident": a.get("resident", True)}
             rid = _queue(conn, kind, params, a.get("machine"), m["id"], items[0]["id"])
-            # a person's (or a machine's) wake doesn't count, nor end a hold the thread was told of; an agent's does
+            # a person's (or a machine's) wake doesn't count; an agent's does. Neither ends a hold the thread was told
+            # of (hold says it once an hour)
             if uncounted:
                 conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE member_id = ?",
                              (through, m["id"]))
             else:
-                conn.execute("""UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL, held_at = NULL
-                                WHERE member_id = ?""", (through, json.dumps(starts + [now]), m["id"]))
+                conn.execute("UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL WHERE member_id = ?",
+                             (through, json.dumps(starts + [now]), m["id"]))
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (trigger["id"],)).fetchone()
         if posted:
             otel.woke(handle, db.now() - posted[0])
