@@ -436,7 +436,8 @@ mod tests {
         let a = |w: &str| Alert { post: "post_1".into(), author: "shipwright".into(), words: w.into() };
         assert_eq!(alert_line(&a("\n  Holding.\nmore")), "shipwright: Holding.");
         let long = alert_line(&a("The rename release is ready to start from main, but mac-m4 is on battery"));
-        assert_eq!(long.chars().count(), ALERT_CHARS);
+        // at most ALERT_CHARS: a space at the cut is trimmed before the ellipsis
+        assert!(long.chars().count() <= ALERT_CHARS, "{long}");
         assert!(long.starts_with("shipwright: The rename") && long.ends_with('\u{2026}'), "{long}");
     }
 
