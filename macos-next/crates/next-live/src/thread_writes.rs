@@ -530,6 +530,39 @@ mod tests {
         wait_for("core's count after it", || at(&b) == Some(1));
     }
 
+    /// VEL-200 (sheepgpt [80580]): a badge's mentions are read to their last page, newest first, each with its author
+    /// and words.
+    #[test]
+    fn a_badges_mentions_are_every_page_newest_first() {
+        let (url, _) = next_device::stand_in::core(move |method, path, _| {
+            let (route, query) = path.split_once('?').unwrap_or((path, ""));
+            let ch = json!({"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning", "joined": true, "mentions": 3});
+            let mention = |n: u32| json!({"post": {"id": format!("post_{n}")}, "channel": {"id": "ch_3"}});
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [ch]})),
+                ("GET", r) if r.ends_with("/mentions") && query.contains("cur_2") => (200, json!({"unreadMentions": [mention(3)]})),
+                ("GET", r) if r.ends_with("/mentions") => (200, json!({"unreadMentions": [mention(1), mention(2)], "page": {"next": "cur_2"}})),
+                ("GET", r) if r.contains("/posts/post_") => {
+                    let id = r.rsplit('/').next().unwrap();
+                    (200, json!({"post": {"id": id, "author": {"id": "mem_2", "name": "shipwright"},
+                        "blocks": [{"text": {"markdown": format!("words of {id}")}}]}}))
+                }
+                _ => (200, json!({})),
+            }
+        });
+        let mut b = open(&url);
+        b.find_alerts("ch_3", true);
+        let mut got = None;
+        wait_for("the alerts", || {
+            got = b.take_alerts("ch_3");
+            got.is_some()
+        });
+        let got = got.unwrap().expect("found");
+        assert_eq!(got.iter().map(|a| a.post.as_str()).collect::<Vec<_>>(), ["post_3", "post_2", "post_1"], "every page, newest first");
+        assert_eq!((got[0].author.as_str(), got[0].words.as_str()), ("shipwright", "words of post_3"));
+    }
+
     #[test]
     fn a_scratch_board_withholds_them_outside_its_thread() {
         let (url, sent) = core("", json!([]));
