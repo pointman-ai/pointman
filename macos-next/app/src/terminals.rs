@@ -463,6 +463,11 @@ mod elsewhere {
 
     impl gpui::EventEmitter<PanelEvent> for TerminalPanel {}
 
+    impl TerminalPanel {
+        /// (the Mac's: its terminal's top corners the panel's)
+        pub fn set_top_round(&mut self, _: bool, _: &mut gpui::Context<Self>) {}
+    }
+
     impl gpui::Focusable for TerminalPanel {
         fn focus_handle(&self, _: &App) -> FocusHandle {
             self.focus.clone()

@@ -317,6 +317,13 @@ impl TerminalPanelView {
     }
 
     /// the terminal it shows
+    /// Whether no strip is over it, so its terminal's top corners are the panel's (VEL-206).
+    pub fn set_top_round(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(p) = &self.pane {
+            p.update(cx, |p, _| p.set_top_round(on));
+        }
+    }
+
     pub fn pane(&self) -> Option<&Entity<TerminalPane>> {
         self.pane.as_ref()
     }

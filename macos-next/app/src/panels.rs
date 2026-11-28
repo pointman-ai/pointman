@@ -2072,6 +2072,10 @@ impl Root {
         // its header, when it draws one, is the panel's top: its top corners rounded as the panel's, but the right one
         // the divider's while a side thread is beside it (VEL-202, sheepgpt: set each time, as the split comes and goes)
         let beside = key.as_ref().is_some_and(|k| self.panels.inside.contains_key(k)) && self.side_axis(id) == Axis::H;
+        // a terminal with no strip over it: its top corners are the panel's (VEL-206)
+        if let Some(Panel::Terminal(v, _)) = key.as_ref().and_then(|k| self.panels.held.get(k)) {
+            v.update(cx, |v, cx| v.set_top_round(!stripped, cx));
+        }
         let about = self.panel_thread_view(key.as_deref()).map(|v| {
             v.update(cx, |v, _| {
                 v.set_header_in_draw(!stripped);
