@@ -1475,16 +1475,24 @@ impl Root {
             let card = self.instructions_element(tile, 0., cx);
             let thread = if self.posts_thread.is_none() { self.no_thread(cx) } else { thread };
             // no bar: the thread's own header names it (VEL-75)
+            // its header's top corners the panel's: its right one is the divider's while a side thread is beside it
+            let beside = self.panels.key_of(tile).is_some_and(|k| self.panels.inside.contains_key(&k)) && self.side_axis(tile) == Axis::H;
             if let Some(v) = self.posts_view.clone() {
-                v.update(cx, |v, _| v.set_header_in_draw(true));
+                v.update(cx, |v, _| {
+                    v.set_header_in_draw(true);
+                    v.set_header_corners(true, !beside);
+                });
             }
             // a side thread open inside it: the two halves
             let thread = match self.panels.key_of(tile).and_then(|k| self.panels.inside.get(&k)) {
                 Some(side) => self.split_element(thread, side, tile, cx),
                 None => thread,
             };
-            // no chrome of its own: only the keys' mark while it has them (PanelEdge, lone)
+            // no bar of its own, but a panel's shape (VEL-202, James [80595]): its own sky, rounded, `app.panes.opacity`
+            // of it, the keys' mark on that edge while it has them, all a little in from the column's edge (PanelEdge,
+            // lone); before, the thread filled the column square, its header past the mark and its posts on no sky
             let marked = self.marked_panel() == Some(tile);
+            let inset = pt(Parts::KEYS_EDGE_INSET);
             return div()
                 .relative()
                 .flex_1()
@@ -1493,7 +1501,18 @@ impl Root {
                 .flex()
                 .child(track(&self.rects, A_PANELS))
                 .when(card.is_some(), |d| d.child(track(&self.rects, panel_node(tile, P_PANEL))))
-                .child(thread)
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .m(inset)
+                        .rounded(pt(Radius::CARD))
+                        .overflow_hidden()
+                        .bg(sky_at(&p, self.look.opacity as f32))
+                        .child(thread),
+                )
                 .children(card)
                 .children(marked.then(|| edge(&p, true, true)))
                 .into_any_element();
@@ -2044,9 +2063,13 @@ impl Root {
         let hovering = mode == PaneBar::Hover && !empty && (self.panels.near_top == Some(id) || lifted);
         // VEL-75 (a: one bar): a thread panel's bar says what its thread's header did, and the thread draws none while
         // the bar is always there; under a hover bar, or none, it draws its own (ThreadView.swift's `bar`)
+        // its header, when it draws one, is the panel's top: its top corners rounded as the panel's, but the right one
+        // the divider's while a side thread is beside it (VEL-202, sheepgpt: set each time, as the split comes and goes)
+        let beside = key.as_ref().is_some_and(|k| self.panels.inside.contains_key(k)) && self.side_axis(id) == Axis::H;
         let about = self.panel_thread_view(key.as_deref()).map(|v| {
             v.update(cx, |v, _| {
                 v.set_header_in_draw(!stripped);
+                v.set_header_corners(true, !beside);
                 About::of(v)
             })
         });

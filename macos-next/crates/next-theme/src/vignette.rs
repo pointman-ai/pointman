@@ -130,6 +130,12 @@ pub fn shade_rounded_bottom(radius: f32) -> impl IntoElement {
     shade_corners([0., radius, radius, 0.], 1.)
 }
 
+/// The vignette over a piece of the sky rounded at its top only, at the corners asked (a lone panel's header, VEL-202:
+/// both, or only its outer one beside a side thread), in full.
+pub fn shade_rounded_top(radius: f32, left: bool, right: bool) -> impl IntoElement {
+    shade_corners([if right { radius } else { 0. }, 0., 0., if left { radius } else { 0. }], 1.)
+}
+
 /// `radii`: top right, bottom right, bottom left, top left, in points; `share`: how much of the fade shows (0 to 1)
 fn shade_corners(radii: [f32; 4], share: f32) -> impl IntoElement {
     canvas(|_, _, _| {}, move |bounds, _, window, cx| paint(bounds, Some(radii), share, window, cx)).absolute().top_0().left_0().size_full()

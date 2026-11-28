@@ -121,6 +121,9 @@ pub struct ThreadView {
     /// whether it draws its own header: not in a panel, whose bar carries the title, the where-line, Archived and the
     /// loading word instead (VEL-75's panel headers, a: one bar)
     header: bool,
+    /// which of its header's top corners are the panel's (left, right), so they're rounded as its are (VEL-202): both
+    /// alone, the left one with a side thread beside it
+    header_corners: (bool, bool),
     /// dd-chips (VEL-102): the posts with secrets, and how their chips were last drawn (secret.rs)
     chips: secret::Watch,
     /// dd-calls (VEL-109): the Call button's clock, once a second (call_card.rs)
@@ -244,6 +247,7 @@ impl ThreadView {
             flash: None,
             reduce_motion,
             header: true,
+            header_corners: (true, true),
             chips: Default::default(),
             calls: Default::default(),
         };
@@ -578,6 +582,11 @@ impl ThreadView {
 
     pub fn header(&self) -> bool {
         self.header
+    }
+
+    /// Which of the header's top corners are rounded with the panel's (left, right).
+    pub fn set_header_corners(&mut self, left: bool, right: bool) {
+        self.header_corners = (left, right);
     }
 
     /// asks the board again
@@ -1143,9 +1152,12 @@ impl Render for ThreadView {
                     .pt(pt(12.))
                     .pb(pt(8.))
                     .relative()
+                    // the top of the panel it's in, so its corners are the panel's (VEL-202: square, it showed past them)
+                    .when(self.header_corners.0, |d| d.rounded_tl(pt(next_theme::tokens::Radius::CARD)))
+                    .when(self.header_corners.1, |d| d.rounded_tr(pt(next_theme::tokens::Radius::CARD)))
                     .bg(p.top)
                     // the sky's own colour, darker toward the window's edges with your vignette (skyEdgeBackground)
-                    .child(next_theme::vignette::shade())
+                    .child(next_theme::vignette::shade_rounded_top(next_theme::tokens::Radius::CARD, self.header_corners.0, self.header_corners.1))
                     .border_b_1()
                     .border_color(p.edge)
                     // its words, then the Call button at the top of its trailing edge (ThreadView.swift:548's HStack)
