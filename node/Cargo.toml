@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.0"
+version = "0.6.1"    # A manifest may have [settings_page]: an extension's own page in Settings (EXT-190)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
