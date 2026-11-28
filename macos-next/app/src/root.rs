@@ -442,6 +442,7 @@ impl Root {
         let zoom = settings.zoom;
         let version = board.borrow().version();
         let look = board.borrow().look_config();
+        crate::backdrop::set_blur(look.blur);
         let mut root = Root {
             board_version: Cell::new(version),
             terminal_config,
@@ -798,6 +799,7 @@ impl Root {
             self.terminal_config = tc;
         }
         self.look = self.board.borrow().look_config();
+        crate::backdrop::set_blur(self.look.blur);
         // your keys, as core has them now (changed here, in the Swift app, or on another device)
         let mine = self.board.borrow().your_keys();
         if self.keys.adopt(&mine) {

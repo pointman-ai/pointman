@@ -525,9 +525,10 @@ impl TerminalConfig {
     }
 }
 
-/// `app.panes.bar`, `app.panes.opacity` and `app.vignette` in GetConfig's values
+/// `app.panes.bar`, `app.panes.opacity`, `app.panes.blur` and `app.vignette` in GetConfig's values
 pub const PANES_BAR_KEY: &str = "app.panes.bar";
 pub const PANES_OPACITY_KEY: &str = "app.panes.opacity";
+pub const PANES_BLUR_KEY: &str = "app.panes.blur";
 pub const VIGNETTE_KEY: &str = "app.vignette";
 
 /// A panel's bar, its title and buttons, with several panels on screen: your `app.panes.bar` (AppConfig.Bar).
@@ -572,13 +573,15 @@ pub struct LookConfig {
     pub bar: PaneBar,
     /// every panel's own sky, 0.1 to 1 (1: solid): below 1 what's behind the panels shows through
     pub opacity: f64,
+    /// how much a movie behind the window blurs, 0 (sharp) to 1 (strongly)
+    pub blur: f64,
     /// how strongly the window's background darkens toward its edges, 0 (off) to 1 (black at the edges)
     pub vignette: f64,
 }
 
 impl Default for LookConfig {
     fn default() -> Self {
-        LookConfig { bar: PaneBar::Hover, opacity: 1., vignette: 0. }
+        LookConfig { bar: PaneBar::Hover, opacity: 1., blur: 0., vignette: 0. }
     }
 }
 
@@ -590,6 +593,7 @@ impl LookConfig {
         LookConfig {
             bar: PaneBar::from_config(values.get(PANES_BAR_KEY).and_then(Value::as_str)),
             opacity: number(PANES_OPACITY_KEY).map_or(1., |v| v.clamp(LEAST_OPACITY, 1.)),
+            blur: number(PANES_BLUR_KEY).map_or(0., |v| v.clamp(0., 1.)),
             vignette: number(VIGNETTE_KEY).map_or(0., |v| v.clamp(0., 1.)),
         }
     }
@@ -5391,14 +5395,14 @@ mod tests {
     fn look_settings_read_app_toml_words_as_app_config_swift_does() {
         let v = |j: Value| j.as_object().cloned().unwrap();
         let look = |j: Value| LookConfig::from_config(&v(j));
-        assert_eq!(look(serde_json::json!({})), LookConfig { bar: PaneBar::Hover, opacity: 1., vignette: 0. }, "app.toml's defaults");
+        assert_eq!(look(serde_json::json!({})), LookConfig { bar: PaneBar::Hover, opacity: 1., blur: 0., vignette: 0. }, "app.toml's defaults");
         assert_eq!(
-            look(serde_json::json!({"app.panes.bar": "hidden", "app.panes.opacity": 0.6, "app.vignette": 0.35})),
-            LookConfig { bar: PaneBar::Hidden, opacity: 0.6, vignette: 0.35 }
+            look(serde_json::json!({"app.panes.bar": "hidden", "app.panes.opacity": 0.6, "app.panes.blur": 0.25, "app.vignette": 0.35})),
+            LookConfig { bar: PaneBar::Hidden, opacity: 0.6, blur: 0.25, vignette: 0.35 }
         );
         assert_eq!(look(serde_json::json!({"app.panes.bar": "always"})).bar, PaneBar::Always);
-        let odd = look(serde_json::json!({"app.panes.bar": "sometimes", "app.panes.opacity": 0.01, "app.vignette": -2}));
-        assert_eq!(odd, LookConfig { bar: PaneBar::Hover, opacity: 0.1, vignette: 0. }, "another word, too see-through, below none");
+        let odd = look(serde_json::json!({"app.panes.bar": "sometimes", "app.panes.opacity": 0.01, "app.panes.blur": 3, "app.vignette": -2}));
+        assert_eq!(odd, LookConfig { bar: PaneBar::Hover, opacity: 0.1, blur: 1., vignette: 0. }, "another word, too see-through, past the most, below none");
         assert_eq!(look(serde_json::json!({"app.vignette": 4, "app.panes.opacity": "half"})), LookConfig { vignette: 1., ..Default::default() });
         assert_eq!(PaneBar::ALL.map(PaneBar::word), ["always", "hover", "hidden"]);
         assert_eq!(fixture().borrow().look_config().bar, PaneBar::Always, "the fixture's panels show their bars");

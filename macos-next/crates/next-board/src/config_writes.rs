@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::writes::Back;
 use crate::{
-    FixtureBoard, KEYS_PREFIX, LINKS_KEY, LinksOpen, LookConfig, MAC_UPDATES_KEY, OnExit, PANES_BAR_KEY, PANES_OPACITY_KEY, TERMINAL_ON_EXIT_KEY,
+    FixtureBoard, KEYS_PREFIX, LINKS_KEY, LinksOpen, LookConfig, MAC_UPDATES_KEY, OnExit, PANES_BAR_KEY, PANES_BLUR_KEY, PANES_OPACITY_KEY, TERMINAL_ON_EXIT_KEY,
     TERMINAL_OPACITY_KEY, TERMINAL_THEME_AUTO, TERMINAL_THEME_KEY, TODAY_KEY, TerminalConfig, VIGNETTE_KEY, today_from_config,
 };
 
@@ -82,6 +82,7 @@ impl Shown {
             TERMINAL_OPACITY_KEY => Value::from(self.terminal_config.opacity),
             PANES_BAR_KEY => Value::from(self.look_config.bar.word()),
             PANES_OPACITY_KEY => Value::from(self.look_config.opacity),
+            PANES_BLUR_KEY => Value::from(self.look_config.blur),
             VIGNETTE_KEY => Value::from(self.look_config.vignette),
             MAC_UPDATES_KEY => Value::from(self.mac_updates),
             crate::arranged::AGENTS_KEY => Value::from(self.panes_agents),
@@ -107,6 +108,7 @@ impl Shown {
             TERMINAL_OPACITY_KEY => self.terminal_config.opacity = read.terminal_config.opacity,
             PANES_BAR_KEY => self.look_config.bar = read.look_config.bar,
             PANES_OPACITY_KEY => self.look_config.opacity = read.look_config.opacity,
+            PANES_BLUR_KEY => self.look_config.blur = read.look_config.blur,
             VIGNETTE_KEY => self.look_config.vignette = read.look_config.vignette,
             MAC_UPDATES_KEY => self.mac_updates = read.mac_updates,
             crate::arranged::AGENTS_KEY => self.panes_agents = read.panes_agents,

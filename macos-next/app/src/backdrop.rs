@@ -4,27 +4,48 @@
 //!
 //! Read once at launch (the board's `app.backdrop.*` replaces them once the trial is kept), from the settings file's
 //! `[backdrop]` table, or from the environment, which wins:
-//! - `movie` / `POINTMAN_NEXT_BACKDROP=<movie>`: the file; unset or empty, the window is as it always was;
-//! - `blur` / `POINTMAN_NEXT_BACKDROP_BLUR=<points>`: a Gaussian blur of the picture, by Core Image (0, none, when unset).
+//! - `movie` / `POINTMAN_NEXT_BACKDROP=<movie>`: the file; unset or empty, the window is as it always was.
+//!
+//! How much it blurs is your Pane blur (`app.panes.blur`, built in beside Pane opacity), changed live: a Gaussian blur
+//! by Core Image, up to `MOST_BLUR` points.
 //!
 //! The player's layer sits in GPUI's own content view, below GPUI's Metal view, as GPUI puts its blur view
 //! (vendor/gpui window.rs `set_background_appearance`): AppKit composites the two, so GPUI draws as before.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+
+/// The blur's radius at Pane blur 100%, in points.
+pub const MOST_BLUR: f64 = 40.;
 
 /// The trial's settings, from the environment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Backdrop {
     pub movie: PathBuf,
-    pub blur: f64,
 }
 
-/// What `POINTMAN_NEXT_BACKDROP*` say: None when there's no movie.
-pub fn from(movie: Option<&str>, blur: Option<&str>) -> Option<Backdrop> {
+/// What `POINTMAN_NEXT_BACKDROP` says: None when there's no movie.
+pub fn from(movie: Option<&str>) -> Option<Backdrop> {
     let movie = movie.map(str::trim).filter(|m| !m.is_empty())?;
-    let blur = blur.and_then(|b| b.trim().parse::<f64>().ok()).unwrap_or(0.).max(0.);
-    Some(Backdrop { movie: PathBuf::from(movie), blur })
+    Some(Backdrop { movie: PathBuf::from(movie) })
+}
+
+/// Pane blur (0 to 1) as the blur's radius in points.
+pub fn radius(blur: f64) -> f64 {
+    blur.clamp(0., 1.) * MOST_BLUR
+}
+
+thread_local! {
+    /// the radius your Pane blur asks for, and the one the layer has (None: not yet set on it)
+    static WANT: Cell<f64> = const { Cell::new(0.) };
+    static HAS: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
+/// Your Pane blur, now or as it changes: the movie's layer takes it at once, or when it's made.
+pub fn set_blur(blur: f64) {
+    WANT.with(|w| w.set(radius(blur)));
+    apply_blur();
 }
 
 /// This launch's backdrop, if it has one.
@@ -38,10 +59,7 @@ pub fn current() -> Option<&'static Backdrop> {
         let v = |env: &str, key: &str| {
             std::env::var(env).ok().or_else(|| file.as_ref()?.get(key).map(|v| v.as_str().map_or(v.to_string(), str::to_string)))
         };
-        from(
-            v("POINTMAN_NEXT_BACKDROP", "movie").as_deref(),
-            v("POINTMAN_NEXT_BACKDROP_BLUR", "blur").as_deref(),
-        )
+        from(v("POINTMAN_NEXT_BACKDROP", "movie").as_deref())
     })
     .as_ref()
 }
@@ -53,14 +71,13 @@ pub fn sky_opacity(panes: f64) -> f32 {
 
 #[cfg(target_os = "macos")]
 pub fn attach(window: &mut gpui::Window) {
+    use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{MainThreadMarker, msg_send};
     use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSWindowOrderingMode};
     use objc2_av_foundation::{
         AVLayerVideoGravityResizeAspectFill, AVPlayerItem, AVPlayerLayer, AVPlayerLooper, AVQueuePlayer,
     };
-    use objc2_foundation::{NSArray, NSNumber, NSString, NSURL};
+    use objc2_foundation::{NSArray, NSString, NSURL};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::cell::RefCell;
 
@@ -96,28 +113,54 @@ pub fn attach(window: &mut gpui::Window) {
         let view = NSView::initWithFrame(m.alloc(), content.bounds());
         view.setLayer(Some(&layer));
         view.setWantsLayer(true);
-        if b.blur > 0. {
-            view.setLayerUsesCoreImageFilters(true);
-            if let Some(cls) = AnyClass::get(c"CIFilter") {
-                let name = NSString::from_str("CIGaussianBlur");
-                let f: Option<Retained<AnyObject>> = msg_send![cls, filterWithName: &*name];
-                if let Some(f) = f {
-                    let r = NSNumber::new_f64(b.blur);
-                    let key = NSString::from_str("inputRadius");
-                    let _: () = msg_send![&*f, setValue: &*r, forKey: &*key];
-                    layer.setFilters(Some(&NSArray::from_retained_slice(&[f])));
-                }
-            }
-        }
+        view.setLayerUsesCoreImageFilters(true);
+        LAYER.with(|l| *l.borrow_mut() = Some(layer.clone()));
         view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(&gpui_view));
         player.play();
         KEPT.with(|k| *k.borrow_mut() = Some((player, looper, view)));
     }
+    apply_blur();
+}
+
+/// The movie's layer gets the radius your Pane blur asks for, when it differs from the one it has.
+#[cfg(target_os = "macos")]
+fn apply_blur() {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::msg_send;
+    use objc2_foundation::{NSArray, NSNumber, NSString};
+
+    let want = WANT.with(Cell::get);
+    if HAS.with(Cell::get) == Some(want) {
+        return;
+    }
+    let Some(layer) = LAYER.with(|l| l.borrow().clone()) else { return };
+    unsafe {
+        if want <= 0. {
+            layer.setFilters(None);
+        } else {
+            let Some(cls) = AnyClass::get(c"CIFilter") else { return };
+            let f: Option<Retained<AnyObject>> = msg_send![cls, filterWithName: &*NSString::from_str("CIGaussianBlur")];
+            let Some(f) = f else { return };
+            let _: () = msg_send![&*f, setValue: &*NSNumber::new_f64(want), forKey: &*NSString::from_str("inputRadius")];
+            layer.setFilters(Some(&NSArray::from_retained_slice(&[f])));
+        }
+    }
+    HAS.with(|h| h.set(Some(want)));
 }
 
 #[cfg(not(target_os = "macos"))]
+fn apply_blur() {}
+
+#[cfg(not(target_os = "macos"))]
 pub fn attach(_: &mut gpui::Window) {}
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// the movie's layer, which the blur goes on
+    static LAYER: std::cell::RefCell<Option<objc2::rc::Retained<objc2_av_foundation::AVPlayerLayer>>> = const { std::cell::RefCell::new(None) };
+}
 
 #[cfg(test)]
 mod tests {
@@ -125,14 +168,14 @@ mod tests {
 
     #[test]
     fn no_movie_is_no_backdrop() {
-        assert_eq!(from(None, Some("4")), None);
-        assert_eq!(from(Some("  "), None), None);
+        assert_eq!(from(None), None);
+        assert_eq!(from(Some("  ")), None);
+        assert_eq!(from(Some("/m.mp4")), Some(Backdrop { movie: PathBuf::from("/m.mp4") }));
     }
 
     #[test]
-    fn a_movie_takes_the_defaults_and_clamps() {
-        assert_eq!(from(Some("/m.mp4"), None).unwrap().blur, 0.);
-        assert_eq!(from(Some("/m.mp4"), Some("-2")).unwrap().blur, 0.);
-        assert_eq!(from(Some("/m.mp4"), Some("12")).unwrap().blur, 12.);
+    fn pane_blur_is_a_radius_up_to_the_most() {
+        assert_eq!((radius(0.), radius(0.5), radius(1.)), (0., 20., MOST_BLUR));
+        assert_eq!((radius(-1.), radius(3.)), (0., MOST_BLUR), "kept to 0–1");
     }
 }

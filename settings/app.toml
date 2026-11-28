@@ -58,6 +58,15 @@ max = 1.0
 default = 1.0
 doc = "How solid every pane's background is, from 0.1 to 1: lower lets the theme's sky show through. What's in the pane stays solid."
 
+# James, ambient thread [80607]: transparency and blur are built in; the ambient extension's movie behind the window uses them
+[[setting]]
+key = "app.panes.blur"
+type = "number"
+min = 0.0
+max = 1.0
+default = 0.0
+doc = "How much a movie behind the window (ambient's) blurs, from 0 (sharp) to 1 (strongly): it shows through panes below 100% Pane opacity."
+
 [[setting]]
 key = "app.panes.terminal.opacity"
 type = "number"

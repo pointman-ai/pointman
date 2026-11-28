@@ -129,6 +129,7 @@ its own. The devices from before this got theirs once from their names.
 | `app.panes.blocked` | a list of handles | `[]` | Agents that may not, even while `app.panes.agents` is on |
 | `app.links.open` | `pane`, `browser` | `pane` | Where web links open: in a pane beside the thread, where agents also open web pages to show you (`open_pane(page=)`); or in your default browser, and agents post the link instead |
 | `app.panes.opacity` | a number, 0.1 to 1 | `1` | How solid every pane's background is: lower lets the theme's sky show through (what's in the pane stays solid) |
+| `app.panes.blur` | a number, 0 to 1 | `0` | How much a movie behind the window (ambient's) blurs: 0 sharp, 1 strongly; it shows through panes below 100% opacity |
 | `app.panes.terminal.opacity` | a number, 0.1 to 1 | `1` | How solid a terminal pane's background is: lower shows the sky behind the text |
 | `app.panes.terminal.theme` | `auto`, or a theme's id | `auto` | Whose colours terminals take: the Pointman theme showing, or a theme's own `[terminal]`, a built-in one like `miami` or one of yours |
 | `app.vignette` | a number, 0 to 1 | `0` | How strongly the background darkens toward the window's edges, to black at 1 (for VR or AR glasses: no edges, just panels floating). Only the theme's sky and scene; panels, cards and text stay as they are |

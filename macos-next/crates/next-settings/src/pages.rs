@@ -125,6 +125,7 @@ pub const ITEMS: &[Item] = &[
     item("appearance.vignette", "Vignette", Appearance, "edges dark glasses vr ar app.vignette"),
     item("appearance.pane-bar", "Pane bar", Appearance, "panes title buttons hover hidden app.panes.bar"),
     item("appearance.pane-opacity", "Pane opacity", Appearance, "transparent see-through glass app.panes.opacity"),
+    item("appearance.pane-blur", "Pane blur", Appearance, "blur frosted movie ambient backdrop app.panes.blur"),
     // the Mac's Keys › Reply box (SettingsPages.swift `vim`)
     item("keys.vim", "Vim keys in the reply box", Keys, "vim reply box compose normal insert visual mode modal editing compose.vim"),
     item("keys.actions", "Keyboard shortcuts", Keys, "keys bindings shortcuts rebind hotkeys record app.keys"),
