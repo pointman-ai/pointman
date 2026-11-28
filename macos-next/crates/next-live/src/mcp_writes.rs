@@ -218,7 +218,9 @@ mod tests {
                                    "headers": {"Authorization": "secret:LINEAR_TOKEN"}}}],
                     "linked": {"members": [{"id": "mem_5", "handle": "velocity", "name": "Velocity"}]}})),
                 ("GET", "/v1/workspaces/ws_1/extensions") => (200, json!({"extensions": [
-                    {"id": "github", "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_CORE", "state": "STATE_READY"}],
+                    {"id": "github", "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_CORE", "state": "STATE_READY",
+                     "panes": [{"id": "view", "title": "GitHub", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK", "OPENS_MENU"]},
+                               {"id": "pr", "title": "Pull request", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"]}]}],
                     "page": {"next": "p2"}})),
                 (_, r) if r.contains("/mcp-servers") => {
                     std::thread::sleep(Duration::from_millis(150));
@@ -255,6 +257,9 @@ mod tests {
     fn the_extensions_load_with_everything_every_page_their_agents_by_handle() {
         let (b, seen, _) = board("ROLE_OWNER");
         assert_eq!(ids(&b), ["github", "linear"], "both pages");
+        // VEL-203: What goes here?'s rows from core's list: GitHub's pane picked by hand, not the one a link opens
+        let menu: Vec<(String, String)> = next_board::extensions::menu_panes(&b.extensions()).into_iter().map(|p| (p.extension, p.title)).collect();
+        assert_eq!(menu, [("github".to_string(), "GitHub".to_string())]);
         let linear = b.extensions().into_iter().find(|e| e.id == "linear").unwrap();
         assert_eq!(linear.agents[0].name, "velocity", "named from linked");
         let d = McpDraft::of(&linear).unwrap();

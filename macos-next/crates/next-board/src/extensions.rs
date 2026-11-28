@@ -241,6 +241,44 @@ pub fn on_machines(e: &Extension) -> Vec<OnMachine> {
     out
 }
 
+/// A pane an extension declares that's picked by hand, with no target (its manifest's `opens` has "menu"), as What
+/// goes here? lists it (VEL-203; Swift's ExtensionPanes.MenuPane).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuPane {
+    pub extension: String,
+    pub pane: String,
+    pub title: String,
+}
+
+impl MenuPane {
+    /// The spec it opens as, Swift's `.ext(extension, open: pane, target: [:])`: no machine, so core opens it where a
+    /// node runs the extension.
+    pub fn spec(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut s = serde_json::Map::new();
+        s.insert("extension".into(), self.extension.clone().into());
+        s.insert("open".into(), self.pane.clone().into());
+        s.insert("target".into(), serde_json::Value::Object(Default::default()));
+        s
+    }
+}
+
+/// Each pane picked by hand that the extensions running now declare (in core, or on a node that says it's running), in
+/// the list's order. Rota's accounts aren't one: What goes here? has them as a kind of its own (Swift's listedNatively).
+pub fn menu_panes(list: &[Extension]) -> Vec<MenuPane> {
+    use pb::package::pane::Opens::OPENS_MENU;
+    let runs = |e: &Extension| runs_in_core(e) || e.nodes.iter().any(|n| n.state.as_deref() == Some("running"));
+    let mut out = vec![];
+    for e in list.iter().filter(|e| runs(e)) {
+        for p in e.panes.iter().filter(|p| p.opens.iter().any(|o| o.as_known() == Some(OPENS_MENU))) {
+            if (e.id.as_str(), p.id.as_str()) != ("rota", "accounts") {
+                let title = if p.title.is_empty() { p.id.clone() } else { p.title.clone() };
+                out.push(MenuPane { extension: e.id.clone(), pane: p.id.clone(), title });
+            }
+        }
+    }
+    out
+}
+
 /// Whether version `a` comes before `b`, part by part as numbers ("0.9.0" before "0.10.0"); a prerelease before its
 /// release. Something that isn't a version comes before nothing (Marketplace.older).
 pub fn older(a: &str, b: &str) -> bool {
@@ -369,6 +407,27 @@ mod tests {
 
     fn on(machine: &str, state: &str, version: &str) -> serde_json::Value {
         json!({"node": {"id": "node_1"}, "machine": {"name": machine}, "state": state, "version": version})
+    }
+
+    #[test]
+    fn the_panes_picked_by_hand_are_those_the_running_extensions_declare() {
+        let pane = |id: &str, title: &str, opens: &[&str]| json!({"id": id, "title": title, "opens": opens});
+        let list = [
+            ext(json!({"id": "screen", "nodes": [on("mac-m4", "running", "0.6.0")], "panes": [pane("live", "Screen", &["OPENS_MENU", "OPENS_COMMAND"])]})),
+            // opened only for something (a link, a command's target): not picked by hand
+            ext(json!({"id": "linear", "nodes": [on("mac-m4", "running", "0.8.0")], "panes": [pane("board", "Linear", &["OPENS_COMMAND"])]})),
+            // rota's accounts are the Rota kind; its other panes are its own rows
+            ext(json!({"id": "rota", "nodes": [on("nixos", "running", "0.17.1")],
+                       "panes": [pane("accounts", "Rota", &["OPENS_MENU"]), pane("board", "Rota board", &["OPENS_MENU"])]})),
+            // no node runs it now
+            ext(json!({"id": "cam", "nodes": [on("mac-m4", "off", "0.4.0")], "panes": [pane("live", "Camera", &["OPENS_MENU"])]})),
+            ext(json!({"id": "trace", "runsIn": "RUNS_IN_CORE", "panes": [pane("trace", "Trace", &["OPENS_MENU"]), pane("live", "", &["OPENS_MENU"])]})),
+        ];
+        let got: Vec<(String, String, String)> = menu_panes(&list).into_iter().map(|p| (p.extension, p.pane, p.title)).collect();
+        let want = [("screen", "live", "Screen"), ("rota", "board", "Rota board"), ("trace", "trace", "Trace"), ("trace", "live", "live")];
+        assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
+        let spec = menu_panes(&list)[0].spec();
+        assert_eq!(serde_json::Value::Object(spec), json!({"extension": "screen", "open": "live", "target": {}}), "no machine: core picks one that runs it");
     }
 
     #[test]
