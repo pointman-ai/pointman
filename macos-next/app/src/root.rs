@@ -1068,7 +1068,7 @@ impl Root {
     pub(crate) fn post_link(&self, channel: &str, post: &str) -> String {
         // its own channel, not the one it shows in here (VEL-207: a link copied there named another)
         let b = self.board.borrow();
-        let own = b.post_channel(post);
+        let own = b.post_own_channel(post);
         links::post(own.as_deref().unwrap_or(channel), post, b.post_in_thread(post).as_deref())
     }
 
@@ -4749,6 +4749,7 @@ mod tests {
     #[gpui::test]
     fn a_side_thread_names_its_first_posts_own_channel(cx: &mut TestAppContext) {
         use next_board::Board as _;
+        cx.update(|cx| next_theme::install(cx, "night"));
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let (own, root_post, other) = {
             let mut b = fixture.borrow_mut();

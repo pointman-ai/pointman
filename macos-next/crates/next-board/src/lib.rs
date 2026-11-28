@@ -1255,6 +1255,11 @@ pub trait Board {
     fn post_channel(&self, _post: &str) -> Option<String> {
         None
     }
+    /// the channel core says a post is in (`Post.channel`), once the board has the post; None when it hasn't, or core
+    /// didn't say: never the list it was found in, which can be another channel's (VEL-207)
+    fn post_own_channel(&self, _post: &str) -> Option<String> {
+        None
+    }
     /// the post whose side thread a post is in, once the board knows the post (GetPost's `in_thread`); None: in its
     /// thread's main stream, or not known yet
     fn post_in_thread(&self, _post: &str) -> Option<String> {
@@ -4019,12 +4024,15 @@ impl Board for FixtureBoard {
     }
 
     fn post_channel(&self, post: &str) -> Option<String> {
-        // its own channel first, as core says it (VEL-207), then the list it's in
         self.posts
             .iter()
-            .find_map(|(t, ps)| ps.iter().find(|p| p.id == post).map(|p| (t, p)))
-            .map(|(t, p)| p.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| t.clone()))
+            .find(|(_, ps)| ps.iter().any(|p| p.id == post))
+            .map(|(t, _)| t.clone())
             .or_else(|| self.sides.iter().find(|(_, _, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _, _)| t.clone()))
+    }
+
+    fn post_own_channel(&self, post: &str) -> Option<String> {
+        self.posts.iter().flat_map(|(_, ps)| ps.iter()).chain(self.sides.iter().flat_map(|(_, _, ps)| ps.iter())).find(|p| p.id == post).and_then(own_channel)
     }
 
     fn post_in_thread(&self, post: &str) -> Option<String> {
@@ -4826,6 +4834,11 @@ pub fn is_dm(c: &Channel) -> bool {
     c.kind.to_i32() == 2
 }
 
+/// The channel core says a post is in (`Post.channel`), when it says one.
+pub fn own_channel(p: &Post) -> Option<String> {
+    p.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty())
+}
+
 /// A post's text, for a row and the accessibility tree: its text blocks, and a word for the others.
 pub fn post_text(p: &Post) -> String {
     use crate::types::pointman::v1::__buffa::oneof::block::Family as F;
@@ -4877,7 +4890,7 @@ mod tests {
         let list = list.clone();
         std::sync::Arc::make_mut(ps).push(shown);
         assert_ne!(list, "ch_607");
-        assert_eq!(b.post_channel("post_990001").as_deref(), Some("ch_607"), "its own, not {list}'s");
+        assert_eq!(b.post_own_channel("post_990001").as_deref(), Some("ch_607"), "its own, not {list}'s");
     }
     use super::*;
 

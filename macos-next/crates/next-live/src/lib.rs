@@ -2744,10 +2744,8 @@ impl Board for LiveBoard {
     fn post_channel(&self, post: &str) -> Option<String> {
         {
             let st = self.shared.state.lock().unwrap();
-            // the channel core says it's in, before the list it was found in: a post can show in another (VEL-207)
-            if let Some((t, p)) = st.posts.iter().find_map(|(t, ps)| ps.iter().find(|p| p.id == post).map(|p| (t, p))) {
-                let own = p.channel.as_option().map(|c| c.id.clone()).filter(|c| !c.is_empty());
-                return Some(own.unwrap_or_else(|| t.clone()));
+            if let Some((t, _)) = st.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)) {
+                return Some(t.clone());
             }
             if let Some(known) = st.post_threads.get(post) {
                 return known.clone();
@@ -2755,6 +2753,12 @@ impl Board for LiveBoard {
         }
         self.shared.want_once(Want::PostThread(post.to_string()));
         None
+    }
+
+    fn post_own_channel(&self, post: &str) -> Option<String> {
+        let st = self.shared.state.lock().unwrap();
+        let lists = st.posts.values().chain(st.sides.values().map(|s| &s.posts));
+        lists.flat_map(|ps| ps.iter()).find(|p| p.id == post).and_then(next_board::own_channel)
     }
 
     fn post_in_thread(&self, post: &str) -> Option<String> {
