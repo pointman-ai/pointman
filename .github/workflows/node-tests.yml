@@ -1,0 +1,161 @@
+# The node's tests on Blacksmith's Mac runners on each push that touches the node: every test target, as the release's
+# push checks run them, each test executable run directly (cargo test re-links the node binary, and a new binary's
+# first launch on macOS takes seconds, past some tests' timeouts). Sets pointman/node-tests on the commit, as
+# core-suite.yml sets pointman/core-suite: a release only looks it up.
+name: node tests
+run-name: node tests ${{ inputs.sha || github.sha }}
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'node/**'
+      - 'crates/**'
+      - 'proto/**'
+      - 'keys/**'
+      - 'themes/**'
+      - 'settings/**'
+      - 'src/messageboard/extensions/sdk/**'
+      - 'src/pointman/descriptors.pb'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/node-tests.yml'
+      - '.github/scripts/node_tests_verdict.py'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the full commit to test
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  SHARDS: 0 1 2 3 4 5
+  # the test file whose tests, run together, stop a Blacksmith Mac answering (MB-1003; each passes alone): it runs in its
+  # own job, `alone`, capped at 10 minutes
+  ALONE: termkeep
+
+concurrency:
+  group: node-tests-${{ github.event_name == 'push' && github.ref || inputs.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  tests:
+    if: github.event.deleted != true
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: ${{ matrix.shard == 'alone' && 10 || 60 }}
+    # every sixth test file, side by side: a shard whose runner stops answering loses only its own files' log
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, alone]
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      # some tests run core's own Python (proto/tools, the e2e scripts) through uv, and some make media with ffmpeg
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: command -v ffmpeg || brew install ffmpeg
+      - run: cargo --version
+        working-directory: node
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: node -> target
+      - name: build
+        working-directory: node
+        run: |
+          cargo test --no-run --locked --tests --message-format=json > "$RUNNER_TEMP/build.json"
+          target/debug/pointman --version
+      # a step past its timeout fails the job (and sets failure); the job's own timeout would cancel it and set nothing
+      - name: tests
+        working-directory: node
+        timeout-minutes: 45
+        run: |
+          set +e +o pipefail     # every file runs, whatever one before it did
+          exes=$(python3 -c 'import json,sys
+          for l in sys.stdin:
+              m = json.loads(l)
+              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]: print(m["executable"])' < "$RUNNER_TEMP/build.json" | sort)
+          if [ "${{ matrix.shard }}" = alone ]; then exes=$(echo "$exes" | grep "/$ALONE-[0-9a-f]*\$")
+          else exes=$(echo "$exes" | grep -v "/$ALONE-[0-9a-f]*\$" | awk 'NR % 6 == ${{ matrix.shard }}'); fi
+          [ -n "$exes" ] || { echo "the build made no test executables"; exit 2; }
+          logs="$RUNNER_TEMP/logs"; mkdir -p "$logs"
+          for t in $exes; do
+            name=$(basename "$t"); name=${name%-*}
+            echo "== $name"
+            start=$(date +%s)
+            # at most 10 minutes a file (alarm outlives exec), its output shown as it comes; into a file, not a pipe, so a
+            # process a test leaves behind can't hold the loop
+            : > "$logs/$name.log"; tail -f "$logs/$name.log" & shown=$!
+            perl -e 'alarm shift; exec @ARGV' 600 "$t" > "$logs/$name.log" 2>&1; rc=$?
+            sleep 1; kill $shown
+            took=$(( $(date +%s) - start ))
+            grep -q '^test result: ' "$logs/$name.log" || [ $rc -eq 0 ] || echo "== $name stopped before its test result (exit $rc)"
+            echo "== $name: exit $rc in $took s, $(memory_pressure | tail -1)"
+            printf '%s\t%s\t%s\n' "$name" $rc $took >> "$logs/files.tsv"
+          done
+          # the result job judges the failures against node/tests/known_failures.toml; this shard only says it finished
+          { echo "| file | exit | s |"; echo "|---|---|---|"; tr '\t' '|' < "$logs/files.tsv" | sed 's/^/|/; s/$/|/'
+            echo; grep -h ' \.\.\. FAILED$' "$logs"/*.log | sort -u | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -h ' \.\.\. FAILED$' "$logs"/*.log | sort -u
+          true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-test-logs-${{ matrix.shard }}
+          path: ${{ runner.temp }}/logs
+
+  # pointman/node-tests as a commit status, pending while this runs
+  pending:
+    if: github.event.deleted != true
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }} -f state=pending -f context=pointman/node-tests
+          -f description="running" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  result:
+    # a cancelled run sets failure too: a runner that stops answering ends as cancelled at the job's timeout, and pending
+    # would stay on the commit for good
+    if: always() && github.event.deleted != true
+    needs: [tests, pending]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          sparse-checkout: |
+            .github/scripts
+            node/tests/known_failures.toml
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: node-test-logs-*
+          path: ${{ runner.temp }}/shards
+      - id: verdict
+        run: python3 .github/scripts/node_tests_verdict.py "$RUNNER_TEMP/shards" node/tests/known_failures.toml "$SHARDS" "$ALONE"
+      - if: always()
+        run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }}
+          -f state=${{ steps.verdict.outputs.state || 'failure' }} -f context=pointman/node-tests
+          -f description="$SAID" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAID: "${{ steps.verdict.outputs.description || 'node tests: the result could not be judged' }}"
