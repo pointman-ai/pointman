@@ -341,7 +341,7 @@ impl Root {
     }
 
     /// How a panel holds its thread and side thread: side by side when it's wide enough, else one over the other.
-    fn side_axis(&self, tile: TileId) -> Axis {
+    pub(super) fn side_axis(&self, tile: TileId) -> Axis {
         // the room as the split last measured it (the window's rects are forgotten before each frame draws)
         let width = self.panels.key_of(tile).and_then(|k| self.panels.inside.get(&k)).map(|s| s.room.get()).unwrap_or(WIDE);
         if width >= WIDE { Axis::H } else { Axis::V }
@@ -619,6 +619,9 @@ impl Root {
                     r.go_side_root(window, cx);
                 }))
         });
+        // beside the thread in a lone panel, its top right is the panel's: rounded as the panel is (VEL-202; GPUI's mask
+        // is square, so a square corner would paint past it)
+        let corner = inside && self.panels.count() == 1 && self.side_axis(tile) == Axis::H;
         let header = div()
             .relative()
             .flex()
@@ -627,6 +630,7 @@ impl Root {
             .px(pt(Space::L))
             .pt(pt(Space::M))
             .pb(pt(Space::S))
+            .when(corner, |d| d.rounded_tr(pt(Radius::CARD)))
             .bg(p.top)
             .child(track(&self.rects, base + S_HEADER))
             .child(top)

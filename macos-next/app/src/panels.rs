@@ -1458,8 +1458,13 @@ impl Root {
             let card = self.instructions_element(tile, 0., cx);
             let thread = if self.posts_thread.is_none() { self.no_thread(cx) } else { thread };
             // no bar: the thread's own header names it (VEL-75)
+            // its header's top corners the panel's: its right one is the divider's while a side thread is beside it
+            let beside = self.panels.key_of(tile).is_some_and(|k| self.panels.inside.contains_key(&k)) && self.side_axis(tile) == Axis::H;
             if let Some(v) = self.posts_view.clone() {
-                v.update(cx, |v, _| v.set_header_in_draw(true));
+                v.update(cx, |v, _| {
+                    v.set_header_in_draw(true);
+                    v.set_header_corners(true, !beside);
+                });
             }
             // a side thread open inside it: the two halves
             let thread = match self.panels.key_of(tile).and_then(|k| self.panels.inside.get(&k)) {
