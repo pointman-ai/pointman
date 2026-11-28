@@ -65,6 +65,8 @@ jobs:
           key: spm-${{ hashFiles('ios/MessageBoard.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: tests
         run: |
+          # the look tests' pictures (TODAY_LOOK_DIR in the tests), kept with the log
+          export TEST_RUNNER_TODAY_LOOK_DIR="$RUNNER_TEMP/looks"
           xcodebuild test -project ios/MessageBoard.xcodeproj -scheme MessageBoard -destination "id=$SIM" \
             -derivedDataPath "$RUNNER_TEMP/dd" -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" \
             $(printf -- '-only-testing:MessageBoardTests/%s ' $CLASSES) > "$RUNNER_TEMP/ios.log" 2>&1; rc=$?
@@ -77,7 +79,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-log
-          path: ${{ runner.temp }}/ios.log
+          path: |
+            ${{ runner.temp }}/ios.log
+            ${{ runner.temp }}/looks
 
   # pointman/app-tests as a commit status, pending while this runs
   pending:
