@@ -753,12 +753,27 @@ impl gpui::Render for Host {
 struct SettingsCase {
     name: &'static str,
     set: fn(&Entity<next_settings::SettingsView>, &mut VisualTestContext),
+    /// the board it opens on: the fixture's, or one with an extension's own page (EXT-190)
+    board: fn() -> next_board::SharedBoard,
+}
+
+/// EXT-190: the fixture with an extension installed whose page has a field of its own (ambient's movie).
+fn with_extension_page() -> next_board::SharedBoard {
+    let mut f = next_board::FixtureBoard::new();
+    let ambient = serde_json::json!({
+        "id": "ambient", "name": "Ambient", "version": "0.1.0", "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_NODE",
+        "state": "STATE_READY",
+        "settings": {"type": "object", "properties": {"movie": {"type": "string", "title": "Movie"}}},
+        "settingsPage": {"title": "Ambient", "keys": ["app.panes.blur", "movie"]}
+    });
+    f.extensions.push(serde_json::from_value(ambient).expect("an extension"));
+    std::rc::Rc::new(std::cell::RefCell::new(f))
 }
 
 fn settings_cases() -> Vec<SettingsCase> {
     vec![
-        SettingsCase { name: "Settings as it opens", set: |_, _| {} },
-        SettingsCase { name: "Settings: Add MCP Server", set: |v, cx| add_mcp_server(v, cx) },
+        SettingsCase { name: "Settings as it opens", set: |_, _| {}, board: next_board::fixture },
+        SettingsCase { name: "Settings: Add MCP Server", set: |v, cx| add_mcp_server(v, cx), board: next_board::fixture },
         SettingsCase {
             // ↩ on its Name: the row's field has the keys
             name: "Settings: Add MCP Server, typing its Name",
@@ -767,6 +782,7 @@ fn settings_cases() -> Vec<SettingsCase> {
                 cx.simulate_keystrokes("enter");
                 draw(cx);
             },
+            board: next_board::fixture,
         },
         SettingsCase {
             // Signs in with: A header (→), then ↩ on the header's secret: New Secret…, the keys in its value
@@ -782,6 +798,23 @@ fn settings_cases() -> Vec<SettingsCase> {
                     }
                 }
             },
+            board: next_board::fixture,
+        },
+        SettingsCase {
+            // EXT-190: an extension's own page, ↩ on its Movie: the row's field has the keys
+            name: "Settings: an extension's page, typing its Movie",
+            set: |v, cx| {
+                v.update(cx, |v, cx| {
+                    v.open_page(next_settings::pages::Page::Extension(0), cx);
+                    v.enter_page(cx);
+                });
+                draw(cx);
+                if settings_stop(v, cx, "ext.ambient.movie") {
+                    cx.simulate_keystrokes("enter");
+                    draw(cx);
+                }
+            },
+            board: with_extension_page,
         },
     ]
 }
@@ -815,9 +848,10 @@ fn settings_window<'a>(
 ) -> (Entity<next_settings::SettingsView>, &'a mut VisualTestContext, Vec<Entity<TextInput>>) {
     let before: HashSet<EntityId> = cx.update(|cx| text_input::made(cx).iter().map(|i| i.entity_id()).collect());
     let file = std::env::temp_dir().join(format!("next-typing-sweep-{}.toml", std::process::id()));
+    let board = case.board;
     let (host, vcx) = cx.add_window_view(move |window, cx| {
         next_ui::a11y::attach_untethered(window, cx, "Settings");
-        Host(next_settings::view_with(next_board::fixture(), file, cx).into())
+        Host(next_settings::view_with(board(), file, cx).into())
     });
     vcx.simulate_resize(gpui::size(px(880.), px(720.)));
     draw(vcx);
@@ -850,7 +884,7 @@ fn shown_inputs(vcx: &mut VisualTestContext, before: &HashSet<EntityId>) -> Vec<
 /// How many inputs each layout shows, so a field that stops being drawn fails here by its layout's name (VEL-193: ten
 /// layouts lost the ⌘K bar and the sweep only typed less). Several panels on a channel have the bar's button, not its
 /// field. A layout that gains or loses an input changes its number here.
-const SHOWS: [(&str, usize); 33] = [
+const SHOWS: [(&str, usize); 34] = [
     ("a thread alone", 2),
     ("a thread with a side thread open in it", 3),
     ("a thread beside a thread", 2),
@@ -884,6 +918,7 @@ const SHOWS: [(&str, usize); 33] = [
     ("Settings: Add MCP Server", 1),
     ("Settings: Add MCP Server, typing its Name", 2),
     ("Settings: Add MCP Server, New Secret… for its header", 2),
+    ("Settings: an extension's page, typing its Movie", 2),
 ];
 
 /// A terminal panel runs a shell: the Mac's (`cases`).
