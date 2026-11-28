@@ -1,0 +1,119 @@
+# The node's tests on Blacksmith's Mac runners on each push that touches the node: every test target, as the release's
+# push checks run them, each test executable run directly (cargo test re-links the node binary, and a new binary's
+# first launch on macOS takes seconds, past some tests' timeouts). Sets pointman/node-tests on the commit, as
+# core-suite.yml sets pointman/core-suite: a release only looks it up.
+name: node tests
+run-name: node tests ${{ inputs.sha || github.sha }}
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'node/**'
+      - 'crates/**'
+      - 'proto/**'
+      - 'keys/**'
+      - 'themes/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/node-tests.yml'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the full commit to test
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  HOMEBREW_NO_AUTO_UPDATE: 1
+
+concurrency:
+  group: node-tests-${{ github.event_name == 'push' && github.ref || inputs.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  tests:
+    if: github.event.deleted != true
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      # some tests run core's own Python (proto/tools, the e2e scripts) through uv, and some make media with ffmpeg
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: command -v ffmpeg || brew install ffmpeg
+      - run: cargo --version
+        working-directory: node
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: node -> target
+      - name: build
+        working-directory: node
+        run: |
+          cargo test --no-run --locked --tests --message-format=json > "$RUNNER_TEMP/build.json"
+          target/debug/pointman --version
+      - name: tests
+        working-directory: node
+        run: |
+          set +e +o pipefail     # every file runs, whatever one before it did
+          exes=$(python3 -c 'import json,sys
+          for l in sys.stdin:
+              m = json.loads(l)
+              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]: print(m["executable"])' < "$RUNNER_TEMP/build.json")
+          [ -n "$exes" ] || { echo "the build made no test executables"; exit 2; }
+          failed=0
+          for t in $exes; do
+            name=$(basename "$t"); name=${name%-*}
+            echo "::group::$name"
+            start=$(date +%s)
+            perl -e 'alarm shift; exec @ARGV' 900 "$t" > "$RUNNER_TEMP/$name.log" 2>&1; rc=$?
+            cat "$RUNNER_TEMP/$name.log"
+            echo "::endgroup::"
+            took=$(( $(date +%s) - start ))
+            grep -q '^test result: ' "$RUNNER_TEMP/$name.log" || [ $rc -eq 0 ] || echo "$name stopped before its test result (exit $rc)"
+            echo "$name: exit $rc in $took s"
+            echo "| $name | $rc | $took |" >> "$RUNNER_TEMP/times.md"
+            [ $rc -eq 0 ] || failed=$((failed + 1))
+          done
+          { echo "### $failed test files failed"; echo; grep -h ' \.\.\. FAILED$' "$RUNNER_TEMP"/*.log | sort -u | sed 's/^/- /'
+            echo; echo "| file | exit | s |"; echo "|---|---|---|"; cat "$RUNNER_TEMP/times.md"; } >> "$GITHUB_STEP_SUMMARY"
+          grep -h ' \.\.\. FAILED$' "$RUNNER_TEMP"/*.log | sort -u
+          [ $failed -eq 0 ]
+
+  # pointman/node-tests as a commit status, pending while this runs
+  pending:
+    if: github.event.deleted != true
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }} -f state=pending -f context=pointman/node-tests
+          -f description="running" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  result:
+    if: always() && github.event.deleted != true && needs.tests.result != 'cancelled'   # an old head's cancelled run sets nothing
+    needs: [tests, pending]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }}
+          -f state=${{ needs.tests.result == 'success' && 'success' || 'failure' }} -f context=pointman/node-tests
+          -f description="node tests ${{ needs.tests.result }}" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
