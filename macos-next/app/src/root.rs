@@ -4744,7 +4744,6 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(from + 1), "j: down its posts");
     }
 
-    /// And a side thread inside its panel stays with it, with the keys: J and K step through its posts.
     /// VEL-207 (James [80945]): a side thread opened with another channel than its first post's (a link copied where it
     /// showed, a mention, an Inbox row) names its post's own channel: its header said "in nic" over Bug megathread's post.
     #[gpui::test]
@@ -4773,6 +4772,7 @@ mod tests {
         assert!(link.starts_with("pointman://channel/28818"), "{link}");
     }
 
+    /// And a side thread inside its panel stays with it, with the keys: J and K step through its posts.
     #[gpui::test]
     fn a_side_thread_stays_open_in_a_thread_read_in_the_inbox(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));

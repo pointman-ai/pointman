@@ -4866,6 +4866,19 @@ pub fn stored_preview(p: &Post) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// VEL-207 (cairn's review): a post shown in another channel's list (James's, in nic's) names the channel core gives
+    /// it, not the list's.
+    #[test]
+    fn a_posts_channel_is_its_own_not_the_list_its_in() {
+        let mut b = FixtureBoard::new();
+        let shown: Post = serde_json::from_value(serde_json::json!({"id": "post_990001", "channel": {"id": "ch_607"}, "blocks": []})).unwrap();
+        let (list, ps) = b.posts.first_mut().expect("a channel's list");
+        let list = list.clone();
+        std::sync::Arc::make_mut(ps).push(shown);
+        assert_ne!(list, "ch_607");
+        assert_eq!(b.post_channel("post_990001").as_deref(), Some("ch_607"), "its own, not {list}'s");
+    }
     use super::*;
 
     /// A spawn card's preview is core's stored status line, as a live board's last post reads; text is itself.
