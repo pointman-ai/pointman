@@ -1378,7 +1378,7 @@ impl Render for TerminalPane {
                         h.place(parent, bounds, window.content_mask().bounds);
                         // the slot's corners that are its panel's: the terminal's own view is cut round them too
                         // (inside the edge: the panel's radius less it, so the two curves run together)
-                        let r = f64::from(f32::from(pt(Radius::CARD - EDGE).to_pixels(window.rem_size())));
+                        let r = f64::from((f32::from(pt(Radius::CARD).to_pixels(window.rem_size())) - EDGE).max(0.));
                         h.round(if corner_top { r } else { 0. }, if corner_foot { r } else { 0. });
                         // GPUI's focus came to the pane: the terminal takes AppKit's keys; it left (or a picker is up over
                         // it): GPUI's view has them. Shown again with the focus (hiding gave the keys back): it takes them
@@ -1396,11 +1396,12 @@ impl Render for TerminalPane {
                 // the slot but its edge (Ghostty's padding is the rest of the inset round its text): a native view is over
                 // all GPUI draws, so it stays clear of the panel's edge and the keys' mark on it (sheepgpt: it hid them).
                 // Explicit insets, as track()'s, since an absolute child with none starts inside its parent's padding
+                // (window points, as the edge's stroke: not scaled by the zoom, so it clears it at every zoom)
                 .absolute()
-                .top(pt(EDGE))
-                .left(pt(EDGE))
-                .right(pt(EDGE))
-                .bottom(pt(EDGE)),
+                .top(gpui::px(EDGE))
+                .left(gpui::px(EDGE))
+                .right(gpui::px(EDGE))
+                .bottom(gpui::px(EDGE)),
             )
             // last of all this frame: whatever GPUI drew over the terminal is masked out of it
             .child(
