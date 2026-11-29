@@ -1,0 +1,30 @@
+# Node tests known to fail, each with the bug that tracks it: the end of the test's name as cargo prints it, so
+# `ok` doesn't excuse `a::not_ok`. When the only node tests that fail are listed here, pointman/node-tests passes and
+# names their bugs (node-tests.yml). Remove an entry when its bug closes; never list a test to get a new failure green.
+known = [
+  { test = "the_workspaces_servers_reach_the_agents_they_apply_to", bug = "MB-692" },
+  { test = "installed_from_the_apps_started_and_removed", bug = "MB-692" },
+  { test = "installs_what_its_allowlist_doesnt_name", bug = "MB-692" },
+  { test = "a_new_version_takes_over_once_it_runs_and_one_that_doesnt_start_leaves_the_old", bug = "MB-692" },
+  { test = "node_health_updates_an_extension_from_core", bug = "MB-692" },
+  { test = "termkeep::tests::another_program_is_refused_and_never_takes_the_nodes_place", bug = "MB-838" },
+  { test = "socket::tests::bind_is_private_and_replaces_stale_sockets", bug = "MB-846" },
+  { test = "claude_run_new_session", bug = "MB-881" },
+  { test = "manifest_claude_stream_harness_runs_as_claude_code_reads", bug = "MB-881" },
+  { test = "ctrl_c_detaches_the_session_like_sigterm", bug = "MB-882" },
+  { test = "an_agents_secret_in_a_post_goes_into_the_vault_from_here", bug = "MB-882" },
+  { test = "mcp_relay_keeps_tools_for_when_core_is_away", bug = "MB-882" },
+  { test = "sessions_restart_when_each_is_next_idle", bug = "MB-882" },
+  { test = "reading_stops_at_a_mebibyte_kept_and_nothing_is_lost", bug = "MB-882" },
+  { test = "a_commands_marked_params_get_every_board_file_with_the_requesters_access", bug = "MB-883" },
+  { test = "a_shell_outlives_an_update_that_moves_a_new_file_in", bug = "MB-884" },
+  { test = "with_reports_the_node_reports_its_health_and_takes_its_jobs", bug = "MB-885" },
+  { test = "a_slow_path_keeps_its_terminal_to_the_last_line", bug = "MB-887" },
+  { test = "a_direct_path_attaches_and_carries_the_frames_both_ways", bug = "MB-890" },
+  { test = "a_resize_reaches_the_shell", bug = "MB-891" },
+  { test = "a_signed_shell_takes_attachs_tagged_keys_and_sealed_close", bug = "MB-892" },
+  { test = "attach_types_into_a_shell_through_the_apps_relay", bug = "MB-892" },
+  # the whole file, not a test: its tests run together stop a Blacksmith Mac answering, so it runs in its own job
+  # (node-tests.yml's `alone`), and that job not finishing counts as this
+  { test = "termkeep", bug = "MB-1003" },
+]

@@ -165,6 +165,9 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "or a Claude Code rule like Bash(gh pr merge:*). The owners decide in the channel, and your session starts "
         "again with it (an MCP server: ask_mcp_server). Never ask anyone to edit your settings or run the command "
         "for you.",
+        "Missing a key, a token, a password or any value only a person has? ask_secret(secret, why, channel): a form "
+        "in the channel that they fill in on their device (`fields` names several values, like URL, EMAIL, PASSWORD), "
+        "sealed in the vault, and their reply wakes you. Never ask for one in a post, or for it to be pasted anywhere.",
     ]
     return "\n".join(lines)
 

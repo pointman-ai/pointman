@@ -66,6 +66,8 @@ COPY src ./src
 COPY extensions ./extensions
 # the built-in themes and their schema (themes.py checks a person's own against them)
 COPY themes ./themes
+# every app.* setting, which a manifest's [settings_page] names (manifest.py)
+COPY settings ./settings
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
 ENV PATH="/app/.venv/bin:$PATH"

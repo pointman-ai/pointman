@@ -167,3 +167,17 @@ def test_schema_for_other_languages():
     s = json_schema()
     assert set(s["required"]) == {"extension"}          # run: none for a service (GitHub), which runs in core
     assert "Command" in s["$defs"] and "Link" in s["$defs"]
+
+
+def test_a_settings_page_names_settings_there_are():
+    """EXT-190: an extension's page in Settings, of core's app.* settings and its own."""
+    own = '\n[settings]\ntype = "object"\n[settings.properties.movie]\ntype = "string"\n'
+    m = parse(MINIMAL + own + '\n[settings_page]\nkeys = ["app.panes.opacity", "movie"]\n')
+    assert (m.settings_page.title, m.settings_page.keys) == (None, ["app.panes.opacity", "movie"])
+    for why, keys in {"not a setting": '["app.panes.nothing"]', "not its own": '["film"]',
+                      "twice": '["movie", "movie"]', "none": "[]",
+                      "17": "[" + ", ".join(['"movie"'] * 17) + "]"}.items():
+        with pytest.raises(ManifestError):
+            parse(MINIMAL + own + f"\n[settings_page]\nkeys = {keys}\n")
+    with pytest.raises(ManifestError, match="'app.panes.nothing' isn't an app.* setting"):
+        parse(MINIMAL + '\n[settings_page]\nkeys = ["app.panes.nothing"]\n')

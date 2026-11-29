@@ -1,0 +1,113 @@
+# The iPhone app's tests on Blacksmith's Mac runners on each push that touches it: the release gate's test classes, on a
+# simulator. Sets pointman/app-tests on the commit, as core-suite.yml sets pointman/core-suite: a release only looks it up.
+name: app tests
+run-name: app tests ${{ inputs.sha || github.sha }}
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'ios/**'
+      - 'proto/**'
+      - 'keys/**'
+      - '.github/workflows/app-tests.yml'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the full commit to test
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+  # the release gate's classes (the release extension's apps.ios_tests)
+  CLASSES: >-
+    KeysTests RefCardsTests RefPostsTests LinkTests SearchTaskTests NeedsRecordsTests CardDeckTests TaskCloseTests
+    PaneBoardTests ProjectPaneTests PaneInstructionsTests WorkflowsTests WorkflowsTouchTests SecretsTests
+    SecretHandlesTests SignInTests AgentVoiceTests SidebarLayoutTests NeedsActionsTests TodayBlocksTests TodayLookTests
+    TodayStoreTests PaneTraceTests PanePageTests ChannelMenuTests PostPinsTests MoveTaskTests StatusPillTests
+    RepliesTests ReplyRenderTests CoreLinkedTests CallPaneTests CallRenderTests BoardRefsTests RefRowsTests
+    WorkflowLinksTests MachinesTests TilesLayoutTests TrustedDevicesTests KeyPickerTests CallShareTests CallCameraTests
+    CallCameraShareTests CallCameraRenderTests ChannelArchiveTests ChannelArchiveRenderTests ChannelArchiveLiveTests
+    CallStartTests CallStoreTests WorkflowGraphTests WorkflowGraphLiveTests LiveEventsTests LinkTaskTests KeepAwakeTests
+    HomeListTests GroupsModelTests ThreadsAndTabsTests AppSettingsTests
+
+concurrency:
+  group: app-tests-${{ github.event_name == 'push' && github.ref || inputs.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  tests:
+    if: github.event.deleted != true
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      # the release's Xcode and simulator (an iPhone 17 Pro on iOS 26.5): the look tests compare pixels with its stills
+      - name: Xcode 26.6 and an iPhone 17 Pro
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+          xcrun simctl list runtimes
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
+          d = json.load(sys.stdin)["devices"]
+          ios = sorted((r for r in d if "iOS-26-" in r), key=lambda r: (r.endswith("iOS-26-5"), [int(x) for x in r.split("iOS-")[1].split("-")]))
+          print(next(x["udid"] for r in reversed(ios) for x in d[r] if x["name"] == "iPhone 17 Pro"))')
+          xcrun simctl list devices available | grep "$id"
+          echo "SIM=$id" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/packages
+          key: spm-${{ hashFiles('ios/MessageBoard.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: tests
+        run: |
+          # the look tests' pictures (TODAY_LOOK_DIR in the tests), kept with the log
+          export TEST_RUNNER_TODAY_LOOK_DIR="$RUNNER_TEMP/looks"
+          xcodebuild test -project ios/MessageBoard.xcodeproj -scheme MessageBoard -destination "id=$SIM" \
+            -derivedDataPath "$RUNNER_TEMP/dd" -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" \
+            $(printf -- '-only-testing:MessageBoardTests/%s ' $CLASSES) > "$RUNNER_TEMP/ios.log" 2>&1; rc=$?
+          grep -E '^Test Case .* (passed|failed)|error:|Executed [0-9]+ tests' "$RUNNER_TEMP/ios.log" | tail -400
+          { echo "### iOS tests: exit $rc"; grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/ios.log" | tail -1
+            grep -E '^Test Case .* failed' "$RUNNER_TEMP/ios.log" | sort -u | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+        shell: bash {0}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-log
+          path: |
+            ${{ runner.temp }}/ios.log
+            ${{ runner.temp }}/looks
+
+  # pointman/app-tests as a commit status, pending while this runs
+  pending:
+    if: github.event.deleted != true
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }} -f state=pending -f context=pointman/app-tests
+          -f description="running" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  result:
+    # a cancelled run sets failure too: a runner that stops answering ends as cancelled at the job's timeout, and pending
+    # would stay on the commit for good
+    if: always() && github.event.deleted != true
+    needs: [tests, pending]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }}
+          -f state=${{ needs.tests.result == 'success' && 'success' || 'failure' }} -f context=pointman/app-tests
+          -f description="app tests ${{ needs.tests.result }}" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}

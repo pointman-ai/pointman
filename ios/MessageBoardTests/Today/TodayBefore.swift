@@ -119,6 +119,9 @@ struct TodayRingBefore: View {
                 Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
                 Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
+            // A deliberate change to this frozen copy (MB-1004): a ring's line keeps its words, on two lines if it must
+            // (9219645a, MB-626). Without it an iPhone 17 Pro at the largest text cut "1 decision, 3 stuck runs" to one line.
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
