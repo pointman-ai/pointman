@@ -1,0 +1,3437 @@
+{
+ "workflows": [
+  {
+   "id": "flow_1",
+   "name": "canary",
+   "title": "Canary fired",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_CANARY",
+   "revision": 2,
+   "updatedAt": "2026-10-22T22:44:48.769Z",
+   "liveRevision": 2,
+   "hasSecret": true,
+   "switchedOnBy": {
+    "id": "mem_2",
+    "name": "james"
+   }
+  },
+  {
+   "id": "flow_8",
+   "name": "cve-scan-fix",
+   "title": "cve-scan-fix",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+   "revision": 3,
+   "updatedAt": "2026-10-28T10:09:04.381Z",
+   "liveRevision": 3,
+   "lastRun": "STATE_FAILED",
+   "lastRunAt": "2026-11-06T22:00:16.754Z",
+   "switchedOnBy": {
+    "id": "mem_2",
+    "name": "james"
+   }
+  },
+  {
+   "id": "flow_16",
+   "name": "daily-dead-code-cleanup",
+   "title": "daily-dead-code-cleanup",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+   "revision": 5,
+   "updatedAt": "2026-11-02T02:30:13.345Z",
+   "liveRevision": 5,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-11-06T20:00:49.129Z",
+   "switchedOnBy": {
+    "id": "mem_2",
+    "name": "james"
+   }
+  },
+  {
+   "id": "flow_5",
+   "name": "gtm-traffic-refresh",
+   "title": "gtm-traffic-refresh",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+   "revision": 14,
+   "updatedAt": "2026-11-07T06:21:02.360Z",
+   "liveRevision": 13,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-11-07T00:00:18.574Z",
+   "switchedOnBy": {
+    "id": "mem_2",
+    "name": "james"
+   }
+  },
+  {
+   "id": "flow_15",
+   "name": "keys-smoke-daily",
+   "title": "keys-smoke-daily",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+   "revision": 2,
+   "updatedAt": "2026-10-31T05:58:30.986Z",
+   "liveRevision": 2,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-11-06T19:00:34.514Z",
+   "switchedOnBy": {
+    "id": "mem_30",
+    "name": "shipwright"
+   }
+  },
+  {
+   "id": "flow_11",
+   "name": "release-apps",
+   "title": "release-apps",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_MANUAL",
+   "revision": 1,
+   "updatedAt": "2026-10-29T16:54:18.143Z",
+   "liveRevision": 1,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-11-06T05:57:14.792Z",
+   "switchedOnBy": {
+    "id": "mem_30",
+    "name": "shipwright"
+   },
+   "manual": {
+    "inputs": [
+     {
+      "name": "sha",
+      "type": "TYPE_TEXT",
+      "required": true,
+      "help": "the release's commit"
+     },
+     {
+      "name": "base",
+      "type": "TYPE_TEXT",
+      "required": true,
+      "help": "what it's compared with: origin/main, unless main moved without a release"
+     }
+    ]
+   }
+  },
+  {
+   "id": "flow_12",
+   "name": "release-core",
+   "title": "release-core",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_MANUAL",
+   "revision": 1,
+   "updatedAt": "2026-10-29T16:54:15.793Z",
+   "liveRevision": 1,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-10-31T05:49:26.936Z",
+   "switchedOnBy": {
+    "id": "mem_30",
+    "name": "shipwright"
+   },
+   "manual": {
+    "inputs": [
+     {
+      "name": "sha",
+      "type": "TYPE_TEXT",
+      "required": true,
+      "help": "the release's commit"
+     },
+     {
+      "name": "base",
+      "type": "TYPE_TEXT",
+      "required": true,
+      "help": "what it's compared with: origin/main, unless main moved without a release"
+     }
+    ]
+   }
+  },
+  {
+   "id": "flow_7",
+   "name": "release-extension",
+   "title": "release-extension",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_MANUAL",
+   "revision": 2,
+   "updatedAt": "2026-10-28T11:17:07.499Z",
+   "liveRevision": 2,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-11-06T12:09:56.981Z",
+   "switchedOnBy": {
+    "id": "mem_2",
+    "name": "james"
+   }
+  },
+  {
+   "id": "flow_13",
+   "name": "release-node",
+   "title": "release-node",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_MANUAL",
+   "revision": 1,
+   "updatedAt": "2026-10-29T16:54:16.386Z",
+   "liveRevision": 1,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-11-05T18:05:36.349Z",
+   "switchedOnBy": {
+    "id": "mem_30",
+    "name": "shipwright"
+   },
+   "manual": {
+    "inputs": [
+     {
+      "name": "sha",
+      "type": "TYPE_TEXT",
+      "required": true,
+      "help": "the release's commit"
+     },
+     {
+      "name": "base",
+      "type": "TYPE_TEXT",
+      "required": true,
+      "help": "what it's compared with: origin/main, unless main moved without a release"
+     }
+    ]
+   }
+  },
+  {
+   "id": "flow_4",
+   "name": "release-pointman",
+   "title": "release-pointman",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_MANUAL",
+   "revision": 20,
+   "updatedAt": "2026-10-29T16:54:33.647Z",
+   "liveRevision": 20,
+   "hasSecret": true,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-11-06T23:50:09.368Z",
+   "switchedOnBy": {
+    "id": "mem_30",
+    "name": "shipwright"
+   },
+   "manual": {
+    "inputs": [
+     {
+      "name": "sha",
+      "type": "TYPE_TEXT",
+      "required": true,
+      "help": "the release's commit"
+     },
+     {
+      "name": "base",
+      "type": "TYPE_TEXT",
+      "required": true,
+      "help": "what it's compared with: origin/main, unless main moved without a release"
+     }
+    ]
+   }
+  },
+  {
+   "id": "flow_14",
+   "name": "release-push-checks",
+   "title": "release-push-checks",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_EVENT",
+   "revision": 6,
+   "updatedAt": "2026-10-31T07:41:29.262Z",
+   "liveRevision": 6,
+   "hasSecret": true,
+   "lastRun": "STATE_WAITING",
+   "lastRunAt": "2026-11-07T01:05:18.364Z",
+   "switchedOnBy": {
+    "id": "mem_30",
+    "name": "shipwright"
+   }
+  },
+  {
+   "id": "flow_2",
+   "name": "sgtm-event-idea-doc",
+   "title": "SGTM event: make an idea doc",
+   "on": true,
+   "trigger": "WORKFLOW_TRIGGER_KIND_EVENT",
+   "revision": 4,
+   "updatedAt": "2026-10-26T14:03:45.354Z",
+   "liveRevision": 4,
+   "lastRun": "STATE_DONE",
+   "lastRunAt": "2026-10-26T14:19:27.850Z",
+   "switchedOnBy": {
+    "id": "mem_2",
+    "name": "james"
+   }
+  },
+  {
+   "id": "flow_17",
+   "name": "spark-invoice-monthly",
+   "title": "spark-invoice-monthly",
+   "on": false,
+   "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+   "revision": 2,
+   "updatedAt": "2026-11-03T02:59:03.589Z"
+  },
+  {
+   "id": "flow_18",
+   "name": "spark-pr-cleanup",
+   "title": "Spark PR cleanup: oldest first",
+   "on": false,
+   "trigger": "WORKFLOW_TRIGGER_KIND_MANUAL",
+   "revision": 1,
+   "updatedAt": "2026-11-03T04:40:04.706Z"
+  }
+ ],
+ "details": {
+  "canary": {
+   "workflow": {
+    "id": "flow_1",
+    "name": "canary",
+    "title": "Canary fired",
+    "on": true,
+    "trigger": "WORKFLOW_TRIGGER_KIND_CANARY",
+    "revision": 2,
+    "updatedAt": "2026-10-22T22:44:48.769Z",
+    "liveRevision": 2,
+    "hasSecret": true,
+    "switchedOnBy": {
+     "id": "mem_2",
+     "name": "james"
+    }
+   },
+   "file": {
+    "revision": 2,
+    "savedBy": {
+     "id": "mem_30",
+     "name": "shipwright"
+    }
+   },
+   "graph": {
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.canary",
+      "with": {
+       "where": [
+        {
+         "field": "event.token",
+         "is_not": "a+test+token"
+        }
+       ]
+      }
+     },
+     {
+      "id": "say",
+      "kind": "post",
+      "with": {
+       "channel": "#security",
+       "thread": "Canary",
+       "text": "Decoy used: {{ t.memo }}, from {{ t.src_ip }} at {{ t.time }} ({{ t.token_type }})."
+      }
+     },
+     {
+      "id": "check",
+      "kind": "wake",
+      "with": {
+       "agent": "shipwright",
+       "instructions": "A decoy fired. Check the machine and file its memo names: who or what read it, from where, and whether anything else was touched. Report here, and say whether it looks real or like a test."
+      }
+     },
+     {
+      "id": "ask",
+      "kind": "ask",
+      "with": {
+       "person": "james",
+       "text": "Canary {{ t.memo }}: real or a test?",
+       "options": [
+        "Real",
+        "A test"
+       ]
+      }
+     },
+     {
+      "id": "if_step4",
+      "kind": "if",
+      "with": {
+       "test": "is",
+       "b": 1
+      }
+     },
+     {
+      "id": "step4",
+      "kind": "needs_you",
+      "with": {
+       "person": "james",
+       "title": "Rotate what {{ t.memo }} names, and check the machine"
+      }
+     }
+    ],
+    "wires": [
+     {
+      "from": "t.fire",
+      "to": "say.in"
+     },
+     {
+      "from": "say.done",
+      "to": "check.in"
+     },
+     {
+      "from": "say.post",
+      "to": "check.thread",
+      "data": true
+     },
+     {
+      "from": "check.done",
+      "to": "ask.in"
+     },
+     {
+      "from": "say.post",
+      "to": "ask.thread",
+      "data": true
+     },
+     {
+      "from": "ask.answered",
+      "to": "if_step4.in"
+     },
+     {
+      "from": "if_step4.true",
+      "to": "step4.in"
+     },
+     {
+      "from": "ask.choice",
+      "to": "if_step4.a",
+      "data": true
+     },
+     {
+      "from": "t.memo",
+      "to": "say.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "t.src_ip",
+      "to": "say.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "t.time",
+      "to": "say.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "t.token_type",
+      "to": "say.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "t.memo",
+      "to": "ask.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "t.memo",
+      "to": "step4.title",
+      "data": true,
+      "derived": true
+     }
+    ]
+   }
+  },
+  "cve-scan-fix": {
+   "workflow": {
+    "id": "flow_8",
+    "name": "cve-scan-fix",
+    "title": "cve-scan-fix",
+    "on": true,
+    "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+    "revision": 3,
+    "updatedAt": "2026-10-28T10:09:04.381Z",
+    "liveRevision": 3,
+    "lastRun": "STATE_FAILED",
+    "lastRunAt": "2026-11-06T22:00:16.754Z",
+    "switchedOnBy": {
+     "id": "mem_2",
+     "name": "james"
+    }
+   },
+   "file": {
+    "revision": 3,
+    "savedBy": {
+     "id": "mem_2",
+     "name": "james"
+    }
+   },
+   "graph": {
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.schedule",
+      "with": {
+       "cron": "0 6,14,22 * * *",
+       "zone": "UTC"
+      }
+     },
+     {
+      "id": "scan",
+      "kind": "call",
+      "with": {
+       "timeout_minutes": 30,
+       "params": {},
+       "kind": "cve.scan",
+       "machine": "mac-m4"
+      }
+     },
+     {
+      "id": "if_quiet",
+      "kind": "if",
+      "with": {
+       "test": "below",
+       "b": 1
+      }
+     },
+     {
+      "id": "if_quiet_2",
+      "kind": "if",
+      "with": {
+       "test": "below",
+       "b": 1
+      }
+     },
+     {
+      "id": "if_morning",
+      "kind": "if",
+      "with": {
+       "test": "has",
+       "b": "T06:"
+      }
+     },
+     {
+      "id": "if_waiting_quiet",
+      "kind": "if",
+      "with": {
+       "test": "above",
+       "b": 0
+      }
+     },
+     {
+      "id": "quiet",
+      "kind": "stop",
+      "with": {
+       "as": "done",
+       "why": "Nothing new or reopened"
+      }
+     },
+     {
+      "id": "remind",
+      "kind": "post",
+      "with": {
+       "channel": "#security",
+       "thread": "CVE scans",
+       "text": "@james {{ scan.headline }}\n\n**Waiting for your merge**\n{{ scan.waiting_text }}"
+      }
+     },
+     {
+      "id": "if_waiting",
+      "kind": "if",
+      "with": {
+       "test": "above",
+       "b": 0
+      }
+     },
+     {
+      "id": "say_james",
+      "kind": "post",
+      "with": {
+       "channel": "#security",
+       "thread": "CVE scans",
+       "text": "@james {{ scan.headline }}\n\n**Waiting for your merge**\n{{ scan.waiting_text }}\n\n**By project**\n{{ scan.projects_text }}"
+      }
+     },
+     {
+      "id": "say",
+      "kind": "post",
+      "with": {
+       "channel": "#security",
+       "thread": "CVE scans",
+       "text": "{{ scan.headline }}\n\n**By project**\n{{ scan.projects_text }}"
+      }
+     },
+     {
+      "id": "fix_james",
+      "kind": "wake",
+      "with": {
+       "agent": "patchbay",
+       "instructions": "The scheduled CVE scan found new or reopened advisories: its digest is the post above. Follow the CVE tracker's guide: one fix PR per lockfile, raised by the agent who knows the repo, each recorded on its advisories. When the PRs are up, reply in this thread starting with @james: how many wait for his merge, and a line per PR."
+      }
+     },
+     {
+      "id": "fix",
+      "kind": "wake",
+      "with": {
+       "agent": "patchbay",
+       "instructions": "The scheduled CVE scan found new or reopened advisories: its digest is the post above. Follow the CVE tracker's guide: one fix PR per lockfile, raised by the agent who knows the repo, each recorded on its advisories. When the PRs are up, reply in this thread starting with @james: how many wait for his merge, and a line per PR."
+      }
+     }
+    ],
+    "wires": [
+     {
+      "from": "t.fire",
+      "to": "scan.in"
+     },
+     {
+      "from": "scan.done",
+      "to": "if_quiet.in"
+     },
+     {
+      "from": "scan.new",
+      "to": "if_quiet.a",
+      "data": true
+     },
+     {
+      "from": "if_quiet.true",
+      "to": "if_quiet_2.in"
+     },
+     {
+      "from": "scan.reopened",
+      "to": "if_quiet_2.a",
+      "data": true
+     },
+     {
+      "from": "if_quiet_2.true",
+      "to": "if_morning.in"
+     },
+     {
+      "from": "t.at",
+      "to": "if_morning.a",
+      "data": true
+     },
+     {
+      "from": "if_morning.true",
+      "to": "if_waiting_quiet.in"
+     },
+     {
+      "from": "if_morning.false",
+      "to": "quiet.in"
+     },
+     {
+      "from": "scan.waiting",
+      "to": "if_waiting_quiet.a",
+      "data": true
+     },
+     {
+      "from": "if_waiting_quiet.true",
+      "to": "remind.in"
+     },
+     {
+      "from": "if_waiting_quiet.false",
+      "to": "quiet.in"
+     },
+     {
+      "from": "if_quiet.false",
+      "to": "if_waiting.in"
+     },
+     {
+      "from": "if_quiet_2.false",
+      "to": "if_waiting.in"
+     },
+     {
+      "from": "scan.waiting",
+      "to": "if_waiting.a",
+      "data": true
+     },
+     {
+      "from": "if_waiting.true",
+      "to": "say_james.in"
+     },
+     {
+      "from": "if_waiting.false",
+      "to": "say.in"
+     },
+     {
+      "from": "say_james.done",
+      "to": "fix_james.in"
+     },
+     {
+      "from": "say_james.post",
+      "to": "fix_james.thread",
+      "data": true
+     },
+     {
+      "from": "say.done",
+      "to": "fix.in"
+     },
+     {
+      "from": "say.post",
+      "to": "fix.thread",
+      "data": true
+     },
+     {
+      "from": "scan.headline",
+      "to": "remind.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "scan.waiting_text",
+      "to": "remind.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "scan.headline",
+      "to": "say_james.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "scan.waiting_text",
+      "to": "say_james.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "scan.projects_text",
+      "to": "say_james.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "scan.headline",
+      "to": "say.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "scan.projects_text",
+      "to": "say.text",
+      "data": true,
+      "derived": true
+     }
+    ]
+   }
+  },
+  "release-push-checks": {
+   "workflow": {
+    "id": "flow_14",
+    "name": "release-push-checks",
+    "title": "release-push-checks",
+    "on": true,
+    "trigger": "WORKFLOW_TRIGGER_KIND_EVENT",
+    "revision": 6,
+    "updatedAt": "2026-10-31T07:41:29.262Z",
+    "liveRevision": 6,
+    "hasSecret": true,
+    "lastRun": "STATE_WAITING",
+    "lastRunAt": "2026-11-07T01:05:18.364Z",
+    "switchedOnBy": {
+     "id": "mem_30",
+     "name": "shipwright"
+    }
+   },
+   "file": {
+    "revision": 6,
+    "savedBy": {
+     "id": "mem_30",
+     "name": "shipwright"
+    }
+   },
+   "graph": {
+    "nodes": [
+     {
+      "id": "start",
+      "kind": "trigger.event",
+      "with": {
+       "event": "github.push",
+       "where": [
+        {
+         "field": "event.repo",
+         "is": "pointman-ai/pointman"
+        },
+        {
+         "field": "event.ref",
+         "has": "/release"
+        },
+        {
+         "field": "event.deleted",
+         "is": false
+        }
+       ]
+      }
+     },
+     {
+      "id": "head",
+      "kind": "field",
+      "with": {
+       "path": "sha",
+       "as": "text"
+      }
+     },
+     {
+      "id": "branch",
+      "kind": "field",
+      "with": {
+       "path": "ref",
+       "as": "text"
+      }
+     },
+     {
+      "id": "checks",
+      "kind": "call",
+      "with": {
+       "timeout_minutes": 420,
+       "kind": "release.push_checks",
+       "machine": "jamess-macbook-air",
+       "params": {
+        "sha": "{{ head.value }}",
+        "ref": "{{ branch.value }}",
+        "parts": [
+         "node-tests",
+         "app-tests",
+         "keys-smoke",
+         "latency"
+        ]
+       }
+      }
+     }
+    ],
+    "wires": [
+     {
+      "from": "start.fire",
+      "to": "checks.in"
+     },
+     {
+      "from": "start.event",
+      "to": "head.record",
+      "data": true
+     },
+     {
+      "from": "start.event",
+      "to": "branch.record",
+      "data": true
+     },
+     {
+      "from": "head.value",
+      "to": "checks.params",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "branch.value",
+      "to": "checks.params",
+      "data": true,
+      "derived": true
+     }
+    ]
+   }
+  },
+  "keys-smoke-daily": {
+   "workflow": {
+    "id": "flow_15",
+    "name": "keys-smoke-daily",
+    "title": "keys-smoke-daily",
+    "on": true,
+    "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+    "revision": 2,
+    "updatedAt": "2026-10-31T05:58:30.986Z",
+    "liveRevision": 2,
+    "lastRun": "STATE_DONE",
+    "lastRunAt": "2026-11-06T19:00:34.514Z",
+    "switchedOnBy": {
+     "id": "mem_30",
+     "name": "shipwright"
+    }
+   },
+   "file": {
+    "revision": 2,
+    "savedBy": {
+     "id": "mem_30",
+     "name": "shipwright"
+    }
+   },
+   "graph": {
+    "nodes": [
+     {
+      "id": "start",
+      "kind": "trigger.schedule",
+      "with": {
+       "cron": "0 19 * * *",
+       "zone": "UTC"
+      }
+     },
+     {
+      "id": "smoke",
+      "kind": "call",
+      "with": {
+       "timeout_minutes": 480,
+       "params": {},
+       "kind": "release.smoke_daily",
+       "machine": "jamess-macbook-air"
+      }
+     },
+     {
+      "id": "ok",
+      "kind": "if",
+      "with": {
+       "test": "is",
+       "b": true
+      }
+     },
+     {
+      "id": "failing",
+      "kind": "post",
+      "with": {
+       "channel": "#board-eng",
+       "thread": "keys-smoke-daily",
+       "text": "{{ smoke.text }}"
+      }
+     },
+     {
+      "id": "broken",
+      "kind": "post",
+      "with": {
+       "channel": "#board-eng",
+       "thread": "keys-smoke-daily",
+       "text": "keys-smoke-daily didn't run: {{ smoke.why }}"
+      }
+     }
+    ],
+    "wires": [
+     {
+      "from": "start.fire",
+      "to": "smoke.in"
+     },
+     {
+      "from": "smoke.done",
+      "to": "ok.in"
+     },
+     {
+      "from": "smoke.passed",
+      "to": "ok.a",
+      "data": true
+     },
+     {
+      "from": "ok.false",
+      "to": "failing.in"
+     },
+     {
+      "from": "smoke.failed",
+      "to": "broken.in"
+     },
+     {
+      "from": "smoke.text",
+      "to": "failing.text",
+      "data": true,
+      "derived": true
+     },
+     {
+      "from": "smoke.why",
+      "to": "broken.text",
+      "data": true,
+      "derived": true
+     }
+    ]
+   }
+  }
+ },
+ "layouts": {
+  "keys-smoke-daily": {
+   "nodes": {
+    "broken": {
+     "x": 960,
+     "y": 200
+    }
+   },
+   "updatedBy": {
+    "id": "mem_2",
+    "name": "james"
+   },
+   "updatedAt": "2026-11-06T20:10:00Z"
+  }
+ },
+ "runs": {
+  "cve-scan-fix": [
+   {
+    "id": "flowrun_417",
+    "state": "STATE_FAILED",
+    "revision": 3,
+    "startedAt": "2026-11-06T22:00:16.754Z",
+    "updatedAt": "2026-11-06T22:00:16.848Z",
+    "log": [
+     {
+      "step": "scan",
+      "at": "2026-11-06T22:00:16.848Z",
+      "error": "mac-m4 isn't running CVE tracker now (off, asleep or without it). Machines that are: jamess-macbook-air"
+     },
+     {
+      "step": "quiet",
+      "at": "2026-11-06T22:00:16.848Z",
+      "kind": "WORKFLOW_STEP_KIND_STOP",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "remind",
+      "at": "2026-11-06T22:00:16.848Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "say_james",
+      "at": "2026-11-06T22:00:16.848Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "say",
+      "at": "2026-11-06T22:00:16.848Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "fix_james",
+      "at": "2026-11-06T22:00:16.848Z",
+      "kind": "WORKFLOW_STEP_KIND_WAKE",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "fix",
+      "at": "2026-11-06T22:00:16.848Z",
+      "kind": "WORKFLOW_STEP_KIND_WAKE",
+      "did": "skipped: not reached"
+     }
+    ],
+    "event": {
+     "at": "2026-11-06T22:00:00+00:00"
+    },
+    "wires": [
+     {
+      "wire": {
+       "from": "t.fire",
+       "to": "scan.in"
+      },
+      "iteration": 1
+     }
+    ],
+    "nodes": [
+     {
+      "node": "t",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "scan",
+      "iteration": 1,
+      "outcome": "failed"
+     },
+     {
+      "node": "if_quiet",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_quiet_2",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_morning",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_waiting_quiet",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "quiet",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "remind",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_waiting",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "say_james",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "say",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "fix_james",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "fix",
+      "iteration": 1,
+      "outcome": "skipped"
+     }
+    ],
+    "actsAs": {
+     "id": "mem_2",
+     "name": "james"
+    },
+    "error": "scan: mac-m4 isn't running CVE tracker now (off, asleep or without it). Machines that are: jamess-macbook-air"
+   },
+   {
+    "id": "flowrun_411",
+    "state": "STATE_FAILED",
+    "revision": 3,
+    "startedAt": "2026-11-06T14:00:27.177Z",
+    "updatedAt": "2026-11-06T14:00:27.395Z",
+    "log": [
+     {
+      "step": "scan",
+      "at": "2026-11-06T14:00:27.395Z",
+      "error": "mac-m4 isn't running CVE tracker now (off, asleep or without it). Machines that are: jamess-macbook-air"
+     },
+     {
+      "step": "quiet",
+      "at": "2026-11-06T14:00:27.395Z",
+      "kind": "WORKFLOW_STEP_KIND_STOP",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "remind",
+      "at": "2026-11-06T14:00:27.395Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "say_james",
+      "at": "2026-11-06T14:00:27.395Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "say",
+      "at": "2026-11-06T14:00:27.395Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "fix_james",
+      "at": "2026-11-06T14:00:27.395Z",
+      "kind": "WORKFLOW_STEP_KIND_WAKE",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "fix",
+      "at": "2026-11-06T14:00:27.395Z",
+      "kind": "WORKFLOW_STEP_KIND_WAKE",
+      "did": "skipped: not reached"
+     }
+    ],
+    "event": {
+     "at": "2026-11-06T14:00:00+00:00"
+    },
+    "wires": [
+     {
+      "wire": {
+       "from": "t.fire",
+       "to": "scan.in"
+      },
+      "iteration": 1
+     }
+    ],
+    "nodes": [
+     {
+      "node": "t",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "scan",
+      "iteration": 1,
+      "outcome": "failed"
+     },
+     {
+      "node": "if_quiet",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_quiet_2",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_morning",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_waiting_quiet",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "quiet",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "remind",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_waiting",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "say_james",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "say",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "fix_james",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "fix",
+      "iteration": 1,
+      "outcome": "skipped"
+     }
+    ],
+    "actsAs": {
+     "id": "mem_2",
+     "name": "james"
+    },
+    "error": "scan: mac-m4 isn't running CVE tracker now (off, asleep or without it). Machines that are: jamess-macbook-air"
+   },
+   {
+    "id": "flowrun_404",
+    "state": "STATE_DONE",
+    "revision": 3,
+    "startedAt": "2026-11-06T06:00:09Z",
+    "updatedAt": "2026-11-06T06:02:59.335Z",
+    "log": [
+     {
+      "step": "scan",
+      "at": "2026-11-06T06:00:10.661Z",
+      "did": "queued cve.scan as job 51522 on mac-m4, as @james"
+     },
+     {
+      "step": "scan",
+      "at": "2026-11-06T06:02:59.262Z",
+      "did": "answered (job 51522)"
+     },
+     {
+      "step": "quiet",
+      "at": "2026-11-06T06:02:59.333Z",
+      "kind": "WORKFLOW_STEP_KIND_STOP",
+      "did": "stopped"
+     },
+     {
+      "step": "remind",
+      "at": "2026-11-06T06:02:59.333Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "say_james",
+      "at": "2026-11-06T06:02:59.333Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "say",
+      "at": "2026-11-06T06:02:59.333Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "fix_james",
+      "at": "2026-11-06T06:02:59.333Z",
+      "kind": "WORKFLOW_STEP_KIND_WAKE",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "fix",
+      "at": "2026-11-06T06:02:59.333Z",
+      "kind": "WORKFLOW_STEP_KIND_WAKE",
+      "did": "skipped: not reached"
+     }
+    ],
+    "event": {
+     "at": "2026-11-06T06:00:00+00:00"
+    },
+    "wires": [
+     {
+      "wire": {
+       "from": "t.fire",
+       "to": "scan.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.done",
+       "to": "if_quiet.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.new",
+       "to": "if_quiet.a"
+      },
+      "iteration": 1,
+      "value": 0
+     },
+     {
+      "wire": {
+       "from": "if_quiet.true",
+       "to": "if_quiet_2.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.reopened",
+       "to": "if_quiet_2.a"
+      },
+      "iteration": 1,
+      "value": 0
+     },
+     {
+      "wire": {
+       "from": "if_quiet_2.true",
+       "to": "if_morning.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "t.at",
+       "to": "if_morning.a"
+      },
+      "iteration": 1,
+      "value": "2026-11-06T06:00:00+00:00"
+     },
+     {
+      "wire": {
+       "from": "if_morning.true",
+       "to": "if_waiting_quiet.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.waiting",
+       "to": "if_waiting_quiet.a"
+      },
+      "iteration": 1,
+      "value": 0
+     },
+     {
+      "wire": {
+       "from": "if_waiting_quiet.false",
+       "to": "quiet.in"
+      },
+      "iteration": 1
+     }
+    ],
+    "nodes": [
+     {
+      "node": "t",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "scan",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "if_quiet",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "if_quiet_2",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "if_morning",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "if_waiting_quiet",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "quiet",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "remind",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_waiting",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "say_james",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "say",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "fix_james",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "fix",
+      "iteration": 1,
+      "outcome": "skipped"
+     }
+    ],
+    "actsAs": {
+     "id": "mem_2",
+     "name": "james"
+    },
+    "step": 6,
+    "error": "Nothing new or reopened"
+   },
+   {
+    "id": "flowrun_395",
+    "state": "STATE_DONE",
+    "revision": 3,
+    "startedAt": "2026-11-05T22:00:07.970Z",
+    "updatedAt": "2026-11-05T22:04:07.642Z",
+    "log": [
+     {
+      "step": "scan",
+      "at": "2026-11-05T22:00:08.132Z",
+      "did": "queued cve.scan as job 50593 on mac-m4, as @james"
+     },
+     {
+      "step": "scan",
+      "at": "2026-11-05T22:04:07.286Z",
+      "did": "answered (job 50593)"
+     },
+     {
+      "step": "say",
+      "at": "2026-11-05T22:04:07.386Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "posted post 39568"
+     },
+     {
+      "step": "fix",
+      "at": "2026-11-05T22:04:07.557Z",
+      "kind": "WORKFLOW_STEP_KIND_WAKE",
+      "did": "woke @patchbay in post 39569"
+     },
+     {
+      "step": "quiet",
+      "at": "2026-11-05T22:04:07.639Z",
+      "kind": "WORKFLOW_STEP_KIND_STOP",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "remind",
+      "at": "2026-11-05T22:04:07.639Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "say_james",
+      "at": "2026-11-05T22:04:07.639Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "fix_james",
+      "at": "2026-11-05T22:04:07.639Z",
+      "kind": "WORKFLOW_STEP_KIND_WAKE",
+      "did": "skipped: not reached"
+     }
+    ],
+    "event": {
+     "at": "2026-11-05T22:00:00+00:00"
+    },
+    "wires": [
+     {
+      "wire": {
+       "from": "t.fire",
+       "to": "scan.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.done",
+       "to": "if_quiet.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.new",
+       "to": "if_quiet.a"
+      },
+      "iteration": 1,
+      "value": 0
+     },
+     {
+      "wire": {
+       "from": "if_quiet.true",
+       "to": "if_quiet_2.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.reopened",
+       "to": "if_quiet_2.a"
+      },
+      "iteration": 1,
+      "value": 1
+     },
+     {
+      "wire": {
+       "from": "if_quiet_2.false",
+       "to": "if_waiting.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.waiting",
+       "to": "if_waiting.a"
+      },
+      "iteration": 1,
+      "value": 0
+     },
+     {
+      "wire": {
+       "from": "if_waiting.false",
+       "to": "say.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "scan.headline",
+       "to": "say.text"
+      },
+      "iteration": 1,
+      "value": "No new advisories, 1 reopened. No fix PR waits to be merged."
+     },
+     {
+      "wire": {
+       "from": "scan.projects_text",
+       "to": "say.text"
+      },
+      "iteration": 1,
+      "value": "- Pointman: nothing new · 3 open · 2 with no fix yet\n- Pointman extensions (10 repos): nothing new · 0 open\n- Spark: nothing new · 1 reopened · 11 open · 3 with no fix yet\n- Spacesheep: nothing new · 4 open · 2 with no fix yet"
+     },
+     {
+      "wire": {
+       "from": "say.done",
+       "to": "fix.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "say.post",
+       "to": "fix.thread"
+      },
+      "iteration": 1,
+      "value": 39568
+     }
+    ],
+    "nodes": [
+     {
+      "node": "t",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "scan",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "if_quiet",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "if_quiet_2",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "if_waiting",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "say",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "fix",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "if_morning",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "if_waiting_quiet",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "quiet",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "remind",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "say_james",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "fix_james",
+      "iteration": 1,
+      "outcome": "skipped"
+     }
+    ],
+    "actsAs": {
+     "id": "mem_2",
+     "name": "james"
+    },
+    "step": 6
+   }
+  ],
+  "keys-smoke-daily": [
+   {
+    "id": "flowrun_414",
+    "state": "STATE_DONE",
+    "revision": 2,
+    "startedAt": "2026-11-06T19:00:34.514Z",
+    "updatedAt": "2026-11-06T19:44:43.738Z",
+    "log": [
+     {
+      "step": "smoke",
+      "at": "2026-11-06T19:00:34.639Z",
+      "did": "queued release.smoke_daily as job 53019 on jamess-macbook-air, as @shipwright"
+     },
+     {
+      "step": "smoke",
+      "at": "2026-11-06T19:44:43.724Z",
+      "did": "answered (job 53019)"
+     },
+     {
+      "step": "failing",
+      "at": "2026-11-06T19:44:43.737Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     },
+     {
+      "step": "broken",
+      "at": "2026-11-06T19:44:43.737Z",
+      "kind": "WORKFLOW_STEP_KIND_POST",
+      "did": "skipped: not reached"
+     }
+    ],
+    "event": {
+     "at": "2026-11-06T19:00:00+00:00"
+    },
+    "wires": [
+     {
+      "wire": {
+       "from": "start.fire",
+       "to": "smoke.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "smoke.done",
+       "to": "ok.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "smoke.passed",
+       "to": "ok.a"
+      },
+      "iteration": 1,
+      "value": true
+     }
+    ],
+    "nodes": [
+     {
+      "node": "start",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "smoke",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "ok",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "failing",
+      "iteration": 1,
+      "outcome": "skipped"
+     },
+     {
+      "node": "broken",
+      "iteration": 1,
+      "outcome": "skipped"
+     }
+    ],
+    "actsAs": {
+     "id": "mem_30",
+     "name": "shipwright"
+    },
+    "step": 2
+   }
+  ],
+  "release-push-checks": [
+   {
+    "id": "flowrun_421",
+    "state": "STATE_WAITING",
+    "revision": 6,
+    "startedAt": "2026-11-07T01:05:18.364Z",
+    "updatedAt": "2026-11-07T01:05:19.912Z",
+    "log": [
+     {
+      "step": "checks",
+      "at": "2026-11-07T01:05:18.3641Z",
+      "did": "queued release.push_checks as job 53606 on jamess-macbook-air, as @shipwright"
+     }
+    ],
+    "event": {
+     "type": "github.push",
+     "deleted": false,
+     "sender": "pointman-app[bot]",
+     "before": "0000000000000000000000000000000000000000",
+     "ref": "refs/heads/release/nov07-a",
+     "repo": "pointman-ai/pointman",
+     "branch": "release/nov07-a",
+     "forced": false,
+     "sha": "a060191a05801b964f6c35897934bbf559ecd93b"
+    },
+    "wires": [
+     {
+      "wire": {
+       "from": "start.fire",
+       "to": "checks.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "start.event",
+       "to": "head.record"
+      },
+      "iteration": 1,
+      "value": {
+       "type": "github.push",
+       "deleted": false,
+       "sender": "pointman-app[bot]",
+       "before": "0000000000000000000000000000000000000000",
+       "ref": "refs/heads/release/nov07-a",
+       "repo": "pointman-ai/pointman",
+       "branch": "release/nov07-a",
+       "forced": false,
+       "sha": "a060191a05801b964f6c35897934bbf559ecd93b"
+      }
+     },
+     {
+      "wire": {
+       "from": "head.value",
+       "to": "checks.params"
+      },
+      "iteration": 1,
+      "value": "a060191a05801b964f6c35897934bbf559ecd93b"
+     },
+     {
+      "wire": {
+       "from": "start.event",
+       "to": "branch.record"
+      },
+      "iteration": 1,
+      "value": {
+       "type": "github.push",
+       "deleted": false,
+       "sender": "pointman-app[bot]",
+       "before": "0000000000000000000000000000000000000000",
+       "ref": "refs/heads/release/nov07-a",
+       "repo": "pointman-ai/pointman",
+       "branch": "release/nov07-a",
+       "forced": false,
+       "sha": "a060191a05801b964f6c35897934bbf559ecd93b"
+      }
+     },
+     {
+      "wire": {
+       "from": "branch.value",
+       "to": "checks.params"
+      },
+      "iteration": 1,
+      "value": "refs/heads/release/nov07-a"
+     }
+    ],
+    "nodes": [
+     {
+      "node": "start",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "head",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "branch",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "checks",
+      "iteration": 1,
+      "outcome": "waiting"
+     }
+    ],
+    "actsAs": {
+     "id": "mem_30",
+     "name": "shipwright"
+    },
+    "step": 1,
+    "waiting": {
+     "step": "checks",
+     "until": "2026-11-07T08:05:19.891Z"
+    }
+   },
+   {
+    "id": "flowrun_418",
+    "state": "STATE_DONE",
+    "revision": 6,
+    "startedAt": "2026-11-06T23:07:41.058Z",
+    "updatedAt": "2026-11-06T23:07:49.057Z",
+    "log": [
+     {
+      "step": "checks",
+      "at": "2026-11-06T23:07:41.0581Z",
+      "did": "queued release.push_checks as job 53210 on jamess-macbook-air, as @shipwright"
+     },
+     {
+      "step": "checks",
+      "at": "2026-11-06T23:07:48.999Z",
+      "did": "answered (job 53210)"
+     }
+    ],
+    "event": {
+     "type": "github.push",
+     "deleted": false,
+     "sender": "pointman-app[bot]",
+     "before": "0000000000000000000000000000000000000000",
+     "ref": "refs/heads/release/nov06-a",
+     "repo": "pointman-ai/pointman",
+     "branch": "release/nov06-a",
+     "forced": false,
+     "sha": "fa6917f220c0aeb0296657f9d9357af875ba125b"
+    },
+    "wires": [
+     {
+      "wire": {
+       "from": "start.fire",
+       "to": "checks.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "start.event",
+       "to": "head.record"
+      },
+      "iteration": 1,
+      "value": {
+       "type": "github.push",
+       "deleted": false,
+       "sender": "pointman-app[bot]",
+       "before": "0000000000000000000000000000000000000000",
+       "ref": "refs/heads/release/nov06-a",
+       "repo": "pointman-ai/pointman",
+       "branch": "release/nov06-a",
+       "forced": false,
+       "sha": "fa6917f220c0aeb0296657f9d9357af875ba125b"
+      }
+     },
+     {
+      "wire": {
+       "from": "head.value",
+       "to": "checks.params"
+      },
+      "iteration": 1,
+      "value": "fa6917f220c0aeb0296657f9d9357af875ba125b"
+     },
+     {
+      "wire": {
+       "from": "start.event",
+       "to": "branch.record"
+      },
+      "iteration": 1,
+      "value": {
+       "type": "github.push",
+       "deleted": false,
+       "sender": "pointman-app[bot]",
+       "before": "0000000000000000000000000000000000000000",
+       "ref": "refs/heads/release/nov06-a",
+       "repo": "pointman-ai/pointman",
+       "branch": "release/nov06-a",
+       "forced": false,
+       "sha": "fa6917f220c0aeb0296657f9d9357af875ba125b"
+      }
+     },
+     {
+      "wire": {
+       "from": "branch.value",
+       "to": "checks.params"
+      },
+      "iteration": 1,
+      "value": "refs/heads/release/nov06-a"
+     }
+    ],
+    "nodes": [
+     {
+      "node": "start",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "head",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "branch",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "checks",
+      "iteration": 1,
+      "outcome": "ran"
+     }
+    ],
+    "actsAs": {
+     "id": "mem_30",
+     "name": "shipwright"
+    },
+    "step": 1
+   },
+   {
+    "id": "flowrun_401",
+    "state": "STATE_DONE",
+    "revision": 6,
+    "startedAt": "2026-11-06T04:32:30.189Z",
+    "updatedAt": "2026-11-06T05:57:05.918Z",
+    "log": [
+     {
+      "step": "checks",
+      "at": "2026-11-06T04:32:30.1891Z",
+      "did": "queued release.push_checks as job 51253 on jamess-macbook-air, as @shipwright"
+     },
+     {
+      "step": "checks",
+      "at": "2026-11-06T05:57:05.343Z",
+      "did": "answered (job 51253)"
+     }
+    ],
+    "event": {
+     "type": "github.push",
+     "deleted": false,
+     "sender": "pointman-app[bot]",
+     "before": "0000000000000000000000000000000000000000",
+     "ref": "refs/heads/release/pr113-check",
+     "repo": "pointman-ai/pointman",
+     "branch": "release/pr113-check",
+     "forced": false,
+     "sha": "fe390991e2eb2cd11342c24d0026ef65f06d3a2f"
+    },
+    "wires": [
+     {
+      "wire": {
+       "from": "start.fire",
+       "to": "checks.in"
+      },
+      "iteration": 1
+     },
+     {
+      "wire": {
+       "from": "start.event",
+       "to": "head.record"
+      },
+      "iteration": 1,
+      "value": {
+       "type": "github.push",
+       "deleted": false,
+       "sender": "pointman-app[bot]",
+       "before": "0000000000000000000000000000000000000000",
+       "ref": "refs/heads/release/pr113-check",
+       "repo": "pointman-ai/pointman",
+       "branch": "release/pr113-check",
+       "forced": false,
+       "sha": "fe390991e2eb2cd11342c24d0026ef65f06d3a2f"
+      }
+     },
+     {
+      "wire": {
+       "from": "head.value",
+       "to": "checks.params"
+      },
+      "iteration": 1,
+      "value": "fe390991e2eb2cd11342c24d0026ef65f06d3a2f"
+     },
+     {
+      "wire": {
+       "from": "start.event",
+       "to": "branch.record"
+      },
+      "iteration": 1,
+      "value": {
+       "type": "github.push",
+       "deleted": false,
+       "sender": "pointman-app[bot]",
+       "before": "0000000000000000000000000000000000000000",
+       "ref": "refs/heads/release/pr113-check",
+       "repo": "pointman-ai/pointman",
+       "branch": "release/pr113-check",
+       "forced": false,
+       "sha": "fe390991e2eb2cd11342c24d0026ef65f06d3a2f"
+      }
+     },
+     {
+      "wire": {
+       "from": "branch.value",
+       "to": "checks.params"
+      },
+      "iteration": 1,
+      "value": "refs/heads/release/pr113-check"
+     }
+    ],
+    "nodes": [
+     {
+      "node": "start",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "head",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "branch",
+      "iteration": 1,
+      "outcome": "ran"
+     },
+     {
+      "node": "checks",
+      "iteration": 1,
+      "outcome": "ran"
+     }
+    ],
+    "actsAs": {
+     "id": "mem_30",
+     "name": "shipwright"
+    },
+    "step": 1
+   }
+  ]
+ },
+ "events": {
+  "release-push-checks": [
+   {
+    "id": "flowevt_2268",
+    "at": "2026-11-07T01:13:52.165Z",
+    "event": {
+     "type": "github.push",
+     "deleted": false,
+     "sender": "pointman-app[bot]",
+     "before": "0000000000000000000000000000000000000000",
+     "ref": "refs/heads/vel29/shell",
+     "repo": "pointman-ai/pointman",
+     "branch": "vel29/shell",
+     "forced": false,
+     "sha": "10e2f5a53c31dce872d65637119dd5b4a8361182"
+    }
+   },
+   {
+    "id": "flowevt_2267",
+    "at": "2026-11-07T01:13:51.926Z",
+    "event": {
+     "type": "github.push",
+     "deleted": false,
+     "sender": "pointman-app[bot]",
+     "before": "0000000000000000000000000000000000000000",
+     "ref": "refs/heads/vel29/risks",
+     "repo": "pointman-ai/pointman",
+     "branch": "vel29/risks",
+     "forced": false,
+     "sha": "50e8a101ba940c8a180b7de5f4043f6b6bd1578c"
+    }
+   },
+   {
+    "id": "flowevt_2266",
+    "at": "2026-11-07T01:05:18.364Z",
+    "event": {
+     "type": "github.push",
+     "deleted": false,
+     "sender": "pointman-app[bot]",
+     "before": "0000000000000000000000000000000000000000",
+     "ref": "refs/heads/release/nov07-a",
+     "repo": "pointman-ai/pointman",
+     "branch": "release/nov07-a",
+     "forced": false,
+     "sha": "a060191a05801b964f6c35897934bbf559ecd93b"
+    },
+    "matched": true,
+    "run": {
+     "id": "flowrun_421"
+    }
+   },
+   {
+    "id": "flowevt_2240",
+    "at": "2026-11-06T23:07:41.058Z",
+    "event": {
+     "type": "github.push",
+     "deleted": false,
+     "sender": "pointman-app[bot]",
+     "before": "0000000000000000000000000000000000000000",
+     "ref": "refs/heads/release/nov06-a",
+     "repo": "pointman-ai/pointman",
+     "branch": "release/nov06-a",
+     "forced": false,
+     "sha": "fa6917f220c0aeb0296657f9d9357af875ba125b"
+    },
+    "matched": true,
+    "run": {
+     "id": "flowrun_418"
+    }
+   },
+   {
+    "id": "flowevt_2203",
+    "at": "2026-11-06T04:32:30.189Z",
+    "event": {
+     "type": "github.push",
+     "deleted": false,
+     "sender": "pointman-app[bot]",
+     "before": "0000000000000000000000000000000000000000",
+     "ref": "refs/heads/release/pr113-check",
+     "repo": "pointman-ai/pointman",
+     "branch": "release/pr113-check",
+     "forced": false,
+     "sha": "fe390991e2eb2cd11342c24d0026ef65f06d3a2f"
+    },
+    "matched": true,
+    "run": {
+     "id": "flowrun_401"
+    }
+   }
+  ],
+  "cve-scan-fix": [
+   {
+    "id": "flowevt_2260",
+    "at": "2026-11-06T22:00:16.754Z",
+    "event": {
+     "at": "2026-11-06T22:00:00+00:00"
+    },
+    "matched": true,
+    "run": {
+     "id": "flowrun_417"
+    }
+   },
+   {
+    "id": "flowevt_2259",
+    "at": "2026-11-06T14:00:27.177Z",
+    "event": {
+     "at": "2026-11-06T14:00:00+00:00"
+    },
+    "matched": true,
+    "run": {
+     "id": "flowrun_411"
+    }
+   },
+   {
+    "id": "flowevt_2258",
+    "at": "2026-11-06T06:00:09Z",
+    "event": {
+     "at": "2026-11-06T06:00:00+00:00"
+    },
+    "matched": true,
+    "run": {
+     "id": "flowrun_404"
+    }
+   },
+   {
+    "id": "flowevt_2257",
+    "at": "2026-11-05T22:00:07.970Z",
+    "event": {
+     "at": "2026-11-05T22:00:00+00:00"
+    },
+    "matched": true,
+    "run": {
+     "id": "flowrun_395"
+    }
+   }
+  ],
+  "keys-smoke-daily": [
+   {
+    "id": "flowevt_2251",
+    "at": "2026-11-06T19:00:34.514Z",
+    "event": {
+     "at": "2026-11-06T19:00:00+00:00"
+    },
+    "matched": true,
+    "run": {
+     "id": "flowrun_414"
+    }
+   }
+  ]
+ },
+ "schema": {
+  "triggers": [
+   {
+    "kind": "WORKFLOW_TRIGGER_KIND_WEBHOOK",
+    "fields": [
+     {
+      "name": "verify",
+      "help": "how a delivery's signed"
+     },
+     {
+      "name": "header",
+      "help": "hmac-sha256: the header"
+     }
+    ],
+    "gives": [
+     "event (the request's JSON body)"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_TRIGGER_KIND_CANARY",
+    "gives": [
+     "event.memo",
+     "event.src_ip",
+     "event.time",
+     "event.channel",
+     "event.token_type",
+     "event.manage_url",
+     "event.additional_data"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+    "fields": [
+     {
+      "name": "cron",
+      "help": "five fields: minute hour day month weekday"
+     },
+     {
+      "name": "zone",
+      "help": "an IANA time zone"
+     }
+    ],
+    "gives": [
+     "event.at"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_TRIGGER_KIND_EVENT",
+    "fields": [
+     {
+      "name": "event",
+      "help": "one of the board's events"
+     }
+    ],
+    "gives": [
+     "event (the event, as the apps get it)"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "kind": "WORKFLOW_STEP_KIND_POST",
+    "fields": [
+     {
+      "name": "channel",
+      "help": "#name"
+     },
+     {
+      "name": "thread",
+      "help": "a thread's title in it, made if missing"
+     },
+     {
+      "name": "reply_to",
+      "help": "steps.<id>.post: a reply to that post"
+     },
+     {
+      "name": "text",
+      "required": true,
+      "help": "the post, Markdown"
+     }
+    ],
+    "gives": [
+     "post"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_WAKE",
+    "fields": [
+     {
+      "name": "agent",
+      "required": true,
+      "help": "a handle"
+     },
+     {
+      "name": "instructions",
+      "required": true,
+      "help": "what it's to do; the event goes in as data"
+     },
+     {
+      "name": "thread",
+      "help": "steps.<id>.post: in that post's thread, else a new one"
+     }
+    ],
+    "gives": [
+     "run",
+     "post"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_PANEL",
+    "fields": [
+     {
+      "name": "person",
+      "required": true,
+      "help": "a handle"
+     },
+     {
+      "name": "device",
+      "help": "which of their devices"
+     },
+     {
+      "name": "thread",
+      "help": "a thread or steps.<id>.post"
+     },
+     {
+      "name": "project",
+      "help": "a project's key"
+     },
+     {
+      "name": "page",
+      "help": "an https link"
+     },
+     {
+      "name": "extension",
+      "help": "an extension's pane: its id"
+     },
+     {
+      "name": "pane",
+      "help": "which of its panes"
+     },
+     {
+      "name": "instructions",
+      "help": "shown on top of the pane"
+     }
+    ],
+    "gives": [
+     "pane"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_NEEDS_YOU",
+    "fields": [
+     {
+      "name": "person",
+      "required": true,
+      "help": "a handle"
+     },
+     {
+      "name": "title",
+      "required": true,
+      "help": "what's waiting on them"
+     },
+     {
+      "name": "text",
+      "help": "more"
+     }
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_ASK",
+    "fields": [
+     {
+      "name": "person",
+      "required": true,
+      "help": "a handle"
+     },
+     {
+      "name": "text",
+      "required": true,
+      "help": "the question"
+     },
+     {
+      "name": "options",
+      "required": true,
+      "help": "2 to 6 answers"
+     },
+     {
+      "name": "thread",
+      "help": "steps.<id>.post"
+     }
+    ],
+    "gives": [
+     "choice",
+     "answer",
+     "by",
+     "post"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_WAIT",
+    "fields": [
+     {
+      "name": "for",
+      "required": true,
+      "help": "reply | time"
+     },
+     {
+      "name": "in",
+      "help": "reply: steps.<id>.post"
+     },
+     {
+      "name": "from",
+      "help": "reply: a handle"
+     },
+     {
+      "name": "minutes",
+      "help": "time: how long"
+     }
+    ],
+    "gives": [
+     "timed_out",
+     "post"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_STOP",
+    "fields": [
+     {
+      "name": "as",
+      "help": "done | failed"
+     },
+     {
+      "name": "why",
+      "help": "a line"
+     }
+    ]
+   }
+  ],
+  "tests": [
+   "is",
+   "is_not",
+   "has",
+   "exists",
+   "above",
+   "below"
+  ],
+  "boardEvents": [
+   "post.created",
+   "thread.created",
+   "item.created",
+   "item.updated",
+   "item.moved",
+   "run.updated",
+   "job.updated",
+   "node.updated",
+   "needs_you.changed",
+   "github.push",
+   "github.pull_request",
+   "github.workflow_run",
+   "github.release"
+  ],
+  "nodes": [
+   {
+    "kind": "trigger.webhook",
+    "ports": [
+     {
+      "name": "verify",
+      "type": "text",
+      "help": "secret-url | hmac-sha256 | github | stripe: how a delivery's signed"
+     },
+     {
+      "name": "header",
+      "type": "text",
+      "help": "hmac-sha256: the header the signature comes in"
+     },
+     {
+      "name": "where",
+      "type": "any",
+      "literalOnly": true,
+      "help": "conditions on the event, all of which must hold for a run to start"
+     },
+     {
+      "name": "fire",
+      "out": true,
+      "order": true,
+      "help": "a delivery came"
+     },
+     {
+      "name": "event",
+      "out": true,
+      "type": "record",
+      "help": "the request's JSON body"
+     }
+    ],
+    "help": "A POST to the workflow's secret address"
+   },
+   {
+    "kind": "trigger.canary",
+    "ports": [
+     {
+      "name": "where",
+      "type": "any",
+      "literalOnly": true,
+      "help": "conditions on the event, all of which must hold for a run to start"
+     },
+     {
+      "name": "fire",
+      "out": true,
+      "order": true,
+      "help": "a canary token fired"
+     },
+     {
+      "name": "memo",
+      "out": true,
+      "type": "text",
+      "help": "the token's memo"
+     },
+     {
+      "name": "src_ip",
+      "out": true,
+      "type": "text",
+      "help": "where it was used from"
+     },
+     {
+      "name": "time",
+      "out": true,
+      "type": "time",
+      "help": "when"
+     },
+     {
+      "name": "channel",
+      "out": true,
+      "type": "text",
+      "help": "how it was used"
+     },
+     {
+      "name": "token_type",
+      "out": true,
+      "type": "text",
+      "help": "the kind of token"
+     },
+     {
+      "name": "manage_url",
+      "out": true,
+      "type": "text",
+      "help": "its page on canarytokens.org"
+     },
+     {
+      "name": "additional_data",
+      "out": true,
+      "type": "record",
+      "help": "the rest it said"
+     },
+     {
+      "name": "event",
+      "out": true,
+      "type": "record",
+      "help": "the whole alert"
+     }
+    ],
+    "help": "A Canarytokens alert (a webhook with Canarytokens' fields)"
+   },
+   {
+    "kind": "trigger.schedule",
+    "ports": [
+     {
+      "name": "cron",
+      "type": "text",
+      "required": true,
+      "help": "five fields: minute hour day month weekday"
+     },
+     {
+      "name": "zone",
+      "type": "text",
+      "help": "an IANA time zone (default: the owner's)"
+     },
+     {
+      "name": "where",
+      "type": "any",
+      "literalOnly": true,
+      "help": "conditions on the event, all of which must hold for a run to start"
+     },
+     {
+      "name": "fire",
+      "out": true,
+      "order": true,
+      "help": "its minute came"
+     },
+     {
+      "name": "at",
+      "out": true,
+      "type": "time",
+      "help": "the minute it fired"
+     }
+    ],
+    "help": "Core's clock"
+   },
+   {
+    "kind": "trigger.event",
+    "ports": [
+     {
+      "name": "event",
+      "type": "text",
+      "required": true,
+      "help": "one of the board's events"
+     },
+     {
+      "name": "where",
+      "type": "any",
+      "literalOnly": true,
+      "help": "conditions on the event, all of which must hold for a run to start"
+     },
+     {
+      "name": "fire",
+      "out": true,
+      "order": true,
+      "help": "the event happened"
+     },
+     {
+      "name": "event",
+      "out": true,
+      "type": "record",
+      "help": "the event, as the apps get it"
+     }
+    ],
+    "help": "Something on the board"
+   },
+   {
+    "kind": "trigger.manual",
+    "ports": [
+     {
+      "name": "inputs",
+      "type": "any",
+      "literalOnly": true,
+      "help": "what it's started with: [{name, type, required, help}], each an output of its name"
+     },
+     {
+      "name": "starters",
+      "type": "list",
+      "literalOnly": true,
+      "help": "who may start it (handles), besides the workspace's owners and admins"
+     },
+     {
+      "name": "fire",
+      "out": true,
+      "order": true,
+      "help": "someone started it"
+     },
+     {
+      "name": "by",
+      "out": true,
+      "type": "handle",
+      "help": "who started it"
+     },
+     {
+      "name": "event",
+      "out": true,
+      "type": "record",
+      "help": "its inputs, and `by`"
+     }
+    ],
+    "help": "Started by hand (StartWorkflow, /workflows start), by its starters, with its inputs"
+   },
+   {
+    "kind": "post",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "channel",
+      "type": "text",
+      "help": "#name"
+     },
+     {
+      "name": "thread",
+      "type": "text",
+      "help": "a thread's title in it, made if missing"
+     },
+     {
+      "name": "reply_to",
+      "type": "post",
+      "help": "a reply to this post"
+     },
+     {
+      "name": "text",
+      "type": "text",
+      "required": true,
+      "help": "the post, Markdown"
+     },
+     {
+      "name": "done",
+      "out": true,
+      "order": true
+     },
+     {
+      "name": "post",
+      "out": true,
+      "type": "post",
+      "help": "the post it made"
+     },
+     {
+      "name": "failed",
+      "out": true,
+      "order": true,
+      "help": "after its tries, when it failed; with no wire, the run fails"
+     }
+    ],
+    "help": "Post in a channel's thread, or as a reply"
+   },
+   {
+    "kind": "wake",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "agent",
+      "type": "handle",
+      "required": true,
+      "literalOnly": true,
+      "help": "who: a handle, written in the file"
+     },
+     {
+      "name": "instructions",
+      "type": "text",
+      "required": true,
+      "help": "what it's to do; the event goes in as data"
+     },
+     {
+      "name": "thread",
+      "type": "post",
+      "help": "in this post's thread, else a new one"
+     },
+     {
+      "name": "done",
+      "out": true,
+      "order": true
+     },
+     {
+      "name": "run",
+      "out": true,
+      "type": "text",
+      "help": "its run"
+     },
+     {
+      "name": "post",
+      "out": true,
+      "type": "post",
+      "help": "the post that woke it"
+     },
+     {
+      "name": "failed",
+      "out": true,
+      "order": true,
+      "help": "after its tries, when it failed; with no wire, the run fails"
+     }
+    ],
+    "help": "Wake an agent with instructions"
+   },
+   {
+    "kind": "panel",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "person",
+      "type": "handle",
+      "required": true,
+      "literalOnly": true,
+      "help": "whose device: a handle, written in the file"
+     },
+     {
+      "name": "device",
+      "type": "text",
+      "help": "which of their devices (default: the one open now)"
+     },
+     {
+      "name": "thread",
+      "type": "text",
+      "help": "a thread, or a post's"
+     },
+     {
+      "name": "project",
+      "type": "text",
+      "help": "a project's key"
+     },
+     {
+      "name": "page",
+      "type": "text",
+      "help": "an https link"
+     },
+     {
+      "name": "extension",
+      "type": "text",
+      "help": "an extension's pane: its id"
+     },
+     {
+      "name": "pane",
+      "type": "text",
+      "help": "which of its panes"
+     },
+     {
+      "name": "instructions",
+      "type": "text",
+      "help": "shown on top of the pane"
+     },
+     {
+      "name": "done",
+      "out": true,
+      "order": true
+     },
+     {
+      "name": "failed",
+      "out": true,
+      "order": true,
+      "help": "after its tries, when it failed; with no wire, the run fails"
+     }
+    ],
+    "help": "Open a pane on a person's device"
+   },
+   {
+    "kind": "needs_you",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "person",
+      "type": "handle",
+      "required": true,
+      "literalOnly": true,
+      "help": "whose Needs you: a handle, written in the file"
+     },
+     {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "help": "what's waiting on them"
+     },
+     {
+      "name": "text",
+      "type": "text",
+      "help": "more"
+     },
+     {
+      "name": "done",
+      "out": true,
+      "order": true
+     },
+     {
+      "name": "failed",
+      "out": true,
+      "order": true,
+      "help": "after its tries, when it failed; with no wire, the run fails"
+     }
+    ],
+    "help": "Put a card in a person's Needs you"
+   },
+   {
+    "kind": "ask",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "person",
+      "type": "handle",
+      "required": true,
+      "literalOnly": true,
+      "help": "who decides: a handle, written in the file"
+     },
+     {
+      "name": "text",
+      "type": "text",
+      "required": true,
+      "help": "the question"
+     },
+     {
+      "name": "options",
+      "type": "list",
+      "required": true,
+      "help": "2 to 6 answers"
+     },
+     {
+      "name": "thread",
+      "type": "post",
+      "help": "asked in this post's thread, else in the workflow's"
+     },
+     {
+      "name": "minutes",
+      "type": "number",
+      "help": "how long to wait for the answer, then timed_out"
+     },
+     {
+      "name": "answered",
+      "out": true,
+      "order": true
+     },
+     {
+      "name": "timed_out",
+      "out": true,
+      "order": true,
+      "help": "no answer within its minutes"
+     },
+     {
+      "name": "choice",
+      "out": true,
+      "type": "number",
+      "help": "the answer's place in options, from 1"
+     },
+     {
+      "name": "answer",
+      "out": true,
+      "type": "text",
+      "help": "the answer's words"
+     },
+     {
+      "name": "by",
+      "out": true,
+      "type": "handle",
+      "help": "who answered"
+     },
+     {
+      "name": "post",
+      "out": true,
+      "type": "post",
+      "help": "the decision card"
+     },
+     {
+      "name": "failed",
+      "out": true,
+      "order": true,
+      "help": "after its tries, when it failed; with no wire, the run fails"
+     }
+    ],
+    "help": "Ask a person, and wait for the answer"
+   },
+   {
+    "kind": "wait",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "for",
+      "type": "text",
+      "required": true,
+      "help": "reply | time"
+     },
+     {
+      "name": "reply_in",
+      "type": "post",
+      "help": "reply: the post a reply is waited for in"
+     },
+     {
+      "name": "from",
+      "type": "handle",
+      "help": "reply: from this handle only"
+     },
+     {
+      "name": "minutes",
+      "type": "number",
+      "help": "time: how long; reply: how long at most"
+     },
+     {
+      "name": "done",
+      "out": true,
+      "order": true
+     },
+     {
+      "name": "timed_out",
+      "out": true,
+      "order": true,
+      "help": "its minutes passed first"
+     },
+     {
+      "name": "post",
+      "out": true,
+      "type": "post",
+      "help": "the reply"
+     },
+     {
+      "name": "failed",
+      "out": true,
+      "order": true,
+      "help": "after its tries, when it failed; with no wire, the run fails"
+     }
+    ],
+    "help": "Wait for a reply or a time"
+   },
+   {
+    "kind": "stop",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "as",
+      "type": "text",
+      "help": "done | failed"
+     },
+     {
+      "name": "why",
+      "type": "text",
+      "help": "a line"
+     }
+    ],
+    "help": "End the run"
+   },
+   {
+    "kind": "if",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "a",
+      "type": "any",
+      "required": true,
+      "help": "what's tested"
+     },
+     {
+      "name": "test",
+      "type": "text",
+      "help": "is (the default), is_not, has, exists, above or below"
+     },
+     {
+      "name": "b",
+      "type": "any",
+      "help": "what it's tested against"
+     },
+     {
+      "name": "true",
+      "out": true,
+      "order": true,
+      "help": "the test held"
+     },
+     {
+      "name": "false",
+      "out": true,
+      "order": true,
+      "help": "it didn't"
+     }
+    ],
+    "help": "Go one way or the other"
+   },
+   {
+    "kind": "join",
+    "ports": [
+     {
+      "name": "a",
+      "order": true,
+      "required": true,
+      "help": "one branch"
+     },
+     {
+      "name": "b",
+      "order": true,
+      "required": true,
+      "help": "the other"
+     },
+     {
+      "name": "x",
+      "type": "text",
+      "required": true,
+      "help": "a's value"
+     },
+     {
+      "name": "y",
+      "type": "text",
+      "required": true,
+      "help": "b's value"
+     },
+     {
+      "name": "done",
+      "out": true,
+      "order": true,
+      "help": "both came"
+     },
+     {
+      "name": "merged",
+      "out": true,
+      "type": "text",
+      "help": "x and y together"
+     }
+    ],
+    "help": "Wait for two branches, then go on once"
+   },
+   {
+    "kind": "foreach",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "next",
+      "order": true,
+      "help": "the loop's way back, after each item"
+     },
+     {
+      "name": "list",
+      "type": "list",
+      "required": true,
+      "help": "the items"
+     },
+     {
+      "name": "each",
+      "out": true,
+      "order": true,
+      "help": "once per item, in order"
+     },
+     {
+      "name": "finished",
+      "out": true,
+      "order": true,
+      "help": "after the last"
+     },
+     {
+      "name": "item",
+      "out": true,
+      "type": "text",
+      "help": "this item"
+     },
+     {
+      "name": "index",
+      "out": true,
+      "type": "number",
+      "help": "its number, from 1"
+     }
+    ],
+    "help": "Run the nodes after `each` once per item, then `finished`"
+   },
+   {
+    "kind": "call",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "kind",
+      "type": "text",
+      "required": true,
+      "literalOnly": true,
+      "help": "the command: an extension's, as <extension>.<verb>, written in the file"
+     },
+     {
+      "name": "machine",
+      "type": "text",
+      "literalOnly": true,
+      "help": "where it runs, written in the file (default: any machine running the extension)"
+     },
+     {
+      "name": "params",
+      "type": "record",
+      "help": "what the command takes, as its schema says"
+     },
+     {
+      "name": "timeout_minutes",
+      "type": "number",
+      "help": "how long to wait for its answer (default 10), then failed"
+     },
+     {
+      "name": "done",
+      "out": true,
+      "order": true,
+      "help": "it answered"
+     },
+     {
+      "name": "items",
+      "out": true,
+      "type": "list",
+      "help": "its answer's list: its items"
+     },
+     {
+      "name": "answer",
+      "out": true,
+      "type": "record",
+      "help": "its whole answer; each top-level field is an output too, by its name (new)"
+     },
+     {
+      "name": "why",
+      "out": true,
+      "type": "text",
+      "help": "failed: why (its error, its machine off, or no answer in time)"
+     },
+     {
+      "name": "failed",
+      "out": true,
+      "order": true,
+      "help": "after its tries, when it failed; with no wire, the run fails"
+     }
+    ],
+    "help": "Run an extension's command on a machine, and wait for its answer"
+   },
+   {
+    "kind": "run",
+    "ports": [
+     {
+      "name": "in",
+      "order": true,
+      "required": true,
+      "help": "what runs it"
+     },
+     {
+      "name": "machine",
+      "type": "text",
+      "required": true,
+      "literalOnly": true,
+      "help": "where it runs: a machine, written in the file"
+     },
+     {
+      "name": "shell",
+      "type": "text",
+      "literalOnly": true,
+      "help": "bash (the default) or python3"
+     },
+     {
+      "name": "script",
+      "type": "text",
+      "required": true,
+      "literalOnly": true,
+      "help": "the script, written in the file as it runs"
+     },
+     {
+      "name": "secrets",
+      "type": "list",
+      "literalOnly": true,
+      "help": "vault items' names, each given as an env var of its name"
+     },
+     {
+      "name": "input",
+      "type": "record",
+      "help": "given to it as JSON on stdin"
+     },
+     {
+      "name": "timeout_minutes",
+      "type": "number",
+      "literalOnly": true,
+      "help": "how long it may run (default 10)"
+     },
+     {
+      "name": "done",
+      "out": true,
+      "order": true,
+      "help": "it exited 0"
+     },
+     {
+      "name": "answer",
+      "out": true,
+      "type": "record",
+      "help": "stdout as a JSON object; each top-level field is an output too, by its name"
+     },
+     {
+      "name": "text",
+      "out": true,
+      "type": "text",
+      "help": "stdout, when it isn't a JSON object"
+     },
+     {
+      "name": "code",
+      "out": true,
+      "type": "number",
+      "help": "its exit code"
+     },
+     {
+      "name": "why",
+      "out": true,
+      "type": "text",
+      "help": "failed: why"
+     },
+     {
+      "name": "failed",
+      "out": true,
+      "order": true,
+      "help": "after its tries, when it failed; with no wire, the run fails"
+     }
+    ],
+    "help": "Run a script on a machine as the workflow's robot, with only the secrets it's granted"
+   },
+   {
+    "kind": "field",
+    "ports": [
+     {
+      "name": "record",
+      "type": "record",
+      "required": true,
+      "help": "a JSON object"
+     },
+     {
+      "name": "path",
+      "type": "text",
+      "required": true,
+      "help": "where in it: a.b.c"
+     },
+     {
+      "name": "as",
+      "type": "text",
+      "literalOnly": true,
+      "help": "the type it gives; any when left out"
+     },
+     {
+      "name": "value",
+      "out": true,
+      "type": "any",
+      "help": "what's there, as `as` says"
+     }
+    ],
+    "help": "Read one value out of a record, typed by its `as`",
+    "pure": true
+   },
+   {
+    "kind": "const",
+    "ports": [
+     {
+      "name": "value",
+      "type": "any",
+      "required": true,
+      "literalOnly": true,
+      "help": "the value"
+     },
+     {
+      "name": "type",
+      "type": "text",
+      "literalOnly": true,
+      "help": "its type (default text)"
+     },
+     {
+      "name": "value",
+      "out": true,
+      "type": "any",
+      "help": "the value, as its type"
+     }
+    ],
+    "help": "A fixed value",
+    "pure": true
+   },
+   {
+    "kind": "template",
+    "ports": [
+     {
+      "name": "text",
+      "type": "text",
+      "required": true,
+      "literalOnly": true,
+      "help": "text with a {name} for each value it takes, each one an input"
+     },
+     {
+      "name": "text",
+      "out": true,
+      "type": "text",
+      "help": "the text, filled in"
+     }
+    ],
+    "help": "Text built from values",
+    "pure": true
+   }
+  ]
+ }
+}

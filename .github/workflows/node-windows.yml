@@ -57,6 +57,8 @@ jobs:
           workspaces: |
             node -> target
             crates/pointman-vault -> target
+            crates/pointman-types -> target
+            crates/pointman-client -> target
       - run: sh node/scripts/check-windows.sh
 
   # the same commit still builds on Linux, since the Windows work moves Unix code about (main isn't clippy-clean, so

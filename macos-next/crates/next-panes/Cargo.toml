@@ -1,0 +1,34 @@
+[package]
+name = "next-panes"
+description = "The pane area beside a thread: the tile tree, open/close/move, and the panes an extension describes."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-a11y.workspace = true
+next-board.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-posts.workspace = true
+next-pinned.workspace = true
+next-trace.workspace = true
+next-ui.workspace = true
+serde_json.workspace = true
+# dd-calls (VEL-109): a call's panel is a pane panel drawing next-call's view
+next-call.workspace = true
+# dd-files: a video pane's pictures as RenderImages (video.rs): gpui's own image, so nothing new is built
+image = { version = "0.25", default-features = false }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+# dd-panes: a web page's WKWebView in its panel (web.rs)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-web-kit = "0.3"
+block2 = "0.6"
+raw-window-handle = "0.6"

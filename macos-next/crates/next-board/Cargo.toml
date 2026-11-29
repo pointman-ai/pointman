@@ -1,0 +1,19 @@
+[package]
+name = "next-board"
+description = "The data trait the screens draw from, and its fixture version; the API's pb types."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+pointman-types.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+buffa.workspace = true
+buffa-types.workspace = true
+buffa-descriptor.workspace = true
+# VEL-105: an approval card's hash, checked before this Mac signs it (approvals.rs)
+sha2 = "0.10"
+# VEL-103: a credential form's pattern (ext_forms.rs); already linked into the app through gpui_util
+regex = "1"
+

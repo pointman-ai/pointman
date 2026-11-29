@@ -1,0 +1,25 @@
+[package]
+name = "next-settings"
+description = "Settings: account and devices, notifications and zoom, themes, keys, machines, extensions."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# VEL-105: Pair a Device's QR code (Project Nayuki's, MIT; no dependencies of its own)
+qrcodegen = "=1.8.0"
+gpui.workspace = true
+gpui-a11y.workspace = true
+buffa.workspace = true
+next-board.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-ui.workspace = true
+libc = "0.2"
+serde_json.workspace = true
+# EXT-190: settings/app.toml, the app.* settings an extension's page shows (ext_pages.rs)
+toml.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true

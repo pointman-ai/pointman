@@ -1,0 +1,20 @@
+[package]
+name = "next-trace"
+description = "Traces and telemetry: the trace navigator, a thread's trace, the telemetry board."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-a11y.workspace = true
+next-board.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-ui.workspace = true
+buffa-types.workspace = true
+libc = "0.2"
+
+[dev-dependencies]
+serde_json.workspace = true
+gpui = { workspace = true, features = ["test-support"] }

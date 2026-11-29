@@ -1,0 +1,26 @@
+[package]
+name = "next-ui"
+description = "Widgets screens share: the text input (IME, selection, copy), accessibility-tree helpers."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-a11y.workspace = true
+unicode-segmentation.workspace = true
+next-theme.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# experiment (POINTMAN_A11Y_FORWARD_FOCUS=1): answer AXFocusedUIElement on GPUI's window class
+accesskit_macos = "0.27"
+# files copied in Finder: NSPasteboard's file URLs (pasteboard.rs)
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+
+[dev-dependencies]
+# the GPUI tests (TestAppContext, #[gpui::test]), so `cargo test -p next-ui` builds on its own
+gpui = { workspace = true, features = ["test-support"] }
+# the tests read the tree as macOS's adapter does (accesskit_macos's focused element): the version accesskit_macos uses
+accesskit_consumer = "0.39"

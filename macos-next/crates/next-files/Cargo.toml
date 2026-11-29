@@ -1,0 +1,45 @@
+[package]
+name = "next-files"
+description = "Files and media: a channel's files and the Mac's folder, a file's page (its viewer, versions and notes); images in GPUI, video, PDFs and other files in Mac views."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-a11y.workspace = true
+next-board.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-ui.workspace = true
+buffa.workspace = true
+buffa-types.workspace = true
+serde_json.workspace = true
+# the Files list's thumbnails (thumbs.rs): the version gpui already decodes images with
+image = "0.25"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+raw-window-handle = "0.6"
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-av-kit = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media"] }
+objc2-core-media = "0.3"
+objc2-pdf-kit = "0.3"
+objc2-quick-look-ui = "0.3"
+objc2-quartz-core = "0.3"
+# the Files list's thumbnails on a Mac (thumbs.rs): ImageIO's thumbnail at their size, drawn in a bitmap context
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+# a covered video's still: its frame as AVPlayerItemVideoOutput gives it (VEL-147), as next-live has it
+objc2-core-video = "0.3"
+objc2-image-io = "0.3"
+# VEL-173: Show in Finder as a block of its own on the main queue (next-live has it already)
+dispatch2 = "0.3"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+# the thumbnails' timing on a live board whose stand-in core makes copies at sizes (lib.rs, ignored)
+next-live.workspace = true

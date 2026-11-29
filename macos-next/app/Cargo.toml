@@ -1,0 +1,58 @@
+[package]
+name = "pointman-next"
+description = "Pointman Next: the window, sidebar and columns that host the screen crates."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-a11y.workspace = true
+next-board.workspace = true
+next-reply.workspace = true
+next-live.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-ui.workspace = true
+next-example.workspace = true
+next-settings.workspace = true
+next-trace.workspace = true
+next-posts.workspace = true
+next-projects.workspace = true
+next-files.workspace = true
+next-workflows.workspace = true
+next-today.workspace = true
+next-panes.workspace = true
+next-terminal.workspace = true
+next-updates.workspace = true
+next-pinned.workspace = true
+next-machines.workspace = true
+next-extensions.workspace = true
+next-call.workspace = true
+jiff = "0.2"
+serde_json.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = "0.3"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+# notify.rs: banners for what's for you, and the clicks on them (VEL-82)
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+# wake.rs: NSWorkspace's didWake, observed with a block
+block2 = "0.6"
+raw-window-handle = "0.6"
+# backdrop.rs: a looping movie under the window (EXT-182 trial)
+objc2-av-foundation = "0.3"
+objc2-quartz-core = "0.3"
+# stills.rs: the SIGUSR1 handler and its pipe, and the channel to the main thread
+libc = "0.2"
+futures = "0.3"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[features]
+# the latency bench (bench.rs): POINTMAN_NEXT_BENCH=<out.json> runs it
+bench = []

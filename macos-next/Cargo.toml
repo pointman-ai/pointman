@@ -1,0 +1,77 @@
+# Pointman Next: the Mac app on GPUI (VEL-29), a second app beside the SwiftUI one. Its own workspace: the repo's
+# other crates neither see it nor build it.
+#
+#   app/                  the binary: window, sidebar, columns, menus, keys; hosts the screen crates
+#   crates/next-board     the data trait (`Board`) and its fixture version; the API's pb types
+#   crates/next-theme     themes/*.toml as one global (`palette(cx)`), the whole-app zoom, the settings file
+#   crates/next-actions   keys/keys.toml: every action, its keys, chords; screen crates register their own
+#   crates/next-ui        shared widgets: the text input, the accessibility-tree helpers
+#   crates/next-projects  the project screens: list, board, task, Gantt
+#   crates/next-panes     the pane area beside a thread: tiles, open/close/move, extension panes
+#   crates/next-example   the template for a screen crate: `view(board, cx)` + examples/demo-example.rs
+#   crates/next-posts     every post block as the Mac app draws it, and the thread view (VEL-29)
+#   crates/next-terminal  the terminal pane: Ghostty's own view hosted in a GPUI element (links GhosttyKit)
+#   crates/next-workflows the workflows screens: the list, a workflow's graph and steps, its runs, its trigger's events
+#   crates/next-files     files and media: a thread's files, the Mac's folder, a file's page and viewers
+#   crates/next-reply     the reply box (composer): completion, "/" commands, vim keys, drafts, targets, attachments
+#   crates/next-today     Today: core's sections in your order, your todos and their history
+#   crates/next-updates   checking for a newer Next on its own channel of the Mac app's release feed
+#   crates/next-pinned    Pinned: your pinned posts and side threads, newest first (read-only for now)
+#   crates/next-extensions the extensions manager: what the workspace has, and its pages
+#   crates/next-machines  Machines: what's wrong first, each machine with its nodes, what it runs, its permission rules
+#   crates/next-call      calls (VEL-109): Start a Call…'s picker, the call bar, a call's panel and its keys
+#
+# Build every worktree into one folder, so GPUI compiles once:
+#   CARGO_TARGET_DIR=$HOME/lane/target-next sh ~/lane/heavy.sh run <handle> "<job>" -- cargo build
+[workspace]
+resolver = "2"
+members = ["app", "crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[workspace.dependencies]
+gpui = "0.2.2"
+gpui-a11y = { git = "https://github.com/pointman-ai/gpui-a11y", rev = "b8a22af" }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+buffa = { version = "0.9.2", features = ["json"] }
+buffa-types = { version = "0.9.2", features = ["json"] }
+buffa-descriptor = { version = "0.9.2", features = ["json"] }
+unicode-segmentation = "1"
+toml = "0.8"
+pointman-types = { path = "../crates/pointman-types" }
+pointman-client = { path = "../crates/pointman-client" }
+next-live = { path = "crates/next-live" }
+next-device = { path = "crates/next-device" }
+toml_edit = "0.22"
+next-board = { path = "crates/next-board" }
+next-theme = { path = "crates/next-theme" }
+next-actions = { path = "crates/next-actions" }
+next-ui = { path = "crates/next-ui" }
+next-example = { path = "crates/next-example" }
+next-call = { path = "crates/next-call" }
+next-projects = { path = "crates/next-projects" }
+next-panes = { path = "crates/next-panes" }
+next-posts = { path = "crates/next-posts" }
+next-settings = { path = "crates/next-settings" }
+next-trace = { path = "crates/next-trace" }
+next-terminal = { path = "crates/next-terminal" }
+next-workflows = { path = "crates/next-workflows" }
+next-files = { path = "crates/next-files" }
+next-reply = { path = "crates/next-reply" }
+next-today = { path = "crates/next-today" }
+next-updates = { path = "crates/next-updates" }
+next-pinned = { path = "crates/next-pinned" }
+next-machines = { path = "crates/next-machines" }
+next-extensions = { path = "crates/next-extensions" }
+
+# xattr 0.2.3 (via gpui -> zed-async-tar) reads libc::ENOATTR, which libc has no value of on Linux; the copy uses
+# ENODATA there (what ENOATTR is on Linux). Drop when zed-async-tar moves to xattr 1.x.
+[patch.crates-io]
+# gpui 0.2.2 with local fixes, speed-ups and frame marks: each is listed in vendor/gpui/PATCHES.md, which a gpui bump
+# carries over (or checks upstream for) before replacing the copy
+gpui = { path = "vendor/gpui" }
+xattr = { path = "patches/xattr" }

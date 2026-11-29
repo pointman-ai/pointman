@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 250)
+        XCTAssertEqual(keys.actions.count, 253)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -132,7 +132,8 @@ final class KeysTests: XCTestCase {
             // the extensions manager (channel 9921): Neovim's moves, I installs, U updates, dd removes, T C S filter and sort;
             // B browses the marketplace without searching (EXT-89, [21896]: the installed list until you ask)
             "extensions.next": ["j", "down"], "extensions.previous": ["k", "up"], "extensions.first": ["g>g", "home"],
-            "extensions.last": ["shift+g", "end"], "extensions.open": ["l", "enter"], "extensions.back": ["h", "left"],
+            "extensions.last": ["shift+g", "end"], "extensions.open": ["enter"], "extensions.back": ["h", "left"],
+            "extensions.right": ["l", "right"],
             "extensions.install": ["i"], "extensions.machine": ["m"], "extensions.update": ["u"], "extensions.remove": ["d>d", "delete"],
             "extensions.tier": ["t"], "extensions.kind": ["c"], "extensions.sort": ["s"], "extensions.search": ["/"],
             "extensions.browse": ["b"],
@@ -146,6 +147,8 @@ final class KeysTests: XCTestCase {
             "post.task": ["t"], "post.link_task": ["shift+t"], "project.settings": ["cmd+i"],
             // a post's file, or the file open, in Finder when it's on this Mac too (James, channel 649 [16301]): F for Finder
             "post.show_in_finder": ["shift+f"], "files.show_in_finder": ["shift+f"],
+            // a file's pins hidden, or shown again (VEL-86): P, the eye after Fit in Next's file panel
+            "files.toggle_pins": ["p"],
             // a post's long files, folded to their headers, open together and fold again (MB-685): z, as vim's folds
             "post.unfold": ["z"],
             // archiving a board, or bringing it back (MB-537, channel 2141): ⇧⌘A, as Mail's Archive is ⌃⌘A (⌃⌘A is the terminal's)
@@ -224,6 +227,8 @@ final class KeysTests: XCTestCase {
             // archiving the open channel, or unarchiving it (MB-638, channel 649 [21292]): ⌃⌘E, E for Gmail's archive, as Mail's
             // ⌃⌘A is the terminal's
             "thread.archive": ["ctrl+cmd+e"],
+            // a menu from the keyboard (VEL-120, James, 649 [56489]): . opens the selected post's menu, or its ringed file's
+            "post.menu": ["."],
             // a credential form's values and Sign in yourself's Save (MB-926, EXT-156): ⌥⌘A adds, as the workflow editor's
             // Add a Step does (another place), ⇧⌘. shows or hides as Finder's hidden files, ⇧⌘⌫ removes, ⌘S saves
             "form.add_value": ["opt+cmd+a"], "form.show_value": ["shift+cmd+."], "form.remove_value": ["shift+cmd+delete"],

@@ -1,0 +1,92 @@
+# Next (macos-next) on Blacksmith's Mac runners: the type-check, every crate's tests and the app's own tests on each push
+# that touches it, side by side, so a change doesn't wait for a Mac of ours. What needs a real screen (keys-smoke, stills)
+# still runs on a Mac of ours.
+name: next
+run-name: next ${{ inputs.sha || github.sha }}
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'macos-next/**'
+      - 'crates/**'
+      - 'proto/**'
+      - 'keys/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/next.yml'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the full commit to check
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  # panics keep file:line at about half the debug info's size
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+# a push to a branch replaces the branch's run of an older head
+concurrency:
+  group: next-${{ github.event_name == 'push' && github.ref || inputs.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  check:
+    if: github.event.deleted != true
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      - run: cargo --version
+        working-directory: macos-next
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: check
+          workspaces: macos-next -> target
+      - run: cargo check --workspace --tests --locked
+        working-directory: macos-next
+
+  crates:
+    if: github.event.deleted != true
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      - run: cargo --version
+        working-directory: macos-next
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: crates
+          workspaces: macos-next -> target
+      - run: cargo test --workspace --exclude pointman-next --exclude next-keys-smoke --locked --no-fail-fast
+        working-directory: macos-next
+
+  app:
+    if: github.event.deleted != true
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      - run: cargo --version
+        working-directory: macos-next
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: app
+          workspaces: macos-next -> target
+      - run: cargo test -p pointman-next --locked --no-fail-fast
+        working-directory: macos-next
