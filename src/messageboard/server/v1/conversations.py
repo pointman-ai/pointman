@@ -890,9 +890,12 @@ def post_in(ch: str | int, body: NewPost, request: Request, idempotency_key: str
         out = posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
         return {**out, "refused": why} if why else out          # (CreatePost's `refused`; the REST answer drops it)
     try:
-        return once(c, p, idempotency_key, make, post=lambda: made[0])
+        out = once(c, p, idempotency_key, make, post=lambda: made[0])
     except replies.Misplaced as e:
         raise ApiError(422, "invalid_request", str(e)) from None
+    if made:
+        ext_commands.open_pending(c, made[0])    # a /<harness> add's terminal (AGC-65): a layout saves on its own
+    return out
 
 
 @router.get("/workspaces/{ws}/posts/{post}/thread", response_model=ThreadOut, tags=["conversations"])

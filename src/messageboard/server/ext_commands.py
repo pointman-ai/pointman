@@ -28,6 +28,7 @@ community extensions plug into the apps, all of it in the extension; the shape a
 
 from __future__ import annotations
 
+import logging
 import re
 import shlex
 
@@ -44,6 +45,14 @@ COMMAND = re.compile(r"/([a-z][a-z0-9_]{1,31})(?:\s+(.*))?", re.S)
 # API's `/github get`, run: commands.TYPED), its machine half the github extension's (/github add)
 # (extension_releases.NODE_HALVES)
 CORE_VERBS = {"github": ("get",)}
+SIGN_IN = "add"     # a harness's sign-in, beside its own verbs (AGC-65): `/antigravity add`
+
+
+def signs_in(m) -> bool:
+    """A harness whose sign-in runs in a terminal on its machine (`[harness.sign_in] args`), with no `add` of its own:
+    `/<it> add` opens a terminal on the asker's device running `pointman <it> add` there (AGC-65)."""
+    s = m.harness.sign_in if m is not None and m.harness is not None else None
+    return s is not None and s.args is not None and m.slash(SIGN_IN) is None
 
 
 def manifests(registry, conn, workspace_id: int) -> dict:
@@ -143,10 +152,13 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
     out = []
     for ext_id, m in sorted(manifests(registry, conn, workspace_id).items()):
         verbs = [c for c in m.commands if c.slash]
-        machines = machines_with(conn, workspace_id, ext_id) if verbs else []
+        sign_in = [{"name": SIGN_IN, "summary": f"Sign {m.extension.name} in on a machine, in a terminal there"}] \
+            if signs_in(m) else []
+        machines = machines_with(conn, workspace_id, ext_id) if verbs or sign_in else []
         if not machines:
             continue
-        args: list[dict] = [{"name": "verb", "choices": [c.slash for c in verbs]}]
+        names_ = [*(v["name"] for v in sign_in), *(c.slash for c in verbs)]
+        args: list[dict] = [{"name": "verb", "choices": names_}]
         params: dict[str, dict] = {}
         for c in verbs:
             required = set(c.params.get("required") or [])
@@ -167,10 +179,10 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
         if len(machines) > 1:
             args.append({"name": "machine", "optional": True, "choices": machines,
                          "hint": f"where it runs (it's on {', '.join(machines)})"})
-        out.append({"name": ext_id, "usage": f"/{ext_id} <{'|'.join(c.slash for c in verbs)}> …",
+        out.append({"name": ext_id, "usage": f"/{ext_id} <{'|'.join(names_)}> …",
                     "summary": f"{m.extension.name}: {m.extension.summary}", "extension": ext_id,
-                    "verbs": [{"name": c.slash, "summary": c.summary or c.title, **({"form": c.form} if c.form else {})}
-                              for c in verbs], "args": args})
+                    "verbs": [*sign_in, *({"name": c.slash, "summary": c.summary or c.title, **({"form": c.form} if c.form else {})}
+                              for c in verbs)], "args": args})
     return out
 
 
@@ -272,6 +284,8 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
         return None
     ext_id, words = parsed
     m = manifests(registry, conn, workspace_id).get(ext_id)
+    if signs_in(m) and words[:1] == [SIGN_IN]:
+        return _sign_in(conn, m, p, words[1:], channel_id=channel_id, in_thread=in_thread, workspace_id=workspace_id)
     verbs = [c.slash for c in m.commands if c.slash] if m is not None else []
     core = CORE_VERBS.get(ext_id, ())            # a command core has too: /github get beside the extension's add
     if not verbs:
@@ -304,6 +318,46 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     meta["extension"]["job"] = _request(conn, cmd.kind, params, p, machine, workspace_id, mid)
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
     return mid
+
+
+def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | None, workspace_id: int) -> int:
+    """`/antigravity add [machine] [--again]` (AGC-65): a post from the machine saying so, whose terminal (its meta's
+    `extension.opening`) opens on the asker's device once it's in (`open_pending`), running `pointman <it> add` there,
+    the harness's own sign-in. From an agent or the CLI, which have no screen: the line to run instead."""
+    ext_id, name = m.extension.id, m.extension.name
+    rest = [w for w in words if w != "--again"]
+    line = f"pointman {ext_id} add" + (" --again" if len(rest) < len(words) else "")
+    machines = machines_with(conn, workspace_id, ext_id)
+    if not machines:
+        raise board.BoardError(f"{name} isn't on any machine here: /add {ext_id} first")
+    if len(rest) > 1 or rest and rest[0] not in machines:
+        raise board.BoardError(f"/{ext_id} add [machine] [--again]: it's on {', '.join(machines)}")
+    machine = rest[0] if rest else machines[0] if len(machines) == 1 else None
+    if machine is None:
+        raise board.BoardError(f"/{ext_id} add: which machine? It's on {', '.join(machines)}")
+    device = _device_of(conn, p)
+    if device is None:
+        raise board.BoardError(f"/{ext_id} add opens a terminal on {machine} in the app: run it there, or `{line}` "
+                               f"in a terminal on {machine}")
+    spec = {"kind": "terminal", "terminal": {"kind": "shell", "machine": machine, "folder": None, "command": line}}
+    meta = {"extension": {"id": ext_id, "name": name, "command": SIGN_IN, "machine": machine, "asked_by": p.handle,
+                          "status": "done", "text": f"/{ext_id} add", "asked_on": device,
+                          "opening": {"spec": spec, "channel": f"ch_{channel_id}", "person": p.member_id,
+                                      "device": device, "workspace_id": workspace_id}}}
+    return board.post(conn, channel_id, machine_member(conn, machine) or p.member_id,
+                      f"Signing {name} in on {machine}: a terminal there opens beside this channel, running `{line}`.",
+                      in_thread=in_thread, meta=meta, machine=machine)
+
+
+def open_pending(conn, post_id: int) -> None:
+    """The terminal a `/<harness> add` post opens (`_sign_in`), once the post is in: not inside a transaction."""
+    row = conn.execute("SELECT meta FROM messages WHERE id = ?", (post_id,)).fetchone()
+    o = ((db.loads(row["meta"], {}) or {}).get("extension") or {}).get("opening") if row is not None else None
+    if o:
+        try:
+            open_answer_pane(conn, {**o, "post": post_id})
+        except Exception:  # noqa: BLE001 - the post is in; only its terminal didn't open
+            logging.getLogger(__name__).exception("post %s: opening its terminal failed", post_id)
 
 
 # ---------------------------------------------------------------- answers and blocks
@@ -444,8 +498,9 @@ def open_answer_pane(conn, o: dict) -> str | None:
         if meta is None:
             return address
         ext = meta.get("extension") or {}
+        ext.pop("opening", None)
         if address:
-            ext["pane"] = {"open": o["spec"]["open"], "at": address}
+            ext["pane"] = {"open": o["spec"].get("open", "terminal"), "at": address}
         else:
             ext["problems"] = [*(ext.get("problems") or []), f"pane: {why}"][:10]
         meta["extension"] = ext

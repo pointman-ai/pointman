@@ -505,3 +505,60 @@ def test_a_command_any_machine_runs_where_a_node_is_online(tally):
     assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=tally["mac"]).status_code == 200
     assert ran_on("/tally usage") == "studio"                              # the Air asleep: the studio's online
     assert ran_on("/tally usage air") == "air"                             # named, it still wins
+
+
+AIDER = """[extension]
+id = "aider"
+name = "Aider"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "s"
+
+[harness]
+binaries = ["aider"]
+protocol = "text"
+
+[harness.install]
+from = "npm"
+package = "aider-chat"
+
+[harness.sign_in]
+how = "aider, in a terminal on the machine"
+args = []
+again = "type /logout, then /login"
+"""
+
+
+def test_a_harness_add_opens_a_terminal_on_its_machine_running_its_sign_in(tally):
+    """AGC-65: `/aider add` signs a harness in as `/oura add` signs in an extension: a terminal on the asker's device,
+    on the machine, running `pointman aider add`, the harness's own sign-in there."""
+    c, james = tally["client"], tally["iphone"]
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": AIDER})
+    device = a_device(tally)
+    r = c.post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
+        {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    e = next(x for x in commands(c, james) if x["name"] == "aider")
+    assert e["verbs"] == [{"name": "add", "summary": "Sign Aider in on a machine, in a terminal there"}]
+    assert e["usage"] == "/aider <add> …" and e["args"] == [{"name": "verb", "choices": ["add"]}]
+    ch = counts(tally)
+    conn = db.connect(tally["data"] / "board.db")
+    member = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    on = next(d for d in pane_agents.devices_of(conn, member) if d["id"] == device)
+
+    def terminals():
+        _, layout = pane_agents.current(conn, member, 1, on)
+        return [x["terminal"] for w in layout["windows"] for t in w["tabs"]
+                for _, x in pane_agents.tree_panes(t.get("root")) if x.get("kind") == "terminal"]
+    for typed, line in (("/aider add", "pointman aider add"), ("/aider add studio --again", "pointman aider add --again")):
+        p = ok(say(tally, ch, typed), 201)["post"]
+        assert words(p) == f"Signing Aider in on studio: a terminal there opens beside this channel, running `{line}`."
+        assert ran(got(tally, p["id"])["post"])["pane"]["open"] == "terminal"
+        assert terminals()[-1] == {"kind": "shell", "machine": "studio", "folder": None, "command": line,
+                                   "driver": "james"}
+    assert len(terminals()) == 2
+    # a machine it isn't on; and from an app with no device key (an agent, the CLI): the line to run there
+    assert "it's on studio" in didnt_run(tally, say(tally, ch, "/aider add nixos"))
+    assert didnt_run(tally, say(tally, ch, "/aider add", app_token(tally["data"], "james", "iPad"))) == \
+        "/aider add opens a terminal on studio in the app: run it there, or `pointman aider add` in a terminal on studio"
+    assert len(terminals()) == 2
