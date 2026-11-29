@@ -41,7 +41,7 @@ impl HarnessSpec for Codex {
     }
 
     fn sign_in(&self) -> SignIn {
-        SignIn { how: "codex login", check: Check::Exit(&["login", "status"]) }
+        SignIn { how: "codex login", check: Check::Exit(&["login", "status"]), args: Some(&["login"]), again: None }
     }
 
     fn not_inherited(&self) -> &'static [&'static str] {

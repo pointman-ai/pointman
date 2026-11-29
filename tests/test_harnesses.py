@@ -99,6 +99,10 @@ def test_a_harness_is_data_and_stands_alone():
         (None, ["aider", "aider-chat"], "text", "AIDER_HOME", ["OPENAI_API_KEY"]), "npm is optional"
     assert (c.install.from_, c.install.sha256["darwin-arm64"]) == ("binary", "a" * 64)
     assert (c.sign_in.how, c.sign_in.check) == ("aider --login", []), "no check: it can't say"
+    assert (c.sign_in.args, c.sign_in.again) == (None, None), "nothing for a terminal to run"
+    signs = manifest.parse(FULL.replace('how = "aider --login"', 'how = "aider --login"\nargs = ["--login"]\n'
+                                        'again = "type /logout"', 1)).harness.sign_in
+    assert (signs.args, signs.again) == (["--login"], "type /logout"), "what pointman add runs (AGC-65)"
     assert (c.run.prompt, c.run.permissions.auto, c.run.permissions.default) == ("arg", ["--yes-always"], [])
     assert (c.mcp.via, c.mcp.args, c.mcp.rename, c.mcp.drop) == ("flag", ["--mcp", "{value}"], {}, ["type"])
     assert (c.instructions.via, c.instructions.file, c.limits.words[1]) == \
@@ -132,6 +136,9 @@ def test_a_harness_is_data_and_stands_alone():
     (('protocol = "text"', 'protocol = "text"\nnpm = "aider; rm -rf ~"'), "harness.npm: String should match"),
     (('how = "aider --login"', 'how = "' + "x" * 81 + '"'), "harness.sign_in.how: String should have at most 80"),
     (('how = "aider --login"', 'check = ["--check"]'), "harness.sign_in.how: Field required"),
+    (('how = "aider --login"', 'how = "aider --login"\nargs = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]'),
+     "harness.sign_in.args: List should have at most 8"),
+    (('how = "aider --login"', 'how = "aider --login"\nagain = ""'), "harness.sign_in.again: String should have at least 1"),
     (('words = ["rate limit reached"', 'words = ["rate (limit"'), "isn't a regular expression"),
     (("[harness.limits]", "[harness.limits]\nwhen = 1"), "harness.limits.when: Extra inputs"),
     # the per-`from` requirements

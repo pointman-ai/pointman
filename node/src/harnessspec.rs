@@ -140,6 +140,30 @@ pub struct SignIn {
     /// What to run on its machine: `codex login`.
     pub how: &'static str,
     pub check: Check,
+    /// What `pointman <harness> add` runs after its program, in a terminal on the machine, to sign it in (AGC-65):
+    /// `["login"]`; None: it can't be signed in from one.
+    pub args: Option<&'static [&'static str]>,
+    /// What to do in it to sign in again, when it's signed in already: `type /logout, then /login`.
+    pub again: Option<&'static str>,
+}
+
+impl SignIn {
+    /// Whether it's signed in on this machine (`bin` its program, `home` the machine's), as `check` asks: None when it
+    /// can't say. For `pointman add` (AGC-65); health asks the same with a time limit (health/harnesses.rs).
+    pub fn signed_in(&self, bin: &Path, home: &Path) -> Option<bool> {
+        let ask = |args: &[&str]| {
+            let quiet = std::process::Stdio::null;
+            std::process::Command::new(bin).args(args).stdin(quiet()).stderr(quiet()).output().ok()
+        };
+        match self.check {
+            Check::None => None,
+            Check::Files(files) => Some(files.iter().all(|f| home.join(f).exists())),
+            Check::Exit(args) => ask(args).map(|o| o.status.success()),
+            Check::ClaudeAuth => ask(&["auth", "status", "--json"])
+                .and_then(|o| crate::health::accounts::Login::parse(&String::from_utf8_lossy(&o.stdout)))
+                .map(|l| l.logged_in),
+        }
+    }
 }
 
 pub enum Check {
@@ -149,6 +173,8 @@ pub enum Check {
     Exit(&'static [&'static str]),
     /// Claude Code's `auth status --json`, which says the account too (health/accounts.rs).
     ClaudeAuth,
+    /// Signed in when each of these files is in the machine's home (agy's sign-in, which it has no command to ask).
+    Files(&'static [&'static str]),
 }
 
 /// What the node made ready for one of an agent's sessions, for its harness to start it with.

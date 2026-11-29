@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use ureq::http::{HeaderMap, Method, Request};
@@ -1518,7 +1518,13 @@ pub fn add(a: AddArgs) -> Result<()> {
         p => p,
     };
     match add_here(&here, &a.spec, &pick, a.unverified) {
-        Ok(false) => Ok(()),
+        Ok(false) => {
+            let name = a.spec.split(['=', '@', '<', '>', '!', '~']).next().unwrap_or(&a.spec);
+            if crate::harnessspec::named(name).is_some_and(|h| h.sign_in().args.is_some()) {
+                println!("To sign it in on a machine: pointman {name} add there, or /{name} add in the app");
+            }
+            Ok(())
+        }
         Ok(true) => std::process::exit(1),
         Err(e) => exit(said(e)),
     }
@@ -1803,6 +1809,49 @@ fn add_harness(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &
         }
     };
     Ok(bad + node.follow(sent, None)? > 0)
+}
+
+/// `pointman <harness> add [--again]` in a terminal on a machine it's on (AGC-65; `/<harness> add` in the apps opens
+/// one running it): its own sign-in, there and then, as its `[harness.sign_in] args` say. Signed in already: it says
+/// so, and `--again` signs in again. None: not a harness with a sign-in, for the extension's own verbs.
+pub fn sign_in_here(name: &str, rest: &[String]) -> Option<Result<()>> {
+    let spec = crate::harnessspec::named(name)?;
+    let s = spec.sign_in();
+    let args = s.args?;
+    let again = match rest {
+        [] => false,
+        [a] if a == "--again" => true,
+        _ => return Some(Err(anyhow!("usage: pointman {name} add [--again]"))),
+    };
+    Some((|| {
+        use std::io::IsTerminal;
+        let m = super::board()?.name;
+        if !std::io::stdin().is_terminal() {
+            bail!("pointman {name} add signs in in a terminal on {m}: /{name} add in the app opens one")
+        }
+        let (search, label) = (crate::harnesses::Search::here(None), crate::harnesses::label(name));
+        let Some(bin) = search.find(name) else {
+            bail!("{label} isn't on {m}: pointman add {name} --nodes {m} first")
+        };
+        let before = s.signed_in(&bin, &search.home);
+        if before == Some(true) && !again {
+            println!("{label} is signed in on {m} already. To sign in again: pointman {name} add --again");
+            return Ok(());
+        }
+        let how = s.again.filter(|_| before == Some(true)).map(|a| format!(": {a}")).unwrap_or_default();
+        println!("Signing {label} in on {m}{how}");
+        let ran = Command::new(&bin).args(args).status().with_context(|| format!("couldn't run {}", bin.display()))?;
+        match s.signed_in(&bin, &search.home) {
+            Some(true) if spec.shared_sign_in().is_some() => {
+                println!("{label} is signed in on {m}; its other machines take this sign-in on their next run")
+            }
+            Some(true) => println!("{label} is signed in on {m}"),
+            Some(false) => bail!("{label} isn't signed in on {m} yet: pointman {name} add tries again"),
+            None if ran.success() => println!("{label}'s sign-in finished on {m}"),
+            None => bail!("{label}'s sign-in stopped ({ran}): pointman {name} add tries again"),
+        }
+        Ok(())
+    })())
 }
 
 /// `pointman remove codex`: the copy `pointman add` installed, off every node or each `--nodes` names, as

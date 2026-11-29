@@ -143,6 +143,7 @@ fn signed_in(env: &Env, name: &str, path: &Path, login: &mut Option<Login>) -> O
             login.as_ref().map(|l| l.logged_in)
         }
         Check::Exit(args) => env.run(&argv(path, args), None, ASK).ok().map(|r| r.ok()),
+        Check::Files(files) => Some(files.iter().all(|f| env.home.join(f).exists())),
         Check::None => None,
     }
 }

@@ -512,6 +512,11 @@ class HarnessSignIn(_Strict):
                             max_length=128, description="the JSON field, dotted, in each of `files` that changes only "
                             "when a person signs in again (token.refresh_token): the node shares a file with the "
                             "harness's other machines only when it changes. None: any change")
+    args: list[str] | None = Field(default=None, max_length=8, description="what `pointman <harness> add` runs after "
+                                   "its program, in a terminal on the machine, to sign it in: [] is the program alone. "
+                                   "None: it can't be signed in from one")
+    again: str | None = Field(default=None, min_length=1, max_length=80, description="what to do in it to sign in "
+                              "again, when it's signed in already: type /logout, then /login")
 
     @field_validator("files")
     @classmethod

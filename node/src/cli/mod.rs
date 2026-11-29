@@ -189,6 +189,13 @@ pub fn other(args: &[String]) -> Result<()> {
     if first.is_empty() || first.starts_with('-') {
         bail!("no command `{first}`: pointman --help lists them")
     }
+    if let [name, verb, rest @ ..] = args {
+        if verb == "add" {
+            if let Some(done) = extensions::sign_in_here(name, rest) {
+                return done;
+            }
+        }
+    }
     slash::extension_here(args)
 }
 

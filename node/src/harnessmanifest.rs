@@ -120,6 +120,13 @@ pub struct SignInTable {
     /// shared with the harness's other machines (signin_share.rs). None: any change.
     #[serde(default)]
     pub key: Option<String>,
+    /// What `pointman <harness> add` runs after its program to sign it in, in a terminal on the machine (AGC-65):
+    /// `[]` is the program alone. None: it can't be signed in from one.
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
+    /// What to do in it to sign in again, when it's signed in already: `type /logout, then /login`.
+    #[serde(default)]
+    pub again: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -372,6 +379,12 @@ impl Manifest {
             if s.key.as_ref().is_some_and(|k| !matches(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,7}$", k)) {
                 return Err("harness.sign_in.key: a JSON field, dotted (token.refresh_token)".into());
             }
+            if s.args.as_ref().is_some_and(|a| a.len() > 8) {
+                return Err("harness.sign_in.args: 8 arguments at most".into());
+            }
+            if s.again.as_ref().is_some_and(|a| a.trim().is_empty() || a.len() > 80) {
+                return Err("harness.sign_in.again: what a person does, 80 characters at most".into());
+            }
         }
         if let Some(r) = &self.run {
             if r.args.len() > 32 {
@@ -548,6 +561,9 @@ pub struct ManifestHarness {
     dir: PathBuf,
     how: &'static str,
     check: Option<&'static [&'static str]>,
+    files: &'static [&'static str],
+    args: Option<&'static [&'static str]>,
+    again: Option<&'static str>,
     keys: &'static [&'static str],
     secrets: &'static [&'static str],
     words: Vec<Regex>,
@@ -624,6 +640,9 @@ impl ManifestHarness {
         Ok(ManifestHarness {
             harness,
             how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
+            files: leak_all(sign_in.as_ref().map_or(&[][..], |s| s.files.as_slice())),
+            args: sign_in.as_ref().and_then(|s| s.args.as_deref()).map(leak_all),
+            again: sign_in.as_ref().and_then(|s| s.again.as_deref()).map(leak),
             check: sign_in.and_then(|s| s.check).filter(|c| !c.is_empty()).map(|c| leak_all(&c)),
             keys: leak_all(
                 &m.api_keys
@@ -890,7 +909,13 @@ impl HarnessSpec for ManifestHarness {
     }
 
     fn sign_in(&self) -> SignIn {
-        SignIn { how: self.how, check: self.check.map_or(Check::None, Check::Exit) }
+        // no command to ask: its sign-in files, when it names them (agy's)
+        let check = match self.check {
+            Some(c) => Check::Exit(c),
+            None if !self.files.is_empty() => Check::Files(self.files),
+            None => Check::None,
+        };
+        SignIn { how: self.how, check, args: self.args, again: self.again }
     }
 
     fn shared_sign_in(&self) -> Option<(&[String], Option<&str>)> {
@@ -1613,6 +1638,30 @@ drop = ["type"]
 "#;
 
     #[test]
+    fn a_sign_in_names_what_a_terminal_runs_and_agy_is_signed_in_by_its_files() {
+        // AGC-65: `pointman add antigravity` runs agy itself, and says how to sign in again
+        let files = "files = [\".gemini/antigravity-cli/antigravity-oauth-token\"]";
+        let text = AGY.replace(files, &format!("{files}\nargs = []\nagain = \"type /logout, then /login\""));
+        let s = ManifestHarness::new(Path::new("/ext"), &text).unwrap().sign_in();
+        assert_eq!((s.args, s.again), (Some(&[][..]), Some("type /logout, then /login")));
+        let home = std::env::temp_dir().join(format!("pointman-agy-signin-{}", std::process::id()));
+        let token = home.join(".gemini/antigravity-cli/antigravity-oauth-token");
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(s.signed_in(Path::new("/no/agy"), &home), Some(false));
+        std::fs::create_dir_all(token.parent().unwrap()).unwrap();
+        std::fs::write(&token, "{}").unwrap();
+        assert_eq!(s.signed_in(Path::new("/no/agy"), &home), Some(true));
+        let _ = std::fs::remove_dir_all(&home);
+        // before AGC-65's lines, nothing to run in a terminal
+        assert!(ManifestHarness::new(Path::new("/ext"), AGY).unwrap().sign_in().args.is_none());
+        for (bad, why) in [("args = [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"]", "harness.sign_in.args"),
+                           ("again = \" \"", "harness.sign_in.again")] {
+            let e = ManifestHarness::new(Path::new("/ext"), &AGY.replace(files, &format!("{files}\n{bad}"))).err();
+            assert!(e.is_some_and(|e| e.contains(why)), "{bad}");
+        }
+    }
+
+    #[test]
     fn antigravity_installs_from_its_update_manifest_and_resumes_its_own_conversation() {
         let harness = ManifestHarness::new(Path::new("/ext"), AGY).unwrap();
         assert_eq!(
@@ -2046,6 +2095,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
                 Check::ClaudeAuth => assert_eq!(check, Some(vec!["auth", "status", "--json"])),
                 Check::Exit(args) => assert_eq!(check.as_deref(), Some(args), "{}", c.name),
                 Check::None => assert_eq!(check, None, "{}", c.name),
+                Check::Files(_) => panic!("{}: a built-in harness has a command that says", c.name),
             }
             // its vendor's keys, and only the node's own besides
             let own: Vec<&str> =
