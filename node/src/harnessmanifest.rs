@@ -579,10 +579,19 @@ impl ManifestHarness {
             name: String,
         }
         #[derive(Deserialize)]
+        struct Command {
+            slash: Option<String>,
+        }
+        #[derive(Deserialize)]
         struct File {
             extension: Ext,
+            #[serde(default)]
+            commands: Vec<Command>,
         }
-        let ext = toml::from_str::<File>(text).map_err(|e| e.message().to_string())?.extension;
+        let f = toml::from_str::<File>(text).map_err(|e| e.message().to_string())?;
+        // its own `/<it> add` wins, so `pointman <it> add` doesn't sign in either (core's ext_commands.signs_in)
+        let own_add = f.commands.iter().any(|c| c.slash.as_deref() == Some("add"));
+        let ext = f.extension;
         if !crate::behaviors::valid_id(&ext.id) {
             return Err(format!("{:?} isn't an extension's id", ext.id));
         }
@@ -641,7 +650,7 @@ impl ManifestHarness {
             harness,
             how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
             files: leak_all(sign_in.as_ref().map_or(&[][..], |s| s.files.as_slice())),
-            args: sign_in.as_ref().and_then(|s| s.args.as_deref()).map(leak_all),
+            args: sign_in.as_ref().and_then(|s| s.args.as_deref()).filter(|_| !own_add).map(leak_all),
             again: sign_in.as_ref().and_then(|s| s.again.as_deref()).map(leak),
             check: sign_in.and_then(|s| s.check).filter(|c| !c.is_empty()).map(|c| leak_all(&c)),
             keys: leak_all(
@@ -1652,6 +1661,9 @@ drop = ["type"]
         std::fs::write(&token, "{}").unwrap();
         assert_eq!(s.signed_in(Path::new("/no/agy"), &home), Some(true));
         let _ = std::fs::remove_dir_all(&home);
+        // one with its own `add` command keeps it: no terminal sign-in, as core offers none
+        let own = format!("{text}\n[[commands]]\nkind = \"antigravity.add\"\nslash = \"add\"\n");
+        assert!(ManifestHarness::new(Path::new("/ext"), &own).unwrap().sign_in().args.is_none());
         // before AGC-65's lines, nothing to run in a terminal
         assert!(ManifestHarness::new(Path::new("/ext"), AGY).unwrap().sign_in().args.is_none());
         for (bad, why) in [("args = [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"]", "harness.sign_in.args"),
