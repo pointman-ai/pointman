@@ -1,0 +1,164 @@
+{
+ "about": "The Trace extension's masker cases (pointman-trace 0.5.0's tests/test_runs.py): each `hidden` text loses its secret (the second string), each `kept` text stays as it is. Read by the node's masker test (node/src/traces.rs) and core's (tests/test_remask.py), so the two can't drift.",
+ "hidden": [
+  [
+   "Authorization: Bearer abc.def.ghi",
+   "abc.def.ghi"
+  ],
+  [
+   "{\"GH_TOKEN\": \"ghx_short\"}",
+   "ghx_short"
+  ],
+  [
+   "{\"x-pointman-key\": \"5f0f\"}",
+   "5f0f"
+  ],
+  [
+   "password=hunter2 and the token is fine",
+   "hunter2"
+  ],
+  [
+   "sk-ant-aaaaaaaaaaaaaaaaaaaa",
+   "aaaaaaaaaaaaaaaaaaaa"
+  ],
+  [
+   "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+   "AKIAIOSFODNN7EXAMPLE"
+  ],
+  [
+   "the key is ASIAIOSFODNN7EXAMPLE here",
+   "ASIAIOSFODNN7EXAMPLE"
+  ],
+  [
+   "cat id: -----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nQyNTUxOQAAACDb\n-----END OPENSSH PRIVATE KEY----- done",
+   "b3BlbnNz"
+  ],
+  [
+   "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nQyNTUxOQAAACDb\n",
+   "QyNTUxOQ"
+  ],
+  [
+   "git clone https://user:pass@github.com/x/y",
+   "user:pass"
+  ],
+  [
+   "https://ghp_abcdefghijklmnopqrstuvwxyz0123@github.com/x",
+   "ghp_abc"
+  ],
+  [
+   "token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c ok",
+   "SflKxwRJ"
+  ],
+  [
+   "x sk_live_51HxQabcdefghijklmnop y",
+   "51HxQ"
+  ],
+  [
+   "x rk_test_51HxQabcdefghijk y",
+   "51HxQ"
+  ],
+  [
+   "x pk_live_51HxQabcdefgh y",
+   "51HxQ"
+  ],
+  [
+   "x whsec_abcdefghijklmnop y",
+   "abcdefghijklmnop"
+  ],
+  [
+   "x github_pat_11ABCDEFG0123456789_abcdefghij y",
+   "11ABCDEFG"
+  ],
+  [
+   "x lin_api_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGhJkLmNpQr y",
+   "AbCdEfGh"
+  ],
+  [
+   "x hf_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGh y",
+   "AbCdEfGh"
+  ],
+  [
+   "x npm_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGhJkLm y",
+   "AbCdEfGh"
+  ],
+  [
+   "x sk_abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdef y",
+   "abcdefabcdef"
+  ],
+  [
+   "x AIzaSyAbCdEfGhJkLmNpQrStUvWxYz_AbCd-Efg y",
+   "SyAbCd"
+  ],
+  [
+   "x glsa_AbCdEfGhJkLmNpQrStUv y",
+   "AbCdEfGh"
+  ],
+  [
+   "x xoxs-1-AbCdEfGhJk y",
+   "AbCdEfGhJk"
+  ],
+  [
+   "key Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE",
+   "Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE"
+  ],
+  [
+   "MY_Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE ok",
+   "Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE"
+  ],
+  [
+   "x-Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE",
+   "Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE"
+  ],
+  [
+   "/Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE/",
+   "Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE"
+  ],
+  [
+   "DB_PASSWORD_PROD=hunter2",
+   "hunter2"
+  ],
+  [
+   "AWS_SECRET_ACCESS_KEY_2=abc/def",
+   "abc/def"
+  ],
+  [
+   "{\"apiKeyValue\": \"v1abc\"}",
+   "v1abc"
+  ],
+  [
+   "{\"MY_TOKEN_FILE\": \"/x/tok\"}",
+   "/x/tok"
+  ],
+  [
+   "[[\"SECRET_KEY\", \"never-shown\"], [\"PATH\", \"/bin\"]]",
+   "never-shown"
+  ],
+  [
+   "DB_PASS=xyzw",
+   "xyzw"
+  ],
+  [
+   "tok abc123def456ghi789jkl012mno345pqr678stu9 x",
+   "abc123def456"
+  ],
+  [
+   "tok Xq7R-Kp9w_Lm2N-Tb8v_Yc3F-Hd6s_Jg1Z-Qa5e-Ub4r x",
+   "Xq7R-Kp9w"
+  ]
+ ],
+ "kept": [
+  "a basic test of bearer tokens",
+  "/Users/x/Documents/a-very-long-folder-name-that-goes-on-and-on-and-on/file.py",
+  "git show 89eda7c0123456789abcdef0123456789abcdef0",
+  "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "89eda7c0123456789abcdef0123456789abcdef0..89eda7c0123456789abcdef0123456789abcdef0",
+  "https://github.com/pointman-ai/pointman-trace/commit/89eda7c0123456789abcdef0123456789abcdef0",
+  "see https://github.com/x/y@main",
+  "19 passed: all good",
+  "Tests passed=19",
+  "session 38d8ce55-f390-5969-b346-d01750c96d04 ok",
+  "get_channel 17979",
+  "git push origin main@{u}",
+  "https://github.com/pointman-ai/pointman-trace/pull/3"
+ ]
+}
