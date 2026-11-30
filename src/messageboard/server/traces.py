@@ -16,7 +16,9 @@ running total.
 
 **Which channel a call is for:** the one the turn is working in when it starts. A turn starts in the channel that
 woke its run; a board call that names another channel (run_events.channel_id) moves it there, with the model call that
-made it. So a run that works in several channels shows each channel's part in that channel's trace.
+made it. A create_post that names none (a reply with `in_thread`) moves it to the channel its result says the post is
+in (its tool_result's channel_id). A later wake starts in none, and its first calls wait for the first channel it
+names. So a run that works in several channels shows each channel's part in that channel's trace.
 
 What differs from the extension: who a run is, its channel and when it began and ended come from agent_runs, and its
 agents' spawners from members.spawned_by, not from its log's meta and prompt. Its text was masked by its node, so it
@@ -33,6 +35,9 @@ CUT = 300            # characters of a span's input or output (waterfall.proto's
 DETAIL = 80          # characters of a span's detail
 SCAN = 4000          # characters of a long text cleaned: what's past them can't show
 POST = re.compile(r"^\[\d+\] (.+?)(?: ›|:)", re.M)
+# a post's own line in create_post's result: `channel: “Types” (ch_500)`, or the id alone, indented by two spaces when
+# the result says more than the post. Its words are indented by four or more (Trace 0.5.0's)
+POSTED = re.compile(r"^(?:  )?channel: (?:.* \()?ch_(\d+)\)?$", re.M)
 TASKS = ("Task", "Agent")
 SERVICES = {"Bash": "shell", "Read": "files", "Edit": "files", "Write": "files", "Glob": "files", "Grep": "files",
             "NotebookEdit": "files", "WebFetch": "web", "WebSearch": "web", "TodoWrite": "notes",
@@ -114,6 +119,12 @@ def channel_named(tool: str | None, text: str | None) -> int | None:
         if v.isdigit() and int(v) > 0:
             return int(v)
     return None
+
+
+def channel_posted(tool: str | None, text: str | None) -> int | None:
+    """The channel a create_post's result says its post is in."""
+    m = POSTED.search(text) if tool and board_tool(tool) and tool.endswith("create_post") and text else None
+    return int(m.group(1)) or None if m else None
 
 
 class Turn:
@@ -209,6 +220,8 @@ class Run:
         self.uses: dict[str, tuple] = {}     # an open call's id → (turn, span, context)
         self.n = 0                           # model calls so far, for their ids
         self.cur: int | None = None          # the channel its open turn is working in
+        self.named = 0                       # how many calls have named a channel
+        self.posts: dict[str, tuple] = {}    # create_post calls that named none: (their model call, `named` then)
         self.ended = False
 
     # ------------------------------------------------------------------ reading
@@ -334,8 +347,12 @@ class Run:
             llm["tokens_cached"] = int(r["tokens_cached"] or 0)
         if r["kind"] == "tool_call" and r["call"]:
             n = r["channel_id"]
-            if n is not None and n != self.cur and c is None:
-                self._move(llm["_turn"], n, llm)
+            if n is not None and c is None:
+                self.named += 1
+                if n != self.cur:
+                    self._move(llm["_turn"], n, llm)
+            elif c is None and str(r["tool"]).endswith("create_post"):
+                self.posts[r["call"]] = (llm, self.named)
             inp = tool_input(r["text"])
             self._tool(llm["_turn"], c, cx, r, inp, t)
             name = friendly(str(r["tool"] or "?"), inp)[0]
@@ -369,6 +386,12 @@ class Run:
         span["state"] = "error" if r["error"] else "ok"
         if self.texts:
             owner.texts[span["id"]][1] = clean(r["text"])
+        llm, named = self.posts.pop(str(r["call"]), (None, 0))
+        n = r["channel_id"] if llm is not None and owner is turn and not r["error"] else None
+        if n is not None:
+            if n != self.cur and named == self.named:     # (a call since that named a channel moved it on)
+                self._move(turn, n, llm)
+            span["_channel"] = n
         if span["kind"] == "task":        # its sub-agent is done
             sub = self.ctx.pop(span["id"][2:], None)
             if sub is not None:
@@ -438,6 +461,7 @@ class Run:
             span["end_ms"] = max(span["start_ms"], owner.end or owner.last)
             span["state"] = "ok" if owner.end is not None and not owner.error else "error"
         self.uses.clear()
+        self.posts.clear()
         self.ctx = {}
         self.open = None
 

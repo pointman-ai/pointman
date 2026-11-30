@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import db
 from messageboard.server.app import create_app
+from messageboard.typed import traces
 from tests import fake_waker
 from tests.test_server import make_token
 from tests.test_terminals import device
@@ -102,9 +103,9 @@ def ms_of(stamp: str) -> int:
 def events_of(channels: dict[int, int]) -> list[dict]:
     """The fixture's log as its node sends it (MB-669's mapping, tracenode's half): the prompt, each text and tool
     call with its model call's usage and request, each tool result, each turn's end with its cost (the session's
-    total less the one before). `channels`: the fixture's numbers as this core's channels. Its board call names its
-    place as `thread_id`, as pointman-trace's log had it: sent as the board's `channel` input today."""
-    out, total, at = [], 0.0, EXPECTED["run"]["started_ms"]
+    total less the one before). `channels`: the fixture's numbers as this core's channels, in board calls' `channel`
+    and create_post's results."""
+    out, total, at, tools = [], 0.0, EXPECTED["run"]["started_ms"], {}
 
     def add(kind, **f):
         out.append({"seq": len(out), "at": iso(at), "kind": f"KIND_{kind}",
@@ -126,12 +127,13 @@ def events_of(channels: dict[int, int]) -> list[dict]:
                 if b["type"] == "text":
                     add("TEXT", text=b["text"], **common)
                 else:
-                    inp = dict(("channel", channels.get(v, v)) if k == "thread_id" else (k, v)
-                               for k, v in b["input"].items())
+                    inp = {k: channels.get(v, v) if k == "channel" else v for k, v in b["input"].items()}
                     add("TOOL_CALL", tool=b["name"], call=b["id"], text=json.dumps(inp, ensure_ascii=False), **common)
+                    tools[b["id"]] = b["name"]
         elif e["type"] == "user":
             for b in e["message"]["content"]:
-                add("TOOL_RESULT", call=b["tool_use_id"], text=b["content"], error=b.get("is_error"),
+                add("TOOL_RESULT", tool=tools[b["tool_use_id"]], call=b["tool_use_id"],
+                    text=renumbered(b["content"], channels), error=b.get("is_error"),
                     parentCall=e.get("parent_tool_use_id"))
         elif e["type"] == "result":
             cost, total = round(e["total_cost_usd"] - total, 6), e["total_cost_usd"]
@@ -259,7 +261,10 @@ def test_words_are_for_the_agents_person_and_the_owners(core):
     assert [seq(e) for e in shape] == [str(n) for n in range(len(events))]
     assert not any("text" in e for e in shape) and all(e["withheld"] for e in shape if events[int(seq(e))].get("text"))
     assert [e.get("tool") for e in shape if e["kind"] == "KIND_TOOL_CALL"] == [
-        "Bash", "Read", "Grep", "Task", "Read", "mcp__pointman__create_post"]
+        "Bash", "Read", "Grep", "Task", "Read", "mcp__pointman__create_post", "mcp__pointman__create_post"]
+    # placed by its shape alone: the second wake's reply, read from its result's channel_id, is in Answers
+    b = ok(core["c"].get(f"{WS}/trace", headers=core["lee"], params={"channel": f"ch_{core['b']}"}))["trace"]["view"]
+    assert [s["id"] for s in b["spans"] if s["kind"] == "KIND_RUN"] == ["r:41", "r:41.1"]
     view = ok(core["c"].get(f"{WS}/trace", headers=core["lee"], params={"channel": f"ch_{core['a']}"}))["trace"]["view"]
     assert not any("input" in s or "output" in s for s in view["spans"])
     assert all(s["withheld"] for s in view["spans"])            # every span says so (traceapps, [23543])
@@ -276,8 +281,8 @@ def test_list_run_events_pages_by_seq_and_kind(core):
     more = listed(core, after=page["page"]["next"], limit=2)
     assert [seq(e) for e in more] == ["3", "4"]
     results = listed(core, kinds="KIND_TOOL_RESULT")
-    assert [e["call"] for e in results] == ["tu_1", "tu_2", "tu_3", "tu_5", "tu_4", "tu_6"]
-    assert [e.get("error", False) for e in results] == [False, False, True, False, False, False]
+    assert [e["call"] for e in results] == ["tu_1", "tu_2", "tu_3", "tu_5", "tu_4", "tu_6", "tu_7"]
+    assert [e.get("error", False) for e in results] == [False, False, True, False, False, False, False]
 
 
 def test_a_run_in_a_channel_you_cant_see_isnt_there(core):
@@ -312,16 +317,17 @@ def expected(key: str, channels: dict[int, int]) -> dict:
               "detail": str(channels.get(int(s["detail"]), s["detail"])) if s.get("detail", "").isdigit()
               else s.get("detail", ""),
               **{k: s.get(k) for k in ("agent", "model", "service", "start_ms", "end_ms", "cost_usd", "tokens_in",
-                                       "tokens_out", "tokens_cached", "state", "output")},
-              "input": renumbered(s.get("input"), channels)}
+                                       "tokens_out", "tokens_cached", "state")},
+              "input": renumbered(s.get("input"), channels), "output": renumbered(s.get("output"), channels)}
              for s in block["spans"]]
     return {"state": block["state"], "started": ms_of(block["started"]), "totals": block["totals"], "spans": spans}
 
 
 def renumbered(text: str | None, channels: dict[int, int]) -> str | None:
-    """A board call's input as events_of sends it: the fixture's `thread_id` as today's `channel`, this core's."""
+    """A board call's input or create_post's result as events_of sends it: the fixture's channels as this core's."""
     for was, now in channels.items():
-        text = text.replace(f'"thread_id": {was}', f'"channel": {now}') if text else text
+        if text:
+            text = text.replace(f'"channel": {was}', f'"channel": {now}').replace(f"(ch_{was})", f"(ch_{now})")
     return text
 
 
@@ -667,3 +673,33 @@ def test_a_deleted_posts_runs_lose_their_kept_turns(core):
     assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 1}]
     assert core["c"].delete(f"{WS}/posts/post_{core['a_post']}", headers=core["james"]).status_code in (200, 204)
     assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 0}]
+
+
+def read_posted(core, again: bool = False) -> int:
+    if again:                                               # as at the first start that has it
+        sql(core, "DELETE FROM core_moves_done WHERE move = 'read_posted'")
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        return traces.read_posted(conn)
+    finally:
+        conn.close()
+
+
+def test_create_posts_sent_before_core_read_their_channel_are_read_once_and_their_runs_drawn_again(core):
+    sent(core)
+    sql(core, "UPDATE run_events SET channel_id = NULL WHERE kind = 'tool_result'")      # as sent before
+
+    def runs() -> list[str]:
+        return [s["id"] for s in trace_of(core, channel="b")["spans"] if s["kind"] == "KIND_RUN"]
+
+    def calls() -> str:
+        got = ok(core["c"].get(f"{WS}/traces", headers=core["james"], params={"days": 366}))["traces"]["items"]
+        return next(r for r in got if r["channel"]["id"] == f"ch_{core['b']}")["totals"]["llmCalls"]
+
+    assert runs() == ["r:41"] and calls() == "2"           # its second wake in no channel, and kept so
+    assert read_posted(core) == 0                          # core's start made it already
+    assert read_posted(core, again=True) == 1 and read_posted(core, again=True) == 0
+    assert runs() == ["r:41", "r:41.1"] and calls() == "4"
+    # a pruned run's words are gone: nothing to read, so its turns stay where they were
+    sql(core, "UPDATE run_events SET channel_id = NULL, text = NULL WHERE kind = 'tool_result'")
+    assert read_posted(core, again=True) == 0 and runs() == ["r:41"]
