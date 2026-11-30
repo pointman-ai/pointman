@@ -50,19 +50,8 @@ fn face(e: &Extension, icon: Option<PathBuf>, size: f32, p: &Palette) -> Div {
         })
 }
 
-/// A small capsule of words.
-fn tag(words: impl Into<SharedString>, tint: Option<gpui::Rgba>, p: &Palette) -> Div {
-    div()
-        .flex_none()
-        .px(pt(Space::S))
-        .py(pt(1.))
-        .rounded_full()
-        .bg(tint.map_or(p.quaternary, |c| alpha(c, Fill::CHIP)))
-        .typed(TypeStyle::Caption, p)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(tint.unwrap_or(p.text))
-        .child(words.into())
-}
+/// A small capsule of words: the one every pill uses (VEL-210).
+use next_ui::tag;
 
 /// How a button looks.
 #[derive(Clone, Copy, PartialEq)]
