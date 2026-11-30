@@ -1588,79 +1588,22 @@ mod tests {
     }
 
     /// The Trace extension's own masker cases (pointman-trace 0.5.0's tests/test_runs.py), so retiring it hides no
-    /// less: each secret is gone, and each ordinary text stays as it was.
+    /// less: each secret is gone, and each ordinary text stays as it was. Core's re-mask reads the same file.
     #[test]
     fn hides_what_the_trace_extension_hid() {
-        let opaque = "Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE";
-        let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
-        let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nQyNTUxOQAAACDb\n-----END OPENSSH PRIVATE KEY-----";
-        let gone: Vec<(String, &str)> = vec![
-            ("Authorization: Bearer abc.def.ghi".into(), "abc.def.ghi"),
-            (r#"{"GH_TOKEN": "ghx_short"}"#.into(), "ghx_short"),
-            (r#"{"x-pointman-key": "5f0f"}"#.into(), "5f0f"),
-            ("password=hunter2 and the token is fine".into(), "hunter2"),
-            (format!("sk-ant-{}", "a".repeat(20)), "aaaaaaaaaaaaaaaaaaaa"),
-            ("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE".into(), "AKIAIOSFODNN7EXAMPLE"),
-            ("the key is ASIAIOSFODNN7EXAMPLE here".into(), "ASIAIOSFODNN7EXAMPLE"),
-            (format!("cat id: {pem} done"), "b3BlbnNz"),
-            (pem.split("-----END").next().unwrap().into(), "QyNTUxOQ"),
-            ("git clone https://user:pass@github.com/x/y".into(), "user:pass"),
-            ("https://ghp_abcdefghijklmnopqrstuvwxyz0123@github.com/x".into(), "ghp_abc"),
-            (format!("token {jwt} ok"), "SflKxwRJ"),
-            ("x sk_live_51HxQabcdefghijklmnop y".into(), "51HxQ"),
-            ("x rk_test_51HxQabcdefghijk y".into(), "51HxQ"),
-            ("x pk_live_51HxQabcdefgh y".into(), "51HxQ"),
-            ("x whsec_abcdefghijklmnop y".into(), "abcdefghijklmnop"),
-            ("x github_pat_11ABCDEFG0123456789_abcdefghij y".into(), "11ABCDEFG"),
-            ("x lin_api_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGhJkLmNpQr y".into(), "AbCdEfGh"),
-            ("x hf_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGh y".into(), "AbCdEfGh"),
-            ("x npm_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGhJkLm y".into(), "AbCdEfGh"),
-            (format!("x sk_{} y", "abcdef".repeat(8)), "abcdefabcdef"),
-            ("x AIzaSyAbCdEfGhJkLmNpQrStUvWxYz_AbCd-Efg y".into(), "SyAbCd"),
-            ("x glsa_AbCdEfGhJkLmNpQrStUv y".into(), "AbCdEfGh"),
-            ("x xoxs-1-AbCdEfGhJk y".into(), "AbCdEfGhJk"),
-            (format!("key {opaque}"), opaque),
-            (format!("MY_{opaque} ok"), opaque),
-            (format!("x-{opaque}"), opaque),
-            (format!("/{opaque}/"), opaque),
-            ("DB_PASSWORD_PROD=hunter2".into(), "hunter2"),
-            ("AWS_SECRET_ACCESS_KEY_2=abc/def".into(), "abc/def"),
-            (r#"{"apiKeyValue": "v1abc"}"#.into(), "v1abc"),
-            (r#"{"MY_TOKEN_FILE": "/x/tok"}"#.into(), "/x/tok"),
-            (r#"[["SECRET_KEY", "never-shown"], ["PATH", "/bin"]]"#.into(), "never-shown"),
-            ("DB_PASS=xyzw".into(), "xyzw"),
-            // Trace's long-token shape: 40+ of [A-Za-z0-9+_-], 6+ digits, not hex
-            ("tok abc123def456ghi789jkl012mno345pqr678stu9 x".into(), "abc123def456"),
-            ("tok Xq7R-Kp9w_Lm2N-Tb8v_Yc3F-Hd6s_Jg1Z-Qa5e-Ub4r x".into(), "Xq7R-Kp9w"),
-        ];
+        let cases: Value = serde_json::from_str(include_str!("../../tests/fixtures/traces/masker.json")).unwrap();
         let mut leaked = vec![];
-        for (raw, secret) in &gone {
+        for case in cases["hidden"].as_array().unwrap() {
+            let (raw, secret) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
             let out = m().mask(raw);
             if out.contains(secret) {
                 leaked.push(format!("{raw:?} -> {out:?}"));
             }
         }
-        let sha1 = "89eda7c0123456789abcdef0123456789abcdef0";
-        let sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-        let stay = [
-            "a basic test of bearer tokens".to_string(),
-            "/Users/x/Documents/a-very-long-folder-name-that-goes-on-and-on-and-on/file.py".into(),
-            format!("git show {sha1}"),
-            format!("sha256:{sha256}"),
-            format!("{sha1}..{sha1}"),
-            format!("https://github.com/pointman-ai/pointman-trace/commit/{sha1}"),
-            "see https://github.com/x/y@main".into(),
-            "19 passed: all good".into(),
-            "Tests passed=19".into(),
-            "session 38d8ce55-f390-5969-b346-d01750c96d04 ok".into(),
-            "get_channel 17979".into(),
-            "git push origin main@{u}".into(),
-            "https://github.com/pointman-ai/pointman-trace/pull/3".into(),
-        ];
         let mut changed = vec![];
-        for s in &stay {
-            let out = m().mask(s);
-            if &out != s {
+        for s in cases["kept"].as_array().unwrap() {
+            let (s, out) = (s.as_str().unwrap(), m().mask(s.as_str().unwrap()));
+            if out != s {
                 changed.push(format!("{s:?} -> {out:?}"));
             }
         }
