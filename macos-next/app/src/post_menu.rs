@@ -106,6 +106,30 @@ pub struct Item {
     pub heading: Option<&'static str>,
 }
 
+impl Run {
+    /// The keys.toml action whose key does it to the selected post, for the key its row shows (VEL-211).
+    pub fn key_id(&self) -> Option<&'static str> {
+        Some(match self {
+            Run::React => "post.react",
+            Run::Reply => "post.reply",
+            Run::Quote => "post.quote",
+            Run::Follow => "post.follow",
+            Run::OpenTask(_) => "post.task",
+            Run::LinkTask => "post.link_task",
+            Run::OpenAuthor(_) => "post.author",
+            Run::Pin(Some(true)) => "post.pin_side",
+            Run::Pin(_) => "post.pin",
+            Run::ShowInFinder => "post.show_in_finder",
+            Run::CopyText => "post.copy_text",
+            Run::CopyLink => "post.copy_link",
+            Run::Edit => "post.edit",
+            Run::Delete => "post.delete",
+            Run::ShowInCall => "post.show_in_call",
+            _ => return None,
+        })
+    }
+}
+
 /// An item: its words and what it does (no line above it, not the destructive one).
 pub fn item(title: impl Into<String>, run: Run) -> Item {
     Item { title: title.into(), run, alert: false, line: false, heading: None }
@@ -665,24 +689,15 @@ impl Root {
                 kids.push(div().px(pt(Space::S)).pt(pt(2.)).typed(TypeStyle::Caption, &p).text_color(p.dim).child(h).into_any_element());
             }
             let (m, run, react) = (menu.clone(), it.run.clone(), it.run == Run::React);
+            // T opens the first of its tasks only
+            let first = !matches!(it.run, Run::OpenTask(_)) || !menu.items[..i].iter().any(|o| matches!(o.run, Run::OpenTask(_)));
+            let key = it.run.key_id().filter(|_| first).and_then(|k| crate::menus::key(&self.keys, k));
             kids.push(
-                div()
-                    .id(("post-menu-item", i))
+                crate::menus::row(("post-menu-item", i), it.title.clone(), key, &p)
                     .debug_selector(move || format!("post-menu-{id}"))
-                    .relative()
                     .child(track(&self.rects, id))
-                    .flex()
-                    .justify_between()
-                    .gap(pt(Space::M))
-                    .px(pt(Space::S))
-                    .py(pt(Space::XS))
-                    .rounded(pt(Radius::CHIP))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
                     .when(it.alert, |d| d.text_color(p.alert))
                     .when(react && menu.react, |d| d.bg(alpha(p.accent, Fill::CHIP)))
-                    .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
-                    .child(it.title.clone())
                     .when(react, |d| d.child(div().text_color(p.dim).child("›")))
                     // React's six open while the pointer is on it, and close on another item (an NSMenu's submenu)
                     .on_hover(cx.listener(move |r, on: &bool, _, cx| {
@@ -771,6 +786,17 @@ mod tests {
     use next_board::Board as _;
     use next_ui::a11y::Screen;
     use next_ui::accesskit::{ActionRequest, TreeId};
+
+    /// VEL-211: each row's key is a keys.toml action's
+    #[test]
+    fn every_post_rows_key_names_an_action_in_keys_toml() {
+        let keys = next_actions::Keys::builtin();
+        let runs = [Run::React, Run::Reply, Run::Quote, Run::Follow, Run::OpenTask(String::new()), Run::LinkTask, Run::OpenAuthor(String::new()), Run::Pin(None), Run::Pin(Some(true)), Run::ShowInFinder, Run::CopyText, Run::CopyLink, Run::Edit, Run::Delete, Run::ShowInCall];
+        for run in runs {
+            let id = run.key_id().unwrap();
+            assert!(keys.action(id).is_some(), "{run:?}: {id}");
+        }
+    }
 
     fn titles(items: &[Item]) -> Vec<&str> {
         items.iter().map(|i| i.title.as_str()).collect()

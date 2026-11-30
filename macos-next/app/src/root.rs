@@ -2664,14 +2664,7 @@ impl Root {
         }
         let p = palette(cx).clone();
         let item = |id: &'static str, title: &'static str, run: &'static str, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .px(pt(Space::S))
-                .py(pt(Space::XS))
-                .rounded(pt(Radius::CHIP))
-                .cursor_pointer()
-                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
-                .child(title)
+            crate::menus::row(id, title, crate::menus::key(&self.keys, run), &p)
                 .on_click(cx.listener(move |r, _, window, cx| {
                     r.new_menu = false;
                     r.run(run, window, cx);
@@ -2683,7 +2676,7 @@ impl Root {
             item("new-channel", "New Channel…", "new.channel", cx),
             item("new-dm", "New Direct Message…", "new.dm", cx),
         ];
-        let width = 200.;
+        let width = 230.; // room for the keys at the rows' right (VEL-211)
         Some(
             div()
                 .id("new-menu-away")
@@ -2756,17 +2749,9 @@ impl Root {
         let p = palette(cx).clone();
         let rects = self.rects.clone();
         let item = |id: (&'static str, usize), title: &'static str, run: &'static str, alert: bool, i: usize, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .relative()
+            crate::menus::row(id, title, crate::menus::key(&self.keys, run), &p)
                 .child(track(&rects, A_THREAD_MORE + 1 + i as u64))
-                .px(pt(Space::S))
-                .py(pt(Space::XS))
-                .rounded(pt(Radius::CHIP))
-                .cursor_pointer()
                 .when(alert, |d| d.text_color(p.alert))
-                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
-                .child(title)
                 .on_click(cx.listener(move |r, _, window, cx| {
                     r.thread_menu = false;
                     r.run(run, window, cx);
@@ -2776,13 +2761,13 @@ impl Root {
         };
         let mut items = vec![];
         for (i, (title, run, alert)) in self.thread_menu_items(&open).into_iter().enumerate() {
-            // Stop Auto-Sync under a line, as the Mac app's Divider
-            if alert {
+            // Stop Auto-Sync under a line, as the Mac app's Divider; New Pane under one, the window's and not the thread's
+            if alert || run == "panels.new" {
                 items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
             }
             items.push(item(("thread-more-item", i), title, run, alert, i, cx));
         }
-        let width = 200.;
+        let width = 230.; // room for the keys at the rows' right (VEL-211)
         Some(
             div()
                 .id("thread-menu-away")
@@ -2819,7 +2804,10 @@ impl Root {
     /// The thread's More menu's items for the open thread: their words, actions, and whether it's the destructive one
     /// (thread_writes.rs: Rename… only on yours, Archive for a person).
     fn thread_menu_items(&self, open: &Item) -> Vec<(&'static str, &'static str, bool)> {
-        self.more_items(open)
+        let mut items = self.more_items(open);
+        // ⌘D's, last (VEL-211; at most five, so no More of its own)
+        items.push(("New Pane", "panels.new", false));
+        items
     }
 
     /// the middle column's element (the `Column` view draws it)

@@ -484,20 +484,14 @@ impl Root {
         let (mut list, mut foot) = (vec![], vec![]);
         for (i, (words, pick)) in rows.into_iter().enumerate() {
             let c = channel.clone();
-            let row = div()
-                .id(("move-to-row", i))
-                .relative()
+            // New Group…: the sidebar's N, which makes one with the channel in it
+            let key = (pick == Pick::NewGroup).then(|| crate::menus::key(&self.keys, "sidebar.new_group")).flatten();
+            let row = crate::menus::row(("move-to-row", i), div().truncate().child(words), key, &p)
                 .child(track(&self.rects, A_MOVE_ROW0 + i as u64))
                 .flex_none()
-                .flex()
-                .items_center()
                 .h(pt(ROW_H))
-                .px(pt(Space::S))
-                .rounded(pt(Radius::CHIP))
-                .cursor_pointer()
+                .py_0()
                 .when(i == m.at, |d| d.bg(alpha(p.accent, Fill::CHIP)))
-                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
-                .child(div().min_w_0().truncate().child(words))
                 .on_click(cx.listener(move |r, _, window, cx| r.move_pick(&c, pick.clone(), window, cx)));
             if i < groups { list.push(row) } else { foot.push(row) }
         }
