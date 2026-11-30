@@ -5981,6 +5981,11 @@ mod tests {
         assert_eq!(ax_focus(cx), (next_today::A_ROW0, Role::CheckBox), "Today's first todo");
         root.update_in(cx, |r, window, cx| r.run("focus.sidebar", window, cx));
         assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "the sidebar again");
+        // Today's panel closed: the thread alone, at the window's own ids (with two panels, each has its own scope)
+        root.update_in(cx, |r, window, cx| {
+            let tile = r.today_tile();
+            r.close_panel(tile, window, cx);
+        });
 
         // the Inbox's list (a channel has none: MB-821), then the reply box typing: its field
         root.update(cx, |r, _| {
