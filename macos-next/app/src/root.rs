@@ -822,6 +822,7 @@ impl Root {
                 panels::Panel::Pinned(v) => v.update(cx, |v, cx| v.reload(cx)),
                 panels::Panel::Machines(v) => v.update(cx, |v, cx| v.reload(cx)),
                 panels::Panel::Extensions(v) => v.update(cx, |v, cx| v.reload(cx)),
+                panels::Panel::Settings(v) => v.update(cx, |v, cx| v.reload(cx)),
                 _ => {}
             }
         }

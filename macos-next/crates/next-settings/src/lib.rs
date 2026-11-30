@@ -186,6 +186,8 @@ pub struct SettingsView {
     ext_field: Entity<TextInput>,
     ext_typing: Option<String>,
     ext_focus: bool,
+    /// EXT-182: a pane of one extension's page (`pane`), by the extension's id: no sidebar, search or title of its own
+    pane: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -196,7 +198,26 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<SettingsView> {
 
 /// The screen, its changes going to `file`.
 pub fn view_with(board: SharedBoard, file: PathBuf, cx: &mut App) -> Entity<SettingsView> {
-    cx.new(|cx| SettingsView::new(board, file, cx))
+    cx.new(|cx| SettingsView::new(board, file, None, cx))
+}
+
+/// EXT-182: an extension's page in Settings as a pane of its own (the ⌘D picker's row for it): this same view on that
+/// one page, so its rows, what they write and how they follow the board are Settings' own. The panel's strip has its
+/// title; there's no sidebar or search, and ⌃Tab stays on it.
+pub fn pane(board: SharedBoard, extension: &str, cx: &mut App) -> Entity<SettingsView> {
+    pane_with(board, settings::path(), extension, cx)
+}
+
+/// The pane, its changes going to `file`.
+pub fn pane_with(board: SharedBoard, file: PathBuf, extension: &str, cx: &mut App) -> Entity<SettingsView> {
+    cx.new(|cx| SettingsView::new(board, file, Some(extension.to_string()), cx))
+}
+
+/// The page a pane of `extension`'s shows, by its place among the extensions' pages now; one past them while it has
+/// none (removed since: the pane shows nothing).
+fn pane_page(data: &Data, extension: &str) -> Page {
+    let i = data.ext_pages.iter().position(|p| p.ext == extension).unwrap_or(ext_pages::MOST);
+    Page::Extension(i.min(u8::MAX as usize) as u8)
 }
 
 /// Its own actions, for the menus and the keys (the app registers them): ⌘, opens it, as on every Mac app. Its keys
@@ -278,7 +299,7 @@ fn tone(p: &Palette, t: Tone) -> Rgba {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
-    fn new(board: SharedBoard, file: PathBuf, cx: &mut Context<Self>) -> SettingsView {
+    fn new(board: SharedBoard, file: PathBuf, pane: Option<String>, cx: &mut Context<Self>) -> SettingsView {
         let search = cx.new(|cx| TextInput::new(cx, "Search settings").plain());
         let (mcp, mcp_subs) = mcp_form::Mcp::new(cx);
         let mut subs = vec![
@@ -319,6 +340,12 @@ impl SettingsView {
         data.updates = cx.try_global::<rows::Updates>().cloned();
         data.test_board = cx.try_global::<rows::TestBoard>().cloned();
         let seen = board.borrow().version();
+        // a pane's page is its extension's, and it never takes the page or sheet the app asked a new window to open on
+        let page = match &pane {
+            Some(e) => pane_page(&data, e),
+            None => first_page(cx),
+        };
+        let opens_then = if pane.is_none() && cx.has_global::<OpensThen>() { Some(cx.remove_global::<OpensThen>().0) } else { None };
         let mut v = SettingsView {
             board,
             file,
@@ -326,10 +353,10 @@ impl SettingsView {
             keys,
             data,
             seen,
-            page: first_page(cx),
+            page,
             rows: vec![],
             stop: None,
-            side: Side::Pages,
+            side: if pane.is_some() { Side::Page } else { Side::Pages },
             search,
             hits: vec![],
             found: 0,
@@ -355,7 +382,8 @@ impl SettingsView {
             ext_field,
             ext_typing: None,
             ext_focus: false,
-            opens_then: if cx.has_global::<OpensThen>() { Some(cx.remove_global::<OpensThen>().0) } else { None },
+            opens_then,
+            pane,
             _subs: subs,
         };
         v.rebuild(true);
@@ -464,6 +492,26 @@ impl SettingsView {
 
     pub fn page(&self) -> Page {
         self.page
+    }
+
+    /// EXT-182: the extension whose page this pane shows; None: Settings itself.
+    pub fn pane_extension(&self) -> Option<&str> {
+        self.pane.as_deref()
+    }
+
+    /// The pane's title: its extension's page's ("Ambient").
+    pub fn pane_title(&self) -> String {
+        self.page_title(self.page)
+    }
+
+    /// The panel's keys come to the pane: on its row, else its first.
+    pub fn take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.side = Side::Page;
+        if self.stop.is_none() {
+            self.stop = self.stops().first().copied();
+        }
+        window.focus(&self.focus);
+        cx.notify();
     }
 
     pub fn side(&self) -> Side {
@@ -576,6 +624,10 @@ impl SettingsView {
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
+        // a pane follows its extension's page wherever the list puts it now
+        if let Some(e) = &self.pane {
+            self.page = pane_page(&self.data, e);
+        }
         security::put(&mut self.data, &*board, security);
         self.data.account = account;
         self.data.agents = agents;
@@ -1562,6 +1614,11 @@ impl SettingsView {
         let typing = self.search.focus_handle(cx).is_focused(window);
         let ctrl = s.mods == next_actions::CTRL;
         let ctrl_shift = s.mods == next_actions::CTRL | next_actions::SHIFT;
+        // EXT-182: a pane is its one page: no other page to go to, no search, and Esc (or ← past a row's control) is the
+        // window's, as in any panel
+        if let Some(done) = self.pane_key(&s, window, cx) {
+            return done;
+        }
         if s.key == "tab" && (ctrl || ctrl_shift) {
             self.step_page(if ctrl_shift { -1 } else { 1 }, cx);
             window.focus(&self.focus);
@@ -1618,6 +1675,26 @@ impl SettingsView {
             },
         }
         true
+    }
+
+    /// A pane's keys: its rows' (↑↓, Return/Space, ←→), nothing else. None: not a pane.
+    fn pane_key(&mut self, s: &Stroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+        self.pane.as_ref()?;
+        if s.mods != 0 {
+            return Some(false);
+        }
+        self.side = Side::Page;
+        match s.key.as_str() {
+            "down" | "j" => self.move_stop(1, cx),
+            "up" | "k" => self.move_stop(-1, cx),
+            "enter" | "space" => self.activate(Some(window), cx),
+            "right" | "l" => {
+                self.change(1, cx);
+            }
+            "left" | "h" => return Some(self.change(-1, cx)),
+            _ => return Some(false),
+        }
+        Some(true)
     }
 
     fn key_here(&self) -> Option<String> {
@@ -2553,10 +2630,14 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sys = next_theme::system_window(cx);
-        if let Some(z) = self.zoom_to_apply.take() {
+        // a pane is in the app's window: its zoom and title are the window's own
+        let pane = self.pane.is_some();
+        if let Some(z) = self.zoom_to_apply.take()
+            && !pane
+        {
             zoom::apply(window, z);
         }
-        if self.titled != Some(self.page) {
+        if !pane && self.titled != Some(self.page) {
             self.titled = Some(self.page);
             window.set_window_title(&self.page_title(self.page));
         }
@@ -2569,7 +2650,7 @@ impl Render for SettingsView {
             self.ext_focus = false;
             window.focus(&self.ext_field.focus_handle(cx));
         }
-        if window.focused(cx).is_none() {
+        if !pane && window.focused(cx).is_none() {
             window.focus(&self.focus);
         }
         if self.side == Side::Search && !self.search.focus_handle(cx).is_focused(window) && self.query(cx).is_empty() {
@@ -2579,7 +2660,12 @@ impl Render for SettingsView {
         a11y::request(window, cx);
         let p = palette(cx).clone();
         let me = cx.entity();
-        let hints = self.hints(cx);
+        let mut hints = self.hints(cx);
+        if pane {
+            // no other page to go to, and Esc is the window's
+            hints.retain(|(k, w)| *k != "⌃Tab" && (*k, *w) != ("Esc", "back"));
+        }
+        let sidebar = (!pane).then(|| self.sidebar(cx));
         let status = self.status.clone();
         let ask = self.asking.map(|days| self.ask_el(days, &p, cx));
         let edit = self.editing.is_some().then(|| self.edit_el(&p, cx));
@@ -2601,13 +2687,14 @@ impl Render for SettingsView {
             .size_full()
             // `.lookScheme()` round the window (MessageBoardMacApp.swift:62): the theme's own light or dark, its text,
             // and Geist at body size for what names no style of its own; the grouped Form on the window's own background
-            .bg(self.sys.window)
+            // (a pane is on its panel's, as every panel's screen)
+            .when(!pane, |d| d.bg(self.sys.window))
             .text_color(p.text)
             .font_family(p.font.family())
             .text_size(TypeStyle::Body.rems())
             .child(track(&self.rects, A_ROOT))
-            .child(self.sidebar(cx))
-            .child(div().flex_none().w(px(1.)).h_full().bg(p.edge))
+            .children(sidebar)
+            .when(!pane, |d| d.child(div().flex_none().w(px(1.)).h_full().bg(p.edge)))
             .child(
                 div()
                     .flex()
@@ -2615,7 +2702,9 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(
+                    // a pane's title is its panel's strip
+                    .when(pane, |d| d.pt(pt(Space::M)))
+                    .when(!pane, |d| d.child(
                         // the page's title, as SettingsView.swift:277-284 draws it
                         div()
                             .relative()
@@ -2627,7 +2716,7 @@ impl Render for SettingsView {
                             .font_weight(FontWeight::BOLD)
                             .child(track(&self.rects, A_TITLE))
                             .child(self.page_title(self.page)),
-                    )
+                    ))
                     .child(
                         div()
                             .relative()
@@ -2896,19 +2985,23 @@ impl Screen for SettingsView {
         let mut kids = vec![];
         let mut focus = None;
 
+        let pane = self.pane.is_some();
         let mut search = Node::new(Role::SearchInput);
         search.set_label("Search settings");
         search.set_value(self.query(cx));
         search.add_action(A11yAction::Focus);
         search.add_action(A11yAction::SetValue);
         bounds(&mut search, &rects, A_SEARCH);
-        nodes.push((NodeId(A_SEARCH), search));
-        kids.push(NodeId(A_SEARCH));
-        if self.side == Side::Search {
+        // a pane has no search, pages or title of its own: only its rows
+        if !pane {
+            nodes.push((NodeId(A_SEARCH), search));
+            kids.push(NodeId(A_SEARCH));
+        }
+        if self.side == Side::Search && !pane {
             focus = Some(NodeId(A_SEARCH));
         }
 
-        if self.query(cx).is_empty() {
+        if !pane && self.query(cx).is_empty() {
             let mut pages = Node::new(Role::List);
             pages.set_label("Settings pages");
             let mut ids = vec![];
@@ -2931,7 +3024,7 @@ impl Screen for SettingsView {
             bounds(&mut pages, &rects, A_PAGES);
             nodes.push((NodeId(A_PAGES), pages));
             kids.push(NodeId(A_PAGES));
-        } else {
+        } else if !pane {
             let mut results = Node::new(Role::List);
             results.set_label("Settings found");
             let mut ids = vec![];
@@ -2954,8 +3047,10 @@ impl Screen for SettingsView {
         let mut title = Node::new(Role::Heading);
         title.set_label(self.page_title(self.page));
         bounds(&mut title, &rects, A_TITLE);
-        nodes.push((NodeId(A_TITLE), title));
-        kids.push(NodeId(A_TITLE));
+        if !pane {
+            nodes.push((NodeId(A_TITLE), title));
+            kids.push(NodeId(A_TITLE));
+        }
 
         // the page's rows that were drawn this frame
         let mut body = Node::new(Role::Group);

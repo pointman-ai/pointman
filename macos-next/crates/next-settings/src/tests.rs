@@ -2024,3 +2024,73 @@ fn its_own_rows_write_app_ext_ambient_keys(cx: &mut TestAppContext) {
     ]);
     assert_eq!(board.borrow().config_value("app.ext.ambient.movie"), Some(serde_json::json!("/m/rain.mp4")), "what the backdrop reads");
 }
+
+// ---- EXT-182: an extension's page as a pane of its own
+
+#[gpui::test]
+fn its_pane_and_settings_show_one_value_each_following_the_other(cx: &mut TestAppContext) {
+    let (fixture, board) = with_ambient();
+    let settings = open_on(cx, "ext-pane-settings", board.clone());
+    let file = scratch_file("ext-pane");
+    ensure(&file);
+    std::fs::write(&file, "").unwrap();
+    let pane = cx.update(|cx| pane_with(board.clone(), file, "ambient", cx));
+    let ids = |v: &SettingsView| v.rows().iter().filter_map(|r| r.id.clone()).collect::<Vec<_>>();
+    let slider = |v: &SettingsView, id: &str| match &v.rows()[stop_of(v, id)].kind {
+        Kind::Slider { value, .. } => *value,
+        k => panic!("{k:?}"),
+    };
+    let picked = |v: &SettingsView, id: &str| match &v.rows()[stop_of(v, id)].kind {
+        Kind::Choice { current, .. } => *current,
+        k => panic!("{k:?}"),
+    };
+    settings.update(cx, |v, cx| v.show(Page::Extension(0), cx));
+    let shown = settings.read_with(cx, |v, _| ids(v));
+    pane.read_with(cx, |v, _| {
+        assert_eq!((v.pane_extension(), v.page(), v.pane_title().as_str()), (Some("ambient"), Page::Extension(0), "Ambient"));
+        assert_eq!(v.side(), Side::Page, "a pane has no sidebar to be in");
+        assert_eq!(ids(v), shown, "the same rows as its page in Settings");
+    });
+    // a live board says it changed once it's written (config_writes.rs: shared.changed()); the fixture is told so
+    let told = |cx: &mut TestAppContext| {
+        fixture.borrow_mut().set_status("ch_1", vec![]);
+        cx.executor().advance_clock(FOLLOW);
+        cx.run_until_parked();
+    };
+    // Pane blur moved in the pane: one value, app.panes.blur, and Settings follows (its page and Appearance's)
+    pane.update(cx, |v, cx| {
+        v.select(stop_of(v, "ext.ambient.app.panes.blur"), cx);
+        assert!(v.change(1, cx));
+    });
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(fixture.borrow().acts(), ["UpdateConfig app.panes.blur=0.05"]);
+    told(cx);
+    settings.update(cx, |v, cx| {
+        assert_eq!(slider(v, "ext.ambient.app.panes.blur"), 0.05, "Settings' ambient page follows the pane");
+        v.show(Page::Appearance, cx);
+        assert_eq!(slider(v, "appearance.pane-blur"), 0.05, "and Appearance's Pane blur");
+        // and the other way: a scene picked in Settings shows in the pane
+        v.show(Page::Extension(0), cx);
+        v.enter_page(cx);
+        v.select(stop_of(v, "ext.ambient.scene"), cx);
+        assert!(v.change(1, cx));
+    });
+    assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some(r#"UpdateConfig app.ext.ambient.scene="sea""#));
+    told(cx);
+    pane.read_with(cx, |v, _| assert_eq!(picked(v, "ext.ambient.scene"), 1, "the pane follows Settings"));
+}
+
+#[gpui::test]
+fn a_pane_never_takes_the_page_a_new_settings_window_opens_on(cx: &mut TestAppContext) {
+    let (_, board) = with_ambient();
+    cx.update(|cx| crate::open_on(Page::Keys, cx));
+    let file = scratch_file("ext-pane-opens");
+    ensure(&file);
+    std::fs::write(&file, "").unwrap();
+    cx.update(|cx| next_theme::install(cx, "night"));
+    let pane = cx.update(|cx| pane_with(board.clone(), file, "ambient", cx));
+    pane.read_with(cx, |v, _| assert_eq!(v.page(), Page::Extension(0)));
+    let settings = open_on(cx, "ext-pane-then-settings", board);
+    settings.read_with(cx, |v, _| assert_eq!(v.page(), Page::Keys, "still Settings' own"));
+}

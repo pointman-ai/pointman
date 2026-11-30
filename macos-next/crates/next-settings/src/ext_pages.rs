@@ -5,14 +5,18 @@
 //!   bool a switch, an enum a choice, and the row shows and writes the same value the built-in page does (Appearance's
 //!   Pane opacity and Pane blur move together);
 //! - a bare key is a property of the extension's own `settings` JSON Schema (enum: a choice, boolean: a switch, a number
-//!   with a minimum and maximum: a slider, string: a field), kept in your settings as `app.ext.<extension>.<key>`.
+//!   with a minimum and maximum: a slider, string: a field), kept in your settings as `app.ext.<extension>.<key>`. A
+//!   string's `oneOf: [{const, title}]` is a choice too, each option shown as its title (EXT-182).
+//!
+//! The same rows are a pane of their own (EXT-182: the ⌘D picker's row for the extension, `SettingsView::pane`): the
+//! one page, drawn and changed by this same code, so the pane and Settings show and write one value.
 //!
 //! A slider is a share, as every slider in Settings is: a number whose range isn't within 0–1 is a field instead.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use next_board::{EXT_PREFIX, Extension, pb};
+use next_board::{EXT_PREFIX, Extension};
 use serde_json::Value;
 
 use crate::pages::{Hit, Page};
@@ -51,15 +55,9 @@ impl ExtPage {
 pub fn pages(extensions: &[Extension]) -> Vec<ExtPage> {
     extensions
         .iter()
-        .filter(|e| e.state.as_known() != Some(pb::extension::State::STATE_AVAILABLE))
         .filter_map(|e| {
-            let page = e.settings_page.as_option()?;
-            let keys: Vec<String> = page.keys.iter().filter(|k| !k.is_empty()).cloned().collect();
-            if keys.is_empty() {
-                return None;
-            }
-            let title = [page.title.trim(), e.name.trim(), e.id.as_str()].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
-            Some(ExtPage { ext: e.id.clone(), title: title.to_string(), keys })
+            let (title, keys) = next_board::extensions::settings_page(e)?;
+            Some(ExtPage { ext: e.id.clone(), title, keys })
         })
         .take(MOST)
         .collect()
@@ -71,8 +69,8 @@ pub enum Control {
     /// a share from `least` to 1
     Slider { least: f64 },
     Toggle,
-    /// one of these words, as they're written
-    Choice(Vec<String>),
+    /// one of these: each the word it's kept as, then the words it's shown as
+    Choice(Vec<(String, String)>),
     /// typed: a number (`number`) or words
     Field { number: bool },
     /// a type Settings doesn't draw a control for yet: its value, read-only
@@ -144,7 +142,7 @@ pub fn app_setting(id: String, key: &str) -> Option<Setting> {
         "number" => share(num("min"), num("max")).unwrap_or(Control::Field { number: true }),
         "bool" => Control::Toggle,
         "enum" => Control::Choice(
-            s.get("values").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+            s.get("values").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(shown_as_words)).collect()).unwrap_or_default(),
         ),
         _ => Control::Shown,
     };
@@ -168,9 +166,10 @@ pub fn ext_setting(e: &Extension, id: String, key: &str) -> Option<Setting> {
     let schema = schema(e);
     let prop = schema.get("properties")?.get(key)?;
     let f = |k: &str| prop.get(k).and_then(Value::as_f64);
-    let control = match prop.get("enum").and_then(Value::as_array) {
-        Some(values) => Control::Choice(values.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect()),
-        None => match prop.get("type").and_then(Value::as_str).unwrap_or_default() {
+    let control = match (prop.get("enum").and_then(Value::as_array), one_of(prop)) {
+        (Some(values), _) => Control::Choice(values.iter().map(|v| shown_as_words(&word(v))).collect()),
+        (None, Some(options)) => Control::Choice(options),
+        (None, None) => match prop.get("type").and_then(Value::as_str).unwrap_or_default() {
             "boolean" => Control::Toggle,
             "number" | "integer" => share(f("minimum"), f("maximum")).unwrap_or(Control::Field { number: true }),
             "string" => Control::Field { number: false },
@@ -186,6 +185,34 @@ pub fn ext_setting(e: &Extension, id: String, key: &str) -> Option<Setting> {
         control,
         default: prop.get("default").cloned().unwrap_or(Value::Null),
     })
+}
+
+/// A value as a choice keeps it: words as they are, anything else as JSON writes it.
+fn word(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
+
+/// An enum's option: kept as written, shown as words ("hover" → "Hover").
+fn shown_as_words(w: &str) -> (String, String) {
+    (w.to_string(), words_of(w))
+}
+
+/// A property's `oneOf: [{const, title}]` as a choice's options, each shown as its title (its word when it has none);
+/// None: no `oneOf`, or one that isn't all `const`s.
+fn one_of(prop: &Value) -> Option<Vec<(String, String)>> {
+    let list = prop.get("oneOf")?.as_array()?;
+    let options: Option<Vec<(String, String)>> = list
+        .iter()
+        .map(|o| {
+            let kept = word(o.get("const")?);
+            let title = o.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+            Some(match title {
+                Some(t) => (kept, t.to_string()),
+                None => shown_as_words(&kept),
+            })
+        })
+        .collect();
+    options.filter(|o| !o.is_empty())
 }
 
 /// A page's rows' settings, in its order: a key neither app.toml nor the extension's schema has is left out (core
@@ -241,11 +268,6 @@ pub fn keys(pages: &[ExtPage]) -> Vec<String> {
     pages.iter().flat_map(|p| p.keys.iter().map(move |k| if k.starts_with("app.") { k.clone() } else { format!("{EXT_PREFIX}{}.{k}", p.ext) })).collect()
 }
 
-/// A word as a choice says it: "hover" → "Hover"
-fn option_word(w: &str) -> String {
-    words_of(w)
-}
-
 /// An extension's page, the `i`th: its rows, then a line saying whose they are.
 pub fn rows(data: &Data, i: usize, out: &mut Vec<Row>) {
     let Some(page) = data.ext_pages.get(i) else { return };
@@ -265,11 +287,11 @@ pub fn rows(data: &Data, i: usize, out: &mut Vec<Row>) {
             },
             Control::Toggle => Kind::Toggle { title: s.title.clone(), on: v.as_bool().unwrap_or(false) },
             Control::Choice(options) => {
-                let now = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+                let now = word(&v);
                 Kind::Choice {
                     title: s.title.clone(),
-                    options: options.iter().map(|o| option_word(o)).collect(),
-                    current: options.iter().position(|o| *o == now).unwrap_or(0),
+                    options: options.iter().map(|(_, shown)| shown.clone()).collect(),
+                    current: options.iter().position(|(kept, _)| *kept == now).unwrap_or(0),
                 }
             }
             Control::Field { .. } => Kind::Field {
@@ -320,7 +342,7 @@ pub fn typed_value(s: &Setting, text: &str) -> Option<Value> {
 /// The `k`th of a choice's words, as it's kept.
 pub fn choice_value(s: &Setting, k: usize) -> Option<Value> {
     match &s.control {
-        Control::Choice(options) => options.get(k).map(|o| Value::from(o.as_str())),
+        Control::Choice(options) => options.get(k).map(|(kept, _)| Value::from(kept.as_str())),
         _ => None,
     }
 }
@@ -351,6 +373,9 @@ pub(crate) fn ambient(page: Value) -> Extension {
         "settings": {"type": "object", "properties": {
             "movie": {"type": "string", "title": "Movie", "description": "The movie behind the window: a file on this Mac."},
             "scene": {"type": "string", "enum": ["rain", "sea", "city"], "default": "rain"},
+            "look": {"type": "string", "default": "loft-window-wide.mp4", "oneOf": [
+                {"const": "loft-window-wide.mp4", "title": "Loft window"}, {"const": "snow-castle.mp4", "title": "Snowy castle"}, {"const": "plain.mp4"}
+            ]},
             "sound": {"type": "boolean", "default": false},
             "volume": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5},
             "fps": {"type": "integer", "minimum": 1, "maximum": 60}
@@ -363,6 +388,7 @@ pub(crate) fn ambient(page: Value) -> Extension {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use next_board::pb;
     use serde_json::json;
 
     fn data(extensions: Vec<Extension>) -> Data {
@@ -394,7 +420,7 @@ mod tests {
         let keys = ["app.panes.opacity", "app.panes.blur", "app.panes.agents", "app.panes.bar", "app.panes.blocked", "movie", "scene", "sound", "volume", "fps", "nope", "app.nope"];
         let d = data(vec![ambient(json!({"keys": keys}))]);
         let got: Vec<(String, String, Control)> = settings(&d, &d.ext_pages[0]).into_iter().map(|s| (s.key, s.title, s.control)).collect();
-        let w = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let w = |v: &[&str]| v.iter().map(|s| shown_as_words(s)).collect::<Vec<_>>();
         assert_eq!(got, vec![
             // app.toml: number 0.1–1, number 0–1, bool, enum, handles (no control yet)
             ("app.panes.opacity".into(), "Pane opacity".into(), Control::Slider { least: 0.1 }),
@@ -438,6 +464,27 @@ mod tests {
         assert_eq!(typed_value(&s("ext.ambient.fps"), "fast"), None, "not a number");
         assert_eq!(choice_value(&s("ext.ambient.scene"), 1), Some(json!("sea")), "the word as it's kept, not as it's shown");
         assert_eq!(setting(&d, "appearance.pane-blur"), None, "a built-in row isn't one");
+    }
+
+    #[test]
+    fn a_strings_one_of_is_a_choice_shown_by_its_titles() {
+        let d = data(vec![ambient(json!({"keys": ["look", "scene"]}))]);
+        let look = setting(&d, "ext.ambient.look").unwrap();
+        let o = |k: &str, t: &str| (k.to_string(), t.to_string());
+        assert_eq!(look.control, Control::Choice(vec![o("loft-window-wide.mp4", "Loft window"), o("snow-castle.mp4", "Snowy castle"), o("plain.mp4", "Plain.mp4")]), "no title: its word");
+        let mut d = d;
+        d.config.insert("app.ext.ambient.look".into(), json!("snow-castle.mp4"));
+        let mut out = vec![];
+        rows(&d, 0, &mut out);
+        assert!(
+            matches!(&out[0].kind, Kind::Choice { options, current: 1, .. } if options == &["Loft window", "Snowy castle", "Plain.mp4"]),
+            "shown by its titles, yours picked: {:?}",
+            out[0].kind
+        );
+        assert_eq!(choice_value(&look, 1), Some(json!("snow-castle.mp4")), "kept as its const, not its title");
+        assert!(matches!(&out[1].kind, Kind::Choice { options, .. } if options == &["Rain", "Sea", "City"]), "an enum as before");
+        let not_consts = json!({"type": "string", "oneOf": [{"title": "No const"}]});
+        assert_eq!(one_of(&not_consts), None, "not all consts: a field, as a string is");
     }
 
     #[test]

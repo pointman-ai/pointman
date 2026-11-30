@@ -172,6 +172,8 @@ pub enum What {
     /// one extension's pane in a panel of its own (VEL-89): Swift's `.pane` panel's spec (`{extension, open, target}`,
     /// with the pane's `id` once Next knows it), and the thread it was opened from, if one
     Pane(Map<String, Value>, Option<i64>),
+    /// EXT-182: an extension's page in Settings as a panel, by the extension's id (`{kind: "next.settings", extension}`)
+    Settings(String),
     /// a panel Next can't show yet, kept as it came: its title
     Kept(String),
 }
@@ -201,6 +203,10 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
             let pane = c.get("pane").and_then(Value::as_object);
             match pane.and_then(|p| p.get("kind")).and_then(Value::as_str) {
                 Some("next.traces") => What::Traces,
+                Some("next.settings") => match pane.and_then(|p| p.get("extension")).and_then(Value::as_str).filter(|e| !e.is_empty()) {
+                    Some(e) => What::Settings(e.to_string()),
+                    None => What::Kept(title(c)),
+                },
                 Some("next.trace") => match pane.and_then(|p| p.get("thread")).and_then(Value::as_str) {
                     Some(t) => What::Trace(t.to_string()),
                     None => What::Traces,
@@ -241,6 +247,7 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::Extensions(None) => json!({"kind": "extensions"}),
         What::Extensions(Some(l)) => json!({"kind": "extensions", "listing": l}),
         What::Traces => json!({"kind": "pane", "pane": {"kind": "next.traces"}}),
+        What::Settings(e) => json!({"kind": "pane", "pane": {"kind": "next.settings", "extension": e}}),
         What::Trace(t) => json!({"kind": "pane", "pane": {"kind": "next.trace", "thread": t}}),
         What::Pane(spec, Some(t)) => json!({"kind": "pane", "pane": spec, "thread": t}),
         What::Pane(spec, None) => json!({"kind": "pane", "pane": spec}),
@@ -590,6 +597,11 @@ mod tests {
         // a call's pane names no extension: kept as it came; the trace extension's are Next's own
         assert_eq!(what(json!({"kind": "pane", "pane": {"kind": "call", "call": "call_9", "machine": "mac-m4"}}).as_object()), What::Kept("Pane".into()));
         assert_eq!(what(json!({"kind": "pane", "pane": {"kind": "next.traces"}}).as_object()), What::Traces);
+        // EXT-182: an extension's Settings page, Next's own too, by its extension
+        let page = json!({"kind": "pane", "pane": {"kind": "next.settings", "extension": "ambient"}});
+        assert_eq!(what(page.as_object()), What::Settings("ambient".into()));
+        assert_eq!(Value::Object(content(&What::Settings("ambient".into())).unwrap()), page, "read back as it was");
+        assert_eq!(what(json!({"kind": "pane", "pane": {"kind": "next.settings"}}).as_object()), What::Kept("Pane".into()), "no extension: kept");
     }
 
     #[test]

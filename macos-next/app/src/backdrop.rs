@@ -4,7 +4,8 @@
 //!
 //! The movie is the environment's (`POINTMAN_NEXT_BACKDROP=<movie>`), else your `app.ext.ambient.movie` (the ambient
 //! extension's own setting, set on its page in Settings: EXT-190), else the settings file's `[backdrop] movie`; none of
-//! them, or empty, and the window is as it always was. The environment and the file are read once at launch; your
+//! them, or empty, and the window is as it always was. A movie with no `/` is a file in Pointman Next's backdrop folder
+//! (`~/Library/Application Support/Pointman Next/backdrop/`), a leading `~` is your home, and a path is itself. The environment and the file are read once at launch; your
 //! setting is followed as it changes (`set_movie`, then `follow` swaps the movie under the window).
 //!
 //! How much it blurs is your Pane blur (`app.panes.blur`, built in beside Pane opacity), changed live: a Gaussian blur
@@ -18,7 +19,7 @@
 //! (vendor/gpui window.rs `set_background_appearance`): AppKit composites the two, so GPUI draws as before.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The blur's radius at Pane blur 100%, in points.
@@ -30,10 +31,23 @@ pub struct Backdrop {
     pub movie: PathBuf,
 }
 
+/// Where a movie named by its file's name alone is, in your home.
+pub const FOLDER: &str = "Library/Application Support/Pointman Next/backdrop";
+
 /// What `POINTMAN_NEXT_BACKDROP` says: None when there's no movie.
 pub fn from(movie: Option<&str>) -> Option<Backdrop> {
     let movie = movie.map(str::trim).filter(|m| !m.is_empty())?;
-    Some(Backdrop { movie: PathBuf::from(movie) })
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    Some(Backdrop { movie: movie_path(movie, &home) })
+}
+
+/// A movie's file: a name with no `/` is one in the backdrop folder (`FOLDER`), `~/…` is in your home, else as written.
+pub fn movie_path(movie: &str, home: &Path) -> PathBuf {
+    match movie.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if !movie.contains('/') => home.join(FOLDER).join(movie),
+        None => PathBuf::from(movie),
+    }
 }
 
 /// Pane blur (0 to 1) as the blur's radius in points.
@@ -442,6 +456,17 @@ mod tests {
         assert_eq!(from(None), None);
         assert_eq!(from(Some("  ")), None);
         assert_eq!(from(Some("/m.mp4")), Some(Backdrop { movie: PathBuf::from("/m.mp4") }));
+    }
+
+    #[test]
+    fn a_bare_name_is_in_the_backdrop_folder_and_a_tilde_is_your_home() {
+        let home = Path::new("/Users/me");
+        let folder = "/Users/me/Library/Application Support/Pointman Next/backdrop";
+        assert_eq!(movie_path("loft-window-wide-7680.mp4", home), PathBuf::from(format!("{folder}/loft-window-wide-7680.mp4")));
+        assert_eq!(movie_path("~/Documents/ambient/rain.mp4", home), PathBuf::from("/Users/me/Documents/ambient/rain.mp4"));
+        assert_eq!(movie_path("/Volumes/m/rain.mp4", home), PathBuf::from("/Volumes/m/rain.mp4"), "a path keeps working");
+        let named = from(Some(" rain.mp4 ")).map(|b| b.movie);
+        assert!(named.as_ref().is_some_and(|m| m.ends_with("Pointman Next/backdrop/rain.mp4") && m.is_absolute()), "{named:?}");
     }
 
     #[test]
