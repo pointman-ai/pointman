@@ -267,6 +267,8 @@ impl Root {
                 made
             }
             What::Workflows => self.make_panel(Kind::Workflows, window, cx)?,
+            What::Today if self.today_tile().is_some() => return None,
+            What::Today => self.make_panel(Kind::Today, window, cx)?,
             What::Extensions(listing) => {
                 let made = self.make_panel(Kind::Extensions, window, cx)?;
                 if let (Panel::Extensions(v), Some(l)) = (&made, listing) {

@@ -96,6 +96,7 @@ fn kind(p: &Panel) -> &'static str {
         Panel::Thread(_) => "thread",
         Panel::Project(_) => "project",
         Panel::Workflows(_) => "workflows",
+        Panel::Today(_) => "today",
         Panel::Traces(_) => "traces",
         Panel::Trace(..) => "trace",
         Panel::Extensions(_) => "extensions",
@@ -203,6 +204,12 @@ fn beside_a_thread(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |r, _| r.open_place(Place::Channel("ch_17421".into())));
     draw(cx);
     root.read_with(cx, |r, _| assert_eq!((r.panels.count(), r.current_thread().as_deref()), (2, Some("ch_17421"))));
+}
+
+/// VEL-208: Today in its panel beside the open thread, with the keys.
+fn today_panel(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| root.update(cx, |r, cx| r.open_side_panel(crate::sidebar::SidePanel::Today, window, cx)));
+    draw(cx);
 }
 
 /// The thread, and beside it the fixture's `pane` in a panel of its own, with the keys.
@@ -364,8 +371,7 @@ fn cases() -> Vec<Case> {
         Case {
             name: "editing a todo",
             set: |root, cx| {
-                root.update(cx, |r, _| r.open_place(Place::Today));
-                draw(cx);
+                today_panel(root, cx);
                 let today = root.read_with(cx, |r, _| r.today.clone());
                 if let Some(id) = today.read_with(cx, |t, _| t.todos().first().map(|i| i.id.clone())) {
                     cx.update(|window, cx| today.update(cx, |t, cx| t.start_edit(&id, window, cx)));
@@ -424,10 +430,7 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "Today",
-            set: |root, cx| {
-                root.update(cx, |r, _| r.open_place(Place::Today));
-                draw(cx);
-            },
+            set: |root, cx| today_panel(root, cx),
         },
         Case {
             name: "a file beside the thread (a video)",
