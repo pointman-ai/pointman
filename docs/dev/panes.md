@@ -263,7 +263,8 @@ other as its family and compact JSON (typed/text.py).
 Agents' work as a live trace (James, #extensions "agent-visualizers", 17979 [17980]; the shape is loupe's, [18057]; EXT-49,
 EXT-52 to 54). It's a tree of agents, their runs, and each run's model and tool calls, drawn as timed bars. The trace
 extension sends it in its `trace` pane, opened with `/trace` or an agent's `open_pane`. It's a pane's only: a post that
-has one is refused.
+has one is refused. Core's own `trace` and `traces` panes ([layouts](#layouts), MB-1007) draw GetTrace and ListTraces
+instead, with no extension: `open_pane(trace="ch_N")`, `open_pane(list="traces")`, and `/trace` once Trace is gone.
 
 ```json
 {"type": "waterfall", "id": "tr", "title": "Security check, 22 Oct", "state": "live", "started": "2026-10-22T02:18:00Z",
@@ -421,7 +422,7 @@ GET/PUT /v1/workspaces/{ws}/layout
 - A layout names how to open each pane, never a pane's id. Opening one opens fresh panes, so a layout
   is safe to share, and an agent can arrange one for a task ("this thread, its PR, its agent's
   terminal"; [Agents drive panes](#agents-drive-panes)).
-- Native kinds, core's own data drawn by the apps: `thread`, `project` (the Project pane: `{project: key}`, a native project or one an extension serves, MB-376; `{roadmap: true}`, every project's plan, the Roadmap, thread 2141 [16126]; neither while it's picking), `terminal`, `inbox` (`{list: inbox|needs_you|machines|usage|pinned|workflows}`: the Inbox, Needs you, Machines, Telemetry, your pins (MB-624) or the workflows, their list and editor (FLOW-6), none for the Inbox; James, 5179 [12954]), `asset` (a file or artifact on the board) `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]) and `extensions` (the apps' extensions manager: `{listing: "publisher/id"}` opens it on that extension's marketplace page, none on the list; thread 9921).
+- Native kinds, core's own data drawn by the apps: `thread`, `project` (the Project pane: `{project: key}`, a native project or one an extension serves, MB-376; `{roadmap: true}`, every project's plan, the Roadmap, thread 2141 [16126]; neither while it's picking), `terminal`, `inbox` (`{list: inbox|needs_you|machines|usage|pinned|workflows}`: the Inbox, Needs you, Machines, Telemetry, your pins (MB-624) or the workflows, their list and editor (FLOW-6), none for the Inbox; James, 5179 [12954]), `asset` (a file or artifact on the board) `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]), `traces` (the traces list: ListTraces, running first, then the last 7 days), `trace` (`{channel: "ch_N"}`: a channel's waterfall, GetTrace, live; both were the Trace extension's, MB-1007; [traces.md](traces.md)) and `extensions` (the apps' extensions manager: `{listing: "publisher/id"}` opens it on that extension's marketplace page, none on the list; thread 9921).
 - `version` guards against two saves crossing (two devices that share, or a device and an agent): a 409
   carries the newer layout.
 - **Each device keeps its own panes** (James, thread 7235 [7331]). Only the devices their person set to
@@ -470,7 +471,7 @@ can't: a person's panes are theirs alone.
 
   | Tool | Does |
   |---|---|
-  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| list \| page \| shell, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a shell it types in (`{machine, folder, command?}`: `command` starts a program there, like `nvim .`), a project's board (its key), one of the app's lists (`list`: an inbox pane's, below; FLOW-6), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
+  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| list \| page \| shell, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a shell it types in (`{machine, folder, command?}`: `command` starts a program there, like `nvim .`), a project's board (its key), one of the app's lists (`list`: an inbox pane's, below; FLOW-6; `traces`: the traces list), a channel's trace (`trace`: ch_N), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
   | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab, on the same device |
   | `close_pane(pane)` | Closes one |
   | `read_pane_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, and where it's at (its `state`), never what's in it; for a shell, who may read or type in it |

@@ -46,6 +46,8 @@ COMMAND = re.compile(r"/([a-z][a-z0-9_]{1,31})(?:\s+(.*))?", re.S)
 # (extension_releases.NODE_HALVES)
 CORE_VERBS = {"github": ("get",)}
 SIGN_IN = "add"     # a harness's sign-in, beside its own verbs (AGC-65): `/antigravity add`
+TRACE = "trace"     # core's own `/trace` once the Trace extension is on no machine (MB-1007): `_trace`
+TRACE_USAGE = "/trace [channel [ch_N]] · /trace live"
 
 
 def signs_in(m) -> bool:
@@ -186,6 +188,17 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
     return out
 
 
+def trace_listing(conn, workspace_id: int) -> list[dict]:
+    """Core's own `/trace` in the "/" menu (`_trace`, MB-1007), while no machine has the Trace extension."""
+    if machines_with(conn, workspace_id, TRACE):
+        return []
+    return [{"name": TRACE, "usage": TRACE_USAGE, "summary": "Agents' work as a trace, beside this channel",
+             "verbs": [{"name": "channel", "summary": "This channel's trace, or ch_N's"},
+                       {"name": "live", "summary": "The traces list: running ones first, then the last 7 days"}],
+             "args": [{"name": "verb", "choices": ["channel", "live"]},
+                      {"name": "channel", "optional": True, "verbs": ["channel"], "hint": "ch_N (this one)"}]}]
+
+
 def merged(core: list[dict], theirs: list[dict]) -> list[dict]:
     """Core's "/" entries with the extensions': one with a core command's name (`/github`) is folded into
     core's as more verbs, so the menu has one `/github` (get, add)."""
@@ -283,6 +296,8 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     if parsed is None:
         return None
     ext_id, words = parsed
+    if ext_id == TRACE and not machines_with(conn, workspace_id, TRACE):
+        return _trace(conn, p, words, channel_id=channel_id, in_thread=in_thread, workspace_id=workspace_id)
     m = manifests(registry, conn, workspace_id).get(ext_id)
     if signs_in(m) and words[:1] == [SIGN_IN]:
         return _sign_in(conn, m, p, words[1:], channel_id=channel_id, in_thread=in_thread, workspace_id=workspace_id)
@@ -349,8 +364,36 @@ def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | 
                       in_thread=in_thread, meta=meta, machine=machine)
 
 
+def _trace(conn, p, words: list[str], *, channel_id: int, in_thread: int | None, workspace_id: int) -> int:
+    """`/trace [channel [ch_N]]` and `/trace live` (MB-1007): core's trace panes, which were the Trace extension's. A
+    channel's waterfall (this one unless it names another) or the traces list, opened beside this channel on the
+    asker's device once the post is in (`open_pending`), as `_sign_in`'s terminal is."""
+    if words == ["live"]:
+        spec, what = {"kind": "traces"}, "the traces list"
+    elif words[:1] in ([], ["channel"]) and len(words) <= 2:
+        n = words[1].removeprefix("ch_") if len(words) == 2 else str(channel_id)
+        if not n.isdigit():
+            raise board.BoardError(f"{TRACE_USAGE}: {words[1]} isn't a channel")
+        ch = board.channel(conn, int(n))
+        if not board.can_see(conn, ch, p.member_id):
+            raise board.BoardError(board.unseen(ch))
+        spec, what = {"kind": "trace", "channel": f"ch_{ch['id']}"}, f"ch_{ch['id']}'s trace"
+    else:
+        raise board.BoardError(TRACE_USAGE)
+    device = _device_of(conn, p)
+    if device is None:
+        raise board.BoardError(f"/trace opens {what} in the app: run it there, or read it with `pointman traces`")
+    meta = {"extension": {"id": TRACE, "name": "Trace", "command": TRACE, "asked_by": p.handle, "status": "done",
+                          "text": f"/trace {' '.join(words)}".strip(), "asked_on": device,
+                          "opening": {"spec": spec, "channel": f"ch_{channel_id}", "person": p.member_id,
+                                      "device": device, "workspace_id": workspace_id}}}
+    return board.post(conn, channel_id, p.member_id, f"Opening {what} beside this channel.", in_thread=in_thread,
+                      meta=meta)
+
+
 def open_pending(conn, post_id: int) -> None:
-    """The terminal a `/<harness> add` post opens (`_sign_in`), once the post is in: not inside a transaction."""
+    """The pane a `/<harness> add` or `/trace` post opens (`_sign_in`, `_trace`), once the post is in: not inside a
+    transaction."""
     row = conn.execute("SELECT meta FROM messages WHERE id = ?", (post_id,)).fetchone()
     o = ((db.loads(row["meta"], {}) or {}).get("extension") or {}).get("opening") if row is not None else None
     if o:
@@ -500,7 +543,7 @@ def open_answer_pane(conn, o: dict) -> str | None:
         ext = meta.get("extension") or {}
         ext.pop("opening", None)
         if address:
-            ext["pane"] = {"open": o["spec"].get("open", "terminal"), "at": address}
+            ext["pane"] = {"open": o["spec"].get("open") or o["spec"]["kind"], "at": address}
         else:
             ext["problems"] = [*(ext.get("problems") or []), f"pane: {why}"][:10]
         meta["extension"] = ext
