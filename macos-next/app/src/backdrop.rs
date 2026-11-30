@@ -5,8 +5,9 @@
 //! The movie is the environment's (`POINTMAN_NEXT_BACKDROP=<movie>`), else your `app.ext.ambient.movie` (the ambient
 //! extension's own setting, set on its page in Settings: EXT-190), else the settings file's `[backdrop] movie`; none of
 //! them, or empty, and the window is as it always was. A movie with no `/` is a file in Pointman Next's backdrop folder
-//! (`~/Library/Application Support/Pointman Next/backdrop/`), a leading `~` is your home, and a path is itself. The environment and the file are read once at launch; your
-//! setting is followed as it changes (`set_movie`, then `follow` swaps the movie under the window).
+//! (`~/Library/Application Support/Pointman Next/backdrop/`), a leading `~` is your home, and a path is itself. The
+//! environment and the file are read once at launch; your setting is followed as it changes (`set_movie`, then `follow`
+//! swaps the movie under the window).
 //!
 //! How much it blurs is your Pane blur (`app.panes.blur`, built in beside Pane opacity), changed live: a Gaussian blur
 //! by Core Image, up to `MOST_BLUR` points.
