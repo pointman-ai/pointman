@@ -100,6 +100,7 @@ fn kind(p: &Panel) -> &'static str {
         Panel::Trace(..) => "trace",
         Panel::Extensions(_) => "extensions",
         Panel::Pane(..) => "pane",
+        Panel::Settings(_) => "settings",
         Panel::Terminal(..) => "terminal",
         Panel::Pinned(_) => "pinned",
         Panel::Machines(_) => "machines",

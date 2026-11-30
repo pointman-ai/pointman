@@ -242,12 +242,33 @@ pub fn on_machines(e: &Extension) -> Vec<OnMachine> {
 }
 
 /// A pane an extension declares that's picked by hand, with no target (its manifest's `opens` has "menu"), as What
-/// goes here? lists it (VEL-203; Swift's ExtensionPanes.MenuPane).
+/// goes here? lists it (VEL-203; Swift's ExtensionPanes.MenuPane); or (`settings`) Next's own pane of the extension's
+/// page in Settings (EXT-182).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuPane {
     pub extension: String,
     pub pane: String,
     pub title: String,
+    /// the extension's page in Settings, as a pane Next draws itself: no node needs to run the extension
+    pub settings: bool,
+}
+
+/// A settings pane's `pane`: not one an extension declares, so never one it draws.
+pub const SETTINGS_PANE: &str = "next.settings";
+
+/// EXT-190: the page in Settings an installed extension declares (`[settings_page]`): its title (else the extension's
+/// name, else its id) and its keys, in order. None: it declares none, lists no key, or is only available, not added yet.
+pub fn settings_page(e: &Extension) -> Option<(String, Vec<String>)> {
+    if e.state.as_known() == Some(pb::extension::State::STATE_AVAILABLE) {
+        return None;
+    }
+    let page = e.settings_page.as_option()?;
+    let keys: Vec<String> = page.keys.iter().filter(|k| !k.is_empty()).cloned().collect();
+    if keys.is_empty() {
+        return None;
+    }
+    let title = [page.title.trim(), e.name.trim(), e.id.as_str()].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+    Some((title.to_string(), keys))
 }
 
 impl MenuPane {
@@ -264,16 +285,22 @@ impl MenuPane {
 
 /// Each pane picked by hand that the extensions running now declare (in core, or on a node that says it's running), in
 /// the list's order. Rota's accounts aren't one: What goes here? has them as a kind of its own (Swift's listedNatively).
+/// EXT-182: after an extension's own, its page in Settings (`settings_page`) as a pane, running or not: Next draws it.
 pub fn menu_panes(list: &[Extension]) -> Vec<MenuPane> {
     use pb::package::pane::Opens::OPENS_MENU;
     let runs = |e: &Extension| runs_in_core(e) || e.nodes.iter().any(|n| n.state.as_deref() == Some("running"));
     let mut out = vec![];
-    for e in list.iter().filter(|e| runs(e)) {
-        for p in e.panes.iter().filter(|p| p.opens.iter().any(|o| o.as_known() == Some(OPENS_MENU))) {
-            if (e.id.as_str(), p.id.as_str()) != ("rota", "accounts") {
-                let title = if p.title.is_empty() { p.id.clone() } else { p.title.clone() };
-                out.push(MenuPane { extension: e.id.clone(), pane: p.id.clone(), title });
+    for e in list {
+        if runs(e) {
+            for p in e.panes.iter().filter(|p| p.opens.iter().any(|o| o.as_known() == Some(OPENS_MENU))) {
+                if (e.id.as_str(), p.id.as_str()) != ("rota", "accounts") {
+                    let title = if p.title.is_empty() { p.id.clone() } else { p.title.clone() };
+                    out.push(MenuPane { extension: e.id.clone(), pane: p.id.clone(), title, settings: false });
+                }
             }
+        }
+        if let Some((title, _)) = settings_page(e) {
+            out.push(MenuPane { extension: e.id.clone(), pane: SETTINGS_PANE.into(), title, settings: true });
         }
     }
     out
@@ -428,6 +455,31 @@ mod tests {
         assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
         let spec = menu_panes(&list)[0].spec();
         assert_eq!(serde_json::Value::Object(spec), json!({"extension": "screen", "open": "live", "target": {}}), "no machine: core picks one that runs it");
+    }
+
+    #[test]
+    fn an_installed_extensions_settings_page_is_a_pane_running_or_not() {
+        let page = json!({"title": "Ambient", "keys": ["app.panes.opacity", "movie"]});
+        let pane = json!({"id": "scenes", "title": "Scenes", "opens": ["OPENS_MENU"]});
+        let list = [
+            // installed, no node running it: its Settings page is still a pane (Next draws it), its own pane isn't
+            ext(json!({"id": "ambient", "name": "Ambient", "state": "STATE_READY", "nodes": [on("mac-m4", "off", "0.1.0")],
+                       "panes": [pane.clone()], "settingsPage": page})),
+            // declares none
+            ext(json!({"id": "screen", "state": "STATE_READY", "nodes": [on("mac-m4", "running", "0.6.0")]})),
+            // no title: the extension's name; no keys: none
+            ext(json!({"id": "cam", "name": "Camera", "state": "STATE_READY", "settingsPage": {"keys": ["fps"]}})),
+            ext(json!({"id": "empty", "state": "STATE_READY", "settingsPage": {"title": "Empty", "keys": []}})),
+            // only available, not added: nothing to set yet
+            ext(json!({"id": "rain", "state": "STATE_AVAILABLE", "settingsPage": {"title": "Rain", "keys": ["movie"]}})),
+        ];
+        let got: Vec<(String, String, bool)> = menu_panes(&list).into_iter().map(|p| (p.extension, p.title, p.settings)).collect();
+        let want = [("ambient", "Ambient", true), ("cam", "Camera", true)];
+        assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c)));
+        let running = ext(json!({"id": "ambient", "name": "Ambient", "state": "STATE_READY", "nodes": [on("mac-m4", "running", "0.1.0")],
+                                 "panes": [pane], "settingsPage": {"keys": ["movie"]}}));
+        let got: Vec<(String, bool)> = menu_panes(&[running]).into_iter().map(|p| (p.title, p.settings)).collect();
+        assert_eq!(got, [("Scenes".to_string(), false), ("Ambient".to_string(), true)], "its own panes first, then its Settings page");
     }
 
     #[test]

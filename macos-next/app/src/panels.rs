@@ -130,6 +130,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Extensions(_)) => "puzzlepiece.extension",
         // one extension's pane (PanelKind.pane)
         Some(Panel::Pane(..)) => "square.on.square",
+        Some(Panel::Settings(_)) => "gearshape",
         Some(Panel::Terminal(..)) => "apple.terminal",
         Some(Panel::Pinned(_)) => "pin",
         Some(Panel::Machines(_)) => "desktopcomputer",
@@ -601,6 +602,9 @@ pub enum Panel {
     /// one extension's pane in a panel of its own (VEL-89, Swift's `.pane` panel): its view keeps its spec; and the
     /// thread it was opened beside, if one
     Pane(Entity<next_panes::PanesView>, Option<i64>),
+    /// EXT-182: an extension's page in Settings in a panel of its own, Settings' own view on that one page (it keeps its
+    /// extension's id)
+    Settings(Entity<next_settings::SettingsView>),
     /// a terminal (TerminalPanel.swift): one of the board's, or Open a terminal; and what a layout said it held, kept as
     /// it came until it opens another
     Terminal(Entity<TerminalPanel>, Option<Map<String, Value>>),
@@ -793,6 +797,7 @@ impl Panels {
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
             Panel::Extensions(v) => Some(v.focus_handle(cx)),
             Panel::Pane(v, _) => Some(v.focus_handle(cx)),
+            Panel::Settings(v) => Some(v.focus_handle(cx)),
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
@@ -1048,6 +1053,8 @@ impl Root {
             Some(Panel::Pinned(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             Some(Panel::Machines(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             Some(Panel::Extensions(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            // EXT-182: an extension's Settings page, on its row (else its first)
+            Some(Panel::Settings(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             _ => {}
         }
         if let Some(handle) = self.panels.focused_view(cx) {
@@ -1220,10 +1227,11 @@ impl Root {
             Kind::NeedsYou => Panel::NeedsYou,
             // VEL-103: rota's Claude accounts, on the first machine that runs rota (Swift's PaneRequest.accounts)
             Kind::Rota => self.pane_panel(rota_spec(None), None, window, cx),
-            // a pane an extension declares, as Swift's spec: core opens it where a node runs the extension
+            // a pane an extension declares, as Swift's spec: core opens it where a node runs the extension; EXT-182: or its
+            // page in Settings, which Next draws itself
             Kind::Pane(i) => {
                 let pane = self.menu_pane(i)?;
-                self.pane_panel(pane.spec(), None, window, cx)
+                if pane.settings { self.settings_panel(&pane.extension, cx) } else { self.pane_panel(pane.spec(), None, window, cx) }
             }
             _ => return None,
         };
@@ -1243,7 +1251,8 @@ impl Root {
         }
         // VEL-203: a declared pane a panel shows already: that panel takes the focus, and this empty one goes
         if let Kind::Pane(i) = kind
-            && let Some(open) = self.menu_pane(i).and_then(|p| self.pane_tile(&p.spec(), cx))
+            && let Some(open) =
+                self.menu_pane(i).and_then(|p| if p.settings { self.settings_tile(&p.extension, cx) } else { self.pane_tile(&p.spec(), cx) })
         {
             self.close_panel(Some(tile), window, cx);
             self.panels.tiles.zoomed = None;
@@ -2028,6 +2037,7 @@ impl Root {
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Extensions(v)) => ("Extensions".into(), v.clone().into_any_element()),
             Some(Panel::Pane(v, _)) => (v.read(cx).title(), v.clone().into_any_element()),
+            Some(Panel::Settings(v)) => (v.read(cx).pane_title(), v.clone().into_any_element()),
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
@@ -2876,6 +2886,10 @@ impl Root {
                     out.push(v.entity_id());
                     continue;
                 }
+                Panel::Settings(v) => {
+                    out.push(v.entity_id());
+                    continue;
+                }
                 // each terminal panel and its terminal, in its panel's scope (`scope_thread_panels`)
                 Panel::Terminal(v, _) => {
                     out.push(v.entity_id());
@@ -2917,6 +2931,10 @@ impl Root {
         }
         for t in self.panels.tiles.leaves() {
             if let Some(Panel::Pane(v, _)) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) {
+                next_ui::a11y::set_scope(cx, self.window_id, v.entity_id(), self.scope_of(t.id));
+                continue;
+            }
+            if let Some(Panel::Settings(v)) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) {
                 next_ui::a11y::set_scope(cx, self.window_id, v.entity_id(), self.scope_of(t.id));
                 continue;
             }
@@ -2963,6 +2981,7 @@ impl Root {
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Extensions(_)) => "Extensions".into(),
                 Some(Panel::Pane(v, _)) => v.read(cx).title(),
+                Some(Panel::Settings(v)) => v.read(cx).pane_title(),
                 Some(Panel::Pinned(_)) => "Pinned".into(),
                 Some(Panel::Machines(_)) => "Machines".into(),
                 Some(Panel::Telemetry(_)) => "Telemetry".into(),
@@ -3447,6 +3466,22 @@ impl Root {
     }
 
     /// The tile of the panel showing this pane spec, if one does (next_panes::one::same_spec).
+    /// EXT-182: an extension's page in Settings as a panel: Settings' own view on that one page, so it shows and writes
+    /// what Settings does and each follows the other.
+    pub(super) fn settings_panel(&mut self, extension: &str, cx: &mut Context<Self>) -> Panel {
+        let v = next_settings::pane(self.board.clone(), extension, cx);
+        next_ui::a11y::add_screen_for(cx, self.window_id, &v);
+        Panel::Settings(v)
+    }
+
+    /// The tile of the panel showing an extension's Settings page.
+    fn settings_tile(&self, extension: &str, cx: &gpui::App) -> Option<TileId> {
+        self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+            Some(Panel::Settings(v)) if v.read(cx).pane_extension() == Some(extension) => Some(t.id),
+            _ => None,
+        })
+    }
+
     fn pane_tile(&self, spec: &Map<String, Value>, cx: &gpui::App) -> Option<TileId> {
         self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
             Some(Panel::Pane(v, _)) if v.read(cx).spec().is_some_and(|s| next_panes::one::same_spec(&s, spec)) => Some(t.id),
@@ -4109,6 +4144,7 @@ impl Root {
             // VEL-103: rota's accounts pane is kept as Swift's Rota panel, its machine as its source
             Panel::Pane(v, _) if v.read(cx).spec().is_some_and(|s| is_rota(&s)) => What::Rota(rota_source(&v.read(cx).spec().unwrap_or_default())),
             Panel::Pane(v, thread) => What::Pane(v.read(cx).spec().unwrap_or_default(), *thread),
+            Panel::Settings(v) => What::Settings(v.read(cx).pane_extension().unwrap_or_default().to_string()),
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
             Panel::Telemetry(_) => What::Telemetry,
@@ -4465,6 +4501,7 @@ impl Root {
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, window, cx)),
+                    What::Settings(e) => Some(self.settings_panel(e, cx)),
                     What::Rota(src) => Some(self.pane_panel(rota_spec(src.as_deref()), None, window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
@@ -4834,6 +4871,57 @@ mod tests {
         root.read_with(cx, |r, _| {
             assert_eq!(r.panels.count(), 2, "the empty panel went");
             assert_eq!(r.panels.tiles.focused, tile, "and the panel showing it has the focus, no second one opened");
+        });
+    }
+
+    /// EXT-182: an installed extension that declares a page in Settings has a row in What goes here? for it, though no
+    /// node runs it (Next draws it): ↩ puts Settings' own view of that one page in the panel, with the keys, named for
+    /// the page and kept as Next's; picked again, the panel showing it takes the focus and the empty one goes.
+    #[gpui::test]
+    fn an_extensions_settings_page_is_a_pane_of_its_own(cx: &mut TestAppContext) {
+        let mut f = next_board::FixtureBoard::new();
+        f.extensions.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "ambient", "name": "Ambient", "state": "STATE_READY",
+                "settings": {"type": "object", "properties": {"movie": {"type": "string"}}},
+                "settingsPage": {"title": "Ambient", "keys": ["app.panes.blur", "movie"]}
+            }))
+            .unwrap(),
+        );
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (root, cx) = open_on(cx, fx.clone());
+        act(&root, cx, "panels.split_right");
+        root.read_with(cx, |r, _| {
+            let rows = r.picker_rows("ambient");
+            assert_eq!(rows.first().map(|r| (r.title.to_string(), matches!(r.kind, Kind::Pane(_)), r.detail.clone())), Some(("Ambient".into(), true, None)));
+        });
+        for k in ["a", "m", "b", "i", "e", "n", "t", "enter"] {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
+        }
+        draw(cx);
+        let (tile, view) = root.read_with(cx, |r, cx| match r.panels.focused_panel() {
+            Some(Panel::Settings(v)) => {
+                assert_eq!(v.read(cx).pane_extension(), Some("ambient"));
+                let ids: Vec<_> = v.read(cx).rows().iter().filter_map(|r| r.id.clone()).collect();
+                assert_eq!(ids, ["ext.ambient.app.panes.blur", "ext.ambient.movie"], "its page's rows in Settings");
+                (r.panels.tiles.focused, v.clone())
+            }
+            _ => panic!("ambient's Settings page in a panel"),
+        });
+        cx.update(|window, cx| assert!(view.focus_handle(cx).is_focused(window), "the panel has the keys"));
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Ambient")));
+        assert!(named, "named for its page in the window's tree");
+        let kept = root.update(cx, |r, cx| r.saved_panels(cx).tree.leaves()[1].content.clone().map(serde_json::Value::Object));
+        assert_eq!(kept, Some(serde_json::json!({"kind": "pane", "pane": {"kind": "next.settings", "extension": "ambient"}})));
+        act(&root, cx, "panels.split_down");
+        for k in ["a", "m", "b", "i", "e", "n", "t", "enter"] {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
+        }
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), 2, "the empty panel went");
+            assert_eq!(r.panels.tiles.focused, tile, "and the one showing it has the focus");
         });
     }
 
