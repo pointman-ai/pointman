@@ -17,7 +17,7 @@ is masked again: everything else is left exactly as it is.
 Safe to run twice: a second run finds nothing to change. It never prints the text, only counts, run ids that failed,
 and the names whose values the key-in-the-middle rule hid. A dry run unless `--apply`:
 
-    python -m messageboard.typed.remask [--db URL] [--apply] [--jobs N]
+    python -m messageboard.typed.remask [--db URL] [--apply] [--jobs N] [--after RUN_ID]
 """
 
 from __future__ import annotations
@@ -237,7 +237,7 @@ def _remask_log(blob: str, work: Path) -> tuple[Path | None, set[str]]:
             if not any(mask_line(line.rstrip(b"\n"), names) != line.rstrip(b"\n") for line in g):
                 return None, names
         # as the node zips it: no name or time in the header, so the same log is the same bytes
-        with gzip.open(src, "rb") as g, open(out, "wb") as f, gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as z:
+        with gzip.open(src, "rb") as g, open(out, "wb") as f, gzip.GzipFile("", "wb", fileobj=f, mtime=0) as z:
             for line in g:
                 z.write(mask_line(line.rstrip(b"\n"), names) + b"\n")
         return out, names
@@ -256,8 +256,9 @@ def attach(conn, storage, run: int, workspace: int, old: str, mime: str | None, 
     with core_db.transaction(conn):
         conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
                      (sha, len(data), mime, now))
-        conn.execute("""INSERT INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?)
-                        ON CONFLICT DO NOTHING""", (workspace, sha, now))
+        if workspace is not None:
+            conn.execute("""INSERT INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?)
+                            ON CONFLICT DO NOTHING""", (workspace, sha, now))
         done = conn.execute("UPDATE run_logs SET blob = ?, bytes = ? WHERE run_id = ? AND blob = ?",
                             (sha, len(data), run, old)).rowcount == 1
     for gone in (old,) if done else (sha,):
@@ -265,18 +266,24 @@ def attach(conn, storage, run: int, workspace: int, old: str, mime: str | None, 
             unused = not core_db.blob_in_use(conn, gone)
             if unused:
                 conn.execute("DELETE FROM blobs WHERE sha256 = ?", (gone,))
+                conn.execute("DELETE FROM workspace_blobs WHERE sha256 = ?", (gone,))
         if unused:
             storage.delete(gone)
     return done
 
 
-def logs(conn, open_storage, apply: bool, jobs: int, names: dict[str, set[int]]) -> tuple[int, int, set[int], list[int]]:
+def logs(conn, open_storage, apply: bool, jobs: int, names: dict[str, set[int]],
+         after: int = 0) -> tuple[int, int, set[int], list[int]]:
     """Every run's log masked again (when `apply`), `jobs` read at once in processes of their own (the rules are
-    Python's regexes: threads would take turns). (scanned, changed, runs, failed run ids)."""
+    Python's regexes: threads would take turns), those of runs after `after` (where a stopped one got to). (scanned,
+    changed, runs, failed run ids)."""
     storage = open_storage()
-    rows = conn.execute("""SELECT g.run_id, g.blob, k.workspace_id, b.mime FROM run_logs g
-                           JOIN agent_runs r ON r.id = g.run_id JOIN channels k ON k.id = r.channel_id
-                           LEFT JOIN blobs b ON b.sha256 = g.blob ORDER BY g.run_id""").fetchall()
+    # every log, its workspace its channel's, else the one that sent its bytes (a run's channel can be gone)
+    rows = conn.execute("""SELECT g.run_id, g.blob, COALESCE(k.workspace_id, (SELECT MIN(w.workspace_id)
+                               FROM workspace_blobs w WHERE w.sha256 = g.blob)), b.mime
+                           FROM run_logs g LEFT JOIN agent_runs r ON r.id = g.run_id
+                           LEFT JOIN channels k ON k.id = r.channel_id LEFT JOIN blobs b ON b.sha256 = g.blob
+                           WHERE g.run_id > ? ORDER BY g.run_id""", (after,)).fetchall()
     changed, runs, failed = 0, set(), []
     with tempfile.TemporaryDirectory(prefix="remask-") as tmp, \
             ProcessPoolExecutor(jobs, initializer=_open, initargs=(open_storage,)) as pool:
@@ -302,7 +309,7 @@ def logs(conn, open_storage, apply: bool, jobs: int, names: dict[str, set[int]])
                 finally:
                     path.unlink(missing_ok=True)
             if n % 500 == 0:
-                print(f"logs: {n}/{len(rows)} read, {changed} to change", file=sys.stderr)
+                print(f"logs: {n}/{len(rows)} read, through run {run}; {changed} to change", file=sys.stderr)
     return len(rows), changed, runs, failed
 
 
@@ -313,12 +320,12 @@ def real(name: str) -> bool:
         any(w in ("apikey", "secretkey", "privatekey", "accesskey") for w in words)
 
 
-def run(conn, open_storage, apply: bool, jobs: int = 4) -> dict:
+def run(conn, open_storage, apply: bool, jobs: int = 4, after: int = 0) -> dict:
     """`open_storage` makes core's storage (a picklable callable: each worker process opens its own)."""
     names: dict[str, set[int]] = defaultdict(set)
     n_events, event_runs = events(conn, apply, names)
     print(f"events: {n_events} to change in {len(event_runs)} runs", file=sys.stderr)
-    scanned, n_logs, log_runs, failed = logs(conn, open_storage, apply, jobs, names)
+    scanned, n_logs, log_runs, failed = logs(conn, open_storage, apply, jobs, names, after)
     ranked = sorted(names.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     return {"applied": apply,
             "events": {"changed": n_events, "runs": len(event_runs)},
@@ -335,12 +342,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--db", default=env("DATABASE_URL"), help="core's database, postgresql://… (default: MB_DATABASE_URL)")
     p.add_argument("--apply", action="store_true", help="write the changes (default: count them)")
     p.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="logs read at once (one a CPU)")
+    p.add_argument("--after", type=int, default=0, metavar="RUN_ID",
+                   help="only the logs of runs after this one: where a stopped run got to (its last 'through run')")
     args = p.parse_args(argv)
     if not args.db:
         p.error("--db: core's database URL (or MB_DATABASE_URL)")
     from ..server import pg, storage
     from ..server.app import default_data_dir
-    out = run(pg.connect(args.db), partial(storage.from_env, default_data_dir()), args.apply, args.jobs)
+    out = run(pg.connect(args.db), partial(storage.from_env, default_data_dir()), args.apply, args.jobs, args.after)
     print(json.dumps(out, indent=1))
     return 1 if out["logs"]["failed"] else 0
 

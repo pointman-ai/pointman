@@ -32,10 +32,10 @@ def test_it_names_the_keys_only_the_new_rule_hid():
     assert remask.real("API_KEY_1") and remask.real("apiKeyValue") and not remask.real("GIT_CONFIG_KEY_0")
 
 
-def remasked(core, apply: bool) -> dict:
+def remasked(core, apply: bool, after: int = 0) -> dict:
     conn = db.connect(core["data"] / "board.db")
     try:
-        return remask.run(conn, partial(LocalStorage, core["data"] / "blobs"), apply, jobs=2)
+        return remask.run(conn, partial(LocalStorage, core["data"] / "blobs"), apply, jobs=2, after=after)
     finally:
         conn.close()
 
@@ -52,16 +52,18 @@ def test_it_counts_then_rewrites_events_and_logs_once(core):
     old = hashlib.sha256(log).hexdigest()
     up = ok(core["c"].post(f"{WS}/uploads", headers=core["mac"], json={"sha256": old, "size": len(log)}), 201)["upload"]
     ok(core["c"].put(f"{WS}/uploads/{up['id']}", headers=core["mac"], params={"offset": 0}, content=log))
-    ok(core["c"].post(f"{WS}/runs/{rid}/log:attach", headers=core["mac"], json={"sha256": old}))
+    for r in (rid, run(core, RUN + 1)):           # two runs with the same log: one blob
+        ok(core["c"].post(f"{WS}/runs/{r}/log:attach", headers=core["mac"], json={"sha256": old}))
     sql(core, "INSERT INTO run_turns (run_id, words, last_seq, turns) VALUES (?, 1, 2, '[]')", (RUN,))
     sql(core, "DELETE FROM trace_outbox")
     assert hits(core, "hunter2hunter2")
     counted = remasked(core, apply=False)
     assert counted == {"applied": False, "events": {"changed": 2, "runs": 1},
-                       "logs": {"read": 1, "changed": 1, "failed": []}, "runs": 1,
-                       "real_key_names": [{"name": "API_KEY_1", "runs": 1}, {"name": "API_KEY_2", "runs": 1}],
+                       "logs": {"read": 2, "changed": 2, "failed": []}, "runs": 2,
+                       "real_key_names": [{"name": "API_KEY_2", "runs": 2}, {"name": "API_KEY_1", "runs": 1}],
                        "other_key_names": []}
-    assert sql(core, "SELECT blob FROM run_logs") == [{"blob": old}]       # a dry run writes nothing
+    assert sql(core, "SELECT DISTINCT blob FROM run_logs") == [{"blob": old}]       # a dry run writes nothing
+    assert remasked(core, apply=False, after=RUN + 1)["logs"]["read"] == 0       # where a stopped run got to
     assert remasked(core, apply=True) == {**counted, "applied": True}
 
     texts = [r["text"] for r in sql(core, "SELECT text FROM run_events ORDER BY seq")]
@@ -69,9 +71,11 @@ def test_it_counts_then_rewrites_events_and_logs_once(core):
     assert hits(core, "hunter2hunter2") == []                             # the words index followed
     assert sql(core, "SELECT count(*) AS n FROM trace_outbox") == [{"n": 1}]  # the prompt, for the search service
     assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 0}]
-    new = sql(core, "SELECT blob FROM run_logs")[0]["blob"]
+    [new] = [r["blob"] for r in sql(core, "SELECT DISTINCT blob FROM run_logs")]
     storage = LocalStorage(core["data"] / "blobs")
-    assert new != old and not storage.has(old) and sql(core, "SELECT 1 FROM blobs WHERE sha256 = ?", (old,)) == []
+    assert new != old and not storage.has(old)
+    assert sql(core, "SELECT 1 FROM blobs WHERE sha256 = ? UNION ALL SELECT 1 FROM workspace_blobs WHERE sha256 = ?",
+               (old, old)) == []
     got = gzip.decompress(b"".join(storage.iter_bytes(new))).decode().splitlines()
     assert got == ['{"type":"user","message":{"content":"API_KEY_2=«secret»"}}', lines[1], f"plain {remask.SECRET}"]
     assert remasked(core, apply=True)["events"]["changed"] == 0 == remasked(core, apply=True)["logs"]["changed"]
