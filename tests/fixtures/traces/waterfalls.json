@@ -2,16 +2,16 @@
  "run": {
   "id": 41,
   "handle": "scene",
-  "thread": 900,
+  "channel": 900,
   "started_ms": 1792000000000,
   "ended_ms": 1792000060000,
-  "prompt": "You are @scene on Pointman:\n\n[1] mention from @james in #x › “A thread” (thread 900):\n    hi"
+  "prompt": "You are @scene on Pointman:\n\n[1] mention from @james in “A channel” (channel 900):\n    hi"
  },
  "waterfalls": {
   "900": {
    "type": "waterfall",
    "id": "tr",
-   "title": "Thread 900",
+   "title": "Channel 900",
    "state": "done",
    "totals": {
     "ms": 7000,
@@ -23,7 +23,7 @@
     "errors": 1
    },
    "started": "2026-10-14T17:46:40Z",
-   "thread": 900,
+   "channel": 900,
    "spans": [
     {
      "id": "a:scene",
@@ -42,14 +42,14 @@
      "parent": "a:scene",
      "kind": "run",
      "name": "Run 41",
-     "detail": "mention from @james in #x",
+     "detail": "mention from @james in “A channel” (channel 900)",
      "model": "claude-opus-5-5",
      "start_ms": 0,
      "end_ms": 7000,
      "cost_usd": 0.0357,
      "state": "ok",
      "agent": "scene",
-     "input": "[1] mention from @james in #x › “A thread” (thread 900): hi"
+     "input": "[1] mention from @james in “A channel” (channel 900): hi"
     },
     {
      "id": "l:41.1",
@@ -203,19 +203,19 @@
   "901": {
    "type": "waterfall",
    "id": "tr",
-   "title": "Thread 901",
+   "title": "Channel 901",
    "state": "done",
    "totals": {
-    "ms": 2500,
-    "cost_usd": 0.01,
-    "tokens": 70,
-    "tokens_cached": 2000,
-    "llm_calls": 2,
-    "tool_calls": 1,
+    "ms": 24000,
+    "cost_usd": 0.04,
+    "tokens": 140,
+    "tokens_cached": 4000,
+    "llm_calls": 4,
+    "tool_calls": 2,
     "errors": 0
    },
    "started": "2026-10-14T17:46:47Z",
-   "thread": 901,
+   "channel": 901,
    "spans": [
     {
      "id": "a:scene",
@@ -225,8 +225,8 @@
      "agent": "scene",
      "model": "claude-opus-5-5",
      "start_ms": 0,
-     "end_ms": 2500,
-     "cost_usd": 0.0143,
+     "end_ms": 24000,
+     "cost_usd": 0.0443,
      "state": "ok"
     },
     {
@@ -234,14 +234,14 @@
      "parent": "a:scene",
      "kind": "run",
      "name": "Run 41",
-     "detail": "mention from @james in #x",
+     "detail": "mention from @james in “A channel” (channel 900)",
      "model": "claude-opus-5-5",
      "start_ms": 0,
      "end_ms": 2500,
      "cost_usd": 0.0143,
      "state": "ok",
      "agent": "scene",
-     "input": "[1] mention from @james in #x › “A thread” (thread 900): hi"
+     "input": "[1] mention from @james in “A channel” (channel 900): hi"
     },
     {
      "id": "l:41.6",
@@ -269,7 +269,7 @@
      "end_ms": 1500,
      "state": "ok",
      "agent": "scene",
-     "input": "{\"thread_id\": 901, \"blocks\": [\"Setup is make setup.\"]}",
+     "input": "{\"channel\": 901, \"blocks\": [\"Setup is make setup.\"]}",
      "output": "posted [9012]"
     },
     {
@@ -287,6 +287,65 @@
      "state": "ok",
      "agent": "scene",
      "output": "Done: posted the answer in 901."
+    },
+    {
+     "id": "r:41.1",
+     "parent": "a:scene",
+     "kind": "run",
+     "name": "Run 41 · wake 2",
+     "detail": "",
+     "model": "claude-opus-5-5",
+     "start_ms": 22500,
+     "end_ms": 24000,
+     "cost_usd": 0.03,
+     "state": "ok",
+     "agent": "scene"
+    },
+    {
+     "id": "l:41.8",
+     "parent": "r:41.1",
+     "kind": "llm",
+     "name": "Model call",
+     "detail": "create_post",
+     "model": "claude-opus-5-5",
+     "start_ms": 22500,
+     "end_ms": 22500,
+     "tokens_in": 15,
+     "tokens_out": 20,
+     "tokens_cached": 1000,
+     "state": "ok",
+     "agent": "scene",
+     "output": "A second wake."
+    },
+    {
+     "id": "t:tu_7",
+     "parent": "r:41.1",
+     "kind": "tool",
+     "name": "create_post",
+     "detail": "post_9012",
+     "service": "Pointman",
+     "start_ms": 22500,
+     "end_ms": 23000,
+     "state": "ok",
+     "agent": "scene",
+     "input": "{\"in_thread\": \"post_9012\", \"blocks\": [\"And make check.\"]}",
+     "output": "id: post_9 author: @scene (mem_2) created_at: 2026-11-25T04:05:56.474Z reply_to: post_7 blocks: - [block_1] And make check. channel: “Answers” (ch_901) in_thread: post_7"
+    },
+    {
+     "id": "l:41.9",
+     "parent": "r:41.1",
+     "kind": "llm",
+     "name": "Model call",
+     "detail": "",
+     "model": "claude-opus-5-5",
+     "start_ms": 23000,
+     "end_ms": 24000,
+     "tokens_in": 15,
+     "tokens_out": 20,
+     "tokens_cached": 1000,
+     "state": "ok",
+     "agent": "scene",
+     "output": "Replied."
     }
    ]
   },
@@ -296,12 +355,12 @@
    "title": "Run 41",
    "state": "done",
    "totals": {
-    "ms": 29500,
+    "ms": 31000,
     "cost_usd": 0.08,
-    "tokens": 340,
-    "tokens_cached": 9000,
-    "llm_calls": 8,
-    "tool_calls": 6,
+    "tokens": 375,
+    "tokens_cached": 10000,
+    "llm_calls": 9,
+    "tool_calls": 7,
     "errors": 1
    },
    "started": "2026-10-14T17:46:40Z",
@@ -314,7 +373,7 @@
      "agent": "scene",
      "model": "claude-opus-5-5",
      "start_ms": 0,
-     "end_ms": 29500,
+     "end_ms": 31000,
      "cost_usd": 0.08,
      "state": "ok"
     },
@@ -323,14 +382,14 @@
      "parent": "a:scene",
      "kind": "run",
      "name": "Run 41",
-     "detail": "mention from @james in #x",
+     "detail": "mention from @james in “A channel” (channel 900)",
      "model": "claude-opus-5-5",
      "start_ms": 0,
      "end_ms": 9500,
      "cost_usd": 0.05,
      "state": "ok",
      "agent": "scene",
-     "input": "[1] mention from @james in #x › “A thread” (thread 900): hi"
+     "input": "[1] mention from @james in “A channel” (channel 900): hi"
     },
     {
      "id": "l:41.1",
@@ -505,7 +564,7 @@
      "end_ms": 8500,
      "state": "ok",
      "agent": "scene",
-     "input": "{\"thread_id\": 901, \"blocks\": [\"Setup is make setup.\"]}",
+     "input": "{\"channel\": 901, \"blocks\": [\"Setup is make setup.\"]}",
      "output": "posted [9012]"
     },
     {
@@ -532,7 +591,7 @@
      "detail": "",
      "model": "claude-opus-5-5",
      "start_ms": 29500,
-     "end_ms": 29500,
+     "end_ms": 31000,
      "cost_usd": 0.03,
      "state": "ok",
      "agent": "scene"
@@ -542,7 +601,7 @@
      "parent": "r:41.1",
      "kind": "llm",
      "name": "Model call",
-     "detail": "",
+     "detail": "create_post",
      "model": "claude-opus-5-5",
      "start_ms": 29500,
      "end_ms": 29500,
@@ -552,6 +611,36 @@
      "state": "ok",
      "agent": "scene",
      "output": "A second wake."
+    },
+    {
+     "id": "t:tu_7",
+     "parent": "r:41.1",
+     "kind": "tool",
+     "name": "create_post",
+     "detail": "post_9012",
+     "service": "Pointman",
+     "start_ms": 29500,
+     "end_ms": 30000,
+     "state": "ok",
+     "agent": "scene",
+     "input": "{\"in_thread\": \"post_9012\", \"blocks\": [\"And make check.\"]}",
+     "output": "id: post_9 author: @scene (mem_2) created_at: 2026-11-25T04:05:56.474Z reply_to: post_7 blocks: - [block_1] And make check. channel: “Answers” (ch_901) in_thread: post_7"
+    },
+    {
+     "id": "l:41.9",
+     "parent": "r:41.1",
+     "kind": "llm",
+     "name": "Model call",
+     "detail": "",
+     "model": "claude-opus-5-5",
+     "start_ms": 30000,
+     "end_ms": 31000,
+     "tokens_in": 15,
+     "tokens_out": 20,
+     "tokens_cached": 1000,
+     "state": "ok",
+     "agent": "scene",
+     "output": "Replied."
     }
    ]
   }

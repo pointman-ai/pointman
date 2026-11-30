@@ -238,7 +238,9 @@ def AppendRunEvents(req: ts.AppendRunEventsRequest, x: Call) -> ts.AppendRunEven
                                text, e.cut, e.error,
                                *(getattr(e, f) if e.HasField(f) else None
                                  for f in ("tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms")),
-                               model.channel_named(tool, text) if e.kind == RE.KIND_TOOL_CALL else None))
+                               model.channel_named(tool, text) if e.kind == RE.KIND_TOOL_CALL
+                               else model.channel_posted(tool, text) if e.kind == RE.KIND_TOOL_RESULT and not e.error
+                               else None))
             row_marks = "(" + ",".join("?" * len(COLUMNS)) + ")"
             c.execute(f"INSERT INTO run_events ({', '.join(COLUMNS)}) VALUES {','.join([row_marks] * len(values))}",
                       [v for vs in values for v in vs])
@@ -590,6 +592,20 @@ def SearchTraces(req: ts.SearchTracesRequest, x: Call) -> ts.SearchTracesRespons
 
 
 # ---------------------------------------------------------------- keeping them
+
+
+def read_posted(conn) -> int:
+    """The channel each create_post's result says its post went in (run_events.channel_id), for those sent before
+    core read it (AppendRunEvents): their runs drawn again, their turns by the update's trigger, their summaries here.
+    One whose words were pruned can't be read, and keeps its turns where they were. How many."""
+    found = [(n, r["id"], r["run_id"]) for r in conn.execute(
+        """SELECT id, run_id, tool, text FROM run_events WHERE kind = 'tool_result' AND channel_id IS NULL AND error = 0
+           AND text IS NOT NULL AND tool LIKE '%create_post'""") if (n := model.channel_posted(r["tool"], r["text"]))]
+    if found:
+        conn.executemany("UPDATE run_events SET channel_id = ? WHERE id = ?", [f[:2] for f in found])
+        runs = sorted({f[2] for f in found})
+        conn.execute(f"DELETE FROM run_summaries WHERE run_id IN ({convert.marks(runs)})", runs)
+    return len(found)
 
 
 PRUNE_BATCH = 1000          # events whose words go in one transaction (a backfill's first prune is big)
