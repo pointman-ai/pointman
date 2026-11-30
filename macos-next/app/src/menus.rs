@@ -2,8 +2,10 @@
 //! item is an action, its key is yours (a menu shows the action's first one-press key; a sequence has none).
 //! Choosing an item runs the action by id (`Run`), the same code the key monitor runs.
 
-use gpui::{Action, App, KeyBinding, Menu, MenuItem, SharedString, SystemMenuType};
+use gpui::{Action, App, Div, ElementId, KeyBinding, Menu, MenuItem, SharedString, Stateful, SystemMenuType, div, prelude::*};
 use next_actions::Keys;
+use next_theme::Palette;
+use next_theme::tokens::{Fill, Radius, Space, alpha, pt};
 
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = pointman, no_json)]
@@ -82,6 +84,46 @@ pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)>
     vec![("File", file), ("Channel", thread), ("View", view), ("Go", go), ("Today", today)]
 }
 
+/// The keys.toml action a drop-down's row does, for the key it shows: a menu's own run id (row.*, side.*) as the
+/// action whose key does the same; an action's id as it is.
+pub fn key_id(run: &str) -> &str {
+    match run {
+        "row.read" => "list.mark_read",
+        "row.complete" => "needs.complete",
+        "row.dismiss" => "needs.dismiss",
+        "side.rename" => "sidebar.rename",
+        "side.delete" | "side.leave" => "sidebar.delete",
+        "side.up" => "sidebar.move_up",
+        "side.down" => "sidebar.move_down",
+        "side.move_to" => "sidebar.move_to",
+        "side.open" => "sidebar.open",
+        other => other,
+    }
+}
+
+/// The key a drop-down's row shows: its action's first key in force (yours, else keys.toml's), as symbols (⌘D).
+pub fn key(keys: &Keys, run: &str) -> Option<String> {
+    keys.keys(key_id(run)).first().map(|t| t.symbol())
+}
+
+/// A drop-down's row: its words, then its key at the right in the dim style. Every in-window menu draws its rows with it.
+pub fn row(id: impl Into<ElementId>, words: impl IntoElement, key: Option<String>, p: &Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .items_center()
+        .gap(pt(Space::M))
+        .px(pt(Space::S))
+        .py(pt(Space::XS))
+        .rounded(pt(Radius::CHIP))
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+        .child(div().flex_1().min_w_0().child(words))
+        .children(key.map(|k| div().flex_none().text_color(p.dim).child(k)))
+}
+
 /// Sets the menu bar and the keys the menus show. Call again when your keys change, and when the call item's words do.
 pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String], call: &str) {
     let mut bindings = vec![];
@@ -148,6 +190,26 @@ mod tests {
         let names: Vec<String> = (0..12).map(|i| format!("c{i}")).collect();
         let go = layout(&names, "Start a Call…").into_iter().find(|m| m.0 == "Go").unwrap().1;
         assert_eq!(go.iter().flatten().filter(|(_, id)| id.starts_with("go.channel_")).count(), 9);
+    }
+
+    /// VEL-211: a drop-down row's key is the one in force, keys.toml's until you rebind it; a menu's own run ids show
+    /// the key of the action that does the same, and a row with none shows none.
+    #[test]
+    fn a_rows_key_is_the_one_in_force() {
+        let mut keys = Keys::builtin();
+        assert_eq!(key(&keys, "panels.new").as_deref(), Some("\u{2318}D"));
+        assert_eq!(key(&keys, "side.rename").as_deref(), Some("R"));
+        assert_eq!(key(&keys, "row.copy_link"), None);
+        keys.adopt(&[("app.keys.panels.new".to_string(), vec!["ctrl+cmd+p".to_string()])].into());
+        assert_eq!(key(&keys, "panels.new").as_deref(), Some("\u{2303}\u{2318}P"));
+    }
+
+    #[test]
+    fn every_row_alias_names_an_action_in_keys_toml() {
+        let keys = Keys::builtin();
+        for run in ["row.read", "row.complete", "row.dismiss", "side.rename", "side.delete", "side.leave", "side.up", "side.down", "side.move_to", "side.open"] {
+            assert!(keys.action(key_id(run)).is_some(), "{run}");
+        }
     }
 
     /// dd-calls (VEL-109): the Thread menu's call item says what ⇧⌘H would do (CallToggle.title)

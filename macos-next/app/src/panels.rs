@@ -2578,35 +2578,20 @@ impl Root {
 
     fn panel_menu(&self, id: TileId, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
-        let item = |name: &'static str, part: u64, label: &'static str| {
-            div()
-                .id((name, id as usize))
-                .relative()
+        let item = |name: &'static str, part: u64, label: &'static str, run: &str| {
+            crate::menus::row((name, id as usize), label, crate::menus::key(&self.keys, run), &p)
                 .px(pt(Space::M))
-                .py(pt(Space::XS))
-                .rounded(pt(Radius::CHIP))
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
                 .child(track(&self.rects, panel_node(id, part)))
-                .child(label)
         };
         let zoomed = self.panels.tiles.zoomed == Some(id);
         // dd-panes-term (VEL-103): a terminal panel's shell let to an agent, or taken back (TerminalHandOverItems)
         let mut hand = vec![];
         for (i, (what, label)) in self.hand_over_rows(id, cx).into_iter().enumerate() {
+            let key = (what == terminals::HandOver::TakeBack).then(|| crate::menus::key(&self.keys, "terminal.take_back")).flatten();
             hand.push(
-                div()
-                    .id(("panel-menu-hand", id as usize * 2 + i))
-                    .relative()
+                crate::menus::row(("panel-menu-hand", id as usize * 2 + i), label, key, &p)
                     .px(pt(Space::M))
-                    .py(pt(Space::XS))
-                    .rounded(pt(Radius::CHIP))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
-                    .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
                     .child(track(&self.rects, panel_node(id, P_MENU_HAND0 + i as u64)))
-                    .child(label)
                     .on_click(cx.listener(move |r, _, window, cx| {
                         r.panels.panel_menu = None;
                         r.panels.tiles.focus(id);
@@ -2635,26 +2620,26 @@ impl Root {
             .children(crate::terminals::Terminals::cover())
             // a narrow bar's Split Right and Split Down, in the same places as its buttons (VEL-75)
             .when(self.bar_narrow(id), |d| {
-                d.child(item("panel-menu-split-right", P_SPLIT_RIGHT, "Split Right").on_click(cx.listener(move |r, _, window, cx| {
+                d.child(item("panel-menu-split-right", P_SPLIT_RIGHT, "Split Right", "panels.split_right").on_click(cx.listener(move |r, _, window, cx| {
                     r.panels.panel_menu = None;
                     r.panels.tiles.focus(id);
                     r.run_panels("panels.split_right", window, cx);
                     cx.notify();
                 })))
-                .child(item("panel-menu-split-down", P_SPLIT_DOWN, "Split Down").on_click(cx.listener(move |r, _, window, cx| {
+                .child(item("panel-menu-split-down", P_SPLIT_DOWN, "Split Down", "panels.split_down").on_click(cx.listener(move |r, _, window, cx| {
                     r.panels.panel_menu = None;
                     r.panels.tiles.focus(id);
                     r.run_panels("panels.split_down", window, cx);
                     cx.notify();
                 })))
             })
-            .child(item("panel-menu-zoom", P_MENU_ZOOM, if zoomed { "Unzoom" } else { "Zoom" }).on_click(cx.listener(move |r, _, window, cx| {
+            .child(item("panel-menu-zoom", P_MENU_ZOOM, if zoomed { "Unzoom" } else { "Zoom" }, "panels.zoom").on_click(cx.listener(move |r, _, window, cx| {
                 r.panels.panel_menu = None;
                 r.panels.tiles.focus(id);
                 r.run_panels("panels.zoom", window, cx);
                 cx.notify();
             })))
-            .child(item("panel-menu-even", P_MENU_EVEN, "Even Out").on_click(cx.listener(move |r, _, window, cx| {
+            .child(item("panel-menu-even", P_MENU_EVEN, "Even Out", "panels.even").on_click(cx.listener(move |r, _, window, cx| {
                 r.panels.panel_menu = None;
                 r.run_panels("panels.even", window, cx);
                 cx.notify();
