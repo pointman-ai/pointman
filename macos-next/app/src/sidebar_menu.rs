@@ -484,20 +484,14 @@ impl Root {
         let (mut list, mut foot) = (vec![], vec![]);
         for (i, (words, pick)) in rows.into_iter().enumerate() {
             let c = channel.clone();
-            let row = div()
-                .id(("move-to-row", i))
-                .relative()
+            // New Group…: the sidebar's N, which makes one with the channel in it
+            let key = (pick == Pick::NewGroup).then(|| crate::menus::key(&self.keys, "sidebar.new_group")).flatten();
+            let row = crate::menus::row(("move-to-row", i), div().truncate().child(words), key, &p)
                 .child(track(&self.rects, A_MOVE_ROW0 + i as u64))
                 .flex_none()
-                .flex()
-                .items_center()
                 .h(pt(ROW_H))
-                .px(pt(Space::S))
-                .rounded(pt(Radius::CHIP))
-                .cursor_pointer()
+                .py_0()
                 .when(i == m.at, |d| d.bg(alpha(p.accent, Fill::CHIP)))
-                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
-                .child(div().min_w_0().truncate().child(words))
                 .on_click(cx.listener(move |r, _, window, cx| r.move_pick(&c, pick.clone(), window, cx)));
             if i < groups { list.push(row) } else { foot.push(row) }
         }
@@ -1048,13 +1042,14 @@ mod tests {
     #[gpui::test]
     fn the_keys_pass_a_channel_without_opening_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
+        let home = root.read_with(cx, |r, _| r.place.clone());
         let i = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.title() == "Updates")).expect("an unread channel");
         let run = |id: &str, cx: &mut VisualTestContext| cx.update(|window, cx| root.update(cx, |r, cx| r.run(id, window, cx)));
         root.update(cx, |r, _| r.cursor = i - 1);
         run("sidebar.next", cx);
         draw(cx);
         let unread = |f: &Fixture| f.borrow().channel("ch_17421").unwrap().unread;
-        assert_eq!(root.read_with(cx, |r, _| (r.cursor, r.place.clone())), (i, Place::Today), "pointed at, not opened");
+        assert_eq!(root.read_with(cx, |r, _| (r.cursor, r.place.clone())), (i, home), "pointed at, not opened");
         assert!(unread(&fixture) > 0, "and not read");
         run("sidebar.open", cx);
         draw(cx);

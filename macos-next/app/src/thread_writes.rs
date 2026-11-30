@@ -214,6 +214,11 @@ impl Root {
             return self.archive_key(window, cx);
         }
         if id == "project.settings" {
+            // VEL-213: the focused panel's settings, whatever it shows
+            let tile = self.panels.tiles.focused;
+            if self.gear(tile, cx).is_some() {
+                return self.open_gear(tile, window, cx);
+            }
             let Some(v) = self.keys_projects() else {
                 self.status = "Open a project's board first".into();
                 cx.notify();
@@ -1140,20 +1145,11 @@ impl Root {
             }
             let (m, sub) = (menu.clone(), run == "side.move_to");
             items.push(
-                div()
-                    .id(("row-menu-item", i))
-                    .relative()
+                crate::menus::row(("row-menu-item", i), title, crate::menus::key(&self.keys, run), &p)
                     .child(track(&self.rects, A_ROW_MENU + 1 + i as u64))
-                    .px(pt(Space::S))
-                    .py(pt(Space::XS))
-                    .rounded(pt(Radius::CHIP))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
                     .when(self.lists.hi == Some(i), |d| d.bg(alpha(p.accent, Fill::CHIP)))
-                    .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
-                    .child(title)
                     // Move to ›: its submenu beside it (sidebar_menu.rs)
-                    .when(sub, |d| d.flex().justify_between().gap(pt(Space::M)).child(div().text_color(p.dim).child("›")).children(self.move_to_element(cx)))
+                    .when(sub, |d| d.child(div().text_color(p.dim).child("›")).children(self.move_to_element(cx)))
                     // Move to opens while the pointer's on it, and closes on another item (an NSMenu's submenu)
                     .on_hover(cx.listener(move |r, on: &bool, _, cx| {
                         if *on && r.lists.move_to.is_some() != sub {
@@ -1333,6 +1329,28 @@ mod tests {
         assert_eq!(title(&fixture, PLANNING), "Planning, part 2");
         assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "put away");
         assert!(fixture.borrow().acts().iter().any(|a| a == "UpdateChannel ch_28818 name=Planning, part 2"));
+    }
+
+    /// VEL-211: the More menu ends with New Pane (⌘D's action), five rows at most, its key the one in force: rebound,
+    /// the new one.
+    #[gpui::test]
+    fn the_more_menu_ends_with_new_pane_and_shows_its_key_as_rebound(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let me = fixture.borrow().me();
+        fixture.borrow_mut().set_started_by(PLANNING, &me);
+        fixture.borrow_mut().set_sync(PLANNING, "sync_4", "renders/today");
+        sync(&root, cx);
+        let last = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, _| {
+                let items = r.thread_menu_items(r.open_thread_item().unwrap());
+                assert!(items.len() <= 5, "{items:?}");
+                let (title, run, _) = *items.last().unwrap();
+                (title, run, crate::menus::key(&r.keys, run))
+            })
+        };
+        assert_eq!(last(cx), ("New Pane", "panels.new", Some("\u{2318}D".to_string())));
+        root.update(cx, |r, _| r.keys.adopt(&[("app.keys.panels.new".to_string(), vec!["ctrl+cmd+p".to_string()])].into()));
+        assert_eq!(last(cx).2.as_deref(), Some("\u{2303}\u{2318}P"));
     }
 
     /// ⌃⌘E archives the open thread, and again unarchives it; a guest is told they can't.

@@ -21,8 +21,8 @@ use std::rc::Rc;
 
 use next_board::FixtureBoard;
 
-/// The window on `board`, at Today (where it opens), the window's handle with the keys, and the key monitor the app's
-/// window has (`monitor_keys`, as main.rs installs it): without it a typed key never reaches the window's own keys.
+/// The window on `board` with Today's panel open (VEL-208), and the key monitor the app's window has (`monitor_keys`, as
+/// main.rs installs it): without it a typed key never reaches the window's own keys.
 fn today(board: SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     cx.update(|cx| {
         next_theme::install(cx, "day");
@@ -38,13 +38,15 @@ fn today(board: SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut Vis
         crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach();
         window.draw(cx).clear();
     });
-    assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Today);
+    root.update_in(cx, |r, window, cx| r.open_side_panel(crate::sidebar::SidePanel::Today, window, cx));
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(root.read_with(cx, |r, _| r.today_tile().is_some()), "Today's panel");
     (root, cx)
 }
 
 /// Waiting on you's threads, as Today's cards are.
 fn cards(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
-    root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.thread.clone()).collect())
+    root.read_with(cx, |r, _| r.board.borrow().needs_you().iter().map(|t| t.id.clone()).collect())
 }
 
 /// A card's link as core writes it (today.py's needs_you): its channel and its post, by number.
@@ -112,7 +114,7 @@ fn a_cards_decision_in_a_side_thread_opens_the_side_thread_at_it(cx: &mut TestAp
     assert!(root.read_with(cx, |r, _| r.board.borrow().posts(&thread).iter().all(|p| p.id != ask)), "not in the main stream");
     click_card(&root, cx, &card_link(&thread, &ask));
     root.read_with(cx, |r, _| {
-        assert_eq!(r.place, Place::Today, "Today stays");
+        assert!(r.today_tile().is_some(), "Today stays");
         assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()), "the card's thread beside it");
         assert_eq!(r.status, "", "nothing to say");
         assert_eq!(r.area, Area::Thread);
@@ -140,7 +142,7 @@ fn a_card_for_a_thread_not_open_yet_opens_it_at_its_side_threads_decision(cx: &m
     assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(first), "the first card's thread is the open one");
     click_card(&root, cx, &card_link(&thread, &ask));
     root.read_with(cx, |r, _| {
-        assert_eq!(r.place, Place::Today, "Today stays");
+        assert!(r.today_tile().is_some(), "Today stays");
         assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()), "the card's thread beside it, in place of the first's");
         assert_eq!(r.status, "", "nothing to say");
         assert_eq!(r.area, Area::Thread);
@@ -164,7 +166,7 @@ fn a_cards_decision_in_the_main_stream_is_selected_there(cx: &mut TestAppContext
     let (ix, post) = (0usize, posts[0].id.clone());
     click_card(&root, cx, &card_link(&thread, &post));
     root.read_with(cx, |r, _| {
-        assert_eq!(r.place, Place::Today, "Today stays");
+        assert!(r.today_tile().is_some(), "Today stays");
         assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()));
         assert_eq!((r.post_ix, r.area), (Some(ix), Area::Thread), "the decision selected, the keys in the posts");
         assert_eq!(r.status, "");
@@ -184,7 +186,7 @@ fn a_cards_post_core_cant_place_opens_its_thread_and_says_why(cx: &mut TestAppCo
     let thread = cards(&root, cx)[0].clone();
     click_card(&root, cx, &card_link(&thread, "post_5401"));
     root.read_with(cx, |r, _| {
-        assert_eq!(r.place, Place::Today, "Today stays");
+        assert!(r.today_tile().is_some(), "Today stays");
         assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()), "its thread open");
         assert_eq!(r.status, "Post 5401 isn't there: it was deleted, or isn't yours to see");
         assert!(r.pending_link.is_none(), "not waiting on it");
@@ -203,8 +205,8 @@ fn a_cards_post_core_cant_place_opens_its_thread_and_says_why(cx: &mut TestAppCo
     });
 }
 
-/// Needs you's ring opens the Needs you panel (Swift's openList(.needsYou)), and Asked's the Inbox, Today staying in the
-/// middle column; a decision's row there in a side thread opens that side thread at it. They opened a list of threads
+/// Needs you's ring opens the Needs you panel (Swift's openList(.needsYou)), and Asked's the Inbox, Today's panel
+/// staying; a decision's row there in a side thread opens that side thread at it. They opened a list of threads
 /// in the middle column, whose rows opened each thread at its end.
 #[gpui::test]
 fn the_rings_open_their_panels_whose_rows_open_at_the_post(cx: &mut TestAppContext) {
@@ -232,11 +234,11 @@ fn the_rings_open_their_panels_whose_rows_open_at_the_post(cx: &mut TestAppConte
         })
     };
     click_card(&root, cx, "messageboard://inbox");
-    assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Today, "Today stays");
+    assert!(root.read_with(cx, |r, _| r.today_tile().is_some()), "Today stays");
     assert_eq!(shown(&root, cx), ["needs you"], "Needs you's ring: its panel");
     click_card(&root, cx, "messageboard://asked");
     assert_eq!(shown(&root, cx), ["inbox", "needs you"], "Asked's: the Inbox's");
-    assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Today);
+    assert!(root.read_with(cx, |r, _| r.today_tile().is_some()));
     // the decision's row, as Needs you draws one for it (notify.rs's PanelRow::of): its post and its side thread
     let row = RowItem {
         id: ask.clone(),
@@ -296,7 +298,7 @@ fn a_decision_stays_waiting_on_you_once_its_thread_is_read_until_its_answered(cx
     assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some(first.as_str()));
     click_card(&root, cx, &card_link(&thread, &ask));
     root.read_with(cx, |r, _| {
-        assert_eq!(r.place, Place::Today, "Today stays: the card's way, not the link's");
+        assert!(r.today_tile().is_some(), "Today stays");
         assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()));
         let ix = r.board.borrow().posts(&thread).iter().position(|p| p.id == ask);
         assert_eq!((r.post_ix, r.area), (ix, Area::Thread), "the decision selected, the keys in the posts");

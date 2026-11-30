@@ -78,6 +78,8 @@ pub const P_MENU_HAND1: u64 = 38;
 pub const TERMINAL_NOT_HERE: &str = "This app can't show that terminal: only the app that opened it holds its key.";
 /// the panel's bar (VEL-75's panel headers, a: one bar)
 pub const P_BAR: u64 = 34;
+/// VEL-213: the bar's gear, on a panel with settings
+pub const P_GEAR: u64 = 39;
 /// with the bar shown on hover (`app.panes.bar`), the band at the panel's top where the pointer shows it
 pub const P_TOP: u64 = 35;
 /// the band's height: the bar's and a little more (PanelFrame.band)
@@ -125,6 +127,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Side(_)) => "bubble.left",
         Some(Panel::Project(_)) => "rectangle.split.3x1",
         Some(Panel::Workflows(_)) => "arrow.triangle.branch",
+        Some(Panel::Today(_)) => "sun.horizon",
         // the trace extension's panes, as an extension's pane is
         Some(Panel::Traces(_) | Panel::Trace(..)) => "square.on.square",
         Some(Panel::Extensions(_)) => "puzzlepiece.extension",
@@ -177,6 +180,7 @@ fn row_symbol(kind: Kind) -> &'static str {
         Kind::Usage => "chart.bar.xaxis",
         Kind::Pinned => "pin",
         Kind::Workflows => "arrow.triangle.branch",
+        Kind::Today => "sun.horizon",
         Kind::Extensions => "puzzlepiece.extension",
         Kind::Traces | Kind::Pane(_) => "square.on.square",
     }
@@ -515,6 +519,8 @@ pub enum Kind {
     Workflows,
     Extensions,
     Traces,
+    /// VEL-208: Today (next-today), the window's one
+    Today,
     /// one of the panes the running extensions declare to be picked by hand, by its place in that list
     /// (`next_board::extensions::menu_panes`), in a panel of its own (VEL-89, VEL-203; PanelChooser's menu panes, after its
     /// kinds)
@@ -562,7 +568,7 @@ pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(70
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
 /// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
 /// Extensions is the extensions manager, as the Mac app's (VEL-189); the panes extensions declare follow the kinds.
-pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
+pub const ROWS: [(Kind, &str, Option<&str>); 15] = [
     (Kind::Thread, "Channel", None),
     (Kind::Project, "Project", None),
     (Kind::Rota, "Rota", None),
@@ -577,7 +583,16 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Workflows, "Workflows", None),
     (Kind::Extensions, "Extensions", None),
     (Kind::Traces, "Traces", None),
+    // VEL-208: last of the kinds, so the others keep their numbers
+    (Kind::Today, "Today", None),
 ];
+
+/// VEL-213: what a panel's gear opens (`Root::gear`).
+pub enum Gear {
+    Project(Entity<next_projects::ProjectsView>),
+    /// its extension's Settings page, by its place in `menu_panes`
+    Extension(u16),
+}
 
 /// A thread panel's own views while another thread panel has the window's.
 pub struct Slot {
@@ -594,6 +609,8 @@ pub enum Panel {
     Thread(Option<Slot>),
     Project(Entity<next_projects::ProjectsView>),
     Workflows(Entity<next_workflows::WorkflowsView>),
+    /// VEL-208: the window's one Today (`Root::today`), in a panel: one panel at most shows it
+    Today(Entity<next_today::TodayView>),
     Traces(Entity<next_trace::NavigatorView>),
     /// one thread's trace, popped out of a navigator (⌥↩), and its thread
     Trace(Entity<next_trace::TraceView>, String),
@@ -793,6 +810,7 @@ impl Panels {
         match self.focused_panel()? {
             Panel::Project(v) => Some(v.focus_handle(cx)),
             Panel::Workflows(v) => Some(v.focus_handle(cx)),
+            Panel::Today(v) => Some(v.focus_handle(cx)),
             Panel::Traces(v) => Some(v.focus_handle(cx)),
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
             Panel::Extensions(v) => Some(v.focus_handle(cx)),
@@ -1055,6 +1073,8 @@ impl Root {
             Some(Panel::Extensions(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             // EXT-182: an extension's Settings page, on its row (else its first)
             Some(Panel::Settings(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            // VEL-208: Today's keys on its todos (its first, else its add field)
+            Some(Panel::Today(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             _ => {}
         }
         if let Some(handle) = self.panels.focused_view(cx) {
@@ -1190,6 +1210,8 @@ impl Root {
                 Root::watch_workflows(&v, cx);
                 Panel::Workflows(v)
             }
+            // VEL-208: the window's Today, which keeps its page and keys wherever it's shown
+            Kind::Today => Panel::Today(self.today.clone()),
             Kind::Traces => {
                 let v = next_trace::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
@@ -1249,11 +1271,14 @@ impl Root {
             self.status = format!("{title}: {why}");
             return false;
         }
-        // VEL-203: a declared pane a panel shows already: that panel takes the focus, and this empty one goes
-        if let Kind::Pane(i) = kind
-            && let Some(open) =
-                self.menu_pane(i).and_then(|p| if p.settings { self.settings_tile(&p.extension, cx) } else { self.pane_tile(&p.spec(), cx) })
-        {
+        // VEL-203: a declared pane a panel shows already: that panel takes the focus, and this empty one goes (VEL-208:
+        // Today's too: there's one)
+        let open = match kind {
+            Kind::Pane(i) => self.menu_pane(i).and_then(|p| if p.settings { self.settings_tile(&p.extension, cx) } else { self.pane_tile(&p.spec(), cx) }),
+            Kind::Today => self.today_tile(),
+            _ => None,
+        };
+        if let Some(open) = open {
             self.close_panel(Some(tile), window, cx);
             self.panels.tiles.zoomed = None;
             self.panels.tiles.focus(open);
@@ -2033,6 +2058,7 @@ impl Root {
             }
             Some(Panel::Project(v)) => (self.project_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Workflows(v)) => ("Workflows".into(), v.clone().into_any_element()),
+            Some(Panel::Today(v)) => ("Today".into(), v.clone().into_any_element()),
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Extensions(v)) => ("Extensions".into(), v.clone().into_any_element()),
@@ -2247,9 +2273,11 @@ impl Root {
     }
 
     /// What a panel's bar has room for besides its words (VEL-75), as last painted
-    fn bar_fits(&self, id: TileId, icon: bool, keys: bool) -> Fit {
+    fn bar_fits(&self, id: TileId, icon: bool, keys: bool, gear: bool) -> Fit {
         let b = self.panels.bars.borrow().get(&id).copied().unwrap_or_default();
         let keys = if keys && !b.keys.is_nan() { b.keys } else { 0. };
+        // VEL-213: the gear takes a button's room beside them
+        let keys = keys + if gear { Parts::HOVER_TARGET + if keys > 0. { Space::S } else { 0. } } else { 0. };
         bar_fit(b.width, icon, keys, b.width.is_nan() || b.width >= NARROW_BAR)
     }
 
@@ -2399,7 +2427,8 @@ impl Root {
         let menu_open = self.panels.panel_menu == Some(id);
         // the words go first, then the kind's icon, then the spaces close up, then the number; ⋯ and Close stay (VEL-75)
         let has_icon = about.is_none();
-        let fit = self.bar_fits(id, has_icon, keys.is_some());
+        let gear = self.gear(id, cx).is_some();
+        let fit = self.bar_fits(id, has_icon, keys.is_some(), gear);
         let space = if fit.tight { Space::XXS } else { Space::S };
         let look = self.bar_title(id, &title, &p, cx);
         let first = match (&about, &subtitle) {
@@ -2447,6 +2476,14 @@ impl Root {
                 .child(button("panel-split-down", P_SPLIT_DOWN, "rectangle.split.1x2").on_click(cx.listener(move |r, _, window, cx| {
                     r.panels.tiles.focus(id);
                     r.run_panels("panels.split_down", window, cx);
+                    cx.notify();
+                })))
+            })
+            // VEL-213: its settings, with ⌘I's key in its help tag; on the hover band too, as the bar is
+            .when(gear, |d| {
+                let tip = crate::menus::key(&self.keys, "project.settings").map_or("Settings".to_string(), |k| format!("Settings  {k}"));
+                d.child(button("panel-gear", P_GEAR, "gearshape").tooltip(next_ui::tip(tip)).on_click(cx.listener(move |r, _, window, cx| {
+                    r.open_gear(id, window, cx);
                     cx.notify();
                 })))
             })
@@ -2561,35 +2598,20 @@ impl Root {
 
     fn panel_menu(&self, id: TileId, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
-        let item = |name: &'static str, part: u64, label: &'static str| {
-            div()
-                .id((name, id as usize))
-                .relative()
+        let item = |name: &'static str, part: u64, label: &'static str, run: &str| {
+            crate::menus::row((name, id as usize), label, crate::menus::key(&self.keys, run), &p)
                 .px(pt(Space::M))
-                .py(pt(Space::XS))
-                .rounded(pt(Radius::CHIP))
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
                 .child(track(&self.rects, panel_node(id, part)))
-                .child(label)
         };
         let zoomed = self.panels.tiles.zoomed == Some(id);
         // dd-panes-term (VEL-103): a terminal panel's shell let to an agent, or taken back (TerminalHandOverItems)
         let mut hand = vec![];
         for (i, (what, label)) in self.hand_over_rows(id, cx).into_iter().enumerate() {
+            let key = (what == terminals::HandOver::TakeBack).then(|| crate::menus::key(&self.keys, "terminal.take_back")).flatten();
             hand.push(
-                div()
-                    .id(("panel-menu-hand", id as usize * 2 + i))
-                    .relative()
+                crate::menus::row(("panel-menu-hand", id as usize * 2 + i), label, key, &p)
                     .px(pt(Space::M))
-                    .py(pt(Space::XS))
-                    .rounded(pt(Radius::CHIP))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
-                    .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
                     .child(track(&self.rects, panel_node(id, P_MENU_HAND0 + i as u64)))
-                    .child(label)
                     .on_click(cx.listener(move |r, _, window, cx| {
                         r.panels.panel_menu = None;
                         r.panels.tiles.focus(id);
@@ -2618,26 +2640,26 @@ impl Root {
             .children(crate::terminals::Terminals::cover())
             // a narrow bar's Split Right and Split Down, in the same places as its buttons (VEL-75)
             .when(self.bar_narrow(id), |d| {
-                d.child(item("panel-menu-split-right", P_SPLIT_RIGHT, "Split Right").on_click(cx.listener(move |r, _, window, cx| {
+                d.child(item("panel-menu-split-right", P_SPLIT_RIGHT, "Split Right", "panels.split_right").on_click(cx.listener(move |r, _, window, cx| {
                     r.panels.panel_menu = None;
                     r.panels.tiles.focus(id);
                     r.run_panels("panels.split_right", window, cx);
                     cx.notify();
                 })))
-                .child(item("panel-menu-split-down", P_SPLIT_DOWN, "Split Down").on_click(cx.listener(move |r, _, window, cx| {
+                .child(item("panel-menu-split-down", P_SPLIT_DOWN, "Split Down", "panels.split_down").on_click(cx.listener(move |r, _, window, cx| {
                     r.panels.panel_menu = None;
                     r.panels.tiles.focus(id);
                     r.run_panels("panels.split_down", window, cx);
                     cx.notify();
                 })))
             })
-            .child(item("panel-menu-zoom", P_MENU_ZOOM, if zoomed { "Unzoom" } else { "Zoom" }).on_click(cx.listener(move |r, _, window, cx| {
+            .child(item("panel-menu-zoom", P_MENU_ZOOM, if zoomed { "Unzoom" } else { "Zoom" }, "panels.zoom").on_click(cx.listener(move |r, _, window, cx| {
                 r.panels.panel_menu = None;
                 r.panels.tiles.focus(id);
                 r.run_panels("panels.zoom", window, cx);
                 cx.notify();
             })))
-            .child(item("panel-menu-even", P_MENU_EVEN, "Even Out").on_click(cx.listener(move |r, _, window, cx| {
+            .child(item("panel-menu-even", P_MENU_EVEN, "Even Out", "panels.even").on_click(cx.listener(move |r, _, window, cx| {
                 r.panels.panel_menu = None;
                 r.run_panels("panels.even", window, cx);
                 cx.notify();
@@ -2867,6 +2889,7 @@ impl Root {
             let (kind, id) = match panel {
                 Panel::Project(v) => (1, v.entity_id()),
                 Panel::Workflows(v) => (2, v.entity_id()),
+                Panel::Today(v) => (9, v.entity_id()),
                 Panel::Traces(v) => (3, v.entity_id()),
                 Panel::Trace(v, _) => (4, v.entity_id()),
                 Panel::Extensions(v) => (5, v.entity_id()),
@@ -2977,6 +3000,7 @@ impl Root {
                 Some(Panel::Thread(Some(s))) => self.channel_label(s.thread.as_deref()),
                 Some(Panel::Project(v)) => self.project_title(v, cx),
                 Some(Panel::Workflows(_)) => "Workflows".into(),
+                Some(Panel::Today(_)) => "Today".into(),
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Extensions(_)) => "Extensions".into(),
@@ -3254,6 +3278,7 @@ impl Root {
             SidePanel::Machines => matches!(p, Some(Panel::Machines(_))),
             SidePanel::Extensions => matches!(p, Some(Panel::Extensions(_))),
             SidePanel::Workflows => matches!(p, Some(Panel::Workflows(_))),
+            SidePanel::Today => matches!(p, Some(Panel::Today(_))),
             SidePanel::Inbox => matches!(p, Some(Panel::Inbox)),
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
             // dd-tasks (VEL-104): a Project panel on the Roadmap
@@ -3272,6 +3297,7 @@ impl Root {
                     SidePanel::Machines => Kind::Machines,
                     SidePanel::Extensions => Kind::Extensions,
                     SidePanel::Workflows => Kind::Workflows,
+                    SidePanel::Today => Kind::Today,
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
                     SidePanel::Roadmap => Kind::Project,
@@ -3475,6 +3501,39 @@ impl Root {
     }
 
     /// The tile of the panel showing an extension's Settings page.
+    /// VEL-213: what a panel's gear opens, and ⌘I with it focused: its project's settings on a board, or its extension's
+    /// Settings page (EXT-182) where the extension has one. None: no gear. (EXT-192's per-pane key lists come next.)
+    pub(super) fn gear(&self, tile: TileId, cx: &gpui::App) -> Option<Gear> {
+        match self.panels.key_of(tile).and_then(|k| self.panels.held.get(&k))? {
+            Panel::Project(v) => v.read(cx).open_key().map(|_| Gear::Project(v.clone())),
+            Panel::Pane(v, _) => {
+                let ext = v.read(cx).spec()?.get("extension")?.as_str()?.to_string();
+                let panes = next_board::extensions::menu_panes(&self.board.borrow().extensions());
+                panes.iter().position(|p| p.settings && p.extension == ext).map(|i| Gear::Extension(i as u16))
+            }
+            _ => None,
+        }
+    }
+
+    /// Opens what the panel's gear does: a board's settings over it, or its extension's Settings page in a panel beside it
+    /// (the one there is, if one shows it already). False: it has none.
+    pub(super) fn open_gear(&mut self, tile: TileId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.gear(tile, cx) {
+            Some(Gear::Project(v)) => v.update(cx, |v, cx| v.open_settings(cx)),
+            Some(Gear::Extension(i)) => {
+                self.panels.tiles.focus(tile);
+                self.split_panel(Axis::H);
+                self.pick(Kind::Pane(i), window, cx)
+            }
+            None => false,
+        }
+    }
+
+    /// VEL-208: the panel showing Today, if one is.
+    pub fn today_tile(&self) -> Option<TileId> {
+        self.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| self.panels.held.get(&k)), Some(Panel::Today(_)))).map(|t| t.id)
+    }
+
     fn settings_tile(&self, extension: &str, cx: &gpui::App) -> Option<TileId> {
         self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
             Some(Panel::Settings(v)) if v.read(cx).pane_extension() == Some(extension) => Some(t.id),
@@ -4138,6 +4197,7 @@ impl Root {
             Panel::Project(v) if v.read(cx).on_roadmap() => What::Roadmap,
             Panel::Project(v) => What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(&key).cloned())),
             Panel::Workflows(_) => What::Workflows,
+            Panel::Today(_) => What::Today,
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Extensions(v) => What::Extensions(v.read(cx).listing()),
@@ -4499,6 +4559,9 @@ impl Root {
                     What::Inbox => self.make_panel(Kind::Inbox, window, cx),
                     What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
+                    // VEL-208: one Today: a second kept one comes back empty
+                    What::Today if self.today_tile().is_some() => None,
+                    What::Today => self.make_panel(Kind::Today, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, window, cx)),
                     What::Settings(e) => Some(self.settings_panel(e, cx)),
@@ -4872,6 +4935,52 @@ mod tests {
             assert_eq!(r.panels.count(), 2, "the empty panel went");
             assert_eq!(r.panels.tiles.focused, tile, "and the panel showing it has the focus, no second one opened");
         });
+    }
+
+    /// VEL-213: a panel with settings has a gear in its bar (an extension's pane whose extension has a Settings page), one
+    /// without has none. ⌘I with it focused opens the page beside it, the one there is after that; with the bar hidden
+    /// the gear isn't drawn and ⌘I still opens it.
+    #[gpui::test]
+    fn a_panel_with_settings_has_a_gear_and_cmd_i_opens_them(cx: &mut TestAppContext) {
+        let mut f = next_board::FixtureBoard::new();
+        f.extensions.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "ambient", "name": "Ambient", "state": "STATE_READY",
+                "settings": {"type": "object", "properties": {"movie": {"type": "string"}}},
+                "settingsPage": {"title": "Ambient", "keys": ["app.panes.blur", "movie"]}
+            }))
+            .unwrap(),
+        );
+        let (root, cx) = open_on(cx, std::rc::Rc::new(std::cell::RefCell::new(f)));
+        let spec = serde_json::json!({"extension": "ambient", "open": "player", "target": {}}).as_object().unwrap().clone();
+        let pane = root.update_in(cx, |r, window, cx| r.open_pane_panel(&spec, None, window, cx)).expect("its panel");
+        draw(cx);
+        let thread = root.read_with(cx, |r, _| r.panels.tiles.leaves().iter().map(|l| l.id).find(|t| *t != pane)).expect("the thread's");
+        let drawn = |cx: &mut VisualTestContext, id: TileId| root.read_with(cx, |r, _| r.rects.borrow().contains_key(&panel_node(id, P_GEAR)));
+        assert!(drawn(cx, pane), "the pane's gear");
+        assert!(!drawn(cx, thread), "a thread has no settings: no gear");
+        let settings = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                let n = r.panels.held.values().filter(|p| matches!(p, Panel::Settings(_))).count();
+                let focused = matches!(r.panels.focused_panel(), Some(Panel::Settings(v)) if v.read(cx).pane_extension() == Some("ambient"));
+                (n, focused, r.panels.count())
+            })
+        };
+        root.update(cx, |r, _| r.panels.tiles.focus(pane));
+        act(&root, cx, "project.settings");
+        assert_eq!(settings(cx), (1, true, 3), "its extension's page beside it, focused");
+        root.update(cx, |r, _| r.panels.tiles.focus(pane));
+        act(&root, cx, "project.settings");
+        assert_eq!(settings(cx), (1, true, 3), "again: the one there is");
+        root.update(cx, |r, _| {
+            r.look.bar = next_board::PaneBar::Hidden;
+            r.rects.borrow_mut().clear();
+            r.panels.tiles.focus(pane);
+        });
+        draw(cx);
+        assert!(!drawn(cx, pane), "no bar: no gear");
+        act(&root, cx, "project.settings");
+        assert_eq!(settings(cx), (1, true, 3), "⌘I still opens it");
     }
 
     /// EXT-182: an installed extension that declares a page in Settings has a row in What goes here? for it, though no
@@ -6262,7 +6371,7 @@ mod tests {
         };
         let title = root.read_with(cx, |r, _| r.thread_title("ch_30001")).expect("its title");
         let look = |cx: &mut VisualTestContext| root.read_with(cx, |r, cx| r.bar_title(two, &title, &palette(cx).clone(), cx));
-        let fits = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.bar_fits(two, false, false));
+        let fits = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.bar_fits(two, false, false, false));
         narrow_to(cx, 150.);
         assert_eq!(fits(cx), Fit { icon: false, tight: false, number: true }, "150 pt: its number, ⋯ and Close at their spacing");
         whole_inside(cx);
