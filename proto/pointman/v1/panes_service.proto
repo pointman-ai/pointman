@@ -210,7 +210,7 @@ message OpenPaneRequest {
     expression: "!has(this.shell) || has(this.machine)"
   };
   option (buf.validate.message).oneof = {
-    fields: ["extension", "channel", "terminal_of", "project", "list", "page", "shell"]
+    fields: ["extension", "channel", "terminal_of", "project", "list", "page", "shell", "trace"]
     required: true
   };
   WorkspaceRef workspace = 1;
@@ -246,9 +246,11 @@ message OpenPaneRequest {
   optional string new_tab = 15 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
   // A channel.
   ChannelRef channel = 16;
+  // A channel's trace: its agents' work as a waterfall, live while they work (list=traces lists them all).
+  ChannelRef trace = 17;
 }
 
-// The app's own lists an inbox pane shows.
+// The app's own lists an inbox pane shows, and the traces list (its own pane).
 enum PaneList {
   PANE_LIST_UNSPECIFIED = 0;
   PANE_LIST_INBOX = 1;
@@ -257,6 +259,7 @@ enum PaneList {
   PANE_LIST_USAGE = 4;
   PANE_LIST_PINNED = 5;
   PANE_LIST_WORKFLOWS = 6;
+  PANE_LIST_TRACES = 7;
 }
 
 // A shell to open on their screen, on OpenPaneRequest's machine: their app starts it, and you may type in it.

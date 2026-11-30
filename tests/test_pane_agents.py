@@ -312,3 +312,20 @@ def test_a_panes_state_goes_both_ways(woken):
     assert r.status_code == 400 and "state" in r.text
     audit = woken["conn"].execute("SELECT action FROM audit WHERE action = 'layout.updated'").fetchall()
     assert len(audit) == 2
+
+
+def test_an_agent_opens_the_traces_list_and_a_channels_trace(woken):
+    """MB-1007: core's trace panes, once the Trace extension's: the list (`list="traces"`) and a channel's waterfall
+    (`trace`); a layout's trace pane names its channel."""
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    ch = f"ch_{woken['general']}"
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(ch))["windows"]})
+    for kw, pane in (({"list": "traces"}, {"kind": "traces"}), ({"trace": ch}, {"kind": "trace", "channel": ch})):
+        text, err = call(c, scene, "open_pane", **kw)
+        assert not err, text
+        _, windows = saved(woken)
+        assert {**pane, "opened_by": "scene"} in [x["pane"] for x in windows[0]["tabs"][0]["root"]["split"]["children"]]
+    version, _ = saved(woken)
+    r = c.patch("/v1/workspaces/ws_1/layout", headers=james,
+                json={"version": version, "windows": layout({"pane": {"kind": "trace"}})["windows"]})
+    assert r.status_code == 400 and "a trace pane names its channel" in r.text, r.text

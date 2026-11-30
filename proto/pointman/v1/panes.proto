@@ -146,9 +146,10 @@ message PaneLayout {
   message Node {
     oneof kind {
       Split split = 1;
-      // How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions) with
-      // its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on
-      // purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
+      // How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions, traces,
+      // trace) with its fields, or an extension's (extension, open, target), with its state and instructions.
+      // Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are
+      // its own.
       google.protobuf.Struct pane = 2;
     }
   }

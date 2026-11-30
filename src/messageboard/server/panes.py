@@ -110,8 +110,10 @@ INPUTS = INPUTS + CONTROL_INPUTS
 CONTROL_SECONDS = 3600                  # a grant to control a pane lasts at most this long
 # a layout's own kinds: core's data, drawn by the apps themselves (loupe, 5179 [5264]); a page by its
 # address stays until the spacesheep extension serves pages as panes
-NATIVE = ("channel", "project", "terminal", "inbox", "asset", "page", "extensions")  # project: the Project pane (MB-376);
-# extensions: the apps' extensions manager, on an extension's marketplace page if `listing` names one (thread 9921)
+NATIVE = ("channel", "project", "terminal", "inbox", "asset", "page", "extensions", "traces", "trace")
+# project: the Project pane (MB-376); extensions: the apps' extensions manager, on an extension's marketplace page if
+# `listing` names one (thread 9921); traces: core's traces list (ListTraces), trace: a channel's waterfall (GetTrace),
+# once the Trace extension's (MB-1007)
 # an inbox pane's `list`: what it shows, the inbox or Needs you, Machines or Telemetry (James, 5179 [12954]), or your
 # pinned posts (MB-624), or the workspace's workflows, their list and editor (FLOW-6)
 LISTS = ("inbox", "needs_you", "machines", "usage", "pinned", "workflows")
@@ -1187,6 +1189,9 @@ def check_tree(root, count: list[int]) -> None:
                     and (term.get("kind") != "shell" or terminals.command_problem(term["command"])):
                 raise Refused(400, "invalid_request", "layout: a terminal's command is a shell's, one line of at "
                                                       f"most {terminals.COMMAND_MAX} characters")
+            if pane.get("kind") == "trace" and not (isinstance(pane.get("channel"), str)
+                                                    and re.fullmatch(r"ch_[1-9][0-9]{0,18}", pane["channel"])):
+                raise Refused(400, "invalid_request", "layout: a trace pane names its channel (ch_12)")
             if pane.get("kind") == "page" and not (isinstance(pane.get("url"), str)
                                                    and pane["url"].startswith("https://") and len(pane["url"]) <= 2048):
                 raise Refused(400, "invalid_request", "layout: a page pane has its https:// url")
