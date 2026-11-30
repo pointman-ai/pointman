@@ -125,6 +125,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Side(_)) => "bubble.left",
         Some(Panel::Project(_)) => "rectangle.split.3x1",
         Some(Panel::Workflows(_)) => "arrow.triangle.branch",
+        Some(Panel::Today(_)) => "sun.horizon",
         // the trace extension's panes, as an extension's pane is
         Some(Panel::Traces(_) | Panel::Trace(..)) => "square.on.square",
         Some(Panel::Extensions(_)) => "puzzlepiece.extension",
@@ -177,6 +178,7 @@ fn row_symbol(kind: Kind) -> &'static str {
         Kind::Usage => "chart.bar.xaxis",
         Kind::Pinned => "pin",
         Kind::Workflows => "arrow.triangle.branch",
+        Kind::Today => "sun.horizon",
         Kind::Extensions => "puzzlepiece.extension",
         Kind::Traces | Kind::Pane(_) => "square.on.square",
     }
@@ -515,6 +517,8 @@ pub enum Kind {
     Workflows,
     Extensions,
     Traces,
+    /// VEL-208: Today (next-today), the window's one
+    Today,
     /// one of the panes the running extensions declare to be picked by hand, by its place in that list
     /// (`next_board::extensions::menu_panes`), in a panel of its own (VEL-89, VEL-203; PanelChooser's menu panes, after its
     /// kinds)
@@ -562,7 +566,7 @@ pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(70
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
 /// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
 /// Extensions is the extensions manager, as the Mac app's (VEL-189); the panes extensions declare follow the kinds.
-pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
+pub const ROWS: [(Kind, &str, Option<&str>); 15] = [
     (Kind::Thread, "Channel", None),
     (Kind::Project, "Project", None),
     (Kind::Rota, "Rota", None),
@@ -577,6 +581,8 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Workflows, "Workflows", None),
     (Kind::Extensions, "Extensions", None),
     (Kind::Traces, "Traces", None),
+    // VEL-208: last of the kinds, so the others keep their numbers
+    (Kind::Today, "Today", None),
 ];
 
 /// A thread panel's own views while another thread panel has the window's.
@@ -594,6 +600,8 @@ pub enum Panel {
     Thread(Option<Slot>),
     Project(Entity<next_projects::ProjectsView>),
     Workflows(Entity<next_workflows::WorkflowsView>),
+    /// VEL-208: the window's one Today (`Root::today`), in a panel: one panel at most shows it
+    Today(Entity<next_today::TodayView>),
     Traces(Entity<next_trace::NavigatorView>),
     /// one thread's trace, popped out of a navigator (⌥↩), and its thread
     Trace(Entity<next_trace::TraceView>, String),
@@ -793,6 +801,7 @@ impl Panels {
         match self.focused_panel()? {
             Panel::Project(v) => Some(v.focus_handle(cx)),
             Panel::Workflows(v) => Some(v.focus_handle(cx)),
+            Panel::Today(v) => Some(v.focus_handle(cx)),
             Panel::Traces(v) => Some(v.focus_handle(cx)),
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
             Panel::Extensions(v) => Some(v.focus_handle(cx)),
@@ -1055,6 +1064,8 @@ impl Root {
             Some(Panel::Extensions(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             // EXT-182: an extension's Settings page, on its row (else its first)
             Some(Panel::Settings(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            // VEL-208: Today's keys on its todos (its first, else its add field)
+            Some(Panel::Today(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
             _ => {}
         }
         if let Some(handle) = self.panels.focused_view(cx) {
@@ -1190,6 +1201,8 @@ impl Root {
                 Root::watch_workflows(&v, cx);
                 Panel::Workflows(v)
             }
+            // VEL-208: the window's Today, which keeps its page and keys wherever it's shown
+            Kind::Today => Panel::Today(self.today.clone()),
             Kind::Traces => {
                 let v = next_trace::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
@@ -1249,11 +1262,14 @@ impl Root {
             self.status = format!("{title}: {why}");
             return false;
         }
-        // VEL-203: a declared pane a panel shows already: that panel takes the focus, and this empty one goes
-        if let Kind::Pane(i) = kind
-            && let Some(open) =
-                self.menu_pane(i).and_then(|p| if p.settings { self.settings_tile(&p.extension, cx) } else { self.pane_tile(&p.spec(), cx) })
-        {
+        // VEL-203: a declared pane a panel shows already: that panel takes the focus, and this empty one goes (VEL-208:
+        // Today's too: there's one)
+        let open = match kind {
+            Kind::Pane(i) => self.menu_pane(i).and_then(|p| if p.settings { self.settings_tile(&p.extension, cx) } else { self.pane_tile(&p.spec(), cx) }),
+            Kind::Today => self.today_tile(),
+            _ => None,
+        };
+        if let Some(open) = open {
             self.close_panel(Some(tile), window, cx);
             self.panels.tiles.zoomed = None;
             self.panels.tiles.focus(open);
@@ -2033,6 +2049,7 @@ impl Root {
             }
             Some(Panel::Project(v)) => (self.project_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Workflows(v)) => ("Workflows".into(), v.clone().into_any_element()),
+            Some(Panel::Today(v)) => ("Today".into(), v.clone().into_any_element()),
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Extensions(v)) => ("Extensions".into(), v.clone().into_any_element()),
@@ -2867,6 +2884,7 @@ impl Root {
             let (kind, id) = match panel {
                 Panel::Project(v) => (1, v.entity_id()),
                 Panel::Workflows(v) => (2, v.entity_id()),
+                Panel::Today(v) => (9, v.entity_id()),
                 Panel::Traces(v) => (3, v.entity_id()),
                 Panel::Trace(v, _) => (4, v.entity_id()),
                 Panel::Extensions(v) => (5, v.entity_id()),
@@ -2977,6 +2995,7 @@ impl Root {
                 Some(Panel::Thread(Some(s))) => self.channel_label(s.thread.as_deref()),
                 Some(Panel::Project(v)) => self.project_title(v, cx),
                 Some(Panel::Workflows(_)) => "Workflows".into(),
+                Some(Panel::Today(_)) => "Today".into(),
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Extensions(_)) => "Extensions".into(),
@@ -3254,6 +3273,7 @@ impl Root {
             SidePanel::Machines => matches!(p, Some(Panel::Machines(_))),
             SidePanel::Extensions => matches!(p, Some(Panel::Extensions(_))),
             SidePanel::Workflows => matches!(p, Some(Panel::Workflows(_))),
+            SidePanel::Today => matches!(p, Some(Panel::Today(_))),
             SidePanel::Inbox => matches!(p, Some(Panel::Inbox)),
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
             // dd-tasks (VEL-104): a Project panel on the Roadmap
@@ -3272,6 +3292,7 @@ impl Root {
                     SidePanel::Machines => Kind::Machines,
                     SidePanel::Extensions => Kind::Extensions,
                     SidePanel::Workflows => Kind::Workflows,
+                    SidePanel::Today => Kind::Today,
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
                     SidePanel::Roadmap => Kind::Project,
@@ -3475,6 +3496,11 @@ impl Root {
     }
 
     /// The tile of the panel showing an extension's Settings page.
+    /// VEL-208: the panel showing Today, if one is.
+    pub fn today_tile(&self) -> Option<TileId> {
+        self.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| self.panels.held.get(&k)), Some(Panel::Today(_)))).map(|t| t.id)
+    }
+
     fn settings_tile(&self, extension: &str, cx: &gpui::App) -> Option<TileId> {
         self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
             Some(Panel::Settings(v)) if v.read(cx).pane_extension() == Some(extension) => Some(t.id),
@@ -4138,6 +4164,7 @@ impl Root {
             Panel::Project(v) if v.read(cx).on_roadmap() => What::Roadmap,
             Panel::Project(v) => What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(&key).cloned())),
             Panel::Workflows(_) => What::Workflows,
+            Panel::Today(_) => What::Today,
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Extensions(v) => What::Extensions(v.read(cx).listing()),
@@ -4499,6 +4526,9 @@ impl Root {
                     What::Inbox => self.make_panel(Kind::Inbox, window, cx),
                     What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
+                    // VEL-208: one Today: a second kept one comes back empty
+                    What::Today if self.today_tile().is_some() => None,
+                    What::Today => self.make_panel(Kind::Today, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, window, cx)),
                     What::Settings(e) => Some(self.settings_panel(e, cx)),

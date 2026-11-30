@@ -11,7 +11,6 @@ use next_board::{Board, Channel, ListLoad, is_dm, title};
 /// Where the sidebar can take the middle column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
-    Today,
     Inbox,
     NeedsYou,
     /// the trace navigator (agents' work, by thread)
@@ -35,6 +34,8 @@ pub enum Place {
 /// A panel a sidebar row opens (the Mac app's `panelRow`, SidebarPanel's lists): it doesn't change the middle column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SidePanel {
+    /// VEL-208: Today, in a panel beside what's open (it was the middle column)
+    Today,
     /// your pinned posts and side threads (MB-624)
     Pinned,
     /// your machines, red while something's wrong with one
@@ -138,7 +139,8 @@ pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>
     let mut out = vec![];
     for name in &items {
         match name.as_str() {
-            "today" => out.push(item(Place::Today, "Today", badge(counts.today_waiting), Tone::NeedsYou, "sun.horizon")),
+            // VEL-208: Today opens in a panel beside what's open, as Workflows does
+            "today" => out.push(panel(SidePanel::Today, "Today", badge(counts.today_waiting), Tone::NeedsYou, "sun.horizon")),
             // their lists in panels, with their counts (MainWindow.swift:733-744's panelRows)
             "needs_you" => out.push(panel(SidePanel::NeedsYou, "Needs you", badge(crate::root::notify::needs_badge(board)), Tone::NeedsYou, "hand.point.up.left")),
             "inbox" => out.push(panel(SidePanel::Inbox, "Inbox", badge(counts.inbox_unread), Tone::Plain, "tray")),
@@ -395,7 +397,8 @@ mod tests {
                 "James Briggs", "Airlane", "Browse channels"
             ]
         );
-        assert!(matches!(r[0], Row::Item { badge: Some(_), tone: Tone::NeedsYou, .. }));
+        // VEL-208: Today's row opens its panel, red while something waits on you
+        assert!(matches!(r[0], Row::Panel { panel: SidePanel::Today, badge: Some(_), tone: Tone::NeedsYou, .. }));
         assert!(r.iter().all(|x| x.selectable() || matches!(x, Row::Label(_))));
     }
 

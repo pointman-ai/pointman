@@ -96,6 +96,7 @@ fn kind(p: &Panel) -> &'static str {
         Panel::Thread(_) => "thread",
         Panel::Project(_) => "project",
         Panel::Workflows(_) => "workflows",
+        Panel::Today(_) => "today",
         Panel::Traces(_) => "traces",
         Panel::Trace(..) => "trace",
         Panel::Extensions(_) => "extensions",
@@ -203,6 +204,12 @@ fn beside_a_thread(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |r, _| r.open_place(Place::Channel("ch_17421".into())));
     draw(cx);
     root.read_with(cx, |r, _| assert_eq!((r.panels.count(), r.current_thread().as_deref()), (2, Some("ch_17421"))));
+}
+
+/// VEL-208: Today in its panel beside the open thread, with the keys.
+fn today_panel(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| root.update(cx, |r, cx| r.open_side_panel(crate::sidebar::SidePanel::Today, window, cx)));
+    draw(cx);
 }
 
 /// The thread, and beside it the fixture's `pane` in a panel of its own, with the keys.
@@ -364,8 +371,7 @@ fn cases() -> Vec<Case> {
         Case {
             name: "editing a todo",
             set: |root, cx| {
-                root.update(cx, |r, _| r.open_place(Place::Today));
-                draw(cx);
+                today_panel(root, cx);
                 let today = root.read_with(cx, |r, _| r.today.clone());
                 if let Some(id) = today.read_with(cx, |t, _| t.todos().first().map(|i| i.id.clone())) {
                     cx.update(|window, cx| today.update(cx, |t, cx| t.start_edit(&id, window, cx)));
@@ -424,10 +430,7 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "Today",
-            set: |root, cx| {
-                root.update(cx, |r, _| r.open_place(Place::Today));
-                draw(cx);
-            },
+            set: |root, cx| today_panel(root, cx),
         },
         Case {
             name: "a file beside the thread (a video)",
@@ -576,7 +579,7 @@ fn window<'a>(
 }
 
 /// Every input forgets where it was drawn, so the next frame says which are on screen: an input drawn once keeps where it
-/// was (a window opens on Today, so Add a todo would look shown in every layout, and a thread's reply box under
+/// was (Today's panel once opened, so Add a todo would look shown in every layout, and a thread's reply box under
 /// Workflows, Traces or Files). Each is told it changed, so the views it's in draw afresh rather than from the cache
 /// (the list's column, the posts) and those on screen say where they are again.
 fn forget_where_drawn(vcx: &mut VisualTestContext) {
@@ -894,19 +897,19 @@ const SHOWS: [(&str, usize); 34] = [
     ("an extension's credential form", 5),
     ("New Channel", 4),
     ("New Direct Message", 3),
-    ("editing a todo", 4),
+    ("editing a todo", 3),
     ("a file's Share sheet", 2),
     ("the ⌘K bar", 2),
     ("New Channel", 4),
     ("Rename", 3),
     ("Save Layout", 3),
-    ("Today", 3),
+    ("Today", 2),
     ("a file beside the thread (a video)", 1),
     ("a thread in a call", 1),
-    ("Workflows", 4),
-    ("a workflow's editor", 4),
-    ("a workflow's editor on its file", 5),
-    ("a workflow's editor on its step cards", 13),
+    ("Workflows", 2),
+    ("a workflow's editor", 2),
+    ("a workflow's editor on its file", 3),
+    ("a workflow's editor on its step cards", 11),
     ("an extension's pane (a form and a checklist)", 3),
     ("an extension's pane, a checklist row being changed", 4),
     ("a thread beside an extension's video pane", 1),

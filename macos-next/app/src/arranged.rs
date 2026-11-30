@@ -267,6 +267,8 @@ impl Root {
                 made
             }
             What::Workflows => self.make_panel(Kind::Workflows, window, cx)?,
+            What::Today if self.today_tile().is_some() => return None,
+            What::Today => self.make_panel(Kind::Today, window, cx)?,
             What::Extensions(listing) => {
                 let made = self.make_panel(Kind::Extensions, window, cx)?;
                 if let (Panel::Extensions(v), Some(l)) = (&made, listing) {
@@ -551,7 +553,7 @@ mod tests {
         let (root, cx) = open(cx);
         let other = root.read_with(cx, |r, _| {
             let now = r.current_thread();
-            r.items.iter().filter_map(|i| i.thread.clone()).find(|t| Some(t) != now.as_ref()).expect("another thread")
+            r.board.borrow().channels().into_iter().map(|c| c.id).find(|t| Some(t) != now.as_ref()).expect("another thread")
         });
         let thread = m(json!({"kind": "channel", "channel": other, "opened_by": "cairn"}));
         layout::fixture_arrange(Arranged::Open { spec: thread, by: "cairn".into() });
@@ -673,7 +675,7 @@ mod tests {
         let (root, cx) = open(cx);
         let other = root.read_with(cx, |r, _| {
             let now = r.current_thread();
-            r.items.iter().filter_map(|i| i.thread.clone()).find(|t| Some(t) != now.as_ref()).expect("another thread")
+            r.board.borrow().channels().into_iter().map(|c| c.id).find(|t| Some(t) != now.as_ref()).expect("another thread")
         });
         let spec = m(json!({"kind": "channel", "channel": other, "opened_by": "board", "instructions": "Ship what's green."}));
         layout::fixture_arrange(Arranged::Open { spec, by: "board".into() });

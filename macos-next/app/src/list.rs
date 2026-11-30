@@ -35,7 +35,7 @@ pub const A_LIST_TITLE: u64 = 2059;
 
 impl Root {
     /// The list's part of the toolbar (MainWindow.swift's see-through title bar; ThreadListView.swift:92-105): the
-    /// place's title and its count (Inbox's "3 new", Needs you's "2 waiting"). Today's is its title alone.
+    /// place's title and its count (Inbox's "3 new", Needs you's "2 waiting").
     pub(super) fn list_toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut trailing = vec![];
         // dd-calls (VEL-109): the call you're in, as a pill, while ⌘B hides the sidebar and its bar, as much of it as
@@ -77,7 +77,7 @@ impl Root {
     /// The list's own edge while it has the keys (PaneBackdrop.swift's KeysEdge), as the sidebar's: round the column,
     /// in from its sides; an overlay, so nothing moves when the keys come and go.
     pub(super) fn list_keys_edge(&self, p: &Palette) -> Option<AnyElement> {
-        (self.keys_edge() == Some(Area::List) && self.place != Place::Today).then(|| {
+        (self.keys_edge() == Some(Area::List)).then(|| {
             div()
                 .absolute()
                 .inset(pt(Parts::KEYS_EDGE_INSET))
