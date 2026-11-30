@@ -244,7 +244,8 @@ def seen(x: Call, person: int, device: dict | None) -> bool:
 
 
 def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension=None, pane="view", target=None,
-            channel_id=None, terminal_of=None, project=None, list_=None, page=None, shell=None, machine=None) -> dict:
+            channel_id=None, terminal_of=None, project=None, list_=None, page=None, shell=None, machine=None,
+            trace=None) -> dict:
     """How to open what the agent asks for, as a layout keeps it."""
     if machine and not extension and shell is None:
         raise ApiError(422, "invalid_request", "machine names a shell's machine, or which node opens an extension's "
@@ -263,9 +264,13 @@ def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension
         return {"kind": "terminal", "terminal": {"kind": "session", "handle": terminal_of.lstrip("@").lower()}}
     if project:
         return {"kind": "project", "project": project.strip().upper()}
+    if trace:                          # a channel's waterfall, and the traces list, are core's (MB-1007)
+        return {"kind": "trace", "channel": f"ch_{board.channel(x.c, trace)['id']}"}
+    if list_ and list_.strip().lower() == "traces":
+        return {"kind": "traces"}
     if list_:                          # an inbox pane's list (FLOW-6): the workflows, your pins, Needs you…
         if (name := list_.strip().lower()) not in relay.LISTS:
-            raise ApiError(422, "invalid_request", f"list: one of {', '.join(relay.LISTS)}")
+            raise ApiError(422, "invalid_request", f"list: one of {', '.join(relay.LISTS)} or traces")
         return {"kind": "inbox"} | ({"list": name} if name != "inbox" else {})
     if page:
         if not pane_agents.pages_in_panes(x.c, person):
@@ -288,7 +293,7 @@ def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension
             spec["terminal"]["command"] = command
         return spec
     raise ApiError(422, "invalid_request", "say what to open: extension (+ pane, target), channel, terminal_of, "
-                                           "project, list, page or shell")
+                                           "project, list, page, shell or trace")
 
 
 def open_pane(x: Call, *, device: str | None = None, at: str | None = None, split: str = "h",
@@ -422,7 +427,7 @@ def OpenPane(req: panes_service_pb2.OpenPaneRequest, x: Call):
         terminal_of=req.terminal_of.name if req.HasField("terminal_of") else None,
         project=req.project.name if req.HasField("project") else None,
         list_=panes_service_pb2.PaneList.Name(req.list).removeprefix("PANE_LIST_").lower() if req.list else None,
-        page=req.page or None, shell=shell,
+        page=req.page or None, shell=shell, trace=refs.number(req.trace.id) if req.HasField("trace") else None,
         machine=req.machine.name if req.HasField("machine") and shell is None else None)
     out = panes_service_pb2.OpenPaneResponse(address=got["address"], version=got["version"],
                                              person=person_ref(got["person"]), open_now=got["open_now"])

@@ -276,6 +276,9 @@ shape agreed with loupe in [3966], [3970]). Core and the apps know nothing about
   (`/rota usage mac-m4`) picks where; with none, an extension on one machine runs there, and one on several
   asks "which machine?", unless the command says `machines = "any"`: then it runs on the first by name
   whose node is online now, or the first by name when none is (EXT-65).
+- **`/trace` is core's** while no machine has the Trace extension (MB-1007): `/trace [channel [ch_N]]` opens a
+  channel's waterfall and `/trace live` the traces list, core's `trace` and `traces` panes
+  ([panes.md](panes.md#layouts)), on the asker's device. With Trace on a machine, its own `/trace` runs as before.
 - **The answer:** the command's result is `{text, blocks}`. Core puts both on the post (`text` its words, for
   agents, search and notifications; `blocks` its block rows, after the words when the blocks don't say them, and
   then how the command is going: types.md, TYPES-13) and never makes a mention from it. A failure says why on the

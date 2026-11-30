@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from messageboard.extensions import manifest
-from messageboard.server import db, pane_agents
+from messageboard.server import db, ext_commands, pane_agents
 from tests.conftest import put_in_catalogue
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_charts import loss_spec
@@ -562,3 +562,34 @@ def test_a_harness_add_opens_a_terminal_on_its_machine_running_its_sign_in(tally
     assert didnt_run(tally, say(tally, ch, "/aider add", app_token(tally["data"], "james", "iPad"))) == \
         "/aider add opens a terminal on studio in the app: run it there, or `pointman aider add` in a terminal on studio"
     assert len(terminals()) == 2
+
+
+def test_trace_opens_cores_trace_panes_once_the_extension_is_gone(tally):
+    """MB-1007: with Trace on no machine, `/trace [channel [ch_N]]` opens a channel's waterfall and `/trace live` the
+    traces list, core's own panes, beside the channel on the asker's device; with Trace on one, its own /trace runs."""
+    c, james = tally["client"], tally["iphone"]
+    device, ch = a_device(tally), counts(tally)
+    other = f"ch_{channel(tally['data'], 'Other', 'james', 'hi')}"
+    assert next(x for x in commands(c, james) if x["name"] == "trace")["usage"] == ext_commands.TRACE_USAGE
+    conn = db.connect(tally["data"] / "board.db")
+    member = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    on = next(d for d in pane_agents.devices_of(conn, member) if d["id"] == device)
+
+    def last():
+        _, layout = pane_agents.current(conn, member, 1, on)
+        return [x for w in layout["windows"] for t in w["tabs"] for _, x in pane_agents.tree_panes(t.get("root"))][-1]
+    for typed, pane, said in (("/trace", {"kind": "trace", "channel": ch}, f"{ch}'s trace"),
+                              (f"/trace channel {other}", {"kind": "trace", "channel": other}, f"{other}'s trace"),
+                              ("/trace live", {"kind": "traces"}, "the traces list")):
+        p = ok(say(tally, ch, typed), 201)["post"]
+        assert words(p) == f"Opening {said} beside this channel."
+        assert ran(got(tally, p["id"])["post"])["pane"]["open"] == pane["kind"]
+        assert last() == {**pane, "opened_by": "james"}
+    assert didnt_run(tally, say(tally, ch, "/trace thread 3")) == "/trace [channel [ch_N]] · /trace live"
+    assert didnt_run(tally, say(tally, ch, "/trace live", app_token(tally["data"], "james", "iPad"))) == \
+        "/trace opens the traces list in the app: run it there, or read it with `pointman traces`"
+    r = c.post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
+        {"id": "extension/trace", "kind": "extension", "name": "Trace", "version": "0.2.1", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    assert not any(x["name"] == "trace" for x in commands(c, james))          # (Trace isn't in this catalogue)
+    assert ok(say(tally, ch, "/trace live"), 201)["post"]["blocks"][0]["text"]["markdown"] == "/trace live"
