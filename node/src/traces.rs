@@ -152,6 +152,33 @@ pub fn secret_name(name: &str) -> bool {
     words.iter().any(|w| named(w)) || (words.len() > 1 && words.last().is_some_and(|w| w == "key"))
 }
 
+/// A field in a run's text whose value is hidden: a secret's name, or key after another word anywhere in it
+/// (`apiKeyValue`, `SECRET_KEY_2`), as pointman-trace's clean() hid them (MB-1007). Only for what the run wrote: an
+/// env's names stay secret_name's, so `SSH_KEY_PATH`'s path isn't hidden wherever it's written.
+fn secret_field(name: &str) -> bool {
+    secret_name(name) || {
+        let mut words = name.split(|c: char| !c.is_ascii_alphanumeric()).flat_map(camel).skip(1);
+        words.any(|w| w.eq_ignore_ascii_case("key"))
+    }
+}
+
+/// A name's camelCase words: `apiKeyValue` → api, Key, Value.
+fn camel(part: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut start = 0;
+    let b = part.as_bytes();
+    for i in 1..b.len() {
+        if b[i].is_ascii_uppercase() && (b[i - 1].is_ascii_lowercase() || b[i - 1].is_ascii_digit()) {
+            out.push(&part[start..i]);
+            start = i;
+        }
+    }
+    if start < part.len() {
+        out.push(&part[start..]);
+    }
+    out
+}
+
 /// What hides secrets in a run's words before they leave the node: the secrets it was given, by their hashes, then
 /// known key shapes (patchbay's list from pointman-trace's clean(), thread 23172 [23256], and boardsmith's [23264]).
 #[derive(Clone, Default)]
@@ -169,6 +196,7 @@ struct Shapes {
     aws: Regex,
     keys: Regex,
     opaque: Regex,
+    long: Regex,
     ansi: Regex,
 }
 
@@ -199,6 +227,10 @@ fn shapes() -> &'static Shapes {
         // lower-case hex, so they stay searchable: boardsmith, [23264]), after anything but a letter or digit, so
         // `_` is a boundary too: `MY_KEY_Xq7R…` (boardsmith, [23557])
         opaque: Regex::new(r"(?:^|[^A-Za-z0-9])([A-Za-z0-9]{32,})").unwrap(),
+        // a long token with dashes or underscores, or in one case: 40+ of them with 6+ digits, as pointman-trace's
+        // clean() hid them (MB-1007). Words and lower-case hex stay, so a path, a snake_case name and `blob_<sha256>`
+        // are kept.
+        long: Regex::new(r"\b[A-Za-z0-9+_-]{40,}={0,2}").unwrap(),
         ansi: Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap(),
     })
 }
@@ -276,23 +308,37 @@ impl Masker {
             .into_owned();
         out = s
             .pair
-            .replace_all(&out, |c: &regex::Captures| match secret_name(&c[1]) && worth_hiding(&c[3]) {
+            .replace_all(&out, |c: &regex::Captures| match secret_field(&c[1]) && worth_hiding(&c[3]) {
                 true => format!("\"{}\"{}{SECRET}\"", &c[1], &c[2]),
                 false => c[0].to_string(),
             })
             .into_owned();
         out = s
             .named
-            .replace_all(&out, |c: &regex::Captures| match secret_name(&c[1]) && worth_hiding(&c[3]) {
+            .replace_all(&out, |c: &regex::Captures| match secret_field(&c[1]) && worth_hiding(&c[3]) {
                 true => format!("{}{}{SECRET}", &c[1], &c[2]),
                 false => c[0].to_string(),
             })
             .into_owned();
-        s.opaque
+        out = s
+            .opaque
             .replace_all(&out, |c: &regex::Captures| match mixed(&c[1]) {
                 // what's before it stays
                 true => format!("{}{SECRET}", &c[0][..c[0].len() - c[1].len()]),
                 false => c[0].to_string(),
+            })
+            .into_owned();
+        s.long
+            .replace_all(&out, |c: &regex::Captures| {
+                let t = &c[0];
+                let readable = t.split(['_', '-', '+', '=']).all(|part| {
+                    !part.bytes().any(|b| b.is_ascii_digit())
+                        || part.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                });
+                match !readable && t.bytes().filter(u8::is_ascii_digit).count() >= 6 {
+                    true => SECRET.to_string(),
+                    false => t.to_string(),
+                }
             })
             .into_owned()
     }
@@ -1539,6 +1585,86 @@ mod tests {
 
     fn m() -> Masker {
         Masker::default()
+    }
+
+    /// The Trace extension's own masker cases (pointman-trace 0.5.0's tests/test_runs.py), so retiring it hides no
+    /// less: each secret is gone, and each ordinary text stays as it was.
+    #[test]
+    fn hides_what_the_trace_extension_hid() {
+        let opaque = "Q7vXk2LmP9wRtY4nB8sJ3hF6gD1cZ5aE";
+        let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+        let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nQyNTUxOQAAACDb\n-----END OPENSSH PRIVATE KEY-----";
+        let gone: Vec<(String, &str)> = vec![
+            ("Authorization: Bearer abc.def.ghi".into(), "abc.def.ghi"),
+            (r#"{"GH_TOKEN": "ghx_short"}"#.into(), "ghx_short"),
+            (r#"{"x-pointman-key": "5f0f"}"#.into(), "5f0f"),
+            ("password=hunter2 and the token is fine".into(), "hunter2"),
+            (format!("sk-ant-{}", "a".repeat(20)), "aaaaaaaaaaaaaaaaaaaa"),
+            ("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE".into(), "AKIAIOSFODNN7EXAMPLE"),
+            ("the key is ASIAIOSFODNN7EXAMPLE here".into(), "ASIAIOSFODNN7EXAMPLE"),
+            (format!("cat id: {pem} done"), "b3BlbnNz"),
+            (pem.split("-----END").next().unwrap().into(), "QyNTUxOQ"),
+            ("git clone https://user:pass@github.com/x/y".into(), "user:pass"),
+            ("https://ghp_abcdefghijklmnopqrstuvwxyz0123@github.com/x".into(), "ghp_abc"),
+            (format!("token {jwt} ok"), "SflKxwRJ"),
+            ("x sk_live_51HxQabcdefghijklmnop y".into(), "51HxQ"),
+            ("x rk_test_51HxQabcdefghijk y".into(), "51HxQ"),
+            ("x pk_live_51HxQabcdefgh y".into(), "51HxQ"),
+            ("x whsec_abcdefghijklmnop y".into(), "abcdefghijklmnop"),
+            ("x github_pat_11ABCDEFG0123456789_abcdefghij y".into(), "11ABCDEFG"),
+            ("x lin_api_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGhJkLmNpQr y".into(), "AbCdEfGh"),
+            ("x hf_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGh y".into(), "AbCdEfGh"),
+            ("x npm_AbCdEfGhJkLmNpQrStUvWxYzAbCdEfGhJkLm y".into(), "AbCdEfGh"),
+            (format!("x sk_{} y", "abcdef".repeat(8)), "abcdefabcdef"),
+            ("x AIzaSyAbCdEfGhJkLmNpQrStUvWxYz_AbCd-Efg y".into(), "SyAbCd"),
+            ("x glsa_AbCdEfGhJkLmNpQrStUv y".into(), "AbCdEfGh"),
+            ("x xoxs-1-AbCdEfGhJk y".into(), "AbCdEfGhJk"),
+            (format!("key {opaque}"), opaque),
+            (format!("MY_{opaque} ok"), opaque),
+            (format!("x-{opaque}"), opaque),
+            (format!("/{opaque}/"), opaque),
+            ("DB_PASSWORD_PROD=hunter2".into(), "hunter2"),
+            ("AWS_SECRET_ACCESS_KEY_2=abc/def".into(), "abc/def"),
+            (r#"{"apiKeyValue": "v1abc"}"#.into(), "v1abc"),
+            (r#"{"MY_TOKEN_FILE": "/x/tok"}"#.into(), "/x/tok"),
+            (r#"[["SECRET_KEY", "never-shown"], ["PATH", "/bin"]]"#.into(), "never-shown"),
+            ("DB_PASS=xyzw".into(), "xyzw"),
+            // Trace's long-token shape: 40+ of [A-Za-z0-9+_-], 6+ digits, not hex
+            ("tok abc123def456ghi789jkl012mno345pqr678stu9 x".into(), "abc123def456"),
+            ("tok Xq7R-Kp9w_Lm2N-Tb8v_Yc3F-Hd6s_Jg1Z-Qa5e-Ub4r x".into(), "Xq7R-Kp9w"),
+        ];
+        let mut leaked = vec![];
+        for (raw, secret) in &gone {
+            let out = m().mask(raw);
+            if out.contains(secret) {
+                leaked.push(format!("{raw:?} -> {out:?}"));
+            }
+        }
+        let sha1 = "89eda7c0123456789abcdef0123456789abcdef0";
+        let sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let stay = [
+            "a basic test of bearer tokens".to_string(),
+            "/Users/x/Documents/a-very-long-folder-name-that-goes-on-and-on-and-on/file.py".into(),
+            format!("git show {sha1}"),
+            format!("sha256:{sha256}"),
+            format!("{sha1}..{sha1}"),
+            format!("https://github.com/pointman-ai/pointman-trace/commit/{sha1}"),
+            "see https://github.com/x/y@main".into(),
+            "19 passed: all good".into(),
+            "Tests passed=19".into(),
+            "session 38d8ce55-f390-5969-b346-d01750c96d04 ok".into(),
+            "get_channel 17979".into(),
+            "git push origin main@{u}".into(),
+            "https://github.com/pointman-ai/pointman-trace/pull/3".into(),
+        ];
+        let mut changed = vec![];
+        for s in &stay {
+            let out = m().mask(s);
+            if &out != s {
+                changed.push(format!("{s:?} -> {out:?}"));
+            }
+        }
+        assert!(leaked.is_empty() && changed.is_empty(), "leaked:\n{}\nchanged:\n{}", leaked.join("\n"), changed.join("\n"));
     }
 
     #[test]
