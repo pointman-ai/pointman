@@ -2759,6 +2759,11 @@ CREATE TABLE IF NOT EXISTS run_events (
     PRIMARY KEY (run_id, seq)
 );
 CREATE INDEX IF NOT EXISTS run_events_channel ON run_events(channel_id, run_id) WHERE channel_id IS NOT NULL;
+-- the one-off moves of stored rows core has made (db._migrate_data): each runs at the first start that has it, never again
+CREATE TABLE IF NOT EXISTS core_moves_done (
+    move text PRIMARY KEY,
+    at double precision NOT NULL
+);
 -- each run's whole log, gzipped (AttachRunLog): a blob in storage (the bucket), never a file on core's disk
 CREATE TABLE IF NOT EXISTS run_logs (
     run_id bigint PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE,

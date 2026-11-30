@@ -675,7 +675,9 @@ def test_a_deleted_posts_runs_lose_their_kept_turns(core):
     assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 0}]
 
 
-def read_posted(core) -> int:
+def read_posted(core, again: bool = False) -> int:
+    if again:                                               # as at the first start that has it
+        sql(core, "DELETE FROM core_moves_done WHERE move = 'read_posted'")
     conn = db.connect(core["data"] / "board.db")
     try:
         return traces.read_posted(conn)
@@ -695,8 +697,9 @@ def test_create_posts_sent_before_core_read_their_channel_are_read_once_and_thei
         return next(r for r in got if r["channel"]["id"] == f"ch_{core['b']}")["totals"]["llmCalls"]
 
     assert runs() == ["r:41"] and calls() == "2"           # its second wake in no channel, and kept so
-    assert read_posted(core) == 1 and read_posted(core) == 0
+    assert read_posted(core) == 0                          # core's start made it already
+    assert read_posted(core, again=True) == 1 and read_posted(core, again=True) == 0
     assert runs() == ["r:41", "r:41.1"] and calls() == "4"
     # a pruned run's words are gone: nothing to read, so its turns stay where they were
     sql(core, "UPDATE run_events SET channel_id = NULL, text = NULL WHERE kind = 'tool_result'")
-    assert read_posted(core) == 0 and runs() == ["r:41"]
+    assert read_posted(core, again=True) == 0 and runs() == ["r:41"]
