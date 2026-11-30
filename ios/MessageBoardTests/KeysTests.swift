@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 253)
+        XCTAssertEqual(keys.actions.count, 254)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -143,6 +143,8 @@ final class KeysTests: XCTestCase {
             "trace.fit": ["z"], "trace.filter": ["/"], "trace.fold_all": ["shift+h"],
             // the trace navigator (EXT-70, channel 17979 [19172]): ⌥↩ the picked trace in a panel of its own
             "trace.pop_out": ["opt+enter"],
+            // Next's one Traces pane: its next view (Live, the channel's, every trace), as ⇧⌘] is a browser's next tab
+            "view.next_trace_view": ["shift+cmd+]"],
             // a selected post's task card (MB-526, channel 14876): T, as ↩ already replies; a project's settings, ⌘I as Get Info
             "post.task": ["t"], "post.link_task": ["shift+t"], "project.settings": ["cmd+i"],
             // a post's file, or the file open, in Finder when it's on this Mac too (James, channel 649 [16301]): F for Finder
