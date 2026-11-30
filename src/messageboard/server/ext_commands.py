@@ -185,13 +185,18 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                     "summary": f"{m.extension.name}: {m.extension.summary}", "extension": ext_id,
                     "verbs": [*sign_in, *({"name": c.slash, "summary": c.summary or c.title, **({"form": c.form} if c.form else {})}
                               for c in verbs)], "args": args})
-    if not machines_with(conn, workspace_id, TRACE):      # core's own (`_trace`, MB-1007)
-        out.append({"name": TRACE, "usage": TRACE_USAGE, "summary": "Agents' work as a trace, beside this channel",
-                    "verbs": [{"name": "channel", "summary": "This channel's trace, or ch_N's"},
-                              {"name": "live", "summary": "The traces list: running ones first, then the last 7 days"}],
-                    "args": [{"name": "verb", "choices": ["channel", "live"]},
-                             {"name": "channel", "optional": True, "verbs": ["channel"], "hint": "ch_N (this one)"}]})
     return out
+
+
+def trace_listing(conn, workspace_id: int) -> list[dict]:
+    """Core's own `/trace` in the "/" menu (`_trace`, MB-1007), while no machine has the Trace extension."""
+    if machines_with(conn, workspace_id, TRACE):
+        return []
+    return [{"name": TRACE, "usage": TRACE_USAGE, "summary": "Agents' work as a trace, beside this channel",
+             "verbs": [{"name": "channel", "summary": "This channel's trace, or ch_N's"},
+                       {"name": "live", "summary": "The traces list: running ones first, then the last 7 days"}],
+             "args": [{"name": "verb", "choices": ["channel", "live"]},
+                      {"name": "channel", "optional": True, "verbs": ["channel"], "hint": "ch_N (this one)"}]}]
 
 
 def merged(core: list[dict], theirs: list[dict]) -> list[dict]:

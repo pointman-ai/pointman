@@ -53,7 +53,8 @@ def list_commands(request: Request, w: Workspace = Depends(workspace), p=Depends
     if admin_commands.may(w.role, p.kind):          # a workspace's owners and admins: the admin commands too
         listed += [agent_extensions.listing(c, _registry(request), w.id), *admin_commands.listing(c)]
     if w.role != "guest":                           # each extension's own (/rota usage), where it's installed
-        listed = ext_commands.merged(listed, ext_commands.listing(_registry(request), c, w.id))
+        listed = ext_commands.merged(listed, ext_commands.listing(_registry(request), c, w.id)
+                                     + ext_commands.trace_listing(c, w.id))
     return [CommandOut(name=cmd["name"], usage=cmd["usage"], summary=cmd["summary"], private=cmd.get("private", False),
                        extension=cmd.get("extension"), verbs=cmd.get("verbs"),
                        args=[CommandArgOut(**{k: v for k, v in a.items() if k in CommandArgOut.model_fields})
