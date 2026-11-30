@@ -445,6 +445,7 @@ impl Root {
         crate::backdrop::set_blur(look.blur);
         // EXT-190: the ambient extension's movie, as your setting says (its page in Settings)
         crate::backdrop::set_movie(board.borrow().config_value(crate::backdrop::MOVIE_KEY).as_ref());
+        crate::backdrop::set_volume(board.borrow().config_value(crate::backdrop::VOLUME_KEY).as_ref());
         let mut root = Root {
             board_version: Cell::new(version),
             terminal_config,
@@ -803,6 +804,7 @@ impl Root {
         self.look = self.board.borrow().look_config();
         crate::backdrop::set_blur(self.look.blur);
         crate::backdrop::set_movie(self.board.borrow().config_value(crate::backdrop::MOVIE_KEY).as_ref());
+        crate::backdrop::set_volume(self.board.borrow().config_value(crate::backdrop::VOLUME_KEY).as_ref());
         // your keys, as core has them now (changed here, in the Swift app, or on another device)
         let mine = self.board.borrow().your_keys();
         if self.keys.adopt(&mine) {
@@ -2941,6 +2943,8 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _s = gpui::frame_stats::span("Root::render");
         // EXT-190: the movie behind the window follows your setting as it changes
+        // and is quiet while you're in a call here
+        crate::backdrop::set_in_call(self.board.borrow().calls().is_some_and(|c| c.mine().is_some()));
         crate::backdrop::follow(window);
         if self.applied_zoom.get() != self.zoom {
             zoom::apply(window, self.zoom);
