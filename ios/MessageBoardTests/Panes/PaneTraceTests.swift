@@ -941,6 +941,8 @@ final class PaneTraceRenderTests: XCTestCase {
         CoreTrace.listTraces = { _, _, _ in (recent, nil) }
         try await shoot("core-traces", in: dir) { self.pane(CoreTrace.list.view) }
         try await shoot("core-trace", in: dir) { self.pane(CoreTrace.channel(17856).view) }
+        CoreTrace.listTraces = { _, _, _ in throw URLError(.notConnectedToInternet) }
+        try await shoot("core-traces-failed", in: dir) { self.pane(CoreTrace.list.view) }
     }
 }
 #endif

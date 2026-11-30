@@ -19,15 +19,18 @@ enum ExtensionPanes {
         let title: String
 
         var id: String { ext + "/" + pane }
-        var spec: PaneLayout.Spec { .ext(ext, open: pane, target: .object([:])) }
+        /// core's own pane (no `ext`) is `{"kind": pane}`
+        var spec: PaneLayout.Spec { ext.isEmpty ? PaneLayout.Spec(["kind": .string(pane)]) : .ext(ext, open: pane, target: .object([:])) }
     }
 
-    /// menu panes the app already lists as its own kinds, which open the pane where a node runs it
-    /// (ExtensionPane): the Claude accounts are rota's
-    static let listedNatively: Set<String> = ["rota/accounts"]
+    /// core's panes that open by hand, listed before the extensions' (MB-1007: Traces, where the Trace extension's was)
+    static let core = [MenuPane(ext: "", pane: "traces", title: "Traces")]
 
-    /// the menu panes of the extensions a node runs now, kept across launches
-    nonisolated(unsafe) static var menu: [MenuPane] = savedMenu()
+    /// menu panes the app already lists as its own: the Claude accounts are rota's, and Traces is core's now
+    static let listedNatively: Set<String> = ["rota/accounts", "trace/live"]
+
+    /// core's, then the menu panes of the extensions a node runs now, kept across launches
+    nonisolated(unsafe) static var menu: [MenuPane] = core + savedMenu()
     private static let menuKey = "extensionMenuPanes"
 
     /// each pane's format as its manifest gives it, by `ext/pane` (a `video` pane opens with a sealed key and a
@@ -70,8 +73,8 @@ enum ExtensionPanes {
             onLink = out
             UserDefaults.standard.set(out, forKey: key)
         }
-        if picks != menu {
-            menu = picks
+        if core + picks != menu {
+            menu = core + picks
             UserDefaults.standard.set(try? JSONEncoder().encode(picks), forKey: menuKey)
         }
     }

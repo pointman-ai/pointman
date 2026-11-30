@@ -225,7 +225,7 @@ struct TileChooser: View {
     /// the app's own kinds, then extensions' panes that open by hand (opens "menu") where a node runs them
     private var rows: [KeyPick] {
         Self.contents.map { KeyPick(id: Self.id($0), title: $0.label, mark: .symbol($0.symbol)) }
-            + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
+            + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext.isEmpty ? nil : $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
     }
 
     private func choose(_ r: KeyPick) {

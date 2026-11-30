@@ -32,8 +32,9 @@ final class LinkPanesTests: XCTestCase {
         defer { (ExtensionPanes.onLink, ExtensionPanes.menu) = before }
         ExtensionPanes.learn(from: list)
         XCTAssertEqual(ExtensionPanes.onLink, ["linear": "board"], "a pane that opens only when asked for isn't a link's")
-        XCTAssertEqual(ExtensionPanes.menu, [ExtensionPanes.MenuPane(ext: "rota", pane: "board", title: "Rota board")],
+        XCTAssertEqual(ExtensionPanes.menu, ExtensionPanes.core + [ExtensionPanes.MenuPane(ext: "rota", pane: "board", title: "Rota board")],
                        "only a running extension's panes that open by hand, and not the accounts the app lists itself")
-        XCTAssertEqual(ExtensionPanes.menu.first?.spec.request()?.open, "board")
+        XCTAssertEqual(ExtensionPanes.menu.last?.spec.request()?.open, "board")
+        XCTAssertEqual(CoreTrace(ExtensionPanes.menu.first?.spec), .list, "Traces is core's, with no extension")
     }
 }

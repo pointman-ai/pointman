@@ -86,18 +86,19 @@ struct CoreTraceView: View {
     @Environment(AppModel.self) private var model: AppModel?
     @State private var trace: PaneTrace?
     @State private var problem: String?
+    @State private var tries = 0
 
     var body: some View {
         Group {
             if let trace {
                 PaneTraceView(id: "ch_\(channel)", trace: trace, fills: true, asks: false)
             } else if let problem {
-                ContentUnavailableView("Couldn't read this trace", systemImage: "exclamationmark.triangle", description: Text(problem))
+                TraceProblem(title: "Couldn't read this trace", problem: problem) { self.problem = nil; tries += 1 }
             } else {
                 MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: channel) {
+        .task(id: [channel, tries]) {
             await CoreTrace.follow({ ["ch_\(channel)"] }, model: model) { _ in
                 do {
                     trace = try await CoreTrace.getTrace(model, channel, false) ?? PaneTrace(title: "", state: .done, totals: .init(), spans: [])
@@ -118,6 +119,8 @@ struct CoreTracesView: View {
     @State private var next: String?
     @State private var pages = 1
     @State private var bars: [Int: PaneTrace] = [:]
+    @State private var problem: String?
+    @State private var tries = 0
 
     /// the running rows whose bars show
     private var running: [Int] { (list?.items ?? []).filter { $0.state == .live }.compactMap(\.channel).prefix(8).map { $0 } }
@@ -128,15 +131,23 @@ struct CoreTracesView: View {
                 TraceNavigator(summaries: list, live: running.compactMap { n in bars[n].map { (id: "ch_\(n)", trace: $0) } }) { _ in
                     Task { await older() }
                 }
+            } else if let problem {
+                TraceProblem(title: "Couldn't read traces", problem: problem) { self.problem = nil; tries += 1 }
             } else {
                 MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task {
+        .task(id: tries) {
             await CoreTrace.follow({ Set(running.map { "ch_\($0)" }) }, model: model, gap: .seconds(2)) { changed in
-                guard let got = try? await CoreTrace.listTraces(model, nil, pages * 200) else { return }
-                list = got.list
-                next = got.next
+                do {
+                    guard let got = try await CoreTrace.listTraces(model, nil, pages * 200) else { return }
+                    list = got.list
+                    next = got.next
+                    problem = nil
+                } catch {
+                    if list == nil, !(error is CancellationError) { problem = LoadFailure(error).message }      // a failed refresh keeps the list
+                    return
+                }
                 for n in running where changed?.contains("ch_\(n)") ?? true || bars[n] == nil {
                     bars[n] = try? await CoreTrace.getTrace(model, n, true)
                 }
@@ -150,5 +161,22 @@ struct CoreTracesView: View {
         list?.more = got.next != nil
         next = got.next
         pages += 1
+    }
+}
+
+/// A read that failed with nothing to show: why, and Retry.
+private struct TraceProblem: View {
+    let title: String
+    let problem: String
+    let retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(problem)
+        } actions: {
+            Button("Retry", action: retry).accessibilityIdentifier("trace-retry")
+        }
     }
 }
