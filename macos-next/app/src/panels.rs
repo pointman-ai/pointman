@@ -6891,8 +6891,9 @@ mod tests {
         assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "pinned"})));
     }
 
-    /// What goes here?'s Inbox and Needs you (the Mac app's Inbox panel on its own list and on Needs you): each opens
-    /// its panel, named in the window's tree, kept as the Mac app keeps it, and comes back so from a layout.
+    /// What goes here?'s Inbox, and Needs you from Today's ring (VEL-212: not a row of What goes here? now; the Mac
+    /// app's Inbox panel on its own list and on Needs you): each opens its panel, named in the window's tree, kept as the
+    /// Mac app keeps it, and comes back so from a layout.
     #[gpui::test]
     fn the_inbox_and_needs_you_rows_open_their_panels_kept_as_the_mac_app_keeps_them(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
@@ -6905,7 +6906,9 @@ mod tests {
         };
         pick("inbox", cx);
         root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::Inbox)), "an Inbox panel: {}", r.status));
-        pick("needs", cx);
+        root.read_with(cx, |r, _| assert!(!r.picker_rows("needs").iter().any(|row| row.kind == Kind::NeedsYou), "no Needs you row"));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.open_side_panel(sidebar::SidePanel::NeedsYou, window, cx)));
+        draw(cx);
         root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::NeedsYou)), "a Needs you panel: {}", r.status));
         let window = root.read_with(cx, |r, _| r.window_id);
         for name in ["Panel: Inbox", "Panel: Needs you"] {
