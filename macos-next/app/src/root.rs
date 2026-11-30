@@ -1791,6 +1791,7 @@ impl Root {
                 today.update(cx, |t, cx| t.run(id, window, cx));
                 true
             }
+            "view.next_trace_view" => self.next_trace_view(window, cx),
             "view.sidebar" => {
                 self.sidebar_shown = !self.sidebar_shown;
                 if !self.sidebar_shown && self.area == Area::Sidebar {

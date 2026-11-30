@@ -214,6 +214,13 @@ doc = "Show the sidebar (channels, inbox, machines) or hide it, with the same ke
 on = ["mac"]
 
 [[action]]
+id = "view.next_trace_view"
+name = "Next Trace View"
+keys = ["shift+cmd+]"]
+doc = "In a Traces pane: Live, then the channel's trace, then every trace"
+on = ["mac"]
+
+[[action]]
 id = "view.shortcuts"
 name = "Keyboard Shortcuts"
 keys = ["cmd+/"]
