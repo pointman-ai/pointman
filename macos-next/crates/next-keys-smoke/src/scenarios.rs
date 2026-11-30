@@ -395,15 +395,16 @@ needs! {
     s09_links_open_in_a_page_panel => "needs the page panel (a native web view in a panel)";
 }
 
-/// 10. Today by keys (main.swift's 10): ⌃⌘N goes to Today and puts the typing in Add a todo; what's typed and Return
+/// 10. Today by keys (main.swift's 10): ⌃⌘N goes to Today's panel (VEL-208) and puts the typing in Add a todo; what's typed and Return
 /// goes to core as `add`; ⇧⌘Y opens the todos' history, and Esc closes it
 #[gpui::test]
 fn s10_today_by_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     s.inbox_with(2);
-    assert_ne!(s.place(), Place::Today, "somewhere else first");
+    let today_focused = |s: &mut harness::Smoke| s.read(|r| matches!(r.panels.focused_panel(), Some(Panel::Today(_))));
+    assert!(!today_focused(&mut s), "somewhere else first");
     s.press("ctrl+cmd+n");
-    assert!(s.place() == Place::Today && s.today_typing(), "⌃⌘N goes to Today and puts the typing in Add a todo: {:?}", s.place());
+    assert!(today_focused(&mut s) && s.today_typing(), "⌃⌘N goes to Today's panel and puts the typing in Add a todo");
     assert_eq!(s.focused().0, next_today::A_ADD, "the tree's focus: Add a todo");
     s.type_text("milk");
     s.press("enter");
@@ -414,7 +415,7 @@ fn s10_today_by_keys(cx: &mut TestAppContext) {
     assert!(history(&mut s), "⇧⌘Y opens the todos' history");
     s.press("escape");
     assert!(!history(&mut s), "Esc closes it");
-    assert_eq!(s.place(), Place::Today);
+    assert!(today_focused(&mut s), "Today's panel keeps the keys");
 }
 
 /// updates (Updates.swift:9): a build that's out waits while a reply is half typed, and for a quiet moment after the
@@ -620,6 +621,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Thread(_)) => "thread",
         Some(Panel::Project(_)) => "project",
         Some(Panel::Workflows(_)) => "workflows",
+        Some(Panel::Today(_)) => "today",
         Some(Panel::Traces(_)) => "traces",
         Some(Panel::Trace(_, _)) => "trace",
         Some(Panel::Extensions(_)) => "extensions",
@@ -1301,6 +1303,7 @@ fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s04_cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
+    let place = s.place();
     let sidebar = |s: &mut harness::Smoke| s.nodes().iter().any(|(_, n)| n.label() == Some("Sidebar"));
     assert!(s.read(|r| r.sidebar_shown));
     assert!(sidebar(&mut s), "the sidebar is in the tree");
@@ -1311,7 +1314,7 @@ fn s04_cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
     s.press("cmd+b");
     assert!(s.read(|r| r.sidebar_shown), "⌘B shows it again");
     assert!(sidebar(&mut s), "in the tree too");
-    assert_eq!(s.place(), Place::Today, "and nothing else moved");
+    assert_eq!(s.place(), place, "and nothing else moved");
 }
 
 // ---- 11. the View menu as a browser's (main.swift:5007)
@@ -1484,13 +1487,14 @@ fn s14_approvals_by_keys(cx: &mut TestAppContext) {
 #[gpui::test]
 fn g_sidebar_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
+    let home = s.place();
     s.press("g>g");
     assert_eq!(s.sidebar_row(), "Today", "gg: the top");
     s.press("j");
     // Inbox opens its list in a panel (MainWindow.swift:739, a panelRow): the keys only point at it
-    assert_eq!((s.sidebar_row(), s.place()), ("Inbox".into(), Place::Today), "j moves down onto Inbox, which it only points at");
+    assert_eq!((s.sidebar_row(), s.place()), ("Inbox".into(), home.clone()), "j moves down onto Inbox, which it only points at");
     s.press("k");
-    assert_eq!((s.sidebar_row(), s.place()), ("Today".into(), Place::Today), "k moves up");
+    assert_eq!((s.sidebar_row(), s.place()), ("Today".into(), home.clone()), "k moves up onto Today, a panel's row too");
     s.press("shift+g");
     let last = s.read(|r| crate::sidebar::last(&r.rows));
     assert_eq!(s.read(|r| r.cursor), last, "⇧G: the bottom");
@@ -2873,13 +2877,25 @@ fn g_clicks_on_inbox_rows(cx: &mut TestAppContext) {
     assert!(s.thread().is_some(), "its thread is open");
 }
 
+/// Today's panel opened from the sidebar's row (VEL-208), and Waiting on you's threads with its first's title, as its
+/// cards show them.
+fn today_panel(s: &mut harness::Smoke) -> (Vec<String>, String) {
+    s.with_window(|r, window, cx| r.open_side_panel(crate::sidebar::SidePanel::Today, window, cx));
+    s.draw();
+    assert!(s.read(|r| r.today_tile().is_some()), "Today's panel");
+    s.read(|r| {
+        let b = r.board.borrow();
+        let waiting = b.needs_you();
+        (waiting.iter().map(|t| t.id.clone()).collect(), waiting.first().map(next_board::title).unwrap_or_default())
+    })
+}
+
 /// clicks (Today's part, CardClicks.swift's todayCardClicks): a Waiting on you card and a Done today line open their
 /// link on a click on their words and on their padding alike
 #[gpui::test]
 fn g_clicks_on_todays_cards(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    assert_eq!(s.place(), Place::Today, "the window opens on Today");
-    let cards: Vec<String> = s.read(|r| r.items.iter().filter_map(|i| i.thread.clone()).collect());
+    let (cards, first_title) = today_panel(&mut s);
     assert!(cards.len() >= 2, "Waiting on you's threads: {cards:?}");
     let bounds = |s: &mut harness::Smoke, label: &str| {
         s.nodes()
@@ -2888,12 +2904,12 @@ fn g_clicks_on_todays_cards(cx: &mut TestAppContext) {
             .and_then(|(_, n)| n.bounds())
             .unwrap_or_else(|| panic!("Today's list {label} is drawn"))
     };
-    let first_title = s.read(|r| r.items[0].title.clone());
     let waiting = bounds(&mut s, &first_title);
     // the other card's thread first, so what a click opens is its own
     let other = cards.iter().position(|t| t != "ch_28818").expect("a card on another thread");
     let click = |s: &mut harness::Smoke, from: usize, x: f64, y: f64| {
-        s.update(|r, _| r.open_item(from));
+        let from = cards[from].clone();
+        s.update(|r, _| r.open_place(Place::Channel(from)));
         s.draw();
         s.cx.simulate_click(gpui::point(gpui::px(x as f32), gpui::px(y as f32)), gpui::Modifiers::none());
         s.draw();
@@ -2903,7 +2919,7 @@ fn g_clicks_on_todays_cards(cx: &mut TestAppContext) {
     // its top right
     for (what, x, y) in [("words", waiting.x0 + 24., waiting.y0 + 40.), ("padding", waiting.x1 - 6., waiting.y0 + 5.)] {
         assert_eq!(click(&mut s, 1, x, y).as_deref(), Some(cards[0].as_str()), "a Today card's {what} at {x},{y} opened its thread");
-        assert_eq!(s.place(), Place::Today, "Today stays");
+        assert!(s.read(|r| r.today_tile().is_some()), "Today stays");
     }
     // Done today's line with a link (a done todo above it has none), scrolled into sight: found by its words, down the
     // list's left; then its right end
@@ -2918,24 +2934,23 @@ fn g_clicks_on_todays_cards(cx: &mut TestAppContext) {
         .take_while(|y| *y < bottom)
         .find(|y| click(&mut s, other, done.x0 + 24., *y).as_deref() == Some("ch_28818"))
         .expect("a click on a Done today line's words opened its thread");
-    assert_eq!(s.place(), Place::Today, "Today stays");
+    assert!(s.read(|r| r.today_tile().is_some()), "Today stays");
     assert_eq!(click(&mut s, other, done.x1 - 4., at).as_deref(), Some("ch_28818"), "the line's right end opens it too");
 }
 
 /// clicks (Today's part, the frame between): Today holds still in the frame drawn between a click's mouse down and
-/// its mouse up, the one where the keys come to Today and the list column is laid out in the window's tree rather than
-/// as its cached view. A ring sized from its share of the row came out two by two in that frame, so everything under
+/// its mouse up, the one where the keys come to Today's panel. A ring sized from its share of the row came out two by two in that frame, so everything under
 /// the rings sat 126 points lower for it: the mouse up wasn't on the card any more, and every other click on one missed.
 #[gpui::test]
 fn g_today_holds_still_in_the_frame_a_click_brings_it_the_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    assert_eq!(s.place(), Place::Today, "the window opens on Today");
+    let (cards, first_title) = today_panel(&mut s);
     let drawn = |s: &mut harness::Smoke| -> Vec<(u64, Option<next_ui::accesskit::Rect>)> {
         let mut v: Vec<_> = s.nodes().into_iter().filter(|(id, _)| (next_today::A_ROOT..next_today::A_ROOT + 10_000).contains(id)).map(|(id, n)| (id, n.bounds())).collect();
         v.sort_by_key(|(id, _)| *id);
         v
     };
-    let first = s.read(|r| (r.items[0].title.clone(), r.items[0].thread.clone()));
+    let first = (first_title, cards.first().cloned());
     let card = s
         .nodes()
         .into_iter()
@@ -2943,12 +2958,19 @@ fn g_today_holds_still_in_the_frame_a_click_brings_it_the_keys(cx: &mut TestAppC
         .and_then(|(_, n)| n.bounds())
         .expect("Waiting on you's cards are drawn");
     // the keys elsewhere, on another card's thread; then the mouse goes down on the first card
-    s.update(|r, _| r.open_item(1));
+    let other = cards[1].clone();
+    s.with_window(|r, window, cx| {
+        r.open_place(Place::Channel(other));
+        if let Some(tile) = r.panels.active_tile() {
+            r.panels.tiles.focus(tile);
+            r.enter_panel(false, window, cx);
+        }
+    });
     s.draw();
     let before = drawn(&mut s);
     let at = gpui::point(gpui::px((card.x0 + 24.) as f32), gpui::px((card.y0 + 40.) as f32));
     s.cx.simulate_event(gpui::MouseDownEvent { position: at, modifiers: gpui::Modifiers::none(), button: gpui::MouseButton::Left, click_count: 1, first_mouse: false });
-    assert_eq!(s.area(), Area::List, "the mouse down brought the keys to Today");
+    assert!(s.with_window(|r, window, cx| r.today.read(cx).has_keys(window, cx)), "the mouse down brought the keys to Today");
     assert_eq!(drawn(&mut s), before, "Today drawn where it was in the frame between the mouse down and its mouse up");
     s.cx.simulate_event(gpui::MouseUpEvent { position: at, modifiers: gpui::Modifiers::none(), button: gpui::MouseButton::Left, click_count: 1 });
     s.draw();

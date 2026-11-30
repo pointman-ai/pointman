@@ -487,7 +487,7 @@ impl Root {
             cursor: 0,
             sidebar_scroll: gpui::ScrollHandle::new(),
             side_shown: Cell::new(0),
-            place: Place::Today,
+            place: Place::Inbox,
             items: vec![],
             item_ix: None,
             kept: None,
@@ -573,7 +573,7 @@ impl Root {
         };
         root.publish_updates(cx);
         root.refresh_rows();
-        root.open_place(Place::Today);
+        root.open_first();
         zoom::apply(window, zoom);
         root.applied_zoom.set(zoom);
         root
@@ -628,7 +628,7 @@ impl Root {
         let me = b.me();
         let of = |t: &next_board::Thread| Item::of(t, &*b, &me);
         match place {
-            Place::Today | Place::NeedsYou => b.needs_you().iter().map(of).collect(),
+            Place::NeedsYou => b.needs_you().iter().map(of).collect(),
             Place::Inbox => b.inbox().iter().map(of).collect(),
             Place::Threads => b.followed().iter().map(|f| Item::followed(f, &*b, &me)).collect(),
             Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Terminals => vec![],
@@ -646,8 +646,8 @@ impl Root {
         }
     }
 
-    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today and Threads
-    /// keep the thread that's open, as the Mac app does (picking in its sidebar leaves `nav.thread` alone, and its
+    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Threads
+    /// keeps the thread that's open, as the Mac app does (picking in its sidebar leaves `nav.thread` alone, and its
     /// thread list selects the open thread only where it's one of its own): picked in the list when it's there, else
     /// kept beside it until a thread is picked from the list. So does any place opened again, or come back to from a
     /// screen (VEL-185), but a channel opens itself. With none open, the first one opens. With no panel showing the
@@ -679,7 +679,7 @@ impl Root {
         self.items_list.reset(self.items.len());
         self.panels_thread = open.clone().filter(|_| self.shows_view());
         let keeps = |o: &Item| match &self.place {
-            Place::Today | Place::Threads => true,
+            Place::Threads => true,
             // a channel opens itself; its own posts stay where they are
             Place::Channel(id) => o.thread.as_deref() == Some(id.as_str()) || (again && !first),
             _ => again,
@@ -1006,8 +1006,19 @@ impl Root {
         self.open_side_panel(sidebar::SidePanel::Today, window, cx);
     }
 
-    /// What Today asks: a link opened (a card's thread stays beside Today when it's one of its threads), or the keys
-    /// back to the sidebar.
+    /// As the window opens (VEL-208: it opened on Today's column): the first thread waiting on you, else the sidebar's
+    /// first channel, else the Inbox. Kept panels then come back over it (`restore_panels`).
+    fn open_first(&mut self) {
+        let waiting = self.place_items(&Place::NeedsYou).into_iter().find_map(|i| i.thread);
+        let first = waiting.or_else(|| self.rows.iter().find_map(|r| if let Some(Place::Channel(id)) = r.place() { Some(id.clone()) } else { None }));
+        match first {
+            Some(id) => self.open_channel_by_id(&id),
+            None => self.open_place(Place::Inbox),
+        }
+    }
+
+    /// What Today asks: a link opened (a card's thread beside Today's panel, at its post), or the keys back to the
+    /// sidebar.
     fn today_event(&mut self, e: &next_today::TodayEvent, window: &mut Window, cx: &mut Context<Self>) {
         match e {
             next_today::TodayEvent::Left => {
@@ -1015,31 +1026,19 @@ impl Root {
                 window.focus(&self.focus);
             }
             next_today::TodayEvent::Open(link) => {
-                let here = match links::parse(link) {
-                    // one that names a thread opens it, beside its channel (open_link)
-                    links::Link::Channel { channel, thread: None, post } => {
-                        self.items.iter().position(|i| i.thread.as_deref() == Some(channel.as_str())).map(|ix| (ix, channel, post))
-                    }
-                    _ => None,
-                };
-                if let Some((ix, thread, post)) = here.filter(|_| self.place == Place::Today) {
-                    self.open_item(ix);
-                    // VEL-156: a card's post that isn't in its thread's posts as the board has them (a decision in a
-                    // side thread, or posts still coming) goes the link's way: where core says it is, its side thread
-                    // opened at it, or the status line says why not. It was dropped: the thread opened at its end.
-                    if let Some(post) = post
-                        && !self.reveal(&thread, &post)
-                    {
-                        self.not_in_thread(link, &thread, &post, cx);
-                    }
-                } else if let Some(panel) = today_panel(link) {
+                if let Some(panel) = today_panel(link) {
                     // VEL-156: Needs you's and Asked's rings open their panels, as the Swift app's Today does (`go`:
                     // openList), whose rows open at their posts; Today stays
                     self.open_side_panel(panel, window, cx);
                 } else if link.starts_with("messageboard://working") || link.starts_with("messageboard://machines") {
                     self.status = links::not_here(if link.contains("working") { "working" } else { "machine" });
-                } else {
-                    self.open_link(link, cx);
+                } else if self.open_link(link, cx) && matches!(links::parse(link), links::Link::Channel { .. } | links::Link::Post(_)) {
+                    // VEL-208: a card's thread opens as a link does, at its post, beside Today's panel; the keys go
+                    // with it
+                    if let Some(tile) = self.panels.active_tile() {
+                        self.panels.tiles.focus(tile);
+                        self.enter_panel(false, window, cx);
+                    }
                 }
             }
         }
@@ -3158,8 +3157,7 @@ impl Render for Root {
                 Some(bar) => bar,
                 None => div().relative().child(self.reply.clone()).into_any_element(),
             });
-        // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
-        // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
+        // the thread column's part of the toolbar names nothing: the window's title is the list's ("Inbox"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
         // but its menu); the thread names itself in its own header (ThreadView.swift)
         // the call's clock and Leave are there too while neither the sidebar nor a list is (calls.rs)
         // and the ⌘K bar's button, beside the More, while the band is too narrow for the bar (VEL-193)
@@ -3329,10 +3327,9 @@ impl Root {
         self.list_column() || self.search_shown()
     }
 
-    /// Whether the place has a list of its own: a channel hasn't (MB-821), its posts are beside the sidebar; nor has
-    /// Today, which is a panel (VEL-208).
+    /// Whether the place has a list of its own: a channel hasn't (MB-821), its posts are beside the sidebar.
     fn list_column(&self) -> bool {
-        !self.shows_view() && !matches!(self.place, Place::Channel(_) | Place::Today)
+        !self.shows_view() && !matches!(self.place, Place::Channel(_))
     }
 
     /// Where the keys go from the sidebar, rightwards: the list, or with none a channel's posts.
@@ -3739,7 +3736,6 @@ impl Root {
 
     pub fn place_title(&self) -> String {
         match &self.place {
-            Place::Today => "Today".into(),
             Place::Inbox => "Inbox".into(),
             Place::NeedsYou => "Needs you".into(),
             Place::Threads => "Threads".into(),
@@ -4620,95 +4616,7 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: james.pointman.network", "back once it's said");
     }
 
-    /// Today keeps the thread that's open, as the Mac app does (its sidebar never changes the thread open,
-    /// Navigator.swift): one that isn't Today's stays beside its list, through the board changing. A pick in Today's list
-    /// opens that one, and its channel picks it in its own list. Today is the threads waiting on you, and reading one
-    /// doesn't take it off (VEL-160), so a thread opened from Today is still Today's once Today opens again: picked in
-    /// its list. (Picked in the place's list when it's one of its own: a_channel_keeps_the_thread_that_is_open.)
-    #[gpui::test]
-    fn today_keeps_the_thread_that_is_open(cx: &mut TestAppContext) {
-        cx.update(|cx| next_theme::install(cx, "day"));
-        let board = next_board::fixture();
-        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
-        let today: Vec<String> = root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.thread.clone()).collect());
-        assert!(today.len() >= 2, "Today's threads: {today:?}");
-        let other = {
-            let b = board.borrow();
-            b.channels().into_iter().map(|c| c.id).find(|t| !today.contains(t) && b.post_count(t) > 0)
-        }
-        .expect("a thread with posts that Today doesn't list");
-        root.update(cx, |r, _| {
-            r.open_thread_by_id(&other);
-            r.open_place(Place::Today);
-        });
-        root.read_with(cx, |r, _| {
-            assert_eq!(r.place, Place::Today);
-            assert_eq!(r.current_thread().as_deref(), Some(other.as_str()), "the thread stays open beside Today");
-            assert_eq!(r.item_ix, None, "nothing picked in Today's list");
-            assert!(!r.posts.is_empty(), "its posts stay");
-        });
-        board.borrow_mut().create_channel("the newest", None).unwrap();
-        root.update(cx, |r, cx| r.sync_board(cx));
-        assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(other.clone()), "kept through the board changing");
-        // a pick in Today's list opens it, and the kept one goes; its channel keeps it, picked in its own list
-        let picked = root.update(cx, |r, _| {
-            r.open_thread_by_id(&other);
-            r.open_place(Place::Today);
-            let first = r.items.iter().position(|i| i.thread.is_some()).expect("a thread in Today's list");
-            r.open_item(first);
-            r.items[first].thread.clone().unwrap()
-        });
-        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some(picked.clone()), true));
-        root.update(cx, |r, _| r.open_place(Place::Channel(picked.clone())));
-        root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open");
-            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()), Some(picked.clone()), "it's its own place");
-            assert!(r.kept.is_none());
-        });
-        // Today again: opening it read it, but it still waits on you (VEL-160), so it's one of Today's: picked in its list
-        root.update(cx, |r, _| r.open_place(Place::Today));
-        root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open");
-            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()), Some(picked.clone()), "read, it's still Today's: picked in its list");
-            assert!(r.kept.is_none());
-            assert!(!r.posts.is_empty(), "its posts stay");
-        });
-    }
-
-    /// The thread open in Today's list stays picked in it through the board changing while it's still waiting on you
-    /// (read, it is: VEL-160). When a board change takes it out of the list (its decision answered, it's no longer
-    /// waiting on you) it stays open: beside the list, nothing picked, as Today keeps a thread opened elsewhere. It
-    /// closed, and a side thread inside its panel with it (VEL-95).
-    #[gpui::test]
-    fn the_open_thread_stays_when_the_board_takes_it_out_of_todays_list(cx: &mut TestAppContext) {
-        cx.update(|cx| next_theme::install(cx, "day"));
-        let mut ask = String::new();
-        let board = next_board::fixture_with(|b| ask = b.add_ask("ch_28818", "loupe", "Ship Release 18 tonight?", &["Ship it", "Wait"]));
-        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
-        cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(root.read_with(cx, |r, _| (r.place.clone(), r.current_thread(), r.item_ix)), (Place::Today, Some("ch_28818".into()), Some(0)));
-        // a change elsewhere: opening it read it, but it still waits on you, so it stays picked in Today's list
-        board.borrow_mut().create_channel("the newest", None).unwrap();
-        root.update(cx, |r, cx| r.sync_board(cx));
-        cx.update(|window, cx| window.draw(cx).clear());
-        root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"));
-            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some("ch_28818"), "read, it's still picked in Today's list");
-            assert!(r.kept.is_none());
-        });
-        // its decision answered: no longer waiting on you, it leaves Today's list and stays open beside it
-        board.borrow_mut().answer_ask(&ask, Some(1), None).expect("answered");
-        root.update(cx, |r, cx| r.sync_board(cx));
-        cx.update(|window, cx| window.draw(cx).clear());
-        root.read_with(cx, |r, _| {
-            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("ch_28818")), "answered, it isn't one of Today's now");
-            assert_eq!(r.current_thread().as_deref(), Some("ch_28818"), "it stays open beside Today");
-            assert_eq!(r.item_ix, None, "nothing picked in Today's list");
-            assert!(!r.posts.is_empty(), "its posts stay");
-        });
-    }
-
-    /// The Inbox's too (VEL-183): opened from its list, an unread thread is read and leaves it, and stays open, J and K
+    /// VEL-183: opened from the Inbox's list, an unread thread is read and leaves it, and stays open, J and K
     /// stepping through its posts. It closed as the board was next looked at, its posts still drawn, with no keys.
     #[gpui::test]
     fn a_thread_read_in_the_inbox_stays_open_and_keeps_its_keys(cx: &mut TestAppContext) {
@@ -5657,7 +5565,7 @@ mod tests {
             root.read_with(cx, |r, _| {
                 [
                     (r.keys_edge() == Some(Area::Sidebar), "sidebar"),
-                    (r.keys_edge() == Some(Area::List) && r.place != Place::Today, "list"),
+                    (r.keys_edge() == Some(Area::List), "list"),
                     (r.marked_panel().is_some(), "panel"),
                     (r.bar_has_keys, "bar"),
                 ]

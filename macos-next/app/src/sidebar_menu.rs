@@ -1048,13 +1048,14 @@ mod tests {
     #[gpui::test]
     fn the_keys_pass_a_channel_without_opening_it(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx);
+        let home = root.read_with(cx, |r, _| r.place.clone());
         let i = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.title() == "Updates")).expect("an unread channel");
         let run = |id: &str, cx: &mut VisualTestContext| cx.update(|window, cx| root.update(cx, |r, cx| r.run(id, window, cx)));
         root.update(cx, |r, _| r.cursor = i - 1);
         run("sidebar.next", cx);
         draw(cx);
         let unread = |f: &Fixture| f.borrow().channel("ch_17421").unwrap().unread;
-        assert_eq!(root.read_with(cx, |r, _| (r.cursor, r.place.clone())), (i, Place::Today), "pointed at, not opened");
+        assert_eq!(root.read_with(cx, |r, _| (r.cursor, r.place.clone())), (i, home), "pointed at, not opened");
         assert!(unread(&fixture) > 0, "and not read");
         run("sidebar.open", cx);
         draw(cx);

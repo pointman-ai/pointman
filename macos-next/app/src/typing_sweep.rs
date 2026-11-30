@@ -579,7 +579,7 @@ fn window<'a>(
 }
 
 /// Every input forgets where it was drawn, so the next frame says which are on screen: an input drawn once keeps where it
-/// was (a window opens on Today, so Add a todo would look shown in every layout, and a thread's reply box under
+/// was (Today's panel once opened, so Add a todo would look shown in every layout, and a thread's reply box under
 /// Workflows, Traces or Files). Each is told it changed, so the views it's in draw afresh rather than from the cache
 /// (the list's column, the posts) and those on screen say where they are again.
 fn forget_where_drawn(vcx: &mut VisualTestContext) {

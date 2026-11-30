@@ -11,7 +11,6 @@ use next_board::{Board, Channel, ListLoad, is_dm, title};
 /// Where the sidebar can take the middle column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
-    Today,
     Inbox,
     NeedsYou,
     /// the trace navigator (agents' work, by thread)

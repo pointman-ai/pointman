@@ -3497,7 +3497,7 @@ impl Root {
 
     /// The tile of the panel showing an extension's Settings page.
     /// VEL-208: the panel showing Today, if one is.
-    pub(crate) fn today_tile(&self) -> Option<TileId> {
+    pub fn today_tile(&self) -> Option<TileId> {
         self.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| self.panels.held.get(&k)), Some(Panel::Today(_)))).map(|t| t.id)
     }
 
