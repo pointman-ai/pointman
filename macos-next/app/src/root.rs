@@ -1867,6 +1867,7 @@ impl Root {
             "focus.sidebar" | "list.to_sidebar" => {
                 self.sidebar_shown = true;
                 self.area = Area::Sidebar;
+                window.focus(&self.focus); // a panel's view may have them (VEL-208: Today's)
                 true
             }
             "focus.threads" => {
@@ -5048,6 +5049,8 @@ mod tests {
         let board = next_board::fixture();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        // the Inbox, for a list to give the keys to (VEL-208: the window opens on a channel, which has none)
+        root.update(cx, |r, _| r.open_place(Place::Inbox));
         cx.update(|window, cx| window.focus(&root.read(cx).focus));
         cx.run_until_parked();
         let draw = |cx: &mut gpui::VisualTestContext| {
@@ -6172,7 +6175,7 @@ mod tests {
         root.update_in(cx, |r, window, cx| r.open_side_panel(sidebar::SidePanel::Today, window, cx));
         assert_eq!(todays(cx), 1, "one Today");
         // a card: its thread beside Today, which stays
-        let cards: Vec<String> = root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.thread.clone()).collect());
+        let cards: Vec<String> = root.read_with(cx, |r, _| r.board.borrow().needs_you().into_iter().map(|t| t.id).collect());
         assert!(cards.len() >= 2, "Waiting on you's threads: {cards:?}");
         let second = cards[1].clone();
         let link = format!("messageboard://channel/{}", second.trim_start_matches("ch_"));
