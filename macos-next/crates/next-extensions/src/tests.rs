@@ -208,7 +208,7 @@ fn the_page_says_each_machine_and_opens_its_panes(cx: &mut TestAppContext) {
     assert_eq!(row("Card"), Some(("Opens from a link and a command", false)));
     assert_eq!(row("demo.show"), Some(("Show it", false)));
     let words = button_words(&v, cx);
-    assert_eq!(words[0], "Update to 0.10.0");
+    assert_eq!(words[0], "Update All to 0.10.0");
     let open = words.iter().position(|w| w == "Open").expect("Deck opens by hand");
     cx.update(|_, cx| v.update(cx, |v, _| v.button = open));
     cx.simulate_keystrokes("enter");

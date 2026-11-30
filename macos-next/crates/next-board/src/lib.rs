@@ -1075,6 +1075,10 @@ pub trait Board {
     fn nodes(&self) -> Vec<Node> {
         vec![]
     }
+    /// this Mac's machine, as its own node says (machines::LocalFacts), while the app is attached to it
+    fn this_machine(&self) -> Option<String> {
+        None
+    }
     /// machines' keys for secrets: approved, waiting, or a new one to approve (`ListMachines`)
     fn machine_keys(&self) -> Vec<Machine> {
         vec![]

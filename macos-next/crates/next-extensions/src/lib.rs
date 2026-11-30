@@ -173,6 +173,8 @@ pub struct Shown {
     pub all: Vec<Extension>,
     /// the online machines, by name
     pub online: Vec<String>,
+    /// this Mac's machine, where its node says
+    pub here: Option<String>,
     pub panes: Vec<Pane>,
     /// you're the workspace's owner or an admin
     pub edits: bool,
@@ -188,6 +190,7 @@ impl Shown {
         Shown {
             all: words::ordered(&b.extensions()),
             online: words::online(&b.nodes()),
+            here: b.this_machine(),
             panes: b.panes(),
             edits: b.owns_workspace() == Some(true),
             loading: load == ListLoad::Loading,
@@ -216,6 +219,8 @@ pub struct ManagerView {
     pub asking: Option<Option<Vec<String>>>,
     /// Install's warning, asked on the page: onto every machine (None), or these
     pub warning: Option<Option<Vec<String>>>,
+    /// the page's button whose menu is open (Stop::Menu)
+    pub menu: Option<usize>,
     /// what the marketplace answered for `query`, and each of its cards as the grid takes one
     pub market: Answer,
     found: Vec<(Card, Extension)>,
@@ -299,6 +304,7 @@ impl ManagerView {
             zone: Zone::Grid,
             button: 0,
             asking: None,
+            menu: None,
             warning: None,
             market: Answer::default(),
             found: vec![],
@@ -850,6 +856,7 @@ impl ManagerView {
                 self.page_scroll.set_offset(point(px(0.), px(0.)));
             }
             Stop::Change(change) => self.send(change.clone(), cx),
+            Stop::Menu(_) => self.menu = if self.menu == Some(self.button) { None } else { Some(self.button) },
             Stop::Install(machines) => {
                 let Some(card) = self.picked(cx).and_then(|e| self.card_of(&e.id)) else { return };
                 if self.shown.online.is_empty() && card.kind != "core" {
@@ -869,6 +876,7 @@ impl ManagerView {
             cx.emit(ManagerEvent::Notice(why));
         }
         self.button = 0;
+        self.menu = None;
         self.reload(cx);
     }
 
@@ -1156,7 +1164,7 @@ fn path_of(e: &Extension) -> Option<String> {
 impl ManagerView {
     /// "Extension · 0.9.1"; a marketplace card's says who publishes it.
     fn under_name(&self, e: &Extension) -> String {
-        self.card_of(&e.id).map_or_else(|| page::under_name(e), |c| c.under_name())
+        self.card_of(&e.id).map_or_else(|| page::under_name(e, self.shown.here.as_deref()), |c| c.under_name())
     }
 
     /// The question on the page, what it means, and its yes: Remove's, or the unverified publisher's warning.
