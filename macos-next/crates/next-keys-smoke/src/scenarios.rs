@@ -967,15 +967,15 @@ fn s08c_empty_panel_moves(cx: &mut TestAppContext) {
     assert_eq!(kinds(&mut s), ["thread"], "its × closed it");
 }
 
-/// 8d (2). a picker's numbers pick its rows: 2 is Project as it opens; 1 is Thread with the keys back in the panel
+/// 8d (2). a picker's numbers pick its rows: 5 is Project as it opens; 1 is Thread with the keys back in the panel
 #[gpui::test]
 fn s08d_picker_numbers(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
     s.press("ctrl+w>v");
     let numbered = s.focused_panel();
-    s.press("2");
-    assert_eq!(panel_kind(&mut s, numbered), "project", "2: Project");
+    s.press("5");
+    assert_eq!(panel_kind(&mut s, numbered), "project", "5: Project (VEL-212's order)");
     s.press("cmd+w");
     assert_eq!(s.panels().len(), 1, "⌘W closes it");
     s.press("ctrl+w>v");

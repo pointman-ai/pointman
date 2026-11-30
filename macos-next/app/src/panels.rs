@@ -563,26 +563,24 @@ fn rota_source(spec: &Map<String, Value>) -> Option<String> {
 /// dragged is one save, not fifty)
 pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(700);
 
-/// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
-/// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
-/// Extensions is the extensions manager, as the Mac app's (VEL-189); the panes extensions declare follow the kinds.
-pub const ROWS: [(Kind, &str, Option<&str>); 15] = [
+/// What goes here?'s rows (VEL-212, James's order): the nine he picks most, numbered 1–9, then the kinds you find by
+/// typing; the extensions' panes follow the kinds. Needs you isn't one: it's inside Today. Extensions is the extensions
+/// manager, as the Mac app's (VEL-189).
+pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Thread, "Channel", None),
-    (Kind::Project, "Project", None),
-    (Kind::Rota, "Rota", None),
-    (Kind::Terminal, "Terminal", None),
-    (Kind::File, "File", Some("from a post's file")),
-    (Kind::Artifact, "Artifact", Some("from a post's file")),
-    (Kind::Inbox, "Inbox", None),
-    (Kind::NeedsYou, "Needs you", None),
-    (Kind::Machines, "Machines", None),
-    (Kind::Usage, "Telemetry", None),
-    (Kind::Pinned, "Pinned", None),
-    (Kind::Workflows, "Workflows", None),
+    (Kind::Today, "Today", None),
     (Kind::Extensions, "Extensions", None),
     (Kind::Traces, "Traces", None),
-    // VEL-208: last of the kinds, so the others keep their numbers
-    (Kind::Today, "Today", None),
+    (Kind::Project, "Project", None),
+    (Kind::Pinned, "Pinned", None),
+    (Kind::Workflows, "Workflows", None),
+    (Kind::Usage, "Telemetry", None),
+    (Kind::Machines, "Machines", None),
+    (Kind::Terminal, "Terminal", None),
+    (Kind::Inbox, "Inbox", None),
+    (Kind::Rota, "Rota", None),
+    (Kind::File, "File", Some("from a post's file")),
+    (Kind::Artifact, "Artifact", Some("from a post's file")),
 ];
 
 /// A thread panel's own views while another thread panel has the window's.
@@ -5849,9 +5847,9 @@ mod tests {
         };
         let active = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.panels.active_tile()).expect("a thread panel shows the window's thread");
         let first = root.read_with(cx, |r, _| r.panels.tiles.focused);
-        // ⌘D's empty panel, then 4: a terminal beside the thread
+        // ⌘D's empty panel, then Terminal: a terminal beside the thread
         act(&root, cx, "panels.split_right");
-        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("4"), window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.pick(Kind::Terminal, window, cx)));
         draw(cx);
         let terminal = root.read_with(cx, |r, _| r.panels.tiles.focused);
         assert!(root.read_with(cx, |r, _| matches!(r.panels.focused_panel(), Some(Panel::Terminal(..)))), "a terminal panel");
@@ -5954,7 +5952,7 @@ mod tests {
         let (root, cx) = open(cx);
         let first = root.read_with(cx, |r, _| r.panels.tiles.focused);
         act(&root, cx, "panels.split_right");
-        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse("4").unwrap(), window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.pick(Kind::Terminal, window, cx)));
         draw(cx);
         cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.close_panel(Some(first), window, cx))));
         draw(cx);
@@ -6400,9 +6398,9 @@ mod tests {
         let labels = |cx: &mut VisualTestContext| -> Vec<String> {
             cx.update(|_, cx| next_ui::a11y::nodes(cx, window).into_iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect())
         };
-        // ⌘D's empty panel, then 4: Terminal
+        // ⌘D's empty panel, then Terminal
         act(&root, cx, "panels.split_right");
-        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("4"), window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.pick(Kind::Terminal, window, cx)));
         draw(cx);
         let a = terminal_panel(&root, cx);
         cx.update(|window, cx| assert!(a.focus_handle(cx).is_focused(window), "Open a terminal has the keys"));
@@ -6416,7 +6414,7 @@ mod tests {
 
         // a second terminal panel opens the same shell: the first lets it go, and offers it again
         act(&root, cx, "panels.split_right");
-        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("4"), window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.pick(Kind::Terminal, window, cx)));
         draw(cx);
         let b = terminal_panel(&root, cx);
         assert_ne!(a, b);
@@ -6657,8 +6655,9 @@ mod tests {
         assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "pinned"})));
     }
 
-    /// What goes here?'s Inbox and Needs you (the Mac app's Inbox panel on its own list and on Needs you): each opens
-    /// its panel, named in the window's tree, kept as the Mac app keeps it, and comes back so from a layout.
+    /// What goes here?'s Inbox, and Needs you from Today's ring (VEL-212: not a row of What goes here? now; the Mac
+    /// app's Inbox panel on its own list and on Needs you): each opens its panel, named in the window's tree, kept as the
+    /// Mac app keeps it, and comes back so from a layout.
     #[gpui::test]
     fn the_inbox_and_needs_you_rows_open_their_panels_kept_as_the_mac_app_keeps_them(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
@@ -6671,7 +6670,9 @@ mod tests {
         };
         pick("inbox", cx);
         root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::Inbox)), "an Inbox panel: {}", r.status));
-        pick("needs", cx);
+        root.read_with(cx, |r, _| assert!(!r.picker_rows("needs").iter().any(|row| row.kind == Kind::NeedsYou), "no Needs you row"));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.open_side_panel(sidebar::SidePanel::NeedsYou, window, cx)));
+        draw(cx);
         root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::NeedsYou)), "a Needs you panel: {}", r.status));
         let window = root.read_with(cx, |r, _| r.window_id);
         for name in ["Panel: Inbox", "Panel: Needs you"] {
@@ -6986,9 +6987,10 @@ mod tests {
     fn the_picker_finds_by_what_is_typed_and_keeps_each_row_s_number() {
         let found = |q: &str| Panels::rows(q).iter().map(|r| (r.0, r.2)).collect::<Vec<_>>();
         // best first, as KeyPicker.score: a title that starts with it before one with it inside (Telemetry, "tr")
-        assert_eq!(found("tr"), [(14, "Traces"), (10, "Telemetry")]);
-        assert_eq!(found("ne"), [(8, "Needs you"), (1, "Channel"), (9, "Machines"), (11, "Pinned")], "its start first, then the list's order");
-        assert_eq!(found("work"), [(12, "Workflows")], "a row keeps its number");
+        assert_eq!(found("tr"), [(4, "Traces"), (8, "Telemetry")]);
+        assert_eq!(found("ne"), [(1, "Channel"), (6, "Pinned"), (9, "Machines")], "equals in the list's order; no Needs you (VEL-212)");
+        assert_eq!(found("work"), [(7, "Workflows")], "a row keeps its number");
+        assert_eq!(found("term"), [(10, "Terminal")], "past the nine, found by typing");
         assert_eq!(found("chan"), [(1, "Channel")]);
         assert_eq!(Panels::rows("").len(), ROWS.len());
         assert_eq!(roomy_axis(800., 400.), Axis::H);
