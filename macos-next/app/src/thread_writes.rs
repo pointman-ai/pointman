@@ -214,6 +214,11 @@ impl Root {
             return self.archive_key(window, cx);
         }
         if id == "project.settings" {
+            // VEL-213: the focused panel's settings, whatever it shows
+            let tile = self.panels.tiles.focused;
+            if self.gear(tile, cx).is_some() {
+                return self.open_gear(tile, window, cx);
+            }
             let Some(v) = self.keys_projects() else {
                 self.status = "Open a project's board first".into();
                 cx.notify();

@@ -78,6 +78,8 @@ pub const P_MENU_HAND1: u64 = 38;
 pub const TERMINAL_NOT_HERE: &str = "This app can't show that terminal: only the app that opened it holds its key.";
 /// the panel's bar (VEL-75's panel headers, a: one bar)
 pub const P_BAR: u64 = 34;
+/// VEL-213: the bar's gear, on a panel with settings
+pub const P_GEAR: u64 = 39;
 /// with the bar shown on hover (`app.panes.bar`), the band at the panel's top where the pointer shows it
 pub const P_TOP: u64 = 35;
 /// the band's height: the bar's and a little more (PanelFrame.band)
@@ -592,6 +594,13 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::File, "File", Some("from a post's file")),
     (Kind::Artifact, "Artifact", Some("from a post's file")),
 ];
+
+/// VEL-213: what a panel's gear opens (`Root::gear`).
+pub enum Gear {
+    Project(Entity<next_projects::ProjectsView>),
+    /// its extension's Settings page, by its place in `menu_panes`
+    Extension(u16),
+}
 
 /// A thread panel's own views while another thread panel has the window's.
 pub struct Slot {
@@ -2363,9 +2372,11 @@ impl Root {
     }
 
     /// What a panel's bar has room for besides its words (VEL-75), as last painted
-    fn bar_fits(&self, id: TileId, icon: bool, keys: bool) -> Fit {
+    fn bar_fits(&self, id: TileId, icon: bool, keys: bool, gear: bool) -> Fit {
         let b = self.panels.bars.borrow().get(&id).copied().unwrap_or_default();
         let keys = if keys && !b.keys.is_nan() { b.keys } else { 0. };
+        // VEL-213: the gear takes a button's room beside them
+        let keys = keys + if gear { Parts::HOVER_TARGET + if keys > 0. { Space::S } else { 0. } } else { 0. };
         bar_fit(b.width, icon, keys, b.width.is_nan() || b.width >= NARROW_BAR)
     }
 
@@ -2515,7 +2526,8 @@ impl Root {
         let menu_open = self.panels.panel_menu == Some(id);
         // the words go first, then the kind's icon, then the spaces close up, then the number; ⋯ and Close stay (VEL-75)
         let has_icon = about.is_none();
-        let fit = self.bar_fits(id, has_icon, keys.is_some());
+        let gear = self.gear(id, cx).is_some();
+        let fit = self.bar_fits(id, has_icon, keys.is_some(), gear);
         let space = if fit.tight { Space::XXS } else { Space::S };
         let look = self.bar_title(id, &title, &p, cx);
         let first = match (&about, &subtitle) {
@@ -2563,6 +2575,14 @@ impl Root {
                 .child(button("panel-split-down", P_SPLIT_DOWN, "rectangle.split.1x2").on_click(cx.listener(move |r, _, window, cx| {
                     r.panels.tiles.focus(id);
                     r.run_panels("panels.split_down", window, cx);
+                    cx.notify();
+                })))
+            })
+            // VEL-213: its settings, with ⌘I's key in its help tag; on the hover band too, as the bar is
+            .when(gear, |d| {
+                let tip = crate::menus::key(&self.keys, "project.settings").map_or("Settings".to_string(), |k| format!("Settings  {k}"));
+                d.child(button("panel-gear", P_GEAR, "gearshape").tooltip(next_ui::tip(tip)).on_click(cx.listener(move |r, _, window, cx| {
+                    r.open_gear(id, window, cx);
                     cx.notify();
                 })))
             })
@@ -3580,6 +3600,34 @@ impl Root {
     }
 
     /// The tile of the panel showing an extension's Settings page.
+    /// VEL-213: what a panel's gear opens, and ⌘I with it focused: its project's settings on a board, or its extension's
+    /// Settings page (EXT-182) where the extension has one. None: no gear. (EXT-192's per-pane key lists come next.)
+    pub(super) fn gear(&self, tile: TileId, cx: &gpui::App) -> Option<Gear> {
+        match self.panels.key_of(tile).and_then(|k| self.panels.held.get(&k))? {
+            Panel::Project(v) => v.read(cx).open_key().map(|_| Gear::Project(v.clone())),
+            Panel::Pane(v, _) => {
+                let ext = v.read(cx).spec()?.get("extension")?.as_str()?.to_string();
+                let panes = next_board::extensions::menu_panes(&self.board.borrow().extensions());
+                panes.iter().position(|p| p.settings && p.extension == ext).map(|i| Gear::Extension(i as u16))
+            }
+            _ => None,
+        }
+    }
+
+    /// Opens what the panel's gear does: a board's settings over it, or its extension's Settings page in a panel beside it
+    /// (the one there is, if one shows it already). False: it has none.
+    pub(super) fn open_gear(&mut self, tile: TileId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.gear(tile, cx) {
+            Some(Gear::Project(v)) => v.update(cx, |v, cx| v.open_settings(cx)),
+            Some(Gear::Extension(i)) => {
+                self.panels.tiles.focus(tile);
+                self.split_panel(Axis::H);
+                self.pick(Kind::Pane(i), window, cx)
+            }
+            None => false,
+        }
+    }
+
     /// VEL-208: the panel showing Today, if one is.
     pub fn today_tile(&self) -> Option<TileId> {
         self.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| self.panels.held.get(&k)), Some(Panel::Today(_)))).map(|t| t.id)
@@ -4986,6 +5034,52 @@ mod tests {
             assert_eq!(r.panels.count(), 2, "the empty panel went");
             assert_eq!(r.panels.tiles.focused, tile, "and the panel showing it has the focus, no second one opened");
         });
+    }
+
+    /// VEL-213: a panel with settings has a gear in its bar (an extension's pane whose extension has a Settings page), one
+    /// without has none. ⌘I with it focused opens the page beside it, the one there is after that; with the bar hidden
+    /// the gear isn't drawn and ⌘I still opens it.
+    #[gpui::test]
+    fn a_panel_with_settings_has_a_gear_and_cmd_i_opens_them(cx: &mut TestAppContext) {
+        let mut f = next_board::FixtureBoard::new();
+        f.extensions.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "ambient", "name": "Ambient", "state": "STATE_READY",
+                "settings": {"type": "object", "properties": {"movie": {"type": "string"}}},
+                "settingsPage": {"title": "Ambient", "keys": ["app.panes.blur", "movie"]}
+            }))
+            .unwrap(),
+        );
+        let (root, cx) = open_on(cx, std::rc::Rc::new(std::cell::RefCell::new(f)));
+        let spec = serde_json::json!({"extension": "ambient", "open": "player", "target": {}}).as_object().unwrap().clone();
+        let pane = root.update_in(cx, |r, window, cx| r.open_pane_panel(&spec, None, window, cx)).expect("its panel");
+        draw(cx);
+        let thread = root.read_with(cx, |r, _| r.panels.tiles.leaves().iter().map(|l| l.id).find(|t| *t != pane)).expect("the thread's");
+        let drawn = |cx: &mut VisualTestContext, id: TileId| root.read_with(cx, |r, _| r.rects.borrow().contains_key(&panel_node(id, P_GEAR)));
+        assert!(drawn(cx, pane), "the pane's gear");
+        assert!(!drawn(cx, thread), "a thread has no settings: no gear");
+        let settings = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                let n = r.panels.held.values().filter(|p| matches!(p, Panel::Settings(_))).count();
+                let focused = matches!(r.panels.focused_panel(), Some(Panel::Settings(v)) if v.read(cx).pane_extension() == Some("ambient"));
+                (n, focused, r.panels.count())
+            })
+        };
+        root.update(cx, |r, _| r.panels.tiles.focus(pane));
+        act(&root, cx, "project.settings");
+        assert_eq!(settings(cx), (1, true, 3), "its extension's page beside it, focused");
+        root.update(cx, |r, _| r.panels.tiles.focus(pane));
+        act(&root, cx, "project.settings");
+        assert_eq!(settings(cx), (1, true, 3), "again: the one there is");
+        root.update(cx, |r, _| {
+            r.look.bar = next_board::PaneBar::Hidden;
+            r.rects.borrow_mut().clear();
+            r.panels.tiles.focus(pane);
+        });
+        draw(cx);
+        assert!(!drawn(cx, pane), "no bar: no gear");
+        act(&root, cx, "project.settings");
+        assert_eq!(settings(cx), (1, true, 3), "⌘I still opens it");
     }
 
     /// EXT-182: an installed extension that declares a page in Settings has a row in What goes here? for it, though no
@@ -6417,7 +6511,7 @@ mod tests {
         };
         let title = root.read_with(cx, |r, _| r.thread_title("ch_30001")).expect("its title");
         let look = |cx: &mut VisualTestContext| root.read_with(cx, |r, cx| r.bar_title(two, &title, &palette(cx).clone(), cx));
-        let fits = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.bar_fits(two, false, false));
+        let fits = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.bar_fits(two, false, false, false));
         narrow_to(cx, 150.);
         assert_eq!(fits(cx), Fit { icon: false, tight: false, number: true }, "150 pt: its number, ⋯ and Close at their spacing");
         whole_inside(cx);

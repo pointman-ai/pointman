@@ -247,9 +247,9 @@ on = ["mac"]
 
 [[action]]
 id = "project.settings"
-name = "Project Settings"
+name = "Pane Settings"
 keys = ["cmd+i"]
-doc = "Open the settings of the project whose board is open: Auto mode, which tells a task's agent when its blockers are done"
+doc = "Open the focused pane's settings, as its gear does: a project board's (Auto mode, which tells a task's agent when its blockers are done), or an extension pane's"
 on = ["mac"]
 
 [[action]]
