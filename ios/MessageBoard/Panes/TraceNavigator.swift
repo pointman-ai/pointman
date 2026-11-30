@@ -138,12 +138,10 @@ struct TraceNavigator: View {
     let live: [(id: String, trace: PaneTrace)]
     /// asks every machine for the traces that ended before then
     let more: (Date) -> Void
-    /// a trace already open on the right, its pane given (the renders and keys-smoke; the app opens one through the hub)
-    var shown: (channel: Int, pane: PaneSession)? = nil
+    /// a trace already open on the right, given (the renders; the app reads core's, CoreTraceView)
+    var shown: (channel: Int, trace: PaneTrace)? = nil
 
     @Environment(AppModel.self) private var model: AppModel?
-    /// the pane's extension: a picked trace opens as its `trace` pane
-    @Environment(\.paneSource) private var source
     #if os(macOS)
     @Environment(\.panelFocused) private var panelFocused
     @Environment(\.isEnabled) private var isEnabled
@@ -160,14 +158,12 @@ struct TraceNavigator: View {
     @State private var opened: Int?
     /// the opened trace has the keys (↩ gave them; Esc in it gives them back)
     @State private var keysInTrace = false
-    @State private var slot = UUID()
     @State private var width: CGFloat = 0
     @State private var askedBefore: Date?
     @FocusState private var focus: Focus?
 
     enum Focus: Hashable { case list, search }
 
-    private var ext: String { source?.ext ?? "trace" }
     private var wide: Bool { width >= 760 }
     private var link: (channel: Int?, post: Int?)? { TraceLinks.parse(query) }
     private var listed: [PaneTraceSummaries.Item] {
@@ -208,7 +204,6 @@ struct TraceNavigator: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear { if let shown, opened == nil { opened = shown.channel } }
-        .onDisappear { if let hub = model?.paneHub { hub.close(slot) } }
         .task { await checkProjects() }
         #if os(macOS)
         .onKeyPress(phases: [.down, .repeat]) { key($0, items, selected: sel) }
@@ -400,8 +395,7 @@ struct TraceNavigator: View {
     // MARK: the trace on the right
 
     @ViewBuilder private var trace: some View {
-        if let pane = model?.paneHub?.session(slot).flatMap({ Self.isTrace($0, of: opened) ? $0 : nil })   // not the one it replaces
-                    ?? shown.flatMap({ $0.channel == opened ? $0.pane : nil }) {
+        if let opened {
             VStack(spacing: 0) {
                 if wide {                                           // a phone has Back instead
                     HStack(spacing: Space.s) {
@@ -417,14 +411,19 @@ struct TraceNavigator: View {
                     }
                     .padding(.horizontal, Space.m).padding(.top, Space.s)
                 }
-                PaneView(pane: pane, connected: model?.paneHub?.connected ?? true)   // a given pane (renders) has no stream to wait for
-                    #if os(macOS)
-                    .environment(\.panelFocused, panelFocused && keysInTrace)    // the keys go in with ↩, out with Esc
-                    #endif
+                Group {
+                    if let shown, shown.channel == opened {
+                        PaneTraceView(id: "ch_\(opened)", trace: shown.trace, fills: true, asks: false)
+                    } else {
+                        CoreTraceView(channel: opened)
+                    }
+                }
+                .id(opened)
+                #if os(macOS)
+                .environment(\.panelFocused, panelFocused && keysInTrace)    // the keys go in with ↩, out with Esc
+                #endif
             }
             .accessibilityIdentifier("trace-opened")
-        } else {
-            MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -443,17 +442,6 @@ struct TraceNavigator: View {
         return Int(id.hasPrefix("ch_") ? String(id.dropFirst(3)) : id)
     }
 
-    /// The pane's a trace of that channel (a picked one replaces the last when it's open, not before).
-    static func isTrace(_ pane: PaneSession, of channel: Int?) -> Bool {
-        guard let channel, let r = pane.request else { return true }
-        return r.open != "trace" || r.target == .object(["channel": .number(Double(channel))])
-    }
-
-    /// A picked trace's request: Trace's `trace` pane for its channel, on every machine that runs it.
-    static func request(ext: String, channel: Int) -> PaneRequest {
-        PaneRequest(ext: ext, open: "trace", target: .object(["channel": .number(Double(channel))]))
-    }
-
     private func open(_ item: PaneTraceSummaries.Item, keys: Bool = false) {
         guard let channel = item.channel else { return }
         open(channel: channel, keys: keys)
@@ -462,15 +450,11 @@ struct TraceNavigator: View {
     private func open(channel: Int, keys: Bool) {
         opened = channel
         keysInTrace = keys
-        guard let hub = model?.paneHub else { return }
-        let r = Self.request(ext: ext, channel: channel)
-        Task { try? await hub.open(r, in: slot) }
     }
 
     private func close() {
         opened = nil
         keysInTrace = false
-        model?.paneHub?.close(slot)
         #if os(macOS)
         focus = .list
         #endif
@@ -480,7 +464,7 @@ struct TraceNavigator: View {
     /// A channel's trace into a panel of its own, where there's room (PanelsView's openPanel), and gone from the right.
     private func popOut(_ channel: Int?) {
         guard let channel else { return }
-        let content = PanelContent(kind: .pane, pane: .ext(ext, open: "trace", target: .object(["channel": .number(Double(channel))])))
+        let content = PanelContent(kind: .pane, pane: CoreTrace.channel(channel).spec)
         if TraceProbe.on { TraceProbe.popped = content }
         NotificationCenter.default.post(name: Notification.Name("mb.openPanel"), object: content)
         close()

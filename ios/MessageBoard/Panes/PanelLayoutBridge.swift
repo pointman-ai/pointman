@@ -164,6 +164,9 @@ enum PanelLayoutBridge {
             // github's view pane is gone (0.6.0; James, Github channel 8446): a layout that has one opens its link as a page
             if case .object(let t)? = raw["target"], let url = t["url"]?.string { return PanelContent(kind: .page, url: url) }
             return PanelContent(kind: .pane, pane: s)
+        case "extension" where raw["extension"]?.string == "trace":
+            // Trace's panes are core's now (MB-1007): a layout that has one opens core's, and keeps it once saved
+            return PanelContent(kind: .pane, pane: CoreTrace(extension: raw)?.spec ?? s)
         case "extension" where raw["extension"]?.string == "rota" && raw["open"]?.string == "accounts":
             if case .object(let t)? = raw["target"] { return PanelContent(kind: .accounts, source: t["source"]?.string) }
             return PanelContent(kind: .accounts)
@@ -190,7 +193,8 @@ enum PanelLayoutBridge {
     private static func build(_ n: PaneLayout.Node, _ unused: inout [Panel], _ terminal: (String) -> TerminalTarget?) -> PanelNode {
         switch n {
         case .pane(let s):
-            if let i = unused.firstIndex(where: { spec($0.content, terminal: terminal) == s }) {
+            let opens = CoreTrace(extension: s.raw)?.spec                 // a Trace pane, as it opens now (MB-1007)
+            if let i = unused.firstIndex(where: { spec($0.content, terminal: terminal) == s || opens != nil && $0.content?.pane == opens }) {
                 return .leaf(unused.remove(at: i))
             }
             return .leaf(Panel(content: content(s)))

@@ -130,6 +130,7 @@ enum TileTitles {
             if content.roadmap == true { return content.label }
             return content.project.map { model.connectedProjects.shown($0)?.name ?? $0 } ?? content.kind.title
         case .pane:
+            if let trace = CoreTrace(content.pane) { return trace.title(model) }
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             let call = content.pane?.kind == "call" ? "Call" : nil              // a call's, not yet open here (VOICE-16)
             return open?.title ?? call ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
@@ -277,7 +278,9 @@ struct PaneTile: View {
 
     var body: some View {
         Group {
-            if let session {
+            if let trace = CoreTrace(panel.content?.pane) {
+                trace.view
+            } else if let session {
                 PaneView(pane: session, connected: model.paneHub?.connected ?? false)
                     .environment(\.paneLeave, { [tiles, id = panel.id] in withAnimation(.snappy(duration: 0.2)) { tiles.close(id) } })
                     // a call on the iPhone has the screen: no tab bar under it (the strip still goes back to the Board)
@@ -309,6 +312,7 @@ struct PaneTile: View {
     }
 
     private func open() async {
+        guard CoreTrace(panel.content?.pane) == nil else { return }
         guard let hub = model.paneHub, let r = panel.content?.pane?.request() else {
             problem = "This app doesn't know how to open it."
             return

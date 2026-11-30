@@ -1185,6 +1185,31 @@ struct API {
         }
     }
 
+    // MARK: traces (TraceService, docs/dev/traces.md)
+
+    /// GetTrace: a channel's last day of agent work as one waterfall, every machine's; `compact`, its agents and runs.
+    func trace(channel: Int, compact: Bool = false, on wire: Wire = .shared) async throws -> PaneTrace? {
+        struct Answer: Decodable { var trace: Trace?; struct Trace: Decodable { var view: Components.Schemas.WaterfallView? } }
+        let a: Answer = try await traces("trace", ["channel": "ch_\(channel)", "compact": compact ? "true" : nil], wire)
+        guard let v = a.trace?.view, case .waterfall(let t)? = TypedBlocks.kind(.init(waterfall: v)) else { return nil }
+        return t
+    }
+
+    /// ListTraces: a row per channel agents worked in, running first, then the last 7 days; `after`, the page after.
+    func traces(after: String? = nil, limit: Int = 200, on wire: Wire = .shared) async throws -> (list: PaneTraceSummaries, next: String?) {
+        struct Answer: Decodable { var traces: Components.Schemas.TracesView?; var page: Components.Schemas.PageInfo? }
+        let a: Answer = try await traces("traces", ["after": after, "limit": String(limit)], wire)
+        guard let v = a.traces, case .traces(var list)? = TypedBlocks.kind(.init(traces: v)) else { return (PaneTraceSummaries(), nil) }
+        list.more = a.page?.next != nil
+        return (list, a.page?.next)
+    }
+
+    private func traces<T: Decodable>(_ path: String, _ query: [String: String?], _ wire: Wire) async throws -> T {
+        let ws = try await v1.workspace().id
+        let req = request("GET", "\(BoardV1.typedPrefix)/v1/workspaces/\(ws)/\(path)", query: query)
+        return try BoardV1.decode(T.self, from: try await fetch(req, on: wire))
+    }
+
     // MARK: requests
 
     private func request(_ method: String, _ path: String, query: [String: String?] = [:], body: Data? = nil) -> URLRequest {

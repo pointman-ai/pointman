@@ -90,6 +90,11 @@ enum TypedBlocks {
         return .object(out)
     }
 
+    /// A view as a pane draws it: a channel's waterfall, or the traces list (GetTrace's and ListTraces', MB-1007).
+    static func kind(_ v: Components.Schemas.View) -> PaneBlock.Kind? {
+        dict(Block(id: "trace", view: v)).flatMap { PaneBlocks.decode($0).blocks.first?.kind }
+    }
+
     private static func compact(_ d: [String: JSONValue?]) -> [String: JSONValue] { d.compactMapValues { $0 } }
 
     /// An enum's word as core's `word` writes it, `unspecified` for none.
