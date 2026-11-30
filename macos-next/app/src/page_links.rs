@@ -203,13 +203,13 @@ mod tests {
         click(&root, "https://example.com/a", cx);
         let first = pages(&root, cx)[0].2.clone();
         assert!(first.is_some(), "opened from the window's thread");
-        let (other_ix, other) = root.read_with(cx, |r, _| {
+        let other = root.read_with(cx, |r, _| {
             let now = r.current_thread();
-            r.items.iter().enumerate().find_map(|(ix, i)| i.thread.clone().filter(|t| Some(t) != now.as_ref()).map(|t| (ix, t))).expect("another thread")
+            r.board.borrow().channels().into_iter().map(|c| c.id).find(|t| Some(t) != now.as_ref()).expect("another thread")
         });
         cx.update(|window, cx| {
             root.update(cx, |r, cx| {
-                r.open_item(other_ix);
+                r.open_channel_by_id(&other);
                 let t = r.thread_tile(&other).expect("the window's thread panel, on it now");
                 r.panels.tiles.focus(t);
                 r.enter_panel(false, window, cx);
