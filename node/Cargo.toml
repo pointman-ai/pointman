@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.2"    # A harness's [harness.sign_in] may have args and again: `/<harness> add` signs it in (AGC-65)
+version = "0.6.3"    # The masker hides long dashed tokens and names with key in the middle, as Trace did (MB-1007)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
