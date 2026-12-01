@@ -104,9 +104,9 @@ struct MachinePick: Identifiable, Hashable {
         return "\(ext) is \(state) there"
     }
 
-    /// Words as core's shlex reads them: a quoted run is one word, quotes kept.
+    /// Words as core's shlex reads them: plain characters and quoted runs up to a space, quotes kept (`k="f g"` is one).
     static func words(_ text: String) -> [String] {
-        text.matches(of: /"[^"]*"?|'[^']*'?|\S+/).map { String($0.output) }
+        text.matches(of: /(?:"[^"]*"?|'[^']*'?|[^\s"']+)+/).map { String($0.output) }
     }
 
     static func unquoted(_ word: String) -> String {
