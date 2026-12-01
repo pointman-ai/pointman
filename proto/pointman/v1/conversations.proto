@@ -370,6 +370,8 @@ message Command {
     string name = 1;
     string summary = 2;
     optional string form = 3;      // the credentials form it opens in the apps
+    optional string machines = 4;  // an extension's: "one" (a machine is named when it's on several) or "any"
+    repeated string required = 5;  // the params it can't run without, in its schema's order
   }
 }
 

@@ -613,16 +613,19 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     def post(text):
         return c.post("/v1/workspaces/ws_1/posts", headers=james, json={
             "channel": {"id": ch}, "blocks": [{"text": {"markdown": text}}]})
-    r = post("/github add work")
-    assert r.status_code == 201, r.text
-    [answer] = [b["extensionAnswer"] for b in r.json()["post"]["blocks"] if "extensionAnswer" in b]
-    assert answer["command"] == "github.add", r.text
-    for text in ("/github frob", "/github"):
+    # a form verb opens its form in the app: posted, it starts no job (EXT-197)
+    for text, said in (("/github add work", "Open /github add in the app to fill in its GitHub account"),
+                       ("/github frob", "/github takes one of: get, add"), ("/github", "/github takes one of: get, add")):
         r = post(text)
         assert r.status_code == 201, r.text
         [reply] = c.get("/v1/workspaces/ws_1/posts", headers=james, params={
             "in_thread": r.json()["post"]["id"]}).json()["posts"][1:]
-        assert reply["blocks"][0]["text"]["markdown"] == "Didn't run: /github takes one of: get, add"
+        assert reply["blocks"][0]["text"]["markdown"] == f"Didn't run: {said}"
+    conn = db.connect(gh["env"]["data"] / "board.db")
+    try:
+        assert not conn.execute("SELECT 1 FROM requests WHERE kind = 'github.add'").fetchall()
+    finally:
+        conn.close()
     assert "run, not posted" in post("/github get").json()["error"]["message"]
     assert catalogue(c, james)["github"]["source"]["repo"] == "pointman-ai/pointman-github"
 

@@ -6040,28 +6040,44 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CommandVerb/form`.
             internal var form: Swift.String?
+            /// an extension's: "one" (a machine is named when it's on several) or "any"
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandVerb/machines`.
+            internal var machines: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CommandVerb/name`.
             internal var name: Swift.String?
+            /// the params it can't run without, in its schema's order
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandVerb/required`.
+            internal var required: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/CommandVerb/summary`.
             internal var summary: Swift.String?
             /// Creates a new `CommandVerb`.
             ///
             /// - Parameters:
             ///   - form: the credentials form it opens in the apps
+            ///   - machines: an extension's: "one" (a machine is named when it's on several) or "any"
             ///   - name:
+            ///   - required: the params it can't run without, in its schema's order
             ///   - summary:
             internal init(
                 form: Swift.String? = nil,
+                machines: Swift.String? = nil,
                 name: Swift.String? = nil,
+                required: [Swift.String]? = nil,
                 summary: Swift.String? = nil
             ) {
                 self.form = form
+                self.machines = machines
                 self.name = name
+                self.required = required
                 self.summary = summary
             }
             internal enum CodingKeys: String, CodingKey {
                 case form
+                case machines
                 case name
+                case required
                 case summary
             }
         }
@@ -11645,6 +11661,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/settings`.
             internal var settings: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Its page in Settings (EXT-190): the settings it shows, in order; unset when it declares no [settings_page].
+            ///
+            /// - Remark: Generated from `#/components/schemas/Extension/settingsPage`.
+            internal var settingsPage: Components.Schemas.ExtensionSettingsPage?
             /// When it has a sign-in of its own.
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/signIn`.
@@ -11686,6 +11706,7 @@ extension Components {
             ///   - runsIn:
             ///   - scope: Where it's meant to be.
             ///   - settings: Its settings as a JSON Schema, drawn as a form per machine: the extension's own, so free-form.
+            ///   - settingsPage: Its page in Settings (EXT-190): the settings it shows, in order; unset when it declares no [settings_page].
             ///   - signIn: When it has a sign-in of its own.
             ///   - source:
             ///   - state:
@@ -11713,6 +11734,7 @@ extension Components {
                 runsIn: Components.Schemas.ExtensionRunsIn? = nil,
                 scope: Components.Schemas.ExtensionScope? = nil,
                 settings: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                settingsPage: Components.Schemas.ExtensionSettingsPage? = nil,
                 signIn: Components.Schemas.ExtensionSignInState? = nil,
                 source: Components.Schemas.PackageSource? = nil,
                 state: Components.Schemas.ExtensionState? = nil,
@@ -11740,6 +11762,7 @@ extension Components {
                 self.runsIn = runsIn
                 self.scope = scope
                 self.settings = settings
+                self.settingsPage = settingsPage
                 self.signIn = signIn
                 self.source = source
                 self.state = state
@@ -11768,6 +11791,7 @@ extension Components {
                 case runsIn
                 case scope
                 case settings
+                case settingsPage
                 case signIn
                 case source
                 case state
@@ -12298,6 +12322,33 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case all
                 case machines
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ExtensionSettingsPage`.
+        internal struct ExtensionSettingsPage: Codable, Hashable, Sendable {
+            /// an app.* key in settings/app.toml, or a property of its own `settings`
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSettingsPage/keys`.
+            internal var keys: [Swift.String]?
+            /// "Ambient"; the extension's name when the manifest gives none
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSettingsPage/title`.
+            internal var title: Swift.String?
+            /// Creates a new `ExtensionSettingsPage`.
+            ///
+            /// - Parameters:
+            ///   - keys: an app.* key in settings/app.toml, or a property of its own `settings`
+            ///   - title: "Ambient"; the extension's name when the manifest gives none
+            internal init(
+                keys: [Swift.String]? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.keys = keys
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case keys
+                case title
             }
         }
         /// - Remark: Generated from `#/components/schemas/ExtensionSignInState`.
@@ -14716,6 +14767,21 @@ extension Components {
                 case available
                 case linked
                 case today
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GetTraceResponse`.
+        internal struct GetTraceResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GetTraceResponse/trace`.
+            internal var trace: Components.Schemas.Trace?
+            /// Creates a new `GetTraceResponse`.
+            ///
+            /// - Parameters:
+            ///   - trace:
+            internal init(trace: Components.Schemas.Trace? = nil) {
+                self.trace = trace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case trace
             }
         }
         /// - Remark: Generated from `#/components/schemas/GetWorkflowLayoutResponse`.
@@ -19746,6 +19812,29 @@ extension Components {
                 case open
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ListTracesResponse`.
+        internal struct ListTracesResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ListTracesResponse/page`.
+            internal var page: Components.Schemas.PageInfo?
+            /// - Remark: Generated from `#/components/schemas/ListTracesResponse/traces`.
+            internal var traces: Components.Schemas.TracesView?
+            /// Creates a new `ListTracesResponse`.
+            ///
+            /// - Parameters:
+            ///   - page:
+            ///   - traces:
+            internal init(
+                page: Components.Schemas.PageInfo? = nil,
+                traces: Components.Schemas.TracesView? = nil
+            ) {
+                self.page = page
+                self.traces = traces
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case page
+                case traces
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ListUnreadMentionsResponse`.
         internal struct ListUnreadMentionsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListUnreadMentionsResponse/page`.
@@ -23433,6 +23522,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/terminalOf`.
             internal var terminalOf: Components.Schemas.MemberRef?
+            /// A channel's trace: its agents' work as a waterfall, live while they work (list=traces lists them all).
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/trace`.
+            internal var trace: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `OpenPaneRequest`.
@@ -23452,6 +23545,7 @@ extension Components {
             ///   - split: Side by side (h) or one above the other (v): h unless you say.
             ///   - target: What the extension's pane shows, as it takes it, like {"project": "ALA"} for linear's board. Free-form on purpose: the extension's own.
             ///   - terminalOf: A terminal on an agent's session.
+            ///   - trace: A channel's trace: its agents' work as a waterfall, live while they work (list=traces lists them all).
             ///   - workspace:
             internal init(
                 at: Swift.String? = nil,
@@ -23468,6 +23562,7 @@ extension Components {
                 split: Components.Schemas.PaneLayoutSplitAxis? = nil,
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 terminalOf: Components.Schemas.MemberRef? = nil,
+                trace: Components.Schemas.ChannelRef? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.at = at
@@ -23484,6 +23579,7 @@ extension Components {
                 self.split = split
                 self.target = target
                 self.terminalOf = terminalOf
+                self.trace = trace
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
@@ -23501,6 +23597,7 @@ extension Components {
                 case split
                 case target
                 case terminalOf
+                case trace
                 case workspace
             }
         }
@@ -25113,7 +25210,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/PaneLayoutNode`.
         internal struct PaneLayoutNode: Codable, Hashable, Sendable {
-            /// How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
+            /// How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions, traces, trace) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneLayoutNode/pane`.
             internal var pane: OpenAPIRuntime.OpenAPIObjectContainer?
@@ -25122,7 +25219,7 @@ extension Components {
             /// Creates a new `PaneLayoutNode`.
             ///
             /// - Parameters:
-            ///   - pane: How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
+            ///   - pane: How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions, traces, trace) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
             ///   - split:
             internal init(
                 pane: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
@@ -25219,7 +25316,7 @@ extension Components {
                 case tabs
             }
         }
-        /// Known values: PANE_LIST_UNSPECIFIED, PANE_LIST_INBOX, PANE_LIST_NEEDS_YOU, PANE_LIST_MACHINES, PANE_LIST_USAGE, PANE_LIST_PINNED, PANE_LIST_WORKFLOWS
+        /// Known values: PANE_LIST_UNSPECIFIED, PANE_LIST_INBOX, PANE_LIST_NEEDS_YOU, PANE_LIST_MACHINES, PANE_LIST_USAGE, PANE_LIST_PINNED, PANE_LIST_WORKFLOWS, PANE_LIST_TRACES
         ///
         /// - Remark: Generated from `#/components/schemas/PaneList`.
         internal typealias PaneList = Swift.String
@@ -33081,6 +33178,23 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Tone`.
         internal typealias Tone = Swift.String
+        /// A channel's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Trace`.
+        internal struct Trace: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Trace/view`.
+            internal var view: Components.Schemas.WaterfallView?
+            /// Creates a new `Trace`.
+            ///
+            /// - Parameters:
+            ///   - view:
+            internal init(view: Components.Schemas.WaterfallView? = nil) {
+                self.view = view
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case view
+            }
+        }
         /// The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these runs and channels' runs, so a run's live words reach just the screens showing its trace. Empty: none.
         ///
         /// - Remark: Generated from `#/components/schemas/TracesHeldFrame`.

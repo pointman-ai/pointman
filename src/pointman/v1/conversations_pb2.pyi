@@ -419,14 +419,18 @@ class Command(_message.Message):
         values: _containers.RepeatedScalarFieldContainer[str]
         def __init__(self, values: _Optional[_Iterable[str]] = ...) -> None: ...
     class Verb(_message.Message):
-        __slots__ = ("name", "summary", "form")
+        __slots__ = ("name", "summary", "form", "machines", "required")
         NAME_FIELD_NUMBER: _ClassVar[int]
         SUMMARY_FIELD_NUMBER: _ClassVar[int]
         FORM_FIELD_NUMBER: _ClassVar[int]
+        MACHINES_FIELD_NUMBER: _ClassVar[int]
+        REQUIRED_FIELD_NUMBER: _ClassVar[int]
         name: str
         summary: str
         form: str
-        def __init__(self, name: _Optional[str] = ..., summary: _Optional[str] = ..., form: _Optional[str] = ...) -> None: ...
+        machines: str
+        required: _containers.RepeatedScalarFieldContainer[str]
+        def __init__(self, name: _Optional[str] = ..., summary: _Optional[str] = ..., form: _Optional[str] = ..., machines: _Optional[str] = ..., required: _Optional[_Iterable[str]] = ...) -> None: ...
     NAME_FIELD_NUMBER: _ClassVar[int]
     USAGE_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]

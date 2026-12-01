@@ -1747,7 +1747,9 @@ class CommandOut(BaseModel):
     extension: str | None = Field(None, description="an extension's own commands (MB-276): its id. Posted like any "
                                                     "command; its machine answers in the thread")
     verbs: list[dict] | None = Field(None, description="an extension's: each verb (the first argument), what it does, "
-                                                      "and `form`, the credentials form it opens in the apps")
+                                                      "`form`, the credentials form it opens in the apps, `machines` "
+                                                      "(one: a machine is named when it's on several; any) and "
+                                                      "`required`, the params it can't run without")
 
 
 class CommandRun(BaseModel):
