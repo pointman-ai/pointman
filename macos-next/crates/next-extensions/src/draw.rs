@@ -30,24 +30,27 @@ pub fn monogram(name: &str, id: &str) -> String {
     letters.to_uppercase()
 }
 
-/// Its round icon with a thin ring: the marketplace's, else its letters.
+/// A squircle's corner, as a share of its side: an app icon's (VEL-216).
+const SQUIRCLE: f32 = 0.225;
+
+/// Its icon: the marketplace's as it is (each icon.png is its own squircle on see-through corners, so no slot clips
+/// or backs it: VEL-216), else its letters on a squircle with a thin ring, the same shape.
 fn face(e: &Extension, icon: Option<PathBuf>, size: f32, p: &Palette) -> Div {
-    div()
-        .flex_none()
-        .size(pt(size))
-        .rounded_full()
-        .border_1()
-        .border_color(p.edge)
-        .bg(p.quaternary)
-        .flex()
-        .items_center()
-        .justify_center()
-        .typed(if size > ICON { TypeStyle::Title2 } else { TypeStyle::Headline }, p)
-        .text_color(p.dim)
-        .map(|d| match icon {
-            Some(path) => d.child(img(path).size_full().rounded_full().object_fit(ObjectFit::Cover)),
-            None => d.child(monogram(&e.name, &e.id)),
-        })
+    let slot = div().flex_none().size(pt(size));
+    match icon {
+        Some(path) => slot.child(img(path).size_full().object_fit(ObjectFit::Contain)),
+        None => slot
+            .rounded(pt(size * SQUIRCLE))
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.quaternary)
+            .flex()
+            .items_center()
+            .justify_center()
+            .typed(if size > ICON { TypeStyle::Title2 } else { TypeStyle::Headline }, p)
+            .text_color(p.dim)
+            .child(monogram(&e.name, &e.id)),
+    }
 }
 
 /// A small capsule of words: the one every pill uses (VEL-210).
