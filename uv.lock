@@ -832,7 +832,7 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-httpx", specifier = ">=0.51b0" },
     { name = "opentelemetry-instrumentation-psycopg", specifier = ">=0.51b0" },
     { name = "opentelemetry-sdk", specifier = ">=1.30" },
-    { name = "pgserver", marker = "extra == 'local'", specifier = ">=0.1.4" },
+    { name = "pgserver", marker = "extra == 'local'", specifier = "==0.1.4" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "protobuf", specifier = ">=7.36" },
     { name = "protovalidate", specifier = ">=2.1.0" },
@@ -850,7 +850,7 @@ provides-extras = ["s3", "postgres", "local"]
 dev = [
     { name = "grpcio-tools", specifier = ">=1.84.1" },
     { name = "moto", extras = ["s3", "server"], specifier = ">=5.2.3" },
-    { name = "pgserver", specifier = ">=0.1.4" },
+    { name = "pgserver", specifier = "==0.1.4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "qdrant-client", specifier = "==1.19.1" },

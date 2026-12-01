@@ -92,3 +92,10 @@ def test_core_stops_its_own_postgres_when_it_stops(tmp_path, monkeypatch, bare):
     assert (pgdata / "postmaster.pid").exists()
     db.stop_embedded()
     assert not (pgdata / "postmaster.pid").exists() and not db._servers
+
+
+def test_a_core_on_its_database_url_stops_nothing_and_needs_no_pgserver(monkeypatch):
+    monkeypatch.setattr(db, "_servers", {})
+    monkeypatch.setitem(sys.modules, "psutil", None)            # as in hosted core's image: importing it fails
+    monkeypatch.setitem(sys.modules, "pgserver", None)
+    db.stop_embedded()

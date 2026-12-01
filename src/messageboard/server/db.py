@@ -63,7 +63,10 @@ def stop_embedded() -> None:
     """Stops the Postgres core started, as core stops (MB-1010). pgserver stops it from an atexit hook, which never
     runs: uvicorn ends the process with the SIGTERM it caught, once it has shut down. A process that used the same
     folder and died without stopping (killed) is left in pgserver's list and would keep it running, so the dead
-    come off first; one still running keeps it."""
+    come off first; one still running keeps it. A core on MB_DATABASE_URL started none: nothing to do, and psutil
+    (pgserver's, the `local` extra) isn't in its image."""
+    if not _servers:
+        return
     import psutil
 
     for data, server in list(_servers.items()):
