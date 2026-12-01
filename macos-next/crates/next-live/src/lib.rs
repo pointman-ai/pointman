@@ -159,6 +159,9 @@ enum Want {
     Pins,
     /// Today as core builds it (GetToday, today.rs), when the screen first asks and when core says it changed
     Today,
+    /// VEL-218: your todos' days (ListTodoDays) and one day's todos (ListTodos), for Today's history
+    TodoDays,
+    Todos(String),
     /// the thread a post is in, for a link that names the post alone (GetPost)
     PostThread(String),
     /// a post's side thread (thread, root): ListPosts with `in_thread` (sides.rs)
@@ -279,6 +282,11 @@ struct State {
     today: Option<pb::Today>,
     /// how the last GetToday went (`today_load`); None: core hasn't answered yet (Loading)
     today_load: Option<ListLoad>,
+    /// VEL-218: what came of Today's inputs, by ticket (from 1)
+    today_answers: Vec<next_board::today::TodayAnswer>,
+    /// VEL-218: your todos' days (ListTodoDays) and days' todos (ListTodos), once read; dropped when Today changes
+    todo_days: Option<Vec<pb::TodoDay>>,
+    todos: HashMap<String, pb::ListTodosResponse>,
     /// your `app.panes.terminal.*` (GetConfig); app.toml's defaults until core has said
     terminal_config: next_board::TerminalConfig,
     /// your `app.panes.bar`, `app.panes.opacity` and `app.vignette` (GetConfig); app.toml's defaults until core has said
@@ -1114,6 +1122,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Config => config_writes::config_of(shared, client),
         Want::Pins => pins::pins_of(shared, client),
         Want::Today => today::today_of(shared, client),
+        Want::TodoDays => today::todo_days_of(shared, client),
+        Want::Todos(d) => today::todos_of(shared, client, d),
         Want::Follows => writes::follows_of(shared, client),
         Want::Layout => layout::read(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
@@ -1525,7 +1535,16 @@ fn apply(shared: &Shared, event: pb::Event) {
         // your settings changed elsewhere: where web links open, as this device has it now
         Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
         // Today changed (a todo, what's waiting on you, a result): read it again
-        Some(P::TodayUpdated(_)) => shared.want(Want::Today),
+        Some(P::TodayUpdated(_)) => {
+            // the history read again as it's next shown: a tick moves today's counts
+            {
+                let mut st = shared.state.lock().unwrap();
+                st.todo_days = None;
+                st.todos.clear();
+                st.asked.retain(|w| !matches!(w, Want::TodoDays | Want::Todos(_)));
+            }
+            shared.want(Want::Today)
+        }
         // pinned or unpinned, here or on another device: your pins again (an event's pin has no names for its row)
         Some(P::PinAdded(_) | P::PinRemoved(_)) => shared.want(Want::Pins),
         // a side thread followed or unfollowed, here or on another device
@@ -2694,6 +2713,34 @@ impl Board for LiveBoard {
             return Some(t);
         }
         self.shared.want_once(Want::Today);
+        None
+    }
+
+    /// VEL-218: up to core on the writer (today.rs); Err at once when Next may not write
+    fn today_input(&mut self, section: &str, block: &str, input: next_board::today::TodayInput) -> Result<u64, String> {
+        if let Some(why) = self.withheld("a todo", None) {
+            return Err(why);
+        }
+        today::input(&self.shared, &self.client, section, block, input)
+    }
+
+    fn today_answer(&self, ticket: u64) -> Option<next_board::today::TodayAnswer> {
+        self.shared.state.lock().unwrap().today_answers.get((ticket as usize).checked_sub(1)?).cloned()
+    }
+
+    fn todo_days(&self) -> Option<Vec<next_board::today::TodoDay>> {
+        if let Some(d) = self.shared.state.lock().unwrap().todo_days.clone() {
+            return Some(d);
+        }
+        self.shared.want_once(Want::TodoDays);
+        None
+    }
+
+    fn todos(&self, day: &str) -> Option<next_board::today::ListTodosResponse> {
+        if let Some(t) = self.shared.state.lock().unwrap().todos.get(day).cloned() {
+            return Some(t);
+        }
+        self.shared.want_once(Want::Todos(day.to_string()));
         None
     }
 
