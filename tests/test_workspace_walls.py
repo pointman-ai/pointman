@@ -525,6 +525,28 @@ def test_bs_node_cant_take_as_machines_wakes(walls, a_machine):
     assert refused(got) or got.json() is None
 
 
+def test_bs_agent_on_a_machine_name_a_bound_first_wakes_in_b(walls, a_machine):
+    """B's agent on a machine called as A's (machines.name is core-wide): its wake is B's, so A's node never claims it
+    and B's does (node_binding.workspace_for)."""
+    from messageboard.server import board, waking
+    from tests.fake_waker import on_node
+
+    on_node(walls["data"], "bob", "alpha-mac")
+    made(reply(walls, "bea", 2, b_talk(walls)["channel"], "@bob plan Friday"))
+    cx = db.connect(walls["data"] / "board.db")
+    try:
+        agent = {"handle": "bob", "machine": "alpha-mac", "folder": "~/bob", "harness": "claude", "model": None,
+                 "mcp": "board", "idle_minutes": 30, "max_runs_per_hour": 12, "behaviors": []}
+        [(_, kind, rid)] = waking.tick(cx, {"bob": agent}, board.pending_wakes(cx, only={"bob"}), set())
+    finally:
+        cx.close()
+    assert kind == "agent.wake"
+    assert sql(walls, "SELECT workspace_id FROM requests WHERE id = ?", (rid,)) == [{"workspace_id": 2}]
+    got = walls["c"].post("/api/requests/claim", headers=walls["anode"], json={"kinds": [kind], "machine": "alpha-mac"})
+    assert refused(got) or got.json() is None
+    assert claim(walls, "bnode", kind=kind, machine="alpha-mac") == rid
+
+
 @gap("reads", "GET /api/requests: B's node lists A's jobs, with their params", "app.py:1884", LEGACY_FIX)
 def test_bs_node_cant_list_as_jobs(walls, a_job):
     r = walls["c"].get("/api/requests", headers=walls["bnode"])

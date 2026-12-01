@@ -119,8 +119,8 @@ def known_machine_in(conn, ws: int, name: str | None) -> int | None:
 
 
 def workspace_for(conn, machine: str | None, member_id: int | None) -> int:
-    """The workspace of a job core writes for an agent or a person: its machine's, so that machine's node claims it
-    (stream.py, app.py claim_request), else the member's."""
-    if machine:
-        return workspace_of_machine(conn, machine)
-    return audit.workspace_of(conn, member_id) if member_id is not None else 1
+    """The workspace of a job core writes for an agent or a person: the member's, so another workspace that bound the
+    same machine name first never claims it (MB-1023), else its machine's."""
+    if member_id is not None:
+        return audit.workspace_of(conn, member_id)
+    return workspace_of_machine(conn, machine) if machine else 1
