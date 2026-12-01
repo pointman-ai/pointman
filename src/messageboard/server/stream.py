@@ -5,7 +5,7 @@ everything the node asks of core is a `call` to core's own HTTP API, run here in
 stream's token, so the stream is a transport and no endpoint has a second implementation. An app (a
 person's token) gets the same calls, takes no commands, and is sent events instead: what happens in
 its person's workspaces, from its cursor, then live (v1/events.py). Off unless core runs with
-MB_STREAM=1.
+MB_STREAM=1, or on its own Postgres (settings.on, MB-1010).
 """
 
 from __future__ import annotations

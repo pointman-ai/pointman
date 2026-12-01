@@ -27,6 +27,7 @@ postgres_url_for: Callable[[Path], str] | None = None
 
 
 _embedded: dict[str, str] = {}
+_servers: dict[str, object] = {}     # pgserver's handles, to stop them (stop_embedded)
 
 
 def _embedded_url(path: Path) -> str:
@@ -42,12 +43,36 @@ def _embedded_url(path: Path) -> str:
         import psycopg
 
         data.mkdir(parents=True, exist_ok=True)
-        admin = pgserver.get_server(str(data), cleanup_mode="stop").get_uri()
+        server = pgserver.get_server(str(data), cleanup_mode="stop")
+        _servers[str(data)] = server
+        admin = server.get_uri()
         with psycopg.connect(admin, autocommit=True) as a:
             if not a.execute("SELECT 1 FROM pg_database WHERE datname = 'mb'").fetchone():
                 a.execute('CREATE DATABASE "mb"')
         _embedded[str(data)] = psycopg.conninfo.make_conninfo(admin, dbname="mb")
     return _embedded[str(data)]
+
+
+def embedded() -> bool:
+    """Core runs on its own Postgres in its data folder (no MB_DATABASE_URL): a core on one machine, not a hosted
+    one (MB-1010). Tests give each board a database of their own, so they aren't."""
+    return postgres_url_for is None and not env("DATABASE_URL")
+
+
+def stop_embedded() -> None:
+    """Stops the Postgres core started, as core stops (MB-1010). pgserver stops it from an atexit hook, which never
+    runs: uvicorn ends the process with the SIGTERM it caught, once it has shut down. A process that used the same
+    folder and died without stopping (killed) is left in pgserver's list and would keep it running, so the dead
+    come off first; one still running keeps it."""
+    import psutil
+
+    for data, server in list(_servers.items()):
+        pids = server.global_process_id_list
+        with type(server)._lock:        # pgserver's own, across processes
+            pids.put([p for p in pids.get() if p == os.getpid() or psutil.pid_exists(p)])
+        server.cleanup()
+        _servers.pop(data)
+        _embedded.pop(data, None)
 
 
 def postgres_url(path: Path | None = None) -> str:

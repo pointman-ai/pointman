@@ -373,3 +373,5 @@ sources, so a push that changes no setting builds the same page and nothing is r
 Core's on/off switches (`MB_STREAM`, `MB_CORE_WAKES`, `MB_AGENT_REST`, `MB_NODE_SESSIONS_ONLY`,
 `MB_S3_PATH_STYLE`) take `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`, empty, read with
 `settings.on()`; core checks them all as it starts, and anything else stops it with the variable's name.
+Unset, a switch is off, except `MB_STREAM` and `MB_CORE_WAKES` on a core with no `MB_DATABASE_URL`: one on its
+own Postgres beside its node works with nothing set (MB-1010).

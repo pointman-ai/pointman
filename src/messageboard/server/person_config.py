@@ -246,8 +246,13 @@ def speaker(conn, machine: str | None) -> str | None:
 def nodes_of(conn, member_id: int, nodes: set[tuple[str, str]]) -> set[tuple[str, str]]:
     """Of these (machine, token name) pairs (the nodes on the stream now), the ones that keep this person's
     app.toml and themes, as `/v1/node/config` and `/v1/node/themes` answer them: the machine's approved token,
-    whose person is this one (owner_of)."""
-    return {(m, t) for m, t in nodes if speaker(conn, m) == t and owner_of(conn, m) == member_id}
+    whose person is this one (owner_of); on a core on its own Postgres, any of a machine nobody has approved yet
+    (v1/config.owner, MB-1010)."""
+    from . import db
+
+    local = db.embedded()
+    return {(m, t) for m, t in nodes
+            if speaker(conn, m) in ((t, None) if local else (t,)) and owner_of(conn, m) == member_id}
 
 
 def owner_of(conn, machine: str) -> int | None:
