@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use axum::body::Bytes;
@@ -140,6 +141,8 @@ pub struct Core {
     buckets: Buckets,
     /// What signs media links, as Python's core signs them (app.py `load_secret`): MB_SECRET, else $MB_DATA/secret.
     secret: Vec<u8>,
+    /// What X-MB-As is signed with (auth.rs `claimed`): app.py `derive("x-mb-as/v1")`, never the secret itself.
+    signs_as: Vec<u8>,
     /// Python's core, for what only it answers (`to_python`): MB_PYTHON_URL, else http://127.0.0.1:8787.
     python: String,
     themes: Arc<themes::Files>,
@@ -153,6 +156,8 @@ pub struct Call {
     /// The workspace the call checked (workspace.rs), for its answer's names.
     pub w: Arc<OnceLock<Workspace>>,
     pub themes: Arc<themes::Files>,
+    /// Set once the call opens a write (`write`): after that, nothing it returns may go to Python (`handed`).
+    pub wrote: Arc<AtomicBool>,
 }
 
 impl Call {
@@ -176,6 +181,7 @@ impl Call {
 
     /// A write: one transaction that holds Python's writer lock first (db.transaction), rolled back unless committed.
     pub async fn write(&mut self) -> Result<deadpool_postgres::Transaction<'_>, ApiError> {
+        self.wrote.store(true, Ordering::SeqCst);
         let tx = self.db.transaction().await?;
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITER_LOCK]).await?;
         Ok(tx)
@@ -258,6 +264,14 @@ pub async fn members<'a>(
         out.push(m);
     }
     Ok((ids, out))
+}
+
+/// app.py `derive`: a key of core's own for `label`, from its signing secret.
+fn derive(secret: &[u8], label: &str) -> Vec<u8> {
+    use hmac::Mac;
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret).expect("HMAC takes any key");
+    mac.update(format!("derive:{label}").as_bytes());
+    mac.finalize().into_bytes().to_vec()
 }
 
 pub fn now() -> f64 {
@@ -445,6 +459,18 @@ struct Route {
     handler: Handler,
 }
 
+/// Whether a call that came back `to_python` may go on to Python over HTTP: not once it has written (500: it may have
+/// done it, so it's never done twice), nor when the board signed it (409: the board runs it itself, as its agent).
+fn handed(wrote: bool, signed: bool, why: &str) -> Result<(), ApiError> {
+    if wrote {
+        return Err(ApiError::new(500, "internal", format!("core wrote, then couldn't answer: {why}")));
+    }
+    if signed {
+        return Err(ApiError::new(409, "to_python", format!("Python's core answers this: {why}; nothing was done")));
+    }
+    Ok(())
+}
+
 /// One call: its caller checked, its request built from the body or query and the path, then its implementation.
 async fn endpoint(
     core: Arc<Core>,
@@ -456,6 +482,10 @@ async fn endpoint(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let query = Query::<Vec<(String, String)>>::try_from_uri(&uri).map(|Query(q)| q).unwrap_or_default();
+    // a call Python placed on an agent (X-MB-As) never goes back to Python over HTTP, where it would be the token's
+    // member's: Python runs it itself on this answer, which says nothing was done
+    let signed = headers.contains_key("x-mb-as");
+    let pass = |why: &str| handed(false, true, why).unwrap_err();
     // the client's address as Caddy gives it, as uvicorn's proxy_headers gives Python's core
     let address = headers
         .get("x-forwarded-for")
@@ -472,11 +502,17 @@ async fn endpoint(
         // (read here as a float; 19 digits: one below -2^63 fits u64), Python answers
         match serde_json::from_slice::<Value>(&body) {
             Err(_) if !body.is_empty() => {
-                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await)
+                if signed {
+                    return Err(pass("a body this core can't read"));
+                }
+                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
             }
             Ok(v) => {
                 if let Some(why) = unbounded(&v) {
                     if body.split(|c| !c.is_ascii_digit()).any(|run| run.len() >= 19) {
+                        if signed {
+                            return Err(pass("a number past 64 bits"));
+                        }
                         return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
                     }
                     return Err(ApiError::bad(why));
@@ -487,7 +523,9 @@ async fn endpoint(
     }
     // a connection only once the body is this core's: a hand-off above holds none while Python answers
     let db = core.pool.get().await?;
-    let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address).await?;
+    let target = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
+    let signed_by = auth::Signed { key: &core.signs_as, target, body: &body };
+    let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address, &signed_by).await?;
     let allowed = |c: &str| match c {
         "people" => p.caller() == 1,
         "agents" => p.caller() == 2,
@@ -537,16 +575,16 @@ async fn endpoint(
     }
     let who = p.clone();
     let w = Arc::new(OnceLock::new());
-    let mut out =
-        match (route.handler)(Call { db, p, core: core.clone(), w: w.clone(), themes: core.themes.clone() }, given)
-            .await
-        {
-            Err(e) if e.code == "to_python" => {
-                eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
-                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
-            }
-            out => out?,
-        };
+    let wrote = Arc::new(AtomicBool::new(false));
+    let call = Call { db, p, core: core.clone(), w: w.clone(), themes: core.themes.clone(), wrote: wrote.clone() };
+    let mut out = match (route.handler)(call, given).await {
+        Err(e) if e.code == "to_python" => {
+            eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
+            handed(wrote.load(Ordering::SeqCst), signed, &e.message)?;
+            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+        }
+        out => out?,
+    };
     // a connection for the names, once the call's own is back in the pool: never two held at once, so a full pool
     // can't leave every request waiting on a second one
     let fills = core.pool.get().await?;
@@ -718,10 +756,12 @@ impl Core {
                 })?,
         };
         let python = std::env::var("MB_PYTHON_URL").ok().unwrap_or_else(|| "http://127.0.0.1:8787".into());
+        let secret = secret.trim().as_bytes().to_vec();
         Ok(Arc::new(Core {
             pool,
             buckets: Buckets::default(),
-            secret: secret.trim().as_bytes().to_vec(),
+            signs_as: derive(&secret, "x-mb-as/v1"),
+            secret,
             python,
             themes,
         }))
@@ -766,6 +806,17 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_written_goes_to_python_twice() {
+        assert!(handed(false, false, "x").is_ok());
+        let e = handed(false, true, "x").unwrap_err();
+        assert_eq!((e.status, e.code), (409, "to_python"));
+        for signed in [false, true] {
+            let e = handed(true, signed, "x").unwrap_err();
+            assert_eq!((e.status, e.code), (500, "internal"));
+        }
+    }
 
     #[test]
     fn stamps_as_python_cuts_them() {

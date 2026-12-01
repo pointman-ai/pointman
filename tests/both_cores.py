@@ -19,6 +19,7 @@ from starlette import testclient
 from starlette.testclient import _TestClientTransport
 
 CORE = os.environ.get("MB_TEST_CORE", "python")
+LIVE: dict[str, RustCore] = {}               # the cores `routed` started, by database URL
 HOP = {"content-encoding", "content-length", "transfer-encoding", "connection"}   # httpx has decoded the body
 
 
@@ -127,7 +128,9 @@ def routed(binary: str):
     database URL; each is stopped when it closes."""
     from messageboard.server import db
 
+    global LIVE
     cores: dict[str, RustCore] = {}
+    LIVE = cores                                 # (for a test that sends to it itself: test_rust_forward.py)
     handle = _TestClientTransport.handle_request
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:

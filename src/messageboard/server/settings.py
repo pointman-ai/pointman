@@ -81,6 +81,10 @@ SETTINGS: tuple[Setting, ...] = (
       "transaction pooler (PgBouncer: a hosted workspace's core, deploy/cells): the same database, direct.", "database",
       default_doc="`DATABASE_URL`"),
     S("DATABASE_POOL", "int", "32", "How many Postgres connections one core process lends at once.", "database"),
+    S("RUST_URL", "url", None, "The Rust core, for agents' tool calls that `RUST_CALLS` names (typed/rust.py): "
+      "unset, this core makes every call itself.", "process"),
+    S("RUST_CALLS", "path", None, "Caddy's `rust-calls` file: the calls the Rust core answers, read again when it "
+      "changes.", "process"),
     S("CORE_ID", "string", None, "This core process's name in `node_streams`, the stream's nodes copied for the Rust "
       "core: the same on every deploy (`board` in compose, `core-<cell>` from the cells' provisioner), so a new "
       "container clears what the old one left. One process an id.", "process",
