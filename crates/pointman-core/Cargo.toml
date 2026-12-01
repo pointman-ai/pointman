@@ -20,6 +20,7 @@ hex = "0.4"
 hmac = "0.12"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
+jsonschema = { version = "0.64", default-features = false }
 hyper-util = { version = "0.1", features = ["tokio"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
