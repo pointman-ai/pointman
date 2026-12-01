@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use axum::body::Bytes;
@@ -155,6 +156,8 @@ pub struct Call {
     /// The workspace the call checked (workspace.rs), for its answer's names.
     pub w: Arc<OnceLock<Workspace>>,
     pub themes: Arc<themes::Files>,
+    /// Set once the call opens a write (`write`): after that, nothing it returns may go to Python (`handed`).
+    pub wrote: Arc<AtomicBool>,
 }
 
 impl Call {
@@ -178,6 +181,7 @@ impl Call {
 
     /// A write: one transaction that holds Python's writer lock first (db.transaction), rolled back unless committed.
     pub async fn write(&mut self) -> Result<deadpool_postgres::Transaction<'_>, ApiError> {
+        self.wrote.store(true, Ordering::SeqCst);
         let tx = self.db.transaction().await?;
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITER_LOCK]).await?;
         Ok(tx)
@@ -455,6 +459,18 @@ struct Route {
     handler: Handler,
 }
 
+/// Whether a call that came back `to_python` may go on to Python over HTTP: not once it has written (500: it may have
+/// done it, so it's never done twice), nor when the board signed it (409: the board runs it itself, as its agent).
+fn handed(wrote: bool, signed: bool, why: &str) -> Result<(), ApiError> {
+    if wrote {
+        return Err(ApiError::new(500, "internal", format!("core wrote, then couldn't answer: {why}")));
+    }
+    if signed {
+        return Err(ApiError::new(409, "to_python", format!("Python's core answers this: {why}; nothing was done")));
+    }
+    Ok(())
+}
+
 /// One call: its caller checked, its request built from the body or query and the path, then its implementation.
 async fn endpoint(
     core: Arc<Core>,
@@ -469,8 +485,7 @@ async fn endpoint(
     // a call Python placed on an agent (X-MB-As) never goes back to Python over HTTP, where it would be the token's
     // member's: Python runs it itself on this answer, which says nothing was done
     let signed = headers.contains_key("x-mb-as");
-    let pass =
-        |why: &str| ApiError::new(409, "to_python", format!("Python's core answers this: {why}; nothing was done"));
+    let pass = |why: &str| handed(false, true, why).unwrap_err();
     // the client's address as Caddy gives it, as uvicorn's proxy_headers gives Python's core
     let address = headers
         .get("x-forwarded-for")
@@ -560,19 +575,16 @@ async fn endpoint(
     }
     let who = p.clone();
     let w = Arc::new(OnceLock::new());
-    let mut out =
-        match (route.handler)(Call { db, p, core: core.clone(), w: w.clone(), themes: core.themes.clone() }, given)
-            .await
-        {
-            Err(e) if e.code == "to_python" => {
-                eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
-                if signed {
-                    return Err(pass(&e.message));
-                }
-                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
-            }
-            out => out?,
-        };
+    let wrote = Arc::new(AtomicBool::new(false));
+    let call = Call { db, p, core: core.clone(), w: w.clone(), themes: core.themes.clone(), wrote: wrote.clone() };
+    let mut out = match (route.handler)(call, given).await {
+        Err(e) if e.code == "to_python" => {
+            eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
+            handed(wrote.load(Ordering::SeqCst), signed, &e.message)?;
+            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+        }
+        out => out?,
+    };
     // a connection for the names, once the call's own is back in the pool: never two held at once, so a full pool
     // can't leave every request waiting on a second one
     let fills = core.pool.get().await?;
@@ -794,6 +806,17 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_written_goes_to_python_twice() {
+        assert!(handed(false, false, "x").is_ok());
+        let e = handed(false, true, "x").unwrap_err();
+        assert_eq!((e.status, e.code), (409, "to_python"));
+        for signed in [false, true] {
+            let e = handed(true, signed, "x").unwrap_err();
+            assert_eq!((e.status, e.code), (500, "internal"));
+        }
+    }
 
     #[test]
     fn stamps_as_python_cuts_them() {

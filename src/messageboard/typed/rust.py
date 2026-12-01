@@ -53,7 +53,8 @@ def signature(key: bytes, token: str, member_id: int, method: str, target: str, 
 
 
 def target(door: dict, req) -> str | None:
-    """The door's path with the request's values in it ({workspace.id}), or None when one is missing."""
+    """The door's path with the request's values in it ({workspace.id}), or None when one is missing. No query: only
+    POST and PATCH are sent, and a GET's would have to be signed with it, as the Rust core checks path and query."""
     filled = []
     for name in VAR.findall(door["path"]):
         value = req
@@ -87,8 +88,8 @@ async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
         _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
     try:
         r = await _client.request(door["http"], path, content=body, headers=sent)
-    except httpx.ConnectError:
-        return None                       # it never got the call
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return None                       # it never got the call (refused, or frozen before taking it)
     except httpx.HTTPError as e:
         raise ToolError(f"{door['mcp']}: the Rust core didn't finish answering ({type(e).__name__}), and may have done "
                         "it: look before trying again.") from None
