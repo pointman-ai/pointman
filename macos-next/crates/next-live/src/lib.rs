@@ -1970,6 +1970,10 @@ impl Board for LiveBoard {
         self.shared.device.lock().unwrap().clone()
     }
 
+    fn this_machine(&self) -> Option<String> {
+        self.shared.local.lock().unwrap().as_ref().map(|l| l.machine.clone()).filter(|m| !m.is_empty())
+    }
+
     /// core's list, with this Mac's node as it says itself (local.rs)
     fn nodes(&self) -> Vec<Node> {
         let nodes = self.shared.state.lock().unwrap().nodes.clone();

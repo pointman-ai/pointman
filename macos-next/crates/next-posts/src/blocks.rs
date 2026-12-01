@@ -61,11 +61,11 @@ pub fn series_color(p: &Palette, i: usize) -> Rgba {
 }
 
 fn card(p: &Palette) -> gpui::Div {
-    div().flex().flex_col().gap(rems(0.4)).p(rems(0.75)).rounded(rems(0.6)).bg(p.surface).border_1().border_color(p.edge)
+    div().flex().flex_col().gap(pt(Space::S)).p(pt(Space::M)).rounded(pt(Radius::CARD)).bg(p.surface).border_1().border_color(p.edge)
 }
 
 fn small(p: &Palette, text: impl Into<SharedString>) -> gpui::Div {
-    div().text_size(rems(0.75)).text_color(p.dim).child(text.into())
+    div().typed(TypeStyle::Caption, p).text_color(p.dim).child(text.into())
 }
 
 /// A badge as PaneList's (PaneBlocksView.swift:620): caption2 semibold in its colour, on its colour at the chip fill,
@@ -675,16 +675,16 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString, block: &str) -> AnyElement
         .id(key.clone())
         .flex()
         .flex_col()
-        .gap(rems(0.5))
-        .p(rems(0.75))
-        .rounded(rems(0.6))
+        .gap(pt(Space::S))
+        .p(pt(Space::M))
+        .rounded(pt(Radius::CARD))
         .bg(p.surface)
         .border_1()
         .border_color(p.edge)
         .max_w(rems(40.0))
         // a plot has no width of its own: the card's, up to its most
         .when(plot, |d| d.w_full())
-        .when(!c.title.is_empty() && !stat, |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
+        .when(!c.title.is_empty() && !stat, |d| d.child(div().typed(TypeStyle::Callout, p).child(c.title.clone())))
         .child(body)
         .when(opens, |d| d.relative().child(crate::chart_post::open_button(bx, block, key)))
         .into_any_element()

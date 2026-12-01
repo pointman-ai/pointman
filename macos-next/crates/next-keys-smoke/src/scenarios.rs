@@ -1395,7 +1395,7 @@ fn s11_zoom_steps(cx: &mut TestAppContext) {
 
 /// the lead of the last checks (clicks at a zoom). at 150% a click on a thread row's words opens it, and one on a
 /// sidebar row opens its place: what's drawn and what's clicked agree. The sidebar row is the lowest one on screen with
-/// another place: at 150% the sidebar's channels are under its foot, scrolled out of sight (its rows 32 pt apart, the
+/// another place: at 150% the sidebar's channels are under its foot, scrolled out of sight (its rows 28 pt apart, the
 /// search field over them), and a click there isn't on anything drawn
 #[gpui::test]
 fn s13x_clicks_at_150(cx: &mut TestAppContext) {

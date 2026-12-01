@@ -96,7 +96,7 @@ impl ProjectsView {
     }
 
     /// The posts' context for the task's thread, made once per thread: a click on a post goes to the app.
-    fn comments_ctx(&mut self, thread: &str, cx: &mut Context<Self>) -> Rc<PostCtx> {
+    pub(crate) fn comments_ctx(&mut self, thread: &str, cx: &mut Context<Self>) -> Rc<PostCtx> {
         if let Some(ctx) = self.comments.as_ref().and_then(|c| c.ctx.clone()).filter(|c| c.thread == thread) {
             return ctx;
         }

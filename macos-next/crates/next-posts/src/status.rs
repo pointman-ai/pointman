@@ -13,7 +13,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, FontWeight, Global, HighlightStyle, IntoElement, SharedString, StyledText, div, prelude::*};
 use next_board::StatusLine;
 use next_board::at_work::{self, Pace, Run};
-use next_theme::tokens::{Fill, Radius, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon};
 use next_ui::track;
 
@@ -111,9 +111,9 @@ pub fn count_line(set: &Set) -> (String, Vec<Range<usize>>) {
 /// where the pill's counts are drawn (no node of their own: the pill says them), so a test can see they stay inside it
 pub const A_PILL_COUNTS: u64 = 109_994;
 
-/// a pill's face is 20 points across, and the next sits 6 points over it (`HStack(spacing: -6)`)
-const PILL_FACE: f32 = 20.;
-const PILL_STEP: f32 = 14.;
+/// a pill's face is 14 points across, a caption's line, and the next sits 4 points over it
+const PILL_FACE: f32 = 14.;
+const PILL_STEP: f32 = 10.;
 /// each face is ringed 1.5 points out in what's behind it (`.padding(-1.5)`)
 const PILL_RING: f32 = 1.5;
 /// a line's face is 20 points across (ThreadStatusLines' `Avatar(member:, size: 20)`), a run row's 26 (WorkingRow's)
@@ -158,8 +158,8 @@ pub fn opens_sessions(ctx: &PostCtx) -> bool {
 }
 
 /// The pill (ThreadStatus.swift's `pill`): up to three faces, then the counts beside them, then the chevron at the
-/// end. Filled in the accent while they're at work or waiting; in the warm tint and not filled when one may need a
-/// look, with exclamationmark.circle before the counts.
+/// end, as wide as they are. A tag (the Extensions pane's): the accent on 15% of it while they're at work or waiting;
+/// the warm tint when one may need a look, with exclamationmark.circle before the counts.
 pub fn pill(set: &Set, open: bool, ctx: &Rc<PostCtx>, p: &Palette) -> AnyElement {
     let warm = set.urgent().is_some_and(Kind::warm);
     let tone = if warm { p.warm } else { p.accent };
@@ -168,10 +168,9 @@ pub fn pill(set: &Set, open: bool, ctx: &Rc<PostCtx>, p: &Palette) -> AnyElement
     // VEL-91: in a narrow panel the counts give way first, cut with …, so the pill stays inside its panel
     let counts = div()
         .flex()
-        .flex_1()
         .min_w_0()
         .items_center()
-        .gap(pt(4.))
+        .gap(pt(Space::XS))
         .when(warm, |d| d.child(icon("exclamationmark.circle").size(TypeStyle::Caption.size()).weight(FontWeight::SEMIBOLD).color(p.warm)))
         .child(
             div()
@@ -179,14 +178,12 @@ pub fn pill(set: &Set, open: bool, ctx: &Rc<PostCtx>, p: &Palette) -> AnyElement
                 .min_w_0()
                 .truncate()
                 .child(track(&ctx.rects, A_PILL_COUNTS))
-                .typed(TypeStyle::Callout, p)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if warm { p.text } else { p.ink })
+                .typed(TypeStyle::Caption, p)
+                .text_color(tone)
                 .child(StyledText::new(text).with_highlights(hot)),
         );
     // the faces sit in a box as wide as they are together, so the counts start after the last one
     let shown: Vec<String> = set.handles().into_iter().take(3).collect();
-    let ring = if warm { p.top } else { p.accent };
     let faces = div()
         .relative()
         .flex_none()
@@ -199,7 +196,7 @@ pub fn pill(set: &Set, open: bool, ctx: &Rc<PostCtx>, p: &Palette) -> AnyElement
                 .top(pt(-PILL_RING))
                 .size(pt(PILL_FACE + 2. * PILL_RING))
                 .rounded_full()
-                .bg(ring)
+                .bg(p.top)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -209,25 +206,22 @@ pub fn pill(set: &Set, open: bool, ctx: &Rc<PostCtx>, p: &Palette) -> AnyElement
     div()
         .id("status-pill")
         .relative()
-        .w_full()
-        .min_h(pt(40.))
+        .min_w_0()
         .flex()
         .items_center()
-        .gap(pt(8.))
-        .px(pt(14.))
-        .py(pt(8.))
+        .gap(pt(Space::XS))
+        .px(pt(Space::S))
+        .py(pt(Space::XXS))
         .rounded_full()
-        .bg(if warm { alpha(tone, Fill::CARD) } else { tone })
-        .border_1()
-        .border_color(if warm { alpha(tone, Fill::EDGE) } else { alpha(tone, 0.) })
+        .bg(alpha(tone, Fill::CHIP))
         .cursor_pointer()
         .child(track(&ctx.rects, A_PILL))
-        .child(div().flex().flex_1().min_w_0().items_center().gap(pt(8.)).child(faces).child(counts))
+        .child(div().flex().min_w_0().items_center().gap(pt(Space::XS)).child(faces).child(counts))
         .child(
             icon(if open { "chevron.down" } else { "chevron.up" })
                 .size(TypeStyle::Caption.size())
                 .weight(FontWeight::SEMIBOLD)
-                .color(if warm { p.dim } else { alpha(p.ink, 0.8) }),
+                .color(tone),
         )
         .tooltip(next_ui::tip(if open { "Hide them" } else { "Show each, with Stop" }))
         .on_click(move |_, _, cx| {
@@ -388,9 +382,9 @@ fn line_row(l: &StatusLine, i: usize, ctx: &Rc<PostCtx>, now: i64, p: &Palette) 
             .min_h(pt(32.))
             .flex()
             .items_center()
-            .gap(pt(8.))
-            .px(pt(10.))
-            .py(pt(6.)),
+            .gap(pt(Space::S))
+            .px(pt(Space::M))
+            .py(pt(Space::XS)),
         if warm { p.warm } else { p.accent },
         !warm,
     )
@@ -438,8 +432,8 @@ fn run_row(set: &Set, r: &Run, i: usize, end: Option<i64>, first: bool, ctx: &Rc
             .debug_selector(move || format!("status-stop-{i}"))
             .relative()
             .flex_none()
-            .px(pt(8.))
-            .py(pt(2.))
+            .px(pt(Space::S))
+            .py(pt(Space::XXS))
             .rounded(pt(Radius::CONTROL))
             .border_1()
             .border_color(p.edge)
@@ -485,9 +479,9 @@ fn run_row(set: &Set, r: &Run, i: usize, end: Option<i64>, first: bool, ctx: &Rc
             .w_full()
             .flex()
             .items_center()
-            .gap(pt(10.))
-            .px(pt(12.))
-            .py(pt(8.))
+            .gap(pt(Space::S))
+            .px(pt(Space::M))
+            .py(pt(Space::S))
             .cursor_pointer(),
         if line_warm { p.warm } else { p.accent },
         false,
@@ -548,16 +542,17 @@ pub fn strip(set: &Set, open: bool, ctx: &Rc<PostCtx>, end: &dyn Fn(&Run) -> Opt
     }
     let mut kids = if !set.folds() || open { rows(set, ctx, end, p) } else { vec![] };
     if set.folds() {
-        kids.push(pill(set, open, ctx, p));
+        // in a row of its own, as wide as it says, no wider than the panel
+        kids.push(div().flex().child(pill(set, open, ctx, p)).into_any_element());
     }
     Some(
         div()
             .relative()
             .flex()
             .flex_col()
-            .gap(pt(6.))
+            .gap(pt(Space::S))
             .px(pt(INSET))
-            .pt(pt(8.))
+            .pt(pt(Space::S))
             .w_full()
             // on the panel's own sky, as the reply box under it: no band of its own (James [80874]: an opaque band over
             // the see-through posts, and square past the panel's corners)

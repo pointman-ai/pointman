@@ -2297,7 +2297,9 @@ mod tests {
             let side = f32::from(tiles[0].size.width);
             for (i, t) in tiles.iter().enumerate() {
                 let (w, h) = (f32::from(t.size.width), f32::from(t.size.height));
-                assert!((w - side).abs() < 0.5 && (w - h).abs() < 0.5, "{width} pt window: tile {i} {t:?} is square and as big as the first ({side})");
+                // square to a device pixel (0.5 pt at 2x): taffy rounds a box's top and bottom each to a pixel, so a tile
+                // whose top sits on a half pixel can come out one pixel taller than wide
+                assert!((w - side).abs() < 0.5 && (w - h).abs() <= 0.5, "{width} pt window: tile {i} {t:?} is square and as big as the first ({side})");
                 assert!(t.right() <= grid.right() + gpui::px(0.5), "{width} pt window: tile {i} {t:?} is inside the grid {grid:?}");
             }
             let room = (f32::from(grid.size.width) - 3. * 4.) / 4.;
@@ -2565,8 +2567,9 @@ mod tests {
             board.borrow_mut().send("ch_28818", next_board::Outgoing { text: text.into(), ..Default::default() }).unwrap();
         };
         draw(cx);
-        // scrolled up a little, as a wheel does
-        view.update(cx, |v, cx| v.scroll_by(px(-700.), cx));
+        // scrolled up, as a wheel does: from the newest, more than the posts' height (708 pt here), or the list's end
+        // still shows and it goes on following it
+        view.update(cx, |v, cx| v.scroll_by(px(-1000.), cx));
         draw(cx);
         let was = top(cx);
         assert!(was.0.is_some(), "scrolled up: a post at the top");
