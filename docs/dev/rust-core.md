@@ -57,6 +57,9 @@ full method names; it stops on SIGTERM.
 - A node's stream counts for an extension card's state only while its heartbeat is fresh (120 s), and its machine's
   newest `node_streams` row is read. A node on the stream beats every 30 s, so this lags Python only when a stream
   stops beating.
+- Node health's `latest` is each extension's newest approved release in `extension_releases`, by version then by when
+  it came. Python's catalogue also leaves out the names of services core runs (`ctx.registry`; none today: github is a
+  node half) and skips a release whose manifest its checks refuse, for the next older one; Rust counts every release.
 - An extension card reads `[extension]`'s name and version and which tables a manifest has. A release whose manifest
   Python's checks refuse (and leave out of the catalogue) still gets a card here.
 - Rust reads its settings under `MB_` only (`MB_SECRET`, `MB_DATA`, `MB_PYTHON_URL`, `MB_STORAGE`, `MB_EXTENSIONS`,

@@ -10,8 +10,10 @@ pub mod config;
 pub mod error;
 pub mod extensions;
 pub mod files;
+pub mod health;
 pub mod jobs;
 pub mod linked;
+pub mod machines;
 pub mod py;
 mod python;
 pub mod refs;
@@ -50,6 +52,12 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("JobService", "ListJobs", |c, r| Box::pin(jobs::list_jobs(c, r))),
     ("JobService", "GetJob", |c, r| Box::pin(jobs::get_job(c, r))),
     ("JobService", "CancelJob", |c, r| Box::pin(jobs::cancel_job(c, r))),
+    ("MachineService", "ListMachines", |c, r| Box::pin(machines::list_machines(c, r))),
+    ("MachineService", "ApproveMachine", |c, r| Box::pin(machines::approve_machine(c, r))),
+    ("MachineService", "RejectMachine", |c, r| Box::pin(machines::reject_machine(c, r))),
+    ("HealthService", "ListHealth", |c, r| Box::pin(health::list_health(c, r))),
+    ("HealthService", "FixHealth", |c, r| Box::pin(health::fix_health(c, r))),
+    ("HealthService", "CheckHealth", |c, r| Box::pin(health::check_health(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -113,6 +121,12 @@ const SCHEMA: &[(&str, &[&str])] = &[
             "parent_id",
         ],
     ),
+    // MachineService (machines.rs) and HealthService (health.rs)
+    ("machine_keys", &["updated_at", "approved_at", "approved_by"]),
+    ("machine_devices", &["machine_id", "devices"]),
+    ("node_health", &["workspace_id", "machine_id", "parts", "reported_at"]),
+    ("routing_log", &["node", "decided_by", "created_at"]),
+    ("extension_holds", &["state", "created_at"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
