@@ -1,5 +1,5 @@
-//! The Rust core's server: `pointman-core-rs --database-url <url> --listen <host:port>` (or MB_DATABASE_URL and
-//! MB_RUST_LISTEN). Its first line on stdout is the address it listens on (`listening http://127.0.0.1:8788`), for
+//! The Rust core's server: `pointman-core-rs --database-url <url> --listen <host:port> [--themes <dir>]` (or
+//! MB_DATABASE_URL and MB_RUST_LISTEN; the built-in themes and their schema.toml are ./themes unless given). Its first line on stdout is the address it listens on (`listening http://127.0.0.1:8788`), for
 //! the tests that start it on port 0. It stops on SIGTERM or Ctrl-C.
 
 use std::net::SocketAddr;
@@ -10,16 +10,20 @@ async fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let (mut url, mut listen) = (std::env::var("MB_DATABASE_URL").ok(), std::env::var("MB_RUST_LISTEN").ok());
     let mut pool = std::env::var("MB_DATABASE_POOL").ok().and_then(|n| n.parse().ok()).unwrap_or(8);
+    let mut themes = std::path::PathBuf::from("themes");
     while let Some(a) = args.next() {
         match a.as_str() {
             "--database-url" => url = args.next(),
             "--listen" => listen = args.next(),
             "--pool" => pool = args.next().and_then(|n| n.parse().ok()).unwrap_or(pool),
-            _ => anyhow::bail!("usage: pointman-core-rs --database-url <url> --listen <host:port> [--pool <n>]"),
+            "--themes" => themes = args.next().map_or(themes, Into::into),
+            _ => anyhow::bail!(
+                "usage: pointman-core-rs --database-url <url> --listen <host:port> [--pool <n>] [--themes <dir>]"
+            ),
         }
     }
     let url = url.ok_or_else(|| anyhow::anyhow!("--database-url, or MB_DATABASE_URL"))?;
-    let core = pointman_core::Core::connect(&url, pool).await?;
+    let core = pointman_core::Core::connect(&url, pool, &themes).await?;
     let listener = tokio::net::TcpListener::bind(listen.as_deref().unwrap_or("127.0.0.1:8788")).await?;
     println!("listening http://{}", listener.local_addr()?);
     let app = pointman_core::router(core).into_make_service_with_connect_info::<SocketAddr>();
