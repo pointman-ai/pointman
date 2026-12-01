@@ -206,8 +206,10 @@ def cmd_serve(args) -> None:
         # the phone can only reach a local server while the Mac is awake (on power: -s)
         subprocess.Popen(["caffeinate", "-s", "-w", str(os.getpid())])
     app = create_moved_app(args.moved_to) if args.moved_to else create_app(_data_dir(args))
+    # whose X-Forwarded-For is the client's: uvicorn's FORWARDED_ALLOW_IPS where it's set (compose: Caddy's and board-rs's
+    # pinned addresses), else anyone's
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=True,
-                forwarded_allow_ips="*", timeout_keep_alive=30,
+                forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS") or "*", timeout_keep_alive=30,
                 ws_max_size=1 << 20,     # the stream's frames: refused on arrival past 1 MiB (stream.py)
                 **stream.keepalive())    # and a node that stops answering its pings dropped (MB-577)
 

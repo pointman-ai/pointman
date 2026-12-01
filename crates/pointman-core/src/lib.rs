@@ -708,7 +708,7 @@ impl Core {
             anyhow::ensure!(missing.is_empty(), "the database's {table} lacks {missing:?}: start Python's core first");
         }
         drop(db);
-        let secret = match std::env::var("MB_SECRET").ok() {
+        let secret = match std::env::var("MB_SECRET").ok().filter(|s| !s.is_empty()) {
             Some(s) => s,
             None => std::env::var("MB_DATA")
                 .ok()

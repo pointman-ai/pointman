@@ -39,7 +39,8 @@ full method names; it stops on SIGTERM.
 2. Add it to `CALLS` in `lib.rs`, and its tables and columns to `SCHEMA`.
 3. Run its Python tests against Rust (`MB_TEST_CORE=rust`), and compare both cores' answers for the cases the tests
    don't cover.
-4. Add it to `deploy/caddy/rust-calls` in its own commit; that commit is what moves it.
+4. Add it to `deploy/caddy/rust-calls` in its own commit (`"~^<METHOD> <path regexp>$" yes`; deploy/README.md); that
+   commit is what moves it.
 
 ## Not the same yet
 
