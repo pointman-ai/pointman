@@ -370,8 +370,11 @@ async fn endpoint(
     if let Some(why) = pointman_types::pool().message_index(&route.input).and_then(|m| unknown(&mut given, m)) {
         return Err(ApiError::bad(why));
     }
-    let (fills, who) = (core.pool.get().await?, p.clone());
+    let who = p.clone();
     let mut out = (route.handler)(Call { db, p }, given).await?;
+    // a connection for the names, once the call's own is back in the pool: never two held at once, so a full pool
+    // can't leave every request waiting on a second one
+    let fills = core.pool.get().await?;
     let in_workspace = fields.iter().any(|f| f.name() == "workspace");
     refs::fill(&fills, &who, &mut out, &route.output, in_workspace).await?;
     let status = if route.method.starts_with("Create") { StatusCode::CREATED } else { StatusCode::OK };
@@ -437,7 +440,13 @@ impl Core {
     pub async fn connect(database_url: &str, size: usize) -> anyhow::Result<Arc<Core>> {
         let pg: tokio_postgres::Config = database_url.parse()?;
         let manager = deadpool_postgres::Manager::new(pg, tokio_postgres::NoTls);
-        let pool = deadpool_postgres::Pool::builder(manager).max_size(size).build()?;
+        // waiting for a connection ends in 5 s with a 503, never a hang Caddy can't see
+        let pool = deadpool_postgres::Pool::builder(manager)
+            .max_size(size)
+            .runtime(deadpool_postgres::Runtime::Tokio1)
+            .wait_timeout(Some(std::time::Duration::from_secs(5)))
+            .create_timeout(Some(std::time::Duration::from_secs(5)))
+            .build()?;
         let db = pool.get().await?;
         for (table, columns) in SCHEMA {
             let have: Vec<String> = db

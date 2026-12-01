@@ -62,3 +62,16 @@ def test_what_the_typed_settings_routes_refuse(env):  # noqa: F811
         r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": bad})
         assert r.status_code == 400, (bad, r.text)
     assert c.get("/v1/me/config", headers=james, params={"on": "nowhere"}).status_code == 400
+
+
+def test_many_reads_at_once_on_one_connection(env, monkeypatch):  # noqa: F811
+    """Reads arriving together each finish, even when the core has a single database connection: a call never holds
+    one connection while it waits for another (the Rust core's pool, MB_DATABASE_POOL)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("MB_DATABASE_POOL", "1")
+    c, james = env["client"], env["james"]
+    assert c.get("/v1/me/config", headers=james).status_code == 200
+    with ThreadPoolExecutor(12) as pool:
+        codes = list(pool.map(lambda _: c.get("/v1/me/config", headers=james).status_code, range(12)))
+    assert codes == [200] * 12
