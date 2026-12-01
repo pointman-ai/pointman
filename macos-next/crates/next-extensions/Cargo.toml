@@ -13,6 +13,8 @@ next-actions.workspace = true
 next-panes.workspace = true
 next-ui.workspace = true
 serde_json.workspace = true
+# icons shrunk to their slot's pixels before GPUI draws them (sharp.rs)
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

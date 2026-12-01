@@ -3737,6 +3737,7 @@ name = "next-extensions"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "image",
  "next-actions",
  "next-board",
  "next-panes",
