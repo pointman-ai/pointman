@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ObjectFit, Render, SharedString, Stateful, Window, canvas, div, img, point, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, Render, SharedString, Stateful, Window, canvas, div, img, point, prelude::*, px};
 use next_board::Extension;
 use next_board::extensions::{self as words, Badge, Step};
 use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, over, pt};
@@ -33,12 +33,13 @@ pub fn monogram(name: &str, id: &str) -> String {
 /// A squircle's corner, as a share of its side: an app icon's (VEL-216).
 const SQUIRCLE: f32 = 0.225;
 
-/// Its icon: the marketplace's as it is (each icon.png is its own squircle on see-through corners, so no slot clips
-/// or backs it: VEL-216), else its letters on a squircle with a thin ring, the same shape.
-fn face(e: &Extension, icon: Option<PathBuf>, size: f32, p: &Palette) -> Div {
+/// Its icon: the marketplace's, shrunk to the slot's own pixels (`px` a point's, VEL-221) and clipped to the squircle
+/// (each icon.png is meant to be its own on see-through corners: VEL-216), else its letters on a squircle with a thin
+/// ring, the same shape.
+fn face(e: &Extension, icon: Option<PathBuf>, size: f32, px: f32, p: &Palette) -> Div {
     let slot = div().flex_none().size(pt(size));
-    match icon {
-        Some(path) => slot.child(img(path).size_full().object_fit(ObjectFit::Contain)),
+    match icon.and_then(|path| crate::sharp::icon(&path, (size * px).round() as u32)) {
+        Some(drawn) => slot.child(img(drawn).size_full().rounded(pt(size * SQUIRCLE))),
         None => slot
             .rounded(pt(size * SQUIRCLE))
             .border_1()
@@ -221,7 +222,7 @@ impl ManagerView {
                     .flex_col()
                     .items_center()
                     .gap(pt(Space::S))
-                    .child(face(e, self.icon_of(e), ICON, p))
+                    .child(face(e, self.icon_of(e), ICON, self.px, p))
                     .child(div().max_w_full().line_clamp(2).text_center().typed(TypeStyle::Headline, p).font_weight(FontWeight::MEDIUM).text_color(p.text).child(e.name.clone())),
             )
             .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).line_clamp(2).child(e.summary.clone().unwrap_or_default()))
@@ -419,7 +420,7 @@ impl ManagerView {
             .items_start()
             .gap(pt(Space::M))
             .child(track(&self.rects, A_NAME))
-            .child(face(e, self.icon_of(e), PAGE_ICON, p))
+            .child(face(e, self.icon_of(e), PAGE_ICON, self.px, p))
             .child(
                 div()
                     .flex_1()
@@ -581,6 +582,7 @@ impl Render for ManagerView {
             self.scroll_to_keys(cx);
         }
         forget(&self.rects, A_ROOT..A_END);
+        self.px = f32::from(window.rem_size()) / 16. * window.scale_factor();
         a11y::request(window, cx);
         self.tick(cx);
         let p = palette(cx).clone();

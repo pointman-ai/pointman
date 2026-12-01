@@ -18,6 +18,7 @@
 
 mod draw;
 pub mod page;
+mod sharp;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -241,6 +242,8 @@ pub struct ManagerView {
     reveal: bool,
     /// the panel's width in points, as last drawn
     width: Rc<Cell<f32>>,
+    /// a point's pixels on the screen, as last drawn (the zoom and the display's scale): icons are made at that size
+    px: f32,
     /// the page to open once the board has it
     wanted: Option<String>,
     /// the keys go back from the field at the next draw, which has the window
@@ -320,6 +323,7 @@ impl ManagerView {
             page_scroll: ScrollHandle::new(),
             reveal: false,
             width: Rc::default(),
+            px: 2.,
             wanted: None,
             keys_back: false,
             ticking: false,
