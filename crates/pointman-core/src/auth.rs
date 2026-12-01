@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use axum::http::{HeaderMap, Method};
+use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::error::ApiError;
@@ -85,6 +86,51 @@ pub fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
+/// How long an X-MB-As signature holds, either way of this core's clock.
+const SIGNED_FOR: f64 = 30.0;
+
+/// What an X-MB-As header is checked against: the request it came on, and the key it's signed with.
+pub struct Signed<'a> {
+    pub key: &'a [u8],
+    /// the path and query, as sent
+    pub target: &'a str,
+    pub body: &'a [u8],
+}
+
+/// The member an X-MB-As header claims (MB-1026): Python's core places an agent's MCP tool call on that agent (mcp_tools.py
+/// `identify`), then sends it here as `<member id>.<unix time>.<hex HMAC-SHA256>` under its key for this use alone
+/// (app.py `derive("x-mb-as/v1")`), over the token's hash, the member, the method, path, body's hash and time. Anything
+/// that doesn't check is refused, never read as the token's own member.
+fn claimed(value: &str, token: &str, method: &Method, signed: &Signed) -> Result<i64, ApiError> {
+    let bad = |why: &str| ApiError::new(401, "unauthenticated", format!("X-MB-As: {why}"));
+    let mut parts = value.trim().splitn(3, '.');
+    let (Some(member), Some(at), Some(sig)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(bad("not <member>.<time>.<signature>"));
+    };
+    let (Ok(member), Ok(at), Ok(sig)) = (member.parse::<i64>(), at.parse::<i64>(), hex::decode(sig)) else {
+        return Err(bad("not <member>.<time>.<signature>"));
+    };
+    if (now() - at as f64).abs() > SIGNED_FOR {
+        return Err(bad("too old"));
+    }
+    // (compared in constant time)
+    mac(token, member, method, at, signed).verify_slice(&sig).map_err(|_| bad("the signature doesn't match"))?;
+    Ok(member)
+}
+
+/// X-MB-As's HMAC, before it's finished (typed/rust.py `signature` makes the same).
+fn mac(token: &str, member: i64, method: &Method, at: i64, signed: &Signed) -> Hmac<Sha256> {
+    let message = format!(
+        "x-mb-as/v1\n{}\n{member}\n{method}\n{}\n{}\n{at}",
+        hash_token(token),
+        signed.target,
+        hex::encode(Sha256::digest(signed.body))
+    );
+    let mut mac = Hmac::<Sha256>::new_from_slice(signed.key).expect("HMAC takes any key");
+    mac.update(message.as_bytes());
+    mac
+}
+
 /// The caller of a request, with the rate-limit headers to answer with; refused as Python refuses it.
 pub async fn caller(
     db: &deadpool_postgres::Object,
@@ -92,6 +138,7 @@ pub async fn caller(
     method: &Method,
     headers: &HeaderMap,
     address: &str,
+    signed: &Signed<'_>,
 ) -> Result<(Principal, Vec<(&'static str, String)>), ApiError> {
     let token = headers
         .get("authorization")
@@ -113,7 +160,7 @@ pub async fn caller(
         buckets.limited(format!("unauthenticated {address}"), FAILED_AUTH, "requests with unknown tokens")?;
         return Err(ApiError::new(401, "unauthenticated", "that token isn't recognised (revoked?)"));
     };
-    let p = Principal {
+    let mut p = Principal {
         token_id: row.get(0),
         name: row.get(1),
         role: row.get(2),
@@ -131,8 +178,26 @@ pub async fn caller(
     if p.token_kind.as_deref() == Some("read") && method != Method::GET {
         return Err(ApiError::forbidden("a read-only approval only reads"));
     }
+    // an agent's call that Python placed (X-MB-As): that agent's, and its own bucket, as if it had a token of its own.
+    // Only ever an agent: a signed header never makes a call a person's other than the token's own
+    let mut bucket = format!("token {}", p.token_id);
+    if let Some(value) = headers.get("x-mb-as") {
+        let member = claimed(value.to_str().unwrap_or(""), token, method, signed)?;
+        if member != p.member_id {
+            let row = db.query_opt("SELECT handle, kind FROM members WHERE id = $1", &[&member]).await?;
+            let Some(row) = row else {
+                return Err(ApiError::new(401, "unauthenticated", "X-MB-As: no such member"));
+            };
+            let kind: String = row.get(1);
+            if kind != "agent" {
+                return Err(ApiError::forbidden("X-MB-As: only an agent"));
+            }
+            bucket = format!("token {} as {member}", p.token_id);
+            (p.member_id, p.handle, p.kind) = (member, row.get(0), kind);
+        }
+    }
     let limit = limits(p.token_kind.as_deref());
-    let left = buckets.limited(format!("token {}", p.token_id), limit, "requests")?;
+    let left = buckets.limited(bucket, limit, "requests")?;
     let said =
         vec![("ratelimit-limit", format!("{}", limit.1 as i64)), ("ratelimit-remaining", format!("{}", left as i64))];
     if let Some(as_owner) = headers.get("pointman-reads-as") {
@@ -157,4 +222,50 @@ fn reads_as_owner(p: &Principal, method: &Method, said: &str) -> ApiError {
             "a node reads only its owner's Needs you, records and events"
         }
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "6fd8c3513c3d4e36e45ff5248f49a23b4ae2f8f362c20c2d295d86aa2f28478c"; // derive("x-mb-as/v1") of "secret"
+
+    fn signed<'a>(key: &'a [u8], target: &'a str, body: &'a [u8]) -> Signed<'a> {
+        Signed { key, target, body }
+    }
+
+    #[test]
+    fn signs_as_python_does() {
+        // tests/test_rust_forward.py has the same vector
+        let key = hex::decode(KEY).unwrap();
+        assert_eq!(crate::derive(b"secret", "x-mb-as/v1"), key);
+        let s = signed(&key, "/v1/workspaces/ws_1/jobs", b"{}");
+        let sig = mac("mbt_token", 7, &Method::POST, 1_700_000_000, &s).finalize().into_bytes();
+        assert_eq!(hex::encode(sig), "4e9d697856c2274b6b23d4894f43e9d420836e713dddf3c8196eb30a77b79e11");
+    }
+
+    #[test]
+    fn a_claim_holds_only_for_its_own_request() {
+        let key = hex::decode(KEY).unwrap();
+        let at = now() as i64;
+        let s = signed(&key, "/v1/workspaces/ws_1/jobs", b"{\"kind\":\"a\"}");
+        let header = |member: i64, at: i64| {
+            format!("{member}.{at}.{}", hex::encode(mac("tok", member, &Method::POST, at, &s).finalize().into_bytes()))
+        };
+        assert_eq!(claimed(&header(7, at), "tok", &Method::POST, &s).unwrap(), 7);
+        let refused = |value: &str, token: &str, method: &Method, s: &Signed| {
+            let e = claimed(value, token, method, s).unwrap_err();
+            assert_eq!((e.status, e.code), (401, "unauthenticated"), "{}", e.message);
+        };
+        refused(&header(7, at), "another", &Method::POST, &s); // another token
+        refused(&header(7, at), "tok", &Method::PATCH, &s); // another method
+        refused(&header(7, at), "tok", &Method::POST, &signed(&key, "/v1/workspaces/ws_1/jobs/3:cancel", s.body));
+        refused(&header(7, at), "tok", &Method::POST, &signed(&key, s.target, b"{\"kind\":\"b\"}")); // another body
+        refused(&header(7, at), "tok", &Method::POST, &signed(b"secret", s.target, s.body)); // the secret itself
+        refused(&header(7, at - 31), "tok", &Method::POST, &s); // too old
+        refused(&header(7, at + 31), "tok", &Method::POST, &s);
+        refused(&header(7, at).replacen("7.", "8.", 1), "tok", &Method::POST, &s); // another member
+        refused("7.x.00", "tok", &Method::POST, &s);
+        refused("", "tok", &Method::POST, &s);
+    }
 }

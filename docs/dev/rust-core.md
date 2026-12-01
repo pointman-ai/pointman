@@ -42,6 +42,18 @@ full method names; it stops on SIGTERM.
 4. Add it to `deploy/caddy/rust-calls` in its own commit (`"~^<METHOD> <path regexp>$" yes`; deploy/README.md); that
    commit is what moves it.
 
+## Agents' tool calls
+
+An agent's MCP tool call for a call in `rust-calls` goes to the Rust core too (`typed/rust.py`; POST and PATCH only for
+now), from the board straight to board-rs on the `cores` network (`MB_RUST_URL`, `MB_RUST_CALLS`). The call is made
+as the agent the board placed it on (`identify` in `server/mcp_tools.py`), not the token's member, so the board says
+which in `X-MB-As`: `<member>.<unix time>.<hex HMAC-SHA256>` under `derive("x-mb-as/v1")`, over the token's sha256, the
+member, method, path, body's sha256 and time. The Rust core (`auth.rs` `claimed`) refuses a header that doesn't
+check or is over 30 s old (401), or that names anyone but an agent (403), and counts the call in the agent's own
+bucket. It never passes a signed call to Python over HTTP: it answers 409 `to_python` and the board runs it itself.
+The board runs it itself otherwise only when board-rs refused the connection; anything else is the tool's error, as
+a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes refuse one, and nothing logs it.
+
 ## Not the same yet
 
 - Which nodes are on the stream, and the harnesses each has, are in Python's memory; Python copies them to

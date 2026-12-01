@@ -36,7 +36,7 @@ from pointman.v1 import options_pb2
 
 from ..server import audit, board, names, sessions
 from ..server.v1 import common as v1_common
-from . import refs, text
+from . import refs, rust, text
 from .doors import descriptors, doors
 from .routes import Call, from_text, kind_of, message, violations
 
@@ -68,7 +68,8 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
             if name not in impls or not door["mcp"]:
                 continue
             desc = next(x for x in services[s["service"]].method if x.name == door["method"])
-            server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx, name, dm), name=door["mcp"],
+            server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx, name, dm,
+                                 message(desc.output_type)), name=door["mcp"],
                             description=door["doc"],
                             meta=ALWAYS_LOAD if desc.options.Extensions[options_pb2.always_load] else None)
             names.append(door["mcp"])
@@ -291,9 +292,9 @@ def http_request(context: Context, core) -> Request:
     return Request(scope)
 
 
-def tool(door: dict, req_cls, impl: Callable, session, core, name: str = "", dm=None):
+def tool(door: dict, req_cls, impl: Callable, session, core, name: str = "", dm=None, out_cls=None):
     """The tool for one door: its inputs as the request, `dm` (OpenDm's request class and implementation)
-    opening the DM a channel input's @handle names."""
+    opening the DM a channel input's @handle names. A call the Rust core answers goes to it (rust.py), as `out_cls`."""
     inputs = [(d, leaf(req_cls, d["at"]), ref_field(req_cls, d)) for d in door["fields"]]
     has_workspace = "workspace" in req_cls.DESCRIPTOR.fields_by_name
     allowed = {CALLERS[c] for c in door["callers"] if c in CALLERS}
@@ -380,8 +381,10 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = "", dm=
                 protovalidate.validate(req)
             except protovalidate.ValidationError as e:
                 raise ToolError("; ".join(f"{v['field']}: {v['message']}" for v in violations(e))) from None
+            # (its ToolError is said as it is, outside the try below)
+            sent = await rust.send(core, context.headers or {}, door, req, out_cls, p.member_id) if out_cls else None
             try:
-                out = await run(impl, req, x)
+                out = sent if sent is not None else await run(impl, req, x)
                 after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
                 raise ToolError(said(e)) from None

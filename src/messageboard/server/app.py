@@ -526,6 +526,10 @@ class ReadOnlyTokens:
 
             auth = next((v for k, v in scope.get("headers") or [] if k == b"authorization"), b"")
             token = auth[7:].strip() if auth[:7].lower() == b"bearer " else b""
+            # X-MB-As is only ever for the Rust core (typed/rust.py), which never passes it here: one that came is
+            # refused, never served as the token's member (MB-1026)
+            if any(k == b"x-mb-as" for k, _ in scope.get("headers") or []):
+                return await self._refuse(send, "X-MB-As is for the Rust core alone")
             if token.startswith(READER.encode()):
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 4403})
