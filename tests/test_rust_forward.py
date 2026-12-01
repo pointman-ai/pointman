@@ -41,7 +41,7 @@ def test_the_calls_it_sends_are_rust_calls_own(tmp_path, monkeypatch):
 
 def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  # noqa: F811
     """A run's session on its parent's token (@scene's): the job is the run's agent's, whichever core makes it. With
-    the Rust core, it's the one that makes it."""
+    the Rust core, it makes an extension command's job, and hands a built-in kind's back (409), which this core makes."""
     c, james, scene = env["client"], env["james"], env["scene"]
     machine(env, "studio")
     conn = db.connect(env["data"] / "board.db")
@@ -68,11 +68,16 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
             return out
         monkeypatch.setattr(rust, "send", spied)
 
-    text, err = call(c, {**scene, "X-MB-Session": "R1"}, "create_job", kind="node_ping",
-                     params={"node_ping": {"delay_ms": "1.500s"}}, machine="studio")
+    run = {**scene, "X-MB-Session": "R1"}
+    text, err = call(c, run, "create_job", kind="resolve_render", params={"extension": {"timeline": "Cut 2"}})
     assert not err, text
     assert "scene-cut" in line(text, "requested_by"), text
-    assert len(sent) == (1 if both_cores.CORE == "rust" else 0) and None not in sent
+    text, err = call(c, run, "create_job", kind="node_ping", params={"node_ping": {"delay_ms": "1.500s"}},
+                     machine="studio")
+    assert not err, text
+    assert "scene-cut" in line(text, "requested_by"), text
+    if both_cores.CORE == "rust":
+        assert len(sent) == 2 and sent[0] is not None and sent[1] is None, sent   # (Rust's, then handed back)
 
 
 def test_only_the_board_claims_an_agent(env):  # noqa: F811

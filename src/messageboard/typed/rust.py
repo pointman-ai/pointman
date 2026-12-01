@@ -23,6 +23,8 @@ import httpx
 from google.protobuf import json_format
 from mcp.server.mcpserver.exceptions import ToolError
 
+from ..env import env
+
 LINE = re.compile(r'^"~(\^[A-Z]+ /[^"]*\$)" yes$')   # push.sh checks every line has this shape
 VAR = re.compile(r"\{([a-z_.]+)\}")
 _lines: tuple[float, list[re.Pattern]] = (-1.0, [])
@@ -32,7 +34,7 @@ _client: httpx.AsyncClient | None = None
 def routed(method: str, path: str) -> bool:
     """Whether rust-calls sends `METHOD path` to the Rust core (read again when the file changes)."""
     global _lines
-    where = os.environ.get("MB_RUST_CALLS")
+    where = env("RUST_CALLS")
     try:
         mtime = os.stat(where).st_mtime if where else -1.0
     except OSError:
@@ -67,7 +69,7 @@ def target(door: dict, req) -> str | None:
 async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
     """The Rust core's answer to this call, as `out_cls`; None when this core should run it itself."""
     global _client
-    url = os.environ.get("MB_RUST_URL")
+    url = env("RUST_URL")
     if not url or door["http"] not in ("POST", "PATCH") or (path := target(door, req)) is None \
             or not routed(door["http"], path):
         return None
