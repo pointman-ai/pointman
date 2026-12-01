@@ -442,7 +442,6 @@ async fn endpoint(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let query = Query::<Vec<(String, String)>>::try_from_uri(&uri).map(|Query(q)| q).unwrap_or_default();
-    let db = core.pool.get().await?;
     // the client's address as Caddy gives it, as uvicorn's proxy_headers gives Python's core
     let address = headers
         .get("x-forwarded-for")
@@ -472,6 +471,8 @@ async fn endpoint(
             _ => {}
         }
     }
+    // a connection only once the body is this core's: a hand-off above holds none while Python answers
+    let db = core.pool.get().await?;
     let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address).await?;
     let allowed = |c: &str| match c {
         "people" => p.caller() == 1,
