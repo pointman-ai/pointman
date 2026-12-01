@@ -74,6 +74,10 @@ pub fn thread_of(spec: &Map<String, Value>) -> Option<String> {
 pub fn opens(spec: &Map<String, Value>) -> Opens {
     let kind = word(spec, "kind").unwrap_or(if spec.contains_key("extension") { "extension" } else { "" });
     let own = |v: Value| Opens::Own(v.as_object().cloned().unwrap_or_default());
+    // MB-1007: a trace is core's, and so is the retired Trace extension's pane an agent may still name
+    if let Some(c) = crate::kept::core_trace(spec).as_ref().and_then(crate::kept::content) {
+        return Opens::Own(c);
+    }
     match kind {
         "page" => match word(spec, "url").and_then(web_link) {
             Some(_) => Opens::Page(spec.clone()),
@@ -461,6 +465,11 @@ mod tests {
         let shell = m(json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/vel29", "driver": "velocity"}, "ref": "r1"}));
         assert_eq!(opens(&shell), Opens::Own(m(json!({"kind": "terminal", "pane": shell}))));
         assert_eq!(opens(&m(json!({"kind": "profile", "handle": "cairn"}))), Opens::Not("a profile pane".into()));
+        // MB-1007: core's trace panes (open_pane, /trace) and the retired Trace extension's open as core's own
+        let trace = json!({"kind": "pane", "pane": {"kind": "trace", "channel": "ch_28818"}});
+        assert_eq!(opens(&m(json!({"kind": "trace", "channel": "ch_28818"}))), Opens::Own(m(trace.clone())));
+        assert_eq!(opens(&m(json!({"kind": "extension", "extension": "trace", "open": "trace", "target": {"channel": 28818}}))), Opens::Own(m(trace.clone())));
+        assert_eq!(opens(&m(json!({"kind": "traces"}))), Opens::Own(m(json!({"kind": "pane", "pane": {"kind": "traces"}}))));
         assert_eq!(file_of(&asset), Some(("file_2610".into(), Some("ver_70".into()), None)));
         assert_eq!(file_of(&m(json!({"kind": "asset", "asset": 2610, "version": "ver_3", "seek": 12.5}))), Some(("file_2610".into(), Some("ver_3".into()), Some(12.5))));
         assert_eq!(file_of(&m(json!({"kind": "asset", "asset": "file_9", "seek": -1}))), Some(("file_9".into(), None, None)), "a place before its start is left out");
