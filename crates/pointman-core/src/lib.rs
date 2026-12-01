@@ -372,7 +372,8 @@ async fn endpoint(
     }
     let (fills, who) = (core.pool.get().await?, p.clone());
     let mut out = (route.handler)(Call { db, p }, given).await?;
-    refs::fill(&fills, &who, &mut out, &route.output).await?;
+    let in_workspace = fields.iter().any(|f| f.name() == "workspace");
+    refs::fill(&fills, &who, &mut out, &route.output, in_workspace).await?;
     let status = if route.method.starts_with("Create") { StatusCode::CREATED } else { StatusCode::OK };
     let mut r = (status, axum::Json(out)).into_response();
     for (k, v) in said {

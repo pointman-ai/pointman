@@ -77,11 +77,16 @@ fn number(id: &str) -> Option<i64> {
 }
 
 /// `out`, a message of type `message` as JSON, with every named Ref's both halves.
+///
+/// `in_workspace`: the call has one. Python names there only the members its reader may see (refs.py _read_names,
+/// convert.member_seen); until that rule is here, such a call that would name a member is refused, never answered
+/// with more names than Python gives.
 pub async fn fill(
     db: &deadpool_postgres::Object,
     p: &Principal,
     out: &mut Value,
     message: &str,
+    in_workspace: bool,
 ) -> Result<(), ApiError> {
     let Some(m) = pointman_types::pool().message_index(message) else { return Ok(()) };
     let (mut want_names, mut want_ids) =
@@ -93,6 +98,13 @@ pub async fn fill(
         }
         _ => {}
     });
+    if in_workspace && (want_names.contains_key("member") || want_ids.contains_key("member")) {
+        return Err(ApiError::new(
+            500,
+            "internal",
+            "naming members in a workspace's answer isn't in the Rust core yet",
+        ));
+    }
     let mut names_of: HashMap<String, HashMap<i64, String>> = HashMap::new();
     for (kind, numbers) in want_names {
         let numbers: Vec<i64> = numbers.into_iter().collect();
