@@ -89,6 +89,8 @@ pub struct NavigatorView {
     machine: Option<String>,
     /// the chip whose choices show under the chips
     choosing: Option<Chip>,
+    /// MB-1007: only the traces running now or ended in the last 2 h (Traces' Live view), else every one (All)
+    live_only: bool,
     /// what the search and chips leave, by section
     lines: Vec<Line>,
     shown: Vec<usize>,
@@ -166,6 +168,7 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
             agent: None,
             machine: None,
             choosing: None,
+            live_only: false,
             lines: vec![],
             shown: vec![],
             selected: None,
@@ -258,6 +261,13 @@ impl NavigatorView {
     fn relist(&mut self, cx: &mut Context<Self>) {
         self.shown = self.summaries.filtered(&self.query, self.agent.as_deref(), self.machine.as_deref());
         let now = crate::unix_ms() / 1000.;
+        // Live: what runs now and what finished in the last 2 h (the extension's Live)
+        if self.live_only {
+            self.shown.retain(|i| {
+                let it = &self.summaries.items[*i];
+                it.live || it.end.is_some_and(|e| now - e < 2. * 3600.)
+            });
+        }
         let sections: Vec<Section> = self.summaries.sections(&self.shown, now, crate::tz_offset(now as i64));
         self.lines = sections
             .into_iter()
@@ -269,6 +279,19 @@ impl NavigatorView {
         let old = self.list.item_count();
         self.list.splice(0..old, self.lines.len());
         cx.notify();
+    }
+
+    /// MB-1007: whether it lists only Traces' Live (running now or ended in the last 2 h).
+    pub fn live_only(&self) -> bool {
+        self.live_only
+    }
+
+    /// MB-1007: only Traces' Live (running now or ended in the last 2 h), or every one (All).
+    pub fn set_live_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.live_only != on {
+            self.live_only = on;
+            self.relist(cx);
+        }
     }
 
     pub fn summaries(&self) -> &Summaries {
@@ -732,6 +755,8 @@ impl Render for NavigatorView {
         let empty = self.lines.is_empty();
         let words = if self.summaries.loading {
             "Reading this week's traces…"
+        } else if self.query.is_empty() && self.agent.is_none() && self.machine.is_none() && self.live_only {
+            "Nothing in the last 2 hours. ⇧⌘] shows Channel, then All."
         } else if self.query.is_empty() && self.agent.is_none() && self.machine.is_none() {
             "No traces this week."
         } else {

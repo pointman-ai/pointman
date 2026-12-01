@@ -561,15 +561,10 @@ fn rota_source(spec: &Map<String, Value>) -> Option<String> {
     spec.get("machine").and_then(Value::as_str).filter(|m| !m.is_empty()).map(|m| format!("rota/accounts@{m}"))
 }
 
-/// VEL-212: the one Traces pane's views, in its switch's order: every trace running now on the machines that run the
-/// trace extension (what Traces opens on), that extension's waterfall of the channel shown, and Next's own list (core's).
+/// VEL-212: the one Traces pane's views, in its switch's order: the traces running now (what Traces opens on), the
+/// channel shown's trace, and every trace. All three are core's (MB-1007): Next's navigator, live only or not, and its
+/// trace view.
 pub const TRACE_VIEWS: [&str; 3] = ["Live", "Channel", "All"];
-
-/// VEL-212: one of the trace extension's panes (`live`, or `trace` on a channel) as a spec.
-fn trace_spec(open: &str, channel: Option<i64>) -> Map<String, Value> {
-    let target = channel.map_or(serde_json::json!({}), |n| serde_json::json!({"channel": n}));
-    serde_json::json!({"extension": "trace", "open": open, "target": target}).as_object().cloned().unwrap_or_default()
-}
 
 /// VEL-103: how long the panels stay as they are before they're saved to core (Swift's LayoutSync: 0.7 s, so a divider
 /// dragged is one save, not fifty)
@@ -1220,9 +1215,8 @@ impl Root {
             }
             // VEL-208: the window's Today, which keeps its page and keys wherever it's shown
             Kind::Today => Panel::Today(self.today.clone()),
-            // VEL-212: the one Traces pane opens on Live, where a node runs the trace extension
-            Kind::Traces if self.trace_runs() => self.pane_panel(trace_spec("live", None), None, window, cx),
-            Kind::Traces => self.navigator_panel(window, cx),
+            // VEL-212: the one Traces pane opens on Live
+            Kind::Traces => self.navigator_panel(true, window, cx),
             Kind::Extensions => {
                 // read again as it's shown (a release out since)
                 board.borrow_mut().reload_extensions();
@@ -1323,32 +1317,22 @@ impl Root {
         next_board::extensions::menu_panes(&self.board.borrow().extensions()).into_iter().filter(|p| p.extension != "trace" || p.settings).collect()
     }
 
-    /// VEL-212: whether a node runs the trace extension (its `live` pane is one to pick).
-    fn trace_runs(&self) -> bool {
-        let panes = next_board::extensions::menu_panes(&self.board.borrow().extensions());
-        panes.iter().any(|p| (p.extension.as_str(), p.pane.as_str()) == ("trace", "live"))
-    }
-
-    /// Next's own trace navigator in a panel (Traces' All).
-    fn navigator_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Panel {
+    /// Next's own trace navigator in a panel: Traces' Live (`live`: only the traces running now) or All.
+    fn navigator_panel(&mut self, live: bool, window: &mut Window, cx: &mut Context<Self>) -> Panel {
         let v = next_trace::view(self.board.clone(), cx);
+        v.update(cx, |v, cx| v.set_live_only(live, cx));
         next_ui::a11y::add_screen_for(cx, self.window_id, &v);
         Root::watch_navigator(&v, window, cx);
         Panel::Traces(v)
     }
 
-    /// VEL-212: which of Traces' views (`TRACE_VIEWS`) this panel shows: the trace extension's `live` or `trace` pane, or
-    /// Next's navigator. None: it's another panel.
+    /// VEL-212: which of Traces' views (`TRACE_VIEWS`) this panel shows: the navigator live only or not, or a channel's
+    /// trace. None: it's another panel.
     fn trace_view(&self, key: &str, cx: &gpui::App) -> Option<usize> {
         match self.panels.held.get(key)? {
+            Panel::Traces(v) if v.read(cx).live_only() => Some(0),
+            Panel::Trace(..) => Some(1),
             Panel::Traces(_) => Some(2),
-            Panel::Pane(v, _) => {
-                let spec = v.read(cx).spec()?;
-                if next_panes::one::extension(&spec) != Some("trace") {
-                    return None;
-                }
-                ["live", "trace"].iter().position(|o| spec.get("open").and_then(Value::as_str) == Some(*o))
-            }
             _ => None,
         }
     }
@@ -1356,11 +1340,14 @@ impl Root {
     /// VEL-212: Traces' view `to` in place of the one its panel shows (Channel: on the channel shown), with the keys
     /// where the panel had them.
     fn show_trace_view(&mut self, key: &str, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let channel = self.shown_thread().as_deref().and_then(kept::thread_number);
         let panel = match to {
-            0 => self.pane_panel(trace_spec("live", None), None, window, cx),
-            1 => self.pane_panel(trace_spec("trace", channel), channel, window, cx),
-            _ => self.navigator_panel(window, cx),
+            0 => self.navigator_panel(true, window, cx),
+            // no channel shown: All, which lists every channel's
+            1 => match self.shown_thread().as_deref().and_then(kept::thread_number) {
+                Some(n) => self.trace_panel(format!("ch_{n}"), window, cx),
+                None => self.navigator_panel(false, window, cx),
+            },
+            _ => self.navigator_panel(false, window, cx),
         };
         self.panels.held.insert(key.to_string(), panel);
         if self.panels.focused_key().as_deref() == Some(key) {
@@ -3444,6 +3431,13 @@ impl Root {
     /// One extension's pane in a panel of its own (VEL-89): its view on the spec (next_panes::one), in its panel's scope
     /// of the window's tree; `thread`, the one it was opened beside.
     pub(super) fn pane_panel(&mut self, spec: Map<String, Value>, thread: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Panel {
+        // MB-1007: the retired Trace extension's panes are core's traces (a pane's navigator pops one out as its spec)
+        match kept::core_trace(&spec) {
+            Some(What::Trace(t)) => return self.trace_panel(t, window, cx),
+            // the extension's `live` pane opens as Live, its `traces` as All
+            Some(_) => return self.navigator_panel(spec.get("open").and_then(Value::as_str) == Some("live"), window, cx),
+            None => {}
+        }
         let v = next_panes::one_view(self.board.clone(), spec, cx);
         next_ui::a11y::add_screen_for(cx, self.window_id, &v);
         // dd-calls (VEL-109): a call's panel: its view a screen of its own, and its Leave or Close closes the panel, as a
@@ -4654,7 +4648,7 @@ impl Root {
                     What::Telemetry => self.make_panel(Kind::Usage, window, cx),
                     What::Inbox => self.make_panel(Kind::Inbox, window, cx),
                     What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx),
-                    What::Traces => Some(self.navigator_panel(window, cx)),
+                    What::Traces => Some(self.navigator_panel(true, window, cx)),
                     // VEL-208: one Today: a second kept one comes back empty
                     What::Today if self.today_tile().is_some() => None,
                     What::Today => self.make_panel(Kind::Today, window, cx),
@@ -5131,8 +5125,8 @@ mod tests {
     }
 
     /// VEL-212: one Traces row in What goes here?, not the trace extension's Live traces and Trace beside it: it opens on
-    /// Live (the extension's `live` pane) where a node runs Trace, and keys.toml's `view.next_trace_view` (or its switch) moves it to
-    /// the shown channel's trace, then Next's own list, then Live again, in the same panel.
+    /// Live, and keys.toml's `view.next_trace_view` (or its switch) moves it to the shown channel's trace, then every
+    /// trace, then Live again, in the same panel. MB-1007: all three are core's, even where a node still runs Trace.
     #[gpui::test]
     fn one_traces_row_opens_on_live_and_its_key_switches_views(cx: &mut TestAppContext) {
         let mut f = next_board::FixtureBoard::new();
@@ -5152,23 +5146,33 @@ mod tests {
         });
         cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(Kind::Traces, window, cx))));
         draw(cx);
-        let (key, channel) = root.read_with(cx, |r, _| (r.panels.focused_key().unwrap(), r.shown_thread().as_deref().and_then(kept::thread_number)));
+        let (key, channel) = root.read_with(cx, |r, _| (r.panels.focused_key().unwrap(), r.shown_thread()));
         assert!(channel.is_some(), "a channel is shown");
+        #[derive(Debug, PartialEq)]
+        enum Shows {
+            Live,
+            Trace(String),
+            All,
+        }
         let shows = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |r, cx| match r.panels.held.get(&key) {
-                Some(Panel::Pane(v, _)) => v.read(cx).spec().map(|s| (s["open"].clone(), s["target"].clone())),
-                Some(Panel::Traces(_)) => None,
+                Some(Panel::Traces(v)) if v.read(cx).live_only() => Shows::Live,
+                Some(Panel::Traces(_)) => Shows::All,
+                Some(Panel::Trace(_, t)) => Shows::Trace(t.clone()),
                 _ => panic!("a Traces panel"),
             })
         };
-        assert_eq!(shows(&root, cx), Some((serde_json::json!("live"), serde_json::json!({}))), "opens on Live");
+        assert_eq!(shows(&root, cx), Shows::Live, "opens on Live");
         act(&root, cx, "view.next_trace_view");
-        assert_eq!(shows(&root, cx), Some((serde_json::json!("trace"), serde_json::json!({"channel": channel}))), "the channel's trace");
+        assert_eq!(shows(&root, cx), Shows::Trace(channel.clone().unwrap()), "the channel's trace");
         act(&root, cx, "view.next_trace_view");
-        assert_eq!(shows(&root, cx), None, "Next's own list");
+        assert_eq!(shows(&root, cx), Shows::All, "every trace");
         act(&root, cx, "view.next_trace_view");
-        assert_eq!(shows(&root, cx).map(|s| s.0), Some(serde_json::json!("live")), "and round to Live");
+        assert_eq!(shows(&root, cx), Shows::Live, "and round to Live");
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "all in the one panel");
+        // a saved layout's Trace pane, from before, comes back as core's
+        let old = serde_json::json!({"extension": "trace", "open": "trace", "target": {"channel": 28818}}).as_object().cloned().unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| assert!(matches!(r.pane_panel(old, None, window, cx), Panel::Trace(_, t) if t == "ch_28818"))));
     }
 
     /// The row the keys are on stays in sight as ↓ and ↑ walk What goes here? in a panel too short for all its rows (the

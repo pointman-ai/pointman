@@ -180,6 +180,25 @@ pub enum What {
     Kept(String),
 }
 
+/// MB-1007: core's trace panes (`{kind: "traces"}`, `{kind: "trace", channel: "ch_N"}`), and the retired Trace extension's
+/// (`live` and `traces`: the list; `trace` on a channel: its trace), as Next shows them. None: not a trace pane.
+pub fn core_trace(spec: &Map<String, Value>) -> Option<What> {
+    let s = |k: &str| spec.get(k).and_then(Value::as_str);
+    let channel = |v: Option<&Value>| match v? {
+        Value::String(t) => thread_number(t),
+        v => v.as_i64(),
+    };
+    let ext = s("extension") == Some("trace") && matches!(s("kind"), None | Some("extension"));
+    match (s("kind"), ext, s("open")) {
+        (Some("traces"), ..) | (_, true, Some("live" | "traces")) => Some(What::Traces),
+        (Some("trace"), ..) => Some(channel(spec.get("channel")).map_or(What::Traces, |n| What::Trace(format!("ch_{n}")))),
+        (_, true, Some("trace")) => {
+            Some(channel(spec.get("target").and_then(|t| t.get("channel"))).map_or(What::Traces, |n| What::Trace(format!("ch_{n}"))))
+        }
+        _ => None,
+    }
+}
+
 /// What Swift's `content` says, as Next shows it.
 pub fn what(content: Option<&Map<String, Value>>) -> What {
     let Some(c) = content else { return What::Empty };
@@ -214,10 +233,12 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
                     Some(t) => What::Trace(t.to_string()),
                     None => What::Traces,
                 },
-                // an extension's pane (a call's names none: kept as it came)
-                _ => match pane.filter(|p| p.get("extension").and_then(Value::as_str).is_some_and(|e| !e.is_empty())) {
-                    Some(p) => What::Pane(p.clone(), n("thread")),
-                    None => What::Kept(title(c)),
+                // core's own (MB-1007), and the retired Trace extension's panes, kept from before, as core's; another
+                // extension's pane (a call's names none: kept as it came)
+                _ => match (pane.and_then(core_trace), pane.filter(|p| p.get("extension").and_then(Value::as_str).is_some_and(|e| !e.is_empty()))) {
+                    (Some(w), _) => w,
+                    (None, Some(p)) => What::Pane(p.clone(), n("thread")),
+                    (None, None) => What::Kept(title(c)),
                 },
             }
         }
@@ -249,10 +270,10 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::NeedsYou => json!({"kind": "inbox", "list": "needs_you"}),
         What::Extensions(None) => json!({"kind": "extensions"}),
         What::Extensions(Some(l)) => json!({"kind": "extensions", "listing": l}),
-        What::Traces => json!({"kind": "pane", "pane": {"kind": "next.traces"}}),
+        What::Traces => json!({"kind": "pane", "pane": {"kind": "traces"}}),
         What::Today => json!({"kind": "pane", "pane": {"kind": "next.today"}}),
         What::Settings(e) => json!({"kind": "pane", "pane": {"kind": "next.settings", "extension": e}}),
-        What::Trace(t) => json!({"kind": "pane", "pane": {"kind": "next.trace", "thread": t}}),
+        What::Trace(t) => json!({"kind": "pane", "pane": {"kind": "trace", "channel": t}}),
         What::Pane(spec, Some(t)) => json!({"kind": "pane", "pane": spec, "thread": t}),
         What::Pane(spec, None) => json!({"kind": "pane", "pane": spec}),
         What::Terminal(Some(spec)) => json!({"kind": "terminal", "pane": spec}),
@@ -601,6 +622,21 @@ mod tests {
         // a call's pane names no extension: kept as it came; the trace extension's are Next's own
         assert_eq!(what(json!({"kind": "pane", "pane": {"kind": "call", "call": "call_9", "machine": "mac-m4"}}).as_object()), What::Kept("Pane".into()));
         assert_eq!(what(json!({"kind": "pane", "pane": {"kind": "next.traces"}}).as_object()), What::Traces);
+        // MB-1007: traces are core's: its kinds are written and read, and the Trace extension's kept panes open as core's
+        assert_eq!(Value::Object(content(&What::Traces).unwrap()), json!({"kind": "pane", "pane": {"kind": "traces"}}));
+        assert_eq!(Value::Object(content(&What::Trace("ch_7".into())).unwrap()), json!({"kind": "pane", "pane": {"kind": "trace", "channel": "ch_7"}}));
+        assert_eq!(what(json!({"kind": "pane", "pane": {"kind": "next.trace", "thread": "ch_7"}}).as_object()), What::Trace("ch_7".into()), "Next's own, from before");
+        for (old, w) in [
+            (json!({"extension": "trace", "open": "live", "target": {}}), What::Traces),
+            (json!({"extension": "trace", "open": "traces", "target": {}}), What::Traces),
+            (json!({"extension": "trace", "open": "trace", "target": {"channel": 28818}}), What::Trace("ch_28818".into())),
+            (json!({"extension": "trace", "open": "trace", "target": {"channel": "ch_5"}}), What::Trace("ch_5".into())),
+            (json!({"kind": "trace", "channel": "ch_9"}), What::Trace("ch_9".into())),
+            (json!({"kind": "traces"}), What::Traces),
+        ] {
+            assert_eq!(what(json!({"kind": "pane", "pane": old.clone()}).as_object()), w, "{old}");
+        }
+        assert_eq!(core_trace(json!({"extension": "cam", "open": "live"}).as_object().unwrap()), None, "another extension's stays its own");
         // EXT-182: an extension's Settings page, Next's own too, by its extension
         let page = json!({"kind": "pane", "pane": {"kind": "next.settings", "extension": "ambient"}});
         assert_eq!(what(page.as_object()), What::Settings("ambient".into()));
