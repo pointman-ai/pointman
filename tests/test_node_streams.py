@@ -75,3 +75,23 @@ def test_it_is_out_of_the_change_feed(core):  # noqa: F811
     finally:
         conn.close()
     assert triggers == [] and others > 100           # every other table still has its own
+
+
+def test_a_rollbacks_trigger_goes_at_the_next_start(tmp_path, monkeypatch):
+    """An earlier image's loop gives every table mb_changed, this one too; the next start of this one drops it."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    with TestClient(create_app(tmp_path)):
+        pass
+    conn = db.connect(tmp_path / "board.db")
+    try:
+        conn.execute("CREATE TRIGGER mb_changed AFTER INSERT OR UPDATE OR DELETE ON node_streams "
+                     "FOR EACH STATEMENT EXECUTE FUNCTION mb_changed()")
+    finally:
+        conn.close()
+    with TestClient(create_app(tmp_path)):
+        conn = db.connect(tmp_path / "board.db")
+        try:
+            assert conn.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid = 'node_streams'::regclass "
+                                "AND NOT tgisinternal").fetchone()[0] == 0
+        finally:
+            conn.close()

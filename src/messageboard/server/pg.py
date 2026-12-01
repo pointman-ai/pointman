@@ -4034,6 +4034,7 @@ CREATE OR REPLACE TRIGGER events_call_changed AFTER UPDATE OF updated_at ON call
 UPDATE members SET kind = 'robot' WHERE kind = 'agent' AND session_id IS NULL AND spawned_by IS NULL
     AND (handle IN ('board', 'github') OR id IN (SELECT node_id FROM owned_machines)
          OR id IN (SELECT member_id FROM tokens WHERE kind = 'node' OR role = 'daemon'));
+DROP TRIGGER IF EXISTS mb_changed ON node_streams;   -- an earlier image's loop (a rollback) puts it there
 DO $$
 DECLARE t text;
 BEGIN
