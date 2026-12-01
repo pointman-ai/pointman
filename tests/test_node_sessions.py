@@ -847,6 +847,7 @@ def test_no_second_job_unless_the_first_sent_the_conversation(core):
     assert jobs(conn)[-2]["result"]["next"] == f"job_{second['id']}"
 
 
+@pytest.mark.both_cores     # CancelJob: the Rust core passes a move's job 2 to Python (agent_moves.ended)
 def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
     """Job 2 fails or is cancelled (James, #board-eng [9753]: a failed move leaves the agent running where it was):
     core queues job 3 for the machine it came from, a move within that machine, which resumes it in its node from
@@ -882,14 +883,17 @@ def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
     assert len([j for j in jobs(conn) if j["params"].get("back_from") == j2]) == 1
 
     j2 = second_job()                                                   # cancelled from the apps: the same
-    assert c.post(f"{W}/jobs/job_{j2}:cancel", headers=james).status_code == 200
+    r = c.post(f"{W}/jobs/job_{j2}:cancel", headers=james)
+    assert r.status_code == 200 and r.headers["x-pointman-core"] == "python"    # Python's, whichever core it came to
     assert jobs(conn)[-1]["params"].get("back_from") == j2
+    assert jobs(conn)[-1]["params"]["mcp_records"] == []                # the workspace's servers, sealed there
 
     j2 = second_job(dry_run=True)                                       # a dry run moved nothing: none
     finish(c, nixos, j2, "failed")
     assert jobs(conn)[-1]["id"] == j2
 
 
+@pytest.mark.both_cores
 def test_an_agent_with_its_own_token_gets_a_fresh_one_there(core):
     """scene has a token of its own: nixos's node takes a fresh one while job 2 runs (once), and scene's old
     tokens are revoked only once job 2 is done with scene registered there. If job 2 fails, is cancelled or ends

@@ -136,6 +136,39 @@ def test_a_render_split_across_machines(env):  # noqa: F811
         assert r.status_code == status and why in r.text, r.text
 
 
+def test_a_part_its_node_finished_first_isnt_cancelled(env):  # noqa: F811
+    """A cancel that reads a part open, whose node finishes it before the cancel's UPDATE: the part is done, so its
+    render runs on and the other parts stay queued. (A trigger stands in for the node: it makes the cancel a done.)"""
+    from messageboard.server import db
+    from tests.test_server import make_token
+    c, james = env["client"], env["james"]
+    nixos = make_token(env["data"], "nixos", "daemon", "agent")
+    for headers, host in ((env["mac"], "studio"), (nixos, "nixos")):
+        hb = {"hostname": host, "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
+        assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=headers).status_code == 200
+    job = {"kind": "blender.render", "params": {"extension": {"file": "messageboard://asset/5", "frames": "1-50"}}}
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "split": True})
+    assert r.status_code == 201, r.text
+    rid = int(r.json()["job"]["id"].removeprefix("job_"))
+    conn = db.connect(env["data"] / "board.db")
+    part = conn.execute("SELECT id FROM requests WHERE parent_id = ? ORDER BY id LIMIT 1", (rid,)).fetchone()[0]
+    conn.execute("""CREATE FUNCTION t_finished_first() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN IF NEW.status = 'cancelled' THEN NEW.status := 'done'; END IF; RETURN NEW; END $$""")
+    conn.execute(f"CREATE TRIGGER t_finished_first BEFORE UPDATE ON requests FOR EACH ROW "
+                 f"WHEN (OLD.id = {int(part)}) EXECUTE FUNCTION t_finished_first()")
+    try:
+        r = c.post(f"{NEXT}/jobs/job_{part}:cancel", headers=james)
+        assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_DONE", r.text
+        render = conn.execute("SELECT status, message FROM requests WHERE id = ?", (rid,)).fetchone()
+        assert render[0] == "running" and "was cancelled" not in (render[1] or ""), render
+        left = conn.execute("SELECT COUNT(*) FROM requests WHERE parent_id = ? AND status = 'queued'", (rid,))
+        assert left.fetchone()[0] == 9
+    finally:
+        conn.execute("DROP TRIGGER t_finished_first ON requests")
+        conn.execute("DROP FUNCTION t_finished_first()")
+        conn.close()
+
+
 def test_an_extension_command_is_checked_before_it_queues(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
     job = {"kind": "blender.render", "params": {"extension": {"file": "/loft/shot.blend"}}}
@@ -155,3 +188,71 @@ def test_an_extension_command_is_checked_before_it_queues(env):  # noqa: F811
     assert r.status_code == 422 and "blender.render: 'file' is a required property" in r.text
     r = ask(kind="blender.explode")
     assert r.status_code == 400 and "Extensions' commands:" in r.text and "blender.render" in r.text
+
+
+def test_a_job_names_only_whom_its_reader_may_see(env):  # noqa: F811
+    """A job asked for by someone outside the workspace who wrote nothing here: their id, never their name or card
+    (convert.member_seen)."""
+    from messageboard.server import db
+    from tests.test_server import make_token
+    c, james = env["client"], env["james"]
+    make_token(env["data"], "ghost", "member", "agent")
+    conn = db.connect(env["data"] / "board.db")
+    ghost = conn.execute("SELECT id FROM members WHERE handle = 'ghost'").fetchone()[0]
+    conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (ghost,))
+    jid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, created_at, updated_at)
+                          VALUES ('node_ping', '{}', 'ghost', ?, 1, 0, 0) RETURNING id""", (ghost,)).fetchone()[0]
+    conn.close()
+    got = c.get(f"{NEXT}/jobs/job_{jid}", headers=james).json()
+    assert got["job"]["requestedBy"] == {"id": f"mem_{ghost}"} and got["linked"] == {}
+
+
+def test_a_harness_on_a_stream_node_reads_ready(tmp_path, monkeypatch):
+    """An agent's harness card is ready while a node of the workspace has it installed: said only on the stream, which
+    the Rust core reads from node_streams while the node's heartbeat is fresh."""
+    from fastapi.testclient import TestClient
+
+    from messageboard.server import db
+    from messageboard.server.app import create_app
+    from tests.test_server import make_token
+    from tests.test_stream import HELLO, connect
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    with TestClient(create_app(tmp_path)) as c:
+        mac, james = make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "james", "member", "human")
+        make_token(tmp_path, "scene", "member", "agent")
+        conn = db.connect(tmp_path / "board.db")
+        conn.execute("UPDATE tokens SET kind = 'node' WHERE name = 'mac'")
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, harness, source, updated_at)
+                        VALUES (?, 1, 'claude', 'test', 0)""", (scene,))
+        jid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, created_at,
+                                                    updated_at) VALUES ('node_ping', '{}', 'scene', ?, 1, 0, 0)
+                              RETURNING id""", (scene,)).fetchone()[0]
+        conn.close()
+        assert c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac).status_code == 200
+
+        def card() -> dict:
+            got = c.get(f"{NEXT}/jobs/job_{jid}", headers=james).json()["linked"]
+            return next(e for e in got["extensions"] if e["id"] == "claude")
+        assert card()["state"] == "STATE_AVAILABLE"
+        with connect(c, mac, {**HELLO, "harnesses": [{"id": "claude", "version": "2.1.0", "how": "pointman"}]}):
+            assert card()["state"] == "STATE_READY"
+        assert card()["state"] == "STATE_AVAILABLE"
+
+
+def test_a_card_only_python_makes_is_pythons(env):  # noqa: F811
+    """A job naming the github extension: its card is Python's alone (v1/extensions.py `_github`), so the Rust core
+    passes the request to Python's, whose answer it is."""
+    from messageboard.server import db
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    jid = conn.execute("""INSERT INTO requests (kind, params, created_by, workspace_id, created_at, updated_at)
+                          VALUES ('extension.install', '{"id": "github", "version": "1.0.0", "want": ""}', 'james', 1,
+                                  0, 0) RETURNING id""").fetchone()[0]
+    conn.close()
+    r = c.get(f"{NEXT}/jobs/job_{jid}", headers=james)
+    assert r.status_code == 200 and r.headers["x-pointman-core"] == "python"
+    assert r.json()["job"]["params"]["extensionInstall"]["extension"]["id"] == "github"
+

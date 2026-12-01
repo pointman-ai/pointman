@@ -37,6 +37,12 @@ POINTMAN_TRACE_RETRY_MS = "tests: the first wait in ms before a run's trace trie
 MB_DATABASE_URL = "the Rust core's (crates/pointman-core, not the node's): the Postgres it reads and writes, as Python's core's"
 MB_DATABASE_POOL = "the Rust core's: how many database connections it holds at most (8)"
 MB_RUST_LISTEN = "the Rust core's: the address it listens on (127.0.0.1:8788)"
+MB_SECRET = "the Rust core's: what signs media links, the same as Python's core's (else MB_DATA's `secret` file)"
+MB_DATA = "the Rust core's: Python's core's data folder, where its `secret` file is"
+MB_PYTHON_URL = "the Rust core's: Python's core, for the requests only it answers (http://127.0.0.1:8787)"
+MB_STORAGE = "the Rust core's: Python's core's storage kind (`s3`: a file card with a bucket link is Python's to make)"
+MB_EXTENSIONS = "the Rust core's: the folder of the services core runs (else ./extensions), for their cards"
+MB_OWNER = "the Rust core's: the board's owner's handle, as Python's core's, for whose sign-ins an agent uses"
 
 # ------------------------------------------------------------------------------------------- agent.toml
 

@@ -17,9 +17,14 @@ buffa-types = { version = "0.9.2", features = ["json", "reflect"] }
 buffa-descriptor = { version = "0.9.2", features = ["json", "reflect"] }
 deadpool-postgres = "0.14"
 hex = "0.4"
+hmac = "0.12"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "io-std", "io-util"] }
 tokio-postgres = "0.7"
+toml = "0.8"
