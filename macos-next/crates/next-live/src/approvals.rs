@@ -52,6 +52,8 @@ pub(crate) struct Approvals {
     pub profile: Option<pb::Member>,
     /// step 4: the last sign-in started, by its extension's id, and where it got to
     pub sign_in: Option<(String, Result<next_board::agents_writes::SignIn, String>)>,
+    /// EXT-197: a form's last sign-in, and where it's got to
+    pub form_sign_in: Option<Result<next_board::agents_writes::FormSignIn, String>>,
     /// VEL-189: each extension's last change from here, and where it's got to
     pub changing: std::collections::HashMap<String, next_board::extensions::Changing>,
 }
@@ -477,6 +479,41 @@ pub(crate) fn start_sign_in(shared: &Arc<Shared>, client: &Client, id: &str) {
             Some(format!("{}: {}", aw::SIGN_IN_REFUSED, words(e)))
         }),
         took: Box::new(move |st, v| st.approvals.sign_in = Some((i2, Ok(SignIn::of(&v["signIn"]))))),
+    });
+}
+
+/// EXT-197: one of an extension's forms signed in on its machine (CreateSignIn with `form`, `label` and Sign in
+/// yourself's `start`), as Swift's `ExtensionSignIn.start`: where it got to comes as `form_sign_in`.
+pub(crate) fn start_form_sign_in(shared: &Arc<Shared>, client: &Client, req: Value) {
+    use next_board::agents_writes::{self as aw, FormSignIn};
+    shared.state.lock().unwrap().approvals.form_sign_in = None;
+    send(shared, client, Job {
+        method: "CreateSignIn",
+        req,
+        late: None,
+        back: Box::new(|st, e| {
+            st.approvals.form_sign_in = Some(Err(format!("{}: {}", aw::SIGN_IN_REFUSED, words(e))));
+            None
+        }),
+        took: Box::new(|st, v| st.approvals.form_sign_in = Some(Ok(FormSignIn::of(&v["signIn"])))),
+    });
+}
+
+/// That sign-in read again (GetSignIn) or answered (AnswerSignIn: its code, or Save): core's answer takes its place; a
+/// refusal is said on it and it goes on, as Swift's `problem`.
+pub(crate) fn form_sign_in_call(shared: &Arc<Shared>, client: &Client, method: &'static str, req: Value) {
+    use next_board::agents_writes::FormSignIn;
+    send(shared, client, Job {
+        method,
+        req,
+        late: None,
+        back: Box::new(|st, e| {
+            if let Some(Ok(s)) = st.approvals.form_sign_in.as_mut() {
+                s.problem = Some(words(e));
+            }
+            None
+        }),
+        took: Box::new(|st, v| st.approvals.form_sign_in = Some(Ok(FormSignIn::of(&v["signIn"])))),
     });
 }
 

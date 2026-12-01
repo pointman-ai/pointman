@@ -93,6 +93,9 @@ pub mod chart_window;
 /// dd-files: a secret's store form, from a secret ask's Add it
 #[path = "secret_form.rs"]
 pub mod secret_form;
+/// EXT-197: an extension's command's machine and missing values, a sheet over the window
+#[path = "machine_sheet.rs"]
+pub mod machine_sheet;
 /// links opened from outside the app: a browser's, a banner's (VEL-94)
 #[path = "outside.rs"]
 pub mod outside;
@@ -205,6 +208,8 @@ pub struct Root {
     secrets_storing: Vec<String>,
     /// VEL-103: the pane a credential sheet is for (its view, the pane's id, the block's): told once it's stored
     credential_for: Option<(gpui::WeakEntity<next_panes::PanesView>, String, String)>,
+    /// EXT-197: a form's Sign in yourself under way (secret_form.rs), through its pane beside the thread to its Save
+    pub signing: Option<secret_form::Signing>,
     /// VEL-105 step 6: a profile's Edit description, its sheet waiting for the frame (profile_sheets.rs)
     words_wanted: Option<profile_sheets::Wanted>,
     window_id: WindowId,
@@ -461,6 +466,7 @@ impl Root {
             forms_gone: vec![],
             secrets_storing: vec![],
             credential_for: None,
+            signing: None,
             words_wanted: None,
             window_id: window.window_handle().window_id(),
             traces: None,
@@ -1489,6 +1495,15 @@ impl Root {
     /// list.*, post.*) are taken only while that place has the keys, never while you type. True: it was ours.
     pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.last_key = Instant::now();
+        // EXT-197: Sign in yourself's Save (⌘S), from the page beside the form too, whoever has the keys
+        if self.signing.is_some() && Stroke::from_gpui(ks).is_some_and(|s| self.keys.keys("form.save_sign_in").iter().any(|t| t.single() == Some(&s))) {
+            return self.save_sign_in(cx);
+        }
+        // and Esc puts the pane away and brings the form back as it was
+        if self.signing.as_ref().is_some_and(|g| g.opened) && ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 {
+            self.cancel_sign_in(window, cx);
+            return true;
+        }
         // dd-panes (VEL-103): a screen pane's Mac has the keys: every key is the Mac's, as Swift's PanelKeys hands them to
         // its surface first; the Control key (⌃⌘R) gives them back (Esc twice is the surface's own)
         if let Some(v) = self.controlling_panes(window, cx) {

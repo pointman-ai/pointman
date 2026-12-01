@@ -8,8 +8,11 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AppContext, Context, Focusable, WeakEntity, Window};
-use next_board::ext_forms::ExtensionForm;
+use std::time::Duration;
+
+use gpui::{AppContext, Context, Entity, Focusable, WeakEntity, Window};
+use next_board::agents_writes::{FormSignIn, SAVE, start_page};
+use next_board::ext_forms::{ExtensionForm, OpenRows};
 use next_board::vault::handles;
 use next_ui::text_input::TextInput;
 
@@ -26,6 +29,77 @@ pub struct Asked {
     pub form: Option<ExtensionForm>,
     /// the label a pane's credential block gave, filled in
     pub label: Option<String>,
+    /// EXT-197: an open form's rows (MB-926): their names and whether each is shown; the values stay in the fields
+    pub rows: Option<OpenRows>,
+    /// an open form that signs in: Sign in yourself's side shown (else Enter values'), which it opens on
+    pub yourself: bool,
+}
+
+/// EXT-197: Sign in yourself under way (EXT-156): the form and label it signs in, the thread it came from, and whether
+/// its pane has opened beside it.
+pub struct Signing {
+    pub form: ExtensionForm,
+    pub label: String,
+    pub thread: Option<String>,
+    pub tile: Option<next_panes::tiles::TileId>,
+    pub opened: bool,
+}
+
+/// What Sign in yourself says under its button, as Swift's SignInSection: where it's got to, or what it does.
+pub fn sign_in_line(f: &ExtensionForm, now: Option<&FormSignIn>) -> String {
+    match now.map(|s| s.state.as_str()) {
+        Some("starting") | Some("") => format!("Opening a browser on {}\u{2026}", f.machine),
+        Some("code") if now.is_some_and(FormSignIn::in_pane) => "Sign in on the page beside this form, codes and emailed links too, then \u{2318}S saves it.".into(),
+        Some("storing") | Some("done") => format!("{} is storing it in the vault\u{2026}", f.machine),
+        _ => "You sign in in a browser beside this; Save keeps the session.".into(),
+    }
+}
+
+impl Asked {
+    /// The fields shown, in the order they're drawn (Tab's): the label, then Sign in yourself's page or the values (an
+    /// open form's rows, a name then its value), then who else may use it.
+    pub fn shown(&self) -> Vec<usize> {
+        let Some((label, first, who)) = self.fields() else { return vec![] };
+        let middle: Vec<usize> = match self.page() {
+            Some(page) if self.yourself => vec![page],
+            _ => (first..who).collect(),
+        };
+        label.into_iter().chain(middle).chain([who]).collect()
+    }
+
+    /// Sign in yourself's page field (EXT-156), after who else may use it: an open form that signs in has one.
+    pub fn page(&self) -> Option<usize> {
+        self.form.as_ref().filter(|f| f.form.open && f.form.sign_in)?;
+        self.fields().map(|(_, _, who)| who + 1)
+    }
+
+    /// Which of its fields is which: the label's, the value's (an open form's first row's name), and who else may use
+    /// it. An open form has a name and a value for each row between them.
+    pub fn fields(&self) -> Option<(Option<usize>, usize, usize)> {
+        let f = self.form.as_ref()?;
+        let Some(rows) = &self.rows else { return Some(credential_fields(f)) };
+        let first = usize::from(f.form.asks_label());
+        Some((f.form.asks_label().then_some(0), first, first + 2 * rows.rows.len()))
+    }
+
+    /// The label typed (`v`: the sheet's values), else the one it came with.
+    pub fn label(&self, v: &[String]) -> String {
+        let typed = self.fields().and_then(|(l, _, _)| l).and_then(|i| v.get(i)).map(|l| l.trim().to_lowercase());
+        typed.or_else(|| self.label.clone()).unwrap_or_default()
+    }
+
+    /// An open form's rows with what's typed in them, to check and store.
+    pub fn typed(&self, v: &[String]) -> Option<OpenRows> {
+        let (rows, (_, first, _)) = (self.rows.as_ref()?, self.fields()?);
+        let at = |i: usize| v.get(i).cloned().unwrap_or_default();
+        Some(rows.typed(&(0..rows.rows.len()).map(|r| (at(first + 2 * r), at(first + 2 * r + 1))).collect::<Vec<_>>()))
+    }
+
+    /// The row field `at` is in, and whether it's the value.
+    pub fn row_of(&self, at: usize) -> Option<(usize, bool)> {
+        let (rows, (_, first, _)) = (self.rows.as_ref()?, self.fields()?);
+        (at >= first && at < first + 2 * rows.rows.len()).then(|| ((at - first) / 2, (at - first) % 2 == 1))
+    }
 }
 
 /// Which of a credential sheet's fields is which: the label's (when its item asks for one), the value's, and who else
@@ -48,7 +122,275 @@ pub fn credential_footnote(f: &ExtensionForm, label: &str) -> String {
     )
 }
 
+/// An open form's row's fields (EXT-197): its name, and its value, drawn as dots unless it's shown.
+fn open_row(r: &next_board::ext_forms::OpenRow, cx: &mut Context<Root>) -> [Entity<TextInput>; 2] {
+    let name = cx.new(|cx| TextInput::new(cx, "Name, like URL").plain().prompt(next_reply::looks::prompt));
+    name.update(cx, |t, cx| t.set_text(&r.name, cx));
+    let placeholder = r.title.clone().unwrap_or_else(|| "Value".into());
+    let value = cx.new(|cx| {
+        let t = TextInput::new(cx, &placeholder).plain().prompt(next_reply::looks::prompt);
+        if r.plain { t } else { t.masked() }
+    });
+    [name, value]
+}
+
 impl Root {
+    /// ⌥⌘A (form.add_value, EXT-197): a new value at the end of an open form, hidden, the keys in its name.
+    pub(crate) fn add_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let a = self.sheet.as_ref().and_then(|s| s.secret.as_ref()).filter(|a| !a.busy);
+        let Some((_, _, who)) = a.filter(|a| a.rows.as_ref().is_some_and(OpenRows::can_add)).and_then(Asked::fields) else { return };
+        let row = open_row(&Default::default(), cx);
+        let Some(s) = self.sheet.as_mut() else { return };
+        if let Some(rows) = s.secret.as_mut().and_then(|a| a.rows.as_mut()) {
+            rows.add();
+        }
+        s.fields.splice(who..who, row);
+        self.sheet_field(who, window, cx);
+    }
+
+    /// ⇧⌘. (form.show_value): the value with the keys shown as it's typed, so agents may see it, or hidden again.
+    pub(crate) fn toggle_value(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.sheet.as_mut() else { return };
+        let at = s.at;
+        let Some(a) = s.secret.as_mut() else { return };
+        let (Some((r, _)), Some((_, first, _))) = (a.row_of(at), a.fields()) else { return };
+        let Some(rows) = a.rows.as_mut() else { return };
+        rows.toggle(r);
+        let hidden = !rows.rows[r].plain;
+        if let Some(f) = s.fields.get(first + 2 * r + 1) {
+            f.update(cx, |t, cx| t.set_masked(hidden, cx));
+        }
+        cx.notify();
+    }
+
+    /// ⇧⌘⌫ (form.remove_value): the value with the keys taken away, its words with it, unless it's a required one or the
+    /// last; the keys go on to the next.
+    pub(crate) fn remove_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.sheet.as_mut() else { return };
+        let at = s.at;
+        let Some(a) = s.secret.as_mut().filter(|a| !a.busy) else { return };
+        let (Some((r, _)), Some((_, first, _))) = (a.row_of(at), a.fields()) else { return };
+        let Some(rows) = a.rows.as_mut().filter(|rows| rows.rows.len() > 1) else { return };
+        if !rows.remove(r) {
+            return;
+        }
+        let gone: Vec<_> = s.fields.drain(first + 2 * r..first + 2 * r + 2).collect();
+        for f in gone {
+            f.update(cx, |t, cx| t.set_text("", cx));
+        }
+        self.sheet_field(first + 2 * r, window, cx);
+    }
+
+    /// Sign in yourself (EXT-156, Swift's SignInSection): the form's extension opens the Sign-in page in a browser of its
+    /// own on the form's machine; its pane opens beside the thread once core says which (`follow_signing`), and ⌘S saves.
+    pub(crate) fn sign_in_yourself(&mut self, cx: &mut Context<Self>) {
+        let v = self.sheet_values(cx);
+        let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.clone()) else { return };
+        let (Some(f), Some(page)) = (a.form.clone(), a.page()) else { return };
+        let going = self.signing.is_some() && self.board.borrow().form_sign_in().is_some_and(|s| s.is_ok_and(|s| !s.finished()));
+        if a.busy || going {
+            return;
+        }
+        let label = a.label(&v);
+        let start = start_page(v.get(page).map(String::as_str).unwrap_or_default());
+        let started = if !f.form.label_ok(&label) {
+            Err(if label.is_empty() { "It needs a label, like work.".to_string() } else { f.form.label_rule().into() })
+        } else if start.is_none() {
+            Err("The sign-in page is an https:// link.".into())
+        } else {
+            self.board.borrow_mut().start_form_sign_in(&f.ext, &f.machine, &f.form.id, &label, start.as_deref())
+        };
+        match started {
+            Ok(()) => {
+                if let Some(s) = self.sheet.as_mut() {
+                    s.error = None;
+                }
+                self.signing = Some(Signing { form: f, label, thread: a.thread, tile: None, opened: false });
+                self.poll_signing(cx);
+            }
+            Err(why) => {
+                if let Some(s) = self.sheet.as_mut() {
+                    s.error = Some(why);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Core's state for the sign-in each second, until it's done or failed (Swift's `follow`).
+    fn poll_signing(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let going = this.update(cx, |r, cx| {
+                    let now = r.signing.as_ref().and_then(|_| r.board.borrow().form_sign_in());
+                    if let Some(Ok(s)) = now.filter(|s| s.as_ref().is_ok_and(|s| !s.finished() && !s.id.is_empty())) {
+                        r.board.borrow_mut().follow_form_sign_in(&s.id);
+                        cx.notify();
+                    }
+                    r.signing.is_some()
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// ⌘1 and ⌘2, or a click on the choice: Sign in yourself's side, or Enter values', the keys in its first field.
+    pub(crate) fn credential_side(&mut self, yourself: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = self.sheet.as_mut().and_then(|s| s.secret.as_mut()).filter(|a| a.page().is_some() && !a.busy) else { return };
+        a.yourself = yourself;
+        let shown = a.shown();
+        // past the label, which both sides have
+        let at = shown.get(usize::from(a.fields().is_some_and(|f| f.0.is_some()))).copied().unwrap_or_default();
+        self.sheet_field(at, window, cx);
+    }
+
+    /// Esc, or the pane's bar's Cancel, while you sign in there: the pane goes and the form comes back as it was.
+    pub(crate) fn cancel_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sg) = self.signing.take() else { return };
+        if sg.tile.is_some() {
+            self.close_panel(sg.tile, window, cx);
+        }
+        self.status.clear();
+        if let Some(s) = self.sheet.as_mut() {
+            s.aside = false;
+            let at = s.at;
+            self.sheet_field(at, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The bar over Sign in yourself's pane (its panel `tile`), while you sign in there: what's happening, Save (⌘S) and
+    /// Cancel (Esc).
+    pub(crate) fn sign_in_bar(&self, tile: next_panes::tiles::TileId, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use gpui::{div, prelude::*};
+        use next_theme::tokens::{Radius, Space, TypeStyle, pt};
+        let sg = self.signing.as_ref().filter(|g| g.tile == Some(tile))?;
+        let p = next_theme::palette(cx).clone();
+        let what = format!("Signing in for the {} {}", sg.label, sg.form.form.title.to_lowercase());
+        let button = |id: &'static str, words: &'static str, key: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .flex()
+                .gap(pt(Space::XS))
+                .px(pt(10.))
+                .py(pt(3.))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .text_size(TypeStyle::Callout.rems())
+                .when(primary, |d| d.bg(p.highlight).text_color(p.top))
+                .when(!primary, |d| d.bg(next_reply::looks::control_fill(&p)).text_color(p.text))
+                .child(words)
+                .child(div().opacity(0.7).child(key))
+        };
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(pt(Space::S))
+            .px(pt(Space::M))
+            .py(pt(Space::S))
+            .bg(next_reply::looks::sheet_fill(&p))
+            .child(div().flex_1().min_w_0().truncate().text_size(TypeStyle::Callout.rems()).child(what))
+            .child(button("sign-in-cancel", "Cancel", "esc", false).on_click(cx.listener(|r, _, window, cx| r.cancel_sign_in(window, cx))))
+            .child(button("sign-in-save", "Save", "\u{2318}S", true).on_click(cx.listener(|r, _, _, cx| {
+                r.save_sign_in(cx);
+            })));
+        Some(bar.into_any_element())
+    }
+
+    /// ⌘S (form.save_sign_in): once you've signed in on the page beside the form, that session kept as the login. False:
+    /// no sign-in waits for it, and the key goes on.
+    pub(crate) fn save_sign_in(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = self.board.borrow().form_sign_in();
+        let Some(Ok(now)) = now.filter(|s| s.as_ref().is_ok_and(FormSignIn::in_pane)) else { return false };
+        self.status = match self.board.borrow_mut().answer_form_sign_in(&now.id, SAVE) {
+            Ok(()) => "Saving the sign-in\u{2026}".into(),
+            Err(why) => why,
+        };
+        cx.notify();
+        true
+    }
+
+    /// Each frame: where Sign in yourself has got to. Its pane opens beside the thread (the form steps aside, so you can
+    /// sign in there); done, the pane goes and the status says what's in the vault; turned down or failed, it says why.
+    fn follow_signing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sg) = self.signing.as_ref() else { return };
+        let Some(now) = self.board.borrow().form_sign_in() else { return };
+        let (form, thread, item) = (sg.form.clone(), sg.thread.clone(), sg.form.form.name(&sg.label));
+        let now = match now {
+            Ok(now) => now,
+            Err(why) => {
+                self.signing = None;
+                match self.sheet.as_mut() {
+                    Some(s) => s.error = Some(why),
+                    None => self.status = why,
+                }
+                return cx.notify();
+            }
+        };
+        if now.in_pane() && !sg.opened {
+            if let Some(spec) = now.pane_spec(&form.ext, &form.machine) {
+                // the form steps aside, kept as it is for Cancel; the keys go to the window, and so to the pane
+                if let Some(s) = self.sheet.as_mut() {
+                    s.aside = true;
+                }
+                let tile = self.open_pane_panel(&spec, thread.as_deref(), window, cx);
+                window.focus(&self.focus);
+                if let Some(sg) = self.signing.as_mut() {
+                    (sg.tile, sg.opened) = (tile, true);
+                }
+                self.status = format!("Sign in on the page beside, then \u{2318}S saves it as {item}");
+                cx.notify();
+            }
+        }
+        if let Some(why) = now.problem.clone().filter(|p| *p != self.status) {
+            self.status = why;
+            cx.notify();
+        }
+        if !now.finished() {
+            return;
+        }
+        let tile = self.signing.take().and_then(|sg| sg.tile);
+        if tile.is_some() {
+            self.close_panel(tile, window, cx);
+        }
+        // the form comes back: saved (its typed values go, the session's kept in their place), or saying why not
+        let said = if now.state == "done" {
+            let v = now.version.map(|v| format!(" v{v}")).unwrap_or_default();
+            let note = now.note.map(|n| format!(". {n}")).unwrap_or_default();
+            Ok(format!("Signed in: {}{v} is in the vault{note}", now.item.unwrap_or(item)))
+        } else {
+            Err(now.error.unwrap_or_else(|| "The sign-in didn't finish.".into()))
+        };
+        if let Ok(done) = &said {
+            self.status = done.clone();
+            let fields = self.sheet.as_ref().map(|s| s.fields.clone()).unwrap_or_default();
+            for f in fields {
+                f.update(cx, |f, cx| f.set_text("", cx));
+            }
+        }
+        match self.sheet.as_mut() {
+            Some(s) => {
+                s.aside = false;
+                match said {
+                    Ok(done) => (s.saved, s.error) = (Some(done), None),
+                    Err(why) => s.error = Some(why),
+                }
+                let at = s.at;
+                self.sheet_field(at, window, cx);
+            }
+            None => {
+                if let Err(why) = said {
+                    self.status = why;
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// VEL-103: an extension's credential form (a pane's credential block's Add, or Machines' Fix): the sheet opens in
     /// the next frame; once it's stored, the pane that asked, if one did (`pane`: its view, the pane's id and the
     /// block's), sends its extension `tap "added"`.
@@ -72,6 +414,13 @@ impl Root {
         }
         // a credential's fields as its form wants them: a label only when its item has one, the value under its
         // placeholder, then who else may use it
+        let mut asked = asked;
+        // EXT-197: an open form starts from its rows (MB-926), one to name when it has none
+        if let Some(f) = asked.form.as_ref().filter(|f| f.form.open) {
+            asked.rows = Some(OpenRows::new(&f.form.fields));
+            // it opens on Sign in yourself: that way works for codes, SSO and passwords alike
+            asked.yourself = f.form.sign_in;
+        }
         let fields = asked.form.as_ref().map(|f| {
             let mut out = vec![];
             if f.form.asks_label() {
@@ -81,10 +430,29 @@ impl Root {
                 }
                 out.push(l);
             }
-            let placeholder = f.form.placeholder.clone().unwrap_or_else(|| "Value".into());
-            out.push(cx.new(|cx| TextInput::new(cx, &placeholder).plain().prompt(next_reply::looks::prompt).masked()));
+            match &asked.rows {
+                Some(rows) => {
+                    for r in &rows.rows {
+                        out.extend(open_row(r, cx));
+                    }
+                }
+                None => {
+                    let placeholder = f.form.placeholder.clone().unwrap_or_else(|| "Value".into());
+                    out.push(cx.new(|cx| TextInput::new(cx, &placeholder).plain().prompt(next_reply::looks::prompt).masked()));
+                }
+            }
             out.push(cx.new(|cx| TextInput::new(cx, "@handles, e.g. @boardsmith").plain().prompt(next_reply::looks::prompt)));
-            let at = if f.form.asks_label() && asked.label.is_none() { 0 } else { credential_fields(f).1 };
+            if asked.page().is_some() {
+                out.push(cx.new(|cx| TextInput::new(cx, "Sign-in page, https://\u{2026}").plain().prompt(next_reply::looks::prompt)));
+            }
+            let first = asked.fields().map(|(_, v, _)| v).unwrap_or_default();
+            // a required first row's name is set: on to its value; signing in yourself, on to its page
+            let named = asked.rows.as_ref().and_then(|r| r.rows.first()).is_some_and(|r| r.fixed);
+            let at = match asked.page().filter(|_| asked.yourself) {
+                _ if f.form.asks_label() && asked.label.is_none() => 0,
+                Some(page) => page,
+                None => first + usize::from(named),
+            };
             (out, at)
         });
         if let Some(s) = self.sheet.as_mut() {
@@ -98,30 +466,51 @@ impl Root {
         cx.notify();
     }
 
-    /// A credential sheet's Add will do: not waiting, a label its form takes, and a value that fits its pattern.
+    /// A credential sheet's Add will do: not waiting, a label its form takes, and a value that fits its pattern (an
+    /// open form's rows ready to store).
     pub(crate) fn credential_ready(&self, v: &[String]) -> bool {
+        // signed in already: Done
+        if self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) {
+            return true;
+        }
         let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.as_ref()) else { return false };
+        // Sign in yourself's side: a label it takes and an https page, and no sign-in under way
+        if let Some(page) = a.page().filter(|_| a.yourself) {
+            let going = self.signing.is_some() && self.board.borrow().form_sign_in().is_some_and(|s| s.is_ok_and(|s| !s.finished()));
+            let label_ok = a.form.as_ref().is_some_and(|f| f.form.label_ok(&a.label(v)));
+            return !going && label_ok && start_page(v.get(page).map(String::as_str).unwrap_or_default()).is_some();
+        }
         let Some(f) = a.form.as_ref() else { return false };
-        let (label_ix, value_ix, _) = credential_fields(f);
-        let label = label_ix.and_then(|i| v.get(i)).map(|l| l.trim().to_lowercase()).or_else(|| a.label.clone()).unwrap_or_default();
-        let value = v.get(value_ix).map(String::as_str).unwrap_or_default();
-        !a.busy && f.form.label_ok(&label) && f.form.accepts(value)
+        let filled = match a.typed(v) {
+            Some(rows) => rows.ready(),
+            None => f.form.accepts(v.get(credential_fields(f).1).map(String::as_str).unwrap_or_default()),
+        };
+        !a.busy && f.form.label_ok(&a.label(v)) && filled
     }
 
     /// Add: the credential's draft (its vault name from the label), sealed here and sent; the form waits for core's
     /// answer (`follow_secrets`). A label or value that won't do says why and sends nothing.
-    pub(crate) fn credential_go(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn credential_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) {
+            return self.close_sheet(window, cx);
+        }
+        if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.yourself && a.page().is_some()) {
+            return self.sign_in_yourself(cx);
+        }
         let v = self.sheet_values(cx);
         let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.clone()) else { return };
         let Some(f) = a.form.clone() else { return };
         if a.busy {
             return;
         }
-        let (label_ix, value_ix, who_ix) = credential_fields(&f);
-        let label = label_ix.and_then(|i| v.get(i)).map(|l| l.trim().to_lowercase()).or_else(|| a.label.clone()).unwrap_or_default();
-        let value = v.get(value_ix).cloned().unwrap_or_default();
+        let Some((_, value_ix, who_ix)) = a.fields() else { return };
+        let label = a.label(&v);
         let access = handles(v.get(who_ix).map(String::as_str).unwrap_or_default());
-        let draft = match f.draft(&label, &value, access, a.thread.clone()) {
+        let draft = match a.typed(&v) {
+            Some(rows) => f.open_draft(&label, &rows, access, a.thread.clone()),
+            None => f.draft(&label, v.get(value_ix).map(String::as_str).unwrap_or_default(), access, a.thread.clone()),
+        };
+        let draft = match draft {
             Ok(d) => d,
             Err(why) => {
                 if let Some(s) = self.sheet.as_mut() {
@@ -174,10 +563,17 @@ impl Root {
                 field.update(cx, |t, cx| t.set_text(&v, cx));
             }
         }
+        // EXT-197: a form's verb (`/browser add spacesheep`): its extension's form, the label typed after it filled in
+        if let Some((form, label, thread)) = boxes.iter().find_map(|b| b.update(cx, |r, _| r.take_form_wanted())) {
+            let thread = Some(thread).filter(|t| !t.is_empty()).or_else(|| self.current_thread());
+            self.open_secret_form(Asked { name: form.form.item.clone(), thread, form: Some(form), label, ..Default::default() }, window, cx);
+        }
         if let Some(a) = self.secret_wanted.take() {
             self.open_secret_form(a, window, cx);
         }
         self.follow_forms(window, cx);
+        self.follow_signing(window, cx);
+        self.follow_picks(window, cx);
         // VEL-105: only the answers to this window's own stores (a secret's and a credential's); Settings' New Secret…
         // takes its own (mcp_form.rs)
         let done = {

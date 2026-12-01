@@ -5557,3 +5557,165 @@ fn g_read_approval_card(cx: &mut TestAppContext) {
     assert_eq!(s.fixture.borrow().approvals.decided.last(), Some(&(rules::FIXTURE_UPGRADE.to_string(), false)), "⌫ denies it");
     assert_eq!(s.fixture.borrow().approvals.checks.len(), 1, "with no check");
 }
+
+/// extform (Next's own, EXT-197): `/browser add spacesheep` and Return in the reply box opens browser's test login,
+/// posting nothing, its label spacesheep, on Sign in yourself with the keys in its Sign-in page; ⌘2 is Enter values, the
+/// keys in its first value's name. An open form (MB-926): Return goes on from a name to its value, ⇧⌘. shows or hides the value, ⌥⌘A adds one (hidden, the keys in its name), ⇧⌘⌫ takes one
+/// away; Return stores the values as browser.spacesheep's record, none of them said to core
+#[gpui::test]
+fn g_extform_a_form_verb_opens_its_open_form(cx: &mut TestAppContext) {
+    use pointman_next::root::sheets::{A_SHEET, field_node};
+    let mut s = harness::open(cx);
+    s.a_channel();
+    s.press("opt+cmd+r");
+    s.type_text("/browser add spacesheep");
+    s.press("enter");
+    let acts = |s: &harness::Smoke| s.fixture.borrow().acts().to_vec();
+    assert!(!acts(&s).iter().any(|a| a.starts_with("CreatePost")), "nothing posted: {:?}", acts(&s));
+    assert_eq!(s.reply_text(), "", "the box empties");
+    let node = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).map(|(_, n)| n);
+    let said = |s: &mut harness::Smoke, id: u64| node(s, id).map(|n| (n.role(), n.label().unwrap_or_default().to_string(), n.value().unwrap_or_default().to_string()));
+    assert_eq!(s.read(|r| r.sheet_title()), "Add a Test login", "browser's form");
+    assert_eq!(said(&mut s, field_node(0)), Some((Role::TextInput, "Label".into(), "spacesheep".into())), "the label filled in");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(4), "on Sign in yourself, the keys in its Sign-in page");
+    assert!(node(&mut s, A_SHEET).is_some());
+    assert_eq!(said(&mut s, field_node(1)), None, "Enter values' fields aren't shown");
+    s.press("cmd+2");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(1), "⌘2: Enter values, the keys in the first value's name");
+    assert_eq!(said(&mut s, field_node(4)), None, "and the Sign-in page isn't shown");
+
+    // a value named and typed, shown; a second, hidden
+    s.type_text("url");
+    s.press("enter");
+    s.type_text("https://spacesheep.dev");
+    assert_eq!(said(&mut s, field_node(2)).map(|n| (n.0, n.1)), Some((Role::PasswordInput, "URL".into())), "hidden to start with, said by its name");
+    s.press("shift+cmd+.");
+    assert_eq!(said(&mut s, field_node(2)), Some((Role::TextInput, "URL".into(), "https://spacesheep.dev".into())), "⇧⌘. shows it");
+    s.press("opt+cmd+a");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| (s.fields.len(), s.at))), Some((7, 3)), "a new row, the keys in its name (Sign-in page last)");
+    s.type_text("password");
+    s.press("enter");
+    s.type_text("hunter 2");
+    assert_eq!(said(&mut s, field_node(4)), Some((Role::PasswordInput, "PASSWORD".into(), "••••••••".into())), "a hidden one is dots");
+
+    // a third, taken away again; then Return stores it
+    s.press("opt+cmd+a");
+    s.type_text("extra");
+    s.press("shift+cmd+delete");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.fields.len())), Some(7), "⇧⌘⌫ takes it away");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(5), "the keys go on to who else may use it");
+    assert!(s.update(|r, cx| r.sheet_can_go(cx)), "ready to add");
+    s.press("enter");
+    let last = acts(&s).last().cloned();
+    assert_eq!(last.as_deref(), Some("StoreSecret browser.spacesheep vars URL,PASSWORD"), "one record, its values by name");
+    assert!(!acts(&s).iter().any(|a| a.contains("hunter")), "core never hears a value");
+    assert!(node(&mut s, A_SHEET).is_none(), "the sheet goes");
+}
+
+/// extform (Next's own, EXT-197): Sign in yourself from `/browser add spacesheep`'s form, by keys. It opens on its
+/// Sign-in page; Return there asks core to sign browser's login in on its machine at that page (CreateSignIn),
+/// whose pane opens beside the thread with a bar over it (Cancel, Save) as the form steps aside. Esc puts the pane away
+/// and brings the form back as it was, as closing its panel does; started again, ⌘S saves the session there (AnswerSignIn "save"), the pane goes
+/// and the form comes back saying what's in the vault, Return its Done. A page that isn't https starts nothing
+#[gpui::test]
+fn g_extform_sign_in_yourself_by_keys(cx: &mut TestAppContext) {
+    use pointman_next::root::sheets::field_node;
+    let mut s = harness::open(cx);
+    s.a_channel();
+    s.press("opt+cmd+r");
+    s.type_text("/browser add spacesheep");
+    s.press("enter");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| (s.at, s.fields.len()))), Some((4, 5)), "it opens on Sign in yourself, the keys in its page");
+    s.press("shift+tab");
+    s.press("tab");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(4), "Tab goes round the fields shown (Label, Sign-in page, who else)");
+    let named = s.nodes().into_iter().find(|(i, _)| *i == field_node(4)).and_then(|(_, n)| n.label().map(String::from));
+    assert_eq!(named.as_deref(), Some("Sign-in page"));
+    let form_acts = |s: &harness::Smoke| s.fixture.borrow().agents.form_acts.clone();
+    s.type_text("http://spacesheep.dev");
+    s.press("enter");
+    assert!(form_acts(&s).is_empty(), "not https: nothing starts");
+    assert_eq!(s.read(|r| r.sheet.as_ref().and_then(|s| s.error.clone())).as_deref(), Some("The sign-in page is an https:// link."));
+    s.press("cmd+a");
+    s.type_text("https://spacesheep.dev/login");
+    s.press("enter");
+    s.draw();
+    assert_eq!(form_acts(&s), ["CreateSignIn browser/login spacesheep on mac-m4 at https://spacesheep.dev/login"]);
+    let aside = |s: &mut harness::Smoke| s.read(|r| r.sheet.as_ref().map(|s| s.aside));
+    assert_eq!(aside(&mut s), Some(true), "the form steps aside, kept");
+    assert_eq!(s.read(|r| r.signing.as_ref().map(|g| (g.opened, g.tile.is_some()))), Some((true, true)), "its pane opens beside the thread");
+    let panels = s.panels().len();
+    // Esc: the pane goes, the form's back as it was
+    s.press("escape");
+    assert_eq!((aside(&mut s), s.read(|r| r.signing.is_none()), s.panels().len()), (Some(false), true, panels - 1), "Esc cancels");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(4), "the keys back in the Sign-in page");
+    s.press("enter");
+    s.draw();
+    assert_eq!(aside(&mut s), Some(true), "started again");
+    // its panel closed any other way: Cancel too
+    close_focused_panel(&mut s);
+    assert_eq!((aside(&mut s), s.read(|r| r.signing.is_none()), s.panels().len()), (Some(false), true, panels - 1), "closing its pane cancels");
+    s.press("enter");
+    s.draw();
+    assert_eq!(aside(&mut s), Some(true), "and again");
+    s.press("cmd+s");
+    s.draw();
+    assert_eq!(form_acts(&s).last().map(String::as_str), Some("AnswerSignIn sgn_1 save"), "⌘S saves the session");
+    assert!(s.read(|r| r.signing.is_none()), "done");
+    assert_eq!(s.panels().len(), panels - 1, "its pane goes");
+    let saved = s.read(|r| r.sheet.as_ref().map(|s| (s.aside, s.saved.clone())));
+    assert_eq!(saved, Some((false, Some("Signed in: browser.spacesheep v1 is in the vault".into()))), "the form's back, saying so");
+    s.press("enter");
+    assert!(s.read(|r| r.sheet.is_none()), "Done");
+}
+
+/// extform (Next's own, EXT-197): an extension's command with a value missing and no machine opens the picker, the
+/// words staying in the reply box: a labelled field for each value it needs, the URL typed filled in and the keys in the
+/// Checklist (several lines: Return breaks the line), the machines online first and nixos greyed with why; ⇧Tab to the
+/// URL, ↓ picks the next machine, Return runs the whole line from the box, which empties. The machine is kept for
+/// `/browser test`, picked again next time; Esc sends nothing
+#[gpui::test]
+fn g_extform_picker_by_keys(cx: &mut TestAppContext) {
+    use pointman_next::root::sheets::{A_SHEET_ROW0, Kind, field_node};
+    let mut s = harness::open(cx);
+    let _ = std::fs::remove_file(next_theme::settings::path().with_file_name("machine-picks.json"));
+    s.a_channel();
+    s.press("opt+cmd+r");
+    s.type_text("/browser test https://spacesheep.dev");
+    s.press("enter");
+    let thread = s.thread().expect("a thread");
+    let posts = |s: &mut harness::Smoke| {
+        let t = thread.clone();
+        s.read(|r| r.board.borrow().posts(&t).iter().filter(|p| next_board::post_text(p).starts_with("/browser")).count())
+    };
+    assert_eq!(posts(&mut s), 0, "nothing posted yet");
+    assert_eq!(s.reply_text(), "/browser test https://spacesheep.dev", "the words stay in the box");
+    assert_eq!(s.read(|r| (r.sheet.as_ref().map(|s| (s.kind, s.at)), r.sheet_title())), (Some((Kind::Machine, 1)), "/browser test".into()), "the keys in the checklist");
+    let field = |s: &mut harness::Smoke, i: usize| s.nodes().into_iter().find(|(id, _)| *id == field_node(i)).map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.value().unwrap_or_default().to_string()));
+    assert_eq!(field(&mut s, 0), Some(("URL".into(), "https://spacesheep.dev".into())), "labelled in words, the typed value in it");
+    assert_eq!(field(&mut s, 1), Some(("Checklist".into(), String::new())));
+    let row = |s: &mut harness::Smoke, i: u64| s.nodes().into_iter().find(|(id, _)| *id == A_SHEET_ROW0 + i).map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.is_selected()));
+    assert_eq!(row(&mut s, 0), Some(("jamess-macbook-air".into(), Some(true))), "online first, the first picked");
+    assert_eq!(row(&mut s, 1).map(|r| r.0), Some("mac-m4".into()));
+    assert!(row(&mut s, 2).is_some_and(|r| r.0.starts_with("nixos, offline")), "{:?}", row(&mut s, 2));
+    assert!(!s.update(|r, cx| r.sheet_can_go(cx)), "Run waits for the checklist");
+    s.type_text("Open the page");
+    s.press("enter");
+    s.type_text("Check the title");
+    assert_eq!(posts(&mut s), 0, "Return in the checklist breaks the line, never runs");
+    s.press("shift+tab");
+    s.press("down");
+    assert_eq!(row(&mut s, 1).and_then(|r| r.1), Some(true), "↓ picks mac-m4");
+    s.press("enter");
+    let posted = s.read(|r| r.board.borrow().posts(&thread).last().map(next_board::post_text));
+    assert_eq!(posted.as_deref(), Some("/browser test url=https://spacesheep.dev checklist=\"Open the page\nCheck the title\" mac-m4"));
+    assert_eq!((posts(&mut s), s.reply_text()), (1, String::new()), "the box sends it and empties");
+    assert!(s.read(|r| r.sheet.is_none()));
+    // next time: mac-m4 picked; Esc sends nothing and keeps the words
+    s.press("opt+cmd+r");
+    s.type_text("/browser test https://x");
+    s.press("enter");
+    assert_eq!(row(&mut s, 1).and_then(|r| r.1), Some(true), "the last one used");
+    s.press("escape");
+    assert_eq!((posts(&mut s), s.reply_text()), (1, "/browser test https://x".into()));
+}

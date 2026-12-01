@@ -154,6 +154,79 @@ impl SignIn {
     }
 }
 
+/// EXT-197: a sign-in to one of an extension's forms (MB-216; Sign in yourself, EXT-156), as core's SignIn has it and
+/// Swift's `ExtensionSignIn.State` reads it: its state (`code`, `waiting`, `done`…), the page or the extension's pane to
+/// sign in at, and what was stored.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FormSignIn {
+    pub id: String,
+    /// starting, code, waiting, open, storing, done or failed
+    pub state: String,
+    pub url: Option<String>,
+    pub prompt: Option<String>,
+    pub code: Option<String>,
+    pub error: Option<String>,
+    /// the extension's words on a done one (only the site's cookies were kept, say)
+    pub note: Option<String>,
+    pub item: Option<String>,
+    pub version: Option<i64>,
+    /// Sign in yourself: which of the extension's panes to open, and on what, in place of `url`
+    pub pane: Option<(String, serde_json::Value)>,
+    /// core turned down the last thing sent (Save), in its words; the sign-in goes on
+    pub problem: Option<String>,
+}
+
+impl FormSignIn {
+    /// From core's `signIn`.
+    pub fn of(v: &serde_json::Value) -> FormSignIn {
+        let text = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(String::from);
+        let state = v["state"].as_str().unwrap_or_default().trim_start_matches("STATE_").to_lowercase();
+        let pane = v["pane"]["open"].as_str().map(|o| (o.to_string(), v["pane"]["target"].clone()));
+        FormSignIn {
+            id: text("id").unwrap_or_default(),
+            state,
+            url: text("url"),
+            prompt: text("prompt"),
+            code: text("code"),
+            error: text("error"),
+            note: text("note"),
+            item: v["secret"]["name"].as_str().map(String::from),
+            version: v["version"].as_i64(),
+            pane,
+            problem: None,
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.state == "done" || self.state == "failed"
+    }
+
+    /// waiting for Save in the pane: the code "save" finishes it
+    pub fn in_pane(&self) -> bool {
+        self.pane.is_some() && self.state == "code"
+    }
+
+    /// The pane to open, as a layout's spec: the form's extension, on the form's machine.
+    pub fn pane_spec(&self, ext: &str, machine: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+        let (open, target) = self.pane.clone()?;
+        let target = if target.is_object() { target } else { serde_json::json!({}) };
+        let spec = serde_json::json!({"extension": ext, "open": open, "target": target, "machine": machine});
+        spec.as_object().cloned()
+    }
+}
+
+/// What Save sends as a sign-in's code (EXT-156 §3): the extension keeps its session as the value.
+pub const SAVE: &str = "save";
+
+/// The Sign-in page as Sign in yourself takes it (Swift's `ExtensionSignIn.start`): an https link with a host, without
+/// the whitespace around it.
+pub fn start_page(typed: &str) -> Option<String> {
+    let t = typed.trim();
+    let host = t.get(..8).filter(|p| p.eq_ignore_ascii_case("https://")).map(|_| &t[8..])?;
+    let host = host.split(['/', '?', '#']).next().unwrap_or_default();
+    (t.len() <= 2048 && !host.is_empty() && !t.contains(char::is_whitespace)).then(|| t.to_string())
+}
+
 pub const WAITING: &str = "Still waiting for the machine's sign-in link: try again in a moment.";
 pub const NO_LINK: &str = "The machine didn't make a sign-in link. Is its node running?";
 pub const SIGN_IN_REFUSED: &str = "Couldn't start signing in";
@@ -189,6 +262,9 @@ pub struct FixtureAgents {
     pub sign_in: Option<(String, Result<SignIn, String>)>,
     pub sign_in_as: Option<SignIn>,
     pub refuse: Option<String>,
+    /// EXT-197: a form's sign-ins and their Saves, as acts, and where the last got to
+    pub form_acts: Vec<String>,
+    pub form_sign_in: Option<Result<FormSignIn, String>>,
 }
 
 impl FixtureAgents {
@@ -211,6 +287,28 @@ impl FixtureAgents {
         self.sign_in = Some((id.to_string(), Ok(got)));
         Ok(())
     }
+
+    /// A form's Sign in yourself: browser's `signin` pane at once, waiting for Save.
+    pub fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.refuse.take() {
+            return Err(format!("{SIGN_IN_REFUSED}: {why}"));
+        }
+        self.form_acts.push(format!("CreateSignIn {ext}/{form} {label} on {machine}{}", start.map(|s| format!(" at {s}")).unwrap_or_default()));
+        let item = format!("{ext}.{label}");
+        let made = serde_json::json!({"id": "sgn_1", "state": "STATE_CODE", "secret": {"name": item}, "pane": {"open": "signin", "target": {"session": "sgn_1"}}});
+        self.form_sign_in = Some(Ok(FormSignIn::of(&made)));
+        Ok(())
+    }
+
+    /// Save: it's stored, v1.
+    pub fn answer_form_sign_in(&mut self, id: &str, code: &str) -> Result<(), String> {
+        self.form_acts.push(format!("AnswerSignIn {id} {code}"));
+        if let Some(Ok(s)) = self.form_sign_in.as_mut() {
+            s.state = "done".into();
+            s.version = Some(1);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -224,6 +322,23 @@ mod tests {
 
     /// The menu is Swift's: Add on every machine and on each it isn't on; Remove from every machine, and from each when
     /// it's on more than one; nothing for one in core, nor for someone who can't change the workspace's.
+    /// EXT-197: core's sign-in as Swift reads it; its pane as a layout's spec on the form's machine; the Sign-in page.
+    #[test]
+    fn a_forms_sign_in_reads_its_state_and_pane() {
+        let s = FormSignIn::of(&json!({"id": "sgn_4", "state": "STATE_CODE", "pane": {"open": "signin", "target": {"session": "s"}}}));
+        assert_eq!((s.id.as_str(), s.state.as_str(), s.in_pane(), s.finished()), ("sgn_4", "code", true, false));
+        assert_eq!(
+            s.pane_spec("browser", "mac-m4").map(serde_json::Value::Object),
+            Some(json!({"extension": "browser", "open": "signin", "target": {"session": "s"}, "machine": "mac-m4"}))
+        );
+        let done = FormSignIn::of(&json!({"id": "sgn_4", "state": "STATE_DONE", "secret": {"name": "browser.x"}, "version": 2, "note": "Kept cookies only"}));
+        assert_eq!((done.finished(), done.item.as_deref(), done.version, done.note.as_deref()), (true, Some("browser.x"), Some(2), Some("Kept cookies only")));
+        assert_eq!(start_page(" https://spacesheep.dev/login \n").as_deref(), Some("https://spacesheep.dev/login"));
+        assert_eq!(start_page("http://spacesheep.dev"), None, "https only");
+        assert_eq!(start_page("https://"), None, "a host");
+        assert_eq!(start_page("spacesheep.dev"), None);
+    }
+
     #[test]
     fn an_extensions_menu_adds_where_it_isnt_and_removes_where_it_is() {
         let e = ext(json!({"id": "linear", "name": "Linear", "runsIn": "RUNS_IN_NODE",

@@ -354,6 +354,37 @@ fn cases() -> Vec<Case> {
                 draw(cx);
             },
         },
+        // EXT-197: browser's open form (a value's name and the value, the Sign-in page), and the command picker
+        Case {
+            name: "an extension's open form",
+            set: |root, cx| {
+                open_thread(root, cx, "ch_28818");
+                root.update(cx, |r, cx| r.want_credential_form(next_board::ext_forms::browser(), Some("spacesheep".into()), None, cx));
+                draw(cx);
+                draw(cx);
+            },
+        },
+        Case {
+            name: "an extension's open form, Enter values",
+            set: |root, cx| {
+                open_thread(root, cx, "ch_28818");
+                root.update(cx, |r, cx| r.want_credential_form(next_board::ext_forms::browser(), Some("spacesheep".into()), None, cx));
+                draw(cx);
+                draw(cx);
+                root.update_in(cx, |r, window, cx| r.credential_side(false, window, cx));
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a command's picker",
+            set: |root, cx| {
+                open_thread(root, cx, "ch_28818");
+                let reply = root.read_with(cx, |r, _| r.reply.clone());
+                reply.update(cx, |b, cx| b.send_text("/browser test https://x", cx));
+                draw(cx);
+                draw(cx);
+            },
+        },
         Case {
             name: "New Channel",
             set: |root, cx| {
@@ -888,13 +919,16 @@ fn shown_inputs(vcx: &mut VisualTestContext, before: &HashSet<EntityId>) -> Vec<
 /// How many inputs each layout shows, so a field that stops being drawn fails here by its layout's name (VEL-193: ten
 /// layouts lost the ⌘K bar and the sweep only typed less). Several panels on a channel have the bar's button, not its
 /// field. A layout that gains or loses an input changes its number here.
-const SHOWS: [(&str, usize); 34] = [
+const SHOWS: [(&str, usize); 37] = [
     ("a thread alone", 2),
     ("a thread with a side thread open in it", 3),
     ("a thread beside a thread", 2),
     ("editing your last post", 2),
     ("an agent's form", 4),
     ("an extension's credential form", 5),
+    ("an extension's open form", 5),
+    ("an extension's open form, Enter values", 6),
+    ("a command's picker", 4),
     ("New Channel", 4),
     ("New Direct Message", 3),
     ("editing a todo", 3),

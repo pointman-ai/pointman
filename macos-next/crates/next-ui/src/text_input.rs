@@ -177,6 +177,12 @@ impl TextInput {
         self.masked
     }
 
+    /// EXT-197: an open form's value shown as it's typed, or hidden again.
+    pub fn set_masked(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.masked = on;
+        cx.notify();
+    }
+
     /// What it draws: its words, or a masked field's dots.
     pub fn shown(&self) -> SharedString {
         if self.masked { DOT.to_string().repeat(self.content.chars().count()).into() } else { self.content.clone() }
