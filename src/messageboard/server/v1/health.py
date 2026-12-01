@@ -200,6 +200,8 @@ def health_check(body: HealthCheck, w: Workspace = Depends(workspace), p=Depends
     says its node is up to date when it isn't (ttystay, thread 9175 [13210])."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests read node health")
+    if body.machine:
+        node_binding.known_machine_in(c, w.id, body.machine)        # the workspace's own (MB-1022)
     machines = [body.machine] if body.machine else [r[0] for r in c.execute(
         """SELECT mc.name FROM node_health h JOIN machines mc ON mc.id = h.machine_id WHERE h.workspace_id = ?
            ORDER BY mc.name""", (w.id,))]

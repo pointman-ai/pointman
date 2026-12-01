@@ -111,7 +111,7 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
                         (body.kind, core_db.dumps(body.params), p.handle, p.member_id,
-                         names.known_machine(c, body.machine), w.id, t,
+                         node_binding.known_machine_in(c, w.id, body.machine), w.id, t,
                          t)).fetchone()[0]
         return job_out(c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()).model_dump()
     return once(c, p, idempotency_key, make)

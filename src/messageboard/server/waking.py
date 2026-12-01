@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 
 from ..typed import jobparams
-from . import agent_moves, audit, board, db, dependencies, mcp_servers, names, otel, replies, settings, spawning
+from . import agent_moves, audit, board, db, dependencies, mcp_servers, names, node_binding, otel, replies, settings, spawning
 from .sessions import end_leases
 
 log = logging.getLogger("messageboard.waking")
@@ -280,11 +280,11 @@ def person_of(post: dict) -> str | None:
 def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None, first: int | None = None) -> int:
     """A job for the agent's node. `first`: the first post it carries (post_id), for give_back."""
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, post_id, created_at,
-                                                 updated_at)
-                           VALUES (?, ?, 'core', ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(jobparams.params(kind, params)), member_id,
-                         names.known_machine(conn, machine), first, t, t)).fetchone()[0]
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, post_id,
+                                                 created_at, updated_at)
+                           VALUES (?, ?, 'core', ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (kind, json.dumps(jobparams.params(kind, params)), member_id, names.known_machine(conn, machine),
+                         node_binding.workspace_for(conn, machine, member_id), first, t, t)).fetchone()[0]
 
 
 # where each agent's waking reads its inbox from: where it has got to. Posts given back from before that are read

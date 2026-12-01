@@ -107,3 +107,20 @@ def workspace_of_machine(conn, machine: str) -> int:
                            JOIN workspace_members w ON w.member_id = t.member_id
                            WHERE k.machine_id = ? ORDER BY w.workspace_id LIMIT 1""", (n,)).fetchone()
     return row[0] if row else 1
+
+
+def known_machine_in(conn, ws: int, name: str | None) -> int | None:
+    """names.known_machine for workspace `ws`: another workspace's machine is "no machine called X" too, as if it
+    weren't there, so a job or a check names only the caller's own machines (MB-1022)."""
+    n = names.known_machine(conn, name)
+    if n is not None and workspace_of_machine(conn, name) != ws:
+        raise names.NotFound("machine", name, f"no machine called {name}")
+    return n
+
+
+def workspace_for(conn, machine: str | None, member_id: int | None) -> int:
+    """The workspace of a job core writes for an agent or a person: the member's, so another workspace that bound the
+    same machine name first never claims it (MB-1023), else its machine's."""
+    if member_id is not None:
+        return audit.workspace_of(conn, member_id)
+    return workspace_of_machine(conn, machine) if machine else 1

@@ -781,10 +781,12 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
         blockrows.renamed(conn, mention, new, like)
         if woken_on:
             t = db.now()
-            conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
-                            VALUES ('rename_agent', ?, ?, ?, ?, ?, ?)""",
+            from .node_binding import workspace_for
+            conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
+                                                  created_at, updated_at)
+                            VALUES ('rename_agent', ?, ?, ?, ?, ?, ?, ?)""",
                          (db.dumps(jobparams.params("rename_agent", {"old": old, "new": new})), new, member_id,
-                          names.known_machine(conn, woken_on), t, t))
+                          names.known_machine(conn, woken_on), workspace_for(conn, woken_on, member_id), t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
     if given or display != m["name"]:   # a name given now is chosen when it's the handle as shown (MB-948)

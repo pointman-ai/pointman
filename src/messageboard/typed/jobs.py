@@ -6,7 +6,7 @@ from __future__ import annotations
 from jsonschema import Draft202012Validator
 from pointman.v1 import refs_pb2, jobs_pb2, jobs_service_pb2 as svc
 
-from ..server import ext_commands, names, splits
+from ..server import ext_commands, names, node_binding, splits
 from ..server.v1 import jobs as v1_jobs
 from ..server.v1.common import ApiError
 from ..server.v1.conversations import channel_row, once
@@ -95,11 +95,18 @@ def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
     problem = next(Draft202012Validator(c.params).iter_errors(params), None)
     if problem is not None:
         raise ApiError(422, "invalid_request", f"job.params: {req.job.kind}: {problem.message}")
-    where = ext_commands.machines_running(x.c, m.extension.id)
+    if req.job.HasField("machine"):
+        node_binding.known_machine_in(x.c, x.w.id, req.job.machine.name)     # another workspace's: no such (MB-1022)
+    where = mine(x, ext_commands.machines_running(x.c, m.extension.id))
     if req.job.HasField("machine") and req.job.machine.name not in where:
         raise ApiError(422, "invalid_request", f"job.machine: {req.job.machine.name} isn't running "
                                                f"{m.extension.name} right now. Machines that are: "
                                                f"{', '.join(where) or 'none'}")
+
+
+def mine(x: Call, machines: list[str]) -> list[str]:
+    """The machines of these in the caller's workspace."""
+    return [m for m in machines if node_binding.workspace_of_machine(x.c, m) == x.w.id]
 
 
 def no_channel(kind: str, schema: dict) -> str | None:
@@ -126,7 +133,7 @@ def split(req: svc.CreateJobRequest, params: dict, x: Call) -> dict:
                 if any(c.kind == req.job.kind for c in m.commands)), None)
     if ext is None:
         raise ApiError(400, "invalid_request", f"unknown kind {req.job.kind!r}: see GET /v1/extensions")
-    where = sorted(ext_commands.machines_running(x.c, ext))
+    where = sorted(mine(x, ext_commands.machines_running(x.c, ext)))
 
     def make():
         try:

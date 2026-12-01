@@ -2252,9 +2252,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 or body.kind.startswith(terminals.CORE_KINDS):     # core's own, owners only (terminals.py)
             raise HTTPException(400, f"unknown request kind {body.kind!r}")
         t = db.now()
-        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
-                              VALUES (?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (body.kind, db.dumps(body.params), p.handle, p.member_id, t, t)).fetchone()[0]
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, created_at,
+                                                    updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (body.kind, db.dumps(body.params), p.handle, p.member_id,
+                            audit.workspace_of(conn, p.member_id), t, t)).fetchone()[0]
         return request_out(conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone(), p, conn)
 
     @app.get("/api/requests")
@@ -2277,15 +2278,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/requests/claim")
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         speaks_for(conn, p, body.machine)
-        # a terminal's jobs go to a node on the stream, bound to its machine (stream.py), never by a claim
-        where, args = f"status = 'queued' AND NOT {terminals.CORE_KINDS_SQL}", []
+        # a terminal's jobs go to a node on the stream, bound to its machine (stream.py), never by a claim; and only
+        # the token's workspace's jobs, as the stream's claim (MB-1022)
+        where, args = f"status = 'queued' AND workspace_id = ? AND NOT {terminals.CORE_KINDS_SQL}", \
+            [audit.workspace_of(conn, p.member_id)]
         if body.kinds is not None:
             # kinds a stream node on this machine has taken over are its alone (docs/dev/stream.md)
             kinds = [k for k in body.kinds if k not in streams.kinds_on(body.machine)]
             if not kinds:
                 return None
             where += f" AND kind IN ({','.join('?' * len(kinds))})"
-            args = list(kinds)
+            args += kinds
         if body.machine:
             where += f" AND (machine_id IS NULL OR {names.machine_is('machine_id')})"
             args.append(body.machine)
@@ -2740,12 +2743,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 oauth.check_extension(extension)
                 t = db.now()
                 with db.transaction(c):
-                    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at,
-                                                              updated_at) VALUES ('oauth_start', ?, ?, ?, ?, ?, ?)
-                                        RETURNING id""",
+                    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
+                                                              created_at, updated_at)
+                                        VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                                      (db.dumps(jobparams.params("oauth_start", {"extension": extension, "person": p.handle,
                                                                             "started_by": p.handle})),
-                                      p.handle, p.member_id, names.known_machine(c, body.machine), t, t)).fetchone()[0]
+                                      p.handle, p.member_id, names.known_machine(c, body.machine),
+                                      audit.workspace_of(c, p.member_id), t, t)).fetchone()[0]
             finally:
                 c.close()
 

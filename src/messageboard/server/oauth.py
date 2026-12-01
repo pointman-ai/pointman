@@ -33,7 +33,7 @@ import threading
 from urllib.parse import urlsplit
 
 from ..typed import jobparams
-from . import board, db, ext_scope, finishes, mcp_servers, names, vault
+from . import audit, board, db, ext_scope, finishes, mcp_servers, names, vault
 
 log = logging.getLogger("messageboard.oauth")
 
@@ -177,11 +177,12 @@ def finish(conn, state: str, code: str, iss: str | None, member_id: int) -> dict
     if row["person_id"] != member_id:
         raise OAuthError(f"@{person['handle']} started this sign-in, so only they can finish it. Nothing was saved.")
     t = db.now()
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
-                          VALUES ('oauth_code', ?, ?, ?, ?, ?, ?) RETURNING id""",
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
+                                                updated_at) VALUES ('oauth_code', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps(jobparams.params("oauth_code", {"extension": row["extension"], "state": state,
                                                           "person": person["handle"]})),
-                        person["handle"], person["id"], names.known_machine(conn, row["machine"]), t, t)).fetchone()[0]
+                        person["handle"], person["id"], names.known_machine(conn, row["machine"]),
+                        audit.workspace_of(conn, person["id"]), t, t)).fetchone()[0]
     conn.execute("UPDATE oauth_states SET request_id = ? WHERE state_hash = ?", (rid, row["state_hash"]))
     with _lock:
         for k, v in list(_codes.items()):

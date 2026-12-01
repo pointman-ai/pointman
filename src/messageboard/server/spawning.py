@@ -46,7 +46,8 @@ import re
 import tarfile
 
 from ..typed import jobparams
-from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory, names, needs
+from . import (agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory, names, needs,
+               node_binding)
 
 log = logging.getLogger("messageboard.spawning")
 
@@ -849,11 +850,11 @@ def _take_away(conn, m, actor) -> int:
     t = db.now()
     conn.execute("UPDATE members SET despawned_at = ?, wake = 0 WHERE id = ?", (t, m["id"]))
     conn.execute("DELETE FROM tokens WHERE member_id = ?", (m["id"],))
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
-                           VALUES ('despawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
+                                                 updated_at) VALUES ('despawn', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (db.dumps(jobparams.params("despawn", {"handle": m["handle"]})), actor["handle"], actor["id"],
                          names.known_machine(conn, m["spawned_machine"]),
-                         t, t)).fetchone()[0]
+                         node_binding.workspace_for(conn, m["spawned_machine"], m["id"]), t, t)).fetchone()[0]
 
 
 def never_started(conn, member_id: int, error: str | None) -> int | None:
