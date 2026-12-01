@@ -54,11 +54,8 @@ KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "ot
 
 def request_kinds() -> set[str]:
     """The job kinds core itself takes, beside extensions' commands (node_ping: a stream node answers,
-    docs/dev/stream.md): proto/fixtures/request_kinds.json, which the Rust core reads too."""
-    for p in (Path.cwd(), Path(__file__).resolve().parents[3]):
-        if (f := p / "proto/fixtures/request_kinds.json").is_file():
-            return set(json.loads(f.read_text(encoding="utf-8")))
-    raise RuntimeError("proto/fixtures/request_kinds.json is missing: core runs from the repo or its image")
+    docs/dev/stream.md): request_kinds.json beside this file, in the package, which the Rust core reads too."""
+    return set(json.loads(Path(__file__).with_name("request_kinds.json").read_text(encoding="utf-8")))
 
 
 REQUEST_KINDS = request_kinds()

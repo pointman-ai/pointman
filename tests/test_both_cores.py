@@ -76,5 +76,5 @@ def test_every_answer_says_the_python_core_answered_it(env):  # noqa: F811
 
 
 def test_core_reads_its_own_job_kinds_from_the_file_rust_reads():
-    kinds = json.loads((REPO / "proto/fixtures/request_kinds.json").read_text())
+    kinds = json.loads((REPO / "src/messageboard/server/request_kinds.json").read_text())
     assert isinstance(kinds, list) and core_app.REQUEST_KINDS == set(kinds) and "node_ping" in kinds
