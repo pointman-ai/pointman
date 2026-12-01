@@ -449,6 +449,22 @@ async fn endpoint(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
+    // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
+    let json = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(';').next().unwrap_or("").trim().to_lowercase());
+    if json.is_some_and(|k| k == "application/json" || (k.starts_with("application/") && k.ends_with("+json"))) {
+        if let Ok(v) = serde_json::from_slice::<Value>(&body) {
+            if let Some(why) = unbounded(&v) {
+                // a whole number past u64 reads here as a float: Python, which keeps its digits, words it
+                if body.split(|b| !b.is_ascii_digit()).any(|run| run.len() >= 20) {
+                    return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                }
+                return Err(ApiError::bad(why));
+            }
+        }
+    }
     let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address).await?;
     let allowed = |c: &str| match c {
         "people" => p.caller() == 1,
@@ -522,6 +538,42 @@ async fn endpoint(
         }
     }
     Ok(r)
+}
+
+/// numbers.py `problem`: the first number in a value past ±2^53 (depth first, in the order it came), where it is and
+/// why, in Python's words.
+fn unbounded(v: &Value) -> Option<String> {
+    const MAX: f64 = 9_007_199_254_740_992.0;
+    let mut todo = vec![(v, String::new())];
+    while let Some((v, at)) = todo.pop() {
+        match v {
+            Value::Object(o) => todo.extend(o.iter().rev().map(|(k, x)| (x, format!("{at}.{k}")))),
+            Value::Array(a) => todo.extend(a.iter().enumerate().rev().map(|(i, x)| (x, format!("{at}[{i}]")))),
+            Value::Number(n)
+                if match (n.as_i64(), n.as_u64()) {
+                    (Some(i), _) => i.unsigned_abs() > 1 << 53,
+                    (_, Some(u)) => u > 1 << 53,
+                    _ => n.as_f64().is_some_and(|f| f.abs() > MAX),
+                } =>
+            {
+                // a float as Python's {x:g} writes it (always with an exponent past 2^53), a whole number in full
+                let shown = if n.is_f64() {
+                    let e = format!("{:.5e}", n.as_f64().unwrap_or_default());
+                    let (m, exp) = e.split_once('e').unwrap_or((&e, "0"));
+                    let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+                    let exp: i32 = exp.parse().unwrap_or(0);
+                    format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                } else {
+                    n.to_string()
+                };
+                let at = at.trim_start_matches('.');
+                let why = format!("{shown} is past ±2^53, the most a number may be");
+                return Some(if at.is_empty() { why } else { format!("{at}: {why}") });
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Every route of `CALLS` at its door's path (and its twin), as Python's typed/routes.py serves them.
@@ -709,6 +761,18 @@ mod tests {
     fn quotes_as_urllib_does() {
         assert_eq!(quote("avatar.webp"), "avatar.webp");
         assert_eq!(quote("My Cut v2/é.mp4"), "My%20Cut%20v2/%C3%A9.mp4");
+    }
+
+    #[test]
+    fn refuses_a_number_past_2_53_as_numbers_py_words_it() {
+        assert_eq!(unbounded(&json!({"a": [1, 9007199254740992i64]})), None);
+        let far = json!({"job": {"params": {"extension": {"ok": 1, "big": 1e20}}}});
+        assert_eq!(unbounded(&far).unwrap(), "job.params.extension.big: 1e+20 is past ±2^53, the most a number may be");
+        assert_eq!(
+            unbounded(&json!([-9007199254740993i64])).unwrap(),
+            "[0]: -9007199254740993 is past ±2^53, the most a number may be"
+        );
+        assert_eq!(unbounded(&json!(1.5e300)).unwrap(), "1.5e+300 is past ±2^53, the most a number may be");
     }
 
     #[test]

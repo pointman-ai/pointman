@@ -76,6 +76,9 @@ full method names; it stops on SIGTERM.
   `MB_SECRET` or `$MB_DATA/secret` it refuses to start.
 
 - A request that doesn't parse gets Python's status and code, in buffa's words rather than protobuf-python's.
+- Every number in a JSON body must be within ±2^53, checked before the sign-in, in numbers.py's words. A body with a
+  run of 20 or more digits goes to Python, which keeps a whole number's digits where Rust reads a float. NaN and
+  Infinity aren't JSON to Rust: a 400 that says so, where Python names the number.
 - A theme that isn't TOML gets the same line, in toml_edit's words rather than tomllib's.
 - A settings change's keys are kept in the order sent; Python's come out of a protobuf map in its own order.
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.

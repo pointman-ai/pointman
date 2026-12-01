@@ -492,7 +492,7 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
             .query_one(
                 "INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at, \
                  updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
-                &[&kind, &dumps(&params), &by, &me, &machine_id, &w.id, &t],
+                &[&kind, &crate::py::dumps(&params, true), &by, &me, &machine_id, &w.id, &t],
             )
             .await?
             .get(0),
@@ -507,7 +507,7 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
                 .query_one(
                     "INSERT INTO requests (kind, params, status, message, created_by, member_id, workspace_id, \
                      created_at, updated_at) VALUES ($1, $2, 'running', $3, $4, $5, $6, $7, $7) RETURNING id",
-                    &[&kind, &dumps(&parent), &said, &by, &me, &w.id, &t],
+                    &[&kind, &crate::py::dumps(&parent, true), &said, &by, &me, &w.id, &t],
                 )
                 .await?
                 .get(0);
@@ -523,7 +523,7 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
                 tx.execute(
                     "INSERT INTO requests (kind, params, created_by, member_id, workspace_id, parent_id, created_at, \
                      updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
-                    &[&kind, &dumps(&part), &by, &me, &w.id, &rid, &t],
+                    &[&kind, &crate::py::dumps(&part, true), &by, &me, &w.id, &rid, &t],
                 )
                 .await?;
             }
@@ -692,23 +692,6 @@ fn spec_of(frames: &[i64]) -> String {
         }
     }
     runs.join(",")
-}
-
-/// A value as core's db.dumps writes it: compact, with every character past ASCII escaped (json.dumps's ensure_ascii).
-fn dumps(v: &Value) -> String {
-    let text = serde_json::to_string(v).unwrap_or_default();
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_ascii() {
-            out.push(c);
-        } else {
-            let mut units = [0u16; 2];
-            for u in c.encode_utf16(&mut units) {
-                out.push_str(&format!("\\u{u:04x}"));
-            }
-        }
-    }
-    out
 }
 
 /// A job as /v1 answers it (v1/jobs.py `job_out`, JobOut): what a request_id keeps for its retries.

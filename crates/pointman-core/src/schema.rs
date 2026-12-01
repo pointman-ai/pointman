@@ -63,35 +63,31 @@ fn has_key(v: &Value, key: &str) -> bool {
     }
 }
 
-/// Python's repr() of a JSON value; Err for one whose repr this doesn't copy (a float in exponent form, a string with
-/// a character Python escapes).
+/// Python's repr() of a JSON value (py.rs), when its words are surely Python's: every string in it ASCII, as py.rs
+/// knows which of those Python prints as they are. Err sends the refusal to Python.
 fn repr(v: &Value) -> Result<String, ()> {
-    Ok(match v {
-        Value::Null => "None".into(),
-        Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
-        Value::Number(n) => {
-            let t = n.to_string();
-            if n.is_f64() && (t.contains(['e', 'E']) || !t.contains('.')) {
-                return Err(());
-            }
-            t
+    fn ascii(v: &Value) -> bool {
+        match v {
+            Value::String(s) => s.is_ascii(),
+            Value::Array(a) => a.iter().all(ascii),
+            Value::Object(o) => o.iter().all(|(k, x)| k.is_ascii() && ascii(x)),
+            _ => true,
         }
-        Value::String(s) => py_quote(s)?,
-        Value::Array(a) => format!("[{}]", a.iter().map(repr).collect::<Result<Vec<_>, _>>()?.join(", ")),
-        Value::Object(o) => {
-            let items: Result<Vec<String>, ()> =
-                o.iter().map(|(k, x)| Ok(format!("{}: {}", py_quote(k)?, repr(x)?))).collect();
-            format!("{{{}}}", items?.join(", "))
-        }
-    })
+    }
+    if ascii(v) {
+        Ok(crate::py::repr_value(v))
+    } else {
+        Err(())
+    }
 }
 
-/// Python's repr() of a string of printable ASCII: single quotes, unless it holds one and no double quote.
+/// Python's repr() of an ASCII string; Err for one past ASCII.
 pub fn py_quote(s: &str) -> Result<String, ()> {
-    if s.chars().any(|c| !(' '..='~').contains(&c) || c == '\\') {
-        return Err(());
+    if s.is_ascii() {
+        Ok(crate::py::repr(s))
+    } else {
+        Err(())
     }
-    Ok(if s.contains('\'') && !s.contains('"') { format!("\"{s}\"") } else { format!("'{}'", s.replace('\'', "\\'")) })
 }
 
 #[cfg(test)]
@@ -119,6 +115,7 @@ mod tests {
         assert_eq!(words(json!({"file": "it's"})), Ok(None));
         assert_eq!(words(json!({"file": 1, "x": 1})), Err(()), "two problems: Python picks the first");
         assert_eq!(words(json!({"file": {"a": "it's"}})), Ok(Some("{'a': \"it's\"} is not of type 'string'".into())));
-        assert_eq!(words(json!({"file": 1e300})), Err(()), "a float Python writes another way");
+        assert_eq!(words(json!({"file": 1e300})), Ok(Some("1e+300 is not of type 'string'".into())));
+        assert_eq!(words(json!({"file": ["é"]})), Err(()), "past ASCII: Python's words");
     }
 }
