@@ -557,6 +557,7 @@ final class PaneTraceTests: XCTestCase {
 
     /// GetTrace and ListTraces, as core answers them, read as the waterfall and the navigator's list.
     func testTracesComeFromCore() async throws {
+        defer { MachineNames.shared.forget() }      // machine_1 is mac-m4 only here
         ArchiveCore.reset()
         let api = API(baseURL: URL(string: "https://traces.test")!, token: "traces-\(UUID().uuidString)")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
