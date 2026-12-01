@@ -50,6 +50,34 @@ jobs:
           files=$(find tests -name 'test_*.py' | sort | awk -v s=${{ matrix.shard }} 'NR % 8 == s')
           uv run pytest -q -p no:warnings $files
 
+  # the Rust core (crates/pointman-core, docs/dev/rust-core.md): its own tests, then the both_cores tests again with
+  # the calls it answers sent to it (MB_TEST_CORE=rust), so a call is held to Python's tests before Caddy sends it there
+  rust-core:
+    if: github.event.deleted != true
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: cargo --version
+        working-directory: crates/pointman-core
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: crates/pointman-core -> target
+      - run: cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked
+        working-directory: crates/pointman-core
+      - name: both_cores tests, Rust answering its calls
+        env:
+          MB_TEST_CORE: rust
+          MB_CORE_RS_BIN: ${{ github.workspace }}/crates/pointman-core/target/debug/pointman-core-rs
+        run: uv run pytest -q -p no:warnings -m both_cores $(grep -l both_cores tests/test_*.py)
+
   # the commit's check, for whoever releases it: pointman/core-suite as a commit status, pending while this runs
   pending:
     if: github.event.deleted != true
@@ -64,15 +92,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   result:
-    if: always() && github.event.deleted != true && needs.suite.result != 'cancelled'   # an old head's cancelled run sets nothing
-    needs: [suite, pending]
+    if: always() && github.event.deleted != true && needs.suite.result != 'cancelled' && needs.rust-core.result != 'cancelled'   # an old head's cancelled run sets nothing
+    needs: [suite, rust-core, pending]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       statuses: write
     steps:
       - run: >
           gh api repos/${{ github.repository }}/statuses/${{ env.SHA }}
-          -f state=${{ needs.suite.result == 'success' && 'success' || 'failure' }} -f context=pointman/core-suite
+          -f state=${{ needs.suite.result == 'success' && needs.rust-core.result == 'success' && 'success' || 'failure' }} -f context=pointman/core-suite
           -f description="core suite ${{ needs.suite.result }}" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         env:
           GH_TOKEN: ${{ github.token }}

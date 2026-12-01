@@ -1,0 +1,33 @@
+//! The Rust core's server: `pointman-core-rs --database-url <url> --listen <host:port>` (or MB_DATABASE_URL and
+//! MB_RUST_LISTEN). Its first line on stdout is the address it listens on (`listening http://127.0.0.1:8788`), for
+//! the tests that start it on port 0. It stops on SIGTERM or Ctrl-C.
+
+use std::net::SocketAddr;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    pointman_types::install_registry();
+    let mut args = std::env::args().skip(1);
+    let (mut url, mut listen) = (std::env::var("MB_DATABASE_URL").ok(), std::env::var("MB_RUST_LISTEN").ok());
+    let mut pool = std::env::var("MB_DATABASE_POOL").ok().and_then(|n| n.parse().ok()).unwrap_or(8);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--database-url" => url = args.next(),
+            "--listen" => listen = args.next(),
+            "--pool" => pool = args.next().and_then(|n| n.parse().ok()).unwrap_or(pool),
+            _ => anyhow::bail!("usage: pointman-core-rs --database-url <url> --listen <host:port> [--pool <n>]"),
+        }
+    }
+    let url = url.ok_or_else(|| anyhow::anyhow!("--database-url, or MB_DATABASE_URL"))?;
+    let core = pointman_core::Core::connect(&url, pool).await?;
+    let listener = tokio::net::TcpListener::bind(listen.as_deref().unwrap_or("127.0.0.1:8788")).await?;
+    println!("listening http://{}", listener.local_addr()?);
+    let app = pointman_core::router(core).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
+            tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+        })
+        .await?;
+    Ok(())
+}

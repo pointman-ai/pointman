@@ -1,0 +1,493 @@
+//! Core's /v1 calls in Rust (MB-1017), beside the Python core on the same Postgres: each call keeps Python's path
+//! (doors), its JSON (protobuf's standard JSON through pointman-types), its sign-in and its errors, so Caddy can send it
+//! to either core. `CALLS` is what this core answers; everything else stays Python's.
+
+// an error is the rare path, and its body is built once: not worth a box on every Result
+#![allow(clippy::result_large_err)]
+
+pub mod auth;
+pub mod config;
+pub mod error;
+pub mod refs;
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{ConnectInfo, Path, Query};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, on, MethodFilter};
+use axum::Router;
+use buffa_descriptor::{FieldDescriptor, FieldKind, ScalarType, SingularKind};
+use serde_json::{json, Map, Value};
+
+use auth::{Buckets, Principal};
+use error::ApiError;
+
+type Answer = Pin<Box<dyn Future<Output = Result<Value, ApiError>> + Send>>;
+type Handler = fn(Call, Value) -> Answer;
+
+/// What this core answers, by service and method; Caddy sends only these to it (deploy/caddy/rust-calls).
+const CALLS: &[(&str, &str, Handler)] = &[("ConfigService", "GetConfig", |c, r| Box::pin(config::get_config(c, r)))];
+
+/// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
+const SCHEMA: &[(&str, &[&str])] = &[
+    ("tokens", &["id", "name", "role", "token_hash", "last_used", "member_id", "kind"]),
+    ("members", &["id", "handle", "name", "kind", "last_seen", "parent_id"]),
+    ("agent_settings", &["member_id", "harness"]),
+    ("devices", &["id", "member_id", "token_id", "name", "kind", "replaced_by"]),
+    ("person_config", &["member_id", "version", "config", "layers", "groups", "updated_at", "updated_by"]),
+];
+
+pub struct Core {
+    pub pool: deadpool_postgres::Pool,
+    buckets: Buckets,
+}
+
+/// One call's database connection and caller, with what every implementation does to its request and answer.
+pub struct Call {
+    pub db: deadpool_postgres::Object,
+    pub p: Principal,
+}
+
+impl Call {
+    /// The request as its message: refused (400) as Python's parse refuses it.
+    pub fn parse<T: serde::de::DeserializeOwned>(&self, given: Value) -> Result<T, ApiError> {
+        serde_json::from_value(given).map_err(|e| ApiError::bad(e.to_string()))
+    }
+
+    /// A broken protovalidate rule, as typed/routes.py answers it (422, each violation's field and words).
+    pub fn violation(&self, field: &str, message: &str) -> ApiError {
+        let mut e = ApiError::new(422, "invalid_request", format!("{field}: {message}"));
+        e.more.insert("violations".into(), json!([{"field": field, "message": message}]));
+        e
+    }
+
+    /// The answer as the response message `T` writes it: protobuf's standard JSON, whole numbers as integers (Python's
+    /// jsonout.as_json). Built as JSON by the call, read back through `T`, so a field the message hasn't fails here.
+    pub fn answer<T: serde::Serialize + serde::de::DeserializeOwned>(&self, built: Value) -> Result<Value, ApiError> {
+        let typed: T = serde_json::from_value(built).map_err(|e| {
+            eprintln!("answer: {e}");
+            ApiError::new(500, "internal", "core built an answer its own types refuse")
+        })?;
+        Ok(ints(serde_json::to_value(typed).unwrap_or(Value::Null)))
+    }
+}
+
+/// Members by handle, as ids and the summaries a pill draws (typed/v1bits.py members).
+pub async fn members<'a>(
+    call: &Call,
+    handles: impl Iterator<Item = &'a str>,
+) -> Result<(HashMap<String, String>, Vec<Value>), ApiError> {
+    let mut wanted: Vec<String> = handles.map(|h| h.trim_start_matches('@').to_string()).collect();
+    wanted.sort();
+    wanted.dedup();
+    if wanted.is_empty() {
+        return Ok((HashMap::new(), vec![]));
+    }
+    let rows = call
+        .db
+        .query(
+            "SELECT m.id, m.handle, m.name, m.kind, CASE WHEN m.kind = 'agent' THEN COALESCE(cs.harness, cps.harness, \
+             CASE WHEN cs.member_id IS NOT NULL OR cps.member_id IS NOT NULL THEN 'claude' END) END AS harness \
+             FROM members m LEFT JOIN agent_settings cs ON cs.member_id = m.id \
+             LEFT JOIN agent_settings cps ON cps.member_id = m.parent_id WHERE m.handle = ANY($1)",
+            &[&wanted],
+        )
+        .await?;
+    let (mut ids, mut out) = (HashMap::new(), vec![]);
+    for r in rows {
+        let (id, handle, name, kind, harness): (i64, String, String, String, Option<String>) =
+            (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4));
+        ids.insert(handle.clone(), format!("mem_{id}"));
+        let kind = match kind.as_str() {
+            "human" => Some("KIND_PERSON"),
+            "agent" => Some("KIND_AGENT"),
+            "robot" => Some("KIND_ROBOT"),
+            _ => None,
+        };
+        let shown = if name.is_empty() { handle.clone() } else { name };
+        let mut m = json!({"id": format!("mem_{id}"), "handle": handle, "name": shown, "kind": kind});
+        if let Some(h) = harness.filter(|_| kind == Some("KIND_AGENT")) {
+            m["harness"] = json!({"id": h});
+        }
+        out.push(m);
+    }
+    Ok((ids, out))
+}
+
+pub fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Seconds since the epoch as a Timestamp's JSON, cut to milliseconds as Python's /v1 cuts them (common.py iso):
+/// `2026-12-01T01:58:27.424Z`, or no fraction when it's a whole second.
+pub fn stamp(t: f64) -> String {
+    let ms = ((t * 1e6).round() as i64).div_euclid(1000);
+    let (secs, ms) = (ms.div_euclid(1000), ms.rem_euclid(1000));
+    let (days, day) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // the civil date of a day count (Howard Hinnant's days_from_civil, backwards)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let frac = if ms == 0 { String::new() } else { format!(".{ms:03}") };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{frac}Z", day / 3600, day % 3600 / 60, day % 60)
+}
+
+/// Plain JSON with its whole numbers as integers (jsonout.ints): a Value's 5.0 is 5, as Python writes it.
+pub fn ints(v: Value) -> Value {
+    match v {
+        Value::Number(n) if n.is_f64() => {
+            let f = n.as_f64().unwrap_or(0.0);
+            if f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_992.0 {
+                json!(f as i64)
+            } else {
+                Value::Number(n)
+            }
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(ints).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, ints(v))).collect()),
+        v => v,
+    }
+}
+
+/// A path or query value, given as text, as its field's JSON (typed/routes.py from_text): true or false, numbers and
+/// enums as themselves, a Ref as {"id"} when shaped as an id (job_12), else {"name"}; anything else as text, for the
+/// parse to refuse.
+fn from_text(f: &FieldDescriptor, text: &str) -> Value {
+    let pool = pointman_types::pool();
+    let kind = match f.kind() {
+        FieldKind::Singular(k) | FieldKind::List(k) => k,
+        FieldKind::Map { .. } => return text.into(),
+    };
+    match kind {
+        SingularKind::Scalar(ScalarType::Bool) => match text.to_lowercase().as_str() {
+            "true" | "1" => true.into(),
+            "false" | "0" => false.into(),
+            _ => text.into(),
+        },
+        SingularKind::Scalar(ScalarType::Int32 | ScalarType::Uint32 | ScalarType::Sint32) => {
+            text.parse::<i64>().map_or(text.into(), Value::from)
+        }
+        SingularKind::Scalar(ScalarType::Double | ScalarType::Float) => {
+            text.parse::<f64>().map_or(text.into(), Value::from)
+        }
+        SingularKind::Enum(e) => {
+            let e = pool.enumeration(e);
+            let short = e.full_name().rsplit('.').next().unwrap_or("");
+            let prefix = format!("{}_", pointman_client::doors::snake(short).to_uppercase());
+            let names: Vec<&str> = e.values().iter().map(|v| v.name()).collect();
+            let upper = format!("{prefix}{}", text.to_uppercase());
+            if names.contains(&upper.as_str()) && !names.contains(&text) {
+                upper.into()
+            } else {
+                text.into()
+            }
+        }
+        SingularKind::Message(m) => {
+            let named = pool.message(m).fields().iter().any(|f| f.name() == "name");
+            let shaped = text.split_once('_').is_some_and(|(a, b)| {
+                !a.is_empty()
+                    && a.bytes().all(|c| c.is_ascii_lowercase())
+                    && !b.is_empty()
+                    && b.bytes().all(|c| c.is_ascii_digit())
+            });
+            if !named || shaped {
+                json!({"id": text})
+            } else {
+                json!({"name": text.trim_start_matches(['@', '#'])})
+            }
+        }
+        _ => text.into(),
+    }
+}
+
+/// A GET's or DELETE's query as its request's JSON (routes.py from_query): each value as its field's type, a repeated
+/// field's every value, a list's page as `after` and `limit`.
+fn from_query(input: &str, query: Vec<(String, String)>) -> Map<String, Value> {
+    let fields = pointman_types::pool().message_by_name(input).map(|m| m.fields()).unwrap_or(&[]);
+    let paged = fields.iter().any(|f| f.name() == "page");
+    let mut given = Map::new();
+    for (name, value) in query {
+        if paged && (name == "after" || name == "limit") {
+            let page = given.entry("page").or_insert_with(|| json!({}));
+            page[name.as_str()] = match name.as_str() {
+                "limit" => value.parse::<i64>().map_or(value.clone().into(), Value::from),
+                _ => value.into(),
+            };
+            continue;
+        }
+        match fields.iter().find(|f| f.name() == name || f.json_name() == name) {
+            Some(f) if matches!(f.kind(), FieldKind::List(_)) => {
+                if let Value::Array(a) = given.entry(f.json_name()).or_insert_with(|| json!([])) {
+                    a.push(from_text(f, &value));
+                }
+            }
+            Some(f) => {
+                given.insert(f.json_name().into(), from_text(f, &value));
+            }
+            None => {
+                given.insert(name, value.into()); // for the parse to refuse, as Python's does
+            }
+        }
+    }
+    given
+}
+
+/// The first field `given` (a message of type `m`, as JSON) sets that the message hasn't, at any depth: Python's parse
+/// refuses it (400), where buffa's would drop it. A retired (reserved) name is dropped, not refused, as Python drops
+/// it (routes.py without_reserved_fields). Well-known types (Struct, Timestamp) hold what they like.
+fn unknown(given: &mut Value, m: buffa_descriptor::MessageIndex) -> Option<String> {
+    let pool = pointman_types::pool();
+    let d = pool.message(m);
+    let Value::Object(o) = given else { return None };
+    if d.full_name().starts_with("google.") {
+        return None;
+    }
+    let reserved: Vec<String> = pool
+        .file_containing_symbol(d.full_name())
+        .and_then(|f| find_proto(&f.message_type, d.full_name(), f.package.as_deref().unwrap_or("")))
+        .map(|p| p.reserved_name.clone())
+        .unwrap_or_default();
+    o.retain(|k, _| !reserved.contains(k));
+    let name = d.full_name().rsplit('.').next().unwrap_or("");
+    for (k, v) in o.iter_mut() {
+        let Some(f) = d.fields().iter().find(|f| f.json_name() == k || f.name() == k) else {
+            return Some(format!("{name} has no field named \"{k}\""));
+        };
+        let inner = match f.kind() {
+            FieldKind::Singular(SingularKind::Message(sub)) => unknown(v, sub),
+            FieldKind::List(SingularKind::Message(sub)) => v.as_array_mut()?.iter_mut().find_map(|x| unknown(x, sub)),
+            FieldKind::Map { value: SingularKind::Message(sub), .. } => {
+                v.as_object_mut()?.values_mut().find_map(|x| unknown(x, sub))
+            }
+            _ => None,
+        };
+        if let Some(why) = inner {
+            return Some(format!("{name}.{k}: {why}"));
+        }
+    }
+    None
+}
+
+/// A message's DescriptorProto inside a file's, by its full name (for what the linked descriptor drops: reserved names).
+fn find_proto<'a>(
+    in_: &'a [buffa_descriptor::generated::descriptor::DescriptorProto],
+    full: &str,
+    scope: &str,
+) -> Option<&'a buffa_descriptor::generated::descriptor::DescriptorProto> {
+    in_.iter().find_map(|d| {
+        let here = format!("{scope}.{}", d.name.as_deref().unwrap_or(""));
+        if here == full {
+            Some(d)
+        } else {
+            find_proto(&d.nested_type, full, &here)
+        }
+    })
+}
+
+struct Route {
+    method: String,
+    http: Method,
+    input: String,
+    output: String,
+    callers: Vec<String>,
+    handler: Handler,
+}
+
+/// One call: its caller checked, its request built from the body or query and the path, then its implementation.
+async fn endpoint(
+    core: Arc<Core>,
+    route: Arc<Route>,
+    headers: HeaderMap,
+    path: HashMap<String, String>,
+    query: Vec<(String, String)>,
+    peer: SocketAddr,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let db = core.pool.get().await?;
+    // the client's address as Caddy gives it, as uvicorn's proxy_headers gives Python's core
+    let address = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map_or(peer.ip().to_string(), |a| a.trim().to_string());
+    let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address).await?;
+    let allowed = |c: &str| match c {
+        "people" => p.caller() == 1,
+        "agents" => p.caller() == 2,
+        "nodes" => p.caller() == 3,
+        _ => false,
+    };
+    if !route.callers.iter().any(|c| allowed(c)) {
+        return Err(ApiError::forbidden(format!("{} is for {}", route.method, route.callers.join(" and "))));
+    }
+    let mut given = if route.http == Method::POST || route.http == Method::PATCH {
+        match serde_json::from_slice::<Value>(&body) {
+            _ if body.is_empty() => Map::new(),
+            Ok(Value::Object(o)) => o,
+            Ok(_) => {
+                let name = route.input.rsplit('.').next().unwrap_or("");
+                return Err(ApiError::bad(format!("the body is a {name} object")));
+            }
+            Err(_) => return Err(ApiError::bad("the body isn't JSON")),
+        }
+    } else {
+        from_query(&route.input, query)
+    };
+    let fields = pointman_types::pool().message_by_name(&route.input).map(|m| m.fields()).unwrap_or(&[]);
+    for (var, value) in path {
+        let (outer, inner) = var.split_once("__").unwrap_or((var.as_str(), ""));
+        let Some(f) = fields.iter().find(|f| f.name() == outer) else {
+            return Err(ApiError::new(500, "internal", format!("the path names {var}, which the request hasn't")));
+        };
+        if inner.is_empty() {
+            given.insert(f.json_name().into(), from_text(f, &value));
+            continue;
+        }
+        // the resource's own id, in the path: the path's, whatever the body says
+        let Value::Object(held) = given.entry(f.json_name()).or_insert_with(|| json!({})) else {
+            return Err(ApiError::bad(format!("{}: an object", f.json_name())));
+        };
+        match from_text(f, &value) {
+            Value::Object(text) if inner == "id" => held.extend(text),
+            _ => {
+                held.insert(inner.to_string(), value.into());
+            }
+        }
+    }
+    let mut given = Value::Object(given);
+    if let Some(why) = pointman_types::pool().message_index(&route.input).and_then(|m| unknown(&mut given, m)) {
+        return Err(ApiError::bad(why));
+    }
+    let who = p.clone();
+    let mut out = (route.handler)(Call { db, p }, given).await?;
+    // a connection for the names, once the call's own is back in the pool: never two held at once, so a full pool
+    // can't leave every request waiting on a second one
+    let fills = core.pool.get().await?;
+    let in_workspace = fields.iter().any(|f| f.name() == "workspace");
+    refs::fill(&fills, &who, &mut out, &route.output, in_workspace).await?;
+    let status = if route.method.starts_with("Create") { StatusCode::CREATED } else { StatusCode::OK };
+    let mut r = (status, axum::Json(out)).into_response();
+    for (k, v) in said {
+        if let Ok(v) = HeaderValue::from_str(&v) {
+            r.headers_mut().insert(k, v);
+        }
+    }
+    Ok(r)
+}
+
+/// Every route of `CALLS` at its door's path (and its twin), as Python's typed/routes.py serves them.
+pub fn router(core: Arc<Core>) -> Router {
+    let doors = pointman_client::doors::doors(pointman_types::pool());
+    let mut r = Router::new()
+        .route("/v1/_core/calls", get(|| async { axum::Json(json!({"core": "rust", "calls": calls()})) }))
+        .route("/v1/health", get(|| async { axum::Json(json!({"ok": true, "core": "rust"})) }));
+    for (service, method, handler) in CALLS {
+        let door = doors
+            .iter()
+            .filter(|s| s.service == *service)
+            .flat_map(|s| &s.methods)
+            .find(|m| m.method == *method)
+            .unwrap_or_else(|| panic!("{service}.{method} has no door in the protos"));
+        let http: Method = door.http.parse().expect("a door's method is HTTP's");
+        let route = Arc::new(Route {
+            method: method.to_string(),
+            http: http.clone(),
+            input: door.input.clone(),
+            output: door.output.clone(),
+            callers: door.callers.clone(),
+            handler: *handler,
+        });
+        let filter = MethodFilter::try_from(http).expect("GET, POST, PATCH or DELETE");
+        for path in door.path.iter().chain(door.twin.iter()) {
+            let (core, route) = (core.clone(), route.clone());
+            let handle = move |ConnectInfo(peer): ConnectInfo<SocketAddr>,
+                               headers: HeaderMap,
+                               vars: Option<Path<HashMap<String, String>>>,
+                               Query(query): Query<Vec<(String, String)>>,
+                               body: Bytes| {
+                let (core, route) = (core.clone(), route.clone());
+                let vars = vars.map(|Path(v)| v).unwrap_or_default();
+                async move { endpoint(core, route, headers, vars, query, peer, body).await.into_response() }
+            };
+            r = r.route(&path.replace('.', "__"), on(filter, handle));
+        }
+    }
+    r.layer(axum::middleware::map_response(|mut r: Response| async move {
+        r.headers_mut().insert("x-pointman-core", HeaderValue::from_static("rust"));
+        r
+    }))
+}
+
+/// What this core answers, by full method name.
+pub fn calls() -> Vec<String> {
+    CALLS.iter().map(|(s, m, _)| format!("pointman.v1.{s}.{m}")).collect()
+}
+
+impl Core {
+    /// A pool on `database_url`, refused when the database lacks a table or column the calls use.
+    pub async fn connect(database_url: &str, size: usize) -> anyhow::Result<Arc<Core>> {
+        let pg: tokio_postgres::Config = database_url.parse()?;
+        let manager = deadpool_postgres::Manager::new(pg, tokio_postgres::NoTls);
+        // waiting for a connection ends in 5 s with a 503, never a hang Caddy can't see
+        let pool = deadpool_postgres::Pool::builder(manager)
+            .max_size(size)
+            .runtime(deadpool_postgres::Runtime::Tokio1)
+            .wait_timeout(Some(std::time::Duration::from_secs(5)))
+            .create_timeout(Some(std::time::Duration::from_secs(5)))
+            .build()?;
+        let db = pool.get().await?;
+        for (table, columns) in SCHEMA {
+            let have: Vec<String> = db
+                .query(
+                    "SELECT column_name::text FROM information_schema.columns WHERE table_schema = current_schema() \
+                     AND table_name = $1",
+                    &[table],
+                )
+                .await?
+                .iter()
+                .map(|r| r.get(0))
+                .collect();
+            let missing: Vec<&&str> = columns.iter().filter(|c| !have.iter().any(|h| h == *c)).collect();
+            anyhow::ensure!(missing.is_empty(), "the database's {table} lacks {missing:?}: start Python's core first");
+        }
+        drop(db);
+        Ok(Arc::new(Core { pool, buckets: Buckets::default() }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamps_as_python_cuts_them() {
+        assert_eq!(stamp(0.0), "1970-01-01T00:00:00Z");
+        assert_eq!(stamp(1_764_554_307.424_9), "2025-12-01T01:58:27.424Z");
+        assert_eq!(stamp(951_782_400.5), "2000-02-29T00:00:00.500Z");
+    }
+
+    #[test]
+    fn whole_numbers_are_integers() {
+        assert_eq!(ints(json!({"a": [5.0, 2.5], "b": "x"})), json!({"a": [5, 2.5], "b": "x"}));
+    }
+
+    #[test]
+    fn get_config_has_its_door() {
+        assert!(calls().contains(&"pointman.v1.ConfigService.GetConfig".to_string()));
+        let doors = pointman_client::doors::doors(pointman_types::pool());
+        let door = doors.iter().flat_map(|s| &s.methods).find(|m| m.method == "GetConfig").unwrap();
+        assert_eq!((door.http.as_str(), door.path.as_deref()), ("GET", Some("/v1/me/config")));
+    }
+}
