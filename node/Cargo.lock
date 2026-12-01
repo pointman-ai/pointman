@@ -3518,6 +3518,7 @@ dependencies = [
  "libc",
  "p256",
  "pointman-client",
+ "pointman-themes",
  "pointman-types",
  "pointman-vault",
  "rand_core 0.6.4",
@@ -3543,6 +3544,15 @@ dependencies = [
  "zeroize",
  "zip",
  "zune-jpeg",
+]
+
+[[package]]
+name = "pointman-themes"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "toml_edit",
 ]
 
 [[package]]

@@ -1,0 +1,12 @@
+[package]
+name = "pointman-themes"
+version = "0.1.0"
+edition = "2021"
+description = "Theme files checked against themes/schema.toml, as the node and both cores check them (docs/dev/themes.md)"
+license = "MIT"
+publish = false
+
+[dependencies]
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+toml_edit = "0.25"
