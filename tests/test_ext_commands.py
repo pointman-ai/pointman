@@ -110,6 +110,7 @@ secrets = ["tally.*"]
 [[credentials]]
 id = "account"
 title = "Counter account"
+help = "Copy its key from the counter's settings."
 item = "tally.{label}"
 
 [[commands]]
@@ -236,7 +237,7 @@ def test_the_menu_says_which_form_a_verb_opens(tally):
     assert "form" not in e["verbs"][0]
     # posted anyway (an agent, an older app), it starts no job: the form is the app's (EXT-197)
     assert didnt_run(tally, say(tally, counts(tally), "/tally add work")) == \
-        "Open /tally add in the app to fill in its Counter account"
+        "Open /tally add in the app to fill in its Counter account. Copy its key from the counter's settings."
     assert rows_of(tally, "SELECT kind FROM requests WHERE kind = 'tally.add'") == []
 
 

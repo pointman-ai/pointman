@@ -318,8 +318,9 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     if not machines:
         raise board.BoardError(f"{m.extension.name} isn't on any machine here: add it on one first")
     if cmd.form:       # its values are sealed from the app's form, never posted: as a job it only says so (EXT-197)
-        title = next((f.title for f in m.credentials if f.id == cmd.form), cmd.form)
-        raise board.BoardError(f"Open /{ext_id} {cmd.slash} in the app to fill in its {title}")
+        cred = next((f for f in m.credentials if f.id == cmd.form), None)
+        raise board.BoardError(f"Open /{ext_id} {cmd.slash} in the app to fill in its {cred.title if cred else cmd.form}"
+                               + (f". {cred.help}" if cred and cred.help else ""))
     # a machine named last wins; with none, the one it's on, or for a command that runs on any of them (EXT-65) the
     # first by name of those online now
     machine = rest.pop() if rest and rest[-1] in machines else \
