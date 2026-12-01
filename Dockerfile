@@ -23,7 +23,8 @@ WORKDIR /build
 FROM chef AS planner
 COPY crates ./crates
 COPY node ./node
-RUN cd node && cargo chef prepare --recipe-path /build/recipe.json
+RUN cd node && cargo chef prepare --recipe-path /build/recipe.json \
+    && cd ../crates/pointman-core && cargo chef prepare --recipe-path /build/core-recipe.json
 
 FROM chef AS pointman
 # its codegen over the runner's 4 cores, not node/Cargo.toml's one unit: the pointman crate alone took 15 of the image's
@@ -39,9 +40,11 @@ COPY crates ./crates
 # the API's descriptors, which the types and the commands from the .proto files come from (TYPES-4). Before the cook:
 # it builds crates/pointman-types, whose build.rs reads them, so a change to them builds the dependencies again
 COPY src/pointman/descriptors.pb ./src/pointman/descriptors.pb
-COPY --from=planner /build/recipe.json /build/recipe.json
+COPY --from=planner /build/recipe.json /build/core-recipe.json /build/
 RUN mkdir -p node && cd node && cargo chef cook --release --locked --zigbuild --target "$(cat /target)" \
-    --recipe-path /build/recipe.json
+    --recipe-path /build/recipe.json \
+    && cd ../crates/pointman-core && cargo chef cook --release --locked --zigbuild --target "$(cat /target)" \
+    --recipe-path /build/core-recipe.json
 # the built-in themes and their schema, which the binary builds in (node/build.rs, node/src/themes.rs)
 COPY themes ./themes
 # the list of every app setting and the apps' keys, which the binary builds in and checks against
@@ -53,6 +56,11 @@ COPY src/messageboard/extensions/sdk ./src/messageboard/extensions/sdk
 COPY node ./node
 RUN cd node && cargo zigbuild --release --locked --target "$(cat /target)" \
     && mkdir -p /out && cp "target/$(cat /target)/release/pointman" "/out/pointman-$(cut -d- -f1 /target)-linux"
+# the Rust core (crates/pointman-core, docs/dev/rust-core.md), which compose runs beside Python's as board-rs: it builds
+# in the kinds core takes beside extensions' commands (server/request_kinds.json)
+COPY src/messageboard/server/request_kinds.json ./src/messageboard/server/request_kinds.json
+RUN cd crates/pointman-core && cargo zigbuild --release --locked --target "$(cat /target)" --bin pointman-core-rs \
+    && mkdir -p /core && cp "target/$(cat /target)/release/pointman-core-rs" /core/
 
 FROM python:3.12-slim
 # uv before 0.13.4 trusts emSign ECC Root CA - G3 in its own bundled roots (GHSA-hq85-5cpj-mr62)
@@ -70,6 +78,7 @@ COPY themes ./themes
 COPY settings ./settings
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
+COPY --from=pointman /core/pointman-core-rs /usr/local/bin/pointman-core-rs
 ENV PATH="/app/.venv/bin:$PATH"
 # the system store distrusts what certifi 2026.10.19 (Mozilla's list) no longer has, until Debian's ca-certificates
 # drops them too (MB-588): emSign ECC Root CA - G3, whose intermediate's key was compromised, and Comodo's AAA root,
