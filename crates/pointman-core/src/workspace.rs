@@ -104,6 +104,42 @@ impl Call {
     }
 }
 
+/// The workspace of the machine numbered in `$1` (node_binding.workspace_of_machine): its node token's, else the one
+/// that sent its key's, else the first workspace's.
+pub const WORKSPACE_OF: &str = "COALESCE(
+    (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
+     JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine_id = $1
+     ORDER BY n.bound_at, w.workspace_id LIMIT 1),
+    (SELECT w.workspace_id FROM machine_keys k JOIN tokens t ON t.name = k.token_name
+     JOIN workspace_members w ON w.member_id = t.member_id WHERE k.machine_id = $1
+     ORDER BY w.workspace_id LIMIT 1), 1)";
+
+/// node_binding.workspace_of_machine: the workspace of the machine called `name`, the first's for a name none has.
+pub async fn workspace_of_machine(call: &Call, name: &str) -> Result<i64, ApiError> {
+    let sql = format!("SELECT {}", WORKSPACE_OF.replace("$1", "(SELECT id FROM machines WHERE name = $1)"));
+    Ok(call.db.query_one(&sql, &[&name]).await?.get(0))
+}
+
+/// node_binding.known_machine_in: another workspace's machine is "no machine called X", as if it weren't there, so a
+/// job or a check names only the caller's own machines (MB-1022).
+pub async fn known_machine_in(call: &Call, ws: i64, name: &str) -> Result<(), ApiError> {
+    if workspace_of_machine(call, name).await? != ws {
+        return Err(ApiError::new(404, "not_found", format!("no machine called {name}")));
+    }
+    Ok(())
+}
+
+/// typed/jobs.py `mine`: the machines of these in workspace `ws`.
+pub async fn mine(call: &Call, ws: i64, machines: Vec<String>) -> Result<Vec<String>, ApiError> {
+    let mut out = vec![];
+    for m in machines {
+        if workspace_of_machine(call, &m).await? == ws {
+            out.push(m);
+        }
+    }
+    Ok(out)
+}
+
 /// SQL on `members m` for those the reader (`$me`) may see named in the workspace (`$ws`): a member of it, or one
 /// who wrote a post there the reader can see (convert.py `member_seen` over `seen` and `visible`).
 pub fn member_seen(ws: &str, me: &str) -> String {

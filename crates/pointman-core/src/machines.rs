@@ -12,18 +12,8 @@ use sha2::{Digest, Sha256};
 
 use crate::error::ApiError;
 use crate::linked::linked;
-use crate::workspace::{invalid, not_found, pattern, rules, Workspace};
+use crate::workspace::{invalid, not_found, pattern, rules, workspace_of_machine, Workspace, WORKSPACE_OF};
 use crate::{now, py, stamp, Call};
-
-/// The workspace of the machine numbered in `$1` (node_binding.workspace_of_machine): its node token's, else the one
-/// that sent its key's, else the first workspace's.
-const WORKSPACE_OF: &str = "COALESCE(
-    (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
-     JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine_id = $1
-     ORDER BY n.bound_at, w.workspace_id LIMIT 1),
-    (SELECT w.workspace_id FROM machine_keys k JOIN tokens t ON t.name = k.token_name
-     JOIN workspace_members w ON w.member_id = t.member_id WHERE k.machine_id = $1
-     ORDER BY w.workspace_id LIMIT 1), 1)";
 
 /// A machine's key as vault.py's KEY reads it, with the devices its node pinned (devices.pinned_on).
 const KEY: &str = "SELECT mc.id, mc.name, k.public_key, k.approved_key, k.token_name, k.approved_token_name, \
@@ -161,16 +151,10 @@ fn owner_or_admin(call: &Call, w: &Workspace) -> Result<(), ApiError> {
 /// The machine's number, when it's this workspace's (people.py `own_machine`): else 404. One no machine has is the
 /// first workspace's, as Python counts it, and has no number.
 async fn own_machine(call: &Call, w: &Workspace, machine: &str) -> Result<Option<i64>, ApiError> {
-    let n: Option<i64> =
-        call.db.query_opt("SELECT id FROM machines WHERE name = $1", &[&machine]).await?.map(|r| r.get(0));
-    let ws: i64 = match n {
-        Some(n) => call.db.query_one(&format!("SELECT {WORKSPACE_OF}"), &[&n]).await?.get(0),
-        None => 1,
-    };
-    if ws != w.id {
+    if workspace_of_machine(call, machine).await? != w.id {
         return Err(not_found("machine"));
     }
-    Ok(n)
+    Ok(call.db.query_opt("SELECT id FROM machines WHERE name = $1", &[&machine]).await?.map(|r| r.get(0)))
 }
 
 /// An audit row for the call's caller (audit.by): its member and token, in the workspace.

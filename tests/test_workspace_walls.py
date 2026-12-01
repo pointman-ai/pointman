@@ -760,9 +760,6 @@ def test_b_cant_send_jobs_to_as_machine(walls, a_machine):
 
 
 @pytest.mark.both_cores
-@pytest.mark.xfail(both_cores.CORE == "rust", strict=True, raises=AssertionError,
-                   reason="[writes] the Rust core's CreateJob looks the machine up core-wide (jobs.rs create_job): "
-                          "B's job names A's machine, though A's node never claims it")
 def test_b_cant_send_extension_commands_to_as_machine(walls, a_machine):
     """The same for an extension's command (the Rust core answers these), with A's machine running it: no such
     machine, and B's refusals never name A's machines."""
@@ -786,9 +783,6 @@ def test_b_cant_send_extension_commands_to_as_machine(walls, a_machine):
 
 
 @pytest.mark.both_cores
-@pytest.mark.xfail(both_cores.CORE == "rust", strict=True, raises=AssertionError,
-                   reason="[writes] the Rust core's CheckHealth queues a check on any machine by name "
-                          "(health.rs check_health): B's job names A's machine, though A's node never claims it")
 def test_b_cant_check_health_on_as_machine(walls, a_machine):
     """CheckHealth naming another workspace's machine: no such machine, and no health.check job for it."""
     r = walls["c"].post("/v1/workspaces/ws_2/health:check", headers=walls["bea"], json={"machine": {"name": "alpha-mac"}})
