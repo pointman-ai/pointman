@@ -59,8 +59,14 @@ RUN cd node && cargo zigbuild --release --locked --target "$(cat /target)" \
 # the Rust core (crates/pointman-core, docs/dev/rust-core.md), which compose runs beside Python's as board-rs: it builds
 # in the kinds core takes beside extensions' commands (server/request_kinds.json)
 COPY src/messageboard/server/request_kinds.json ./src/messageboard/server/request_kinds.json
-RUN cd crates/pointman-core && cargo zigbuild --release --locked --target "$(cat /target)" --bin pointman-core-rs \
-    && mkdir -p /core && cp "target/$(cat /target)/release/pointman-core-rs" /core/
+# its own sources again: the cook above wrote cargo-chef's skeleton (`fn main() {}`) over them, as it does for the crate
+# it cooks, and touched so cargo builds them rather than taking the skeleton's build as fresh (MB-1024)
+COPY crates/pointman-core/src ./crates/pointman-core/src
+RUN cd crates/pointman-core && find src -name '*.rs' -exec touch {} + \
+    && cargo zigbuild --release --locked --target "$(cat /target)" --bin pointman-core-rs \
+    && bin="target/$(cat /target)/release/pointman-core-rs" \
+    && { grep -q 'usage: pointman-core-rs' "$bin" || { echo "pointman-core-rs is cargo-chef's skeleton, not the Rust core" >&2; exit 1; }; } \
+    && mkdir -p /core && cp "$bin" /core/
 
 FROM python:3.12-slim
 # uv before 0.13.4 trusts emSign ECC Root CA - G3 in its own bundled roots (GHSA-hq85-5cpj-mr62)
