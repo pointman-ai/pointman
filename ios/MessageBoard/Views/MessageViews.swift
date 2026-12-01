@@ -783,6 +783,7 @@ struct Composer: View {
     @State private var secret: SecretDraft?
     /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
     @State private var privateRun: PrivateRun?
+    @State private var machinePick: MachinePick?      // an extension's command on several machines: which (EXT-197)
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
@@ -840,6 +841,10 @@ struct Composer: View {
                         text = ""                         // never posted
                         return
                     }
+                    if let pick = model.machinePick(text) {
+                        machinePick = pick                // sent from the picker, with its machine
+                        return
+                    }
                     let sent = text
                     onSend()
                     if text.isEmpty && focused { KeyboardLeftovers.clear(sent: sent) { text.isEmpty } }
@@ -867,6 +872,12 @@ struct Composer: View {
             text = typing
         }
         .sheet(item: $privateRun) { PrivateCommandSheet(run: $0) }
+        .sheet(item: $machinePick) { pick in
+            MachinePickSheet(pick: pick) { line in
+                text = line
+                onSend()
+            }
+        }
         .onChange(of: picks) { _, items in
             guard !items.isEmpty, let api = model.api else { return }
             picks = []

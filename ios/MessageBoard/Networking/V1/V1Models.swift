@@ -626,7 +626,8 @@ enum V1Models {
         }
         return BoardCommand(name: name, usage: c.usage ?? "", summary: c.summary ?? "", args: args, isPrivate: c._private,
                             extensionID: c._extension?.id,
-                            verbs: c.verbs?.compactMap { v in v.name.map { BoardCommand.Verb(name: $0, summary: v.summary, form: v.form) } })
+                            verbs: c.verbs?.compactMap { v in v.name.map { BoardCommand.Verb(name: $0, summary: v.summary, form: v.form,
+                                                                                               machines: v.machines, required: v.required) } })
     }
 
     // MARK: values
