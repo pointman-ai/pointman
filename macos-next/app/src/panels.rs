@@ -3434,7 +3434,8 @@ impl Root {
         // MB-1007: the retired Trace extension's panes are core's traces (a pane's navigator pops one out as its spec)
         match kept::core_trace(&spec) {
             Some(What::Trace(t)) => return self.trace_panel(t, window, cx),
-            Some(_) => return self.navigator_panel(false, window, cx),
+            // the extension's `live` pane opens as Live, its `traces` as All
+            Some(_) => return self.navigator_panel(spec.get("open").and_then(Value::as_str) == Some("live"), window, cx),
             None => {}
         }
         let v = next_panes::one_view(self.board.clone(), spec, cx);
