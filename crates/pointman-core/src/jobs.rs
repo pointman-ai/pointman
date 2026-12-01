@@ -352,3 +352,440 @@ async fn after_update(tx: &tokio_postgres::Transaction<'_>, id: i64) -> Result<(
     .await?;
     Ok(())
 }
+
+/// What a job may be besides an extension's command (request_kinds.json, which Python's core reads too).
+static REQUEST_KINDS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../src/messageboard/server/request_kinds.json"))
+        .expect("request_kinds.json is a list of kinds")
+});
+/// Core's own commands to a node, never asked for here (v1/jobs.py HIDDEN, terminals.py CORE_KINDS).
+const HIDDEN: [&str; 10] =
+    ["agent.", "secret_", "secret.", "oauth_", "terminal.", "session.", "permission.", "pane.", "device.", "workflow."];
+const SPLITTABLE: &str = "blender.render";
+const SCHEMES: [&str; 3] = ["pointman", "messageboard", "dailies"];
+const IDEMPOTENT_SECONDS: f64 = 86_400.0;
+const MAX_FRAMES: i64 = 100_000;
+
+/// CreateJob (typed/jobs.py over v1/jobs.py `new_job` and splits.py): an extension's command, or a render split across
+/// the machines running it, checked as its machines would take it and made once per request_id. A built-in kind's job
+/// is Python's, as is a refusal this core can't word as Python does: both are decided before anything is written.
+pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError> {
+    let sent = given["job"]["params"]["extension"].clone();
+    let req: pointman_types::pb::CreateJobRequest = call.parse(given)?;
+    let job = req.job.as_option().cloned().unwrap_or_default();
+    let member = serde_json::to_value(&job.params).ok().and_then(|p| p.as_object()?.keys().next().cloned());
+    let machine = job.machine.as_option();
+    if jobparams::built_in(&job.kind) || member.as_deref().is_some_and(|m| m != jobparams::EXTENSION) {
+        return Err(ApiError::to_python("a built-in kind's job"));
+    }
+    if job.file.is_set()
+        || job.requested_by.is_set()
+        || job.taken_by.is_set()
+        || machine.is_some_and(|m| !m.id.is_empty())
+    {
+        return Err(ApiError::to_python("a job given more than its kind, params and machine's name"));
+    }
+    create_rules(&req, &job)?;
+    let w = call.workspace(&req.workspace).await?;
+    let kind = job.kind.clone();
+    let name = machine.map(|m| m.name.clone()).filter(|n| !n.is_empty());
+    // a machine by its name (typed/refs.py `resolve`, before the call): 404 when none has it
+    let machine_id: Option<i64> = match &name {
+        Some(n) => match call.db.query_opt("SELECT id FROM machines WHERE name = $1", &[n]).await? {
+            Some(r) => Some(r.get(0)),
+            None => return Err(ApiError::new(404, "not_found", format!("job.machine: no machine {n}"))),
+        },
+        None => None,
+    };
+    // its params as Python's Struct gives them back: its keys in the order they came
+    let mut params = in_order(jobparams::params_value(&job.params), &sent);
+    if !params.is_object() {
+        params = json!({});
+    }
+    if let Some(ch) = req.channel.as_option() {
+        let id = decode("ch", "channel", &ch.id)?;
+        let seen = "SELECT 1 FROM channels WHERE id = $1 AND workspace_id = $2 \
+                    AND (kind = 'channel' OR id IN (SELECT channel_id FROM channel_members WHERE member_id = $3))";
+        if call.db.query_opt(seen, &[&id, &w.id, &call.p.member_id]).await?.is_none() {
+            return Err(not_found("channel"));
+        }
+        params["channel_id"] = id.into();
+    }
+    // typed/jobs.py `checked`: params its JSON Schema allows, for a machine running the extension
+    let manifests = crate::extensions::manifests(&call, w.id).await?;
+    let commands: Vec<(&String, &Value, &crate::extensions::Manifest)> =
+        manifests.values().flat_map(|m| m.commands.iter().map(move |(k, s)| (k, s, m))).collect();
+    match commands.iter().rev().find(|(k, ..)| **k == kind) {
+        None if REQUEST_KINDS.contains(&kind) => {}
+        None => {
+            let kinds: BTreeSet<&String> = commands.iter().map(|(k, ..)| *k).collect();
+            let kinds = kinds.into_iter().cloned().collect::<Vec<_>>().join(", ");
+            let kinds = if kinds.is_empty() { "none".into() } else { kinds };
+            return Err(ApiError::bad(format!("unknown kind '{kind}'. Extensions' commands: {kinds}")));
+        }
+        Some((_, schema, m)) => {
+            let closed = schema["properties"].get("channel_id").is_none() && schema["additionalProperties"] == false;
+            if req.channel.is_set() && closed {
+                return Err(refused(format!(
+                    "channel: {kind} doesn't post to a channel (its params have no channel_id): leave out channel"
+                )));
+            }
+            match crate::schema::problem(schema, &params) {
+                Err(()) => return Err(ApiError::to_python("a schema refusal this core can't word")),
+                Ok(Some(words)) => return Err(refused(format!("job.params: {kind}: {words}"))),
+                Ok(None) => {}
+            }
+            let running = crate::extensions::machines_running(&call, &m.id).await?;
+            if let Some(n) = name.as_ref().filter(|n| !running.contains(n)) {
+                let on = if running.is_empty() { "none".into() } else { running.join(", ") };
+                return Err(refused(format!(
+                    "job.machine: {n} isn't running {} right now. Machines that are: {on}",
+                    m.name
+                )));
+            }
+        }
+    }
+    if req.split && name.is_some() {
+        return Err(refused("split: a split render goes to every machine running it; leave out job.machine".into()));
+    }
+    if w.role == "guest" {
+        return Err(ApiError::forbidden("guests can't ask machines for work"));
+    }
+    let mut running = vec![];
+    if req.split {
+        if kind != SPLITTABLE {
+            return Err(refused(format!("split: only {SPLITTABLE} can be split across machines")));
+        }
+        let Some(m) = manifests.values().find(|m| m.commands.iter().any(|(k, _)| *k == kind)) else {
+            return Err(ApiError::bad(format!("unknown kind '{kind}': see GET /v1/extensions")));
+        };
+        running = crate::extensions::machines_running(&call, &m.id).await?;
+        running.sort();
+    } else if HIDDEN.iter().any(|h| kind.starts_with(h)) {
+        return Err(ApiError::bad(format!("unknown kind '{kind}': see GET /v1/extensions")));
+    }
+    // made once per request_id (conversations.py `once`): a retry within a day gets the first answer
+    let key: Option<String> =
+        req.request_id.as_deref().filter(|k| !k.is_empty()).map(|k| k.chars().take(200).collect());
+    if let Some(k) = &key {
+        let sql = "SELECT response FROM idempotency WHERE member_id = $1 AND key = $2 AND created_at > $3";
+        let since = now() - IDEMPOTENT_SECONDS;
+        if let Some(r) = call.db.query_opt(sql, &[&call.p.member_id, k, &since]).await? {
+            let text: String = r.get(0);
+            let Some(r) = serde_json::from_str::<Value>(&text).ok().as_ref().and_then(from_out) else {
+                return Err(ApiError::to_python("a request_id whose first answer isn't a job"));
+            };
+            return created(&call, &w, r).await;
+        }
+    }
+    let plan = if req.split { Some(split_plan(&params, running.len())?) } else { None };
+    let (by, me, t) = (call.p.handle.clone(), call.p.member_id, now());
+    // the cards its answer will need, none of them Python's alone: nothing can go to Python once it's written
+    let mut names = crate::linked::Found::default();
+    let mut new = json!({"kind": kind, "requestedBy": {"id": format!("mem_{me}")}});
+    if let Some(n) = &name {
+        new["machine"] = json!({"name": n});
+    }
+    crate::linked::walk(&new, pointman_types::pool().message_index("pointman.v1.Job").expect("Job"), &mut names);
+    if let Some(card) = names.python_only() {
+        return Err(ApiError::to_python(card));
+    }
+    let tx = call.write().await?;
+    let id: i64 = match plan {
+        None => tx
+            .query_one(
+                "INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at, \
+                 updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
+                &[&kind, &dumps(&params), &by, &me, &machine_id, &w.id, &t],
+            )
+            .await?
+            .get(0),
+        Some(runs) => {
+            let frames: usize = runs.iter().map(Vec::len).sum();
+            let mut parent = params.clone();
+            parent["split"] = json!({"parts": runs.len(), "frames": frames});
+            let on = if running.is_empty() { "whichever machines run it".into() } else { running.join(", ") };
+            let on = format!("for {on}");
+            let said = format!("split into {} parts {on}", runs.len());
+            let rid: i64 = tx
+                .query_one(
+                    "INSERT INTO requests (kind, params, status, message, created_by, member_id, workspace_id, \
+                     created_at, updated_at) VALUES ($1, $2, 'running', $3, $4, $5, $6, $7, $7) RETURNING id",
+                    &[&kind, &dumps(&parent), &said, &by, &me, &w.id, &t],
+                )
+                .await?
+                .get(0);
+            let mut base = params.clone();
+            if let Some(o) = base.as_object_mut() {
+                o.shift_remove("frames");
+                o.shift_remove("channel_id");
+            }
+            for (i, run) in runs.iter().enumerate() {
+                let mut part = base.clone();
+                part["frames"] = spec_of(run).into();
+                part["part"] = json!({"of": rid, "index": i + 1, "count": runs.len()});
+                tx.execute(
+                    "INSERT INTO requests (kind, params, created_by, member_id, workspace_id, parent_id, created_at, \
+                     updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
+                    &[&kind, &dumps(&part), &by, &me, &w.id, &rid, &t],
+                )
+                .await?;
+            }
+            rid
+        }
+    };
+    let r = row(&tx.query_one(&format!("{JOB} WHERE id = $1"), &[&id]).await?);
+    if let Some(k) = &key {
+        tx.execute(
+            "INSERT INTO idempotency (member_id, key, response, created_at, post_id) VALUES ($1, $2, $3, $4, NULL) \
+             ON CONFLICT (member_id, key) DO UPDATE SET response = excluded.response, \
+             created_at = excluded.created_at, post_id = excluded.post_id",
+            &[&me, k, &serde_json::to_string(&job_out(&r)).unwrap_or_default(), &now()],
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    created(&call, &w, r).await
+}
+
+async fn created(call: &Call, w: &Workspace, r: Row) -> Result<Value, ApiError> {
+    let jobs = jobs_out(call, &[r]).await?;
+    let cards = linked(call, w, &[(&jobs[0], "pointman.v1.Job")]).await?;
+    call.answer::<pointman_types::pb::CreateJobResponse>(answer(jobs, cards, true))
+}
+
+fn refused(message: String) -> ApiError {
+    ApiError::new(422, "invalid_request", message)
+}
+
+/// CreateJob's rules (jobs_service.proto, jobs.proto, refs.proto), in protovalidate's order and words.
+fn create_rules(req: &pointman_types::pb::CreateJobRequest, job: &pointman_types::pb::Job) -> Result<(), ApiError> {
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^job_[1-9][0-9]*$").unwrap());
+    static KIND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$").unwrap());
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,32}$").unwrap());
+    static AN_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z]+_[0-9]+$").unwrap());
+    static CHANNEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ch_[1-9][0-9]*$").unwrap());
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    let length = |found: &mut Vec<(String, String)>, field: &str, n: usize, most: usize| {
+        if n < 1 {
+            found.push((field.into(), "must be at least 1 characters".into()));
+        }
+        if n > most {
+            found.push((field.into(), format!("must be at most {most} characters")));
+        }
+    };
+    if !req.job.is_set() {
+        found.push(("job".into(), "value is required".into()));
+    } else {
+        if !job.id.is_empty() {
+            pattern(&mut found, "job.id", &job.id, &ID);
+        }
+        length(&mut found, "job.kind", job.kind.chars().count(), 80);
+        pattern(&mut found, "job.kind", &job.kind, &KIND);
+        if let Some(m) = job.machine.as_option() {
+            if m.id.is_empty() && m.name.is_empty() {
+                found.push(("job.machine".into(), "give its id or its name".into()));
+            } else if !m.name.is_empty() {
+                pattern(&mut found, "job.machine.name", &m.name, &NAME);
+                if AN_ID.is_match(&m.name) {
+                    found.push(("job.machine.name".into(), "a name is never shaped like an id".into()));
+                }
+            }
+        }
+    }
+    if let Some(r) = &req.request_id {
+        length(&mut found, "request_id", r.chars().count(), 200);
+    }
+    if let Some(ch) = req.channel.as_option() {
+        pattern(&mut found, "channel.id", &ch.id, &CHANNEL);
+    }
+    invalid(found)
+}
+
+/// splits.py `create`'s checks and cuts, before anything is written: each part's frames.
+fn split_plan(params: &Value, machines: usize) -> Result<Vec<Vec<i64>>, ApiError> {
+    let file = params["file"].as_str().unwrap_or_default();
+    if !SCHEMES.iter().any(|s| file.starts_with(&format!("{s}://asset/"))) {
+        return Err(refused(
+            "split: a split render needs a file every machine can fetch: share the .blend (or a .zip of it and its \
+             textures) with share_file(as_is=True) and give its pointman://asset/<id> link"
+                .into(),
+        ));
+    }
+    if crate::extensions::truthy(&params["output"]) {
+        return Err(refused(
+            "split: a split render keeps each machine's frames in that machine's own folder; leave out \
+                            output"
+                .into(),
+        ));
+    }
+    let spec = match &params["frames"] {
+        Value::Null | Value::Bool(false) => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) if n.is_i64() => n.to_string(),
+        Value::Bool(true) => "True".into(),
+        _ => return Err(ApiError::to_python("a split's frames this core can't read as Python does")),
+    };
+    let frames = frames_of(&spec)?;
+    let size = (frames.len().div_ceil(machines.max(1) * 6)).clamp(2, 20);
+    Ok(frames.chunks(size).map(<[i64]>::to_vec).collect())
+}
+
+/// splits.py `frames_of`: '1-250,300' as its frames, in order; refused in its words.
+fn frames_of(spec: &str) -> Result<Vec<i64>, ApiError> {
+    if !spec.is_ascii() || spec.len() > 1000 {
+        return Err(ApiError::to_python("frames this core can't read as Python does"));
+    }
+    let bad = || match crate::schema::py_quote(spec) {
+        Ok(q) => refused(format!("split: frames look like 1-250 or 1,5,10-20, not {q}")),
+        Err(()) => ApiError::to_python("frames this core can't word as Python does"),
+    };
+    // Python's int() of ASCII text: spaces around, a sign, digits with single underscores between them
+    let int = |t: &str| -> Option<i64> {
+        let t = t.trim_matches(|c: char| c.is_ascii_whitespace());
+        let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
+        let ok = !digits.is_empty()
+            && digits.len() < 16
+            && !digits.starts_with('_')
+            && !digits.ends_with('_')
+            && !digits.contains("__")
+            && digits.chars().all(|c| c.is_ascii_digit() || c == '_');
+        ok.then(|| t.replace('_', "").parse().ok()).flatten()
+    };
+    let mut out = BTreeSet::new();
+    for part in spec.split(',') {
+        let part = part.trim_matches(|c: char| c.is_ascii_whitespace());
+        if part.is_empty() {
+            continue;
+        }
+        if let Some((a, b)) = part.split_once('-') {
+            let (Some(a), Some(b)) = (int(a), int(b)) else { return Err(bad()) };
+            if b < a {
+                return Err(bad());
+            }
+            if b - a >= MAX_FRAMES {
+                return Err(refused(format!("split: {part} is more than {MAX_FRAMES} frames")));
+            }
+            out.extend(a..=b);
+        } else {
+            out.insert(int(part).ok_or_else(bad)?);
+        }
+        if out.len() as i64 > MAX_FRAMES {
+            return Err(refused(format!("split: that's more than {MAX_FRAMES} frames")));
+        }
+    }
+    if out.is_empty() {
+        return Err(refused("split: give the frames to split, as 1-250".into()));
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// splits.py `spec_of`: [1, 2, 3, 7] as '1-3,7'.
+fn spec_of(frames: &[i64]) -> String {
+    let mut runs = vec![];
+    let mut start = None;
+    for (i, f) in frames.iter().enumerate() {
+        let s = *start.get_or_insert(*f);
+        if i + 1 == frames.len() || frames[i + 1] != f + 1 {
+            runs.push(if *f != s { format!("{s}-{f}") } else { s.to_string() });
+            start = None;
+        }
+    }
+    runs.join(",")
+}
+
+/// An object's keys in the order `sent` has them, the rest after, at every level.
+fn in_order(v: Value, sent: &Value) -> Value {
+    match (v, sent) {
+        (Value::Object(mut o), Value::Object(s)) => {
+            let mut out = serde_json::Map::new();
+            for (k, inner) in s {
+                if let Some(x) = o.shift_remove(k) {
+                    out.insert(k.clone(), in_order(x, inner));
+                }
+            }
+            out.extend(o);
+            Value::Object(out)
+        }
+        (Value::Array(a), Value::Array(s)) => Value::Array(
+            a.into_iter().enumerate().map(|(i, x)| in_order(x, s.get(i).unwrap_or(&Value::Null))).collect(),
+        ),
+        (v, _) => v,
+    }
+}
+
+/// A value as core's db.dumps writes it: compact, with every character past ASCII escaped (json.dumps's ensure_ascii).
+fn dumps(v: &Value) -> String {
+    let text = serde_json::to_string(v).unwrap_or_default();
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            let mut units = [0u16; 2];
+            for u in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        }
+    }
+    out
+}
+
+/// A job as /v1 answers it (v1/jobs.py `job_out`, JobOut): what a request_id keeps for its retries.
+fn job_out(r: &Row) -> Value {
+    let iso = |t: f64| {
+        let s = stamp(t);
+        if s.contains('.') {
+            s
+        } else {
+            s.replace('Z', ".000Z")
+        }
+    };
+    let result = r.result.as_ref().map(|v| unkeyed(&r.kind, v));
+    let file = result.as_ref().and_then(|v| v.get("asset_id")).filter(|a| a.is_i64()).map(|a| format!("file_{a}"));
+    json!({"id": format!("job_{}", r.id), "kind": r.kind, "params": unkeyed(&r.kind, &r.params), "status": r.status,
+           "progress": r.progress, "message": r.message, "result": result, "file": file, "machine": r.machine,
+           "requested_by": r.created_by, "taken_by": r.claimed_by, "created_at": iso(r.created_at),
+           "updated_at": iso(r.updated_at)})
+}
+
+/// A job as a request_id kept it (JobOut), to answer its retry as the first answer was.
+fn from_out(o: &Value) -> Option<Row> {
+    let text = |k: &str| o[k].as_str().map(String::from);
+    Some(Row {
+        id: o["id"].as_str()?.strip_prefix("job_")?.parse().ok()?,
+        kind: text("kind")?,
+        params: Some(o["params"].clone()).filter(Value::is_object).unwrap_or(json!({})),
+        status: text("status")?,
+        progress: o["progress"].as_f64(),
+        message: text("message"),
+        result: Some(o["result"].clone()).filter(|r| !r.is_null()),
+        created_by: text("requested_by"),
+        claimed_by: text("taken_by"),
+        created_at: seconds(o["created_at"].as_str()?)?,
+        updated_at: seconds(o["updated_at"].as_str()?)?,
+        member_id: None,
+        parent_id: None,
+        machine: text("machine"),
+    })
+}
+
+/// common.py `iso`'s text (2026-12-01T04:58:00.123Z) as seconds since the epoch.
+fn seconds(iso: &str) -> Option<f64> {
+    let b = iso.as_bytes();
+    if b.len() != 24 || &iso[23..] != "Z" {
+        return None;
+    }
+    let n = |a: usize, z: usize| iso.get(a..z)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    let (h, mi, s, ms) = (n(11, 13)?, n(14, 16)?, n(17, 19)?, n(20, 23)?);
+    // days from the civil date (Howard Hinnant's days_from_civil)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some((days * 86_400 + h * 3600 + mi * 60 + s) as f64 + ms as f64 / 1000.0)
+}

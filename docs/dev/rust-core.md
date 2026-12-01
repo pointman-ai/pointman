@@ -49,8 +49,17 @@ full method names; it stops on SIGTERM.
   Each is one line in Rust's log, `to python: <Method> <path>: <case>`. The cases: a card only Python makes (the
   github extension's; a workflow's, run's, item's, milestone's, sprint's, pane's, Needs-you record's or terminal's,
   which no job names; a file's with a bucket stream link, when `MB_STORAGE` is s3), cancelling job 2 of an agent's
-  move (agent_moves.ended makes job 3 with the workspace's MCP servers sealed to its machine), and cancelling a
-  finished part of a split render (splits.py brings its render up to date).
+  move (agent_moves.ended makes job 3 with the workspace's MCP servers sealed to its machine), cancelling a
+  finished part of a split render (splits.py brings its render up to date), and creating a job of a built-in kind
+  (its params' own rules are protovalidate's), one given more than its kind, params and machine's name, one whose
+  params break their JSON Schema in a way Rust can't word as Python's jsonschema does (more than one problem, a
+  keyword past the common ones, a float or a non-ASCII string in the words), a split's frames that aren't ASCII
+  text, or a request_id whose first answer wasn't a job.
+- CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
+  the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
+  takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
+  `src/messageboard/server/request_kinds.json` beside it. A params schema's `pattern` is matched as ECMA-262 does,
+  where Python's `re.search` differs only in rare syntax.
 - A node's stream counts for an extension card's state only while its heartbeat is fresh (120 s), and its machine's
   newest `node_streams` row is read. A node on the stream beats every 30 s, so this lags Python only when a stream
   stops beating.

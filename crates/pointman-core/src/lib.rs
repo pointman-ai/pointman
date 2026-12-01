@@ -14,6 +14,7 @@ pub mod jobs;
 pub mod linked;
 mod python;
 pub mod refs;
+mod schema;
 pub mod workspace;
 
 use std::collections::{BTreeMap, HashMap};
@@ -43,6 +44,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("ConfigService", "GetConfig", |c, r| Box::pin(config::get_config(c, r))),
     ("JobService", "ListJobs", |c, r| Box::pin(jobs::list_jobs(c, r))),
     ("JobService", "GetJob", |c, r| Box::pin(jobs::get_job(c, r))),
+    ("JobService", "CreateJob", |c, r| Box::pin(jobs::create_job(c, r))),
     ("JobService", "CancelJob", |c, r| Box::pin(jobs::cancel_job(c, r))),
 ];
 
@@ -103,6 +105,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
             "parent_id",
         ],
     ),
+    ("idempotency", &["member_id", "key", "response", "created_at", "post_id"]),
 ];
 
 pub struct Core {
@@ -134,6 +137,13 @@ impl Call {
         let mut e = ApiError::new(422, "invalid_request", format!("{field}: {message}"));
         e.more.insert("violations".into(), json!([{"field": field, "message": message}]));
         e
+    }
+
+    /// A write: one transaction that holds Python's writer lock first (db.transaction), rolled back unless committed.
+    pub async fn write(&mut self) -> Result<deadpool_postgres::Transaction<'_>, ApiError> {
+        let tx = self.db.transaction().await?;
+        tx.execute("SELECT pg_advisory_xact_lock(28002)", &[]).await?;
+        Ok(tx)
     }
 
     /// The answer as the response message `T` writes it: protobuf's standard JSON, whole numbers as integers (Python's
