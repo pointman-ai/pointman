@@ -443,7 +443,7 @@ impl Root {
             }
             out.push(cx.new(|cx| TextInput::new(cx, "@handles, e.g. @boardsmith").plain().prompt(next_reply::looks::prompt)));
             if asked.page().is_some() {
-                out.push(cx.new(|cx| TextInput::new(cx, "Sign-in page, https://\u{2026}").plain().prompt(next_reply::looks::prompt)));
+                out.push(cx.new(|cx| TextInput::new(cx, "https://\u{2026}").plain().prompt(next_reply::looks::prompt)));
             }
             let first = asked.fields().map(|(_, v, _)| v).unwrap_or_default();
             // a required first row's name is set: on to its value; signing in yourself, on to its page
