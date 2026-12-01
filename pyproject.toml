@@ -40,7 +40,7 @@ postgres = [
 ]
 # `mb serve` on a laptop with no MB_DATABASE_URL: core starts its own Postgres in the data folder
 local = [
-    "pgserver>=0.1.4",
+    "pgserver==0.1.4",      # db.stop_embedded uses its handle list and lock
 ]
 
 [project.scripts]
@@ -63,7 +63,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
 dev = [
     "grpcio-tools>=1.84.1",
     "moto[s3,server]>=5.2.3",
-    "pgserver>=0.1.4",
+    "pgserver==0.1.4",      # db.stop_embedded uses its handle list and lock
     "psycopg[binary]>=3.3.6",
     "pytest>=9.1.1",
     "qdrant-client==1.19.1",

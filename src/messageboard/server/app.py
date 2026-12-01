@@ -1015,6 +1015,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             terminal_sweep.cancel()
             pane_sweep.cancel()
             watcher.cancel()
+            db.stop_embedded()      # core's own Postgres stops with it (MB-1010)
 
     app = FastAPI(title="Pointman", version=__version__, lifespan=lifespan)
     app.state.ctx = ctx          # (the stream serves apps /v1's events, which draw posts with it)

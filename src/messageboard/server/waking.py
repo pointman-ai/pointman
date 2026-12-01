@@ -11,7 +11,7 @@ whatever thread a post is in, so what it knows never depends on where it was ask
 run going; posts from any thread go into that run, and each post it's given says its channel and thread.
 
 Only for agents whose machine has a node on the stream taking `agent.wake`. Off unless core runs with
-MB_CORE_WAKES=1.
+MB_CORE_WAKES=1, or on its own Postgres (settings.on, MB-1010).
 """
 
 from __future__ import annotations

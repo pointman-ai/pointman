@@ -25,6 +25,7 @@ class Setting:
     raw: bool = False               # read under exactly this name, not through env()
     default_doc: str = ""           # what unset means when it isn't a literal
     reader: str = ""                # read by a library, not core's code (the test doesn't look for it)
+    local: bool = False             # a switch on by default for a core on its own Postgres (on())
 
     @property
     def env_name(self) -> str:
@@ -101,9 +102,10 @@ SETTINGS: tuple[Setting, ...] = (
     S("RESIZE_MAX_MB", "number", "300", "The largest image core resizes, in MiB. Bigger ones are sent as they "
       "are.", "storage"),
     # feature switches
-    S("STREAM", "bool", "", "Serves the nodes' WebSocket stream at /v1/stream. Compose turns it on.", "switches"),
+    S("STREAM", "bool", "", "Serves the nodes' WebSocket stream at /v1/stream. Compose turns it on.", "switches",
+      local=True, default_doc="off; on for a core on its own Postgres (no `DATABASE_URL`)"),
     S("CORE_WAKES", "bool", "", "Core wakes agents itself, over the stream, when their machine's node takes "
-      "`agent.wake`.", "switches"),
+      "`agent.wake`.", "switches", local=True, default_doc="off; on for a core on its own Postgres (no `DATABASE_URL`)"),
     S("AGENT_REST", "bool", "", "Lets agent tokens use the REST API. Off, agents get 403 there and use MCP.",
       "switches"),
     S("ROUTER_NODES", "bool", "", "The router on the nodes decides wakes: each person's post with no @mention goes to "
@@ -280,11 +282,14 @@ def given(name: str) -> str:
 
 def on(name: str) -> bool:
     """An on/off switch: 1, true, yes or on; 0, false, no, off or empty. Anything else is an error that names
-    the variable; unset is its default."""
+    the variable; unset is its default, which for a `local` one is on when core runs on its own Postgres: a core on
+    one machine, beside its node, works with nothing set (MB-1010)."""
+    from . import db
+
     setting = BY_NAME[name]
     value = env(name)
     if value is None:
-        value = setting.default or ""
+        value = "1" if setting.local and db.embedded() else setting.default or ""
     if value.strip().lower() in ON:
         return True
     if value.strip().lower() in OFF:
