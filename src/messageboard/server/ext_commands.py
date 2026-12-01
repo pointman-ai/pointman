@@ -16,8 +16,11 @@ community extensions plug into the apps, all of it in the extension; the shape a
   that doesn't check is left out, and the post says why, so an extension's author sees it.
 - **Forms:** a command with `form` (rota's `/rota add`) opens that [[credentials]] form in the apps, which
   seal what's typed there into the vault; its verb in the menu says which (`form`), and takes a `name`, the
-  label (`/grok add work` seals grok.key.work, EXT-115). Posted anyway (an agent, an older app), it runs as
-  any other, and the extension says how to add one.
+  label (`/grok add work` seals grok.key.work, EXT-115). Posted anyway (an agent, an older app), it starts no
+  job: the answer says to open it in the app (EXT-197).
+- **Which machine:** each verb in the menu says whether it needs one named when the extension is on several
+  (`machines`: one or any) and the params it can't run without (`required`), so the apps ask for what's missing
+  (EXT-197). From an agent or the CLI, the error ends with the line to run.
 - **Commands as jobs:** an extension from its own repo is in the catalogue, not core's folder; its commands
   are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated.
 - **An answer can open a pane** (EXT-16; docs/dev/review.md, "Opening one"): `pane: {open, target}` names one of
@@ -150,12 +153,17 @@ def machine_member(conn, machine: str) -> int | None:
 
 # ---------------------------------------------------------------- the "/" menu
 
+def _lines(prop: dict) -> bool:
+    """A param written over several lines (a checklist): markdown by its format or its description's first word."""
+    return prop.get("format") in ("markdown", "textarea") or str(prop.get("description", "")).lower().startswith("markdown")
+
+
 def listing(registry, conn, workspace_id: int) -> list[dict]:
     out = []
     for ext_id, m in sorted(manifests(registry, conn, workspace_id).items()):
         verbs = [c for c in m.commands if c.slash]
-        sign_in = [{"name": SIGN_IN, "summary": f"Sign {m.extension.name} in on a machine, in a terminal there"}] \
-            if signs_in(m) else []
+        sign_in = [{"name": SIGN_IN, "summary": f"Sign {m.extension.name} in on a machine, in a terminal there",
+                    "machines": "one", "required": []}] if signs_in(m) else []
         machines = machines_with(conn, workspace_id, ext_id) if verbs or sign_in else []
         if not machines:
             continue
@@ -172,6 +180,10 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                     a["choices"] = [str(x) for x in prop["enum"]]
                 if prop.get("description"):
                     a.setdefault("hint", str(prop["description"])[:120])
+                if prop.get("title"):
+                    a.setdefault("title", str(prop["title"]))
+                if _lines(prop):
+                    a["lines"] = True
             if c.form and "name" not in (c.params.get("properties") or {}):
                 # every form takes a label, for another one beside the first (EXT-115): the apps read the word
                 a = params.setdefault("name", {"name": "name", "optional": True, "verbs": []})
@@ -183,8 +195,9 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                          "hint": f"where it runs (it's on {', '.join(machines)})"})
         out.append({"name": ext_id, "usage": f"/{ext_id} <{'|'.join(names_)}> …",
                     "summary": f"{m.extension.name}: {m.extension.summary}", "extension": ext_id,
-                    "verbs": [*sign_in, *({"name": c.slash, "summary": c.summary or c.title, **({"form": c.form} if c.form else {})}
-                              for c in verbs)], "args": args})
+                    "verbs": [*sign_in, *({"name": c.slash, "summary": c.summary or c.title, "machines": c.machines,
+                                           "required": list(c.params.get("required") or []),
+                                           **({"form": c.form} if c.form else {})} for c in verbs)], "args": args})
     return out
 
 
@@ -313,15 +326,16 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     machines = machines_with(conn, workspace_id, ext_id)
     if not machines:
         raise board.BoardError(f"{m.extension.name} isn't on any machine here: add it on one first")
+    if cmd.form:       # its values are sealed from the app's form, never posted: as a job it only says so (EXT-197)
+        cred = next((f for f in m.credentials if f.id == cmd.form), None)
+        raise board.BoardError(f"Open /{ext_id} {cmd.slash} in the app to fill in its {cred.title if cred else cmd.form}"
+                               + (f". {cred.help}" if cred and cred.help else ""))
     # a machine named last wins; with none, the one it's on, or for a command that runs on any of them (EXT-65) the
     # first by name of those online now
     machine = rest.pop() if rest and rest[-1] in machines else \
         machines[0] if len(machines) == 1 else first_online(conn, machines) if cmd.machines == "any" else None
     if machine is None:
-        raise board.BoardError(f"/{ext_id} {cmd.slash}: which machine? It's on {', '.join(machines)}")
-    if cmd.form and m.harness is not None and m.run is None:
-        raise board.BoardError(f"Open /{ext_id} {cmd.slash} in the app to fill in {cmd.form}; "
-                               "its value is sealed into the vault")
+        raise board.BoardError(_which(conn, ext_id, words, machines))
     params = _params(ext_id, cmd, rest)
     device = _device_of(conn, p)
     meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
@@ -333,6 +347,13 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     meta["extension"]["job"] = _request(conn, cmd.kind, params, p, machine, workspace_id, mid)
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
     return mid
+
+
+def _which(conn, ext_id: str, words: list[str], machines: list[str]) -> str:
+    """Which machine, for a command typed without one on an extension that's on several: the line to run with one
+    named, the first online (EXT-197; the apps ask with a picker instead)."""
+    return (f"/{ext_id} {words[0]}: which machine? It's on {', '.join(machines)}. Run it with one: "
+            f"/{ext_id} {shlex.join([*words, first_online(conn, machines)])}")
 
 
 def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | None, workspace_id: int) -> int:
@@ -349,7 +370,7 @@ def _sign_in(conn, m, p, words: list[str], *, channel_id: int, in_thread: int | 
         raise board.BoardError(f"/{ext_id} add [machine] [--again]: it's on {', '.join(machines)}")
     machine = rest[0] if rest else machines[0] if len(machines) == 1 else None
     if machine is None:
-        raise board.BoardError(f"/{ext_id} add: which machine? It's on {', '.join(machines)}")
+        raise board.BoardError(_which(conn, ext_id, [SIGN_IN, *words], machines))
     device = _device_of(conn, p)
     if device is None:
         raise board.BoardError(f"/{ext_id} add opens a terminal on {machine} in the app: run it there, or `{line}` "

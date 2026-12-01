@@ -40,7 +40,7 @@ summary = "How much each counter has used"
 [[commands]]
 kind = "tally.bump"
 title = "Bump"
-params = { type = "object", properties = { by = { type = "integer", description = "how much" } }, required = ["by"] }
+params = { type = "object", properties = { by = { type = "integer", title = "Amount", description = "how much" } }, required = ["by"] }
 slash = "bump"
 
 [[commands]]
@@ -110,6 +110,7 @@ secrets = ["tally.*"]
 [[credentials]]
 id = "account"
 title = "Counter account"
+help = "Copy its key from the counter's settings."
 item = "tally.{label}"
 
 [[commands]]
@@ -219,11 +220,12 @@ def test_the_menu_lists_it_where_its_installed(tally):
     installed(tally)
     e = entry()
     assert e["extension"] == {"id": "tally"} and e["summary"] == "Tally: Counts things."
-    assert e["verbs"] == [{"name": "usage", "summary": "How much each counter has used"},
-                          {"name": "bump", "summary": "Bump"}]
+    assert e["verbs"] == [{"name": "usage", "summary": "How much each counter has used", "machines": "one"},
+                          {"name": "bump", "summary": "Bump", "machines": "one", "required": ["by"]}]
     assert [a["name"] for a in e["args"]] == ["verb", "by"]          # one machine: no machine argument
     assert e["args"][0]["choices"] == ["usage", "bump"] and e["args"][1]["verbs"] == ["bump"]
     assert "omittable" not in e["args"][1] and e["args"][1]["hint"] == "how much"
+    assert e["args"][1]["title"] == "Amount" and "lines" not in e["args"][1]       # the apps' label for it (EXT-197)
 
 
 def test_the_menu_says_which_form_a_verb_opens(tally):
@@ -232,8 +234,12 @@ def test_the_menu_says_which_form_a_verb_opens(tally):
                      {"extension.toml": (TALLY + ACCOUNTS).replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
     installed(tally)
     e = next(x for x in commands(tally["client"], tally["iphone"]) if x["name"] == "tally")
-    assert e["verbs"][-1] == {"name": "add", "summary": "Add an account", "form": "account"}
+    assert e["verbs"][-1] == {"name": "add", "summary": "Add an account", "form": "account", "machines": "one"}
     assert "form" not in e["verbs"][0]
+    # posted anyway (an agent, an older app), it starts no job: the form is the app's (EXT-197)
+    assert didnt_run(tally, say(tally, counts(tally), "/tally add work")) == \
+        "Open /tally add in the app to fill in its Counter account. Copy its key from the counter's settings."
+    assert rows_of(tally, "SELECT kind FROM requests WHERE kind = 'tally.add'") == []
 
 
 def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally):
@@ -449,7 +455,8 @@ def test_a_command_any_machine_runs_on_the_first_and_one_still_asks(tally):
     assert ran(r.json()["post"])["machine"]["name"] == "air"                 # the first by name
     assert ran(post("/tally usage studio").json()["post"])["machine"]["name"] == "studio"
     r = post("/tally bump 3")
-    assert "which machine? It's on air, studio" in didnt_run(tally, r)
+    # from an agent or the CLI, the line to run, on the first online (EXT-197: the apps ask with a picker)
+    assert didnt_run(tally, r) == "/tally bump: which machine? It's on air, studio. Run it with one: /tally bump 3 air"
     r = post("/tally bump 3 studio")
     assert r.status_code == 201 and ran(r.json()["post"])["machine"]["name"] == "studio"
     jobs = rows_of(tally, "SELECT kind, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind LIKE 'tally.%' ORDER BY id")
@@ -539,7 +546,7 @@ def test_a_harness_add_opens_a_terminal_on_its_machine_running_its_sign_in(tally
         {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
     assert r.status_code < 300, r.text
     e = next(x for x in commands(c, james) if x["name"] == "aider")
-    assert e["verbs"] == [{"name": "add", "summary": "Sign Aider in on a machine, in a terminal there"}]
+    assert e["verbs"] == [{"name": "add", "summary": "Sign Aider in on a machine, in a terminal there", "machines": "one"}]
     assert e["usage"] == "/aider <add> …" and e["args"] == [{"name": "verb", "choices": ["add"]}]
     ch = counts(tally)
     conn = db.connect(tally["data"] / "board.db")
@@ -593,3 +600,10 @@ def test_trace_opens_cores_trace_panes_once_the_extension_is_gone(tally):
     assert r.status_code < 300, r.text
     assert not any(x["name"] == "trace" for x in commands(c, james))          # (Trace isn't in this catalogue)
     assert ok(say(tally, ch, "/trace live"), 201)["post"]["blocks"][0]["text"]["markdown"] == "/trace live"
+
+
+def test_a_markdown_param_is_written_over_several_lines():
+    """The apps give it a field of several lines (a checklist, EXT-197): by its format or its description's first word."""
+    assert ext_commands._lines({"type": "string", "description": "Markdown: one step per `- ` line"})
+    assert ext_commands._lines({"type": "string", "format": "markdown"})
+    assert not ext_commands._lines({"type": "string", "description": "The page"})

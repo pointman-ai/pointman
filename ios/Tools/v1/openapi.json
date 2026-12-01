@@ -3681,6 +3681,10 @@
      "hint": {
       "type": "string"
      },
+     "lines": {
+      "description": "an extension's param written over several lines (a checklist)",
+      "type": "boolean"
+     },
      "name": {
       "type": "string"
      },
@@ -3697,6 +3701,10 @@
      "rest": {
       "description": "takes the rest of the line",
       "type": "boolean"
+     },
+     "title": {
+      "description": "an extension's param: its schema's title, the apps' label for it",
+      "type": "string"
      },
      "verbs": {
       "description": "an extension's command: only after these verbs",
@@ -3791,8 +3799,19 @@
       "description": "the credentials form it opens in the apps",
       "type": "string"
      },
+     "machines": {
+      "description": "an extension's: \"one\" (a machine is named when it's on several) or \"any\"",
+      "type": "string"
+     },
      "name": {
       "type": "string"
+     },
+     "required": {
+      "description": "the params it can't run without, in its schema's order",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
      },
      "summary": {
       "type": "string"
@@ -7393,6 +7412,10 @@
       "description": "Its settings as a JSON Schema, drawn as a form per machine: the extension's own, so free-form.",
       "type": "object"
      },
+     "settingsPage": {
+      "$ref": "#/components/schemas/ExtensionSettingsPage",
+      "description": "Its page in Settings (EXT-190): the settings it shows, in order; unset when it declares no [settings_page]."
+     },
      "signIn": {
       "$ref": "#/components/schemas/ExtensionSignInState",
       "description": "When it has a sign-in of its own."
@@ -7715,6 +7738,22 @@
        "$ref": "#/components/schemas/MachineRef"
       },
       "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "ExtensionSettingsPage": {
+    "properties": {
+     "keys": {
+      "description": "an app.* key in settings/app.toml, or a property of its own `settings`",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "title": {
+      "description": "\"Ambient\"; the extension's name when the manifest gives none",
+      "type": "string"
      }
     },
     "type": "object"
@@ -14708,6 +14747,10 @@
       "$ref": "#/components/schemas/MemberRef",
       "description": "A terminal on an agent's session."
      },
+     "trace": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "A channel's trace: its agents' work as a waterfall, live while they work (list=traces lists them all)."
+     },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
      }
@@ -15719,7 +15762,7 @@
    "PaneLayoutNode": {
     "properties": {
      "pane": {
-      "description": "How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.",
+      "description": "How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions, traces, trace) with its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.",
       "type": "object"
      },
      "split": {
@@ -15787,7 +15830,7 @@
     "type": "object"
    },
    "PaneList": {
-    "description": "Known values: PANE_LIST_UNSPECIFIED, PANE_LIST_INBOX, PANE_LIST_NEEDS_YOU, PANE_LIST_MACHINES, PANE_LIST_USAGE, PANE_LIST_PINNED, PANE_LIST_WORKFLOWS",
+    "description": "Known values: PANE_LIST_UNSPECIFIED, PANE_LIST_INBOX, PANE_LIST_NEEDS_YOU, PANE_LIST_MACHINES, PANE_LIST_USAGE, PANE_LIST_PINNED, PANE_LIST_WORKFLOWS, PANE_LIST_TRACES",
     "type": "string"
    },
    "PaneOpenParams": {

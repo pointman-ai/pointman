@@ -1733,6 +1733,8 @@ class CommandArgOut(BaseModel):
                                                "before it")
     choices_by: dict | None = Field(None, description="choices that depend on an earlier argument: {arg, values}")
     verbs: list[str] | None = Field(None, description="an extension's command: only after these verbs")
+    title: str | None = Field(None, description="an extension's param: its schema's title, the apps' label for it")
+    lines: bool = Field(False, description="an extension's param written over several lines (a checklist)")
 
 
 class CommandOut(BaseModel):
@@ -1747,7 +1749,9 @@ class CommandOut(BaseModel):
     extension: str | None = Field(None, description="an extension's own commands (MB-276): its id. Posted like any "
                                                     "command; its machine answers in the thread")
     verbs: list[dict] | None = Field(None, description="an extension's: each verb (the first argument), what it does, "
-                                                      "and `form`, the credentials form it opens in the apps")
+                                                      "`form`, the credentials form it opens in the apps, `machines` "
+                                                      "(one: a machine is named when it's on several; any) and "
+                                                      "`required`, the params it can't run without")
 
 
 class CommandRun(BaseModel):

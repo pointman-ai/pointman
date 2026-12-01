@@ -1101,6 +1101,16 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/today/sections/{today_section}:input`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/today/sections/{today_section}:input/post(inputTodaySection)`.
     func inputTodaySection(_ input: Operations.InputTodaySection.Input) async throws -> Operations.InputTodaySection.Output
+    /// A channel's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/trace`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/trace/get(getTrace)`.
+    func getTrace(_ input: Operations.GetTrace.Input) async throws -> Operations.GetTrace.Output
+    /// The traces list: a row per channel agents worked in, running ones first, then the last days'.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/traces`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/traces/get(listTraces)`.
+    func listTraces(_ input: Operations.ListTraces.Input) async throws -> Operations.ListTraces.Output
     /// Start sending bytes, or resume: done if the workspace has them already. `via` says how to send them.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/uploads`.
@@ -4292,6 +4302,36 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// A channel's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/trace`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/trace/get(getTrace)`.
+    internal func getTrace(
+        path: Operations.GetTrace.Input.Path,
+        query: Operations.GetTrace.Input.Query = .init(),
+        headers: Operations.GetTrace.Input.Headers = .init()
+    ) async throws -> Operations.GetTrace.Output {
+        try await getTrace(Operations.GetTrace.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// The traces list: a row per channel agents worked in, running ones first, then the last days'.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/traces`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/traces/get(listTraces)`.
+    internal func listTraces(
+        path: Operations.ListTraces.Input.Path,
+        query: Operations.ListTraces.Input.Query = .init(),
+        headers: Operations.ListTraces.Input.Headers = .init()
+    ) async throws -> Operations.ListTraces.Output {
+        try await listTraces(Operations.ListTraces.Input(
+            path: path,
+            query: query,
+            headers: headers
         ))
     }
     /// Start sending bytes, or resume: done if the workspace has them already. `via` says how to send them.

@@ -84,7 +84,8 @@ def test_harness_health_enables_form_commands_and_vault_following(store):
     assert ext_commands.machines_with(c, 1, "codex") == ["studio"]
     assert ext_vault.machines_for_item(c, "codex.key") == {"studio"}
     (command,) = ext_commands.listing(None, c, 1)
-    assert command["verbs"] == [{"name": "add", "summary": "Add API key", "form": "key"}]
+    assert command["verbs"] == [{"name": "add", "summary": "Add API key", "machines": "one", "required": [],
+                                 "form": "key"}]
     assert ext_commands.machines_with(c, 2, "codex") == []
     with pytest.raises(board.BoardError, match="in the app"):
         ext_commands.run(c, None, None, "/codex add", channel_id=1, workspace_id=1)

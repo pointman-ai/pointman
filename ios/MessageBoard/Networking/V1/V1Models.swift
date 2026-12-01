@@ -622,11 +622,13 @@ enum V1Models {
                 b.arg.map { BoardCommand.ChoicesBy(arg: $0, values: (b.values?.additionalProperties ?? [:]).mapValues { $0.values ?? [] }) }
             }
             return BoardCommand.Arg(name: arg, hint: a.hint, choices: a.choices, optional: a.omittable, rest: a.rest,
-                                    prefixes: a.prefixes, choicesBy: by, verbs: a.verbs, flag: a.flag)
+                                    prefixes: a.prefixes, choicesBy: by, verbs: a.verbs, flag: a.flag,
+                                    title: a.title, lines: a.lines)
         }
         return BoardCommand(name: name, usage: c.usage ?? "", summary: c.summary ?? "", args: args, isPrivate: c._private,
                             extensionID: c._extension?.id,
-                            verbs: c.verbs?.compactMap { v in v.name.map { BoardCommand.Verb(name: $0, summary: v.summary, form: v.form) } })
+                            verbs: c.verbs?.compactMap { v in v.name.map { BoardCommand.Verb(name: $0, summary: v.summary, form: v.form,
+                                                                                               machines: v.machines, required: v.required) } })
     }
 
     // MARK: values

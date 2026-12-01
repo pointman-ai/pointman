@@ -369,6 +369,10 @@ struct BoardCommand: Codable, Hashable, Identifiable {
         var verbs: [String]? = nil
         /// an option written `<flag> <value>` (`--profile loupe`), after any of the arguments before it
         var flag: String? = nil
+        /// an extension's param: its schema's title, the label the forms give it (EXT-197)
+        var title: String? = nil
+        /// an extension's param written over several lines (a checklist)
+        var lines: Bool? = nil
     }
     /// One of an extension's slash commands: `/rota usage` (MB-276)
     struct Verb: Codable, Hashable {
@@ -377,6 +381,10 @@ struct BoardCommand: Codable, Hashable, Identifiable {
         /// the extension's credentials form this verb opens in the apps, never posted (`/rota add`;
         /// patchbay's bf5ddaa, James 1018 [4459]: the command is the extension's, not the apps')
         var form: String? = nil
+        /// "one": a machine is named when it's on several, so the apps ask which (MachinePicks.swift); "any"
+        var machines: String? = nil
+        /// the params it can't run without, which the machine picker asks for too (EXT-197)
+        var required: [String]? = nil
     }
     struct ChoicesBy: Codable, Hashable {
         let arg: String

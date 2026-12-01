@@ -107,6 +107,7 @@ filter:
     - getTelemetry
     - getThread
     - getToday
+    - getTrace
     - getWorkflow
     - getWorkflowLayout
     - getWorkflowSchema
@@ -171,6 +172,7 @@ filter:
     - listThemes
     - listTodoDays
     - listTodos
+    - listTraces
     - listUnreadMentions
     - listWorkflowEvents
     - listWorkflowRuns
@@ -411,6 +413,7 @@ filter:
     - NoteRef
     - ObjectRef
     - OpenDmRequest
+    - PageInfo
     - Pane
     - PaneContent
     - PaneContext
@@ -529,6 +532,7 @@ filter:
     - UpdateWorkspaceRequest
     - Upload
     - UploadRef
+    - View
     - WaterfallView
     - WaterfallViewSpan
     - WaterfallViewTotals

@@ -270,11 +270,16 @@ def command_pb(o) -> conversations_pb2.Command:
         verb = out.verbs.add(name=v["name"], summary=v.get("summary") or "")
         if v.get("form"):
             verb.form = v["form"]
+        if v.get("machines"):
+            verb.machines = v["machines"]
+        verb.required.extend(v.get("required") or [])
     for a in o.args:
         arg = out.args.add(name=a.name, omittable=a.optional, rest=a.rest, choices=a.choices or [],
-                           prefixes=a.prefixes or [], verbs=a.verbs or [])
+                           prefixes=a.prefixes or [], verbs=a.verbs or [], lines=a.lines)
         if a.hint:
             arg.hint = a.hint
+        if a.title:
+            arg.title = a.title
         if a.flag:
             arg.flag = a.flag
         if a.choices_by:
