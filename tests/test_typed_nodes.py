@@ -2,10 +2,14 @@
 /v1 routes: the nodes that run a workspace's agents, the machines whose keys secrets are sealed to (a person's to
 decide), and what each node says needs doing."""
 
+import pytest
+
 from tests import sealing
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
 from tests.test_v1 import machine_ref as machine
+
+pytestmark = pytest.mark.both_cores     # the Rust core's first calls (tests/both_cores.py)
 
 NEXT = "/v1/workspaces/ws_1"
 PARTS = [{"id": "node", "kind": "node", "version": "0.1.0", "state": "ok"},

@@ -2,9 +2,13 @@
 and per group"): each value kept with its `on`, a device reading app.toml, its kind's group, the groups that hold
 it in their order, then its own file, a later one winning key by key."""
 
+import pytest
+
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_panes_per_device import app_token
 from tests.test_terminals import device_key
+
+pytestmark = pytest.mark.both_cores     # the Rust core's first calls (tests/both_cores.py)
 
 SECTIONS = "app.today.sections"
 
