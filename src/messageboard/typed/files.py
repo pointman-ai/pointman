@@ -317,9 +317,10 @@ async def share(x: Call, *, path: str, channel_id: int | None = None, in_thread:
     params = {"path": rel, "channel_id": ch["id"], "in_thread": in_thread, "text": text,
               **({"as_is": True} if as_is else {}), **({"link": opens} if opens else {})}
     t = db.now()
-    rid = x.c.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
-                         VALUES ('publish', ?, ?, ?, ?, ?) RETURNING id""",
-                      (db.dumps(jobparams.params("publish", params)), x.p.handle, x.p.member_id, t, t)).fetchone()[0]
+    rid = x.c.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, created_at, updated_at)
+                         VALUES ('publish', ?, ?, ?, ?, ?, ?) RETURNING id""",
+                      (db.dumps(jobparams.params("publish", params)), x.p.handle, x.p.member_id, x.w.id, t,
+                       t)).fetchone()[0]
     agent = x.c.execute("SELECT last_seen FROM agents ORDER BY last_seen DESC LIMIT 1").fetchone()
     online = bool(agent and db.now() - agent["last_seen"] < 90)
     out = {"job": rid, "channel": ch["id"], "online": online, "done": False}

@@ -242,13 +242,13 @@ async def FinishSignIn(req: secrets_service_pb2.FinishSignInRequest, x: Call):
 MAX_WAIT = 120   # seconds a call waits at most for a machine to read, seal or save
 
 
-def queue_on(c, machine: str, kind: str, params: dict, p) -> int:
-    """A job for one machine's node, as the caller."""
+def queue_on(x: Call, machine: str, kind: str, params: dict) -> int:
+    """A job for one machine's node, as the caller, in its workspace."""
     t = db.now()
-    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at,
-                                              updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                     (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id,
-                      core_names.known_machine(c, machine), t, t)).fetchone()[0]
+    return x.c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
+                                                created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (kind, db.dumps(jobparams.params(kind, params)), x.p.handle, x.p.member_id,
+                        core_names.known_machine(x.c, machine), x.w.id, t, t)).fetchone()[0]
 
 
 async def finished(x: Call, rid: int, wait: float):
@@ -313,9 +313,9 @@ async def share(x: Call, *, path: str, to: list[int], channel_id: int | None = N
         vault.forget_expired(x.c)
         sid = vault.create(x.c, shared_by=x.p.member_id, machine=machine, recipients=list(dict.fromkeys(to)),
                            channel_id=ch["id"], in_thread=in_thread, text=text, hours=expires_hours)
-        rid = queue_on(x.c, machine, "secret_read", {
+        rid = queue_on(x, machine, "secret_read", {
             "secret_id": sid, "path": path, "cwd": cwd, "keys": names,
-            "machines": vault.machines(x.c, vault.get(x.c, sid))}, x.p)
+            "machines": vault.machines(x.c, vault.get(x.c, sid))})
     r = await finished(x, rid, wait)
     if r["status"] == "failed":
         raise ApiError(422, "failed", f"The Mac couldn't share it: {r['message']}")
@@ -367,7 +367,7 @@ async def sealed_here(x: Call, s, machine: str, wait: float) -> None:
         raise ApiError(409, "conflict", f"It isn't sealed for {machine} yet, and the machines that hold it ({held}) "
                                         "aren't online to seal it for you. Try again when one is.")
     with db.transaction(x.c):
-        rid = queue_on(x.c, source, "secret_reseal", {"secret_id": s["id"], "machines": [machine]}, x.p)
+        rid = queue_on(x, source, "secret_reseal", {"secret_id": s["id"], "machines": [machine]})
     r = await finished(x, rid, wait)
     if r["status"] == "failed":
         raise ApiError(422, "failed", f"{source} couldn't seal it for {machine}: {r['message']}")
@@ -383,8 +383,8 @@ async def save(x: Call, *, secret: int | str, path: str, overwrite: bool = False
     s = find(x.c, secret, x.p)
     await sealed_here(x, s, machine, wait)
     with db.transaction(x.c):
-        rid = queue_on(x.c, machine, "secret_save",
-                       {"secret_id": s["id"], "path": path, "cwd": cwd, "overwrite": overwrite}, x.p)
+        rid = queue_on(x, machine, "secret_save",
+                       {"secret_id": s["id"], "path": path, "cwd": cwd, "overwrite": overwrite})
     r = await finished(x, rid, wait)
     if r["status"] == "failed":
         raise ApiError(422, "failed", f"Your machine couldn't save it: {r['message']}")
@@ -421,8 +421,8 @@ async def store(x: Call, *, name: str, path: str, keys=None, access: list[int] =
         sid = vault.store(x.c, name=name, member_id=x.p.member_id, machine=machine, grant=list(access),
                           hours=expires_hours, note=note, channel_id=ch["id"] if ch else None, text="")
         s = vault.get(x.c, sid)
-        rid = queue_on(x.c, machine, "secret_read", {
-            "secret_id": sid, "path": path, "cwd": cwd, "keys": names, "machines": vault.machines(x.c, s)}, x.p)
+        rid = queue_on(x, machine, "secret_read", {
+            "secret_id": sid, "path": path, "cwd": cwd, "keys": names, "machines": vault.machines(x.c, s)})
     r = await finished(x, rid, wait)
     if r["status"] == "failed":
         raise ApiError(422, "failed", f"Your machine couldn't read it: {r['message']}")

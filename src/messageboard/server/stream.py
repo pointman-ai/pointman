@@ -299,19 +299,20 @@ def read(text: str):
 TERMINAL_KINDS_SQL = terminals.CORE_KINDS_SQL
 
 
-def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None = None) -> tuple[str, list]:
-    """The same choice POST /api/requests/claim makes: queued, of these kinds, for this machine or any; a
-    terminal's (terminals.CORE_KINDS) only for this machine and workspace."""
-    where = f"status = 'queued' AND kind IN ({','.join('?' * len(kinds))})"
-    args: list = list(kinds)
+def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int) -> tuple[str, list]:
+    """The same choice POST /api/requests/claim makes: queued, of these kinds, of the node's workspace (MB-1022: two
+    workspaces' nodes may share a machine's name), for this machine or any; a terminal's (terminals.CORE_KINDS) only
+    for this machine."""
+    where = f"status = 'queued' AND workspace_id = ? AND kind IN ({','.join('?' * len(kinds))})"
+    args: list = [workspace_id, *kinds]
     if machine:
         where += f" AND (machine_id IS NULL OR {names.machine_is('machine_id')})"
         args.append(machine)
     else:
         where += " AND machine_id IS NULL"
     if any(k.startswith(terminals.CORE_KINDS) for k in kinds):
-        where += f" AND (NOT {TERMINAL_KINDS_SQL} OR ({names.machine_is('machine_id')} AND workspace_id = ?))"
-        args += [machine, workspace_id]
+        where += f" AND (NOT {TERMINAL_KINDS_SQL} OR {names.machine_is('machine_id')})"
+        args.append(machine)
     if node_settings.KIND in kinds:              # one settings change out at a time for a machine (MB-782)
         where += f" AND {node_settings.ONE_AT_A_TIME}"
         args += [node_settings.KIND, node_settings.KIND]

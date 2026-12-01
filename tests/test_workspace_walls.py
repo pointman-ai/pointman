@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import db
 from messageboard.server.app import create_app
-from tests import test_board
+from tests import both_cores, test_board
 from tests.test_server import make_token
 from tests.stream_wire import opened
 from tests.test_typed_mcp import line
@@ -447,9 +447,6 @@ def test_a_channel_b_makes_is_bs(walls):
     assert sql(walls, "SELECT workspace_id FROM channels WHERE name = 'bravo-news'")[0]["workspace_id"] == 2
 
 
-@gap("writes", "POST /api/requests: a job B asks for is A's (requests.workspace_id DEFAULT 1), so A's apps get its "
-     "job.updated events with its params", "app.py:1873; pg.SCHEMA requests DEFAULT 1",
-     "stamp the caller's workspace on every request; drop the DEFAULT 1")
 def test_a_job_b_asks_for_through_api_is_bs(walls):
     rid = made(walls["c"].post("/api/requests", headers=walls["bea"], json={"kind": "node_ping", "params": {}}))["id"]
     assert sql(walls, "SELECT workspace_id FROM requests WHERE id = ?", (rid,))[0]["workspace_id"] == 2
@@ -471,19 +468,52 @@ def test_b_cant_rearrange_as_telemetry(walls):
 # is bound to it), so nothing stops B's node naming A's machine first.
 
 
-@gap("reads", "POST /api/requests/claim: B's node takes A's jobs that name no machine",
-     "app.py:1901 (no workspace in the claim's WHERE; only terminal kinds check it, stream.py:179)",
-     "claim only jobs of the node's own workspace")
+def claim(w, node, kind="node_ping", machine=None):
+    """What `node` takes through POST /api/requests/claim: the job's id, or None."""
+    got = made(w["c"].post("/api/requests/claim", headers=w[node], json={"kinds": [kind], "machine": machine}))
+    return got and got["id"]
+
+
+# closed by MB-1022: a claim takes only the node's own workspace's jobs (app.py claim_request, stream.py _claim_sql)
 def test_bs_node_cant_take_as_jobs(walls, a_job):
-    got = walls["c"].post("/api/requests/claim", headers=walls["bnode"],
-                          json={"kinds": ["node_ping"], "machine": "bravo-mac"})
-    assert got.status_code != 200 or got.json() is None or got.json()["id"] != a_job
+    assert claim(walls, "bnode", machine="bravo-mac") is None
+    assert claim(walls, "anode", machine="alpha-mac") == a_job
 
 
-@gap("wakes", "B's node names A's machine first and takes its wakes: the agent.wake job, with the wake prompt "
-     "(A's posts), is B's to run", "node_binding.check (node_binding.py:51): a token binds to whatever machine it "
-     "names first, with no check the machine is its workspace's; app.py:1901 claims by machine",
-     "a machine belongs to one workspace: bind it to the first node token of that workspace and refuse others")
+def test_bs_node_on_the_stream_cant_take_as_jobs(walls, a_job):
+    """A's job that names no machine: B's node on the stream isn't sent it (A's node is)."""
+    import queue
+
+    from tests.fake_waker import FakeNode
+
+    with FakeNode(walls["c"], walls["bnode"], walls["data"], machine="bravo-mac", kinds=["node_ping"]) as node:
+        with pytest.raises(queue.Empty):
+            node.got.get(timeout=2)
+    with FakeNode(walls["c"], walls["anode"], walls["data"], machine="alpha-mac", kinds=["node_ping"]) as node:
+        assert node.got.get(timeout=5)["id"] == a_job
+
+
+def test_an_older_job_with_no_workspace_is_the_first_workspaces(walls):
+    """A row from before jobs had a workspace (written with none: the column's DEFAULT 1) is workspace 1's, as
+    node_binding.workspace_of_machine counts a machine no token speaks for."""
+    old = sql(walls, """INSERT INTO requests (kind, params, created_by, created_at, updated_at)
+                        VALUES ('node_ping', '{}', 'core', 0, 0) RETURNING id""")[0]["id"]
+    assert claim(walls, "bnode", machine="bravo-mac") is None
+    assert claim(walls, "anode", machine="alpha-mac") == old
+
+
+def test_two_workspaces_nodes_with_one_machine_name_keep_their_jobs(walls, a_machine):
+    """machines.name is unique core-wide, so B's node calling itself `alpha-mac` too shares A's machine row: the
+    claim's workspace still keeps A's job, naming that machine, from B's node, and B's own from A's."""
+    a = made(walls["c"].post("/v1/workspaces/ws_1/jobs", headers=walls["ada"], json={"job": {
+        "kind": "node_ping", "params": {"nodePing": {}}, "machine": {"name": "alpha-mac"}}}))["job"]["id"]
+    b = sql(walls, """INSERT INTO requests (kind, params, created_by, created_at, updated_at, workspace_id)
+                      VALUES ('node_ping', '{}', 'bea', 0, 0, 2) RETURNING id""")[0]["id"]
+    assert claim(walls, "bnode", machine="alpha-mac") == b
+    assert claim(walls, "bnode", machine="alpha-mac") is None
+    assert f"job_{claim(walls, 'anode', machine='alpha-mac')}" == a
+
+
 def test_bs_node_cant_take_as_machines_wakes(walls, a_machine):
     sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
         "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
@@ -695,16 +725,56 @@ def test_b_cant_despawn_as_agent(walls, a_machine):
     assert sql(walls, "SELECT despawned_at FROM members WHERE handle = 'axel'")[0]["despawned_at"] is None
 
 
-@gap("wakes", "CreateJob (POST /v1/workspaces/ws_2/jobs) with machine 'alpha-mac': B's job runs on A's machine (A's "
-     "node claims by machine, whatever the job's workspace)", "v1/jobs.py:83 (machine unchecked); app.py:1901 claims "
-     "by machine",
-     "a job's machine must be its workspace's; a node claims only its workspace's jobs")
+@pytest.mark.both_cores
 def test_b_cant_send_jobs_to_as_machine(walls, a_machine):
+    """CreateJob naming another workspace's machine: no such machine, as for a name nobody has (MB-1022)."""
     r = walls["c"].post("/v1/workspaces/ws_2/jobs", headers=walls["bea"], json={"job": {
         "kind": "node_ping", "params": {"nodePing": {}}, "machine": {"name": "alpha-mac"}}})
-    got = walls["c"].post("/api/requests/claim", headers=walls["anode"],
-                          json={"kinds": ["node_ping"], "machine": "alpha-mac"})
-    assert refused(r) or r.status_code == 400 or got.json() is None
+    assert r.status_code == 404 and "no machine called alpha-mac" in r.text, r.text
+    assert claim(walls, "anode", machine="alpha-mac") is None
+    ok = walls["c"].post("/v1/workspaces/ws_1/jobs", headers=walls["ada"], json={"job": {
+        "kind": "node_ping", "params": {"nodePing": {}}, "machine": {"name": "alpha-mac"}}})
+    assert ok.status_code == 201, ok.text
+
+
+@pytest.mark.both_cores
+@pytest.mark.xfail(both_cores.CORE == "rust", strict=True, raises=AssertionError,
+                   reason="[writes] the Rust core's CreateJob looks the machine up core-wide (jobs.rs create_job): "
+                          "B's job names A's machine, though A's node never claims it")
+def test_b_cant_send_extension_commands_to_as_machine(walls, a_machine):
+    """The same for an extension's command (the Rust core answers these), with A's machine running it: no such
+    machine, and B's refusals never name A's machines."""
+    from messageboard.server import extension_releases
+    from tests.conftest import FIXTURES, put_in_catalogue
+
+    for ws in (1, 2):
+        put_in_catalogue(walls["data"] / "board.db", extension_releases.folder_files(FIXTURES / "blender"), ws)
+    made(walls["c"].post("/api/agent/heartbeat", headers=walls["anode"], json={"info": {
+        "hostname": "alpha-mac", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}}))
+    job = {"kind": "blender.render", "params": {"extension": {"file": "/loft/shot.blend"}}}
+    r = walls["c"].post("/v1/workspaces/ws_2/jobs", headers=walls["bea"],
+                        json={"job": {**job, "machine": {"name": "alpha-mac"}}})
+    assert r.status_code == 404 and "no machine called alpha-mac" in r.text, r.text
+    assert claim(walls, "anode", kind="blender.render", machine="alpha-mac") is None
+    split = walls["c"].post("/v1/workspaces/ws_2/jobs", headers=walls["bea"], json={"job": job, "split": True})
+    assert split.status_code in (201, 422) and not leaks(split), split.text
+    ok = walls["c"].post("/v1/workspaces/ws_1/jobs", headers=walls["ada"],
+                         json={"job": {**job, "machine": {"name": "alpha-mac"}}})
+    assert ok.status_code == 201, ok.text
+
+
+@pytest.mark.both_cores
+@pytest.mark.xfail(both_cores.CORE == "rust", strict=True, raises=AssertionError,
+                   reason="[writes] the Rust core's CheckHealth queues a check on any machine by name "
+                          "(health.rs check_health): B's job names A's machine, though A's node never claims it")
+def test_b_cant_check_health_on_as_machine(walls, a_machine):
+    """CheckHealth naming another workspace's machine: no such machine, and no health.check job for it."""
+    r = walls["c"].post("/v1/workspaces/ws_2/health:check", headers=walls["bea"], json={"machine": {"name": "alpha-mac"}})
+    assert r.status_code == 404 and "no machine called alpha-mac" in r.text, r.text
+    assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'health.check'")
+    ok = walls["c"].post("/v1/workspaces/ws_1/health:check", headers=walls["ada"], json={"machine": {"name": "alpha-mac"}})
+    assert ok.status_code in (200, 201), ok.text
+    assert sql(walls, "SELECT workspace_id FROM requests WHERE kind = 'health.check'") == [{"workspace_id": 1}]
 
 
 # ---------------------------------------------------------------- the stream (stream.py, v1/events.py)
@@ -752,10 +822,6 @@ def test_as_app_gets_none_of_bs_events(walls):
     assert not any("bravo payroll" in str(m) for m in got)
 
 
-@gap("wakes", "B's node on the stream names A's machine and is sent A's agent's wake (the prompt holds A's posts)",
-     "stream.py:179-192, 441-457 (claims by machine; only terminal kinds check the workspace); node_binding.check "
-     "binds a token to whatever machine it names first", "a machine belongs to one workspace's node tokens; the "
-     "stream sends a node only its workspace's jobs")
 def test_bs_node_on_the_stream_gets_none_of_as_wakes(walls, a_machine):
     import queue
 
