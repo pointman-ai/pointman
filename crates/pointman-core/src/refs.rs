@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use crate::auth::Principal;
 use crate::config::slug;
 use crate::error::ApiError;
+use crate::workspace::{member_seen, Workspace};
 
 /// A device as its person's settings and pane addresses know it: its short name (two alike: `ipad-2`).
 pub struct Device {
@@ -78,15 +79,15 @@ fn number(id: &str) -> Option<i64> {
 
 /// `out`, a message of type `message` as JSON, with every named Ref's both halves.
 ///
-/// `in_workspace`: the call has one. Python names there only the members its reader may see (refs.py _read_names,
-/// convert.member_seen); until that rule is here, such a call that would name a member is refused, never answered
-/// with more names than Python gives.
+/// `w`: the call's workspace, where a member is named only to a reader who may see them named (refs.py _read_names,
+/// workspace.rs `member_seen`). `in_workspace`: the call has one, so a call that never checked it names no member.
 pub async fn fill(
     db: &deadpool_postgres::Object,
     p: &Principal,
     out: &mut Value,
     message: &str,
     in_workspace: bool,
+    w: Option<&Workspace>,
 ) -> Result<(), ApiError> {
     let Some(m) = pointman_types::pool().message_index(message) else { return Ok(()) };
     let (mut want_names, mut want_ids) =
@@ -98,21 +99,28 @@ pub async fn fill(
         }
         _ => {}
     });
-    if in_workspace && (want_names.contains_key("member") || want_ids.contains_key("member")) {
-        return Err(ApiError::new(
-            500,
-            "internal",
-            "naming members in a workspace's answer isn't in the Rust core yet",
-        ));
+    if in_workspace && w.is_none() && (want_names.contains_key("member") || want_ids.contains_key("member")) {
+        return Err(ApiError::new(500, "internal", "a workspace's call named a member before checking its workspace"));
     }
     let mut names_of: HashMap<String, HashMap<i64, String>> = HashMap::new();
     for (kind, numbers) in want_names {
         let numbers: Vec<i64> = numbers.into_iter().collect();
         let found = match kind.as_str() {
-            // a call outside a workspace names every member (refs.py _read_names); a workspace's call names only
-            // those its reader may see, which comes with the first workspace call (MB-1017 PR 3)
-            "member" => db
-                .query("SELECT id, handle FROM members WHERE id = ANY($1)", &[&numbers])
+            // a call outside a workspace names every member (refs.py _read_names); a workspace's call only those its
+            // reader may see
+            "member" => match w {
+                None => db.query("SELECT id, handle FROM members WHERE id = ANY($1)", &[&numbers]).await?,
+                Some(w) => {
+                    let may = member_seen("$2", "$3");
+                    let sql = format!("SELECT m.id, m.handle FROM members m WHERE m.id = ANY($1) AND {may}");
+                    db.query(&sql, &[&numbers, &w.id, &p.member_id]).await?
+                }
+            }
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect(),
+            "machine" => db
+                .query("SELECT id, name FROM machines WHERE id = ANY($1)", &[&numbers])
                 .await?
                 .iter()
                 .map(|r| (r.get(0), r.get(1)))
@@ -145,6 +153,15 @@ pub async fn fill(
                     .filter_map(|n| {
                         by.get(&n.trim_start_matches('@').to_lowercase()).map(|id| (n.clone(), format!("mem_{id}")))
                     })
+                    .collect()
+            }
+            // a machine by its name exactly (names.py found_ids)
+            "machine" => {
+                let given: Vec<&String> = names.iter().collect();
+                db.query("SELECT id, name FROM machines WHERE name = ANY($1)", &[&given])
+                    .await?
+                    .iter()
+                    .map(|r| (r.get::<_, String>(1), format!("machine_{}", r.get::<_, i64>(0))))
                     .collect()
             }
             // a device's name is its short name among the caller's own devices: a person's (refs.py _ids)

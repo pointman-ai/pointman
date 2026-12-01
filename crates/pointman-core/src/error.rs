@@ -24,6 +24,11 @@ impl ApiError {
     pub fn forbidden(message: impl Into<String>) -> Self {
         Self::new(403, "forbidden", message)
     }
+    /// Not this core's to answer: Python's core answers the request instead, as it came (lib.rs `to_python`).
+    /// `what`: the case, for the log line that counts them. Only before this core has written anything.
+    pub fn to_python(what: &str) -> Self {
+        Self::new(503, "to_python", what)
+    }
 }
 
 /// A database failure is core's own fault: a 500 that says only that (the log has the rest).

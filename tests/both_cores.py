@@ -39,11 +39,16 @@ def doors() -> dict[str, list[tuple[str, re.Pattern]]]:
 
 class RustCore:
     """The binary, started against one database: `<bin> --database-url <url> --listen 127.0.0.1:0`, which says
-    `listening http://127.0.0.1:<port>` as its first line, then the calls it answers."""
+    `listening http://127.0.0.1:<port>` as its first line, then the calls it answers. It signs links with the board's
+    secret (MB_DATA, its folder), and passes what only Python answers to the test's app, served over HTTP for it
+    (MB_PYTHON_URL)."""
 
-    def __init__(self, binary: str, database_url: str):
+    def __init__(self, binary: str, database_url: str, data_dir=None, app=None):
+        self.python = Served(app) if app is not None else None
+        env = {**os.environ, **({"MB_DATA": str(data_dir)} if data_dir is not None else {}),
+               **({"MB_PYTHON_URL": self.python.url} if self.python is not None else {})}
         self.process = subprocess.Popen([binary, "--database-url", database_url, "--listen", "127.0.0.1:0"],
-                                        stdout=subprocess.PIPE, text=True)
+                                        stdout=subprocess.PIPE, text=True, env=env)
         try:
             line = self._first_line(10)
             if not (got := re.fullmatch(r"listening (http://127\.0\.0\.1:\d+)", line.strip())):
@@ -82,12 +87,37 @@ class RustCore:
     def stop(self) -> None:
         if getattr(self, "http", None) is not None:
             self.http.close()
+        if self.python is not None:
+            self.python.stop()
         self.process.terminate()
         try:
             self.process.wait(5)
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+
+
+class Served:
+    """The test's app over HTTP on a port of its own, for the Rust core to pass requests to (uvicorn in a thread, its
+    lifespan off: the test client ran it)."""
+
+    def __init__(self, app):
+        import asyncio
+        import socket
+
+        import uvicorn
+
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}"
+        self.server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="warning"))
+        self.thread = threading.Thread(target=lambda: asyncio.run(self.server.serve(sockets=[self.sock])), daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.server.should_exit = True
+        self.thread.join(5)
+        self.sock.close()
 
 
 @contextmanager
@@ -106,7 +136,7 @@ def routed(binary: str):
             return handle(self, request)
         url = db.postgres_url(data_dir / "board.db")
         if url not in cores:
-            cores[url] = RustCore(binary, url)
+            cores[url] = RustCore(binary, url, data_dir, self.app)
         if cores[url].answers(request):
             return cores[url].send(request)
         return handle(self, request)

@@ -155,3 +155,71 @@ def test_an_extension_command_is_checked_before_it_queues(env):  # noqa: F811
     assert r.status_code == 422 and "blender.render: 'file' is a required property" in r.text
     r = ask(kind="blender.explode")
     assert r.status_code == 400 and "Extensions' commands:" in r.text and "blender.render" in r.text
+
+
+def test_a_job_names_only_whom_its_reader_may_see(env):  # noqa: F811
+    """A job asked for by someone outside the workspace who wrote nothing here: their id, never their name or card
+    (convert.member_seen)."""
+    from messageboard.server import db
+    from tests.test_server import make_token
+    c, james = env["client"], env["james"]
+    make_token(env["data"], "ghost", "member", "agent")
+    conn = db.connect(env["data"] / "board.db")
+    ghost = conn.execute("SELECT id FROM members WHERE handle = 'ghost'").fetchone()[0]
+    conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (ghost,))
+    jid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, created_at, updated_at)
+                          VALUES ('node_ping', '{}', 'ghost', ?, 1, 0, 0) RETURNING id""", (ghost,)).fetchone()[0]
+    conn.close()
+    got = c.get(f"{NEXT}/jobs/job_{jid}", headers=james).json()
+    assert got["job"]["requestedBy"] == {"id": f"mem_{ghost}"} and got["linked"] == {}
+
+
+def test_a_harness_on_a_stream_node_reads_ready(tmp_path, monkeypatch):
+    """An agent's harness card is ready while a node of the workspace has it installed: said only on the stream, which
+    the Rust core reads from node_streams while the node's heartbeat is fresh."""
+    from fastapi.testclient import TestClient
+
+    from messageboard.server import db
+    from messageboard.server.app import create_app
+    from tests.test_server import make_token
+    from tests.test_stream import HELLO, connect
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    with TestClient(create_app(tmp_path)) as c:
+        mac, james = make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "james", "member", "human")
+        make_token(tmp_path, "scene", "member", "agent")
+        conn = db.connect(tmp_path / "board.db")
+        conn.execute("UPDATE tokens SET kind = 'node' WHERE name = 'mac'")
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, harness, source, updated_at)
+                        VALUES (?, 1, 'claude', 'test', 0)""", (scene,))
+        jid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, created_at,
+                                                    updated_at) VALUES ('node_ping', '{}', 'scene', ?, 1, 0, 0)
+                              RETURNING id""", (scene,)).fetchone()[0]
+        conn.close()
+        assert c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac).status_code == 200
+
+        def card() -> dict:
+            got = c.get(f"{NEXT}/jobs/job_{jid}", headers=james).json()["linked"]
+            return next(e for e in got["extensions"] if e["id"] == "claude")
+        assert card()["state"] == "STATE_AVAILABLE"
+        with connect(c, mac, {**HELLO, "harnesses": [{"id": "claude", "version": "2.1.0", "how": "pointman"}]}):
+            assert card()["state"] == "STATE_READY"
+        assert card()["state"] == "STATE_AVAILABLE"
+
+
+def test_a_card_only_python_makes_is_pythons(env):  # noqa: F811
+    """A job naming the github extension: its card is Python's alone (v1/extensions.py `_github`), so the Rust core
+    passes the request to Python's, whose answer it is."""
+    from messageboard.server import db
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    jid = conn.execute("""INSERT INTO requests (kind, params, created_by, workspace_id, created_at, updated_at)
+                          VALUES ('extension.install', '{"id": "github", "version": "1.0.0", "want": ""}', 'james', 1,
+                                  0, 0) RETURNING id""").fetchone()[0]
+    conn.close()
+    r = c.get(f"{NEXT}/jobs/job_{jid}", headers=james)
+    assert r.status_code == 200 and r.headers["x-pointman-core"] == "python"
+    assert r.json()["job"]["params"]["extensionInstall"]["extension"]["id"] == "github"
+

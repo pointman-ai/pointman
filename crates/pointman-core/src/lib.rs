@@ -8,13 +8,19 @@
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod extensions;
+pub mod files;
+pub mod jobs;
+pub mod linked;
+mod python;
 pub mod refs;
+pub mod workspace;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Path, Query};
@@ -27,12 +33,18 @@ use serde_json::{json, Map, Value};
 
 use auth::{Buckets, Principal};
 use error::ApiError;
+use workspace::Workspace;
 
 type Answer = Pin<Box<dyn Future<Output = Result<Value, ApiError>> + Send>>;
 type Handler = fn(Call, Value) -> Answer;
 
 /// What this core answers, by service and method; Caddy sends only these to it (deploy/caddy/rust-calls).
-const CALLS: &[(&str, &str, Handler)] = &[("ConfigService", "GetConfig", |c, r| Box::pin(config::get_config(c, r)))];
+const CALLS: &[(&str, &str, Handler)] = &[
+    ("ConfigService", "GetConfig", |c, r| Box::pin(config::get_config(c, r))),
+    ("JobService", "ListJobs", |c, r| Box::pin(jobs::list_jobs(c, r))),
+    ("JobService", "GetJob", |c, r| Box::pin(jobs::get_job(c, r))),
+    ("JobService", "CancelJob", |c, r| Box::pin(jobs::cancel_job(c, r))),
+];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
 const SCHEMA: &[(&str, &[&str])] = &[
@@ -41,17 +53,74 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("agent_settings", &["member_id", "harness"]),
     ("devices", &["id", "member_id", "token_id", "name", "kind", "replaced_by"]),
     ("person_config", &["member_id", "version", "config", "layers", "groups", "updated_at", "updated_by"]),
+    // a workspace's calls (workspace.rs) and their cards (linked.rs, files.rs, extensions.rs)
+    ("workspaces", &["id", "slug"]),
+    ("workspace_members", &["workspace_id", "member_id", "role"]),
+    ("members", &["avatar_sha", "spawned_by", "despawned_at"]),
+    ("agent_settings", &["workspace_id", "behaviors", "profile"]),
+    ("channels", &["id", "workspace_id", "kind", "name"]),
+    ("channel_members", &["channel_id", "member_id"]),
+    ("messages", &["id", "channel_id", "author_id", "body", "created_at", "deleted"]),
+    ("projects", &["id", "workspace_id"]),
+    ("assets", &["id", "project_id", "path", "title", "kind", "latest_version_id"]),
+    ("versions", &["id", "asset_id", "number"]),
+    ("files", &["id", "version_id", "role", "name", "path", "mime", "size", "width", "height", "duration", "sha256"]),
+    ("message_attachments", &["asset_id", "message_id"]),
+    ("machines", &["id", "name"]),
+    ("machine_keys", &["machine_id", "public_key", "approved_key", "token_name", "approved_token_name"]),
+    ("node_machines", &["token_id", "machine_id", "bound_at"]),
+    ("agents", &["name", "last_seen", "info"]),
+    ("needs_sources", &["prefix", "updated_at"]),
+    ("node_streams", &["core", "token_name", "machine", "extensions", "harnesses", "since"]),
+    ("calls", &["id", "workspace_id", "channel_id", "state", "end_reason", "started_at", "ended_at"]),
+    ("call_members", &["call_id", "member_id", "joined_at"]),
+    ("call_joined", &["id", "call_id", "member_id"]),
+    ("approvals", &["id", "workspace_id", "person_id", "kind", "summary", "state", "expires_at", "ends_at"]),
+    ("vault_items", &["id", "name", "workspace_id", "created_by", "revoked_at"]),
+    ("vault_access", &["item_id", "member_id"]),
+    ("secrets", &["id", "item_id", "version", "status", "expires_at"]),
+    ("secret_seals", &["secret_id", "machine_id"]),
+    ("extension_releases", &["id", "workspace_id", "ext", "version", "created_at", "manifest"]),
+    ("extension_holds", &["workspace_id", "ext", "version"]),
+    // JobService (jobs.rs)
+    (
+        "requests",
+        &[
+            "id",
+            "kind",
+            "params",
+            "status",
+            "progress",
+            "message",
+            "result",
+            "created_by",
+            "claimed_by",
+            "created_at",
+            "updated_at",
+            "member_id",
+            "machine_id",
+            "workspace_id",
+            "parent_id",
+        ],
+    ),
 ];
 
 pub struct Core {
     pub pool: deadpool_postgres::Pool,
     buckets: Buckets,
+    /// What signs media links, as Python's core signs them (app.py `load_secret`): MB_SECRET, else $MB_DATA/secret.
+    secret: Vec<u8>,
+    /// Python's core, for what only it answers (`to_python`): MB_PYTHON_URL, else http://127.0.0.1:8787.
+    python: String,
 }
 
 /// One call's database connection and caller, with what every implementation does to its request and answer.
 pub struct Call {
     pub db: deadpool_postgres::Object,
     pub p: Principal,
+    pub core: Arc<Core>,
+    /// The workspace the call checked (workspace.rs), for its answer's names.
+    pub w: Arc<OnceLock<Workspace>>,
 }
 
 impl Call {
@@ -311,10 +380,11 @@ async fn endpoint(
     route: Arc<Route>,
     headers: HeaderMap,
     path: HashMap<String, String>,
-    query: Vec<(String, String)>,
     peer: SocketAddr,
+    uri: axum::http::Uri,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    let query = Query::<Vec<(String, String)>>::try_from_uri(&uri).map(|Query(q)| q).unwrap_or_default();
     let db = core.pool.get().await?;
     // the client's address as Caddy gives it, as uvicorn's proxy_headers gives Python's core
     let address = headers
@@ -371,12 +441,19 @@ async fn endpoint(
         return Err(ApiError::bad(why));
     }
     let who = p.clone();
-    let mut out = (route.handler)(Call { db, p }, given).await?;
+    let w = Arc::new(OnceLock::new());
+    let mut out = match (route.handler)(Call { db, p, core: core.clone(), w: w.clone() }, given).await {
+        Err(e) if e.code == "to_python" => {
+            eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
+            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+        }
+        out => out?,
+    };
     // a connection for the names, once the call's own is back in the pool: never two held at once, so a full pool
     // can't leave every request waiting on a second one
     let fills = core.pool.get().await?;
     let in_workspace = fields.iter().any(|f| f.name() == "workspace");
-    refs::fill(&fills, &who, &mut out, &route.output, in_workspace).await?;
+    refs::fill(&fills, &who, &mut out, &route.output, in_workspace, w.get()).await?;
     let status = if route.method.starts_with("Create") { StatusCode::CREATED } else { StatusCode::OK };
     let mut r = (status, axum::Json(out)).into_response();
     for (k, v) in said {
@@ -393,6 +470,9 @@ pub fn router(core: Arc<Core>) -> Router {
     let mut r = Router::new()
         .route("/v1/_core/calls", get(|| async { axum::Json(json!({"core": "rust", "calls": calls()})) }))
         .route("/v1/health", get(|| async { axum::Json(json!({"ok": true, "core": "rust"})) }));
+    // each path and method's calls: more than one when they differ only by a custom verb (`:cancel`, `:retry`)
+    type Group = Vec<(Option<(String, String)>, Arc<Route>)>;
+    let mut routes: BTreeMap<(String, Method), Group> = BTreeMap::new();
     for (service, method, handler) in CALLS {
         let door = doors
             .iter()
@@ -409,23 +489,52 @@ pub fn router(core: Arc<Core>) -> Router {
             callers: door.callers.clone(),
             handler: *handler,
         });
-        let filter = MethodFilter::try_from(http).expect("GET, POST, PATCH or DELETE");
         for path in door.path.iter().chain(door.twin.iter()) {
-            let (core, route) = (core.clone(), route.clone());
-            let handle = move |ConnectInfo(peer): ConnectInfo<SocketAddr>,
-                               headers: HeaderMap,
-                               vars: Option<Path<HashMap<String, String>>>,
-                               Query(query): Query<Vec<(String, String)>>,
-                               body: Bytes| {
-                let (core, route) = (core.clone(), route.clone());
-                let vars = vars.map(|Path(v)| v).unwrap_or_default();
-                async move { endpoint(core, route, headers, vars, query, peer, body).await.into_response() }
+            let path = path.replace('.', "__");
+            // a custom verb after a path's variable (`/jobs/{job__id}:cancel`): axum takes one variable a segment and
+            // nothing beside it, so the route is the variable's alone, and its value's `:cancel` picks the call
+            let (path, verb) = match path.rsplit_once("}:") {
+                Some((head, verb)) if !verb.contains('/') => {
+                    let var = head.rsplit_once('{').map_or("", |(_, v)| v).to_string();
+                    (format!("{head}}}"), Some((var, format!(":{verb}"))))
+                }
+                _ => (path, None),
             };
-            r = r.route(&path.replace('.', "__"), on(filter, handle));
+            routes.entry((path, http.clone())).or_default().push((verb, route.clone()));
         }
     }
+    for ((path, http), mut group) in routes {
+        group.sort_by_key(|(verb, _)| verb.is_none()); // a verb's call before the bare path's
+        let (core, group) = (core.clone(), Arc::new(group));
+        let handle = move |ConnectInfo(peer): ConnectInfo<SocketAddr>,
+                           headers: HeaderMap,
+                           vars: Option<Path<HashMap<String, String>>>,
+                           uri: axum::http::Uri,
+                           body: Bytes| {
+            let (core, group) = (core.clone(), group.clone());
+            let mut vars = vars.map(|Path(v)| v).unwrap_or_default();
+            async move {
+                let picked = group.iter().find(|(verb, _)| match verb {
+                    Some((var, verb)) => vars.get(var).is_some_and(|v| v.ends_with(verb.as_str())),
+                    None => true,
+                });
+                let Some((verb, route)) = picked else {
+                    return ApiError::new(404, "not_found", "Not Found").into_response();
+                };
+                if let Some((var, verb)) = verb {
+                    if let Some(v) = vars.get_mut(var) {
+                        v.truncate(v.len() - verb.len());
+                    }
+                }
+                endpoint(core, route.clone(), headers, vars, peer, uri, body).await.into_response()
+            }
+        };
+        let filter = MethodFilter::try_from(http).expect("GET, POST, PATCH or DELETE");
+        r = r.route(&path, on(filter, handle));
+    }
+    // (an answer Python's core gave, passed on, keeps its own: `python`)
     r.layer(axum::middleware::map_response(|mut r: Response| async move {
-        r.headers_mut().insert("x-pointman-core", HeaderValue::from_static("rust"));
+        r.headers_mut().entry("x-pointman-core").or_insert(HeaderValue::from_static("rust"));
         r
     }))
 }
@@ -463,8 +572,53 @@ impl Core {
             anyhow::ensure!(missing.is_empty(), "the database's {table} lacks {missing:?}: start Python's core first");
         }
         drop(db);
-        Ok(Arc::new(Core { pool, buckets: Buckets::default() }))
+        let secret = match std::env::var("MB_SECRET").ok() {
+            Some(s) => s,
+            None => std::env::var("MB_DATA")
+                .ok()
+                .and_then(|d| std::fs::read_to_string(std::path::Path::new(&d).join("secret")).ok())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("MB_SECRET, or MB_DATA with Python's core's secret: start Python's core first")
+                })?,
+        };
+        let python = std::env::var("MB_PYTHON_URL").ok().unwrap_or_else(|| "http://127.0.0.1:8787".into());
+        Ok(Arc::new(Core { pool, buckets: Buckets::default(), secret: secret.trim().as_bytes().to_vec(), python }))
     }
+
+    /// app.py `sign`: a link's HMAC-SHA256 under the secret, its first 32 hex digits.
+    fn sign(&self, message: &str) -> String {
+        use hmac::Mac;
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&self.secret).expect("HMAC takes any key");
+        mac.update(message.as_bytes());
+        hex::encode(mac.finalize().into_bytes())[..32].to_string()
+    }
+
+    /// A blob's link, good for a day and the same all hour (app.py `media_url`).
+    pub fn media_url(&self, sha: &str, name: &str) -> String {
+        let exp = expiry();
+        format!("/media/{sha}/{}?e={exp}&s={}", quote(name), self.sign(&format!("m:{sha}:{exp}")))
+    }
+
+    /// A page version's link (app.py `page_url`).
+    pub fn page_url(&self, version: i64, path: &str) -> String {
+        let exp = expiry();
+        format!("/p/{version}/{exp}/{}/{}", self.sign(&format!("p:{version}:{exp}")), quote(path))
+    }
+}
+
+/// app.py `expiry`: 24 to 25 hours from now, on the hour.
+fn expiry() -> i64 {
+    (now() as i64 / 3600 + 25) * 3600
+}
+
+/// Python's urllib `quote`: everything but letters, digits, `_.-~` and `/` as %XX of its UTF-8.
+fn quote(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' | b'/' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -481,6 +635,12 @@ mod tests {
     #[test]
     fn whole_numbers_are_integers() {
         assert_eq!(ints(json!({"a": [5.0, 2.5], "b": "x"})), json!({"a": [5, 2.5], "b": "x"}));
+    }
+
+    #[test]
+    fn quotes_as_urllib_does() {
+        assert_eq!(quote("avatar.webp"), "avatar.webp");
+        assert_eq!(quote("My Cut v2/é.mp4"), "My%20Cut%20v2/%C3%A9.mp4");
     }
 
     #[test]

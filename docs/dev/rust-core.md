@@ -29,7 +29,10 @@ full method names; it stops on SIGTERM.
 ## Adding a call
 
 1. Write it in its service's module, reading and writing the tables as Python does. A write takes Python's writer
-   lock (`pg_advisory_xact_lock(0x6D62)`) first in its transaction.
+   lock (`pg_advisory_xact_lock(0x6D62)`) first in its transaction. A call with a `workspace` checks its rules, then
+   `call.workspace(&req.workspace)` (workspace.rs: membership and role, Python's 404s), and gives its answer's cards
+   with `linked::linked` (members named only to readers who may see them, files, machines, extensions, calls, jobs,
+   approvals, secrets).
 2. Add it to `CALLS` in `lib.rs`, and its tables and columns to `SCHEMA`.
 3. Run its Python tests against Rust (`MB_TEST_CORE=rust`), and compare both cores' answers for the cases the tests
    don't cover.
@@ -41,6 +44,21 @@ full method names; it stops on SIGTERM.
   `node_streams` (server/node_streams.py) for Rust, each row under its core's id (`MB_CORE_ID`). A cell provisioned
   before that id existed keeps its hostname as its id, so its old rows stay until it's provisioned again: clear them
   (`DELETE FROM node_streams WHERE core <> 'core-<cell>'`) before any of that cell's calls go to Rust.
+- **What only Python answers goes to Python,** decided before Rust writes anything: the request as it came, to
+  `MB_PYTHON_URL` (`http://board:8787` in compose), and Python's answer back as Python's (`x-pointman-core: python`).
+  Each is one line in Rust's log, `to python: <Method> <path>: <case>`. The cases: a card only Python makes (the
+  github extension's; a workflow's, run's, item's, milestone's, sprint's, pane's, Needs-you record's or terminal's,
+  which no job names; a file's with a bucket stream link, when `MB_STORAGE` is s3), cancelling job 2 of an agent's
+  move (agent_moves.ended makes job 3 with the workspace's MCP servers sealed to its machine), and cancelling a
+  finished part of a split render (splits.py brings its render up to date).
+- A node's stream counts for an extension card's state only while its heartbeat is fresh (120 s), and its machine's
+  newest `node_streams` row is read. A node on the stream beats every 30 s, so this lags Python only when a stream
+  stops beating.
+- An extension card reads `[extension]`'s name and version and which tables a manifest has. A release whose manifest
+  Python's checks refuse (and leave out of the catalogue) still gets a card here.
+- Rust reads its settings under `MB_` only (`MB_SECRET`, `MB_DATA`, `MB_PYTHON_URL`, `MB_STORAGE`, `MB_EXTENSIONS`,
+  `MB_OWNER`); Python reads `POINTMAN_` and `DAILIES_` names too. It never makes the signing secret: without
+  `MB_SECRET` or `$MB_DATA/secret` it refuses to start.
 
 - A request that doesn't parse gets Python's status and code, in buffa's words rather than protobuf-python's.
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.
