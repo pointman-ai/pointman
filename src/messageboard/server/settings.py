@@ -63,6 +63,9 @@ SETTINGS: tuple[Setting, ...] = (
       default_doc="`board` until the first person joins, then their handle"),
     S("PORT", "int", "8787", "The port `pointman core serve` listens on when `--port` isn't given. The image passes "
       "`--port 8787`.", "process", raw=True),
+    S("FORWARDED_ALLOW_IPS", "list", None, "Whose X-Forwarded-For `pointman core serve` takes as the client's address, "
+      "comma-separated addresses or networks (uvicorn's own name). The server's compose sets Caddy's and board-rs's "
+      "fixed addresses.", "process", raw=True, default_doc="`*`: anyone's"),
     S("EXTENSIONS", "path", None, "The folder of core's services' manifests (`*/extension.toml`: GitHub's) and the "
       "mirrors' tracker maps. Extensions that run on nodes come from their own repos.", "process",
       default_doc="`./extensions` where core runs, else the repo's `extensions/`"),
