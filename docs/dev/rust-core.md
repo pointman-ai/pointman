@@ -59,7 +59,9 @@ full method names; it stops on SIGTERM.
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
   `src/messageboard/server/request_kinds.json` beside it. A params schema's `pattern` is matched as ECMA-262 does,
-  where Python's `re.search` differs only in rare syntax.
+  Python's as `re.search`: the differences known (`$` before a final newline, `\d`, `\w` and `\s` past ASCII) have Rust
+  refuse what Python takes, and such a value's refusal goes to Python, as Rust can't word it. Rust taking what Python
+  refuses would queue a job Python wouldn't have.
 - A node's stream counts for an extension card's state only while its heartbeat is fresh (120 s), and its machine's
   newest `node_streams` row is read. A node on the stream beats every 30 s, so this lags Python only when a stream
   stops beating.
