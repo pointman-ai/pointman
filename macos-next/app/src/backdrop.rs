@@ -4,7 +4,8 @@
 //!
 //! The movie is the environment's (`POINTMAN_NEXT_BACKDROP=<movie>`), else your `app.ext.ambient.movie` (the ambient
 //! extension's own setting, set on its page in Settings: EXT-190), else the settings file's `[backdrop] movie`; none of
-//! them, or empty, and the window is as it always was. A movie with no `/` is a file in Pointman Next's backdrop folder
+//! them, or empty, and the window is as it always was. Your setting and the file's count only while the ambient extension
+//! is installed: removing it takes the movie away (`set_ambient`). A movie with no `/` is a file in Pointman Next's backdrop folder
 //! (`~/Library/Application Support/Pointman Next/backdrop/`), a leading `~` is your home, and a path is itself. The
 //! environment and the file are read once at launch; your setting is followed as it changes (`set_movie`, then `follow`
 //! swaps the movie under the window).
@@ -147,9 +148,18 @@ fn launch() -> &'static (Option<Backdrop>, Option<Backdrop>) {
     })
 }
 
-/// Which movie: the environment's, else your setting's, else the file's.
-pub fn chosen(env: Option<&Backdrop>, setting: Option<&Backdrop>, file: Option<&Backdrop>) -> Option<Backdrop> {
-    env.or(setting).or(file).cloned()
+/// Which movie: the environment's, else (while the ambient extension is installed) your setting's, else the file's.
+pub fn chosen(env: Option<&Backdrop>, setting: Option<&Backdrop>, file: Option<&Backdrop>, ambient: bool) -> Option<Backdrop> {
+    env.or(setting.or(file).filter(|_| ambient)).cloned()
+}
+
+/// Whether the ambient extension is installed, from the board's extensions: an empty list (not read yet) keeps what
+/// it was, so the movie doesn't go while the list loads.
+pub fn set_ambient(extensions: &[next_board::Extension]) {
+    if !extensions.is_empty() {
+        let on = extensions.iter().any(|e| e.id == "ambient" && next_board::extensions::installed(e));
+        AMBIENT.with(|a| a.set(on));
+    }
 }
 
 /// Your `app.ext.ambient.movie` as the board has it now (None: not set, or not words): the window follows it.
@@ -161,10 +171,12 @@ pub fn set_movie(setting: Option<&serde_json::Value>) {
 /// The movie the window should show now.
 pub fn current() -> Option<Backdrop> {
     let (env, file) = launch();
-    SETTING.with(|s| chosen(env.as_ref(), s.borrow().as_ref(), file.as_ref()))
+    SETTING.with(|s| chosen(env.as_ref(), s.borrow().as_ref(), file.as_ref(), AMBIENT.with(Cell::get)))
 }
 
 thread_local! {
+    /// whether the ambient extension is installed (`set_ambient`): none until the board's extensions are read
+    static AMBIENT: Cell<bool> = const { Cell::new(false) };
     /// your setting's movie (`set_movie`)
     static SETTING: std::cell::RefCell<Option<Backdrop>> = const { std::cell::RefCell::new(None) };
     /// the movie under the window now (`attach`), None: none
@@ -474,10 +486,32 @@ mod tests {
     fn the_environment_wins_then_your_setting_then_the_file() {
         let b = |m: &str| from(Some(m));
         let (env, setting, file) = (b("/env.mp4"), b("/setting.mp4"), b("/file.mp4"));
-        assert_eq!(chosen(env.as_ref(), setting.as_ref(), file.as_ref()), env);
-        assert_eq!(chosen(None, setting.as_ref(), file.as_ref()), setting, "app.ext.ambient.movie over the file's");
-        assert_eq!(chosen(None, None, file.as_ref()), file, "the file's keeps working");
-        assert_eq!(chosen(None, None, None), None);
+        assert_eq!(chosen(env.as_ref(), setting.as_ref(), file.as_ref(), true), env);
+        assert_eq!(chosen(None, setting.as_ref(), file.as_ref(), true), setting, "app.ext.ambient.movie over the file's");
+        assert_eq!(chosen(None, None, file.as_ref(), true), file, "the file's keeps working");
+        assert_eq!(chosen(None, None, None, true), None);
+    }
+
+    #[test]
+    fn removing_the_ambient_extension_takes_the_movie_away_but_not_the_environments() {
+        let b = |m: &str| from(Some(m));
+        let (env, setting, file) = (b("/env.mp4"), b("/setting.mp4"), b("/file.mp4"));
+        assert_eq!(chosen(None, setting.as_ref(), file.as_ref(), false), None, "not installed: no movie");
+        assert_eq!(chosen(env.as_ref(), setting.as_ref(), file.as_ref(), false), env, "the environment's is a developer's");
+        let ext = |id: &str, ready: bool| {
+            let mut e = next_board::Extension::default();
+            e.id = id.into();
+            if ready {
+                e.state = next_board::pb::extension::State::STATE_READY.into();
+            }
+            e
+        };
+        set_ambient(&[ext("ambient", true), ext("cam", true)]);
+        assert!(AMBIENT.with(Cell::get), "installed");
+        set_ambient(&[]);
+        assert!(AMBIENT.with(Cell::get), "the list not read yet: kept");
+        set_ambient(&[ext("ambient", false), ext("cam", true)]);
+        assert!(!AMBIENT.with(Cell::get), "removed from every machine");
     }
 
     #[test]
