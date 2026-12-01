@@ -37,6 +37,11 @@ full method names; it stops on SIGTERM.
 
 ## Not the same yet
 
+- Which nodes are on the stream, and the harnesses each has, are in Python's memory; Python copies them to
+  `node_streams` (server/node_streams.py) for Rust, each row under its core's id (`MB_CORE_ID`). A cell provisioned
+  before that id existed keeps its hostname as its id, so its old rows stay until it's provisioned again: clear them
+  (`DELETE FROM node_streams WHERE core <> 'core-<cell>'`) before any of that cell's calls go to Rust.
+
 - A request that doesn't parse gets Python's status and code, in buffa's words rather than protobuf-python's.
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.
 - MCP tools, slash commands and calls over the node's websocket run Python's code inside its process: they stay

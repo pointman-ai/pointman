@@ -27,8 +27,8 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from .. import __version__
 from ..typed import jsonout
 from ..typed import stream as wire
-from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, numbers, otel, panes,
-               person_config, terminals)
+from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, node_streams, numbers, otel,
+               panes, person_config, terminals)
 from .v1 import events as v1_events
 from .v1.common import decode
 from .workflow_runs import RUN_KIND     # a workflow's run step: never sent to a node twice (FLOW-37)
@@ -334,6 +334,24 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
     streams.panes = panes.Relay(streams, db_path)
     streams.calls = call_relay.Relay(streams, db_path)
     r = APIRouter()
+    conn = db.connect(db_path)
+    try:
+        node_streams.started(conn)          # what this process held before it last stopped
+    finally:
+        conn.close()
+
+    async def copied(write, *args) -> None:
+        """The stream's nodes as the Rust core reads them (node_streams.py): never in the stream's way."""
+        def run() -> None:
+            conn = db.connect(db_path)
+            try:
+                write(conn, *args)
+            finally:
+                conn.close()
+        try:
+            await asyncio.to_thread(run)
+        except Exception:  # noqa: BLE001 - only the Rust core's copy is behind
+            log.exception("stream: copying %s for the Rust core failed", write.__name__)
 
     async def settings_said(node: Node) -> None:
         """Its machine's node.toml as it just said it, kept for the machine (node_settings.py): the apps show an
@@ -629,6 +647,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         if _settings(node, hello):
             await settings_said(node)
         streams.nodes[conn_id] = node
+        await copied(node_streams.said, node)
         nodes_changed(workspace_id)         # node.updated for the apps
         streams.panes.node_back(node)       # its machine's waiting panes: claimed soon, or closed (panes.py)
         streams.terminals.node_back(node)   # and its terminals (terminals.py, Resume)
@@ -897,6 +916,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     continue
                 if isinstance(msg, dict) and msg.get("t") == "update":
                     # what it takes changed (an extension started or stopped), without reconnecting
+                    had = (node.extensions, node.harnesses)
                     if "kinds" in msg:
                         node.kinds = _kinds(msg.get("kinds"))
                     if "extensions" in msg:
@@ -905,6 +925,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                         node.harnesses = _harnesses(msg.get("harnesses"))
                     if _settings(node, msg):                 # its node.toml or keep-awake changed (MB-782)
                         await settings_said(node)
+                    if (node.extensions, node.harnesses) != had:
+                        await copied(node_streams.said, node)
                     nodes_changed(node.workspace_id)
                     poke.set()
                     log.info("stream: %s now takes %s", node.name, node.kinds or "nothing")
@@ -930,6 +952,10 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             # one mid-query can close its request's database connection while a worker thread still
             # reads it, which crashes the process (seen in tests: a segfault in sqlite)
             streams.nodes.pop(conn_id, None)
+            # in the background, as nodes_changed: an await here, while the stream is cancelled, would skip the rest
+            gone_copy = asyncio.create_task(copied(node_streams.gone, conn_id))
+            streams.inflight.add(gone_copy)
+            gone_copy.add_done_callback(streams.inflight.discard)
             if node.machine:
                 streams.gone[node.machine] = db.now()
             nodes_changed(node.workspace_id)

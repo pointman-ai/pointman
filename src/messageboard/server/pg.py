@@ -3780,6 +3780,22 @@ CREATE TABLE IF NOT EXISTS oauth_refreshers (
     since double precision NOT NULL
 );
 
+-- each node on a core process's stream now, copied for the Rust core, which can't see that process's memory
+-- (node_streams.py): what its hello and updates said. Python reads its own memory, never this; it's left out of the
+-- change feed below, so a node's hello wakes no long poll
+CREATE TABLE IF NOT EXISTS node_streams (
+    core text NOT NULL,
+    conn_id text NOT NULL,
+    token_name text NOT NULL,
+    machine text,
+    bound integer NOT NULL,
+    workspace_id bigint,
+    extensions text NOT NULL,
+    harnesses text NOT NULL,
+    since double precision NOT NULL,
+    PRIMARY KEY (core, conn_id)
+);
+
 -- the change feed (db.changes): a commit that changed any table wakes the long polls (NOTIFY is sent
 -- at commit, once per transaction); SQLite's PRAGMA data_version does this there
 CREATE OR REPLACE FUNCTION mb_changed() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -4018,10 +4034,11 @@ CREATE OR REPLACE TRIGGER events_call_changed AFTER UPDATE OF updated_at ON call
 UPDATE members SET kind = 'robot' WHERE kind = 'agent' AND session_id IS NULL AND spawned_by IS NULL
     AND (handle IN ('board', 'github') OR id IN (SELECT node_id FROM owned_machines)
          OR id IN (SELECT member_id FROM tokens WHERE kind = 'node' OR role = 'daemon'));
+DROP TRIGGER IF EXISTS mb_changed ON node_streams;   -- an earlier image's loop (a rollback) puts it there
 DO $$
 DECLARE t text;
 BEGIN
-    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = current_schema() LOOP
+    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> 'node_streams' LOOP
         EXECUTE format('CREATE OR REPLACE TRIGGER mb_changed AFTER INSERT OR UPDATE OR DELETE ON %I '
                        'FOR EACH STATEMENT EXECUTE FUNCTION mb_changed()', t);
     END LOOP;
