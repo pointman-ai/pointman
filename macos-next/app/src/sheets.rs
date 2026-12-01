@@ -203,7 +203,7 @@ pub enum Deferred {
     Open(String),
     /// the keys to this field
     Field(usize),
-    /// EXT-197: Sign in yourself
+    /// EXT-197: the other side of an open form (Sign in yourself | Enter values)
     SignIn,
 }
 
@@ -759,7 +759,28 @@ impl Root {
         // name takes nothing typed, and Return in a row's name goes on to its value
         let page = s.secret.as_ref().and_then(|a| a.page()).filter(|_| s.saved.is_none());
         let row = s.secret.as_ref().and_then(|a| a.row_of(at).map(|(r, value)| (value, a.rows.as_ref().is_some_and(|rs| rs.rows[r].fixed))));
-        if kind == Kind::Credential && s.secret.as_ref().is_some_and(|a| a.rows.is_some()) {
+        // EXT-197: ⌘1 Sign in yourself, ⌘2 Enter values; Tab and Return go through the fields shown, in their order
+        let shown = s.secret.as_ref().map(|a| a.shown()).filter(|v| !v.is_empty());
+        if kind == Kind::Credential && s.secret.as_ref().is_some_and(|a| a.page().is_some()) && cmd && matches!(ks.key.as_str(), "1" | "2") {
+            self.credential_side(ks.key == "1", window, cx);
+            return Some(true);
+        }
+        if let Some(order) = shown.as_ref().filter(|_| kind == Kind::Credential) {
+            let here = order.iter().position(|i| *i == at).unwrap_or(0);
+            let to = match ks.key.as_str() {
+                "tab" if plain => Some(order[(here + 1) % order.len()]),
+                "tab" if shift => Some(order[(here + order.len() - 1) % order.len()]),
+                // Return in the label goes on to what's after it
+                "enter" if plain && label_first && at == 0 => order.get(1).copied(),
+                _ => None,
+            };
+            if let Some(to) = to {
+                self.sheet_field(to, window, cx);
+                return Some(true);
+            }
+        }
+        // (Enter values' side only: Sign in yourself's has no values)
+        if kind == Kind::Credential && s.secret.as_ref().is_some_and(|a| a.rows.is_some() && !(a.yourself && a.page().is_some())) {
             let pressed = next_actions::Stroke::from_gpui(ks);
             let is = |id: &str| pressed.as_ref().is_some_and(|p| self.keys.keys(id).iter().any(|t| t.single() == Some(p)));
             let action = ["form.add_value", "form.show_value", "form.remove_value"].into_iter().find(|id| is(id));
@@ -834,7 +855,10 @@ impl Root {
                 self.sheet_go(window, cx);
             }
             Deferred::Field(at) => self.sheet_field(at, window, cx),
-            Deferred::SignIn => self.sign_in_yourself(cx),
+            Deferred::SignIn => {
+                let yourself = self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| !a.yourself);
+                self.credential_side(yourself, window, cx);
+            }
         }
     }
 
@@ -846,8 +870,12 @@ impl Root {
             Kind::Channel => Some("Create"),
             Kind::Rename => Some("Save"),
             Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.busy) => Some("Adding\u{2026}"),
-            Kind::Credential if self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) => Some("Done"),
-            Kind::Credential => Some("Add"),
+            // EXT-197: their keys on them, as the picker's
+            Kind::Credential if self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) => Some("Done  \u{21a9}"),
+            Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.yourself && a.page().is_some()) => {
+                Some(if self.signing.is_some() { "Signing in\u{2026}" } else { "Sign in  \u{21a9}" })
+            }
+            Kind::Credential => Some("Add  \u{21a9}"),
             Kind::Words => Some("Save"),
             Kind::Agent => Some("Save"),
             // EXT-197: its key on it, as macOS's default button
@@ -864,7 +892,7 @@ impl Root {
 
     /// Cancel, or Close once a sign-in is done.
     fn sheet_cancel_label(&self) -> &'static str {
-        if self.sheet.as_ref().is_some_and(|s| s.kind == Kind::Machine) {
+        if self.sheet.as_ref().is_some_and(|s| matches!(s.kind, Kind::Machine | Kind::Credential)) {
             return "Cancel  esc";
         }
         if self.sign_in_note() == Some(SIGNED_IN) { "Close" } else { "Cancel" }
@@ -1176,99 +1204,129 @@ impl Root {
                     let label = a.label(&v);
                     let value = v.get(value_ix).cloned().unwrap_or_default();
                     let warn = |text: String| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.alert).child(text);
-                    if let Some(help) = f.form.help.clone() {
+                    // EXT-197: an open form that signs in (browser's) opens on Sign in yourself, Enter values one key away;
+                    // every field under its label, one line of help a side, the sealing in one line at the foot
+                    let page = a.page();
+                    if let Some(help) = f.form.help.clone().filter(|_| page.is_none()) {
                         body = body.child(div().text_size(TypeStyle::Callout.rems()).child(help));
                     }
                     if let Some(li) = label_ix {
-                        body = body.child(boxed(field_node(li), &s.fields[li], s.at == li));
+                        body = body.child(caption("Label".into())).child(boxed(field_node(li), &s.fields[li], s.at == li));
                         if !label.is_empty() && !f.form.label_ok(&label) {
                             body = body.child(warn(f.form.label_rule().to_string()));
                         }
                     }
-                    // EXT-197: an open form's rows (MB-926): each value's name and the value, shown or hidden, and
-                    // what's wrong with it; then Add a value
-                    match a.typed(&v) {
-                        Some(rows) => {
-                            let more = rows.rows.len() > 1;
-                            for (r, row) in rows.rows.iter().enumerate() {
-                                let (n, at) = (value_ix + 2 * r, value_ix + 2 * r + 1);
-                                let chip = |id: &'static str, words: &'static str| {
-                                    div().id((id, r)).flex_none().px(pt(6.)).py(pt(3.)).rounded(pt(Radius::CHIP)).cursor_pointer()
-                                        .bg(looks::control_fill(&p)).text_size(TypeStyle::Caption.rems()).child(words)
-                                };
-                                let line = div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(pt(Space::S))
-                                    .child(div().w(pt(140.)).flex_none().child(boxed(field_node(n), &s.fields[n], s.at == n)))
-                                    .child(div().flex_1().min_w_0().child(boxed(field_node(at), &s.fields[at], s.at == at)))
-                                    .child(chip("open-show", if row.plain { "Shown" } else { "Hidden" }).on_click(cx.listener(move |r, _, _, cx| {
-                                        if let Some(s) = r.sheet.as_mut() {
-                                            s.at = at;
-                                        }
-                                        r.toggle_value(cx);
-                                    })))
-                                    .when(!row.fixed && more, |d| {
-                                        d.child(chip("open-remove", "\u{2715}").on_click(cx.listener(move |r, _, window, cx| {
+                    if page.is_some() {
+                        let side = |id: &'static str, words: &'static str, on: bool, yourself: bool| {
+                            div()
+                                .id(id)
+                                .flex_1()
+                                .flex()
+                                .justify_center()
+                                .gap(pt(Space::XS))
+                                .py(pt(3.))
+                                .rounded(pt(Radius::CHIP))
+                                .cursor_pointer()
+                                .text_size(TypeStyle::Callout.rems())
+                                .when(on, |d| d.bg(looks::control_fill(&p)).font_weight(FontWeight::SEMIBOLD))
+                                .child(words)
+                                .child(div().text_color(p.dim).child(if yourself { "\u{2318}1" } else { "\u{2318}2" }))
+                                .on_click(cx.listener(move |r, _, window, cx| r.credential_side(yourself, window, cx)))
+                        };
+                        body = body.child(
+                            div()
+                                .relative()
+                                .flex()
+                                .p(pt(2.))
+                                .rounded(pt(Radius::CHIP))
+                                .border_1()
+                                .border_color(looks::field_edge(&p))
+                                .child(track(&self.rects, A_SHEET_NOTE))
+                                .child(side("sheet-side-yourself", "Sign in yourself", a.yourself, true))
+                                .child(side("sheet-side-values", "Enter values", !a.yourself, false)),
+                        );
+                    }
+                    match page.filter(|_| a.yourself) {
+                        // Sign in yourself (EXT-156): the page it starts at, and where it's got to
+                        Some(pi) => {
+                            let now = self.signing.as_ref().and_then(|_| self.board.borrow().form_sign_in()).and_then(Result::ok);
+                            let typed = v.get(pi).cloned().unwrap_or_default();
+                            body = body.child(caption("Sign-in page".into())).child(boxed(field_node(pi), &s.fields[pi], s.at == pi));
+                            if !typed.trim().is_empty() && next_board::agents_writes::start_page(&typed).is_none() {
+                                body = body.child(warn("The sign-in page is an https:// link.".into()));
+                            }
+                            body = body.child(caption(super::secret_form::sign_in_line(&f, now.as_ref())));
+                        }
+                        None => {
+                        // EXT-197: an open form's rows (MB-926): each value's name and the value, shown or hidden, and
+                        // what's wrong with it; then Add a value
+                        match a.typed(&v) {
+                            Some(rows) => {
+                                let more = rows.rows.len() > 1;
+                                for (r, row) in rows.rows.iter().enumerate() {
+                                    let (n, at) = (value_ix + 2 * r, value_ix + 2 * r + 1);
+                                    let chip = |id: &'static str, words: &'static str| {
+                                        div().id((id, r)).flex_none().px(pt(6.)).py(pt(3.)).rounded(pt(Radius::CHIP)).cursor_pointer()
+                                            .bg(looks::control_fill(&p)).text_size(TypeStyle::Caption.rems()).child(words)
+                                    };
+                                    let line = div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(pt(Space::S))
+                                        .child(div().w(pt(140.)).flex_none().child(boxed(field_node(n), &s.fields[n], s.at == n)))
+                                        .child(div().flex_1().min_w_0().child(boxed(field_node(at), &s.fields[at], s.at == at)))
+                                        .child(chip("open-show", if row.plain { "Shown" } else { "Hidden" }).on_click(cx.listener(move |r, _, _, cx| {
                                             if let Some(s) = r.sheet.as_mut() {
                                                 s.at = at;
                                             }
-                                            r.remove_value(window, cx);
+                                            r.toggle_value(cx);
                                         })))
-                                    });
-                                body = body.child(line);
-                                if let Some(why) = rows.problem(r) {
+                                        .when(!row.fixed && more, |d| {
+                                            d.child(chip("open-remove", "\u{2715}").on_click(cx.listener(move |r, _, window, cx| {
+                                                if let Some(s) = r.sheet.as_mut() {
+                                                    s.at = at;
+                                                }
+                                                r.remove_value(window, cx);
+                                            })))
+                                        });
+                                    body = body.child(line);
+                                    if let Some(why) = rows.problem(r) {
+                                        body = body.child(warn(why));
+                                    }
+                                }
+                                if rows.can_add() {
+                                    body = body.child(
+                                        div()
+                                            .id("open-add")
+                                            .flex()
+                                            .gap(pt(Space::S))
+                                            .cursor_pointer()
+                                            .text_size(TypeStyle::Callout.rems())
+                                            .text_color(p.accent)
+                                            .child("+ Add a value")
+                                            .child(div().text_color(p.dim).child("\u{2325}\u{2318}A"))
+                                            .on_click(cx.listener(|r, _, window, cx| r.add_value(window, cx))),
+                                    );
+                                }
+                                body = body.child(caption("Shown values agents may see; hidden ones they use but never see. \u{21e7}\u{2318}. shows or hides one.".into()));
+                            }
+                            None => {
+                                body = body.child(boxed(field_node(value_ix), &s.fields[value_ix], s.at == value_ix));
+                                if let Some(why) = f.form.value_problem(&value) {
                                     body = body.child(warn(why));
                                 }
                             }
-                            if rows.can_add() {
-                                body = body.child(
-                                    div()
-                                        .id("open-add")
-                                        .flex()
-                                        .gap(pt(Space::S))
-                                        .cursor_pointer()
-                                        .text_size(TypeStyle::Callout.rems())
-                                        .text_color(p.accent)
-                                        .child("+ Add a value")
-                                        .child(div().text_color(p.dim).child("\u{2325}\u{2318}A"))
-                                        .on_click(cx.listener(|r, _, window, cx| r.add_value(window, cx))),
-                                );
-                            }
-                            body = body.child(caption("Shown values are kept as typed, so agents may see them. Hidden ones they use but never see. \u{21e7}\u{2318}. shows or hides the value with the cursor.".into()));
                         }
-                        None => {
-                            body = body.child(boxed(field_node(value_ix), &s.fields[value_ix], s.at == value_ix));
-                            if let Some(why) = f.form.value_problem(&value) {
-                                body = body.child(warn(why));
-                            }
                         }
                     }
                     if label_ix.is_none() && !label.is_empty() && !f.form.label_ok(&label) {
                         body = body.child(warn(f.form.label_rule().to_string()));
                     }
-                    body = body
-                        .child(caption(super::secret_form::credential_footnote(&f, &label)))
-                        .child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix))
-                        .child(caption("Who else may use it".into()));
-                    // EXT-197: Sign in yourself (EXT-156): the page it starts at, its button, and where it's got to
-                    if let Some(pi) = a.page() {
-                        let now = self.signing.as_ref().and_then(|_| self.board.borrow().form_sign_in()).and_then(Result::ok);
-                        let (failed, going) = (now.as_ref().is_some_and(|s| s.state == "failed"), now.as_ref().is_some_and(|s| !s.finished()));
-                        let page = v.get(pi).cloned().unwrap_or_default();
-                        body = body
-                            .child(div().text_size(TypeStyle::Headline.rems()).font_weight(TypeStyle::Headline.weight()).child("Sign in yourself"))
-                            .child(boxed(field_node(pi), &s.fields[pi], s.at == pi));
-                        if !page.trim().is_empty() && next_board::agents_writes::start_page(&page).is_none() {
-                            body = body.child(warn("The sign-in page is an https:// link.".into()));
-                        }
-                        let words = if failed { "Start again" } else { "Sign in yourself" };
-                        body = body
-                            .child(div().flex().child(
-                                button("sheet-sign-in", A_SHEET_NOTE, words, false, !going).on_click(cx.listener(|r, _, _, cx| r.sign_in_yourself(cx))),
-                            ))
-                            .child(caption(super::secret_form::sign_in_line(&f, now.as_ref())));
-                    }
+                    body = body.child(caption("Who else may use it".into())).child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix));
+                    body = body.child(caption(match page {
+                        Some(_) => "Sealed in the vault; nobody sees it, you included.".into(),
+                        None => super::secret_form::credential_footnote(&f, &label),
+                    }));
                 }
             }
             // EXT-197: each value it needs under its name, the other words, then the machines when one needs choosing
@@ -1436,7 +1494,12 @@ impl Root {
             add(A_SHEET_WHERE, n, nodes);
         }
         let names: Vec<String> = open.unwrap_or_else(|| names.iter().map(|n| n.to_string()).collect());
+        // (an open form's other side isn't drawn, nor said)
+        let shown = s.secret.as_ref().map(|a| a.shown()).filter(|v| !v.is_empty());
         for (i, name) in names.iter().enumerate() {
+            if shown.as_ref().is_some_and(|v| !v.contains(&i)) {
+                continue;
+            }
             let masked = s.fields.get(i).is_some_and(|f| f.read(cx).is_masked());
             let mut n = Node::new(if (s.kind == Kind::Thread && i == 1) || s.kind == Kind::Words {
                 Role::MultilineTextInput
@@ -1454,10 +1517,11 @@ impl Root {
             n.add_action(A11yAction::Focus);
             add(field_node(i), n, nodes);
         }
-        // EXT-197: Sign in yourself's button
-        if s.secret.as_ref().and_then(|a| a.page()).is_some() {
+        // EXT-197: Sign in yourself | Enter values, a click on it the other side
+        if let Some(a) = s.secret.as_ref().filter(|a| a.page().is_some()) {
             let mut n = Node::new(Role::Button);
-            n.set_label("Sign in yourself");
+            n.set_label(if a.yourself { "Enter values" } else { "Sign in yourself" });
+            n.set_description(if a.yourself { "Sign in yourself is shown" } else { "Enter values is shown" });
             n.add_action(A11yAction::Click);
             add(A_SHEET_NOTE, n, nodes);
         }

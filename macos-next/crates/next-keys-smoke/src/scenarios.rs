@@ -5559,8 +5559,8 @@ fn g_read_approval_card(cx: &mut TestAppContext) {
 }
 
 /// extform (Next's own, EXT-197): `/browser add spacesheep` and Return in the reply box opens browser's test login,
-/// posting nothing, its label spacesheep and the keys in its first value's name. An open form (MB-926): Return goes on
-/// from a name to its value, ⇧⌘. shows or hides the value, ⌥⌘A adds one (hidden, the keys in its name), ⇧⌘⌫ takes one
+/// posting nothing, its label spacesheep, on Sign in yourself with the keys in its Sign-in page; ⌘2 is Enter values, the
+/// keys in its first value's name. An open form (MB-926): Return goes on from a name to its value, ⇧⌘. shows or hides the value, ⌥⌘A adds one (hidden, the keys in its name), ⇧⌘⌫ takes one
 /// away; Return stores the values as browser.spacesheep's record, none of them said to core
 #[gpui::test]
 fn g_extform_a_form_verb_opens_its_open_form(cx: &mut TestAppContext) {
@@ -5577,8 +5577,12 @@ fn g_extform_a_form_verb_opens_its_open_form(cx: &mut TestAppContext) {
     let said = |s: &mut harness::Smoke, id: u64| node(s, id).map(|n| (n.role(), n.label().unwrap_or_default().to_string(), n.value().unwrap_or_default().to_string()));
     assert_eq!(s.read(|r| r.sheet_title()), "Add a Test login", "browser's form");
     assert_eq!(said(&mut s, field_node(0)), Some((Role::TextInput, "Label".into(), "spacesheep".into())), "the label filled in");
-    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(1), "the keys in the first value's name");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(4), "on Sign in yourself, the keys in its Sign-in page");
     assert!(node(&mut s, A_SHEET).is_some());
+    assert_eq!(said(&mut s, field_node(1)), None, "Enter values' fields aren't shown");
+    s.press("cmd+2");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(1), "⌘2: Enter values, the keys in the first value's name");
+    assert_eq!(said(&mut s, field_node(4)), None, "and the Sign-in page isn't shown");
 
     // a value named and typed, shown; a second, hidden
     s.type_text("url");
@@ -5608,8 +5612,8 @@ fn g_extform_a_form_verb_opens_its_open_form(cx: &mut TestAppContext) {
     assert!(node(&mut s, A_SHEET).is_none(), "the sheet goes");
 }
 
-/// extform (Next's own, EXT-197): Sign in yourself from `/browser add spacesheep`'s form, by keys. ⇧Tab twice goes round
-/// to the Sign-in page; Return there asks core to sign browser's login in on its machine at that page (CreateSignIn),
+/// extform (Next's own, EXT-197): Sign in yourself from `/browser add spacesheep`'s form, by keys. It opens on its
+/// Sign-in page; Return there asks core to sign browser's login in on its machine at that page (CreateSignIn),
 /// whose pane opens beside the thread with a bar over it (Cancel, Save) as the form steps aside. Esc puts the pane away
 /// and brings the form back as it was, as closing its panel does; started again, ⌘S saves the session there (AnswerSignIn "save"), the pane goes
 /// and the form comes back saying what's in the vault, Return its Done. A page that isn't https starts nothing
@@ -5621,9 +5625,10 @@ fn g_extform_sign_in_yourself_by_keys(cx: &mut TestAppContext) {
     s.press("opt+cmd+r");
     s.type_text("/browser add spacesheep");
     s.press("enter");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| (s.at, s.fields.len()))), Some((4, 5)), "it opens on Sign in yourself, the keys in its page");
     s.press("shift+tab");
-    s.press("shift+tab");
-    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| (s.at, s.fields.len()))), Some((4, 5)), "round to the Sign-in page, the last field");
+    s.press("tab");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(4), "Tab goes round the fields shown (Label, Sign-in page, who else)");
     let named = s.nodes().into_iter().find(|(i, _)| *i == field_node(4)).and_then(|(_, n)| n.label().map(String::from));
     assert_eq!(named.as_deref(), Some("Sign-in page"));
     let form_acts = |s: &harness::Smoke| s.fixture.borrow().agents.form_acts.clone();

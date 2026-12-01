@@ -31,6 +31,8 @@ pub struct Asked {
     pub label: Option<String>,
     /// EXT-197: an open form's rows (MB-926): their names and whether each is shown; the values stay in the fields
     pub rows: Option<OpenRows>,
+    /// an open form that signs in: Sign in yourself's side shown (else Enter values'), which it opens on
+    pub yourself: bool,
 }
 
 /// EXT-197: Sign in yourself under way (EXT-156): the form and label it signs in, the thread it came from, and whether
@@ -49,14 +51,22 @@ pub fn sign_in_line(f: &ExtensionForm, now: Option<&FormSignIn>) -> String {
         Some("starting") | Some("") => format!("Opening a browser on {}\u{2026}", f.machine),
         Some("code") if now.is_some_and(FormSignIn::in_pane) => "Sign in on the page beside this form, codes and emailed links too, then \u{2318}S saves it.".into(),
         Some("storing") | Some("done") => format!("{} is storing it in the vault\u{2026}", f.machine),
-        _ => format!(
-            "{} on {} opens that page in a browser of its own, beside this form, with Control. Sign in there, then Save: the signed-in session is kept as this login, and nobody sees it, you included.",
-            f.ext, f.machine
-        ),
+        _ => "You sign in in a browser beside this; Save keeps the session.".into(),
     }
 }
 
 impl Asked {
+    /// The fields shown, in the order they're drawn (Tab's): the label, then Sign in yourself's page or the values (an
+    /// open form's rows, a name then its value), then who else may use it.
+    pub fn shown(&self) -> Vec<usize> {
+        let Some((label, first, who)) = self.fields() else { return vec![] };
+        let middle: Vec<usize> = match self.page() {
+            Some(page) if self.yourself => vec![page],
+            _ => (first..who).collect(),
+        };
+        label.into_iter().chain(middle).chain([who]).collect()
+    }
+
     /// Sign in yourself's page field (EXT-156), after who else may use it: an open form that signs in has one.
     pub fn page(&self) -> Option<usize> {
         self.form.as_ref().filter(|f| f.form.open && f.form.sign_in)?;
@@ -226,6 +236,16 @@ impl Root {
             }
         })
         .detach();
+    }
+
+    /// ⌘1 and ⌘2, or a click on the choice: Sign in yourself's side, or Enter values', the keys in its first field.
+    pub(crate) fn credential_side(&mut self, yourself: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = self.sheet.as_mut().and_then(|s| s.secret.as_mut()).filter(|a| a.page().is_some() && !a.busy) else { return };
+        a.yourself = yourself;
+        let shown = a.shown();
+        // past the label, which both sides have
+        let at = shown.get(usize::from(a.fields().is_some_and(|f| f.0.is_some()))).copied().unwrap_or_default();
+        self.sheet_field(at, window, cx);
     }
 
     /// Esc, or the pane's bar's Cancel, while you sign in there: the pane goes and the form comes back as it was.
@@ -398,6 +418,8 @@ impl Root {
         // EXT-197: an open form starts from its rows (MB-926), one to name when it has none
         if let Some(f) = asked.form.as_ref().filter(|f| f.form.open) {
             asked.rows = Some(OpenRows::new(&f.form.fields));
+            // it opens on Sign in yourself: that way works for codes, SSO and passwords alike
+            asked.yourself = f.form.sign_in;
         }
         let fields = asked.form.as_ref().map(|f| {
             let mut out = vec![];
@@ -424,9 +446,13 @@ impl Root {
                 out.push(cx.new(|cx| TextInput::new(cx, "Sign-in page, https://\u{2026}").plain().prompt(next_reply::looks::prompt)));
             }
             let first = asked.fields().map(|(_, v, _)| v).unwrap_or_default();
-            // a required first row's name is set: on to its value
+            // a required first row's name is set: on to its value; signing in yourself, on to its page
             let named = asked.rows.as_ref().and_then(|r| r.rows.first()).is_some_and(|r| r.fixed);
-            let at = if f.form.asks_label() && asked.label.is_none() { 0 } else { first + usize::from(named) };
+            let at = match asked.page().filter(|_| asked.yourself) {
+                _ if f.form.asks_label() && asked.label.is_none() => 0,
+                Some(page) => page,
+                None => first + usize::from(named),
+            };
             (out, at)
         });
         if let Some(s) = self.sheet.as_mut() {
@@ -448,6 +474,12 @@ impl Root {
             return true;
         }
         let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.as_ref()) else { return false };
+        // Sign in yourself's side: a label it takes and an https page, and no sign-in under way
+        if let Some(page) = a.page().filter(|_| a.yourself) {
+            let going = self.signing.is_some() && self.board.borrow().form_sign_in().is_some_and(|s| s.is_ok_and(|s| !s.finished()));
+            let label_ok = a.form.as_ref().is_some_and(|f| f.form.label_ok(&a.label(v)));
+            return !going && label_ok && start_page(v.get(page).map(String::as_str).unwrap_or_default()).is_some();
+        }
         let Some(f) = a.form.as_ref() else { return false };
         let filled = match a.typed(v) {
             Some(rows) => rows.ready(),
@@ -461,6 +493,9 @@ impl Root {
     pub(crate) fn credential_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) {
             return self.close_sheet(window, cx);
+        }
+        if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.yourself && a.page().is_some()) {
+            return self.sign_in_yourself(cx);
         }
         let v = self.sheet_values(cx);
         let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.clone()) else { return };
