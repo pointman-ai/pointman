@@ -46,7 +46,7 @@ async def UpdateConfig(req: config_service_pb2.UpdateConfigRequest, x: Call) -> 
     body = checked(ConfigIn, version=req.version, values={k: plain(v) for k, v in req.values.items()},
                    on=req.on if req.HasField("on") else None)
     try:
-        q = await v1_config.put_config(body, x.request, p=x.p, c=x.c)
+        q = await v1_config.put_config(body, p=x.p, c=x.c)
     except ApiError as e:
         if e.status == 409 and e.more and "current" in e.more:   # what it is now, as the type says it
             current, _ = config_pb(x.c, ConfigOut.model_validate(e.more["current"]))

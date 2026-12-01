@@ -5,6 +5,8 @@ import re
 import secrets
 import time
 
+import pytest
+
 from messageboard.server import board, db, names
 from messageboard.server.admin import hash_token
 from tests import sealing
@@ -167,6 +169,7 @@ def test_apps_signed_in_as_you_and_signing_one_out(env):
     assert c.get("/v1/me/apps", headers=env["scene"]).json()["error"]["code"] == "forbidden"
 
 
+@pytest.mark.both_cores
 def test_nodes(env):
     machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, mac = env["client"], env["james"], env["mac"]
@@ -1550,6 +1553,7 @@ def test_secrets_names_and_access_never_values(env):
     assert [a["action"] for a in audit[:2]] == ["secret.revoke", "secret.access_removed"]
 
 
+@pytest.mark.both_cores
 def test_machines_approved_by_their_fingerprint(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     machine_ref(env)   # core has heard of it (TYPES-19)
@@ -1572,6 +1576,7 @@ def test_machines_approved_by_their_fingerprint(env):
     assert ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"][0]["action"] == "machine.approve"
 
 
+@pytest.mark.both_cores
 def test_jobs_for_machines(env):
     machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene, mac, editor = env["client"], env["james"], env["scene"], env["mac"], env["editor"]

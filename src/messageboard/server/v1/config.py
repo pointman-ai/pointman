@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 
 from .. import db, node_binding, person_config
 from .common import ApiError, conn, iso, person
@@ -39,9 +39,9 @@ def get_config(p=Depends(person), c: sqlite3.Connection = Depends(conn),
     return read(c, p.member_id, person_config.device_of(c, p.member_id, p.token_id), on, layers)
 
 
-async def save(request: Request, c, member_id: int, body: ConfigIn, by: int, device: str | None) -> ConfigOut:
-    """Save on the layer `body.on`, then tell the nodes of the machines this person approved (they write the
-    files). The answer is `device`'s view."""
+async def save(c, member_id: int, body: ConfigIn, by: int, device: str | None) -> ConfigOut:
+    """Save on the layer `body.on`. The nodes of the machines this person approved hear of it from the change feed
+    (stream.py's watch_settings), whichever core wrote it, and write the files. The answer is `device`'s view."""
     try:
         cfg = await asyncio.to_thread(person_config.save, c, member_id, body.version, body.values, by,
                                       on=body.on, device=device)
@@ -51,26 +51,17 @@ async def save(request: Request, c, member_id: int, body: ConfigIn, by: int, dev
                                  ).model_dump(by_alias=True)
             raise ApiError(409, "conflict", e.message, more={"current": current}) from None
         raise ApiError(400, "invalid_request", e.message) from None
-    nodes = [n for n in list(request.app.state.ctx.streams.nodes.values()) if n.send is not None and n.machine]
-    theirs = await asyncio.to_thread(person_config.nodes_of, c, member_id, {(n.machine, n.token_name) for n in nodes})
-    frame = {"t": "config", "version": cfg["version"]}
-    for n in nodes:
-        if (n.machine, n.token_name) in theirs:
-            try:
-                await n.send(frame)
-            except Exception:  # noqa: BLE001 - a node that's gone reads them when it's back
-                pass
     return config_out(cfg)
 
 
 @router.put("/me/config", response_model=ConfigOut, tags=["config"])
-async def put_config(body: ConfigIn, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+async def put_config(body: ConfigIn, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Change some of your settings, with the version you read: 409 with `current` if another device of
     yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
     core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
     get `config.updated`, each with its own view."""
     device = await asyncio.to_thread(person_config.device_of, c, p.member_id, p.token_id)
-    return await save(request, c, p.member_id, body, p.member_id, device)
+    return await save(c, p.member_id, body, p.member_id, device)
 
 
 def owner(c, p) -> int:
@@ -98,8 +89,8 @@ def node_get_config(p=Depends(node), c: sqlite3.Connection = Depends(conn), on: 
 
 
 @router.put("/node/config", response_model=ConfigOut, include_in_schema=False)
-async def node_put_config(body: ConfigIn, request: Request, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
+async def node_put_config(body: ConfigIn, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
     """An edit of app.toml, or of a group's or device's file (`on`), on this machine, as the person who
     approved its key."""
     who = await asyncio.to_thread(owner, c, p)
-    return await save(request, c, who, body, who, None)
+    return await save(c, who, body, who, None)

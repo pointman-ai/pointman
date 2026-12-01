@@ -1,8 +1,12 @@
 """Jobs' calls from jobs_service.proto (TYPES-5), under /next until the switch, over today's /v1 routes: asked for
 by people and agents, cancelled by whoever asked or a person, read by a node only when it asked."""
 
+import pytest
+
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_v1 import machine_ref as machine
+
+pytestmark = pytest.mark.both_cores     # the Rust core's first calls (tests/both_cores.py)
 
 NEXT = "/v1/workspaces/ws_1"
 

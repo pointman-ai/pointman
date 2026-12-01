@@ -50,7 +50,18 @@ log = logging.getLogger("messageboard.server")
 # (publishes dailies, takes requests); admin. v1 names are kept as aliases.
 ROLES = {"member": 0, "viewer": 0, "daemon": 1, "agent": 1, "admin": 2}
 KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "other"}
-REQUEST_KINDS = {"publish", "resolve_render", "resolve_still", "rescan", "node_ping"}   # node_ping: a stream node answers (docs/dev/stream.md)
+
+
+def request_kinds() -> set[str]:
+    """The job kinds core itself takes, beside extensions' commands (node_ping: a stream node answers,
+    docs/dev/stream.md): proto/fixtures/request_kinds.json, which the Rust core reads too."""
+    for p in (Path.cwd(), Path(__file__).resolve().parents[3]):
+        if (f := p / "proto/fixtures/request_kinds.json").is_file():
+            return set(json.loads(f.read_text(encoding="utf-8")))
+    raise RuntimeError("proto/fixtures/request_kinds.json is missing: core runs from the repo or its image")
+
+
+REQUEST_KINDS = request_kinds()
 ENDED_JOB = ("done", "failed", "cancelled")      # a job that has ended never opens again (PATCH /api/requests)
 ONLINE_SECONDS = 90
 HEARTBEAT_WRITE_SECONDS = 30   # a machine's unchanged heartbeat is stored at most this often
@@ -569,6 +580,25 @@ class TimeMCP:
                      (time.monotonic() - started) * 1000)
 
 
+class CoreHeader:
+    """Every response says which core answered it (`x-pointman-core: python`): a call Caddy sends to the Rust core
+    beside this one says `rust`, so a client, a test or a log line can tell the two apart."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def said(message):
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": [*message.get("headers", []), (b"x-pointman-core", b"python")]}
+            await send(message)
+
+        await self.app(scope, receive, said)
+
+
 class ServerTiming:
     """Each /v1 response says core's own time in a Server-Timing header (MB-198): `db`, its time in
     the database and how many statements it ran, and `total`, from the request's arrival to its
@@ -977,6 +1007,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         clock_task = asyncio.create_task(clock())
         waker = asyncio.create_task(core_wakes())
         jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
+        settings_watch = asyncio.create_task(streams.watch_settings())   # and settings and themes to nodes
         terminal_sweep = asyncio.create_task(streams.terminals.run(changes))   # idle terminals close (terminals.py)
         pane_sweep = asyncio.create_task(streams.panes.run(changes))           # and idle panes (panes.py)
         router = asyncio.create_task(routing_on_the_nodes())
@@ -1012,6 +1043,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             clock_task.cancel()
             waker.cancel()
             jobs_watch.cancel()
+            settings_watch.cancel()
             terminal_sweep.cancel()
             pane_sweep.cancel()
             watcher.cancel()
@@ -1022,6 +1054,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.add_middleware(TimeMCP)
     app.add_middleware(ReadOnlyTokens)
     app.add_middleware(ServerTiming)
+    app.add_middleware(CoreHeader)
     ctx.busy = idle.Busy()               # what /v1/health says of the provisioner's sleeping cores (idle.py)
     app.add_middleware(idle.Watch, busy=ctx.busy)
     app.state.data_dir = data_dir

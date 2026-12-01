@@ -2,8 +2,12 @@
 outside any workspace (me/…) and a person's alone. One version for all of them; a conflict's `current` is in the
 type's own JSON."""
 
+import pytest
+
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_themes import MINE, builtins  # noqa: F401  (a fixture)
+
+pytestmark = pytest.mark.both_cores     # the Rust core's first calls (tests/both_cores.py)
 
 
 def test_themes_through_the_typed_routes(env, builtins):  # noqa: F811

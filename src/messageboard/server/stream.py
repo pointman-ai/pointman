@@ -28,7 +28,7 @@ from .. import __version__
 from ..typed import jsonout
 from ..typed import stream as wire
 from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, numbers, otel, panes,
-               terminals)
+               person_config, terminals)
 from .v1 import events as v1_events
 from .v1.common import decode
 from .workflow_runs import RUN_KIND     # a workflow's run step: never sent to a node twice (FLOW-37)
@@ -115,6 +115,9 @@ class Streams:
     """The nodes and apps connected now, by connection. Only nodes take jobs or count as nodes."""
 
     async def watch_jobs(self) -> None:          # set by router(): the job list's watcher
+        return None
+
+    async def watch_settings(self) -> None:      # set by router(): settings and themes changes to nodes
         return None
 
     def __init__(self) -> None:
@@ -395,6 +398,56 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 jobs.cond.notify_all()
 
     streams.watch_jobs = watch_jobs
+
+    def settings_changed(after: int | None) -> tuple[int, list[tuple[int, str, int]]]:
+        """The newest event's id, and each person's settings and themes versions since `after` (person_config's
+        and person_themes' triggers write config.updated and themes.updated, one for each of their workspaces):
+        (member, kind, version), once each, oldest first. None: only the newest id, to start from."""
+        conn = db.connect(db_path)
+        try:
+            newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+            if after is None:
+                return newest, []
+            rows = conn.execute("""SELECT member_id, kind, subject FROM events
+                                   WHERE id > ? AND id <= ? AND kind IN ('config.updated', 'themes.updated')
+                                   GROUP BY member_id, kind, subject ORDER BY MIN(id)""", (after, newest)).fetchall()
+            return newest, [(r[0], r[1], r[2]) for r in rows]
+        finally:
+            conn.close()
+
+    def keeping(member_id: int, nodes: list[Node]) -> set[tuple[str, str]]:
+        conn = db.connect(db_path)
+        try:
+            return person_config.nodes_of(conn, member_id, {(n.machine, n.token_name) for n in nodes})
+        finally:
+            conn.close()
+
+    async def watch_settings() -> None:
+        """A `config` or `themes` frame to the nodes that keep a person's app.toml and themes (person_config.nodes_of)
+        each time theirs change: from the change feed, so a change any core or process wrote reaches them. Runs for
+        core's whole life, as watch_jobs does."""
+        last, _ = await asyncio.to_thread(settings_changed, None)
+        while not changes.closing:
+            seen = dict(changes.spaces)
+            await changes.until(lambda: changes.spaces != seen, 30)
+            if changes.closing:
+                return
+            try:
+                last, changed = await asyncio.to_thread(settings_changed, last)
+                for member_id, kind, version in changed:
+                    nodes = [n for n in list(streams.nodes.values()) if n.send is not None and n.machine]
+                    theirs = await asyncio.to_thread(keeping, member_id, nodes)
+                    frame = {"t": kind.removesuffix(".updated"), "version": version}
+                    for n in nodes:
+                        if (n.machine, n.token_name) in theirs:
+                            try:
+                                await n.send(frame)
+                            except Exception:  # noqa: BLE001 - a node that's gone reads them when it's back
+                                pass
+            except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                log.exception("stream: pushing settings and themes to nodes failed")
+
+    streams.watch_settings = watch_settings
 
     async def kick_jobs() -> None:
         """Wake every node's claim at once, without waiting on the change feed's burst window: for a job

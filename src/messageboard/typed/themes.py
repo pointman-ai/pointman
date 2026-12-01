@@ -50,7 +50,7 @@ def ListThemes(req: themes_service_pb2.ListThemesRequest, x: Call) -> themes_ser
 
 async def UpdateTheme(req: themes_service_pb2.UpdateThemeRequest, x: Call) -> themes_service_pb2.UpdateThemeResponse:
     body = checked(ThemeIn, version=req.version, toml=req.toml)
-    q = await saved(x.c, v1_themes.put_theme(req.theme.id, body, x.request, p=x.p, c=x.c))
+    q = await saved(x.c, v1_themes.put_theme(req.theme.id, body, p=x.p, c=x.c))
     theme = next((t for t in q.themes if t.id == req.theme.id), None)
     if theme is None:
         raise not_found("theme")
@@ -61,7 +61,7 @@ async def UpdateTheme(req: themes_service_pb2.UpdateThemeRequest, x: Call) -> th
 
 async def DeleteTheme(req: themes_service_pb2.DeleteThemeRequest, x: Call) -> themes_service_pb2.DeleteThemeResponse:
     q = await saved(x.c, v1_themes.delete_theme(req.theme.id, checked(ThemeDeleteIn, version=req.version),
-                                                x.request, p=x.p, c=x.c))
+                                                p=x.p, c=x.c))
     return themes_service_pb2.DeleteThemeResponse(version=q.version)
 
 

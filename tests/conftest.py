@@ -23,6 +23,7 @@ def pytest_addoption(parser):
 
 def pytest_configure(config):
     global ON_POSTGRES
+    config.addinivalue_line("markers", "both_cores: also run against the Rust core (MB_TEST_CORE=rust, both_cores.py)")
     ON_POSTGRES = True
     _Postgres.start()
 
@@ -149,6 +150,23 @@ def _drop_test_databases():
     yield
     if ON_POSTGRES and _Postgres.made:
         _Postgres.drop_made()
+
+
+@pytest.fixture(autouse=True)
+def _core(request):
+    """MB_TEST_CORE=rust: a `both_cores` test's calls the Rust core answers (MB_CORE_RS_BIN) go to it, started for
+    the test's own database (both_cores.py). Unset, or python: nothing changes."""
+    from tests import both_cores
+
+    if both_cores.CORE == "python" or request.node.get_closest_marker("both_cores") is None:
+        yield
+        return
+    if both_cores.CORE != "rust":
+        pytest.fail(f"MB_TEST_CORE is python or rust, not {both_cores.CORE!r}")
+    if not (binary := os.environ.get("MB_CORE_RS_BIN")):
+        pytest.fail("MB_TEST_CORE=rust needs MB_CORE_RS_BIN: the Rust core's binary")
+    with both_cores.routed(binary):
+        yield
 
 
 class _Postgres:

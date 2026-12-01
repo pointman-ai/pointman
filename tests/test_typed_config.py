@@ -2,8 +2,12 @@
 routes, outside any workspace (me/…) and a person's alone. A setting's value is JSON as it comes (the clients define
 each setting); a conflict's `current` is in the type's own JSON."""
 
+import pytest
+
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
+
+pytestmark = pytest.mark.both_cores     # the Rust core's first calls (tests/both_cores.py)
 
 ON_EXIT = "app.panes.terminal.on_exit"
 

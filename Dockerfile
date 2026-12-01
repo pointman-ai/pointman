@@ -68,6 +68,8 @@ COPY extensions ./extensions
 COPY themes ./themes
 # every app.* setting, which a manifest's [settings_page] names (manifest.py)
 COPY settings ./settings
+# the job kinds core takes itself, which the Rust core reads too (app.py's request_kinds)
+COPY proto/fixtures/request_kinds.json ./proto/fixtures/request_kinds.json
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
 ENV PATH="/app/.venv/bin:$PATH"

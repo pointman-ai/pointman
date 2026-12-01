@@ -1,10 +1,13 @@
 """Node health (node_health.py, v1/health.py; thread 2255): nodes report their parts, core says what
 needs doing, and a fix is a job for the node."""
 
+import pytest
 
 from messageboard.server import db, names
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_v1 import app_token, machine_ref as machine
+
+pytestmark = pytest.mark.both_cores     # the Rust core's first calls (tests/both_cores.py)
 
 WS = "/v1/workspaces/ws_1"
 PARTS = [

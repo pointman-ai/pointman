@@ -14,6 +14,8 @@ from messageboard.server import db, names, stream, themes
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
+pytestmark = pytest.mark.both_cores     # the Rust core's first calls (tests/both_cores.py)
+
 REPO = Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "tests/fixtures/themes"
 MINE = (FIXTURES / "mine.toml").read_text()
@@ -193,8 +195,10 @@ def test_a_node_keeps_the_themes_of_who_approved_its_machine(env, builtins):  # 
     assert {"get"} <= set(spec["/v1/me/themes"]) and {"patch", "delete"} <= set(spec["/v1/me/themes/{theme.id}"])
 
 
-def test_a_change_is_a_frame_to_the_nodes_of_their_machines_only(env, builtins):  # noqa: F811
-    c, james = env["client"], env["james"]
+@pytest.fixture
+def nodes(env):  # noqa: F811
+    """Three fake nodes on the stream: mac's on studio (james approved its key), box's on olivebox (olive's), and an
+    intruder that says it's on studio too, though studio's key came with mac's token. Their frames by token."""
     make_token(env["data"], "olive", "member", "human")
     make_token(env["data"], "box", "daemon", "agent")
     make_token(env["data"], "intruder", "daemon", "agent")
@@ -209,22 +213,45 @@ def test_a_change_is_a_frame_to_the_nodes_of_their_machines_only(env, builtins):
         return send
 
     streams = env["app"].state.streams
-    # the intruder says it's on studio too, but studio's key came with mac's token
     for i, (machine, token) in enumerate((("studio", "mac"), ("olivebox", "box"), ("studio", "intruder"))):
         streams.nodes[f"conn-{i}"] = stream.Node(conn_id=f"conn-{i}", name=f"{machine}-rs", machine=machine,
                                                  version="0.2.0", protocol=1, kinds=[], token_name=token,
                                                  send=sender(token))
-    try:
-        assert put(c, james, "mine", 0, MINE).status_code == 200
-        assert put(c, james, "mine", 1, MINE).status_code == 200
-        assert delete(c, james, "mine", 1).status_code == 200
-        # app.toml's frame goes the same way ([6400]: it went by approved_by alone)
-        r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.agents": False}})
-        assert r.status_code == 200, r.text
-    finally:
-        streams.nodes.clear()
-    assert frames == {"mac": [{"t": "themes", "version": 1}, {"t": "themes", "version": 2}, {"t": "config", "version": 1}],
-                      "box": [], "intruder": []}
+    yield frames
+    streams.nodes.clear()
+
+
+def frames_become(frames: dict, want: dict) -> dict:
+    """The frames, once they are `want` or 5 s have gone: they come from the change feed, after the write."""
+    end = time.monotonic() + 5
+    while frames != want and time.monotonic() < end:
+        time.sleep(0.05)
+    return frames
+
+
+def test_a_change_is_a_frame_to_the_nodes_of_their_machines_only(env, builtins, nodes):  # noqa: F811
+    c, james = env["client"], env["james"]
+    assert put(c, james, "mine", 0, MINE).status_code == 200
+    assert put(c, james, "mine", 1, MINE).status_code == 200
+    assert delete(c, james, "mine", 1).status_code == 200
+    # app.toml's frame goes the same way ([6400]: it went by approved_by alone)
+    r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.agents": False}})
+    assert r.status_code == 200, r.text
+    want = {"mac": [{"t": "themes", "version": 1}, {"t": "themes", "version": 2}, {"t": "config", "version": 1}],
+            "box": [], "intruder": []}
+    assert frames_become(nodes, want) == want
+
+
+def test_a_change_another_process_writes_reaches_the_nodes_too(env, nodes):  # noqa: F811
+    """The frames come from the change feed, not the handler: a row written straight into the database (another core
+    on the same Postgres, the Rust one) is a frame to the same nodes."""
+    conn = db.connect(env["data"] / "board.db")
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    conn.execute("INSERT INTO person_config (member_id, version, config, updated_at) VALUES (?, 7, '{}', ?)",
+                 (james, time.time()))
+    conn.execute("INSERT INTO person_themes (member_id, version, updated_at) VALUES (?, 3, ?)", (james, time.time()))
+    want = {"mac": [{"t": "config", "version": 7}, {"t": "themes", "version": 3}], "box": [], "intruder": []}
+    assert frames_become(nodes, want) == want
 
 
 def test_only_the_token_that_sent_a_machines_key_speaks_for_its_person(env, builtins):  # noqa: F811
