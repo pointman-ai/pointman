@@ -88,6 +88,12 @@ final class PaneHub: PaneLink {
     @ObservationIgnored static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "panes")
     /// what each view showed last, drawn while its open is out (PaneMemory)
     @ObservationIgnored let memory: PaneMemory
+    /// the channels whose traces show here, and how many views show each: the stream's `traces_held` (docs/dev/traces.md)
+    @ObservationIgnored private var tracing: [String: Int] = [:]
+    /// how often core has said each channel's runs did more (run.events, run.updated): a trace shown reads it again
+    private(set) var traced: [String: Int] = [:]
+    /// nothing keeps the stream: no pane, no trace
+    private var idle: Bool { panes.isEmpty && tracing.isEmpty }
 
     init(connect: @escaping () async throws -> CoreSocket, open: @escaping (PaneRequest) async throws -> PaneOpened,
          close: @escaping (String) async throws -> Void = { _ in }, memory: PaneMemory? = nil) {
@@ -314,12 +320,33 @@ final class PaneHub: PaneLink {
         linger?.cancel()
         linger = Task { [weak self] in
             try? await Task.sleep(for: Self.lingerFor)
-            guard let self, !Task.isCancelled, self.panes.isEmpty else { return }
+            guard let self, !Task.isCancelled, self.idle else { return }
             self.stop()
         }
     }
 
     func send(_ frame: Frame) { socket?.send(frame) }
+
+    /// A view shows `channel`'s trace (ch_N): core streams its runs' events here while one does.
+    func hold(trace channel: String) {
+        tracing[channel, default: 0] += 1
+        linger?.cancel()
+        linger = nil
+        if tracing[channel] == 1 { reportTraces() }
+        if socket == nil { Task { _ = try? await stream() } }
+    }
+
+    func release(trace channel: String) {
+        tracing[channel, default: 1] -= 1
+        guard tracing[channel] == 0 else { return }
+        tracing[channel] = nil
+        reportTraces()
+        if idle { stopSoon() }
+    }
+
+    private func reportTraces() {
+        socket?.send(Frame(tracesHeld: .init(channels: tracing.keys.sorted().prefix(50).map { .init(id: $0) })))
+    }
 
     // MARK: the stream
 
@@ -341,6 +368,10 @@ final class PaneHub: PaneLink {
         reader = Task { [weak self] in await self?.read(s) }
         heldDue = true
         reportHeld()
+        if !tracing.isEmpty {
+            reportTraces()
+            for c in tracing.keys { traced[c, default: 0] += 1 }       // what it missed while down
+        }
     }
 
     private func stop() {
@@ -376,6 +407,7 @@ final class PaneHub: PaneLink {
     /// A frame from the stream: to its pane, or kept for an open that hasn't answered yet. A pane core
     /// closed for a reason that passes opens again, `gone` (core no longer holds it) at once.
     func take(_ frame: Frame) {
+        if let e = frame.event?.event, e.runEvents != nil || e.runUpdated != nil, let c = e.channel?.id { traced[c, default: 0] += 1 }
         guard let id = Self.paneID(frame) else { return }
         if let pane = panes.values.lazy.compactMap({ $0.session(for: id) }).first {   // a group's member too
             pane.receive(frame)
@@ -413,10 +445,10 @@ final class PaneHub: PaneLink {
         connected = false
         let since = Date()
         var tries = 0
-        while !Task.isCancelled, !panes.isEmpty, refused == nil {
+        while !Task.isCancelled, !idle, refused == nil {
             try? await Task.sleep(for: .seconds(tries < 3 ? [1.0, 3.0, 8.0][tries] : 15))
             tries += 1
-            guard !Task.isCancelled, !panes.isEmpty else { continue }
+            guard !Task.isCancelled, !idle else { continue }
             let s: CoreSocket
             do { s = try await connect() } catch let no as StreamRefused {
                 refuse(no.message)

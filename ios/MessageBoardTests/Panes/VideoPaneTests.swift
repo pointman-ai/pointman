@@ -125,7 +125,7 @@ final class VideoPaneTests: XCTestCase {
         XCTAssertNil(ExtensionPanes.format("cam", "other"))
         XCTAssertEqual(ExtensionPanes.running["cam"], ["mac-m4", "nixos"], "running ones only")
         XCTAssertEqual(ExtensionPanes.machine(for: "cam"), "mac-m4")
-        XCTAssertEqual(ExtensionPanes.menu.map(\.id), ["cam/live", "rota/board"], "a running node with no machine named still lists")
+        XCTAssertEqual(ExtensionPanes.menu.map(\.id), ExtensionPanes.core.map(\.id) + ["cam/live", "rota/board"], "a running node with no machine named still lists")
     }
 
     // MARK: - opening one

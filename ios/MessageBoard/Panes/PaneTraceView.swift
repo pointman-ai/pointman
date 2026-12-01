@@ -21,6 +21,8 @@ struct PaneTraceView: View {
     var fills = false
     /// where it starts: folded to agents, unless this says what's open, selected and carded (renders, tests)
     var start = Start()
+    /// a span's card asks the pane for its input and output; core's trace has them already (CoreTraceView)
+    var asks = true
 
     struct Start {
         var open: Set<String> = []
@@ -28,8 +30,9 @@ struct PaneTraceView: View {
         var card: String?
     }
 
-    init(id: String, trace: PaneTrace, fills: Bool = false, start: Start = Start()) {
+    init(id: String, trace: PaneTrace, fills: Bool = false, start: Start = Start(), asks: Bool = true) {
         self.id = id
+        self.asks = asks
         self.trace = trace
         self.fills = fills
         self.start = start
@@ -328,7 +331,7 @@ struct PaneTraceView: View {
     /// sends nothing it already has).
     func showCard(_ id: String, tree: PaneTrace.Tree) {
         card = id
-        guard tree.span(id) != nil, asked[id] == nil, enabled else { return }
+        guard asks, tree.span(id) != nil, asked[id] == nil, enabled else { return }
         asked[id] = Date()
         send(.openSpan(block: self.id, span: id))
         Task { @MainActor in

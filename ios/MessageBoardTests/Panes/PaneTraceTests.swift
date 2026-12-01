@@ -537,6 +537,84 @@ final class PaneTraceTests: XCTestCase {
         sockets.forEach { $0.close() }
     }
 
+    // MARK: core's traces (MB-1007)
+
+    /// Trace's panes in a saved layout open as core's, nothing for the hub to open, and are saved back as core's.
+    func testTraceLayoutsOpenCoresPanes() {
+        let live = PaneLayout.Spec.ext("trace", open: "live", target: .object([:]))
+        let channel = PaneLayout.Spec.ext("trace", open: "trace", target: .object(["channel": .number(17979)]))
+        XCTAssertEqual(PanelLayoutBridge.content(live)?.pane, PaneLayout.Spec(["kind": .string("traces")]))
+        XCTAssertEqual(PanelLayoutBridge.content(channel)?.pane, PaneLayout.Spec(["kind": .string("trace"), "channel": .string("ch_17979")]))
+        XCTAssertEqual(CoreTrace(PanelLayoutBridge.content(channel)?.pane), .channel(17979))
+        XCTAssertEqual(CoreTrace(extension: PaneLayout.Spec.ext("trace", open: "trace", target: .object(["channel": .string("ch_5")])).raw), .channel(5))
+        XCTAssertNil(CoreTrace(PaneLayout.Spec.ext("cam", open: "live", target: .object([:]))))
+        XCTAssertNil(PanelLayoutBridge.content(live)?.pane?.request(), "no extension's pane to open")
+        let panel = Panel(content: PanelLayoutBridge.content(channel))
+        let tree = PanelLayoutBridge.tree(.pane(channel), reusing: .leaf(panel))
+        XCTAssertEqual(tree.leaves.map(\.id), [panel.id], "read back, the panel showing it stays")
+        XCTAssertEqual(PanelLayoutBridge.node(tree), .pane(CoreTrace.channel(17979).spec), "saved as core's")
+    }
+
+    /// GetTrace and ListTraces, as core answers them, read as the waterfall and the navigator's list.
+    func testTracesComeFromCore() async throws {
+        defer { MachineNames.shared.forget() }      // machine_1 is mac-m4 only here
+        ArchiveCore.reset()
+        let api = API(baseURL: URL(string: "https://traces.test")!, token: "traces-\(UUID().uuidString)")
+        BoardV1.answer(api, with: StubTransport { _, path, _ in
+            path.hasSuffix("/me") ? (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                : (404, Data())
+        })
+        let url = try XCTUnwrap(Bundle(for: PaneTraceTests.self).url(forResource: "trace-17856", withExtension: "json"))
+        let raw = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let view = try XCTUnwrap((raw["view"] as? [String: Any])?["waterfall"])
+        ArchiveCore.answer = { req, _ in
+            if req.url?.path.hasSuffix("/trace") == true { return (200, ["trace": ["view": view]]) }
+            return (200, ["traces": ["days": 7, "items": [["id": "2800", "title": "Planning", "state": "STATE_LIVE", "start": "2026-11-30T20:00:00Z",
+                                                          "agents": [["id": "mem_370", "name": "patchbay"]], "machines": [["id": "machine_1", "name": "mac-m4"]],
+                                                          "totals": ["costUsd": 1.5, "toolCalls": "3"], "channel": ["id": "ch_2800"]]]],
+                          "page": ["next": "200"]])
+        }
+        let wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [ArchiveCore.self] }
+        let trace = try await api.trace(channel: 17856, on: wire)
+        XCTAssertEqual(trace?.spans.count, 1138)
+        XCTAssertEqual(trace?.title, "Security check after James's alert, 22 Oct (thread 17856)")
+        let (list, next) = try await api.traces(on: wire)
+        XCTAssertEqual(list.items.map(\.channel), [2800])
+        XCTAssertEqual(list.items.first?.agents, ["patchbay"])
+        XCTAssertEqual(list.items.first?.state, .live)
+        XCTAssertEqual(list.items.first?.totals.cost, 1.5)
+        XCTAssertEqual(next, "200")
+        XCTAssertTrue(list.more, "older ones to come")
+        XCTAssertEqual(ArchiveCore.asked, ["GET /v1/workspaces/ws_1/trace?channel=ch_17856", "GET /v1/workspaces/ws_1/traces?limit=200"])
+    }
+
+    /// The stream's `traces_held` names the channels whose traces show, and each run event core sends for one is heard.
+    func testTheStreamFollowsTheTracesShown() async throws {
+        var sockets: [PaneHubTests.FakeSocket] = []
+        let hub = PaneHub(connect: {
+            let s = PaneHubTests.FakeSocket()
+            sockets.append(s)
+            return s
+        }, open: { _ in throw CancellationError() })
+        func held() -> [String]? { sockets.first?.sent.last?.tracesHeld.map { ($0.channels ?? []).compactMap(\.id) } }
+        hub.hold(trace: "ch_2800")
+        hub.hold(trace: "ch_2800")
+        hub.hold(trace: "ch_17856")
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(held(), ["ch_17856", "ch_2800"])
+        let before = hub.traced["ch_2800"] ?? 0
+        sockets.first?.push(Frame(event: .init(event: .init(channel: .init(id: "ch_2800"), runEvents: .init(run: .init(id: "run_1"))))))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(hub.traced["ch_2800"], before + 1)
+        hub.release(trace: "ch_2800")
+        XCTAssertEqual(held(), ["ch_17856", "ch_2800"], "another view still shows it")
+        hub.release(trace: "ch_2800")
+        XCTAssertEqual(held(), ["ch_17856"])
+        hub.release(trace: "ch_17856")
+        XCTAssertEqual(held(), [])
+        sockets.forEach { $0.close() }
+    }
+
     // MARK: the navigator (EXT-70)
 
     /// a machine's `traces` list as Trace 0.2.0 sends it (patchbay 17979 [19179])
@@ -654,8 +732,6 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertNil(TraceLinks.parse("pointman://channel/17979")?.post)
         XCTAssertNil(TraceLinks.parse("agent visualizers"))
         XCTAssertNil(TraceLinks.parse("https://example.com/thread/1"))
-        XCTAssertEqual(TraceNavigator.request(ext: "trace", channel: 17979),
-                       PaneRequest(ext: "trace", open: "trace", target: .object(["channel": .number(17979)])))
         XCTAssertEqual(TraceNavigator.channel("ch_17979"), 17979)
         XCTAssertEqual(TraceNavigator.channel("17979"), 17979)
     }
@@ -856,11 +932,18 @@ final class PaneTraceRenderTests: XCTestCase {
         try await shoot("navigator", in: dir) {
             self.pane(TraceNavigator(summaries: recent, live: [(id: "now", trace: running)], more: { _ in }))
         }
-        let side = PaneSession(PaneOpened(id: "pane_side", extension: "trace", machine: "mac-m4", state: "open", format: .blocks, title: "Trace",
-                                          snapshot: .init(format: .blocks, title: "Trace", blocks: .array([block]))), link: nil)
         try await shoot("navigator-open", in: dir) {
-            self.pane(TraceNavigator(summaries: recent, live: [(id: "now", trace: running)], more: { _ in }, shown: (channel: 17856, pane: side)))
+            self.pane(TraceNavigator(summaries: recent, live: [(id: "now", trace: running)], more: { _ in }, shown: (channel: 17856, trace: trace)))
         }
+        // MB-1007: the same through core's panes, GetTrace and ListTraces stood in for
+        let kept = (CoreTrace.getTrace, CoreTrace.listTraces)
+        defer { (CoreTrace.getTrace, CoreTrace.listTraces) = kept }
+        CoreTrace.getTrace = { _, _, compact in compact ? running : trace }
+        CoreTrace.listTraces = { _, _, _ in (recent, nil) }
+        try await shoot("core-traces", in: dir) { self.pane(CoreTrace.list.view) }
+        try await shoot("core-trace", in: dir) { self.pane(CoreTrace.channel(17856).view) }
+        CoreTrace.listTraces = { _, _, _ in throw URLError(.notConnectedToInternet) }
+        try await shoot("core-traces-failed", in: dir) { self.pane(CoreTrace.list.view) }
     }
 }
 #endif
