@@ -1,0 +1,24 @@
+[package]
+name = "pointman-core"
+version = "0.1.0"
+edition = "2021"
+description = "Core's /v1 calls in Rust, beside the Python core on the same Postgres (docs/dev/rust-core.md)"
+license = "MIT"
+publish = false
+
+[dependencies]
+pointman-types = { path = "../pointman-types" }
+pointman-client = { path = "../pointman-client" }
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+buffa = { version = "0.9.2", features = ["json"] }
+buffa-types = { version = "0.9.2", features = ["json", "reflect"] }
+buffa-descriptor = { version = "0.9.2", features = ["json", "reflect"] }
+deadpool-postgres = "0.14"
+hex = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "io-std", "io-util"] }
+tokio-postgres = "0.7"
