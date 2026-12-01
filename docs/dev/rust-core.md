@@ -52,8 +52,20 @@ full method names; it stops on SIGTERM.
   Each is one line in Rust's log, `to python: <Method> <path>: <case>`. The cases: a card only Python makes (the
   github extension's; a workflow's, run's, item's, milestone's, sprint's, pane's, Needs-you record's or terminal's,
   which no job names; a file's with a bucket stream link, when `MB_STORAGE` is s3), cancelling job 2 of an agent's
-  move (agent_moves.ended makes job 3 with the workspace's MCP servers sealed to its machine), and cancelling a
-  finished part of a split render (splits.py brings its render up to date).
+  move (agent_moves.ended makes job 3 with the workspace's MCP servers sealed to its machine), cancelling a
+  finished part of a split render (splits.py brings its render up to date), and creating a job of a built-in kind
+  (its params' own rules are protovalidate's), one given more than its kind, params and machine's name, one whose
+  params break their JSON Schema in a way Rust can't word as Python's jsonschema does (more than one problem, a
+  keyword past the common ones, a float or a non-ASCII string in the words), a split's frames that aren't ASCII
+  text, or a request_id whose first answer wasn't a job.
+- CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
+  the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
+  takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
+  `src/messageboard/server/request_kinds.json` beside it. A params schema's `pattern` is matched as ECMA-262 does,
+  Python's as `re.search`: the differences known (`$` before a final newline, `\d`, `\w` and `\s` past ASCII) have Rust
+  refuse what Python takes, and such a value's refusal goes to Python, as Rust can't word it. Rust taking what Python
+  refuses would queue a job Python wouldn't have. A new job's params are stored with their keys in another order than
+  Python's, whose own order changes from run to run (protobuf's Struct map): the same JSON, other text.
 - A node's stream counts for an extension card's state only while its heartbeat is fresh (120 s), and its machine's
   newest `node_streams` row is read. A node on the stream beats every 30 s, so this lags Python only when a stream
   stops beating.
@@ -67,6 +79,9 @@ full method names; it stops on SIGTERM.
   `MB_SECRET` or `$MB_DATA/secret` it refuses to start.
 
 - A request that doesn't parse gets Python's status and code, in buffa's words rather than protobuf-python's.
+- Every number in a JSON body must be within ±2^53, checked before the sign-in, in numbers.py's words. A JSON body
+  serde can't read (NaN, Infinity, 1e400 among them) goes to Python, as does one with a run of 19 or more digits:
+  Python keeps a whole number's digits where Rust reads a float.
 - A theme that isn't TOML gets the same line, in toml_edit's words rather than tomllib's.
 - A settings change's keys are kept in the order sent; Python's come out of a protobuf map in its own order.
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.

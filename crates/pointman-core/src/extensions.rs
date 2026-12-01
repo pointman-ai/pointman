@@ -28,6 +28,8 @@ pub struct Manifest {
     behavior: bool,
     run: bool,
     mcp: bool,
+    /// Its commands' kinds and their params' JSON Schemas (manifest.py Command).
+    pub commands: Vec<(String, Value)>,
 }
 
 impl Manifest {
@@ -44,6 +46,13 @@ impl Manifest {
             behavior: t.contains_key("behavior"),
             run: t.contains_key("run"),
             mcp: t.contains_key("mcp"),
+            commands: t
+                .get("commands")
+                .and_then(|c| c.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|c| Some((c.get("kind")?.as_str()?.into(), serde_json::to_value(c.get("params")?).ok()?)))
+                .collect(),
         })
     }
     /// Runs in core, not on a node (manifest.py `service`).
@@ -111,6 +120,73 @@ async fn catalogue(call: &Call, ws: i64) -> Result<BTreeMap<String, Manifest>, A
         }
     }
     Ok(newest.into_iter().filter_map(|(ext, (_, _, text))| Manifest::parse(&text).map(|m| (ext, m))).collect())
+}
+
+/// The extensions the workspace can have from their own repos (ext_commands.py `manifests`): its catalogue, less the
+/// services core runs (a service's part on machines aside).
+pub async fn manifests(call: &Call, ws: i64) -> Result<BTreeMap<String, Manifest>, ApiError> {
+    let mut found = catalogue(call, ws).await?;
+    found.retain(|id, _| !services().contains_key(id) || NODE_HALVES.contains(&id.as_str()));
+    Ok(found)
+}
+
+/// The machines whose node says this extension is running now (ext_commands.py `machines_running` over `states`):
+/// its heartbeat in the last two minutes, then its stream, which hears first. Running on either is running.
+pub async fn machines_running(call: &Call, ext: &str) -> Result<Vec<String>, ApiError> {
+    let since = now() - 120.0;
+    let mut states: Vec<(String, String)> = vec![];
+    for r in call.db.query("SELECT info FROM agents WHERE last_seen > $1", &[&since]).await? {
+        let info: Value = r.get::<_, Option<String>>(0).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let mut said = info["extensions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|e| e["id"] == ext)
+            .map(|e| e["state"].as_str().unwrap_or_default().to_string());
+        if ext == "resolve" && truthy(&info["resolve"]["connected"]) {
+            said = Some("running".into());
+        }
+        if let Some(state) = said {
+            let machine = info["hostname"].as_str().filter(|h| !h.is_empty()).unwrap_or("?").to_string();
+            match states.iter_mut().find(|(m, _)| *m == machine) {
+                Some(at) => at.1 = state,
+                None => states.push((machine, state)),
+            }
+        }
+    }
+    let rows = call
+        .db
+        .query(
+            "SELECT DISTINCT ON (s.machine) s.machine, s.extensions FROM node_streams s \
+             JOIN agents a ON a.name = s.token_name AND a.last_seen > $1 ORDER BY s.machine, s.since DESC",
+            &[&since],
+        )
+        .await?;
+    for r in rows {
+        let (machine, exts): (Option<String>, String) = (r.get(0), r.get(1));
+        let Some(machine) = machine.filter(|m| !m.is_empty()) else { continue };
+        let exts = serde_json::from_str::<Vec<Value>>(&exts).unwrap_or_default();
+        let Some(e) = exts.iter().rev().find(|e| e["id"] == ext) else { continue };
+        let state = e["state"].as_str().unwrap_or_default().to_string();
+        match states.iter_mut().find(|(m, _)| *m == machine) {
+            Some(at) if at.1 != "running" => at.1 = state,
+            Some(_) => {}
+            None => states.push((machine, state)),
+        }
+    }
+    Ok(states.into_iter().filter(|(_, s)| s == "running").map(|(m, _)| m).collect())
+}
+
+/// Python's truth of a JSON value.
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
 }
 
 /// Each extension id the workspace's nodes have, and the state each says (v1/extensions.py `nodes_running`): its

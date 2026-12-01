@@ -17,6 +17,7 @@ pub mod machines;
 pub mod py;
 mod python;
 pub mod refs;
+mod schema;
 pub mod themes;
 pub mod workspace;
 
@@ -51,6 +52,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("ThemeService", "DeleteTheme", |c, r| Box::pin(themes::delete_theme(c, r))),
     ("JobService", "ListJobs", |c, r| Box::pin(jobs::list_jobs(c, r))),
     ("JobService", "GetJob", |c, r| Box::pin(jobs::get_job(c, r))),
+    ("JobService", "CreateJob", |c, r| Box::pin(jobs::create_job(c, r))),
     ("JobService", "CancelJob", |c, r| Box::pin(jobs::cancel_job(c, r))),
     ("MachineService", "ListMachines", |c, r| Box::pin(machines::list_machines(c, r))),
     ("MachineService", "ApproveMachine", |c, r| Box::pin(machines::approve_machine(c, r))),
@@ -121,6 +123,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
             "parent_id",
         ],
     ),
+    ("idempotency", &["member_id", "key", "response", "created_at", "post_id"]),
     // MachineService (machines.rs) and HealthService (health.rs)
     ("machine_keys", &["updated_at", "approved_at", "approved_by"]),
     ("machine_devices", &["machine_id", "devices"]),
@@ -453,13 +456,37 @@ async fn endpoint(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let query = Query::<Vec<(String, String)>>::try_from_uri(&uri).map(|Query(q)| q).unwrap_or_default();
-    let db = core.pool.get().await?;
     // the client's address as Caddy gives it, as uvicorn's proxy_headers gives Python's core
     let address = headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
+    // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
+    let json = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(';').next().unwrap_or("").trim().to_lowercase());
+    if json.is_some_and(|k| k == "application/json" || (k.starts_with("application/") && k.ends_with("+json"))) {
+        // a body serde can't read (NaN, Infinity, 1e400 are refused in Python's words) or a whole number past i64
+        // (read here as a float; 19 digits: one below -2^63 fits u64), Python answers
+        match serde_json::from_slice::<Value>(&body) {
+            Err(_) if !body.is_empty() => {
+                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await)
+            }
+            Ok(v) => {
+                if let Some(why) = unbounded(&v) {
+                    if body.split(|c| !c.is_ascii_digit()).any(|run| run.len() >= 19) {
+                        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                    }
+                    return Err(ApiError::bad(why));
+                }
+            }
+            _ => {}
+        }
+    }
+    // a connection only once the body is this core's: a hand-off above holds none while Python answers
+    let db = core.pool.get().await?;
     let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address).await?;
     let allowed = |c: &str| match c {
         "people" => p.caller() == 1,
@@ -533,6 +560,42 @@ async fn endpoint(
         }
     }
     Ok(r)
+}
+
+/// numbers.py `problem`: the first number in a value past ±2^53 (depth first, in the order it came), where it is and
+/// why, in Python's words.
+fn unbounded(v: &Value) -> Option<String> {
+    const MAX: f64 = 9_007_199_254_740_992.0;
+    let mut todo = vec![(v, String::new())];
+    while let Some((v, at)) = todo.pop() {
+        match v {
+            Value::Object(o) => todo.extend(o.iter().rev().map(|(k, x)| (x, format!("{at}.{k}")))),
+            Value::Array(a) => todo.extend(a.iter().enumerate().rev().map(|(i, x)| (x, format!("{at}[{i}]")))),
+            Value::Number(n)
+                if match (n.as_i64(), n.as_u64()) {
+                    (Some(i), _) => i.unsigned_abs() > 1 << 53,
+                    (_, Some(u)) => u > 1 << 53,
+                    _ => n.as_f64().is_some_and(|f| f.abs() > MAX),
+                } =>
+            {
+                // a float as Python's {x:g} writes it (always with an exponent past 2^53), a whole number in full
+                let shown = if n.is_f64() {
+                    let e = format!("{:.5e}", n.as_f64().unwrap_or_default());
+                    let (m, exp) = e.split_once('e').unwrap_or((&e, "0"));
+                    let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+                    let exp: i32 = exp.parse().unwrap_or(0);
+                    format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                } else {
+                    n.to_string()
+                };
+                let at = at.trim_start_matches('.');
+                let why = format!("{shown} is past ±2^53, the most a number may be");
+                return Some(if at.is_empty() { why } else { format!("{at}: {why}") });
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Every route of `CALLS` at its door's path (and its twin), as Python's typed/routes.py serves them.
@@ -720,6 +783,18 @@ mod tests {
     fn quotes_as_urllib_does() {
         assert_eq!(quote("avatar.webp"), "avatar.webp");
         assert_eq!(quote("My Cut v2/é.mp4"), "My%20Cut%20v2/%C3%A9.mp4");
+    }
+
+    #[test]
+    fn refuses_a_number_past_2_53_as_numbers_py_words_it() {
+        assert_eq!(unbounded(&json!({"a": [1, 9007199254740992i64]})), None);
+        let far = json!({"job": {"params": {"extension": {"ok": 1, "big": 1e20}}}});
+        assert_eq!(unbounded(&far).unwrap(), "job.params.extension.big: 1e+20 is past ±2^53, the most a number may be");
+        assert_eq!(
+            unbounded(&json!([-9007199254740993i64])).unwrap(),
+            "[0]: -9007199254740993 is past ±2^53, the most a number may be"
+        );
+        assert_eq!(unbounded(&json!(1.5e300)).unwrap(), "1.5e+300 is past ±2^53, the most a number may be");
     }
 
     #[test]
