@@ -4,7 +4,7 @@
 //! while it's picked, so the row never changes height. Its part of the toolbar over it (the title, the count, New
 //! Thread), the channel's topic over the rows; with none, words for why.
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Rgba, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use next_board::ListLoad;
 use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon, palette};
@@ -18,9 +18,6 @@ const TITLE_LINE: f32 = 18.;
 /// a title's line with a badge on it is this much taller: the capsule sits on the title's first baseline and hangs
 /// under it (mac-main-light.png: rows with a badge 55 pt, without 54 pt, the extra between title and words)
 const BADGE_LINE: f32 = 1.;
-/// CountBadge's capsule (Tokens.swift:169: caption2 mono's own line, 2 pt over and under), as measured on
-/// mac-main-light.png through its middle: 18 pt high
-const BADGE_H: f32 = 18.;
 /// ContentUnavailableView's title on the Mac, as measured on mac-inbox-empty-light.png: 26 pt (a 19 pt capital), bold,
 /// in the secondary grey; its symbol in the tertiary
 const UNAVAILABLE_TITLE: f32 = 26.;
@@ -254,8 +251,8 @@ impl Root {
                                 .gap(pt(3.))
                                 .typed(TypeStyle::Caption2, &p)
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.accent)
-                                .child(icon("arrow.triangle.2.circlepath").size(TypeStyle::Caption2.size()).weight(FontWeight::MEDIUM).color(p.accent))
+                                .text_color(p.dim)
+                                .child(icon("arrow.triangle.2.circlepath").size(TypeStyle::Caption2.size()).weight(FontWeight::MEDIUM).color(p.dim))
                                 .child(div().min_w_0().truncate().child(format!("Auto-synced from {path}"))),
                         )
                     })
@@ -336,33 +333,17 @@ fn ink_button(id: &'static str, words: &'static str, run: &'static str, p: &Pale
         }))
 }
 
-/// CountBadge (ios/MessageBoard/Support/Tokens.swift:169, ThreadBadge): "@2" in the alert while some of what's new
-/// mentions you, else "3 new" in the accent; none with nothing new. Mono caption2, bold, in a capsule.
+/// A row's count, the Extensions pane's tag: "@2" in the alert while some of what's new mentions you, else "3 new" in
+/// the accent; none with nothing new.
 fn badge(p: &Palette, unread: i32, mentions: i32) -> Option<AnyElement> {
-    let (text, bg, fg): (String, Rgba, Rgba) = if mentions > 0 {
-        (format!("@{mentions}"), p.alert, p.alert_ink)
+    let (text, tint) = if mentions > 0 {
+        (format!("@{mentions}"), p.alert)
     } else if unread > 0 {
-        (format!("{unread} new"), p.accent, p.ink)
+        (format!("{unread} new"), p.accent)
     } else {
         return None;
     };
-    Some(
-        div()
-            .flex_none()
-            .h(pt(BADGE_H))
-            .flex()
-            .items_center()
-            .px(pt(Parts::BADGE_X))
-            .rounded_full()
-            .bg(bg)
-            .text_color(fg)
-            .mono(TypeStyle::Caption2)
-            .font_weight(FontWeight::BOLD)
-            .line_height(gpui::relative(1.))
-            .whitespace_nowrap()
-            .child(text)
-            .into_any_element(),
-    )
+    Some(next_ui::tag(text, Some(tint), p).whitespace_nowrap().into_any_element())
 }
 
 /// ArchivedMark, compact (ios/MessageBoard/Support/ThreadArchive.swift:188): the archive box and "Archived" in caption2

@@ -750,7 +750,7 @@ fn summary(charts: &[pb::Chart], p: &Palette, key: &str) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
-            .typed(TypeStyle::LargeTitle, p)
+            .typed(TypeStyle::Title2, p)
             .font_weight(FontWeight::NORMAL)
             .text_color(color)
             .child(shown);

@@ -2338,17 +2338,14 @@ impl Root {
         (!tallest.is_nan()).then_some(tallest)
     }
 
-    /// gpui's line wrapper for a bar's words in `style` (bold or not), at its words' width as last painted; None before
-    /// its first paint
-    fn bar_lines(&self, id: TileId, style: TypeStyle, bold: bool, p: &next_theme::Palette, cx: &gpui::App) -> Option<Wrapper> {
+    /// gpui's line wrapper for a bar's words in `style`, at its words' width as last painted; None before its first paint
+    fn bar_lines(&self, id: TileId, style: TypeStyle, p: &next_theme::Palette, cx: &gpui::App) -> Option<Wrapper> {
         let b = *self.panels.bars.borrow().get(&id)?;
         if !(b.words_px >= 0. && b.rem > 0.) {
             return None;
         }
         let mut font = gpui::font(style.family(p));
-        if bold {
-            font.weight = gpui::FontWeight::BOLD;
-        }
+        font.weight = style.weight();
         let size = gpui::px(style.size() * b.rem / 16.);
         // a pixel in hand: the wrapper adds up each letter, the line drawn is shaped as one (and no room is a pixel's)
         Some(Wrapper(cx.text_system().line_wrapper(font, size), gpui::px((b.words_px - 1.).max(1.))))
@@ -2357,7 +2354,7 @@ impl Root {
     /// How a bar shows its title (VEL-75), at its words' width as last painted: whole before its first paint
     fn bar_title(&self, id: TileId, title: &str, p: &next_theme::Palette, cx: &gpui::App) -> Title {
         let most = self.bar_title_lines(id);
-        self.bar_lines(id, TypeStyle::Title3, true, p, cx).map_or(Title::Whole, |mut w| Title::of(title, &mut w, most))
+        self.bar_lines(id, TypeStyle::Title3, p, cx).map_or(Title::Whole, |mut w| Title::of(title, &mut w, most))
     }
 
     /// How many lines a bar's title may take: two, one in a narrow bar, cut with "…" (VEL-89: a narrow pane panel's
@@ -2368,7 +2365,7 @@ impl Root {
 
     /// Whether a bar's where-line (or subtitle) shows: a few letters of its first piece fit (VEL-75)
     fn bar_where_shows(&self, id: TileId, first: &str, p: &next_theme::Palette, cx: &gpui::App) -> bool {
-        self.bar_lines(id, TypeStyle::Footnote, false, p, cx).is_none_or(|mut w| shows_some(first, &mut w))
+        self.bar_lines(id, TypeStyle::Footnote, p, cx).is_none_or(|mut w| shows_some(first, &mut w))
     }
 
     /// What a panel's bar has room for besides its words (VEL-75), as last painted
@@ -2652,7 +2649,7 @@ impl Root {
                             Title::Cut(line) => Some(div().min_w_0().overflow_hidden().whitespace_nowrap().child(line)),
                             Title::Whole | Title::Clamped => Some(div().line_clamp(self.bar_title_lines(id)).text_ellipsis().child(title)),
                         }
-                        .map(|d| d.typed(TypeStyle::Title3, &p).font_weight(gpui::FontWeight::BOLD).text_color(p.text)),
+                        .map(|d| d.typed(TypeStyle::Title3, &p).text_color(p.text)),
                     )
                     .children(match (&about, subtitle) {
                         _ if !where_shows => None,

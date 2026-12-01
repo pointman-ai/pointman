@@ -5,7 +5,7 @@
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ScrollStrategy, div, prelude::*, uniform_list};
 use next_board::{Channel, ListLoad, title};
 use next_posts::ctx::PostEvent;
-use next_theme::tokens::{self, Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, pt};
+use next_theme::tokens::{self, Fill, Radius, Shell, Space, TypeStyle, Typed, pt};
 use next_theme::{Palette, icon};
 use next_ui::accesskit::Role;
 
@@ -108,8 +108,8 @@ impl ProjectsView {
         .into_any_element()
     }
 
-    /// The sidebar's channel row (the app's `side_item`): its bubble, its name semibold while it has something new and
-    /// quiet otherwise, its badge ("@N" in red for mentions of you).
+    /// The sidebar's channel row (the app's `side_item`): its bubble, its name in the text's colour while it has something
+    /// new and quiet otherwise, its count's tag ("@N" in red for mentions of you).
     fn channel_row(&mut self, c: &Channel, ix: usize, keys: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let name = title(c);
         let (unread, mentions) = (c.unread.max(0), c.mentions.max(0));
@@ -118,8 +118,7 @@ impl ProjectsView {
         let tag = (ix < MOST_NODES).then(|| self.node(A_CHAN0 + ix as u64, Role::ListItem, label, picked, true).into_any_element());
         let id = c.id.clone();
         let tint = if keys { p.accent } else { p.highlight };
-        let (weight, color) = if unread > 0 { (FontWeight::SEMIBOLD, p.text) } else { (FontWeight::NORMAL, p.dim) };
-        let (bg, fg) = if mentions > 0 { (p.alert, p.alert_ink) } else { (p.accent, p.ink) };
+        let color = if unread > 0 { p.text } else { p.dim };
         let badge = if mentions > 0 { format!("@{mentions}") } else { format!("{unread}") };
         let row = div()
             .id(("project-channel", ix))
@@ -136,21 +135,8 @@ impl ProjectsView {
             .when(picked, |d| d.bg(tokens::alpha(tint, Fill::CHIP)))
             .children(tag)
             .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(icon("text.bubble").color(p.dim)))
-            .child(div().flex_1().min_w_0().truncate().typed(TypeStyle::Body, p).font_weight(weight).text_color(color).child(name))
-            .when(unread > 0 || mentions > 0, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .px(pt(Parts::BADGE_X))
-                        .py(pt(Parts::BADGE_Y))
-                        .rounded_full()
-                        .bg(bg)
-                        .text_color(fg)
-                        .mono(TypeStyle::Caption2)
-                        .font_weight(FontWeight::BOLD)
-                        .child(badge),
-                )
-            })
+            .child(div().flex_1().min_w_0().truncate().typed(TypeStyle::Callout, p).text_color(color).child(name))
+            .when(unread > 0 || mentions > 0, |d| d.child(next_ui::tag(badge, Some(if mentions > 0 { p.alert } else { p.accent }), p)))
             .on_click(cx.listener(move |v, _, _, cx| v.open_channel(&id, cx)));
         // a list's rows fill it from edge to edge: the row keeps its inset inside one
         div().w_full().child(row).into_any_element()
