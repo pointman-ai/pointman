@@ -379,7 +379,7 @@ class Action(_message.Message):
 class Command(_message.Message):
     __slots__ = ("name", "usage", "summary", "args", "private", "extension", "verbs")
     class Arg(_message.Message):
-        __slots__ = ("name", "hint", "omittable", "rest", "choices", "prefixes", "flag", "choices_by", "verbs")
+        __slots__ = ("name", "hint", "omittable", "rest", "choices", "prefixes", "flag", "choices_by", "verbs", "title", "lines")
         NAME_FIELD_NUMBER: _ClassVar[int]
         HINT_FIELD_NUMBER: _ClassVar[int]
         OMITTABLE_FIELD_NUMBER: _ClassVar[int]
@@ -389,6 +389,8 @@ class Command(_message.Message):
         FLAG_FIELD_NUMBER: _ClassVar[int]
         CHOICES_BY_FIELD_NUMBER: _ClassVar[int]
         VERBS_FIELD_NUMBER: _ClassVar[int]
+        TITLE_FIELD_NUMBER: _ClassVar[int]
+        LINES_FIELD_NUMBER: _ClassVar[int]
         name: str
         hint: str
         omittable: bool
@@ -398,7 +400,9 @@ class Command(_message.Message):
         flag: str
         choices_by: Command.ChoicesBy
         verbs: _containers.RepeatedScalarFieldContainer[str]
-        def __init__(self, name: _Optional[str] = ..., hint: _Optional[str] = ..., omittable: _Optional[bool] = ..., rest: _Optional[bool] = ..., choices: _Optional[_Iterable[str]] = ..., prefixes: _Optional[_Iterable[str]] = ..., flag: _Optional[str] = ..., choices_by: _Optional[_Union[Command.ChoicesBy, _Mapping]] = ..., verbs: _Optional[_Iterable[str]] = ...) -> None: ...
+        title: str
+        lines: bool
+        def __init__(self, name: _Optional[str] = ..., hint: _Optional[str] = ..., omittable: _Optional[bool] = ..., rest: _Optional[bool] = ..., choices: _Optional[_Iterable[str]] = ..., prefixes: _Optional[_Iterable[str]] = ..., flag: _Optional[str] = ..., choices_by: _Optional[_Union[Command.ChoicesBy, _Mapping]] = ..., verbs: _Optional[_Iterable[str]] = ..., title: _Optional[str] = ..., lines: _Optional[bool] = ...) -> None: ...
     class ChoicesBy(_message.Message):
         __slots__ = ("arg", "values")
         class ValuesEntry(_message.Message):

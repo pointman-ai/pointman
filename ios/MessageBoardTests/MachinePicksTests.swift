@@ -9,7 +9,9 @@ final class MachinePicksTests: XCTestCase {
             .init(name: "name", hint: "a label", choices: nil, optional: true, rest: nil, prefixes: nil, choicesBy: nil, verbs: ["add"]),
             .init(name: "url", hint: "the page", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil, verbs: ["test"]),
             .init(name: "checklist", hint: "one step a line", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil,
-                  verbs: ["test"]),
+                  verbs: ["test"], lines: true),
+            .init(name: "login", hint: "a test login", choices: nil, optional: true, rest: nil, prefixes: nil, choicesBy: nil,
+                  verbs: ["test"], title: "Test login"),
             .init(name: "machine", hint: nil, choices: machines, optional: true, rest: nil, prefixes: nil, choicesBy: nil),
         ], extensionID: "browser", verbs: [
             .init(name: "add", summary: "Add a test login", form: "login", machines: "one"),
@@ -25,15 +27,35 @@ final class MachinePicksTests: XCTestCase {
 
     private var nodes: [NodeInfo] { [node("air", online: false), node("mac-m4"), node("nixos", state: "failed")] }
 
-    func testItOpensOnlyForAOneMachineVerbWithNoMachineNamed() {
+    func testItOpensForAMachineToChooseOrAValueMissing() {
         let m = menu()
         XCTAssertNil(MachinePick.needed("/browser add spacesheep", commands: m, nodes: nodes), "a form verb opens its form")
         XCTAssertNil(MachinePick.needed("/browser run open x", commands: m, nodes: nodes), "an any-machine verb just runs")
-        XCTAssertNil(MachinePick.needed("/browser test u c nixos", commands: m, nodes: nodes), "a machine named last")
+        XCTAssertNil(MachinePick.needed("/browser test u c nixos", commands: m, nodes: nodes), "all there, a machine named")
         XCTAssertNil(MachinePick.needed("/browser test u c", commands: menu(machines: ["mac-m4"]), nodes: nodes), "on one")
         XCTAssertNil(MachinePick.needed("/browser test u c", commands: menu(verbMachines: nil), nodes: nodes), "an older core")
         XCTAssertNil(MachinePick.needed("hello /browser test", commands: m, nodes: nodes))
         XCTAssertNotNil(MachinePick.needed("/browser test u c", commands: m, nodes: nodes))
+    }
+
+    /// `/browser test nixos` with no URL: the sheet asks for the values, with no machine list (patchbay's review).
+    func testAMissingValueOpensItWithAMachineNamed() throws {
+        var pick = try XCTUnwrap(MachinePick.needed("/browser test nixos", commands: menu(), nodes: nodes))
+        XCTAssertTrue(pick.machines.isEmpty, "nixos was named")
+        XCTAssertEqual(pick.machine, "nixos")
+        XCTAssertEqual(pick.fields.map(\.value), ["", ""])
+        pick.fields[0].value = "u"
+        pick.fields[1].value = "c"
+        XCTAssertTrue(pick.ready, "a named machine isn't checked here: core answers for it")
+        XCTAssertEqual(pick.line, "/browser test url=u checklist=c nixos")
+    }
+
+    func testAMissingValueOpensItOnOneMachine() throws {
+        var pick = try XCTUnwrap(MachinePick.needed("/browser test u", commands: menu(machines: ["mac-m4"]), nodes: nodes))
+        XCTAssertTrue(pick.machines.isEmpty)
+        XCTAssertNil(pick.machine)
+        pick.fields[1].value = "c"
+        XCTAssertEqual(pick.line, "/browser test url=u checklist=c")
     }
 
     func testOnlineMachinesFirstAndWhyTheOthersCant() throws {
@@ -72,23 +94,32 @@ final class MachinePicksTests: XCTestCase {
         XCTAssertNil(MachinePick.needed("/browser add spacesheep", commands: menu(), nodes: nodes))
     }
 
-    func testAFieldForEachMissingRequiredParamAndTheLineItSends() throws {
+    func testALabelledFieldForEachRequiredParamAndTheLineItSends() throws {
         var pick = try XCTUnwrap(MachinePick.needed("/browser test https://a.b", commands: menu(), nodes: nodes))
-        XCTAssertEqual(pick.missing.map(\.name), ["checklist"], "the url was typed: it fills the first param")
-        XCTAssertEqual(pick.missing.first?.hint, "one step a line")
+        XCTAssertEqual(pick.fields.map(\.label), ["URL", "Checklist"], "the name capitalised when the schema has no title")
+        XCTAssertEqual(pick.fields.map(\.value), ["https://a.b", ""], "the typed url fills the first param")
+        XCTAssertEqual(pick.fields.map(\.lines), [false, true])
+        XCTAssertEqual(pick.fields[1].hint, "one step a line")
         XCTAssertFalse(pick.ready)
-        pick.missing[0].value = "open it"
+        pick.fields[1].value = "- open it\n- sign in"
         XCTAssertTrue(pick.ready)
-        XCTAssertEqual(pick.line, "/browser test https://a.b checklist=\"open it\" mac-m4")
+        XCTAssertEqual(pick.line, "/browser test url=https://a.b checklist=\"- open it\n- sign in\" mac-m4")
         pick.machine = "nixos"
         XCTAssertFalse(pick.ready, "nixos can't run it now")
 
         let named = try XCTUnwrap(MachinePick.needed("/browser test checklist=go", commands: menu(), nodes: nodes))
-        XCTAssertEqual(named.missing.map(\.name), ["url"], "a param given by name is filled")
-        let none = try XCTUnwrap(MachinePick.needed("/browser test", commands: menu(), nodes: nodes))
-        XCTAssertEqual(none.missing.map(\.name), ["url", "checklist"])
-        XCTAssertEqual(MachinePick.needed("/browser test u \"two words\"", commands: menu(), nodes: nodes)?.words,
-                       "u \"two words\"", "the typed words kept as typed")
+        XCTAssertEqual(named.fields.map(\.value), ["", "go"], "a param given by name is filled")
+        let quoted = try XCTUnwrap(MachinePick.needed("/browser test u \"two words\"", commands: menu(), nodes: nodes))
+        XCTAssertEqual(quoted.fields.map(\.value), ["u", "two words"])
+        XCTAssertEqual(MachinePick.label("page_url"), "Page URL")
+    }
+
+    func testOptionalWordsStayAsTyped() throws {
+        let loose = try XCTUnwrap(MachinePick.needed("/browser test u c mine", commands: menu(), nodes: nodes))
+        XCTAssertEqual(loose.words, "mine", "the third word is the login")
+        let named = try XCTUnwrap(MachinePick.needed("/browser test login=mine u", commands: menu(), nodes: nodes))
+        XCTAssertEqual(named.words, "login=mine")
+        XCTAssertEqual(named.fields.map(\.value), ["u", ""])
     }
 }
 
@@ -108,8 +139,8 @@ final class MachinePicksRenderTests: XCTestCase {
         let menu = [BoardCommand(name: "browser", usage: "", summary: "", args: [
             .init(name: "url", hint: "the page to test", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil,
                   verbs: ["test"]),
-            .init(name: "checklist", hint: "one step a line", choices: nil, optional: nil, rest: nil, prefixes: nil,
-                  choicesBy: nil, verbs: ["test"]),
+            .init(name: "checklist", hint: "Markdown: one step per `- ` line", choices: nil, optional: nil, rest: nil,
+                  prefixes: nil, choicesBy: nil, verbs: ["test"], lines: true),
             .init(name: "machine", hint: nil, choices: ["jamess-macbook-air", "mac-m4", "nixos"], optional: true, rest: nil,
                   prefixes: nil, choicesBy: nil),
         ], extensionID: "browser", verbs: [.init(name: "test", summary: "", machines: "one", required: ["url", "checklist"])])]
@@ -121,8 +152,8 @@ final class MachinePicksRenderTests: XCTestCase {
                               extensions: [NodeExtension(id: "browser", state: "running")])]
         var pick = try XCTUnwrap(MachinePick.needed("/browser test https://spacesheep.dev", commands: menu, nodes: nodes,
                                                     last: "nixos"))
-        for (value, label) in [("", "empty"), ("Open the sign-in page", "filled")] {
-            pick.missing[0].value = value
+        for (value, label) in [("", "empty"), ("- Open the sign-in page\n- Sign in with the test login\n- See the dashboard", "filled")] {
+            pick.fields[1].value = value
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let window = UIWindow(windowScene: scene)
                 window.windowLevel = .alert + 1

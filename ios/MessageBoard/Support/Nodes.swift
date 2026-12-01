@@ -328,7 +328,8 @@ struct MachineDot: View {
     var size: CGFloat = 9
 
     var body: some View {
-        Circle().fill(online ? Tone.done : Tone.needsYou).frame(width: size, height: size)
+        // offline is grey: red means "needs you" or "failed"
+        Circle().fill(online ? Tone.done : Color.secondary).frame(width: size, height: size)
             .accessibilityLabel(online ? "online" : "offline")
     }
 }

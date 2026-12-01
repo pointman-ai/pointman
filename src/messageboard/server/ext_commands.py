@@ -153,6 +153,11 @@ def machine_member(conn, machine: str) -> int | None:
 
 # ---------------------------------------------------------------- the "/" menu
 
+def _lines(prop: dict) -> bool:
+    """A param written over several lines (a checklist): markdown by its format or its description's first word."""
+    return prop.get("format") in ("markdown", "textarea") or str(prop.get("description", "")).lower().startswith("markdown")
+
+
 def listing(registry, conn, workspace_id: int) -> list[dict]:
     out = []
     for ext_id, m in sorted(manifests(registry, conn, workspace_id).items()):
@@ -175,6 +180,10 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                     a["choices"] = [str(x) for x in prop["enum"]]
                 if prop.get("description"):
                     a.setdefault("hint", str(prop["description"])[:120])
+                if prop.get("title"):
+                    a.setdefault("title", str(prop["title"]))
+                if _lines(prop):
+                    a["lines"] = True
             if c.form and "name" not in (c.params.get("properties") or {}):
                 # every form takes a label, for another one beside the first (EXT-115): the apps read the word
                 a = params.setdefault("name", {"name": "name", "optional": True, "verbs": []})

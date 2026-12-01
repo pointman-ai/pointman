@@ -1733,6 +1733,8 @@ class CommandArgOut(BaseModel):
                                                "before it")
     choices_by: dict | None = Field(None, description="choices that depend on an earlier argument: {arg, values}")
     verbs: list[str] | None = Field(None, description="an extension's command: only after these verbs")
+    title: str | None = Field(None, description="an extension's param: its schema's title, the apps' label for it")
+    lines: bool = Field(False, description="an extension's param written over several lines (a checklist)")
 
 
 class CommandOut(BaseModel):

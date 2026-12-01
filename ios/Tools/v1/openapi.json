@@ -3681,6 +3681,10 @@
      "hint": {
       "type": "string"
      },
+     "lines": {
+      "description": "an extension's param written over several lines (a checklist)",
+      "type": "boolean"
+     },
      "name": {
       "type": "string"
      },
@@ -3697,6 +3701,10 @@
      "rest": {
       "description": "takes the rest of the line",
       "type": "boolean"
+     },
+     "title": {
+      "description": "an extension's param: its schema's title, the apps' label for it",
+      "type": "string"
      },
      "verbs": {
       "description": "an extension's command: only after these verbs",

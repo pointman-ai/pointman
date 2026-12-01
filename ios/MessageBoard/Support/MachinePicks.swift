@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// An extension's command typed without a machine, where it's on several and the verb runs on one (EXT-197): the
-/// reply box asks which, with the words typed, a field for each param it can't run without, and the machines, online
-/// ones first. Return sends `/ext verb <words> <params> <machine>` as the post core runs; Esc cancels. A verb that
-/// opens a form opens that instead (ExtensionForms), and with no device (an agent, the CLI) core's error says the line.
+/// An extension's command typed with a value it can't run without missing, or with no machine where it's on several and
+/// the verb runs on one (EXT-197): the reply box asks, with a labelled field for each param it needs (the typed ones
+/// filled in) and, when one needs choosing, the machines, online ones first. Run sends `/ext verb <words> <params>
+/// <machine>` as the post core runs; Cancel drops it. A verb that opens a form opens that instead (ExtensionForms), and
+/// with no device (an agent, the CLI) core's error says the line.
 struct MachinePick: Identifiable, Hashable {
     struct Machine: Hashable, Identifiable {
         let name: String
@@ -13,57 +14,82 @@ struct MachinePick: Identifiable, Hashable {
     }
     struct Field: Hashable, Identifiable {
         let name: String
+        /// the schema's title, else the name capitalised
+        let label: String
         let hint: String?
+        /// written over several lines (a checklist): Return starts a new line
+        var lines = false
         var value = ""
         var id: String { name }
     }
 
     let ext: String
     let verb: String
-    /// what was typed after the verb, as typed
+    /// the other words typed (optional params), as typed
     var words: String
+    /// the machines to choose from; empty: none needs choosing (one named, on one, or any will do)
     let machines: [Machine]
     var machine: String?
-    var missing: [Field]
+    /// each param it can't run without, the typed ones filled in
+    var fields: [Field]
     var id: String { "\(ext) \(verb)" }
 
-    /// The post it sends: missing params by name, so they land whatever was typed before them.
+    /// The post it sends: the params asked for by name, so they land whatever was typed before them.
     var line: String {
-        let more = missing.map { "\($0.name)=\(Self.quoted($0.value.trimmingCharacters(in: .whitespaces)))" }
+        let more = fields.map { "\($0.name)=\(Self.quoted($0.value.trimmingCharacters(in: .whitespacesAndNewlines)))" }
         return (["/\(ext) \(verb)", words.trimmingCharacters(in: .whitespaces)] + more + [machine ?? ""])
             .filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     var ready: Bool {
-        machines.contains { $0.name == machine && $0.why == nil }
-            && missing.allSatisfy { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
+        (machines.isEmpty || machines.contains { $0.name == machine && $0.why == nil })
+            && fields.allSatisfy { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     /// The typed command, if it's one to ask about: nil sends it as it is.
     static func needed(_ text: String, commands: [BoardCommand], nodes: [NodeInfo], last: String? = nil) -> MachinePick? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tokens = words(t)
+        let tokens = words(text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard tokens.count >= 2, tokens[0].hasPrefix("/"),
               let cmd = commands.first(where: { $0.name == tokens[0].dropFirst() && $0.extensionID != nil }),
-              let verb = cmd.verbs?.first(where: { $0.name == tokens[1] }), verb.form == nil, verb.machines == "one",
-              let names = cmd.args.first(where: { $0.name == "machine" })?.choices, names.count > 1,
-              !names.contains(tokens.last!) else { return nil }
-        let typed = Array(tokens.dropFirst(2))
-        // the verb's params in the menu's order: loose words fill them in turn, `name=value` by name (core's _params)
+              let verb = cmd.verbs?.first(where: { $0.name == tokens[1] }), verb.form == nil else { return nil }
+        let names = cmd.args.first(where: { $0.name == "machine" })?.choices ?? []
+        var typed = Array(tokens.dropFirst(2))
+        let named = typed.last.flatMap { names.contains($0) ? $0 : nil }
+        if named != nil { typed.removeLast() }
+        // core's _params: `name=value` by name, loose words fill the others in the menu's order, the last taking the rest
         let params = cmd.args.filter { $0.name != "verb" && $0.name != "machine" && ($0.verbs?.contains(verb.name) ?? true) }
-        let named = Set(typed.filter { $0.contains("=") }.map { String($0.prefix { $0 != "=" }) }
-            .filter { n in params.contains { $0.name == n } })
-        let loose = typed.filter { w in !named.contains(where: { w.hasPrefix("\($0)=") }) }.count
-        let free = params.map(\.name).filter { !named.contains($0) }
-        let filled = Set(named).union(free.prefix(loose))
-        let missing = (verb.required ?? []).filter { !filled.contains($0) }
-            .map { n in Field(name: n, hint: params.first { $0.name == n }?.hint) }
-        let all = names.map { Machine(name: $0, why: why(cmd.extensionID ?? cmd.name, on: $0, nodes: nodes)) }
+        let required = Set(verb.required ?? [])
+        var given: [String: String] = [:], words: [String] = [], loose: [String] = []
+        for w in typed {
+            let key = String(w.prefix { $0 != "=" })
+            if w.contains("="), params.contains(where: { $0.name == key }) {
+                if required.contains(key) { given[key] = unquoted(String(w.dropFirst(key.count + 1))) } else { words.append(w) }
+            } else { loose.append(w) }
+        }
+        let free = params.filter { p in !words.contains { $0.hasPrefix("\(p.name)=") } && given[p.name] == nil }
+        for (i, p) in free.enumerated() where i < loose.count {
+            let w = i == free.count - 1 ? loose[i...] : loose[i...i]
+            if required.contains(p.name) { given[p.name] = w.map(unquoted).joined(separator: " ") } else { words += w }
+        }
+        if free.isEmpty { words += loose }                  // extra words: core says so
+        let fields = params.filter { required.contains($0.name) }.map {
+            Field(name: $0.name, label: $0.title ?? label($0.name), hint: $0.hint, lines: $0.lines ?? false,
+                  value: given[$0.name] ?? "")
+        }
+        let ask = verb.machines == "one" && names.count > 1 && named == nil
+        guard ask || fields.contains(where: { $0.value.isEmpty }) else { return nil }
+        let all = ask ? names.map { Machine(name: $0, why: why(cmd.extensionID ?? cmd.name, on: $0, nodes: nodes)) } : []
         let sorted = all.filter { $0.why == nil } + all.filter { $0.why != nil }
         let pick = sorted.first { $0.name == last && $0.why == nil } ?? sorted.first { $0.why == nil }
-        let rest = t.dropFirst(tokens[0].count).trimmingCharacters(in: .whitespaces).dropFirst(tokens[1].count)
-        return MachinePick(ext: String(tokens[0].dropFirst()), verb: verb.name, words: rest.trimmingCharacters(in: .whitespaces), machines: sorted,
-                           machine: pick?.name, missing: missing)
+        return MachinePick(ext: String(tokens[0].dropFirst()), verb: verb.name, words: words.joined(separator: " "),
+                           machines: sorted, machine: named ?? pick?.name, fields: fields)
+    }
+
+    /// A param's label when its schema has no title: `page_url` → "Page URL".
+    static func label(_ name: String) -> String {
+        let words = name.split(separator: "_").map { ["url", "id", "api", "ssh"].contains($0) ? $0.uppercased() : String($0) }
+            .joined(separator: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     /// Why a machine can't run the extension's command now, from its nodes; nil: it can.
@@ -81,6 +107,11 @@ struct MachinePick: Identifiable, Hashable {
     /// Words as core's shlex reads them: a quoted run is one word, quotes kept.
     static func words(_ text: String) -> [String] {
         text.matches(of: /"[^"]*"?|'[^']*'?|\S+/).map { String($0.output) }
+    }
+
+    static func unquoted(_ word: String) -> String {
+        guard word.count >= 2, let q = word.first, q == "\"" || q == "'", word.last == q else { return word }
+        return String(word.dropFirst().dropLast())
     }
 
     static func quoted(_ value: String) -> String {
@@ -102,7 +133,7 @@ struct MachinePick: Identifiable, Hashable {
 }
 
 extension AppModel {
-    /// The reply box's text, if it's an extension's command that needs its machine asked for (MachinePick).
+    /// The reply box's text, if it's an extension's command that needs a value or its machine asked for (MachinePick).
     func machinePick(_ text: String) -> MachinePick? {
         let w = MachinePick.words(text)
         guard w.count >= 2 else { return nil }
@@ -111,8 +142,9 @@ extension AppModel {
     }
 }
 
-/// The picker: the words typed (editable), a field for each missing param, the machines. ↑↓ choose, Return runs, Esc
-/// cancels. A sheet on the phone and over the Mac's window.
+/// The picker, as the phone's sheets go (Reminders' new item): Cancel and Run in its bar under the command, a labelled
+/// field for each param it needs, then the machines when one needs choosing. ↑↓ choose a machine, Return runs (⌘↩ in
+/// a field of several lines), Esc cancels.
 struct MachinePickSheet: View {
     @State var pick: MachinePick
     let run: (String) -> Void
@@ -120,60 +152,67 @@ struct MachinePickSheet: View {
     @FocusState private var field: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("/\(pick.ext) \(pick.verb)").font(.headline)
-            TextField("Words", text: $pick.words, prompt: Text("its words"))
-                .textFieldStyle(.roundedBorder).font(.body.monospaced())
-                .focused($field, equals: "")
-                .onSubmit(go)
-                .accessibilityIdentifier("machinePickWords")
-            ForEach($pick.missing) { $f in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(f.name).font(.caption).foregroundStyle(.secondary)
-                    TextField(f.name, text: $f.value, prompt: Text(f.hint ?? f.name))
-                        .textFieldStyle(.roundedBorder)
-                        .focused($field, equals: f.name)
-                        .onSubmit(go)
-                }
-            }
-            Text("Which machine?").font(.caption).foregroundStyle(.secondary)
-            VStack(spacing: 2) {
-                ForEach(pick.machines) { m in
-                    Button { pick.machine = m.name } label: {
-                        HStack(spacing: 8) {
-                            MachineDot(online: m.why == nil, size: 8)
-                            Text(m.name).lineLimit(1).layoutPriority(1)
-                            Spacer()
-                            if let why = m.why { Text(why).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                            if pick.machine == m.name { Image(systemName: "checkmark").foregroundStyle(Tone.highlight) }
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .background(pick.machine == m.name ? Color.secondary.opacity(0.15) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .contentShape(Rectangle())
+        NavigationStack {
+            Form {
+                ForEach($pick.fields) { $f in
+                    Section(f.label) {
+                        TextField(f.label, text: $f.value, prompt: Text(f.hint ?? f.label), axis: f.lines ? .vertical : .horizontal)
+                            .lineLimit(f.lines ? 3...8 : 1...1)
+                            .focused($field, equals: f.name)
+                            .onSubmit(go)
+                            .accessibilityIdentifier("machinePick.field.\(f.name)")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(m.why != nil)
-                    .opacity(m.why == nil ? 1 : 0.5)
-                    .accessibilityIdentifier("machinePick.\(m.name)")
+                }
+                if !pick.words.isEmpty || field == "" {
+                    Section("Other words") {
+                        TextField("Other words", text: $pick.words).font(.body.monospaced())
+                            .focused($field, equals: "").onSubmit(go)
+                    }
+                }
+                if !pick.machines.isEmpty {
+                    Section("Machine") {
+                        ForEach(pick.machines) { m in
+                            Button { pick.machine = m.name } label: {
+                                HStack(spacing: 8) {
+                                    MachineDot(online: m.why == nil, size: 8)
+                                    Text(m.name).lineLimit(1).layoutPriority(1)
+                                    Spacer()
+                                    if let why = m.why { Text(why).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                    if pick.machine == m.name { Image(systemName: "checkmark").foregroundStyle(Tone.highlight) }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(m.why != nil)
+                            .opacity(m.why == nil ? 1 : 0.5)
+                            .accessibilityIdentifier("machinePick.\(m.name)")
+                        }
+                    }
                 }
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Run", action: go).keyboardShortcut(.defaultAction).disabled(!pick.ready)
-                    .accessibilityIdentifier("machinePickRun")
+            .navigationTitle("/\(pick.ext) \(pick.verb)")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Run", action: go).fontWeight(.semibold).keyboardShortcut(.defaultAction).disabled(!pick.ready)
+                        .accessibilityIdentifier("machinePickRun")
+                }
             }
+            .background { Button("", action: go).keyboardShortcut(.return, modifiers: .command).opacity(0) }
         }
-        .padding(20)
         #if os(macOS)
-        .frame(width: 420)
+        .frame(width: 420, height: 420)
         #else
         .presentationDetents([.medium, .large])
         #endif
         .onKeyPress(.downArrow) { move(1) }
         .onKeyPress(.upArrow) { move(-1) }
-        .onAppear { field = pick.missing.first?.name ?? "" }
+        .onAppear { field = pick.fields.first { $0.value.isEmpty }?.name }
     }
 
     private func move(_ by: Int) -> KeyPress.Result {

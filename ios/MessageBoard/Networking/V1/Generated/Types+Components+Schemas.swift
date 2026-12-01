@@ -5837,6 +5837,10 @@ extension Components {
             internal var flag: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CommandArg/hint`.
             internal var hint: Swift.String?
+            /// an extension's param written over several lines (a checklist)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandArg/lines`.
+            internal var lines: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/CommandArg/name`.
             internal var name: Swift.String?
             /// it can be left out
@@ -5849,6 +5853,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CommandArg/rest`.
             internal var rest: Swift.Bool?
+            /// an extension's param: its schema's title, the apps' label for it
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandArg/title`.
+            internal var title: Swift.String?
             /// an extension's command: only after these verbs
             ///
             /// - Remark: Generated from `#/components/schemas/CommandArg/verbs`.
@@ -5860,30 +5868,36 @@ extension Components {
             ///   - choicesBy:
             ///   - flag: an option written `<flag> <value>`, after any of the arguments before it
             ///   - hint:
+            ///   - lines: an extension's param written over several lines (a checklist)
             ///   - name:
             ///   - omittable: it can be left out
             ///   - prefixes:
             ///   - rest: takes the rest of the line
+            ///   - title: an extension's param: its schema's title, the apps' label for it
             ///   - verbs: an extension's command: only after these verbs
             internal init(
                 choices: [Swift.String]? = nil,
                 choicesBy: Components.Schemas.CommandChoicesBy? = nil,
                 flag: Swift.String? = nil,
                 hint: Swift.String? = nil,
+                lines: Swift.Bool? = nil,
                 name: Swift.String? = nil,
                 omittable: Swift.Bool? = nil,
                 prefixes: [Swift.String]? = nil,
                 rest: Swift.Bool? = nil,
+                title: Swift.String? = nil,
                 verbs: [Swift.String]? = nil
             ) {
                 self.choices = choices
                 self.choicesBy = choicesBy
                 self.flag = flag
                 self.hint = hint
+                self.lines = lines
                 self.name = name
                 self.omittable = omittable
                 self.prefixes = prefixes
                 self.rest = rest
+                self.title = title
                 self.verbs = verbs
             }
             internal enum CodingKeys: String, CodingKey {
@@ -5891,10 +5905,12 @@ extension Components {
                 case choicesBy
                 case flag
                 case hint
+                case lines
                 case name
                 case omittable
                 case prefixes
                 case rest
+                case title
                 case verbs
             }
         }

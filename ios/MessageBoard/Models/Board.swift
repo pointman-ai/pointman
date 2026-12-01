@@ -369,6 +369,10 @@ struct BoardCommand: Codable, Hashable, Identifiable {
         var verbs: [String]? = nil
         /// an option written `<flag> <value>` (`--profile loupe`), after any of the arguments before it
         var flag: String? = nil
+        /// an extension's param: its schema's title, the label the forms give it (EXT-197)
+        var title: String? = nil
+        /// an extension's param written over several lines (a checklist)
+        var lines: Bool? = nil
     }
     /// One of an extension's slash commands: `/rota usage` (MB-276)
     struct Verb: Codable, Hashable {

@@ -40,7 +40,7 @@ summary = "How much each counter has used"
 [[commands]]
 kind = "tally.bump"
 title = "Bump"
-params = { type = "object", properties = { by = { type = "integer", description = "how much" } }, required = ["by"] }
+params = { type = "object", properties = { by = { type = "integer", title = "Amount", description = "how much" } }, required = ["by"] }
 slash = "bump"
 
 [[commands]]
@@ -225,6 +225,7 @@ def test_the_menu_lists_it_where_its_installed(tally):
     assert [a["name"] for a in e["args"]] == ["verb", "by"]          # one machine: no machine argument
     assert e["args"][0]["choices"] == ["usage", "bump"] and e["args"][1]["verbs"] == ["bump"]
     assert "omittable" not in e["args"][1] and e["args"][1]["hint"] == "how much"
+    assert e["args"][1]["title"] == "Amount" and "lines" not in e["args"][1]       # the apps' label for it (EXT-197)
 
 
 def test_the_menu_says_which_form_a_verb_opens(tally):
@@ -599,3 +600,10 @@ def test_trace_opens_cores_trace_panes_once_the_extension_is_gone(tally):
     assert r.status_code < 300, r.text
     assert not any(x["name"] == "trace" for x in commands(c, james))          # (Trace isn't in this catalogue)
     assert ok(say(tally, ch, "/trace live"), 201)["post"]["blocks"][0]["text"]["markdown"] == "/trace live"
+
+
+def test_a_markdown_param_is_written_over_several_lines():
+    """The apps give it a field of several lines (a checklist, EXT-197): by its format or its description's first word."""
+    assert ext_commands._lines({"type": "string", "description": "Markdown: one step per `- ` line"})
+    assert ext_commands._lines({"type": "string", "format": "markdown"})
+    assert not ext_commands._lines({"type": "string", "description": "The page"})

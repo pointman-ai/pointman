@@ -357,6 +357,8 @@ message Command {
     optional string flag = 7;      // an option written `<flag> <value>`, after any of the arguments before it
     optional ChoicesBy choices_by = 8;
     repeated string verbs = 9;     // an extension's command: only after these verbs
+    optional string title = 10;    // an extension's param: its schema's title, the apps' label for it
+    bool lines = 11;               // an extension's param written over several lines (a checklist)
   }
   // Choices that depend on an earlier argument's value (a machine's folders).
   message ChoicesBy {
