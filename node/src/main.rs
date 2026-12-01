@@ -50,7 +50,7 @@ mod ipc; // MB-359: the local socket, as the node reaches it
 mod irohpaths;
 mod joined;
 mod journal; // MB-730: what the node did without core, told afterwards
-mod jobparams; // TYPES-6: each job kind's params and result typed, from and to today's JSON
+use pointman_types::jobparams; // TYPES-6: each job kind's params and result typed, from and to today's JSON
 mod jobs;
 mod limits;
 mod logs;

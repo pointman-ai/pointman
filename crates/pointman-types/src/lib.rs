@@ -7,6 +7,8 @@ use std::sync::{Arc, OnceLock};
 
 use buffa_descriptor::DescriptorPool;
 
+pub mod jobparams;
+
 include!(concat!(env!("OUT_DIR"), "/types.rs"));
 
 /// Core's API: `pointman::v1`, which a client codes against.

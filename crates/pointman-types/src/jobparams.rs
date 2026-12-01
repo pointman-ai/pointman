@@ -3,8 +3,8 @@
 //! message from them, and [`params`] reads that. Today's JSON stays where /v1/node keeps its shapes: a job's result
 //! (`PATCH /v1/node/requests/{id}`, [`value`]), core's answers there and the local socket's lines ([`v1`]); and
 //! [`params_pb`] turns a test's job in today's JSON into the wire's, for the tests' stand-in core. The twin of core's
-//! messageboard/typed/jobparams.py, the same rules over buffa's descriptors; proto/fixtures/jobs/ holds one job of each
-//! kind both ways, and both sides' tests read it.
+//! messageboard/typed/jobparams.py, the same rules over buffa's descriptors, shared by the node and the Rust core;
+//! proto/fixtures/jobs/ holds one job of each kind both ways, and both sides' tests read it.
 //!
 //! A kind's message is JobParams' (or JobResult's) member named for it, dots as underscores (secret.reveal is
 //! secret_reveal); any other kind is an extension's command, kept whole in `extension`. Today's JSON has the same
@@ -21,8 +21,8 @@ use buffa_types::google::protobuf::{Duration, Timestamp};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::types::pointman::v1::{__buffa::ext, JobParams, JobResult, V1Form};
-use crate::types::pool;
+use crate::pointman::v1::{__buffa::ext, JobParams, JobResult, V1Form};
+use crate::pool;
 
 /// The member an extension's own kind goes in.
 pub const EXTENSION: &str = "extension";
@@ -224,7 +224,12 @@ fn standard_value(f: &FieldDescriptor, kind: SingularKind, v: &Value, path: &str
                     }
                     // (already typed: a test's job, or a later core's)
                     (Value::Object(_), _) => standard_in(m, v, path, strict).map(Some),
-                    _ => bad(path, v, if m.field_by_name("name").is_some() { "an id or a name" } else { "an id" }, strict),
+                    _ => bad(
+                        path,
+                        v,
+                        if m.field_by_name("name").is_some() { "an id or a name" } else { "an id" },
+                        strict,
+                    ),
                 },
                 _ if v.is_object() => standard_in(m, v, path, strict).map(Some),
                 _ => bad(path, v, "an object", strict),
@@ -474,7 +479,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::types::pointman::v1::*;
+    use crate::pointman::v1::*;
 
     /// Today's JSON without what's the same as leaving it out (nulls, empty lists and maps), whole numbers as ints.
     fn bare(v: &Value) -> Value {
@@ -491,7 +496,7 @@ mod tests {
     }
 
     fn fixtures() -> Vec<(String, Value)> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proto/fixtures/jobs");
         let mut out: Vec<(String, Value)> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -560,7 +565,10 @@ mod tests {
     fn one_kinds_message_and_the_forms_today_has() {
         let wake: AgentWakeParams =
             v1(&fixtures().into_iter().find(|j| j.0 == "agent.wake").unwrap().1["params"]).unwrap();
-        assert_eq!((wake.run.id.as_str(), wake.channel.id.as_str(), wake.agent.name.as_str()), ("run_3301", "ch_18120", "scene"));
+        assert_eq!(
+            (wake.run.id.as_str(), wake.channel.id.as_str(), wake.agent.name.as_str()),
+            ("run_3301", "ch_18120", "scene")
+        );
         assert_eq!(wake.session.how, Some(agent_wake_params::session::How::HOW_RESUME.into()));
         let seal = &wake.mcp_records[0].secrets;
         assert_eq!(seal["docs_token"].secret_version.id, "sec_77");
