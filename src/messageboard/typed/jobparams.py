@@ -8,8 +8,8 @@ or the field's `v1_form` does: a reference (TYPES-20) is one word, its id's text
 V1_FORM_NUMBER), or a named kind's name (a stored handle, scene or @scene: `{"name": "scene"}`), a Timestamp RFC
 3339 or unix seconds, a Duration seconds or milliseconds, an enum its word in lower case (KIND_SHELL is shell). A null,
 an empty list and an empty map are the same as leaving the field out, as every reader takes them.
-node/src/jobparams.rs is the node's twin; proto/fixtures/jobs/ holds one job of each kind both ways, and both sides'
-tests read it.
+crates/pointman-types/src/jobparams.rs is the twin, the node's and the Rust core's; proto/fixtures/jobs/ holds one job of
+each kind both ways, and both sides' tests read it.
 
 Core builds each kind's params through `params(kind, today)`: they go into the kind's message and are checked by its
 rules (an unknown field, a wrong type or a bad id doesn't fit), and what comes back out must be what went in, so

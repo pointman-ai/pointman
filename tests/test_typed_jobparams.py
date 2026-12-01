@@ -1,6 +1,6 @@
 """Each built-in job kind's params and result typed (TYPES-6, jobs.proto), against proto/fixtures/jobs/: one job of
-each kind in today's JSON and in its message's standard JSON. node/src/jobparams.rs reads the same files, so core and
-the node agree on both."""
+each kind in today's JSON and in its message's standard JSON. crates/pointman-types/src/jobparams.rs reads the same
+files, so core and the node agree on both."""
 
 import json
 from pathlib import Path

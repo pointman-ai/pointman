@@ -438,7 +438,7 @@ Each built-in job kind's params, and its result where it gives one, is its own m
 | Part | Where |
 |---|---|
 | The 36 kinds | jobs.proto. agent.run, harness.install and agent.profile are words a node lists, never jobs: no message |
-| Today's JSON both ways | core: typed/jobparams.py; the node: node/src/jobparams.rs (the same rules, over buffa's descriptors) |
+| Today's JSON both ways | core: typed/jobparams.py; the node and the Rust core: crates/pointman-types/src/jobparams.rs (the same rules, over buffa's descriptors) |
 | One job of each kind | proto/fixtures/jobs/<kind>.json: today's JSON and the standard JSON, read by both sides' tests |
 | Core making a job | `jobparams.params(kind, today)` at every place: through the message and its rules, then sent unchanged |
 | The node reading one | `jobparams::params::<XParams>(&cmd.params)`, strict, naming a field of the wrong type; results through `value` |
