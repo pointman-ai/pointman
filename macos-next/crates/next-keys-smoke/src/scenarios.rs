@@ -5610,8 +5610,9 @@ fn g_extform_a_form_verb_opens_its_open_form(cx: &mut TestAppContext) {
 
 /// extform (Next's own, EXT-197): Sign in yourself from `/browser add spacesheep`'s form, by keys. ⇧Tab twice goes round
 /// to the Sign-in page; Return there asks core to sign browser's login in on its machine at that page (CreateSignIn),
-/// whose pane opens beside the thread as the form steps aside; ⌘S saves the session there (AnswerSignIn "save"), the pane
-/// goes and the status says what's in the vault. A page that isn't https starts nothing and says why
+/// whose pane opens beside the thread with a bar over it (Cancel, Save) as the form steps aside. Esc puts the pane away
+/// and brings the form back as it was; started again, ⌘S saves the session there (AnswerSignIn "save"), the pane goes
+/// and the form comes back saying what's in the vault, Return its Done. A page that isn't https starts nothing
 #[gpui::test]
 fn g_extform_sign_in_yourself_by_keys(cx: &mut TestAppContext) {
     use pointman_next::root::sheets::field_node;
@@ -5635,17 +5636,26 @@ fn g_extform_sign_in_yourself_by_keys(cx: &mut TestAppContext) {
     s.press("enter");
     s.draw();
     assert_eq!(form_acts(&s), ["CreateSignIn browser/login spacesheep on mac-m4 at https://spacesheep.dev/login"]);
-    assert!(s.read(|r| r.sheet.is_none()), "the form steps aside");
-    let pane = s.read(|r| r.signing.as_ref().map(|g| (g.opened, g.tile.is_some())));
-    assert_eq!(pane, Some((true, true)), "its pane opens beside the thread");
-    assert_eq!(s.read(|r| r.status.clone()), "Sign in on the page beside, then \u{2318}S saves it as browser.spacesheep");
+    let aside = |s: &mut harness::Smoke| s.read(|r| r.sheet.as_ref().map(|s| s.aside));
+    assert_eq!(aside(&mut s), Some(true), "the form steps aside, kept");
+    assert_eq!(s.read(|r| r.signing.as_ref().map(|g| (g.opened, g.tile.is_some()))), Some((true, true)), "its pane opens beside the thread");
     let panels = s.panels().len();
+    // Esc: the pane goes, the form's back as it was
+    s.press("escape");
+    assert_eq!((aside(&mut s), s.read(|r| r.signing.is_none()), s.panels().len()), (Some(false), true, panels - 1), "Esc cancels");
+    assert_eq!(s.read(|r| r.sheet.as_ref().map(|s| s.at)), Some(4), "the keys back in the Sign-in page");
+    s.press("enter");
+    s.draw();
+    assert_eq!(aside(&mut s), Some(true), "started again");
     s.press("cmd+s");
     s.draw();
     assert_eq!(form_acts(&s).last().map(String::as_str), Some("AnswerSignIn sgn_1 save"), "⌘S saves the session");
     assert!(s.read(|r| r.signing.is_none()), "done");
     assert_eq!(s.panels().len(), panels - 1, "its pane goes");
-    assert_eq!(s.read(|r| r.status.clone()), "Signed in: browser.spacesheep v1 is in the vault");
+    let saved = s.read(|r| r.sheet.as_ref().map(|s| (s.aside, s.saved.clone())));
+    assert_eq!(saved, Some((false, Some("Signed in: browser.spacesheep v1 is in the vault".into()))), "the form's back, saying so");
+    s.press("enter");
+    assert!(s.read(|r| r.sheet.is_none()), "Done");
 }
 
 /// extform (Next's own, EXT-197): an extension's command with a value missing and no machine opens the picker, the

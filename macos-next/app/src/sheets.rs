@@ -235,6 +235,10 @@ pub struct Sheet {
     pub agent_form: Option<super::profile_sheets::AgentSheet>,
     /// EXT-197: the picker's command (machine_sheet.rs)
     pub pick: Option<super::machine_sheet::Picking>,
+    /// EXT-197: stepped aside while you sign in in the pane beside the thread (secret_form.rs): not drawn, no keys
+    pub aside: bool,
+    /// and back once it's saved: what's in the vault
+    pub saved: Option<String>,
     /// a timer draws the chips again while one goes up
     pub watching: bool,
 }
@@ -365,7 +369,7 @@ impl Root {
         self.refs = None;
         self.status.clear();
         let going = !files.is_empty();
-        self.sheet = Some(Sheet { kind, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None, pick: None });
+        self.sheet = Some(Sheet { kind, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None, pick: None, aside: false, saved: None });
         if going {
             self.sheet_watch_uploads(cx);
         }
@@ -738,7 +742,7 @@ impl Root {
     /// A key while a sheet is up: Some(true) it's the sheet's, Some(false) it goes on to the field with the keys (what
     /// you type, the editing keys, ⌘Q), and nothing under the sheet acts on it.
     pub(super) fn sheet_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
-        let s = self.sheet.as_ref()?;
+        let s = self.sheet.as_ref().filter(|s| !s.aside)?;
         let (kind, at, n) = (s.kind, s.at, s.fields.len());
         // VEL-103: a credential whose label comes first: Return there goes on to the value, as Swift's label field does
         let label_first = s.secret.as_ref().and_then(|a| a.form.as_ref()).is_some_and(|f| f.form.asks_label());
@@ -753,7 +757,7 @@ impl Root {
         let cmd = m.platform && m.number_of_modifiers() == 1;
         // EXT-197: an open form's values (keys.toml's form.*): add one, show or hide it, remove it; a required row's
         // name takes nothing typed, and Return in a row's name goes on to its value
-        let page = s.secret.as_ref().and_then(|a| a.page());
+        let page = s.secret.as_ref().and_then(|a| a.page()).filter(|_| s.saved.is_none());
         let row = s.secret.as_ref().and_then(|a| a.row_of(at).map(|(r, value)| (value, a.rows.as_ref().is_some_and(|rs| rs.rows[r].fixed))));
         if kind == Kind::Credential && s.secret.as_ref().is_some_and(|a| a.rows.is_some()) {
             let pressed = next_actions::Stroke::from_gpui(ks);
@@ -842,6 +846,7 @@ impl Root {
             Kind::Channel => Some("Create"),
             Kind::Rename => Some("Save"),
             Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.busy) => Some("Adding\u{2026}"),
+            Kind::Credential if self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) => Some("Done"),
             Kind::Credential => Some("Add"),
             Kind::Words => Some("Save"),
             Kind::Agent => Some("Save"),
@@ -868,7 +873,7 @@ impl Root {
     /// The sheet over the window, while it's up, as Sheets.swift draws New Thread, New Channel and New DM: a title3
     /// heading, the fields, then Cancel and the filled go button at the trailing edge.
     pub(super) fn sheet_element(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let s = self.sheet.as_ref()?;
+        let s = self.sheet.as_ref().filter(|s| !s.aside)?;
         // a window that isn't key draws no focus ring (AppKit's fields): the field with the keys keeps its plain edge
         let active = window.is_window_active();
         let p = palette(cx).clone();
@@ -1320,6 +1325,10 @@ impl Root {
                 }
             }
         }
+        // EXT-197: back from signing in: what's in the vault
+        if let Some(saved) = &s.saved {
+            body = body.child(div().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::MEDIUM).text_color(p.done).child(format!("\u{2713} {saved}")));
+        }
         // core's refusal: the warning triangle and its words in the alert colour, callout
         if let Some(e) = &s.error {
             body = body.child(
@@ -1379,7 +1388,7 @@ impl Root {
     /// The sheet's nodes, while it's up: a dialog, its fields (the one with the keys has the focus), core's refusal,
     /// its buttons, New DM's rows.
     pub(super) fn sheet_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, cx: &gpui::App) -> Option<(NodeId, NodeId)> {
-        let s = self.sheet.as_ref()?;
+        let s = self.sheet.as_ref().filter(|s| !s.aside)?;
         let rects = self.rects.borrow();
         let mut kids = vec![];
         let mut add = |id: u64, mut n: Node, nodes: &mut Vec<(NodeId, Node)>| {

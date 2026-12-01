@@ -2140,7 +2140,14 @@ impl Root {
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Extensions(v)) => ("Extensions".into(), v.clone().into_any_element()),
-            Some(Panel::Pane(v, _)) => (v.read(cx).title(), v.clone().into_any_element()),
+            // EXT-197: Sign in yourself's pane, its bar over it (secret_form.rs)
+            Some(Panel::Pane(v, _)) => {
+                let (title, pane) = (v.read(cx).title(), v.clone().into_any_element());
+                match self.sign_in_bar(id, cx) {
+                    Some(bar) => (title, div().flex().flex_col().size_full().child(bar).child(div().flex_1().min_h_0().child(pane)).into_any_element()),
+                    None => (title, pane),
+                }
+            }
             Some(Panel::Settings(v)) => (v.read(cx).pane_title(), v.clone().into_any_element()),
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),

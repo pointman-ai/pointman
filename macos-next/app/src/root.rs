@@ -1499,6 +1499,11 @@ impl Root {
         if self.signing.is_some() && Stroke::from_gpui(ks).is_some_and(|s| self.keys.keys("form.save_sign_in").iter().any(|t| t.single() == Some(&s))) {
             return self.save_sign_in(cx);
         }
+        // and Esc puts the pane away and brings the form back as it was
+        if self.signing.as_ref().is_some_and(|g| g.opened) && ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 {
+            self.cancel_sign_in(window, cx);
+            return true;
+        }
         // dd-panes (VEL-103): a screen pane's Mac has the keys: every key is the Mac's, as Swift's PanelKeys hands them to
         // its surface first; the Control key (⌃⌘R) gives them back (Esc twice is the surface's own)
         if let Some(v) = self.controlling_panes(window, cx) {

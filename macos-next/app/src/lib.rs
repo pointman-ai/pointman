@@ -247,6 +247,21 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
     done
 }
 
+/// EXT-197: `POINTMAN_NEXT_OPEN=slash:/browser add spacesheep`: that command sent from the Inbox's first thread's reply
+/// box, so its form or picker opens (on the next frame) as Return there would, for a still with no keys pressed.
+pub fn slash_at_launch(root: &mut Root, text: &str, window: &mut gpui::Window, cx: &mut gpui::Context<Root>) -> bool {
+    for step in ["go.inbox", "list.first"] {
+        root.run(step, window, cx);
+    }
+    let Some(thread) = root.current_thread() else { return false };
+    root.reply.update(cx, |r, cx| {
+        r.open_quiet(next_reply::Target::thread(&thread), cx);
+        r.send_text(text, cx);
+    });
+    cx.notify();
+    true
+}
+
 /// Every key pressed in the main window goes to its key monitor (`Root::on_key`) first, before the window's own
 /// actions. Only the main window's keys: another window (Settings) has keys of its own, and j there is its, not the
 /// sidebar's.
@@ -578,6 +593,26 @@ mod open_tests {
         ];
         for (what, place) in others {
             assert!(!place.starts_with(&yours), "{what}: {place:?}");
+        }
+    }
+
+    /// EXT-197: `slash:<command>` opens the form or the picker that command needs, posting nothing
+    #[gpui::test]
+    fn slash_opens_the_form_or_picker_its_command_needs(cx: &mut TestAppContext) {
+        for (text, kind, title) in [("/browser add spacesheep", Kind::Credential, "Add a Test login"), ("/browser test https://x", Kind::Machine, "/browser test")] {
+            cx.update(|cx| {
+                next_theme::install(cx, "day");
+                next_ui::text_input::bind_keys(cx);
+            });
+            let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+            root.update_in(cx, |r, window, cx| {
+                window.focus(&r.focus);
+                assert!(super::slash_at_launch(r, text, window, cx), "{text}");
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+            root.read_with(cx, |r, _| assert_eq!((r.sheet.as_ref().map(|s| s.kind), r.sheet_title()), (Some(kind), title.to_string()), "{text}"));
         }
     }
 

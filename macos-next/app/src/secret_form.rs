@@ -228,6 +228,59 @@ impl Root {
         .detach();
     }
 
+    /// Esc, or the pane's bar's Cancel, while you sign in there: the pane goes and the form comes back as it was.
+    pub(crate) fn cancel_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sg) = self.signing.take() else { return };
+        if sg.tile.is_some() {
+            self.close_panel(sg.tile, window, cx);
+        }
+        self.status.clear();
+        if let Some(s) = self.sheet.as_mut() {
+            s.aside = false;
+            let at = s.at;
+            self.sheet_field(at, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The bar over Sign in yourself's pane (its panel `tile`), while you sign in there: what's happening, Save (⌘S) and
+    /// Cancel (Esc).
+    pub(crate) fn sign_in_bar(&self, tile: next_panes::tiles::TileId, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use gpui::{div, prelude::*};
+        use next_theme::tokens::{Radius, Space, TypeStyle, pt};
+        let sg = self.signing.as_ref().filter(|g| g.tile == Some(tile))?;
+        let p = next_theme::palette(cx).clone();
+        let what = format!("Signing in for the {} {}", sg.label, sg.form.form.title.to_lowercase());
+        let button = |id: &'static str, words: &'static str, key: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .flex()
+                .gap(pt(Space::XS))
+                .px(pt(10.))
+                .py(pt(3.))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .text_size(TypeStyle::Callout.rems())
+                .when(primary, |d| d.bg(p.highlight).text_color(p.top))
+                .when(!primary, |d| d.bg(next_reply::looks::control_fill(&p)).text_color(p.text))
+                .child(words)
+                .child(div().opacity(0.7).child(key))
+        };
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(pt(Space::S))
+            .px(pt(Space::M))
+            .py(pt(Space::S))
+            .bg(next_reply::looks::sheet_fill(&p))
+            .child(div().flex_1().min_w_0().truncate().text_size(TypeStyle::Callout.rems()).child(what))
+            .child(button("sign-in-cancel", "Cancel", "esc", false).on_click(cx.listener(|r, _, window, cx| r.cancel_sign_in(window, cx))))
+            .child(button("sign-in-save", "Save", "\u{2318}S", true).on_click(cx.listener(|r, _, _, cx| {
+                r.save_sign_in(cx);
+            })));
+        Some(bar.into_any_element())
+    }
+
     /// ⌘S (form.save_sign_in): once you've signed in on the page beside the form, that session kept as the login. False:
     /// no sign-in waits for it, and the key goes on.
     pub(crate) fn save_sign_in(&mut self, cx: &mut Context<Self>) -> bool {
@@ -260,12 +313,12 @@ impl Root {
         };
         if now.in_pane() && !sg.opened {
             if let Some(spec) = now.pane_spec(&form.ext, &form.machine) {
-                let fields = self.sheet.as_ref().map(|s| s.fields.clone()).unwrap_or_default();
-                for f in fields {
-                    f.update(cx, |f, cx| f.set_text("", cx));
+                // the form steps aside, kept as it is for Cancel; the keys go to the window, and so to the pane
+                if let Some(s) = self.sheet.as_mut() {
+                    s.aside = true;
                 }
-                self.close_sheet(window, cx);
                 let tile = self.open_pane_panel(&spec, thread.as_deref(), window, cx);
+                window.focus(&self.focus);
                 if let Some(sg) = self.signing.as_mut() {
                     (sg.tile, sg.opened) = (tile, true);
                 }
@@ -284,18 +337,35 @@ impl Root {
         if tile.is_some() {
             self.close_panel(tile, window, cx);
         }
-        if now.state == "done" {
-            if self.sheet.as_ref().is_some_and(|s| s.kind == Kind::Credential) {
-                self.close_sheet(window, cx);
-            }
+        // the form comes back: saved (its typed values go, the session's kept in their place), or saying why not
+        let said = if now.state == "done" {
             let v = now.version.map(|v| format!(" v{v}")).unwrap_or_default();
             let note = now.note.map(|n| format!(". {n}")).unwrap_or_default();
-            self.status = format!("Signed in: {}{v} is in the vault{note}", now.item.unwrap_or(item));
+            Ok(format!("Signed in: {}{v} is in the vault{note}", now.item.unwrap_or(item)))
         } else {
-            let why = now.error.unwrap_or_else(|| "The sign-in didn't finish.".into());
-            match self.sheet.as_mut() {
-                Some(s) => s.error = Some(why),
-                None => self.status = why,
+            Err(now.error.unwrap_or_else(|| "The sign-in didn't finish.".into()))
+        };
+        if let Ok(done) = &said {
+            self.status = done.clone();
+            let fields = self.sheet.as_ref().map(|s| s.fields.clone()).unwrap_or_default();
+            for f in fields {
+                f.update(cx, |f, cx| f.set_text("", cx));
+            }
+        }
+        match self.sheet.as_mut() {
+            Some(s) => {
+                s.aside = false;
+                match said {
+                    Ok(done) => (s.saved, s.error) = (Some(done), None),
+                    Err(why) => s.error = Some(why),
+                }
+                let at = s.at;
+                self.sheet_field(at, window, cx);
+            }
+            None => {
+                if let Err(why) = said {
+                    self.status = why;
+                }
             }
         }
         cx.notify();
@@ -373,6 +443,10 @@ impl Root {
     /// A credential sheet's Add will do: not waiting, a label its form takes, and a value that fits its pattern (an
     /// open form's rows ready to store).
     pub(crate) fn credential_ready(&self, v: &[String]) -> bool {
+        // signed in already: Done
+        if self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) {
+            return true;
+        }
         let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.as_ref()) else { return false };
         let Some(f) = a.form.as_ref() else { return false };
         let filled = match a.typed(v) {
@@ -384,7 +458,10 @@ impl Root {
 
     /// Add: the credential's draft (its vault name from the label), sealed here and sent; the form waits for core's
     /// answer (`follow_secrets`). A label or value that won't do says why and sends nothing.
-    pub(crate) fn credential_go(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn credential_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) {
+            return self.close_sheet(window, cx);
+        }
         let v = self.sheet_values(cx);
         let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.clone()) else { return };
         let Some(f) = a.form.clone() else { return };

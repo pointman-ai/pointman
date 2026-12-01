@@ -174,8 +174,8 @@ pub fn why(ext: &str, machine: &str, nodes: &[Node], now: i64) -> Option<String>
 /// Words as core's shlex reads them: a quoted run is one word, quotes kept.
 pub fn words(text: &str) -> Vec<String> {
     // (a quoted run inside a word too: checklist="a b")
-    let re = regex::Regex::new(r#"(?:[^\s"']|"[^"]*"?|'[^']*'?)+"#).expect("a pattern");
-    re.find_iter(text).map(|m| m.as_str().to_string()).collect()
+    static WORD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"(?:[^\s"']|"[^"]*"?|'[^']*'?)+"#).expect("a pattern"));
+    WORD.find_iter(text).map(|m| m.as_str().to_string()).collect()
 }
 
 /// A word without the quotes around it.

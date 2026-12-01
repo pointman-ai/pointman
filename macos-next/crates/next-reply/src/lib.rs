@@ -590,7 +590,12 @@ impl ReplyBox {
     /// The picker's Run: its whole line sent from this box, as if typed, and the machine kept for the verb next time.
     pub fn send_line(&mut self, pick: &next_board::machine_pick::MachinePick, line: &str, cx: &mut Context<Self>) {
         next_board::machine_pick::keep(&picks_path(), pick);
-        self.input.update(cx, |t, cx| t.set_text(line, cx));
+        self.send_text(line, cx);
+    }
+
+    /// `text` sent from here as if typed and Return pressed: a form or picker it needs opens as it would.
+    pub fn send_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.input.update(cx, |t, cx| t.set_text(text, cx));
         self.send(cx);
     }
 
