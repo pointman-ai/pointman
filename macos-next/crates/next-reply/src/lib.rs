@@ -133,6 +133,11 @@ pub struct Pending {
 
 /// The reply went (the post as the board has it).
 pub struct Sent(pub Post);
+
+/// EXT-197: where the machine last used for each extension's verb is kept, beside the settings
+fn picks_path() -> std::path::PathBuf {
+    next_theme::settings::path().with_file_name("machine-picks.json")
+}
 impl gpui::EventEmitter<Sent> for ReplyBox {}
 
 pub struct ReplyBox {
@@ -141,6 +146,12 @@ pub struct ReplyBox {
     /// `/secrets add NAME [value]` sent: the name (and a value typed after it) for the window's store form, which seals
     /// it here (VEL-205); core never hears the command
     secret_wanted: Option<(String, Option<String>)>,
+    /// EXT-197: a verb whose "/" menu entry has a form (`/browser add spacesheep`), sent: that form and the label typed
+    /// after it, for the window's credential sheet; never posted
+    form_wanted: Option<(next_board::ext_forms::ExtensionForm, Option<String>)>,
+    /// EXT-197: an extension's command with a machine to choose or a value missing, sent: what the window's picker asks
+    /// for; the words stay in the box until its Run sends the whole line (`send_line`)
+    pick_wanted: Option<next_board::machine_pick::MachinePick>,
     drafts: Drafts,
     target: Target,
     title: String,
@@ -328,6 +339,8 @@ impl ReplyBox {
             shown: vec![],
             files: HashMap::new(),
             secret_wanted: None,
+            form_wanted: None,
+            pick_wanted: None,
             next_file: 1,
             previews: HashMap::new(),
             rects: Rects::default(),
@@ -563,6 +576,24 @@ impl ReplyBox {
         Some((name, value, self.target.thread.clone()))
     }
 
+    /// What a form's verb asked the window for (EXT-197), once: the form, its label, and the thread this box is in.
+    pub fn take_form_wanted(&mut self) -> Option<(next_board::ext_forms::ExtensionForm, Option<String>, String)> {
+        let (form, label) = self.form_wanted.take()?;
+        Some((form, label, self.target.thread.clone()))
+    }
+
+    /// What an extension's command left to ask (EXT-197), once.
+    pub fn take_pick_wanted(&mut self) -> Option<next_board::machine_pick::MachinePick> {
+        self.pick_wanted.take()
+    }
+
+    /// The picker's Run: its whole line sent from this box, as if typed, and the machine kept for the verb next time.
+    pub fn send_line(&mut self, pick: &next_board::machine_pick::MachinePick, line: &str, cx: &mut Context<Self>) {
+        next_board::machine_pick::keep(&picks_path(), pick);
+        self.input.update(cx, |t, cx| t.set_text(line, cx));
+        self.send(cx);
+    }
+
     /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes. A private command
     /// (/token, /member) is run instead and never posted: its answer shows above the box, the typed text goes.
     pub fn send(&mut self, cx: &mut Context<Self>) {
@@ -580,13 +611,35 @@ impl ReplyBox {
         let text = self.text(cx).trim().to_string();
         // `/secrets add NAME [value]`: the store form, which seals it on this Mac, and never core, which turns the command
         // down ("a secret's value goes in the vault, not a post", James [80842])
-        if let Some(wanted) = secret_add(&text) {
-            self.secret_wanted = Some(wanted);
+        // EXT-197: a verb that opens its extension's form (`/browser add spacesheep`) opens it here, as Swift's
+        // `formVerb`, and posts nothing
+        let secret = secret_add(&text);
+        let form = secret.is_none().then(|| {
+            let b = self.board.borrow();
+            next_board::ext_forms::verb_form(&text, &b.extension_forms(), &b.commands())
+        });
+        let form = form.flatten();
+        if secret.is_some() || form.is_some() {
+            self.secret_wanted = secret;
+            self.form_wanted = form;
             self.error = None;
             self.drafts.save("", &self.target.place(), drafts::now());
             self.picker.text_changed("");
             self.input.update(cx, |t, cx| t.set_text("", cx));
             self.shown.clear();
+            cx.notify();
+            return;
+        }
+        // EXT-197: an extension's command with a machine to choose or a value it can't run without missing: the window's
+        // picker asks (as the iPhone's MachinePick), the words staying here
+        let pick = {
+            let b = self.board.borrow();
+            let w = next_board::machine_pick::words(&text);
+            let last = (w.len() > 1).then(|| next_board::machine_pick::last_used(&picks_path(), &format!("{} {}", w[0].trim_start_matches('/'), w[1]))).flatten();
+            next_board::machine_pick::MachinePick::needed(&text, &b.commands(), &b.nodes(), last.as_deref(), next_board::unix_now())
+        };
+        if let Some(pick) = pick {
+            self.pick_wanted = Some(pick);
             cx.notify();
             return;
         }

@@ -48,9 +48,16 @@ pub const A_SHEET_FIELD0: u64 = 68_001;
 /// VEL-105 step 6b: the third field on (Edit how it runs has nine), past the buttons' ids: 68_010 to 68_019
 pub const A_SHEET_FIELD2: u64 = 68_010;
 
+/// EXT-197: the 13th field on (an open form's 24 values have 50), past New DM's rows
+pub const A_SHEET_FIELD12: u64 = 68_940;
+
 /// Field `i`'s node: the first two at A_SHEET_FIELD0, the rest from A_SHEET_FIELD2, so none takes a button's id.
 pub fn field_node(i: usize) -> u64 {
-    if i < 2 { A_SHEET_FIELD0 + i as u64 } else { A_SHEET_FIELD2 + (i - 2) as u64 }
+    match i {
+        0..2 => A_SHEET_FIELD0 + i as u64,
+        2..12 => A_SHEET_FIELD2 + (i - 2) as u64,
+        _ => A_SHEET_FIELD12 + (i - 12) as u64,
+    }
 }
 
 /// The field a node is, if it's one.
@@ -58,6 +65,7 @@ pub fn field_of(id: u64) -> Option<usize> {
     match id {
         _ if (A_SHEET_FIELD0..A_SHEET_FIELD0 + 2).contains(&id) => Some((id - A_SHEET_FIELD0) as usize),
         _ if (A_SHEET_FIELD2..A_SHEET_FIELD2 + 10).contains(&id) => Some((id - A_SHEET_FIELD2) as usize + 2),
+        _ if (A_SHEET_FIELD12..A_SHEET_END).contains(&id) => Some((id - A_SHEET_FIELD12) as usize + 12),
         _ => None,
     }
 }
@@ -104,7 +112,7 @@ const CHIPS: usize = 40;
 /// New DM's rows: A_SHEET_ROW0 + the row's place
 pub const A_SHEET_ROW0: u64 = 68_100;
 pub const A_SHEET_END: u64 = 69_000;
-const ROWS: usize = (A_SHEET_END - A_SHEET_ROW0) as usize;
+const ROWS: usize = (A_SHEET_FIELD12 - A_SHEET_ROW0) as usize;
 
 /// A sheet as macOS 26 draws a SwiftUI `.sheet`: on the system's sheet colour, with 26 pt corners and no edge.
 pub(crate) fn sheet_card(p: &Palette) -> gpui::Div {
@@ -138,6 +146,8 @@ pub enum Kind {
     /// VEL-105 step 6b: an agent's Edit how it runs (profile_sheets.rs), as AgentSettingsEditor: its nine rows, the
     /// choices turned with ←→ or Space; whose in `Sheet::agent_form`
     Agent,
+    /// EXT-197: an extension's command's machine and missing values (machine_sheet.rs); what it asks in `Sheet::pick`
+    Machine,
 }
 
 impl Kind {
@@ -162,6 +172,7 @@ impl Kind {
             Kind::Credential => "Add a credential",
             Kind::Words => "Description",
             Kind::Agent => "How it runs",
+            Kind::Machine => "Which machine?",
         }
     }
 }
@@ -192,6 +203,8 @@ pub enum Deferred {
     Open(String),
     /// the keys to this field
     Field(usize),
+    /// EXT-197: Sign in yourself
+    SignIn,
 }
 
 /// The sheet while it's up.
@@ -220,6 +233,8 @@ pub struct Sheet {
     pub words: Option<super::profile_sheets::Wanted>,
     /// VEL-105 step 6b: Edit how it runs: whose, as it was, and its choices (profile_sheets.rs)
     pub agent_form: Option<super::profile_sheets::AgentSheet>,
+    /// EXT-197: the picker's command (machine_sheet.rs)
+    pub pick: Option<super::machine_sheet::Picking>,
     /// a timer draws the chips again while one goes up
     pub watching: bool,
 }
@@ -313,6 +328,8 @@ impl Root {
             // VEL-105 step 6b: Machine, Folder, App, Model, Tools, Keep its session open and the three limits, filled as
             // the sheet opens (profile_sheets.rs)
             Kind::Agent => ["", "~/Documents/project", "", "its default", "", "", "0", "0", "0"].iter().map(|ph| field(cx, ph, 1)).collect(),
+            // EXT-197: the words, then a field for each value it needs, put in as it opens (machine_sheet.rs)
+            Kind::Machine => vec![field(cx, "", 1)],
         };
         let mut files = vec![];
         if kind == Kind::Thread {
@@ -348,7 +365,7 @@ impl Root {
         self.refs = None;
         self.status.clear();
         let going = !files.is_empty();
-        self.sheet = Some(Sheet { kind, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None });
+        self.sheet = Some(Sheet { kind, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None, pick: None });
         if going {
             self.sheet_watch_uploads(cx);
         }
@@ -486,6 +503,7 @@ impl Root {
                     // VEL-105 step 6: what it changes (profile_sheets.rs)
                     (Kind::Words, _) => self.words_title(),
                     (Kind::Agent, _) => self.agent_title(),
+                    (Kind::Machine, _) => s.pick.as_ref().map(|p| format!("/{} {}", p.pick.ext, p.pick.verb)).unwrap_or_default(),
                     // VEL-103: the form it is (Swift's credential button: Add a Claude account)
                     (Kind::Credential, _) => match s.secret.as_ref().and_then(|a| a.form.as_ref()) {
                         Some(f) => format!("Add a {}", f.form.title),
@@ -597,6 +615,7 @@ impl Root {
             Kind::Credential => self.credential_ready(&v),
             Kind::Words => self.words_ready(&v),
             Kind::Agent => self.agent_ready(&v),
+            Kind::Machine => self.pick_ready(&v),
         }
     }
 
@@ -618,7 +637,7 @@ impl Root {
     }
 
     /// The keys to field `at`.
-    fn sheet_field(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sheet_field(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.sheet.as_mut() else { return };
         let Some(f) = s.fields.get(at).cloned() else { return };
         s.at = at;
@@ -649,6 +668,9 @@ impl Root {
         if kind == Kind::Agent {
             return self.agent_go(window, cx);
         }
+        if kind == Kind::Machine {
+            return self.pick_go(window, cx);
+        }
         let v = self.sheet_values(cx);
         let made = match kind {
             Kind::Thread => {
@@ -671,7 +693,7 @@ impl Root {
                 let Some(c) = self.sheet_picked_channel(cx) else { return };
                 self.board.borrow_mut().join_channel(&c.id).map(|()| c.id)
             }
-            Kind::SignIn | Kind::Rename | Kind::Credential | Kind::Words | Kind::Agent => return,
+            Kind::SignIn | Kind::Rename | Kind::Credential | Kind::Words | Kind::Agent | Kind::Machine => return,
         };
         match made {
             Ok(channel) => {
@@ -729,6 +751,27 @@ impl Root {
         let plain = m.number_of_modifiers() == 0;
         let shift = m.shift && m.number_of_modifiers() == 1;
         let cmd = m.platform && m.number_of_modifiers() == 1;
+        // EXT-197: an open form's values (keys.toml's form.*): add one, show or hide it, remove it; a required row's
+        // name takes nothing typed, and Return in a row's name goes on to its value
+        let page = s.secret.as_ref().and_then(|a| a.page());
+        let row = s.secret.as_ref().and_then(|a| a.row_of(at).map(|(r, value)| (value, a.rows.as_ref().is_some_and(|rs| rs.rows[r].fixed))));
+        if kind == Kind::Credential && s.secret.as_ref().is_some_and(|a| a.rows.is_some()) {
+            let pressed = next_actions::Stroke::from_gpui(ks);
+            let is = |id: &str| pressed.as_ref().is_some_and(|p| self.keys.keys(id).iter().any(|t| t.single() == Some(p)));
+            let action = ["form.add_value", "form.show_value", "form.remove_value"].into_iter().find(|id| is(id));
+            match action {
+                Some("form.add_value") => self.add_value(window, cx),
+                Some("form.show_value") => self.toggle_value(cx),
+                Some(_) => self.remove_value(window, cx),
+                None => {}
+            }
+            if action.is_some() {
+                return Some(true);
+            }
+            if row == Some((false, true)) && !m.platform && !matches!(ks.key.as_str(), "tab" | "escape" | "enter") {
+                return Some(true);
+            }
+        }
         // VEL-105 step 6b: How it runs' choices turn with ←→ and Space, and take nothing typed
         if kind == Kind::Agent && next_board::agent_profiles::FORM_CHOICES.contains(&at) && !m.platform {
             match ks.key.as_str() {
@@ -748,12 +791,15 @@ impl Root {
             "escape" if plain => self.close_sheet(window, cx),
             "tab" if plain => self.sheet_field((at + 1) % n, window, cx),
             "tab" if shift => self.sheet_field((at + n - 1) % n, window, cx),
-            "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words | Kind::Agent) => self.sheet_go(window, cx),
+            "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words | Kind::Agent | Kind::Machine) => self.sheet_go(window, cx),
             "enter" if plain => match (kind, at) {
                 (Kind::Thread, 0) => self.sheet_field(1, window, cx),
                 (Kind::Credential, 0) if label_first => self.sheet_field(1, window, cx),
-                // VEL-105 step 6: a words sheet's Return breaks the line too (⌘↩ saves, as Swift's Save)
-                (Kind::Thread, _) | (Kind::Words, _) => {
+                (Kind::Credential, _) if matches!(row, Some((false, _))) => self.sheet_field(at + 1, window, cx),
+                (Kind::Credential, _) if page == Some(at) => self.sign_in_yourself(cx),
+                // VEL-105 step 6: a words sheet's Return breaks the line too (⌘↩ saves, as Swift's Save); EXT-197: and a
+                // picker's field of several lines (⌘↩ runs)
+                (Kind::Thread, _) | (Kind::Words, _) | (Kind::Machine, _) if kind != Kind::Machine || self.pick_lines(at) => {
                     let sel = field.read(cx).selection();
                     field.update(cx, |f, cx| f.replace_range(sel, "\n", cx));
                 }
@@ -761,6 +807,8 @@ impl Root {
             },
             "down" if plain && matches!(kind, Kind::Dm | Kind::Browse) => self.sheet_move(1, cx),
             "up" if plain && matches!(kind, Kind::Dm | Kind::Browse) => self.sheet_move(-1, cx),
+            "down" if plain && kind == Kind::Machine && !self.pick_lines(at) => self.pick_step(1, cx),
+            "up" if plain && kind == Kind::Machine && !self.pick_lines(at) => self.pick_step(-1, cx),
             k if m.platform => return Some(!(cmd && (editing(k) || k == "q")) && !(m.shift && m.platform && m.number_of_modifiers() == 2 && k == "z")),
             _ if m.control => return Some(true),
             _ => return Some(false),
@@ -782,6 +830,7 @@ impl Root {
                 self.sheet_go(window, cx);
             }
             Deferred::Field(at) => self.sheet_field(at, window, cx),
+            Deferred::SignIn => self.sign_in_yourself(cx),
         }
     }
 
@@ -796,6 +845,9 @@ impl Root {
             Kind::Credential => Some("Add"),
             Kind::Words => Some("Save"),
             Kind::Agent => Some("Save"),
+            // EXT-197: its key on it, as macOS's default button
+            Kind::Machine if self.sheet.as_ref().is_some_and(|s| self.pick_lines(s.at)) => Some("Run  \u{2318}\u{21a9}"),
+            Kind::Machine => Some("Run  \u{21a9}"),
             Kind::Dm | Kind::Browse => None,
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
@@ -807,6 +859,9 @@ impl Root {
 
     /// Cancel, or Close once a sign-in is done.
     fn sheet_cancel_label(&self) -> &'static str {
+        if self.sheet.as_ref().is_some_and(|s| s.kind == Kind::Machine) {
+            return "Cancel  esc";
+        }
         if self.sign_in_note() == Some(SIGNED_IN) { "Close" } else { "Cancel" }
     }
 
@@ -1110,11 +1165,10 @@ impl Root {
             // VEL-103: how to get it, the label (when its item has one), the value (dots) and what's wrong with either,
             // what it's stored as, then who else may use it (secret_form.rs)
             Kind::Credential => {
-                if let Some(f) = s.secret.as_ref().and_then(|a| a.form.clone()) {
-                    let (label_ix, value_ix, who_ix) = super::secret_form::credential_fields(&f);
+                if let Some((f, a)) = s.secret.as_ref().and_then(|a| Some((a.form.clone()?, a))) {
+                    let Some((label_ix, value_ix, who_ix)) = a.fields() else { return None };
                     let v = self.sheet_values(cx);
-                    let given = s.secret.as_ref().and_then(|a| a.label.clone()).unwrap_or_default();
-                    let label = label_ix.and_then(|i| v.get(i)).map(|l| l.trim().to_lowercase()).unwrap_or(given);
+                    let label = a.label(&v);
                     let value = v.get(value_ix).cloned().unwrap_or_default();
                     let warn = |text: String| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.alert).child(text);
                     if let Some(help) = f.form.help.clone() {
@@ -1126,9 +1180,64 @@ impl Root {
                             body = body.child(warn(f.form.label_rule().to_string()));
                         }
                     }
-                    body = body.child(boxed(field_node(value_ix), &s.fields[value_ix], s.at == value_ix));
-                    if let Some(why) = f.form.value_problem(&value) {
-                        body = body.child(warn(why));
+                    // EXT-197: an open form's rows (MB-926): each value's name and the value, shown or hidden, and
+                    // what's wrong with it; then Add a value
+                    match a.typed(&v) {
+                        Some(rows) => {
+                            let more = rows.rows.len() > 1;
+                            for (r, row) in rows.rows.iter().enumerate() {
+                                let (n, at) = (value_ix + 2 * r, value_ix + 2 * r + 1);
+                                let chip = |id: &'static str, words: &'static str| {
+                                    div().id((id, r)).flex_none().px(pt(6.)).py(pt(3.)).rounded(pt(Radius::CHIP)).cursor_pointer()
+                                        .bg(looks::control_fill(&p)).text_size(TypeStyle::Caption.rems()).child(words)
+                                };
+                                let line = div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(pt(Space::S))
+                                    .child(div().w(pt(140.)).flex_none().child(boxed(field_node(n), &s.fields[n], s.at == n)))
+                                    .child(div().flex_1().min_w_0().child(boxed(field_node(at), &s.fields[at], s.at == at)))
+                                    .child(chip("open-show", if row.plain { "Shown" } else { "Hidden" }).on_click(cx.listener(move |r, _, _, cx| {
+                                        if let Some(s) = r.sheet.as_mut() {
+                                            s.at = at;
+                                        }
+                                        r.toggle_value(cx);
+                                    })))
+                                    .when(!row.fixed && more, |d| {
+                                        d.child(chip("open-remove", "\u{2715}").on_click(cx.listener(move |r, _, window, cx| {
+                                            if let Some(s) = r.sheet.as_mut() {
+                                                s.at = at;
+                                            }
+                                            r.remove_value(window, cx);
+                                        })))
+                                    });
+                                body = body.child(line);
+                                if let Some(why) = rows.problem(r) {
+                                    body = body.child(warn(why));
+                                }
+                            }
+                            if rows.can_add() {
+                                body = body.child(
+                                    div()
+                                        .id("open-add")
+                                        .flex()
+                                        .gap(pt(Space::S))
+                                        .cursor_pointer()
+                                        .text_size(TypeStyle::Callout.rems())
+                                        .text_color(p.accent)
+                                        .child("+ Add a value")
+                                        .child(div().text_color(p.dim).child("\u{2325}\u{2318}A"))
+                                        .on_click(cx.listener(|r, _, window, cx| r.add_value(window, cx))),
+                                );
+                            }
+                            body = body.child(caption("Shown values are kept as typed, so agents may see them. Hidden ones they use but never see. \u{21e7}\u{2318}. shows or hides the value with the cursor.".into()));
+                        }
+                        None => {
+                            body = body.child(boxed(field_node(value_ix), &s.fields[value_ix], s.at == value_ix));
+                            if let Some(why) = f.form.value_problem(&value) {
+                                body = body.child(warn(why));
+                            }
+                        }
                     }
                     if label_ix.is_none() && !label.is_empty() && !f.form.label_ok(&label) {
                         body = body.child(warn(f.form.label_rule().to_string()));
@@ -1137,6 +1246,62 @@ impl Root {
                         .child(caption(super::secret_form::credential_footnote(&f, &label)))
                         .child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix))
                         .child(caption("Who else may use it".into()));
+                    // EXT-197: Sign in yourself (EXT-156): the page it starts at, its button, and where it's got to
+                    if let Some(pi) = a.page() {
+                        let now = self.signing.as_ref().and_then(|_| self.board.borrow().form_sign_in()).and_then(Result::ok);
+                        let (failed, going) = (now.as_ref().is_some_and(|s| s.state == "failed"), now.as_ref().is_some_and(|s| !s.finished()));
+                        let page = v.get(pi).cloned().unwrap_or_default();
+                        body = body
+                            .child(div().text_size(TypeStyle::Headline.rems()).font_weight(TypeStyle::Headline.weight()).child("Sign in yourself"))
+                            .child(boxed(field_node(pi), &s.fields[pi], s.at == pi));
+                        if !page.trim().is_empty() && next_board::agents_writes::start_page(&page).is_none() {
+                            body = body.child(warn("The sign-in page is an https:// link.".into()));
+                        }
+                        let words = if failed { "Start again" } else { "Sign in yourself" };
+                        body = body
+                            .child(div().flex().child(
+                                button("sheet-sign-in", A_SHEET_NOTE, words, false, !going).on_click(cx.listener(|r, _, _, cx| r.sign_in_yourself(cx))),
+                            ))
+                            .child(caption(super::secret_form::sign_in_line(&f, now.as_ref())));
+                    }
+                }
+            }
+            // EXT-197: each value it needs under its name, the other words, then the machines when one needs choosing
+            // (machine_sheet.rs)
+            Kind::Machine => {
+                if let Some(pk) = s.pick.as_ref().map(|p| &p.pick) {
+                    let labels = pk.fields.iter().map(|f| f.label.clone()).chain(Some("Other words".to_string()));
+                    for (i, label) in labels.enumerate().take(s.fields.len()) {
+                        body = body.child(caption(label)).child(boxed(field_node(i), &s.fields[i], s.at == i));
+                    }
+                    if !pk.machines.is_empty() {
+                        let mut rows = div().flex().flex_col().gap(pt(2.));
+                        for (pos, m) in pk.machines.iter().enumerate().take(ROWS) {
+                            let (on, up, name) = (pk.machine.as_deref() == Some(m.name.as_str()), m.why.is_none(), m.name.clone());
+                            rows = rows.child(
+                                div()
+                                    .id(("sheet-row", pos))
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .gap(pt(Space::S))
+                                    .px(pt(10.))
+                                    .py(pt(6.))
+                                    .rounded(pt(Radius::CONTROL))
+                                    .when(on, |d| d.bg(alpha(p.highlight, Fill::CHIP)))
+                                    .when(up, |d| d.cursor_pointer())
+                                    .when(!up, |d| d.opacity(0.5))
+                                    .child(track(&self.rects, A_SHEET_ROW0 + pos as u64))
+                                    // a grey dot for one that's offline, as offline is everywhere else
+                                    .child(div().flex_none().size(pt(8.)).rounded_full().bg(if up { p.done } else { p.dim }))
+                                    .child(div().flex_1().min_w_0().truncate().text_size(TypeStyle::Body.rems()).child(m.name.clone()))
+                                    .when_some(m.why.clone(), |d, why| d.child(caption(why)))
+                                    .when(on, |d| d.child(next_reply::icons::symbol("checkmark", TypeStyle::Body.size(), p.highlight)))
+                                    .on_click(cx.listener(move |r, _, _, cx| r.pick_machine(&name, cx))),
+                            );
+                        }
+                        body = body.child(caption("Which machine? \u{2191}\u{2193} to choose".into())).child(rows);
+                    }
                 }
             }
             Kind::SignIn => {
@@ -1196,6 +1361,7 @@ impl Root {
                 Kind::Credential => pt(460.),
                 Kind::Words => pt(460.),
                 Kind::Agent => pt(560.),
+                Kind::Machine => pt(460.),
             })
             .child(track(&self.rects, A_SHEET))
             // New Thread takes files dropped anywhere on it, its edge the accent while they're over it (Swift's
@@ -1223,6 +1389,17 @@ impl Root {
             nodes.push((NodeId(id), n));
             kids.push(NodeId(id));
         };
+        // EXT-197: an open form's fields: its label, each value's name and value, then who else may use it
+        // (a value is said by its name, read from its name's field: never its words)
+        let open: Option<Vec<String>> = s.secret.as_ref().and_then(|a| Some((a, a.rows.as_ref()?, a.fields()?))).map(|(a, rows, (label, first, _))| {
+            let named = |i: usize, r: &next_board::ext_forms::OpenRow| {
+                let typed = next_board::ext_forms::OpenRows::normalised(s.fields.get(first + 2 * i).map(|f| f.read(cx).value().trim().to_string()).unwrap_or_default().as_str());
+                r.title.clone().unwrap_or(if r.fixed { r.name.clone() } else if typed.is_empty() { "Value".into() } else { typed })
+            };
+            let rows = rows.rows.iter().enumerate().flat_map(|(i, r)| [format!("Name of value {}", i + 1), named(i, r)]);
+            let page = a.page().map(|_| "Sign-in page".to_string());
+            label.map(|_| "Label".to_string()).into_iter().chain(rows).chain(["Who else may use it".to_string()]).chain(page).collect()
+        });
         let names: &[&str] = match s.kind {
             Kind::Thread => &["Name", "Text"],
             Kind::Channel => &["Name", "Topic"],
@@ -1235,7 +1412,13 @@ impl Root {
             Kind::Words if self.words_field() == "Notes" => &["Notes"],
             Kind::Words => &["Description"],
             Kind::Agent => &next_board::agent_profiles::FORM_LABELS,
+            Kind::Machine => &[],
         };
+        // EXT-197: the picker's fields: the words, then each value it needs by its name
+        let open = open.or_else(|| {
+            let pk = s.pick.as_ref()?;
+            Some(pk.pick.fields.iter().map(|f| f.label.clone()).chain(Some("Other words".to_string())).take(s.fields.len()).collect())
+        });
         // what each field draws: a masked one's dots, never a secret's words (dd-files)
         let values: Vec<String> = s.fields.iter().map(|f| f.read(cx).shown().to_string()).collect();
         if s.kind == Kind::SignIn {
@@ -1243,6 +1426,7 @@ impl Root {
             n.set_label(format!("{}.", sign_in::WHERE));
             add(A_SHEET_WHERE, n, nodes);
         }
+        let names: Vec<String> = open.unwrap_or_else(|| names.iter().map(|n| n.to_string()).collect());
         for (i, name) in names.iter().enumerate() {
             let masked = s.fields.get(i).is_some_and(|f| f.read(cx).is_masked());
             let mut n = Node::new(if (s.kind == Kind::Thread && i == 1) || s.kind == Kind::Words {
@@ -1255,11 +1439,18 @@ impl Root {
             } else {
                 Role::TextInput
             });
-            n.set_label(*name);
+            n.set_label(name.as_str());
             n.set_value(values.get(i).cloned().unwrap_or_default());
             n.add_action(A11yAction::SetValue);
             n.add_action(A11yAction::Focus);
             add(field_node(i), n, nodes);
+        }
+        // EXT-197: Sign in yourself's button
+        if s.secret.as_ref().and_then(|a| a.page()).is_some() {
+            let mut n = Node::new(Role::Button);
+            n.set_label("Sign in yourself");
+            n.add_action(A11yAction::Click);
+            add(A_SHEET_NOTE, n, nodes);
         }
         if s.kind == Kind::Thread {
             let mut n = Node::new(Role::Button);
@@ -1306,6 +1497,24 @@ impl Root {
                 row.set_label(format!("{}, @{}{}", m.name, m.handle, if is_robot(&m) { ", robot" } else { "" }));
                 row.set_selected(picked.as_deref() == Some(m.handle.as_str()));
                 row.add_action(A11yAction::Click);
+                add(id, row, nodes);
+            }
+        }
+        if let Some(pk) = s.pick.as_ref().map(|p| &p.pick) {
+            for (pos, m) in pk.machines.iter().enumerate().take(ROWS) {
+                let id = A_SHEET_ROW0 + pos as u64;
+                if !rects.contains_key(&id) {
+                    continue;
+                }
+                let mut row = Node::new(Role::ListItem);
+                row.set_label(match &m.why {
+                    Some(why) => format!("{}, {why}", m.name),
+                    None => m.name.clone(),
+                });
+                row.set_selected(pk.machine.as_deref() == Some(m.name.as_str()));
+                if m.why.is_none() {
+                    row.add_action(A11yAction::Click);
+                }
                 add(id, row, nodes);
             }
         }
@@ -1374,9 +1583,15 @@ impl Root {
             (A11yAction::Click, _) if id == A_SHEET_CANCEL => s.deferred = Some(Deferred::Cancel),
             (A11yAction::Click, _) if id == A_SHEET_GO => s.deferred = Some(Deferred::Go),
             (A11yAction::Click, _) if id == A_SHEET_NOTE && s.kind == Kind::Thread => s.deferred = Some(Deferred::Attach),
+            (A11yAction::Click, _) if id == A_SHEET_NOTE && s.kind == Kind::Credential => s.deferred = Some(Deferred::SignIn),
             (A11yAction::Click, _) if (A_SHEET_CHIP_CLEAR0..A_SHEET_CHIP_CLEAR0 + CHIPS as u64).contains(&id) && s.kind == Kind::Thread => {
                 let Some(f) = s.files.get((id - A_SHEET_CHIP_CLEAR0) as usize).map(|f| f.id) else { return false };
                 self.sheet_remove_file(f, cx);
+                return true;
+            }
+            (A11yAction::Click, _) if (A_SHEET_ROW0..A_SHEET_FIELD12).contains(&id) && s.kind == Kind::Machine => {
+                let Some(m) = s.pick.as_ref().and_then(|p| p.pick.machines.get((id - A_SHEET_ROW0) as usize)).map(|m| m.name.clone()) else { return false };
+                self.pick_machine(&m, cx);
                 return true;
             }
             (A11yAction::Click, _) if id >= A_SHEET_ROW0 && s.kind == Kind::Browse => {

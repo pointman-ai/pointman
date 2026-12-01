@@ -38,6 +38,7 @@ pub mod create;
 /// VEL-103: what an extension needs from a person, from each node's report (its credential forms)
 pub mod ext_forms;
 pub mod extensions;
+pub mod machine_pick;
 pub mod marketplace;
 pub mod file_writes;
 pub mod files;
@@ -2045,6 +2046,21 @@ pub trait Board {
     }
     /// The last sign-in started and where it got to, by the extension's id; Err: core's words
     fn sign_in(&self) -> Option<(String, Result<agents_writes::SignIn, String>)> {
+        None
+    }
+    /// EXT-197: sign in to one of an extension's forms on its machine (CreateSignIn with `form` and `label`; `start`: Sign
+    /// in yourself's page): where it gets to comes as `form_sign_in`
+    fn start_form_sign_in(&mut self, _ext: &str, _machine: &str, _form: &str, _label: &str, _start: Option<&str>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// That sign-in read again (GetSignIn), while it isn't finished
+    fn follow_form_sign_in(&mut self, _id: &str) {}
+    /// Its code, or Sign in yourself's Save (`agents_writes::SAVE`): AnswerSignIn
+    fn answer_form_sign_in(&mut self, _id: &str, _code: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Where the last form's sign-in got to; Err: core turned it down
+    fn form_sign_in(&self) -> Option<Result<agents_writes::FormSignIn, String>> {
         None
     }
     // ---- end of step 1
@@ -4736,6 +4752,20 @@ impl Board for FixtureBoard {
 
     fn sign_in(&self) -> Option<(String, Result<agents_writes::SignIn, String>)> {
         self.agents.sign_in.clone()
+    }
+
+    fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>) -> Result<(), String> {
+        self.changes += 1;
+        self.agents.start_form_sign_in(ext, machine, form, label, start)
+    }
+
+    fn answer_form_sign_in(&mut self, id: &str, code: &str) -> Result<(), String> {
+        self.changes += 1;
+        self.agents.answer_form_sign_in(id, code)
+    }
+
+    fn form_sign_in(&self) -> Option<Result<agents_writes::FormSignIn, String>> {
+        self.agents.form_sign_in.clone()
     }
     // ---- end of step 1
     //

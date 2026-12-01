@@ -3722,6 +3722,34 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().approvals.sign_in.clone()
     }
 
+    fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.withheld("signing in", None) {
+            return Err(why);
+        }
+        let mut req = json!({"extension": {"id": ext}, "nodes": [{"name": machine}], "form": form, "label": label});
+        if let Some(start) = start {
+            req["start"] = json!(start);
+        }
+        approvals::start_form_sign_in(&self.shared, &self.client, req);
+        Ok(())
+    }
+
+    fn follow_form_sign_in(&mut self, id: &str) {
+        approvals::form_sign_in_call(&self.shared, &self.client, "GetSignIn", json!({"signIn": {"id": id}}));
+    }
+
+    fn answer_form_sign_in(&mut self, id: &str, code: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("signing in", None) {
+            return Err(why);
+        }
+        approvals::form_sign_in_call(&self.shared, &self.client, "AnswerSignIn", json!({"signIn": {"id": id}, "code": code}));
+        Ok(())
+    }
+
+    fn form_sign_in(&self) -> Option<Result<next_board::agents_writes::FormSignIn, String>> {
+        self.shared.state.lock().unwrap().approvals.form_sign_in.clone()
+    }
+
     // you as GetMe last had you (Settings › Account's card), read with your devices
     fn profile(&self) -> Option<next_board::Member> {
         self.shared.state.lock().unwrap().approvals.profile.clone()

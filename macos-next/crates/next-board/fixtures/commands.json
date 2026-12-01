@@ -242,6 +242,70 @@
    "name": "sign-in",
    "usage": "/sign-in <name> [--nodes a,b|all]",
    "summary": "Sign in to an MCP server (OAuth) or an extension that runs in core, once for you: the link to open"
+  },
+  {
+   "name": "browser",
+   "usage": "/browser <verb>",
+   "summary": "Agents drive a headless browser with agent-browser",
+   "extension": {
+    "id": "browser"
+   },
+   "args": [
+    {
+     "name": "verb",
+     "choices": [
+      "add",
+      "run",
+      "test"
+     ]
+    },
+    {
+     "name": "url",
+     "verbs": [
+      "test"
+     ],
+     "hint": "the page to test"
+    },
+    {
+     "name": "checklist",
+     "verbs": [
+      "test"
+     ],
+     "hint": "Markdown: one step per line",
+     "lines": true
+    },
+    {
+     "name": "machine",
+     "omittable": true,
+     "choices": [
+      "jamess-macbook-air",
+      "mac-m4",
+      "nixos"
+     ]
+    }
+   ],
+   "verbs": [
+    {
+     "name": "add",
+     "summary": "Add a test login: name its values, or sign in yourself in the browser pane",
+     "form": "login",
+     "machines": "one"
+    },
+    {
+     "name": "run",
+     "summary": "Any agent-browser command in your own session",
+     "machines": "one"
+    },
+    {
+     "name": "test",
+     "summary": "Test a page against a checklist, with a still for each step",
+     "machines": "one",
+     "required": [
+      "url",
+      "checklist"
+     ]
+    }
+   ]
   }
  ]
 }
