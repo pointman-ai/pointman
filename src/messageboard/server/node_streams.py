@@ -4,7 +4,8 @@ node has installed are only said there. Python reads its own memory, never this 
 
 Written only when something changes: a node's hello, an update that changes its extensions or harnesses, its close.
 Each row names the core process that holds the stream (MB_CORE_ID, the same on every deploy: `board` in compose, each
-cell's own from the provisioner; else the host's name, outside them), and a starting core clears only its own. A reader trusts a row only while its machine's heartbeat is fresh, so a row a crash left behind never
+cell's own from the provisioner; else the host's name, outside them), and a starting core clears only its own. So
+one id is one Python process: never run two workers under the same id, or each start clears the other's rows. A reader trusts a row only while its machine's heartbeat is fresh, so a row a crash left behind never
 reads as online. No triggers: it's out of the change feed (pg.py), so a hello wakes nothing."""
 
 from __future__ import annotations
