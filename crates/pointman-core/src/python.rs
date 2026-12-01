@@ -1,7 +1,8 @@
 //! What only Python's core answers (a call's ApiError::to_python, before this core has written anything): the
 //! request goes to Python's core as it came (its method, path, query, body and headers, the client's address in
 //! X-Forwarded-For), and Python's answer comes back as Python's, `x-pointman-core: python` included. Python checks,
-//! limits and logs it as its own. Python out of reach, or slower than 30 s: 503, and nothing was written.
+//! limits and logs it as its own. Python out of reach: 503, and nothing was written. Slower than 30 s: 503, though
+//! Python may still finish it, so only a request that's safe to send again goes to Python (a cancel is).
 
 use std::time::Duration;
 

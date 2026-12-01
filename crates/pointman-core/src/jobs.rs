@@ -327,7 +327,11 @@ async fn after_update(tx: &tokio_postgres::Transaction<'_>, id: i64) -> Result<(
             _ => return Ok(()),
         }
     } else {
-        // a part cancelled (a finished one went to Python): the rest stop, and so does the render
+        // a part cancelled here: the rest stop, and so does the render. One its node finished before this core's
+        // UPDATE went through Python's own after_update (a finished one asked for went to Python before)
+        if r.status != "cancelled" {
+            return Ok(());
+        }
         tx.execute(
             "UPDATE requests SET status = 'cancelled', updated_at = $1 WHERE parent_id = $2 \
              AND status IN ('queued', 'running') AND id != $3",

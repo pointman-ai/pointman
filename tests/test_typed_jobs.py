@@ -136,6 +136,39 @@ def test_a_render_split_across_machines(env):  # noqa: F811
         assert r.status_code == status and why in r.text, r.text
 
 
+def test_a_part_its_node_finished_first_isnt_cancelled(env):  # noqa: F811
+    """A cancel that reads a part open, whose node finishes it before the cancel's UPDATE: the part is done, so its
+    render runs on and the other parts stay queued. (A trigger stands in for the node: it makes the cancel a done.)"""
+    from messageboard.server import db
+    from tests.test_server import make_token
+    c, james = env["client"], env["james"]
+    nixos = make_token(env["data"], "nixos", "daemon", "agent")
+    for headers, host in ((env["mac"], "studio"), (nixos, "nixos")):
+        hb = {"hostname": host, "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
+        assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=headers).status_code == 200
+    job = {"kind": "blender.render", "params": {"extension": {"file": "messageboard://asset/5", "frames": "1-50"}}}
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "split": True})
+    assert r.status_code == 201, r.text
+    rid = int(r.json()["job"]["id"].removeprefix("job_"))
+    conn = db.connect(env["data"] / "board.db")
+    part = conn.execute("SELECT id FROM requests WHERE parent_id = ? ORDER BY id LIMIT 1", (rid,)).fetchone()[0]
+    conn.execute("""CREATE FUNCTION t_finished_first() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN IF NEW.status = 'cancelled' THEN NEW.status := 'done'; END IF; RETURN NEW; END $$""")
+    conn.execute(f"CREATE TRIGGER t_finished_first BEFORE UPDATE ON requests FOR EACH ROW "
+                 f"WHEN (OLD.id = {int(part)}) EXECUTE FUNCTION t_finished_first()")
+    try:
+        r = c.post(f"{NEXT}/jobs/job_{part}:cancel", headers=james)
+        assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_DONE", r.text
+        render = conn.execute("SELECT status, message FROM requests WHERE id = ?", (rid,)).fetchone()
+        assert render[0] == "running" and "was cancelled" not in (render[1] or ""), render
+        left = conn.execute("SELECT COUNT(*) FROM requests WHERE parent_id = ? AND status = 'queued'", (rid,))
+        assert left.fetchone()[0] == 9
+    finally:
+        conn.execute("DROP TRIGGER t_finished_first ON requests")
+        conn.execute("DROP FUNCTION t_finished_first()")
+        conn.close()
+
+
 def test_an_extension_command_is_checked_before_it_queues(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
     job = {"kind": "blender.render", "params": {"extension": {"file": "/loft/shot.blend"}}}
