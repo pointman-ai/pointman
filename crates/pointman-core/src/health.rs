@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use crate::error::ApiError;
 use crate::linked::{enum_word, linked};
 use crate::machines::{audit, machine_name, machine_rules, page};
-use crate::workspace::{invalid, rules, Workspace};
+use crate::workspace::{invalid, known_machine_in, rules, Workspace};
 use crate::{now, py, stamp, Call};
 
 const ACTIONS: [&str; 3] = ["update", "auth", "restart"];
@@ -510,6 +510,9 @@ pub async fn check_health(mut call: Call, given: Value) -> Result<Value, ApiErro
     let w = call.workspace(&req.workspace).await?;
     let machine = if set { machine_name(&call, "machine", &req.machine).await? } else { String::new() };
     guests(&w)?;
+    if !machine.is_empty() {
+        known_machine_in(&call, w.id, &machine).await?; // the workspace's own (MB-1022)
+    }
     let machines: Vec<String> = if machine.is_empty() {
         let sql =
             "SELECT mc.name FROM node_health h JOIN machines mc ON mc.id = h.machine_id WHERE h.workspace_id = $1 \

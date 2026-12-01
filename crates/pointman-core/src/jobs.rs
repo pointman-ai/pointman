@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::error::ApiError;
 use crate::linked::{enum_word, linked};
-use crate::workspace::{decode, invalid, not_found, pattern, rules, Workspace};
+use crate::workspace::{decode, invalid, known_machine_in, mine, not_found, pattern, rules, Workspace};
 use crate::{now, stamp, Call};
 
 /// The jobs a listing shows (v1/jobs.py SHOWN): not core's own commands to a node, nor routing's.
@@ -431,7 +431,10 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
                 Ok(Some(words)) => return Err(refused(format!("job.params: {kind}: {words}"))),
                 Ok(None) => {}
             }
-            let running = crate::extensions::machines_running(&call, &m.id).await?;
+            if let Some(n) = &name {
+                known_machine_in(&call, w.id, n).await?; // another workspace's: no such (MB-1022)
+            }
+            let running = mine(&call, w.id, crate::extensions::machines_running(&call, &m.id).await?).await?;
             if let Some(n) = name.as_ref().filter(|n| !running.contains(n)) {
                 let on = if running.is_empty() { "none".into() } else { running.join(", ") };
                 return Err(refused(format!(
@@ -447,6 +450,9 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
     if w.role == "guest" {
         return Err(ApiError::forbidden("guests can't ask machines for work"));
     }
+    if let Some(n) = name.as_ref().filter(|_| !commands.iter().any(|(k, ..)| **k == kind)) {
+        known_machine_in(&call, w.id, n).await?; // core's own kinds too (v1/jobs.py new_job)
+    }
     let mut running = vec![];
     if req.split {
         if kind != SPLITTABLE {
@@ -455,7 +461,7 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
         let Some(m) = manifests.values().find(|m| m.commands.iter().any(|(k, _)| *k == kind)) else {
             return Err(ApiError::bad(format!("unknown kind '{kind}': see GET /v1/extensions")));
         };
-        running = crate::extensions::machines_running(&call, &m.id).await?;
+        running = mine(&call, w.id, crate::extensions::machines_running(&call, &m.id).await?).await?;
         running.sort();
     } else if HIDDEN.iter().any(|h| kind.starts_with(h)) {
         return Err(ApiError::bad(format!("unknown kind '{kind}': see GET /v1/extensions")));
