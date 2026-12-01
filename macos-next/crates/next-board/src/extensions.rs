@@ -257,9 +257,10 @@ pub struct MenuPane {
 pub const SETTINGS_PANE: &str = "next.settings";
 
 /// EXT-190: the page in Settings an installed extension declares (`[settings_page]`): its title (else the extension's
-/// name, else its id) and its keys, in order. None: it declares none, lists no key, or is only available, not added yet.
+/// name, else its id) and its keys, in order. None: it declares none, lists no key, or no machine has it yet. (A
+/// behaviour on a machine is still "available" until an agent has it on: its page is there all the same.)
 pub fn settings_page(e: &Extension) -> Option<(String, Vec<String>)> {
-    if e.state.as_known() == Some(pb::extension::State::STATE_AVAILABLE) {
+    if e.state.as_known() == Some(pb::extension::State::STATE_AVAILABLE) && e.nodes.is_empty() {
         return None;
     }
     let page = e.settings_page.as_option()?;
@@ -470,11 +471,14 @@ mod tests {
             // no title: the extension's name; no keys: none
             ext(json!({"id": "cam", "name": "Camera", "state": "STATE_READY", "settingsPage": {"keys": ["fps"]}})),
             ext(json!({"id": "empty", "state": "STATE_READY", "settingsPage": {"title": "Empty", "keys": []}})),
-            // only available, not added: nothing to set yet
+            // only available, on no machine: nothing to set yet
             ext(json!({"id": "rain", "state": "STATE_AVAILABLE", "settingsPage": {"title": "Rain", "keys": ["movie"]}})),
+            // a behaviour on a machine that no agent has on yet is "available" too: it's installed, so its page is a pane
+            ext(json!({"id": "snow", "state": "STATE_AVAILABLE", "nodes": [on("mac-m4", "installed", "0.1.1")],
+                       "settingsPage": {"title": "Snow", "keys": ["movie"]}})),
         ];
         let got: Vec<(String, String, bool)> = menu_panes(&list).into_iter().map(|p| (p.extension, p.title, p.settings)).collect();
-        let want = [("ambient", "Ambient", true), ("cam", "Camera", true)];
+        let want = [("ambient", "Ambient", true), ("cam", "Camera", true), ("snow", "Snow", true)];
         assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c)));
         let running = ext(json!({"id": "ambient", "name": "Ambient", "state": "STATE_READY", "nodes": [on("mac-m4", "running", "0.1.0")],
                                  "panes": [pane], "settingsPage": {"keys": ["movie"]}}));

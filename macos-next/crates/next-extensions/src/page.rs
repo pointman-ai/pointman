@@ -18,6 +18,8 @@ pub enum Stop {
     Install(Option<Vec<String>>),
     /// a pane in a panel of its own, by its spec
     Pane(Map<String, Value>),
+    /// a menu of these under the button (VEL-209: updating one machine at a time sits behind Update All)
+    Menu(Vec<Button>),
 }
 
 /// A button: its words and what it does.
@@ -54,6 +56,8 @@ pub const PANES: &str = "Panes";
 pub const COMMANDS: &str = "Commands";
 pub const AGENTS: &str = "Agents";
 pub const CAN: &str = "What it can do";
+/// the menu beside Update All, of each machine behind
+pub const UPDATE_ONE: &str = "Update One Machine";
 pub const NO_MACHINE: &str = "None of your machines is online to install it on.";
 
 /// What the page is drawn from.
@@ -97,12 +101,23 @@ pub fn add(e: &Extension, online: &[String], target: Option<&str>) -> Option<Cha
     }
 }
 
+/// The machines with an older one than the catalogue's, and their versions.
+fn behind(e: &Extension) -> Vec<OnMachine> {
+    let Some(to) = update_to(e) else { return vec![] };
+    on_machines(e).into_iter().filter(|o| o.version.as_deref().is_some_and(|v| next_board::extensions::older(v, &to))).collect()
+}
+
 /// Update's change: the machines with an older one.
 pub fn update(e: &Extension) -> Option<Change> {
-    let to = update_to(e)?;
-    let older: Vec<String> =
-        on_machines(e).into_iter().filter(|o| o.version.as_deref().is_some_and(|v| next_board::extensions::older(v, &to))).map(|o| o.machine).collect();
-    Some(Change::Update(older))
+    update_to(e)?;
+    Some(Change::Update(behind(e).into_iter().map(|o| o.machine).collect()))
+}
+
+/// VEL-209: each machine with an older one on its own, for Update All's menu: "nixos · 0.1.0 → 0.1.1".
+pub fn update_each(e: &Extension) -> Vec<Button> {
+    let Some(to) = update_to(e) else { return vec![] };
+    let words = |o: &OnMachine| format!("{} \u{b7} {} \u{2192} {to}", o.machine, o.version.clone().unwrap_or_default());
+    behind(e).iter().map(|o| Button::new(words(o), Stop::Change(Change::Update(vec![o.machine.clone()])))).collect()
 }
 
 /// Remove's machines: every one (None), where there's one it can be taken from; a harness's, only those named.
@@ -114,9 +129,20 @@ pub fn remove(e: &Extension) -> Option<Option<Vec<String>>> {
     Some((e.kind == pb::extension::Kind::KIND_HARNESS).then_some(from))
 }
 
-/// "Extension · 0.9.1", "MCP server".
-pub fn under_name(e: &Extension) -> String {
-    [Some(kind_word(e).to_string()), version(e)].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+pub const NOT_ON_THIS_MAC: &str = "Not on this Mac";
+
+/// "Extension · 0.9.1", "MCP server". VEL-209: the version is this Mac's (`here`, its machine) where it has it; where
+/// only other machines have it, it says so; where this Mac isn't known, the oldest machine's.
+pub fn under_name(e: &Extension, here: Option<&str>) -> String {
+    let on = on_machines(e);
+    let v = match here {
+        Some(h) if !on.is_empty() => match on.iter().find(|o| o.machine == h) {
+            Some(o) => o.version.clone().filter(|v| !v.is_empty()),
+            None => Some(NOT_ON_THIS_MAC.into()),
+        },
+        _ => version(e),
+    };
+    [Some(kind_word(e).to_string()), v].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
 }
 
 /// The page's lines, under its name.
@@ -145,7 +171,11 @@ pub fn lines(g: &Given) -> Vec<Line> {
     let mut actions = vec![];
     if can {
         if let (Some(to), Some(change)) = (update_to(e), update(e)) {
-            actions.push(Button { main: true, ..Button::new(format!("Update to {to}"), Stop::Change(change)) });
+            actions.push(Button { main: true, ..Button::new(format!("Update All to {to}"), Stop::Change(change)) });
+            let each = update_each(e);
+            if each.len() > 1 {
+                actions.push(Button::new(UPDATE_ONE, Stop::Menu(each)));
+            }
         }
         if let Some(change) = add(e, g.online, g.target) {
             let words = match g.target {
@@ -262,4 +292,45 @@ fn opens_words(p: &pb::package::Pane) -> String {
         .map(str::to_string)
         .collect();
     if by.is_empty() { String::new() } else { format!("Opens from {}", list(&by)) }
+}
+
+#[cfg(test)]
+mod vel209 {
+    use super::*;
+    use serde_json::json;
+
+    fn ambient(nodes: &[(&str, &str)]) -> Extension {
+        let on: Vec<Value> = nodes.iter().map(|(m, v)| json!({"node": {"id": "node_1"}, "machine": {"name": m}, "state": "installed", "version": v})).collect();
+        serde_json::from_value(json!({"id": "ambient", "name": "Ambient", "version": "0.1.1", "kind": "KIND_BEHAVIOUR", "nodes": on})).unwrap()
+    }
+
+    #[test]
+    fn the_version_shown_is_this_macs_and_others_say_theirs_on_the_page() {
+        let e = ambient(&[("mac-m4", "0.1.1"), ("nixos", "0.1.0")]);
+        assert!(under_name(&e, Some("mac-m4")).ends_with("0.1.1"), "this Mac's, not the oldest");
+        assert!(under_name(&e, Some("nixos")).ends_with("0.1.0"));
+        assert!(under_name(&e, Some("air")).ends_with(NOT_ON_THIS_MAC));
+        assert!(under_name(&e, None).ends_with("0.1.0"), "this Mac unknown: the oldest machine's, as before");
+    }
+
+    #[test]
+    fn update_all_is_the_main_button_and_each_machine_is_in_its_menu() {
+        let e = ambient(&[("mac-m4", "0.1.0"), ("nixos", "0.1.0"), ("air", "0.1.1")]);
+        let can = Ok(vec![]);
+        let online = ["mac-m4".to_string(), "nixos".to_string(), "air".to_string()];
+        let g = Given { e: &e, online: &online, panes: &[], edits: true, busy: false, target: None, card: None, can: &can };
+        let Some(Line::Actions(b)) = lines(&g).into_iter().next() else { panic!("actions first") };
+        assert_eq!((b[0].words.as_str(), b[0].main), ("Update All to 0.1.1", true));
+        assert_eq!(b[0].stop, Stop::Change(Change::Update(vec!["mac-m4".into(), "nixos".into()])));
+        let Stop::Menu(each) = &b[1].stop else { panic!("then the menu: {b:?}") };
+        assert_eq!((b[1].words.as_str(), b[1].main), (UPDATE_ONE, false));
+        let words: Vec<&str> = each.iter().map(|b| b.words.as_str()).collect();
+        assert_eq!(words, ["mac-m4 \u{b7} 0.1.0 \u{2192} 0.1.1", "nixos \u{b7} 0.1.0 \u{2192} 0.1.1"]);
+        assert_eq!(each[1].stop, Stop::Change(Change::Update(vec!["nixos".into()])));
+        // one machine behind: Update All is that one, and no menu
+        let one = ambient(&[("mac-m4", "0.1.1"), ("nixos", "0.1.0")]);
+        let g = Given { e: &one, ..g };
+        let Some(Line::Actions(b)) = lines(&g).into_iter().next() else { panic!() };
+        assert!(!b.iter().any(|b| matches!(b.stop, Stop::Menu(_))), "{b:?}");
+    }
 }

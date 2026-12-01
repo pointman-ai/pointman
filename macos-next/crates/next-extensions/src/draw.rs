@@ -10,7 +10,7 @@ use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, ov
 use next_theme::{Palette, icon, palette};
 use next_ui::{a11y, forget, stale_banner, track};
 
-use crate::page::{Button, Line};
+use crate::page::{Button, Line, Stop};
 use crate::*;
 
 /// the rail's width; a page's beside the grid; a page's words, at most
@@ -295,13 +295,73 @@ impl ManagerView {
     fn button_el(&self, ix: usize, b: &Button, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let on = keys_here && self.zone == Zone::Page && !self.question() && self.button == ix;
         let stop = b.stop.clone();
-        press_el(("extension-button", ix), b.words.clone(), if b.main { Look::Main } else { Look::Plain }, on, p)
+        let menu = match &b.stop {
+            Stop::Menu(items) if self.menu == Some(ix) => Some(self.menu_el(ix, items, p, cx)),
+            _ => None,
+        };
+        let el = press_el(("extension-button", ix), b.words.clone(), if b.main { Look::Main } else { Look::Plain }, on, p)
+            .relative()
             .child(track(&self.rects, A_BUTTON0 + ix as u64))
-            .on_click(cx.listener(move |v, _, window, cx| {
-                window.focus(&v.focus);
-                v.button = ix;
-                v.press(&stop, cx);
-            }))
+            .when(matches!(b.stop, Stop::Menu(_)), |d| d.flex().items_center().gap(pt(Space::XS)).child(icon("chevron.down").size(9.).weight(FontWeight::SEMIBOLD).color(p.text)))
+            .children(menu);
+        el.on_click(cx.listener(move |v, _, window, cx| {
+            window.focus(&v.focus);
+            v.button = ix;
+            v.press(&stop, cx);
+        }))
+        .into_any_element()
+    }
+
+    /// VEL-209: a Stop::Menu button's menu, under it (as Settings' pop-up draws one): each item does its own stop.
+    fn menu_el(&self, ix: usize, items: &[Button], p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let rows = items.iter().enumerate().map(|(k, item)| {
+            let stop = item.stop.clone();
+            div()
+                .id(("extension-menu-item", k))
+                .px(pt(Space::S))
+                .py(pt(3.))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .child(item.words.clone())
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&v.focus);
+                    v.menu = None;
+                    v.press(&stop, cx);
+                }))
+        });
+        div()
+            .absolute()
+            .left_0()
+            .top(gpui::relative(1.))
+            .child(
+                gpui::deferred(
+                    gpui::anchored().anchor(gpui::Corner::TopLeft).child(
+                        div()
+                            .id(("extension-menu", ix))
+                            .occlude()
+                            .child(next_ui::cover())
+                            .mt(pt(Space::XS))
+                            .min_w(pt(200.))
+                            .p(pt(Space::XS))
+                            .rounded(pt(Radius::CONTROL))
+                            .bg(p.top)
+                            .border_1()
+                            .border_color(p.edge)
+                            .shadow_lg()
+                            .text_color(p.text)
+                            .font_family(p.font.family())
+                            .text_size(TypeStyle::Callout.rems())
+                            .on_mouse_down_out(cx.listener(|v, _, _, cx| {
+                                v.menu = None;
+                                cx.notify();
+                            }))
+                            .children(rows),
+                    ),
+                )
+                .with_priority(1),
+            )
             .into_any_element()
     }
 
