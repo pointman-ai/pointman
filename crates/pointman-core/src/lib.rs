@@ -455,14 +455,21 @@ async fn endpoint(
         .and_then(|v| v.to_str().ok())
         .map(|v| v.split(';').next().unwrap_or("").trim().to_lowercase());
     if json.is_some_and(|k| k == "application/json" || (k.starts_with("application/") && k.ends_with("+json"))) {
-        if let Ok(v) = serde_json::from_slice::<Value>(&body) {
-            if let Some(why) = unbounded(&v) {
-                // a whole number past u64 reads here as a float: Python, which keeps its digits, words it
-                if body.split(|b| !b.is_ascii_digit()).any(|run| run.len() >= 20) {
-                    return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
-                }
-                return Err(ApiError::bad(why));
+        // a body serde can't read (NaN, Infinity, 1e400 are refused in Python's words) or a whole number past i64
+        // (read here as a float; 19 digits: one below -2^63 fits u64), Python answers
+        match serde_json::from_slice::<Value>(&body) {
+            Err(_) if !body.is_empty() => {
+                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await)
             }
+            Ok(v) => {
+                if let Some(why) = unbounded(&v) {
+                    if body.split(|c| !c.is_ascii_digit()).any(|run| run.len() >= 19) {
+                        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                    }
+                    return Err(ApiError::bad(why));
+                }
+            }
+            _ => {}
         }
     }
     let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address).await?;
