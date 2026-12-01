@@ -3,6 +3,7 @@ on its hello, an update that changes its extensions or harnesses, and its close;
 of the change feed."""
 
 import time
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
@@ -32,7 +33,9 @@ def test_a_node_on_the_stream_is_copied_while_it_is_there(core, monkeypatch):  #
     c, data = core["c"], core["data"]
     writes = []
     said = node_streams.said
+    changed = node_streams.changed
     monkeypatch.setattr(node_streams, "said", lambda conn, node: (writes.append(node.conn_id), said(conn, node)))
+    monkeypatch.setattr(node_streams, "changed", lambda conn, node: (writes.append(node.conn_id), changed(conn, node)))
     with connect(c, core["mac"], {**HELLO, "harnesses": HARNESSES}) as (ws, welcome):
         assert welcome["t"] == "welcome"
         [row] = rows(data)
@@ -47,6 +50,13 @@ def test_a_node_on_the_stream_is_copied_while_it_is_there(core, monkeypatch):  #
         assert rows(data)[0]["extensions"] == '[{"id": "resolve", "version": "1", "state": "running"}]'
         assert len(writes) == 2
     assert until(lambda: rows(data) == [])                     # closed: gone
+    # an update whose thread finishes after the close (its stream cancelled meanwhile) never brings it back
+    conn = db.connect(data / "board.db")
+    try:
+        node_streams.changed(conn, SimpleNamespace(conn_id=row["conn_id"], extensions=[], harnesses=HARNESSES))
+    finally:
+        conn.close()
+    assert rows(data) == []
 
 
 def test_a_starting_core_clears_only_its_own_rows(tmp_path, monkeypatch):

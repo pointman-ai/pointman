@@ -926,7 +926,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     if _settings(node, msg):                 # its node.toml or keep-awake changed (MB-782)
                         await settings_said(node)
                     if (node.extensions, node.harnesses) != had:
-                        await copied(node_streams.said, node)
+                        await copied(node_streams.changed, node)
                     nodes_changed(node.workspace_id)
                     poke.set()
                     log.info("stream: %s now takes %s", node.name, node.kinds or "nothing")

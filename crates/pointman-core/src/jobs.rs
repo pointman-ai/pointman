@@ -267,16 +267,14 @@ pub async fn cancel_job(mut call: Call, given: Value) -> Result<Value, ApiError>
     // every card the answer will need, made once before the write: one only Python makes hands it over now
     let before = jobs_out(&call, std::slice::from_ref(&r)).await?;
     linked(&call, &w, &[(&before[0], "pointman.v1.Job")]).await?;
-    let tx = call.db.transaction().await?;
-    tx.execute("SELECT pg_advisory_xact_lock(28002)", &[]).await?;
+    let tx = call.write().await?;
     tx.execute(
         "UPDATE requests SET status = 'cancelled', updated_at = $1 WHERE id = $2 AND status IN ('queued', 'running')",
         &[&now(), &r.id],
     )
     .await?;
     tx.commit().await?;
-    let tx = call.db.transaction().await?;
-    tx.execute("SELECT pg_advisory_xact_lock(28002)", &[]).await?;
+    let tx = call.write().await?;
     after_update(&tx, r.id).await?;
     tx.commit().await?;
     let r = job_row(&call, &w, &req.job.id).await?;
