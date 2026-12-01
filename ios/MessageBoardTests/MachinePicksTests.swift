@@ -112,6 +112,11 @@ final class MachinePicksTests: XCTestCase {
         let quoted = try XCTUnwrap(MachinePick.needed("/browser test u \"two words\"", commands: menu(), nodes: nodes))
         XCTAssertEqual(quoted.fields.map(\.value), ["u", "two words"])
         XCTAssertEqual(MachinePick.label("page_url"), "Page URL")
+
+        let inWord = try XCTUnwrap(MachinePick.needed("/browser test checklist=\"Open the page\" u", commands: menu(),
+                                                    nodes: nodes))
+        XCTAssertEqual(inWord.fields.map(\.value), ["u", "Open the page"], "a quoted run inside a word stays in it, as shlex reads it")
+        XCTAssertEqual(MachinePick.words(#"/a b "c d" e k="f g""#), ["/a", "b", "\"c d\"", "e", "k=\"f g\""])
     }
 
     func testOptionalWordsStayAsTyped() throws {

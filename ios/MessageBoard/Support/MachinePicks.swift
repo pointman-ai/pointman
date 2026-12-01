@@ -104,9 +104,9 @@ struct MachinePick: Identifiable, Hashable {
         return "\(ext) is \(state) there"
     }
 
-    /// Words as core's shlex reads them: a quoted run is one word, quotes kept.
+    /// Words as core's shlex reads them: plain characters and quoted runs up to a space, quotes kept (`k="f g"` is one).
     static func words(_ text: String) -> [String] {
-        text.matches(of: /"[^"]*"?|'[^']*'?|\S+/).map { String($0.output) }
+        text.matches(of: /(?:"[^"]*"?|'[^']*'?|[^\s"']+)+/).map { String($0.output) }
     }
 
     static func unquoted(_ word: String) -> String {
@@ -199,7 +199,9 @@ struct MachinePickSheet: View {
                     Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Run", action: go).fontWeight(.semibold).keyboardShortcut(.defaultAction).disabled(!pick.ready)
+                    // Return in a field of several lines is a new line, even from a hardware keyboard: ⌘↩ runs there
+                    Button("Run", action: go).fontWeight(.semibold).keyboardShortcut(inLines ? nil : .defaultAction)
+                        .disabled(!pick.ready)
                         .accessibilityIdentifier("machinePickRun")
                 }
             }
@@ -215,9 +217,11 @@ struct MachinePickSheet: View {
         .onAppear { field = pick.fields.first { $0.value.isEmpty }?.name }
     }
 
+    private var inLines: Bool { pick.fields.contains { $0.lines && $0.name == field } }
+
     private func move(_ by: Int) -> KeyPress.Result {
         let up = pick.machines.filter { $0.why == nil }.map(\.name)
-        guard !up.isEmpty else { return .ignored }
+        guard !up.isEmpty, !inLines else { return .ignored }     // ↑↓ move the cursor in a field of several lines
         let i = pick.machine.flatMap(up.firstIndex(of:)) ?? -by
         pick.machine = up[(i + by + up.count) % up.count]
         return .handled
