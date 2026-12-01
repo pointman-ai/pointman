@@ -78,6 +78,10 @@ SETTINGS: tuple[Setting, ...] = (
       "transaction pooler (PgBouncer: a hosted workspace's core, deploy/cells): the same database, direct.", "database",
       default_doc="`DATABASE_URL`"),
     S("DATABASE_POOL", "int", "32", "How many Postgres connections one core process lends at once.", "database"),
+    S("CORE_ID", "string", None, "This core process's name in `node_streams`, the stream's nodes copied for the Rust "
+      "core: the same on every deploy (`board` in compose, `core-<cell>` from the cells' provisioner), so a new "
+      "container clears what the old one left. One process an id.", "process",
+      default_doc="the host's name"),
     # media storage and caches
     S("STORAGE", "enum", "local", "Where blobs live: `local` is `<data>/blobs`, `s3` an S3-compatible bucket, "
       "`broker` a hosted cell's blobs behind its host's broker. Anything else stops core starting.", "storage",

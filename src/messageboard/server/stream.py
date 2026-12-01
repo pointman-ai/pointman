@@ -952,7 +952,10 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             # one mid-query can close its request's database connection while a worker thread still
             # reads it, which crashes the process (seen in tests: a segfault in sqlite)
             streams.nodes.pop(conn_id, None)
-            await copied(node_streams.gone, conn_id)
+            # in the background, as nodes_changed: an await here, while the stream is cancelled, would skip the rest
+            gone_copy = asyncio.create_task(copied(node_streams.gone, conn_id))
+            streams.inflight.add(gone_copy)
+            gone_copy.add_done_callback(streams.inflight.discard)
             if node.machine:
                 streams.gone[node.machine] = db.now()
             nodes_changed(node.workspace_id)
