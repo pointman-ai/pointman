@@ -5611,7 +5611,7 @@ fn g_extform_a_form_verb_opens_its_open_form(cx: &mut TestAppContext) {
 /// extform (Next's own, EXT-197): Sign in yourself from `/browser add spacesheep`'s form, by keys. ⇧Tab twice goes round
 /// to the Sign-in page; Return there asks core to sign browser's login in on its machine at that page (CreateSignIn),
 /// whose pane opens beside the thread with a bar over it (Cancel, Save) as the form steps aside. Esc puts the pane away
-/// and brings the form back as it was; started again, ⌘S saves the session there (AnswerSignIn "save"), the pane goes
+/// and brings the form back as it was, as closing its panel does; started again, ⌘S saves the session there (AnswerSignIn "save"), the pane goes
 /// and the form comes back saying what's in the vault, Return its Done. A page that isn't https starts nothing
 #[gpui::test]
 fn g_extform_sign_in_yourself_by_keys(cx: &mut TestAppContext) {
@@ -5647,6 +5647,12 @@ fn g_extform_sign_in_yourself_by_keys(cx: &mut TestAppContext) {
     s.press("enter");
     s.draw();
     assert_eq!(aside(&mut s), Some(true), "started again");
+    // its panel closed any other way: Cancel too
+    close_focused_panel(&mut s);
+    assert_eq!((aside(&mut s), s.read(|r| r.signing.is_none()), s.panels().len()), (Some(false), true, panels - 1), "closing its pane cancels");
+    s.press("enter");
+    s.draw();
+    assert_eq!(aside(&mut s), Some(true), "and again");
     s.press("cmd+s");
     s.draw();
     assert_eq!(form_acts(&s).last().map(String::as_str), Some("AnswerSignIn sgn_1 save"), "⌘S saves the session");

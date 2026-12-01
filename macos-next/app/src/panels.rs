@@ -1031,6 +1031,12 @@ impl Root {
             return false;
         }
         let tile = tile.unwrap_or(self.panels.tiles.focused);
+        // EXT-197: Sign in yourself's pane closed any way: that's Cancel, the form comes back (`cancel_sign_in` takes
+        // `signing` first, then closes it here)
+        if self.signing.as_ref().is_some_and(|g| g.tile == Some(tile)) {
+            self.cancel_sign_in(window, cx);
+            return true;
+        }
         let key = self.panels.key_of(tile);
         // an Inbox or Needs you panel's own state (its list, its rows) goes with it: Reopen starts it afresh
         if let Some(k) = key.as_deref().filter(|k| matches!(self.panels.held.get(*k), Some(Panel::Inbox | Panel::NeedsYou))) {
