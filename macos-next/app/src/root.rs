@@ -443,6 +443,7 @@ impl Root {
         crate::backdrop::set_blur(look.blur);
         // EXT-190: the ambient extension's movie, as your setting says (its page in Settings)
         crate::backdrop::set_movie(board.borrow().config_value(crate::backdrop::MOVIE_KEY).as_ref());
+        crate::backdrop::set_ambient(&board.borrow().extensions());
         crate::backdrop::set_volume(board.borrow().config_value(crate::backdrop::VOLUME_KEY).as_ref());
         let mut root = Root {
             board_version: Cell::new(version),
@@ -801,6 +802,7 @@ impl Root {
         self.look = self.board.borrow().look_config();
         crate::backdrop::set_blur(self.look.blur);
         crate::backdrop::set_movie(self.board.borrow().config_value(crate::backdrop::MOVIE_KEY).as_ref());
+        crate::backdrop::set_ambient(&self.board.borrow().extensions());
         crate::backdrop::set_volume(self.board.borrow().config_value(crate::backdrop::VOLUME_KEY).as_ref());
         // your keys, as core has them now (changed here, in the Swift app, or on another device)
         let mine = self.board.borrow().your_keys();
