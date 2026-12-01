@@ -120,7 +120,7 @@ fn new(dir: &Path, id: &str, from: Option<&str>, force: bool) -> Result<()> {
         })?,
     };
     let text = renamed(&source, id).map_err(|e| anyhow!("{from} can't be copied: {e}"))?;
-    let problems = themes::check_theme(id, &text, Schema::builtin());
+    let problems = themes::check_theme(id, &text, themes::schema());
     if let Some(p) = problems.first() {
         bail!("{from} isn't a theme to copy: {p}");
     }
@@ -154,7 +154,7 @@ fn check(files: &[PathBuf]) -> Result<()> {
                 }
                 problems
             }
-            None => themes::check_theme(&id, &text, Schema::builtin()),
+            None => themes::check_theme(&id, &text, themes::schema()),
         };
         if problems.is_empty() {
             let doc = themes::parse(&text).ok().unwrap_or_default();
@@ -189,6 +189,6 @@ mod tests {
         assert!(text.contains("id = \"my-copy\"\nname = \"My copy\"\n"), "{text}");
         assert!(text.starts_with("# A theme of someone's own"), "comments stay");
         assert_eq!(text.replace("id = \"my-copy\"\nname = \"My copy\"", "id = \"mine\"\nname = \"Mine\""), MINE);
-        assert!(themes::check_theme("my-copy", &text, Schema::builtin()).is_empty());
+        assert!(themes::check_theme("my-copy", &text, themes::schema()).is_empty());
     }
 }

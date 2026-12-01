@@ -267,16 +267,14 @@ pub async fn cancel_job(mut call: Call, given: Value) -> Result<Value, ApiError>
     // every card the answer will need, made once before the write: one only Python makes hands it over now
     let before = jobs_out(&call, std::slice::from_ref(&r)).await?;
     linked(&call, &w, &[(&before[0], "pointman.v1.Job")]).await?;
-    let tx = call.db.transaction().await?;
-    tx.execute("SELECT pg_advisory_xact_lock(28002)", &[]).await?;
+    let tx = call.write().await?;
     tx.execute(
         "UPDATE requests SET status = 'cancelled', updated_at = $1 WHERE id = $2 AND status IN ('queued', 'running')",
         &[&now(), &r.id],
     )
     .await?;
     tx.commit().await?;
-    let tx = call.db.transaction().await?;
-    tx.execute("SELECT pg_advisory_xact_lock(28002)", &[]).await?;
+    let tx = call.write().await?;
     after_update(&tx, r.id).await?;
     tx.commit().await?;
     let r = job_row(&call, &w, &req.job.id).await?;
@@ -370,7 +368,6 @@ const MAX_FRAMES: i64 = 100_000;
 /// the machines running it, checked as its machines would take it and made once per request_id. A built-in kind's job
 /// is Python's, as is a refusal this core can't word as Python does: both are decided before anything is written.
 pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError> {
-    let sent = given["job"]["params"]["extension"].clone();
     let req: pointman_types::pb::CreateJobRequest = call.parse(given)?;
     let job = req.job.as_option().cloned().unwrap_or_default();
     let member = serde_json::to_value(&job.params).ok().and_then(|p| p.as_object()?.keys().next().cloned());
@@ -397,8 +394,7 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
         },
         None => None,
     };
-    // its params as Python's Struct gives them back: its keys in the order they came
-    let mut params = in_order(jobparams::params_value(&job.params), &sent);
+    let mut params = jobparams::params_value(&job.params);
     if !params.is_object() {
         params = json!({});
     }
@@ -637,6 +633,10 @@ fn frames_of(spec: &str) -> Result<Vec<i64>, ApiError> {
     if !spec.is_ascii() || spec.len() > 1000 {
         return Err(ApiError::to_python("frames this core can't read as Python does"));
     }
+    // a frame past 15 digits: Python's int() takes any length, where i64 runs out
+    if spec.split([',', '-']).any(|t| t.trim().trim_start_matches('+').len() > 15) {
+        return Err(ApiError::to_python("a frame number past 15 digits"));
+    }
     let bad = || match crate::schema::py_quote(spec) {
         Ok(q) => refused(format!("split: frames look like 1-250 or 1,5,10-20, not {q}")),
         Err(()) => ApiError::to_python("frames this core can't word as Python does"),
@@ -646,7 +646,6 @@ fn frames_of(spec: &str) -> Result<Vec<i64>, ApiError> {
         let t = t.trim_matches(|c: char| c.is_ascii_whitespace());
         let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
         let ok = !digits.is_empty()
-            && digits.len() < 16
             && !digits.starts_with('_')
             && !digits.ends_with('_')
             && !digits.contains("__")
@@ -693,26 +692,6 @@ fn spec_of(frames: &[i64]) -> String {
         }
     }
     runs.join(",")
-}
-
-/// An object's keys in the order `sent` has them, the rest after, at every level.
-fn in_order(v: Value, sent: &Value) -> Value {
-    match (v, sent) {
-        (Value::Object(mut o), Value::Object(s)) => {
-            let mut out = serde_json::Map::new();
-            for (k, inner) in s {
-                if let Some(x) = o.shift_remove(k) {
-                    out.insert(k.clone(), in_order(x, inner));
-                }
-            }
-            out.extend(o);
-            Value::Object(out)
-        }
-        (Value::Array(a), Value::Array(s)) => Value::Array(
-            a.into_iter().enumerate().map(|(i, x)| in_order(x, s.get(i).unwrap_or(&Value::Null))).collect(),
-        ),
-        (v, _) => v,
-    }
 }
 
 /// A value as core's db.dumps writes it: compact, with every character past ASCII escaped (json.dumps's ensure_ascii).

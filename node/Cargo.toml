@@ -30,6 +30,7 @@ iroh-relay = { version = "1.3", default-features = false }
 libc = "0.2"
 pointman-vault = { path = "../crates/pointman-vault" }
 pointman-client = { path = "../crates/pointman-client" }
+pointman-themes = { path = "../crates/pointman-themes" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

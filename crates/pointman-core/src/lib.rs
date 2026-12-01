@@ -12,9 +12,11 @@ pub mod extensions;
 pub mod files;
 pub mod jobs;
 pub mod linked;
+pub mod py;
 mod python;
 pub mod refs;
 mod schema;
+pub mod themes;
 pub mod workspace;
 
 use std::collections::{BTreeMap, HashMap};
@@ -42,6 +44,10 @@ type Handler = fn(Call, Value) -> Answer;
 /// What this core answers, by service and method; Caddy sends only these to it (deploy/caddy/rust-calls).
 const CALLS: &[(&str, &str, Handler)] = &[
     ("ConfigService", "GetConfig", |c, r| Box::pin(config::get_config(c, r))),
+    ("ConfigService", "UpdateConfig", |c, r| Box::pin(config::update_config(c, r))),
+    ("ThemeService", "ListThemes", |c, r| Box::pin(themes::list_themes(c, r))),
+    ("ThemeService", "UpdateTheme", |c, r| Box::pin(themes::update_theme(c, r))),
+    ("ThemeService", "DeleteTheme", |c, r| Box::pin(themes::delete_theme(c, r))),
     ("JobService", "ListJobs", |c, r| Box::pin(jobs::list_jobs(c, r))),
     ("JobService", "GetJob", |c, r| Box::pin(jobs::get_job(c, r))),
     ("JobService", "CreateJob", |c, r| Box::pin(jobs::create_job(c, r))),
@@ -55,6 +61,10 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("agent_settings", &["member_id", "harness"]),
     ("devices", &["id", "member_id", "token_id", "name", "kind", "replaced_by"]),
     ("person_config", &["member_id", "version", "config", "layers", "groups", "updated_at", "updated_by"]),
+    ("person_themes", &["member_id", "version", "updated_at", "updated_by"]),
+    ("person_theme_files", &["member_id", "id", "toml", "updated_at"]),
+    ("workspace_members", &["workspace_id", "member_id"]),
+    ("audit", &["at", "workspace_id", "member_id", "token_id", "token_kind", "action", "target", "detail"]),
     // a workspace's calls (workspace.rs) and their cards (linked.rs, files.rs, extensions.rs)
     ("workspaces", &["id", "slug"]),
     ("workspace_members", &["workspace_id", "member_id", "role"]),
@@ -108,6 +118,9 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("idempotency", &["member_id", "key", "response", "created_at", "post_id"]),
 ];
 
+/// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
+const WRITER_LOCK: i64 = 0x6D62;
+
 pub struct Core {
     pub pool: deadpool_postgres::Pool,
     buckets: Buckets,
@@ -115,6 +128,7 @@ pub struct Core {
     secret: Vec<u8>,
     /// Python's core, for what only it answers (`to_python`): MB_PYTHON_URL, else http://127.0.0.1:8787.
     python: String,
+    themes: Arc<themes::Files>,
 }
 
 /// One call's database connection and caller, with what every implementation does to its request and answer.
@@ -124,6 +138,7 @@ pub struct Call {
     pub core: Arc<Core>,
     /// The workspace the call checked (workspace.rs), for its answer's names.
     pub w: Arc<OnceLock<Workspace>>,
+    pub themes: Arc<themes::Files>,
 }
 
 impl Call {
@@ -134,27 +149,59 @@ impl Call {
 
     /// A broken protovalidate rule, as typed/routes.py answers it (422, each violation's field and words).
     pub fn violation(&self, field: &str, message: &str) -> ApiError {
-        let mut e = ApiError::new(422, "invalid_request", format!("{field}: {message}"));
-        e.more.insert("violations".into(), json!([{"field": field, "message": message}]));
+        self.violations(&[(field, message.to_string())])
+    }
+
+    /// Every broken rule, in the request's field order, as typed/routes.py answers them.
+    pub fn violations(&self, broken: &[(&str, String)]) -> ApiError {
+        let said: Vec<String> = broken.iter().map(|(f, m)| format!("{f}: {m}")).collect();
+        let mut e = ApiError::new(422, "invalid_request", said.join("; "));
+        e.more.insert("violations".into(), broken.iter().map(|(f, m)| json!({"field": f, "message": m})).collect());
         e
     }
 
     /// A write: one transaction that holds Python's writer lock first (db.transaction), rolled back unless committed.
     pub async fn write(&mut self) -> Result<deadpool_postgres::Transaction<'_>, ApiError> {
         let tx = self.db.transaction().await?;
-        tx.execute("SELECT pg_advisory_xact_lock(28002)", &[]).await?;
+        tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITER_LOCK]).await?;
         Ok(tx)
     }
 
     /// The answer as the response message `T` writes it: protobuf's standard JSON, whole numbers as integers (Python's
     /// jsonout.as_json). Built as JSON by the call, read back through `T`, so a field the message hasn't fails here.
     pub fn answer<T: serde::Serialize + serde::de::DeserializeOwned>(&self, built: Value) -> Result<Value, ApiError> {
+        Ok(ints(self.typed::<T>(built)?))
+    }
+
+    /// `built` as the message `T` writes it, its numbers as protobuf's JSON has them (a conflict's `current`, which
+    /// Python writes with MessageToDict).
+    pub fn typed<T: serde::Serialize + serde::de::DeserializeOwned>(&self, built: Value) -> Result<Value, ApiError> {
         let typed: T = serde_json::from_value(built).map_err(|e| {
             eprintln!("answer: {e}");
             ApiError::new(500, "internal", "core built an answer its own types refuse")
         })?;
-        Ok(ints(serde_json::to_value(typed).unwrap_or(Value::Null)))
+        Ok(serde_json::to_value(typed).unwrap_or(Value::Null))
     }
+}
+
+/// An audit row, as audit.record writes one for a member with no token: in their first workspace (1 for none).
+pub async fn audit(
+    tx: &deadpool_postgres::Transaction<'_>,
+    member_id: i64,
+    action: &str,
+    target: &str,
+    detail: Value,
+) -> Result<(), ApiError> {
+    let ws = "SELECT workspace_id FROM workspace_members WHERE member_id = $1 ORDER BY workspace_id LIMIT 1";
+    let ws: i64 = tx.query_opt(ws, &[&member_id]).await?.map_or(1, |r| r.get(0));
+    let detail = detail.as_object().is_some_and(|o| !o.is_empty()).then(|| py::dumps(&detail, true));
+    tx.execute(
+        "INSERT INTO audit (at, workspace_id, member_id, token_id, token_kind, action, target, detail) \
+         VALUES ($1, $2, $3, NULL, NULL, $4, $5, $6)",
+        &[&now(), &ws, &member_id, &action, &target, &detail],
+    )
+    .await?;
+    Ok(())
 }
 
 /// Members by handle, as ids and the summaries a pill draws (typed/v1bits.py members).
@@ -452,13 +499,16 @@ async fn endpoint(
     }
     let who = p.clone();
     let w = Arc::new(OnceLock::new());
-    let mut out = match (route.handler)(Call { db, p, core: core.clone(), w: w.clone() }, given).await {
-        Err(e) if e.code == "to_python" => {
-            eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
-            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
-        }
-        out => out?,
-    };
+    let mut out =
+        match (route.handler)(Call { db, p, core: core.clone(), w: w.clone(), themes: core.themes.clone() }, given)
+            .await
+        {
+            Err(e) if e.code == "to_python" => {
+                eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
+                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+            }
+            out => out?,
+        };
     // a connection for the names, once the call's own is back in the pool: never two held at once, so a full pool
     // can't leave every request waiting on a second one
     let fills = core.pool.get().await?;
@@ -555,8 +605,10 @@ pub fn calls() -> Vec<String> {
 }
 
 impl Core {
-    /// A pool on `database_url`, refused when the database lacks a table or column the calls use.
-    pub async fn connect(database_url: &str, size: usize) -> anyhow::Result<Arc<Core>> {
+    /// A pool on `database_url`, refused when the database lacks a table or column the calls use, or `themes` (the
+    /// built-in themes and their schema.toml) isn't there.
+    pub async fn connect(database_url: &str, size: usize, themes: &std::path::Path) -> anyhow::Result<Arc<Core>> {
+        let themes = Arc::new(themes::Files::read(themes)?);
         let pg: tokio_postgres::Config = database_url.parse()?;
         let manager = deadpool_postgres::Manager::new(pg, tokio_postgres::NoTls);
         // waiting for a connection ends in 5 s with a 503, never a hang Caddy can't see
@@ -592,7 +644,13 @@ impl Core {
                 })?,
         };
         let python = std::env::var("MB_PYTHON_URL").ok().unwrap_or_else(|| "http://127.0.0.1:8787".into());
-        Ok(Arc::new(Core { pool, buckets: Buckets::default(), secret: secret.trim().as_bytes().to_vec(), python }))
+        Ok(Arc::new(Core {
+            pool,
+            buckets: Buckets::default(),
+            secret: secret.trim().as_bytes().to_vec(),
+            python,
+            themes,
+        }))
     }
 
     /// app.py `sign`: a link's HMAC-SHA256 under the secret, its first 32 hex digits.
@@ -654,10 +712,15 @@ mod tests {
     }
 
     #[test]
-    fn get_config_has_its_door() {
+    fn every_call_has_its_door() {
         assert!(calls().contains(&"pointman.v1.ConfigService.GetConfig".to_string()));
         let doors = pointman_client::doors::doors(pointman_types::pool());
         let door = doors.iter().flat_map(|s| &s.methods).find(|m| m.method == "GetConfig").unwrap();
         assert_eq!((door.http.as_str(), door.path.as_deref()), ("GET", Some("/v1/me/config")));
+        for (service, method, _) in CALLS {
+            let has =
+                doors.iter().filter(|s| s.service == *service).flat_map(|s| &s.methods).any(|m| m.method == *method);
+            assert!(has, "{service}.{method} has no door");
+        }
     }
 }
