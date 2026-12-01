@@ -2,7 +2,7 @@
 //! reactions and its side-thread line.
 
 
-use gpui::{AnyElement, FontWeight, IntoElement, SharedString, div, prelude::*, px, rems};
+use gpui::{AnyElement, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use next_theme::tokens::{Fill, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::track;
@@ -68,23 +68,23 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let agent = author.is_some_and(|a| ctx.member_is_agent(&a.id)) || robot || handle == "mac";
     let id = SharedString::from(post.id.clone());
 
-    // header: name, BOT, time, edited (MessageViews.swift:249: headline, the time in mono caption, edited in caption2)
+    // header: name, BOT, time, edited: the name medium in the text, the rest dim (the Extensions pane's card)
     let header = div()
         .flex()
         .items_baseline()
-        .gap(pt(6.))
-        .child(div().typed(TypeStyle::Headline, p).child(name.clone()))
-        .when(robot, |d| d.child(tag(p, "BOT")))
+        .gap(pt(Space::S))
+        .child(div().typed(TypeStyle::Headline, p).font_weight(FontWeight::MEDIUM).child(name.clone()))
+        .when(robot, |d| d.child(next_ui::tag("BOT", None, p)))
         .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(fmt::clock(at)))
-        .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption2, p).text_color(p.faint).child("edited")))
-        .when(item.in_side && post.also_in_channel, |d| d.child(div().typed(TypeStyle::Caption2, p).text_color(p.faint).child("also in channel")));
+        .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("edited")))
+        .when(item.in_side && post.also_in_channel, |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("also in channel")));
 
     // its tasks and links show while it's selected; at rest a post has its author, time, words and blocks
     // (MessageViews.swift:244)
     let chips = if item.selected { chips(item, p) } else { vec![] };
     // pinned: its mark over its words, and its tint down its leading edge (PostPins.swift's PinMark)
     let pinned = ctx.board.borrow().pinned(&post.id);
-    let mut body = div().flex().flex_col().gap(pt(5.)).flex_1().min_w_0();
+    let mut body = div().flex().flex_col().gap(pt(Space::XS)).flex_1().min_w_0();
     if let Some(side) = pinned {
         body = body.child(
             div()
@@ -97,9 +97,9 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         );
     }
     if item.show_header {
-        body = body.child(div().flex().flex_wrap().items_baseline().gap_x(pt(6.)).gap_y(pt(5.)).child(header).children(chips));
+        body = body.child(div().flex().flex_wrap().items_baseline().gap_x(pt(Space::S)).gap_y(pt(Space::XS)).child(header).children(chips));
     } else if !chips.is_empty() {
-        body = body.child(div().flex().flex_wrap().gap(pt(6.)).children(chips));
+        body = body.child(div().flex().flex_wrap().gap(pt(Space::S)).children(chips));
     }
     if let Some((root, words)) = &item.thread_of {
         // a reply shown in the channel too: which thread it's in, in one line, a click opening it (MB-827)
@@ -109,7 +109,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                 .id(SharedString::from(format!("{}-thread", post.id)))
                 .flex()
                 .typed(TypeStyle::Footnote, p)
-                .text_color(p.faint)
+                .text_color(p.dim)
                 .cursor_pointer()
                 .child(div().flex_1().min_w_0().truncate().child(thread_words(words)))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(root.clone()), cx)),
@@ -123,14 +123,14 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             div()
                 .id(SharedString::from(format!("{}-quote", post.id)))
                 .flex()
-                .gap(pt(6.))
+                .gap(pt(Space::S))
                 .items_center()
                 .typed(TypeStyle::Footnote, p)
                 .cursor_pointer()
                 .child(div().flex_none().w(pt(2.)).h(pt(14.)).rounded(pt(1.)).bg(p.faint))
-                .child(icon("arrowshape.turn.up.left").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
-                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(who.clone()))
-                .child(div().flex_1().min_w_0().truncate().text_color(p.faint).child(words.clone()))
+                .child(icon("arrowshape.turn.up.left").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
+                .child(div().flex_none().text_color(p.text).child(who.clone()))
+                .child(div().flex_1().min_w_0().truncate().text_color(p.dim).child(words.clone()))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::GoTo(target.clone()), cx)),
         );
     }
@@ -149,9 +149,8 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             div()
                 .id(SharedString::from(format!("{}-fold", post.id)))
                 .relative()
-                // PostBody.swift:133: footnote semibold, in the accent
+                // PostBody.swift:133: footnote, in the accent
                 .typed(TypeStyle::Footnote, p)
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.accent)
                 .cursor_pointer()
                 .child(track(&ctx.rects, fold_node(item.index)))
@@ -216,19 +215,19 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap(pt(Space::XS))
-                    .py(pt(2.))
+                    .py(pt(Space::XXS))
                     .typed(TypeStyle::Footnote, p)
                     .cursor_pointer()
                     .child(track(&ctx.rects, base + OFF_SIDE))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if side.replies == 1 { "1 reply".to_string() } else { format!("{} replies", side.replies) }))
-                    .when(side.unread > 0, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(format!("· {} new", side.unread))))
-                    .child(icon("chevron.right").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
+                    .child(div().text_color(p.dim).child(if side.replies == 1 { "1 reply".to_string() } else { format!("{} replies", side.replies) }))
+                    .when(side.unread > 0, |d| d.child(div().text_color(p.accent).child(format!("· {} new", side.unread))))
+                    .child(icon("chevron.right").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
                     .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(post_id.clone()), cx)),
             );
         }
     }
 
-    // MessageViews.swift:275: a 34 pt face, 10 pt to the words; under a post by the same person, the face's room
+    // MessageViews.swift:275: a 34 pt face, 12 pt to the words; under a post by the same person, the face's room
     // keeps its time, shown on hover (hover.rs draws it)
     let gutter = if item.show_header {
         let ringed = ring::is_ringed(ctx, &post.id, "author");
@@ -237,7 +236,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         div()
             .flex_none()
             .w(pt(FACE))
-            .pt(pt(3.))
+            .pt(pt(Space::XS))
             .mono(TypeStyle::Caption2)
             .text_color(with_alpha(p.dim, 0.0))
             .child(fmt::clock(at))
@@ -254,15 +253,15 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .flex()
         .justify_center()
         .px(pt(Space::L))
-        // 20 pt between two people's posts, 6 under the one before by the same person
-        .py(pt(if item.show_header { 10. } else { 3. }))
+        // 16 pt between two people's posts, 8 under the one before by the same person
+        .py(pt(if item.show_header { Space::S } else { Space::XS }))
         .child(track(&ctx.rects, base))
         // a pinned post's tint, and its edge on the leading side (PostPins.swift:435's pinTint)
         .when(pinned.is_some(), |d| {
             d.bg(alpha(p.pinned, Fill::PINNED)).child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.pinned))
         })
         // min_w_0: a long code line scrolls in its box, not widening the post past its panel
-        .child(div().w_full().min_w_0().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body));
+        .child(div().w_full().min_w_0().max_w(pt(COLUMN)).flex().gap(pt(Space::M)).child(gutter).child(body));
     let row = mark(row, item, pinned.is_some(), p);
     match (&item.new_day, item.new_posts, item.side_replies) {
         (None, None, None) => row.into_any_element(),
@@ -313,7 +312,7 @@ fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, pinned: bool, p: &Palet
         .into_any_element()
 }
 
-/// Under a side thread's root: "3 replies" in footnote semibold secondary, then a hairline (SideThread.swift:333)
+/// Under a side thread's root: "3 replies" in footnote secondary, then a hairline (SideThread.swift:333)
 fn replies_line(n: usize, p: &Palette) -> AnyElement {
     div()
         .flex()
@@ -325,7 +324,6 @@ fn replies_line(n: usize, p: &Palette) -> AnyElement {
             div()
                 .flex_none()
                 .typed(TypeStyle::Footnote, p)
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.dim)
                 .child(if n == 1 { "1 reply".to_string() } else { format!("{n} replies") }),
         )
@@ -333,7 +331,7 @@ fn replies_line(n: usize, p: &Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// Over a day's first post: a hairline, the day in caption semibold secondary, a hairline (ThreadView.swift:1281's
+/// Over a day's first post: a hairline, the day in caption secondary, a hairline (ThreadView.swift:1281's
 /// DayDivider)
 fn day_line(day: &str, p: &Palette) -> AnyElement {
     let line = || div().flex_1().h(px(1.)).bg(alpha(p.text, 0.1));
@@ -344,22 +342,22 @@ fn day_line(day: &str, p: &Palette) -> AnyElement {
         .px(pt(Space::L))
         .py(pt(Space::S))
         .child(line())
-        .child(div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(day.to_string()))
+        .child(div().flex_none().typed(TypeStyle::Caption, p).text_color(p.dim).child(day.to_string()))
         .child(line())
         .into_any_element()
 }
 
-/// Over the first post you hadn't read: a hairline in the accent at 70%, then "12 new" in caption bold accent, 16 pt
-/// in from the sides and 6 above and below (ReadPlace.swift's NewPostsDivider; Tone.new is the accent)
+/// Over the first post you hadn't read: a hairline in the accent at 70%, then "12 new" in caption accent, 16 pt
+/// in from the sides and 4 above and below (ReadPlace.swift's NewPostsDivider; Tone.new is the accent)
 fn new_line(n: usize, p: &Palette) -> AnyElement {
     div()
         .flex()
         .items_center()
         .gap(pt(Space::S))
         .px(pt(Space::L))
-        .py(pt(6.))
+        .py(pt(Space::XS))
         .child(div().flex_1().h(px(1.)).bg(alpha(p.accent, 0.7)))
-        .child(div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::BOLD).text_color(p.accent).child(format!("{n} new")))
+        .child(div().flex_none().typed(TypeStyle::Caption, p).text_color(p.accent).child(format!("{n} new")))
         .into_any_element()
 }
 
@@ -379,18 +377,6 @@ pub const ALSO: &str = "Also in channel";
 /// A pinned post's mark, and what its node says (Swift's PinMark): "Pinned", or "Pinned with its thread".
 pub fn pin_words(side: bool) -> &'static str {
     if side { "Pinned with its thread" } else { "Pinned" }
-}
-
-/// BOT beside a robot's name (ProfileView.swift:23's RobotMark): the label style, secondary, on a chip's fill
-fn tag(p: &Palette, text: &str) -> impl IntoElement + use<> {
-    div()
-        .px(pt(4.))
-        .py(pt(1.))
-        .rounded(pt(3.))
-        .bg(alpha(p.dim, Fill::CHIP))
-        .typed(TypeStyle::Label, p)
-        .text_color(p.dim)
-        .child(text.to_string())
 }
 
 /// A face as brand v2 draws it (ProfilePicture.swift:136's AvatarFace), `size` points across: a person round, in the
@@ -442,22 +428,12 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
     let mut out = vec![];
     for t in post.tasks.iter().take(3) {
         let (c2, target) = (ctx.clone(), format!("pm:task:{}", t.id));
-        let title = ctx.task(&t.id).map(|x| x.title.clone());
         let ringed = ring::is_ringed(ctx, &post.id, &format!("task {}", t.id));
         out.push(
-            div()
+            next_ui::tag(t.name.clone(), Some(p.accent), p)
                 .id(SharedString::from(format!("{}-chip-{}", post.id, t.id)))
                 .relative()
-                .px(rems(0.45))
-                .py(rems(0.02))
-                .rounded_full()
-                .bg(with_alpha(p.accent, 0.14))
-                .text_color(p.accent)
-                .text_size(rems(0.72))
-                .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .child(t.name.clone())
-                .when_some(title, |d, _| d)
                 .when(ringed, |d| d.child(ring::mark(ctx, p, true, 0.)))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::Open(target.clone()), cx))
                 .into_any_element(),
@@ -469,7 +445,7 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
         out.push(
             div()
                 .relative()
-                .text_size(rems(0.72))
+                .typed(TypeStyle::Caption, p)
                 .text_color(p.dim)
                 .child(format!("+{}", post.tasks.len() - 3))
                 .when(ringed, |d| d.child(ring::mark(ctx, p, true, 0.)))
@@ -481,16 +457,10 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
         let host = l.split("//").nth(1).and_then(|r| r.split('/').next()).unwrap_or(l).to_string();
         let ringed = ring::is_ringed(ctx, &post.id, &format!("link {l}"));
         out.push(
-            div()
+            next_ui::tag(format!("↗ {host}"), None, p)
                 .id(SharedString::from(format!("{}-link-{i}", post.id)))
                 .relative()
-                .px(rems(0.45))
-                .py(rems(0.02))
-                .rounded_full()
-                .bg(with_alpha(p.text, 0.08))
-                .text_size(rems(0.72))
                 .cursor_pointer()
-                .child(format!("↗ {host}"))
                 .when(ringed, |d| d.child(ring::mark(ctx, p, true, 0.)))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::Open(url.clone()), cx))
                 .into_any_element(),
@@ -502,9 +472,9 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
 fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
     let ctx = &item.ctx;
     let a = item.activity.as_ref().expect("reactions come from the activity");
-    // MessageViews.swift:556's ReactionsRow: capsules 6 pt apart, the emoji and its count in caption semibold; yours in
-    // the accent at 18% with its edge at 60%, the rest the secondary at 12%
-    let mut row = div().flex().flex_wrap().gap(pt(6.));
+    // capsules 8 pt apart, the emoji and its count in caption (the Extensions pane's tag): yours in the accent at 15%,
+    // the rest on the 10% grey
+    let mut row = div().flex().flex_wrap().gap(pt(Space::S));
     for (i, r) in a.reactions.iter().enumerate() {
         let mine = r.by.iter().any(|m| m.name == ctx.me);
         let (c2, post, emoji) = (ctx.clone(), item.post.id.clone(), r.emoji.clone());
@@ -521,18 +491,16 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
                 .items_center()
                 .gap(pt(Space::XS))
                 .px(pt(Space::S))
-                .py(pt(2.))
+                .py(pt(Space::XXS))
                 .rounded_full()
-                .border_1()
-                .border_color(if mine { alpha(p.accent, 0.6) } else { alpha(p.text, 0.0) })
-                .bg(if mine { alpha(p.accent, 0.18) } else { alpha(p.dim, 0.12) })
+                .bg(if mine { alpha(p.accent, Fill::CHIP) } else { p.quaternary })
                 .cursor_pointer()
                 .typed(TypeStyle::Body, p)
                 // one line: Geist's own height (body's 1.55 is the room between lines)
                 .line_height(gpui::relative(1.3))
                 .child(track(&ctx.rects, node))
                 .child(r.emoji.clone())
-                .child(div().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).child(r.by.len().to_string()))
+                .child(div().typed(TypeStyle::Caption, p).when(mine, |d| d.text_color(p.accent)).child(r.by.len().to_string()))
                 .debug_selector(move || sel.clone())
                 .tooltip(next_ui::tip(tip))
                 .on_mouse_down(gpui::MouseButton::Right, move |e, _, cx| {
