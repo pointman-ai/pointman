@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 pointman-types = { path = "../pointman-types" }
 pointman-client = { path = "../pointman-client" }
+pointman-themes = { path = "../pointman-themes" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 buffa = { version = "0.9.2", features = ["json"] }

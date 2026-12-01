@@ -4,10 +4,14 @@ approved (~/.config/pointman/app.toml)."""
 
 import time
 
+import pytest
+
 from messageboard.server import db, names
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+
+pytestmark = pytest.mark.both_cores     # the Rust core's first calls (tests/both_cores.py)
 
 ON_EXIT = "app.panes.terminal.on_exit"
 

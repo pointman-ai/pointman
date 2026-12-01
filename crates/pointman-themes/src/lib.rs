@@ -51,6 +51,9 @@ fn problem(path: impl Into<String>, message: impl Into<String>, line: Option<usi
 /// `{"$toml": "…"}`, which no key takes).
 pub fn parse(text: &str) -> Result<Map<String, Value>, Problem> {
     let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+        if e.message().contains("max recursion depth") {
+            return problem("", "isn't a theme: its arrays or tables are nested too deep", None);
+        }
         let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
         problem("", format!("isn't TOML: {}", e.message().trim()), line)
     })?;
@@ -566,7 +569,7 @@ mod tests {
     fn deep_nesting_bounds_and_reserved_ids() {
         let deep = MINE.replace("\nx = 0.5", &format!("\nx = {}{}", "[".repeat(5000), "]".repeat(5000)));
         let (_, problems) = check(&deep, &schema());
-        assert!(!problems.is_empty());
+        assert_eq!(problems[0].to_string(), "isn't a theme: its arrays or tables are nested too deep");
         // tighter bounds than schema.toml's own (which already reserves "automatic"), each checked to apply
         let tighten = |text: String, from: &str, to: &str| {
             assert!(text.contains(from), "schema.toml no longer has {from}");
