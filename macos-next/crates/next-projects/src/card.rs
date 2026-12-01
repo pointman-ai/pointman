@@ -250,7 +250,12 @@ impl ProjectsView {
 
         // its words, or "No description"
         col = col.child(match w.body.as_ref().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()) {
-            Some(body) => div().typed(TypeStyle::Body, p).child(body),
+            // VEL-214: as a post draws it (next-posts' markdown): headings, bold, code, lists, tables, and links that open
+            // as a post's do (through the comments' context)
+            Some(body) => {
+                let ctx = self.comments_ctx(&next_board::tasks::thread_of(t).unwrap_or_default(), cx);
+                div().child(next_posts::text::markdown(&body, &[], p, &ctx, &format!("task-{}", t.id), 0, None))
+            }
             None => div().typed(TypeStyle::Subheadline, p).text_color(p.faint).child("No description"),
         });
 
@@ -579,6 +584,37 @@ fn card_box(p: &Palette) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// VEL-214: a task's description is drawn as a post's markdown: a heading and bold come out as their words, without
+    /// their marks (James's still had `###` and `**`).
+    #[gpui::test]
+    fn a_cards_description_is_drawn_as_markdown(cx: &mut gpui::TestAppContext) {
+        use next_board::{FixtureBoard, SharedBoard};
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let mut fixture = FixtureBoard::new();
+        fixture.set_task_body("VEL-40", "### Plan\n\nShown **only** when blank.");
+        let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(fixture));
+        struct Host(gpui::Entity<ProjectsView>);
+        impl gpui::Render for Host {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.0.clone())
+            }
+        }
+        let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board.clone(), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        v.update(cx, |v, cx| {
+            v.open_project("VEL", cx);
+            v.open_task("task_1840", cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let task = board.borrow().tasks("VEL").into_iter().find(|t| t.id == "task_1840").expect("VEL-40");
+        let words: Vec<String> = v.update(cx, |v, cx| {
+            let ctx = v.comments_ctx(&next_board::tasks::thread_of(&task).unwrap_or_default(), cx);
+            ctx.text_regions().into_iter().filter(|r| r.post == "task-task_1840").map(|r| r.text).collect()
+        });
+        assert_eq!(words, ["Plan", "Shown only when blank."]);
+    }
 
     /// A task core counts posts about: its card lists them under Posts, each saying who and where; a row opens its post.
     #[gpui::test]

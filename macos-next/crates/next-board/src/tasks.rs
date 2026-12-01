@@ -106,6 +106,16 @@ impl FixtureBoard {
         Some(out)
     }
 
+    /// A task's description (`work.body`), as a test sets it (VEL-214).
+    pub fn set_task_body(&mut self, task: &str, body: &str) {
+        if let Some(at) = self.tasks.iter().position(|t| t.id == task || t.r#ref == task) {
+            let mut v = serde_json::to_value(&self.tasks[at]).unwrap_or_default();
+            v["work"]["body"] = json!(body);
+            self.tasks[at] = from(v);
+            self.changes += 1;
+        }
+    }
+
     /// How many posts core counts about a task (`work.post_count`), as a test sets it.
     pub fn set_post_count(&mut self, task: &str, n: i32) {
         if let Some(at) = self.tasks.iter().position(|t| t.id == task || t.r#ref == task) {
