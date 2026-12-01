@@ -2143,14 +2143,10 @@ impl Root {
     /// new, else quiet). `lead`: its icon column in from its picked row's edge, a `Label`'s or a channel's (Shell).
     #[allow(clippy::too_many_arguments)]
     fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<AnyElement>, icon: AnyElement, lead: f32, indent: u8, new: Option<bool>) -> AnyElement {
-        let (weight, color) = match new {
-            Some(true) => (gpui::FontWeight::SEMIBOLD, p.text),
-            Some(false) => (gpui::FontWeight::NORMAL, p.dim),
-            None => (gpui::FontWeight::NORMAL, p.text),
-        };
+        let color = if new == Some(false) { p.dim } else { p.text };
         base.pl(pt(lead + Shell::GROUP_INDENT * indent as f32))
             .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(icon))
-            .child(div().flex_1().min_w_0().truncate().font_weight(weight).text_color(color).child(title.to_string()))
+            .child(div().flex_1().min_w_0().truncate().text_color(color).child(title.to_string()))
             .children(badge)
             .into_any_element()
     }
@@ -2208,20 +2204,9 @@ impl Root {
         next_theme::icon(icon.to_string()).size(TypeStyle::Body.size()).color(color).into_any_element()
     }
 
-    /// The one count badge (Tokens.swift CountBadge): Geist Mono, bold, on a capsule of the accent with its ink, or of the
-    /// alert with its ink for what's yours to see to.
+    /// The one count badge: the Extensions pane's tag, in the accent, or the alert for what's yours to see to.
     fn count_badge(p: &next_theme::Palette, text: String, alert: bool) -> gpui::Div {
-        let (bg, fg) = if alert { (p.alert, p.alert_ink) } else { (p.accent, p.ink) };
-        div()
-            .flex_none()
-            .px(pt(Parts::BADGE_X))
-            .py(pt(Parts::BADGE_Y))
-            .rounded_full()
-            .bg(bg)
-            .text_color(fg)
-            .mono(TypeStyle::Caption2)
-            .font_weight(gpui::FontWeight::BOLD)
-            .child(text)
+        next_ui::tag(text, Some(if alert { p.alert } else { p.accent }), p)
     }
 
     /// A sidebar row's mark: Some(true) where the keys are while the sidebar has them, Some(false) on the open place's
@@ -2252,6 +2237,7 @@ impl Root {
             .flex()
             .items_center()
             .h(pt(Shell::SIDEBAR_ROW))
+            .typed(TypeStyle::Callout, &p)
             .mx(pt(Shell::ROW_INSET))
             .pr(pt(Shell::ROW_TRAIL))
             .gap(pt(Shell::SIDEBAR_GAP))
