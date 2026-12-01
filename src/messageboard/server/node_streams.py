@@ -19,13 +19,19 @@ CORE = env("CORE_ID") or socket.gethostname()
 
 
 def said(conn, node) -> None:
-    """A node's hello, or an update that changed what it runs or has."""
+    """A node's hello."""
     conn.execute("""INSERT INTO node_streams (core, conn_id, token_name, machine, bound, workspace_id, extensions,
                                               harnesses, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT (core, conn_id) DO UPDATE SET extensions = excluded.extensions,
-                                                              harnesses = excluded.harnesses""",
+                    ON CONFLICT (core, conn_id) DO NOTHING""",
                  (CORE, node.conn_id, node.token_name, node.machine, int(node.bound), node.workspace_id,
                   json.dumps(node.extensions), json.dumps(node.harnesses), node.since))
+
+
+def changed(conn, node) -> None:
+    """An update that changed what it runs or has: its row only, so one that lands after its close (the stream
+    cancelled while its thread ran) never brings the row back."""
+    conn.execute("UPDATE node_streams SET extensions = ?, harnesses = ? WHERE core = ? AND conn_id = ?",
+                 (json.dumps(node.extensions), json.dumps(node.harnesses), CORE, node.conn_id))
 
 
 def gone(conn, conn_id: str) -> None:
