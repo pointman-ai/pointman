@@ -554,8 +554,7 @@ def themes(x: Call, given: list[str]) -> str:
         text = builtin.get(source) or mine.get(source)
         if text is None:
             raise Usage(f"no theme called {source}: `/themes list` lists them")
-        x.wait(v1_themes.put_theme, theme_id, ThemeIn(version=yours.version, toml=renamed(text, theme_id)), x.request,
-               x.p, x.c)
+        x.wait(v1_themes.put_theme, theme_id, ThemeIn(version=yours.version, toml=renamed(text, theme_id)), x.p, x.c)
         return f"Made **{theme_id}** from {source}: it's in Settings › Theme on your devices, and in " \
                "~/.config/pointman/themes/ on your machines, to edit."
     raise Usage(f"usage: {usage}")
