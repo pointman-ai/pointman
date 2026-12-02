@@ -54,6 +54,14 @@ def test_a_reads_query_is_an_apps():
     assert rust.query({"path": "/v1/me/todos"}, days) == "tz=Asia%2FSingapore&day=2026-12-02"
 
 
+def test_every_rust_calls_line_is_read_by_the_board_and_push_sh():
+    # one plain method per line: push.sh refuses anything else, and the board's forward (rust.LINE) skips it
+    from pathlib import Path
+    lines = (Path(__file__).parent.parent / "deploy/caddy/rust-calls").read_text().splitlines()
+    bad = [n for n in lines if n.strip() and not n.startswith("#") and not rust.LINE.match(n.strip())]
+    assert not bad, bad
+
+
 def placed(env) -> dict:  # noqa: F811
     """A run's session (@scene-cut) on its parent's token, @scene's: the headers its tool calls come with."""
     c, james = env["client"], env["james"]
