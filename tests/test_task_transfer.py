@@ -5,11 +5,10 @@ item_refs, so MB-12 still opens what's now GTM-7 everywhere a ref is read, behin
 
 import pytest
 
-from messageboard.server import db, linear_mirror, mirrors, project_evidence, text_refs
+from messageboard.server import db, project_evidence, text_refs
 from messageboard.server import projects as pj
 from messageboard.projects.evidence import Ref
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
-from tests.test_linear_mirror import again, spark  # noqa: F401  (spark is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
 from tests.test_typed_projects import member, ok
@@ -233,44 +232,3 @@ def test_the_slash_command_and_mcp_move_it(env):  # noqa: F811
     assert not err, text
     assert (line(text, "ref"), line(text, "past_refs")) == ("VOICE-3", "MB-3") and get(c, james, "MB-3")["ref"] == \
         "VOICE-3"
-
-
-def test_linear_lets_a_moved_task_go_and_picks_one_up(spark):  # noqa: F811
-    """Moved out of the project Linear leads, the task stays itself and the mirror lets its issue go: a later pull
-    doesn't bring it back, and its Linear ref still opens it. Moved in, it's a new issue there, and the ref it had
-    before Linear named it still opens it (a Linear rename keeps the old ref)."""
-    env_, fake = spark["env"], spark["fake"]
-    c, james = env_["client"], env_["james"]
-    linear_mirror.sync_once(spark["db"])
-    new(c, james, "project", "MB", title="Message Board")
-    r = move(c, james, "ALA-1893", "MB")
-    assert r.status_code == 200, r.text
-    moved = r.json()["task"]
-    assert moved["ref"] == "MB-1"
-    conn = db.connect(spark["db"])
-    try:
-        iid = number(moved["id"])
-        assert mirrors.link_of(conn, iid, "linear") is None
-        assert conn.execute("SELECT remote_id FROM mirror_released").fetchall()[0][0] == "i-1893"
-    finally:
-        conn.close()
-    fake.issues["i-1893"]["title"] = "Changed in Linear"
-    fake.issues["i-1893"]["updatedAt"] = "2026-10-05T10:00:00.000Z"
-    again(spark)
-    assert get(c, james, "MB-1")["work"]["title"] == "/v1/content/filter ignores title"
-    assert get(c, james, "ALA-1893")["ref"] == "MB-1"
-    conn = db.connect(spark["db"])
-    try:
-        assert conn.execute("SELECT COUNT(*) FROM items WHERE ref = 'ALA-1893'").fetchone()[0] == 0
-    finally:
-        conn.close()
-    # moved in: Linear makes it an issue, which names its ref; the refs it had before still open it
-    task = new(c, james, "task", "MB", title="Retry failed uploads")
-    r = move(c, james, task["ref"], "ALA")
-    assert r.status_code == 200, r.text
-    interim = r.json()["task"]["ref"]
-    again(spark)
-    made = [w for w in fake.writes if w[0] == "create"]
-    assert len(made) == 1 and made[0][1]["title"] == "Retry failed uploads"
-    now = get(c, james, task["ref"])
-    assert now["ref"] == "ALA-2001" and get(c, james, interim)["ref"] == "ALA-2001"

@@ -11,7 +11,7 @@ team's `led_by` and `[team.<slug>.<tool>]` (teams). This module keeps what the s
 - **mirror_pending**: items a sync must still send, with the last error, retried on its next pass.
 - **mirror_cursors**: how far each tool's sync has read core's event log.
 
-Each tool's sync (github_mirror.py, linear_mirror.py) reads `changed_items` and writes back with
+Each tool's sync (github_mirror.py, github_links.py) reads `changed_items` and writes back with
 `link` and `remember`."""
 
 from __future__ import annotations
@@ -44,13 +44,6 @@ def projects_mirrored(conn, tool: str, *, key: str, value: str) -> list[dict]:
         if str(spec.get(key) or "").lower() == value.lower():
             out.append({"project_id": r["project_id"], "workspace_id": r["workspace_id"], "spec": spec})
     return out
-
-
-def team_spec(conn, workspace_id: int, team: str | None) -> dict:
-    if not team:
-        return {}
-    row = conn.execute("SELECT spec FROM teams WHERE workspace_id = ? AND slug = ?", (workspace_id, team)).fetchone()
-    return (db.loads(row["spec"], {}) or {}) if row else {}
 
 
 def cursor(conn, tool: str) -> int | None:

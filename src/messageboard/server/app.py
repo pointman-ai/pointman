@@ -37,7 +37,7 @@ from .. import __version__
 from ..env import env
 from ..typed import jobparams
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
 from .admin import hash_token
@@ -887,12 +887,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 await asyncio.sleep(notes.EVERY)
 
         async def mirroring():
-            """Projects' copies: GitHub for board-led ones (github_mirror.py), Linear for Linear-led ones
-            (linear_mirror.py). The board's changes go out on every change; Linear is read once a minute."""
+            """Projects' copies on GitHub for board-led ones (github_mirror.py). The board's changes go out on
+            every change."""
             while not changes.closing:
                 seen = changes.version
                 for name, sync in (("github", github_mirror.sync_once), ("github links", github_links.sync_once),
-                                   ("linear", linear_mirror.sync_once),
                                    ("github watches", lambda path: github_watch.sync_once(path, notifier))):
                     try:
                         if n := await asyncio.to_thread(sync, db_path):
