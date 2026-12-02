@@ -11,6 +11,8 @@ from messageboard.server.admin import hash_token
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
 
+pytestmark = pytest.mark.both_cores     # the Rust core answers some of these calls (tests/both_cores.py)
+
 NEXT = "/v1/workspaces/ws_1"
 
 

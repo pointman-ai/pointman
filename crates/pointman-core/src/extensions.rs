@@ -251,7 +251,7 @@ async fn nodes_running(call: &Call, ws: i64) -> Result<HashMap<String, Vec<(Opti
 }
 
 /// The person an agent acts for (oauth.py `person_of`): whoever spawned it, else the board's owner.
-async fn person_of(call: &Call, member: i64) -> Result<Option<i64>, ApiError> {
+pub(crate) async fn person_of(call: &Call, member: i64) -> Result<Option<i64>, ApiError> {
     let (mut at, mut seen) = (Some(member), BTreeSet::new());
     while let Some(id) = at.filter(|id| seen.insert(*id)) {
         let Some(r) =

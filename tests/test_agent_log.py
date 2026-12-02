@@ -3,10 +3,14 @@ arrives, is logged, charted by day, and the events behind a day can be listed.""
 
 import time
 
+import pytest
+
 from messageboard.server import admin, db, sessions
 from tests.fake_waker import channel, post
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_typed_projects import ok
+
+pytestmark = pytest.mark.both_cores     # the Rust core answers some of these calls (tests/both_cores.py)
 
 BASE = "/v1/workspaces/ws_1"
 
