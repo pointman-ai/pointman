@@ -14,6 +14,8 @@
 //!   goes on from there.
 //! - **What the run is doing** (its activity and steps, read from the same lines as runs.rs reads them, masked) goes
 //!   with the batch once it changed (VEL-9): a running run's later steps reach core this way, not in a PATCH each.
+//! - **Extensions told** (`agent.run`, EXT-198): the same activity and steps go to the extensions that may see the
+//!   node's agents ([`Tell`]), as the run starts, at most once every 15 s as they change, and once as it ends.
 //! - **At its end** the run's whole log, masked and gzipped, goes to the workspace (CreateUpload) and is attached
 //!   (AttachRunLog). `run-N.trace` marks a trace that isn't finished in core; a node started later finishes it.
 //! - **Backfill** (`pointman traces backfill`): the logs already on disk, oldest first, paced, the same way.
@@ -57,6 +59,8 @@ const BATCH_BYTES: usize = 256 << 10;
 const SEND_EVERY: Duration = Duration::from_secs(2);
 /// A run's activity at most (core's, as `PATCH …/runs/{id}` takes it).
 const ACTIVITY_MAX: usize = 300;
+/// Extensions hear a run's activity change at most this often (`agent.run`).
+const TELL_EVERY: Duration = Duration::from_secs(15);
 /// How often a run's log is read.
 const TICK: Duration = Duration::from_millis(250);
 /// Waits before trying again: doubling from the first, at most the last.
@@ -1021,6 +1025,37 @@ impl Outbox {
     }
 }
 
+/// How extensions hear what runs are doing (`agent.run`, EXT-198): a run's message from its agent's records as it
+/// starts (None: no agent's), and where each goes.
+pub struct Tell {
+    pub who: Box<dyn Fn(i64) -> Option<wire::AgentRunRequest> + Send + Sync>,
+    pub send: Box<dyn Fn(&wire::AgentRunRequest) + Send + Sync>,
+}
+
+/// A run going here, as extensions hear of it: its message, what it's doing now, and what they last heard and when.
+struct Told {
+    run: wire::AgentRunRequest,
+    now: (String, u64),
+    heard: Option<(String, u64)>,
+    at: Option<Instant>,
+}
+
+impl Told {
+    /// What they hear now, if anything: the first at once, then a change once TELL_EVERY has passed since the last.
+    fn due(&mut self, now: Instant) -> Option<wire::AgentRunRequest> {
+        if self.heard.as_ref() == Some(&self.now) || self.at.is_some_and(|at| now.duration_since(at) < TELL_EVERY) {
+            return None;
+        }
+        (self.heard, self.at) = (Some(self.now.clone()), Some(now));
+        Some(self.message(wire::agent_run_request::State::STATE_WORKING))
+    }
+
+    fn message(&self, state: wire::agent_run_request::State) -> wire::AgentRunRequest {
+        let steps = self.now.1.min(i32::MAX as u64) as i32;
+        wire::AgentRunRequest { state: state.into(), activity: self.now.0.clone(), steps, ..self.run.clone() }
+    }
+}
+
 /// A run's activity as it goes to core: masked as its events are, ACTIVITY_MAX characters at most.
 fn doing_text(seen: &Seen, masker: &Masker) -> String {
     masker.mask(seen.activity.as_deref().unwrap_or_default()).chars().take(ACTIVITY_MAX).collect()
@@ -1211,6 +1246,9 @@ pub struct Traces {
     ready: tokio::sync::Notify,
     ws: Mutex<Option<String>>,
     going: Mutex<HashMap<i64, Arc<Going>>>,
+    tell: OnceLock<Tell>,
+    /// the runs going here, as extensions hear of them (None: no agent's)
+    told: Mutex<HashMap<i64, Option<Told>>>,
 }
 
 impl Traces {
@@ -1221,6 +1259,8 @@ impl Traces {
             ready: tokio::sync::Notify::new(),
             ws: Mutex::default(),
             going: Mutex::default(),
+            tell: OnceLock::new(),
+            told: Mutex::default(),
         })
     }
 
@@ -1228,6 +1268,35 @@ impl Traces {
     pub fn set_core(&self, core: Arc<dyn TraceCore>) {
         if self.core.set(core).is_ok() {
             self.ready.notify_waiters();
+        }
+    }
+
+    /// How extensions hear what the runs are doing (`agent.run`).
+    pub fn set_tell(&self, tell: Tell) {
+        let _ = self.tell.set(tell);
+    }
+
+    /// Extensions hear what run `run` is doing: as its trace first reads it, `doing` its newest (None: only what's
+    /// held back, once due), and as it `ended`, once.
+    fn tell(&self, run: i64, doing: Option<(String, u64)>, ended: bool) {
+        let Some(tell) = self.tell.get() else { return };
+        let due = {
+            let mut told = self.told.lock().unwrap();
+            if !ended && !told.contains_key(&run) {
+                let first = (tell.who)(run).map(|m| Told { run: m, now: Default::default(), heard: None, at: None });
+                told.insert(run, first);
+            }
+            let Some(Some(t)) = told.get_mut(&run) else { return };
+            if let Some(d) = doing {
+                t.now = d;
+            }
+            match ended {
+                true => told.remove(&run).flatten().map(|t| t.message(wire::agent_run_request::State::STATE_ENDED)),
+                false => t.due(Instant::now()),
+            }
+        };
+        if let Some(m) = due {
+            (tell.send)(&m);
         }
     }
 
@@ -1300,9 +1369,13 @@ impl Traces {
             mark.ended = true;
             write_mark(&self.logs, run, &mark);
         }
-        if let Some(g) = self.going.lock().unwrap().get(&run) {
-            g.ended.store(true, Ordering::SeqCst);
-            g.woken.notify_one();
+        let going = self.going.lock().unwrap().get(&run).cloned();
+        match going {
+            Some(g) => {
+                g.ended.store(true, Ordering::SeqCst);
+                g.woken.notify_one();
+            }
+            None => self.tell(run, None, true), // its trace stopped early: extensions still hear it ended
         }
     }
 
@@ -1335,8 +1408,11 @@ impl Traces {
         }
         let me = self.clone();
         tokio::spawn(async move {
-            me.trace(run, mark, going, spec).await;
+            me.trace(run, mark, going.clone(), spec).await;
             me.going.lock().unwrap().remove(&run);
+            if going.ended.load(Ordering::SeqCst) {
+                me.tell(run, None, true);
+            }
         });
     }
 
@@ -1364,6 +1440,7 @@ impl Traces {
                         }
                     }
                 }
+                self.tell(run, out.doing.clone(), ended);
                 let before = out.acked;
                 let sent = out.send(core.as_ref(), &ws, run, ended).await;
                 if out.acked.unwrap_or(-1) > before.unwrap_or(-1) {
@@ -2068,6 +2145,52 @@ mod tests {
             *core.0.lock().unwrap(),
             [(vec![0], None), (vec![1], reading(1)), (vec![2], None), (vec![3], reading(2))],
             "nothing said yet, then each change once"
+        );
+    }
+
+    /// `agent.run` (EXT-198): a run's start at once, a change within TELL_EVERY held back until it's past, then its
+    /// newest; the same never said twice.
+    #[test]
+    fn extensions_hear_a_runs_start_at_once_and_its_changes_15_s_apart() {
+        let t0 = Instant::now();
+        let mut told = Told { run: Default::default(), now: Default::default(), heard: None, at: None };
+        let mut due = |now: Duration, doing: (&str, u64)| {
+            told.now = (doing.0.to_string(), doing.1);
+            told.due(t0 + now).map(|m| (m.activity, m.steps))
+        };
+        assert_eq!(due(Duration::ZERO, ("", 0)), Some(("".into(), 0)), "its start");
+        assert_eq!(due(Duration::from_secs(1), ("", 0)), None, "nothing new");
+        assert_eq!(due(Duration::from_secs(5), ("Reading wake.py", 2)), None, "within 15 s: held");
+        assert_eq!(due(TELL_EVERY, ("Editing wake.py", 3)), Some(("Editing wake.py".into(), 3)), "the newest at 15 s");
+        assert_eq!(due(TELL_EVERY * 3, ("Editing wake.py", 3)), None, "said already");
+    }
+
+    /// A run's end is told once, with what it was last doing, however often it's said to end; a run of no agent's
+    /// (`who` None) is never told.
+    #[test]
+    fn extensions_hear_a_runs_end_once_and_of_a_run_of_no_agent_nothing() {
+        let traces = Traces::new(std::env::temp_dir().join(format!("mbn-told-{}", std::process::id())));
+        let heard = Arc::new(Mutex::new(vec![]));
+        let h = heard.clone();
+        traces.set_tell(Tell {
+            who: Box::new(|run| {
+                (run == 1).then(|| wire::AgentRunRequest { run: wire::run_id(run).into(), ..Default::default() })
+            }),
+            send: Box::new(move |m| h.lock().unwrap().push(wire::to_json(m))),
+        });
+        for run in [1, 2] {
+            traces.tell(run, None, false);
+            traces.tell(run, Some(("Reading wake.py".into(), 2)), false);
+            traces.tell(run, None, true);
+            traces.tell(run, None, true);
+            traces.ended(run);
+        }
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                json!({"run": {"id": "run_1"}, "state": "STATE_WORKING"}),
+                json!({"run": {"id": "run_1"}, "state": "STATE_ENDED", "activity": "Reading wake.py", "steps": 2}),
+            ]
         );
     }
 

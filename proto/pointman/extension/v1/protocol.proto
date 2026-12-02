@@ -104,6 +104,9 @@ service ExtensionProcessService {
   rpc NotesChanged(NotesChangedRequest) returns (google.protobuf.Empty);
   // Core's syncs changed (core.call GET /v1/node/syncs): read them again now, as NotesChanged.
   rpc SyncsChanged(SyncsChangedRequest) returns (google.protobuf.Empty);
+  // What a run of an agent this node wakes is doing, to an extension whose permissions have agents = true: as it
+  // starts, as its activity changes (at most once every 15 s) and once as it ends.
+  rpc AgentRun(AgentRunRequest) returns (google.protobuf.Empty);
 }
 
 // What the node answers: an extension's requests and notifications to its node. The node checks each against the
@@ -882,6 +885,26 @@ message NotesChangedRequest {}
 
 // Core's syncs changed: read them again (core.call GET /v1/node/syncs).
 message SyncsChangedRequest {}
+
+// A run of an agent this node wakes: the agent, its session and channel as AgentsSessions names them.
+message AgentRunRequest {
+  pointman.v1.MemberRef agent = 1;
+  string session_id = 2;
+  pointman.v1.RunRef run = 3;
+  // The channel of the post that woke it; unset for none.
+  optional pointman.v1.ChannelRef channel = 4;
+  State state = 5;
+  // What it's doing as core has it (the run's activity): masked, 300 characters at most.
+  string activity = 6;
+  // Its steps so far.
+  int32 steps = 7;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_WORKING = 1;
+    STATE_ENDED = 2;  // always its last
+  }
+}
 
 // ---- What an extension asks of its node
 

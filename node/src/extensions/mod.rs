@@ -93,12 +93,12 @@ pub struct AgentTool {
     pub extension: String,
 }
 use wire::{
-    agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest, BoardPostResponse, Call,
-    CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest,
-    FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest,
-    FilesPutResponse, NotesChangedRequest, OauthSharedClientResponse, OauthTokenRequest, OauthTokenResponse, OwnFile,
-    Reply, RunRef, SecretGetResponse, SecretListResponse, SessionEndedRequest, SessionPrepareRequest,
-    SyncsChangedRequest,
+    agents_join_request, AgentRunRequest, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest,
+    BoardPostResponse, Call, CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest,
+    CredentialsWaitRequest, FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse,
+    FilesPublishResponse, FilesPutRequest, FilesPutResponse, NotesChangedRequest, OauthSharedClientResponse,
+    OauthTokenRequest, OauthTokenResponse, OwnFile, Reply, RunRef, SecretGetResponse, SecretListResponse,
+    SessionEndedRequest, SessionPrepareRequest, SyncsChangedRequest,
 };
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -2569,6 +2569,19 @@ impl Extensions {
         }
     }
 
+    /// What a run of one of this node's agents is doing (`agent.run`; EXT-198): each running extension whose
+    /// permissions have agents = true is told, with the agent's both halves (as `agents.sessions`: not before its id
+    /// is known); no other ever is.
+    pub fn agent_run(&self, run: &AgentRunRequest) {
+        let Some(agent) = crate::members::member(&run.agent.name) else { return };
+        let run = AgentRunRequest { agent: agent.into(), ..run.clone() };
+        for host in self.running().into_iter().filter(|h| h.manifest.permissions.agents) {
+            if let Err(e) = host.notify(&run) {
+                debug!("{} wasn't told what run {} is doing: {e}", host.id, run.run.id);
+            }
+        }
+    }
+
     /// Tells them how a run ended, with its account's limits as Claude Code last reported them.
     pub fn session_ended(&self, info: SessionEndedRequest) {
         for host in self.session_hosts(&info.harness) {
@@ -4958,6 +4971,74 @@ for line in sys.stdin:
         // a codex run: not one of its harnesses
         let none = x.prepare_session(wire::decode(json!({"run": {"id": "run_2"}, "agent": {"name": "scene"}, "harness": "codex"})).unwrap()).await;
         assert!(none.env.is_empty() && none.account.is_none());
+        x.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `agent.run` (EXT-198) reaches only a running extension whose permissions have agents = true, its agent with both
+    /// halves; one without hears nothing.
+    #[tokio::test]
+    async fn only_an_extension_with_agents_hears_what_a_run_is_doing() {
+        let Some(py) = ["/usr/bin/python3", "/opt/homebrew/bin/python3"].into_iter().find(|p| Path::new(p).exists())
+        else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("mbn-agent-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // each writes what it hears beside itself
+        let heard = PY.replace(
+            "    elif meth == \"shutdown\":",
+            concat!(
+                "    elif meth == \"agent.run\":\n",
+                "        import os\n",
+                "        here = os.path.dirname(os.path.abspath(__file__))\n",
+                "        open(os.path.join(here, 'heard'), 'a').write(json.dumps(p) + '\\n')\n",
+                "    elif meth == \"shutdown\":",
+            ),
+        );
+        for (id, more) in [("seer", "[permissions]\nagents = true\n"), ("blind", "")] {
+            let root = dir.join("ext").join(id).join("0.1.0");
+            std::fs::create_dir_all(&root).unwrap();
+            let manifest = format!(
+                "[extension]\nid = \"{id}\"\nname = \"{id}\"\nversion = \"0.1.0\"\n\
+                 [run]\ncommand = [\"python\", \"demo.py\"]\nruntime = \"python3.12\"\n{more}"
+            );
+            std::fs::write(root.join("extension.toml"), manifest).unwrap();
+            std::fs::write(root.join("demo.py"), &heard).unwrap();
+        }
+        let x = demo_node_with(&dir, py, "");
+        let wanted = "extensions = [\"seer\", \"blind\"]\nmoved = [\"extensions\"]\n";
+        std::fs::write(dir.join("agent.toml"), wanted).unwrap();
+        assert_eq!(x.follow().await.len(), 2);
+        for id in ["seer", "blind"] {
+            let host = x.hosts.lock().unwrap().get(id).cloned().unwrap();
+            assert!(host.started(Duration::from_secs(10)).await, "{id}: {:?}", host.error());
+        }
+        crate::members::know_for_test("runner", "mem_77");
+        let run = |name: &str| AgentRunRequest {
+            agent: wire::MemberRef { name: name.into(), ..Default::default() }.into(),
+            session_id: "s-1".into(),
+            run: wire::run_id(5).into(),
+            activity: "Reading wake.py".into(),
+            steps: 3,
+            ..Default::default()
+        };
+        x.agent_run(&run("nobody-known")); // never named by half
+        x.agent_run(&run("runner"));
+        let seer = dir.join("ext/seer/0.1.0/heard");
+        for _ in 0..100 {
+            if seer.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let lines: Vec<Value> =
+            std::fs::read_to_string(&seer).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let told = json!({"agent": {"id": "mem_77", "name": "runner"}, "sessionId": "s-1", "run": {"id": "run_5"},
+                          "activity": "Reading wake.py", "steps": 3});
+        assert_eq!(lines, [told]);
+        assert!(!dir.join("ext/blind/0.1.0/heard").exists(), "no agents = true: told nothing");
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

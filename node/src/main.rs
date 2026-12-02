@@ -1353,6 +1353,12 @@ async fn run(a: RunArgs) -> Result<()> {
         // and agents.sessions the agents the waker woke (thread 6914)
         let (woken, wake_toml) = (waker.clone(), cli::setup::wake_path());
         x.set_agents(std::sync::Arc::new(move || woken.agent_sessions(&wake_toml)));
+        // and what each of their runs is doing as it goes, as core has it (agent.run; EXT-198)
+        let (woken, told) = (waker.clone(), x.clone());
+        waker.runs.traces().set_tell(traces::Tell {
+            who: Box::new(move |run| woken.agent_run(run)),
+            send: Box::new(move |m| told.agent_run(m)),
+        });
         // and agents join voice calls through it (VOICE-6), those on other machines through core (VOICE-23)
         x.set_live(call_relay.clone());
         x.set_sight(sight.clone());
