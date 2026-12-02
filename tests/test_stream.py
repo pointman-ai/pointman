@@ -5,6 +5,7 @@ standard JSON; the tests give and read them as the relays' dicts (tests/stream_w
 import time
 from contextlib import contextmanager
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -347,6 +348,23 @@ def test_an_app_gets_events_live_and_makes_calls(core):
     with connect(c, james, {**APP, "after": cursor}) as (ws, welcome):
         gap = ws.receive_json()
         assert gap["t"] == "gap" and gap["cursor"] == welcome["cursor"]
+
+
+def test_an_apps_call_the_rust_core_answers_comes_back_as_its_answer(core, monkeypatch):
+    # a call rust-calls names goes to the Rust core as over HTTPS (MB-1027); the rest stay here
+    from messageboard.typed import rust
+
+    async def relay(method, path, query, headers, content):
+        if path != "/v1/me":
+            return None
+        assert headers["authorization"] == core["james"]["Authorization"]
+        return httpx.Response(200, json={"me": {"handle": "from-rust"}}, headers={"x-pointman-core": "rust"})
+    monkeypatch.setattr(rust, "relay", relay)
+    with connect(core["c"], core["james"], APP) as (ws, _):
+        ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
+        assert replies(ws, 1)[1]["body"]["me"]["handle"] == "from-rust"
+        ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/workspaces/ws_1/nodes"})
+        assert "nodes" in replies(ws, 1)[2]["body"]
 
 
 def test_an_open_app_keeps_its_person_seen_and_a_closed_one_stops(core, monkeypatch):

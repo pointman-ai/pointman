@@ -25,7 +25,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from ..typed import jsonout
+from ..typed import jsonout, rust
 from ..typed import stream as wire
 from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, node_streams, numbers, otel,
                panes, person_config, terminals)
@@ -511,6 +511,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         conn_id = secrets.token_hex(6)
         # calls answer as if they'd come to the address the node connected to, so links in tool text
         # say james.pointman.network, not this process's internal one
+        client = {"x-forwarded-for": ws.headers["x-forwarded-for"]} if ws.headers.get("x-forwarded-for") else {}
         origin = {"x-forwarded-proto": ws.headers.get("x-forwarded-proto") or ("https" if ws.url.scheme == "wss" else "http"),
                   "x-forwarded-host": ws.headers.get("x-forwarded-host") or ws.headers.get("host") or "localhost"}
         send_lock = asyncio.Lock()
@@ -593,9 +594,11 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 content = call.body.encode()           # its JSON text, byte for byte
                 headers.setdefault("content-type", "application/json")
             query = jsonout.as_json(call.query) if call.HasField("query") else None
+            core = ""                                  # which core answered, for the count (MB-1027)
             try:
-                resp = await inner.request(method, path, params=query or None, headers=headers, content=content)
-                raw = resp.content
+                resp = await rust.relay(method, path, query, headers | client, content) or \
+                    await inner.request(method, path, params=query or None, headers=headers, content=content)
+                raw, core = resp.content, resp.headers.get("x-pointman-core", "")
                 if len(raw) > MAX_REPLY:
                     status, body = 413, json.dumps({"detail": f"the answer is {len(raw):,} bytes; fetch it over HTTPS"})
                 else:
@@ -609,7 +612,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             await send(wire.Frame(reply=reply))
             took = time.perf_counter() - t0
             otel.stream_call("node" if vouch else "app", method, status, took)
-            log.info("stream: %s %s %s %d %.0f ms", name, method, path, status, took * 1000)
+            log.info("stream: %s %s %s %d %.0f ms %s", name, method, path, status, took * 1000, core)
 
         if not is_node(p):
             await serve_app(ws, p, hello, conn_id, send, run_call, calls, gone)

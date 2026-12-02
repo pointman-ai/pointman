@@ -134,6 +134,8 @@ async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
         _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
     call = _client.build_request(door["http"], f"{path}?{q}" if reads and q else path, content=body or None,
                                  headers=sent)
+    if call.url.raw_path.split(b"?")[0].decode() != path:
+        return None                       # httpx would send another path (a `..` value): only the path rust-calls named
     call.headers["x-mb-as"] = signature(core.derive("x-mb-as/v1"), token, member_id, door["http"],
                                         call.url.raw_path.decode(), body, int(time.time()))   # path and query, as sent
     try:
@@ -168,3 +170,33 @@ async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
     raise ToolError(said(v1_common.ApiError(r.status_code, error.get("code") or "", error.get("message") or
                                             f"the Rust core answered {r.status_code}",
                                             more={k: v for k, v in error.items() if k not in ("code", "message")})))
+
+
+async def relay(method: str, path: str, query: dict | None, headers: dict, content: bytes | None):
+    """A call that came over the stream (an app's, or a node's own), sent to the Rust core when rust-calls names it, as
+    Caddy would send it over HTTPS (MB-1027): the caller's own token, no X-MB-As. The Rust core's answer, or None when
+    this core should run it: off, not named, never sent (a refused connection), or a read that failed on the way.
+    A write cut off on the way is a 502, never run twice."""
+    global _client
+    url = env("RUST_URL")
+    if not url or not routed(method, path):
+        return None
+    if _client is None:
+        _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
+    sent = {k: v for k, v in headers.items() if k != "x-mb-as"}
+    call = _client.build_request(method, path, params=query or None, headers=sent, content=content)
+    if call.url.raw_path.split(b"?")[0].decode() != path:
+        return None                       # httpx would send another path (`..`, `.`): only the path rust-calls named goes
+    try:
+        r = await _client.send(call)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+        log.warning("rust core: %s %s stream ran in Python: %s", method, path, type(e).__name__)
+        return None
+    except httpx.HTTPError as e:
+        if method == "GET":
+            log.warning("rust core: %s %s stream ran in Python: %s", method, path, type(e).__name__)
+            return None
+        log.warning("rust core: %s %s stream tool error: %s", method, path, type(e).__name__)
+        return httpx.Response(502, json={"error": {"code": "unavailable", "message": "the Rust core didn't finish "
+                                                   "answering, and may have done it: look before trying again"}})
+    return r                      # (what only Python answers, the Rust core passes to it itself: an unsigned call)

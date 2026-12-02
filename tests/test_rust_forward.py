@@ -40,6 +40,20 @@ def test_the_calls_it_sends_are_rust_calls_own(tmp_path, monkeypatch):
     assert not rust.routed("POST", "/v1/workspaces/ws_1/jobs")
 
 
+def test_an_agents_call_whose_path_httpx_would_rewrite_runs_here(tmp_path, monkeypatch):
+    import anyio
+    calls = tmp_path / "rust-calls"
+    calls.write_text('"~^GET /v1/workspaces/[^/]+/jobs/[^/]+$" yes\n')
+    monkeypatch.setenv("MB_RUST_CALLS", str(calls))
+    monkeypatch.setenv("MB_RUST_URL", "http://rust")
+    monkeypatch.setattr(rust, "_client", httpx.AsyncClient(base_url="http://rust", transport=httpx.MockTransport(
+        lambda r: pytest.fail(f"sent {r.url}"))))
+    from pointman.v1 import jobs_service_pb2 as jobs
+    req = jobs.GetJobRequest(workspace={"id": "ws_1"}, job={"id": ".."})
+    door = {"http": "GET", "path": "/v1/workspaces/{workspace.id}/jobs/{job.id}", "mcp": "get_job"}
+    assert anyio.run(rust.send, None, {"authorization": "Bearer t"}, door, req, jobs.GetJobResponse, 7) is None
+
+
 def test_a_reads_query_is_an_apps():
     from pointman.v1 import jobs_service_pb2 as jobs
     door = {"path": "/v1/workspaces/{workspace.id}/jobs"}
@@ -173,3 +187,39 @@ def test_only_the_board_claims_an_agent(env):  # noqa: F811
     r = c.post("/v1/workspaces/ws_1/jobs", headers={**scene, "X-MB-As": "1.1.00"},
                json={"job": {"kind": "node_ping", "machine": {"name": "studio"}}})
     assert r.status_code in (401, 403) and "X-MB-As" in r.text, r.text
+
+
+@pytest.mark.parametrize("method, fails, ran_here, status", [
+    ("GET", None, False, 200),                              # named: the Rust core's answer
+    ("POST", httpx.ConnectError("refused"), True, None),    # never sent: this core runs it
+    ("GET", httpx.ReadTimeout("slow"), True, None),         # a read that failed on the way: this core runs it
+    ("POST", httpx.ReadTimeout("slow"), False, 502),        # a write cut off: never run twice
+])
+def test_a_stream_call_goes_to_the_rust_core_as_over_https(tmp_path, monkeypatch, method, fails, ran_here, status):
+    import anyio
+    calls = tmp_path / "rust-calls"
+    calls.write_text(f'"~^{method} /v1/me$" yes\n')
+    monkeypatch.setenv("MB_RUST_CALLS", str(calls))
+    monkeypatch.setenv("MB_RUST_URL", "http://rust")
+    seen = []
+
+    def answer(request):
+        seen.append(request)
+        if fails is not None:
+            raise fails
+        return httpx.Response(200, json={"me": {"handle": "james"}}, headers={"x-pointman-core": "rust"})
+    monkeypatch.setattr(rust, "_client", httpx.AsyncClient(base_url="http://rust", transport=httpx.MockTransport(answer)))
+    got = anyio.run(rust.relay, method, "/v1/me", {"n": 1}, {"authorization": "Bearer t", "x-mb-as": "forged"}, None)
+    assert (got is None) == ran_here and (got is None or got.status_code == status)
+    assert seen[0].headers["authorization"] == "Bearer t" and "x-mb-as" not in seen[0].headers   # its own token only
+    assert seen[0].url.query == b"n=1"
+    # a path rust-calls names as text, but that httpx would send as another (`..`, `.` filling a free segment): never sent
+    calls.write_text(f'"~^{method} /v1/workspaces/[^/]+/runs/[^/]+/events$" yes\n')
+    import os
+    os.utime(calls, (2, 2))
+    for odd in ("/v1/workspaces/../runs/../events", "/v1/workspaces/./runs/r1/events"):
+        assert rust.routed(method, odd)
+        assert anyio.run(rust.relay, method, odd, None, {}, None) is None and len(seen) == 1, odd
+    calls.write_text("")                                    # not named: never sent
+    os.utime(calls, (1, 1))
+    assert anyio.run(rust.relay, method, "/v1/me", None, {}, None) is None and len(seen) == 1
