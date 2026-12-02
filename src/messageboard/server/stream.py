@@ -511,6 +511,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         conn_id = secrets.token_hex(6)
         # calls answer as if they'd come to the address the node connected to, so links in tool text
         # say james.pointman.network, not this process's internal one
+        client = {"x-forwarded-for": ws.headers["x-forwarded-for"]} if ws.headers.get("x-forwarded-for") else {}
         origin = {"x-forwarded-proto": ws.headers.get("x-forwarded-proto") or ("https" if ws.url.scheme == "wss" else "http"),
                   "x-forwarded-host": ws.headers.get("x-forwarded-host") or ws.headers.get("host") or "localhost"}
         send_lock = asyncio.Lock()
@@ -595,7 +596,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             query = jsonout.as_json(call.query) if call.HasField("query") else None
             core = ""                                  # which core answered, for the count (MB-1027)
             try:
-                resp = await rust.relay(method, path, query, headers, content) or \
+                resp = await rust.relay(method, path, query, headers | client, content) or \
                     await inner.request(method, path, params=query or None, headers=headers, content=content)
                 raw, core = resp.content, resp.headers.get("x-pointman-core", "")
                 if len(raw) > MAX_REPLY:

@@ -199,7 +199,13 @@ def test_a_stream_call_goes_to_the_rust_core_as_over_https(tmp_path, monkeypatch
     assert (got is None) == ran_here and (got is None or got.status_code == status)
     assert seen[0].headers["authorization"] == "Bearer t" and "x-mb-as" not in seen[0].headers   # its own token only
     assert seen[0].url.query == b"n=1"
-    calls.write_text("")                                    # not named: never sent
+    # a path rust-calls names as text, but that httpx would send as another (`..`, `.` filling a free segment): never sent
+    calls.write_text(f'"~^{method} /v1/workspaces/[^/]+/runs/[^/]+/events$" yes\n')
     import os
+    os.utime(calls, (2, 2))
+    for odd in ("/v1/workspaces/../runs/../events", "/v1/workspaces/./runs/r1/events"):
+        assert rust.routed(method, odd)
+        assert anyio.run(rust.relay, method, odd, None, {}, None) is None and len(seen) == 1, odd
+    calls.write_text("")                                    # not named: never sent
     os.utime(calls, (1, 1))
     assert anyio.run(rust.relay, method, "/v1/me", None, {}, None) is None and len(seen) == 1

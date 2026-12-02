@@ -182,8 +182,11 @@ async def relay(method: str, path: str, query: dict | None, headers: dict, conte
     if _client is None:
         _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
     sent = {k: v for k, v in headers.items() if k != "x-mb-as"}
+    call = _client.build_request(method, path, params=query or None, headers=sent, content=content)
+    if call.url.raw_path.split(b"?")[0].decode() != path:
+        return None                       # httpx would send another path (`..`, `.`): only the path rust-calls named goes
     try:
-        r = await _client.request(method, path, params=query or None, headers=sent, content=content)
+        r = await _client.send(call)
     except (httpx.ConnectError, httpx.ConnectTimeout) as e:
         log.warning("rust core: %s %s stream ran in Python: %s", method, path, type(e).__name__)
         return None
