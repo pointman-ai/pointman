@@ -450,13 +450,15 @@ fn person_of(m: Option<&MemberRef>) -> String {
 /// `codex`…, for an extension that credits or tunes for it: the github extension's co-author, EXT-148). A resident
 /// session's environment can't change after it starts, so that file is what it reads for the person of the turn it's
 /// in: written at every wake and prompt (`Waker::note_person`); its harness never changes. Every place a run or session
-/// is started takes all four from here.
-fn run_ids(w: &Wake, state_dir: &Path) -> [(String, String); 4] {
+/// is started takes all of them from here. `SPACESHEEP_AGENT_NAME` is the name a Spacesheep page shows for the agent
+/// in place of its harness's (the CLI sends it with each call): Pointman's, not "Claude Code".
+fn run_ids(w: &Wake, state_dir: &Path) -> [(String, String); 5] {
     [
         ("MB_RUN_ID".to_string(), w.run_id.to_string()),
         ("MB_RUN_PERSON".to_string(), w.person.clone()),
         ("MB_RUN_PERSON_FILE".to_string(), person_file(state_dir, &w.handle).to_string_lossy().into_owned()),
         ("MB_RUN_HARNESS".to_string(), w.harness.clone()),
+        ("SPACESHEEP_AGENT_NAME".to_string(), "Pointman".to_string()),
     ]
 }
 
@@ -3246,6 +3248,8 @@ mod tests {
         // its harness, whoever started it (EXT-148)
         assert_eq!((james["MB_RUN_HARNESS"].as_str(), none["MB_RUN_HARNESS"].as_str()), ("claude", "claude"));
         assert_eq!(env(with("harness", json!("codex")))["MB_RUN_HARNESS"], "codex");
+        // the name a Spacesheep page shows for it, whatever its harness
+        assert_eq!(env(with("harness", json!("codex")))["SPACESHEEP_AGENT_NAME"], "Pointman");
     }
 
     #[tokio::test]

@@ -171,7 +171,8 @@
         "OPENAI_API_KEY": null,
         "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "POINTMAN_CODEX_SESSION": null,
-        "POINTMAN_VIEW": "off"
+        "POINTMAN_VIEW": "off",
+        "SPACESHEEP_AGENT_NAME": "Pointman"
       },
       "harness": "claude"
     }
