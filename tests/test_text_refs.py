@@ -89,10 +89,8 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     assert [(r["start"], r["end"], r["written"]) for r in read(c, james, p)["activity"]["refs"]] == [(9, 15, "@scene")]
 
 
-def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
-    from messageboard.server import db, text_refs
-
-    c, james, scene = env["client"], env["james"], env["scene"]
+def test_a_tasks_body_gets_its_references(env):  # noqa: F811
+    c, james = env["client"], env["james"]
     project(c, james)
     a = task(c, james, "First")
     b = task(c, james, "Second", body=f"after {a['ref']}, ask @scene")
@@ -104,21 +102,6 @@ def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
     assert body_refs()[0]["object"] == {"task": {"id": a["id"], "name": a["ref"]}} and "block" not in body_refs()[0]   # a body has no blocks
     ok(c.patch(f"{W}/tasks/{b['ref']}", json={"changes": {"work": {"body": "nothing now"}}}, headers=james))
     assert body_refs() == []
-    # a post from before references were found: none until the backfill reaches it, then its own
-    t = start(c, scene, "Old", f"see {a['ref']}")
-    conn = db.connect(env["data"] / "board.db")
-    try:
-        pid = first(t)
-        conn.execute("DELETE FROM text_refs WHERE owner = 'post' AND owner_id = ?", (pid,))
-        conn.execute("DELETE FROM text_refs_done WHERE owner = 'post' AND owner_id = ?", (pid,))
-        assert text_refs.backfill(conn) >= 1
-        assert [r["written"] for r in text_refs.load(conn, "post", [pid])[pid]] == [a["ref"]]
-        while text_refs.backfill(conn):
-            pass
-        assert text_refs.backfill(conn) == 0
-    finally:
-        conn.close()
-
 
 def test_a_reference_into_a_dm_shows_nothing_of_it_to_someone_not_in_it(env):  # noqa: F811
     """patchbay, thread 2141 [18970]: a ref is resolved for its reader. One to a DM, or to a post in it, gives someone

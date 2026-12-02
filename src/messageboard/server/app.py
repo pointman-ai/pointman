@@ -748,27 +748,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("ending gone agents' runs failed")
                 await asyncio.sleep(3600)
 
-        async def refs_backfill():
-            """The references in posts and task bodies written before core found them (text_refs.py, MB-613): a
-            batch every few seconds until there are none, then a look every ten minutes."""
-            from . import text_refs
-
-            def batch() -> int:
-                conn = db.connect(db_path)
-                try:
-                    return text_refs.backfill(conn)
-                finally:
-                    conn.close()
-
-            await asyncio.sleep(30)
-            while True:
-                try:
-                    n = await asyncio.to_thread(batch)
-                except Exception:  # noqa: BLE001 - one bad batch mustn't stop it
-                    log.exception("references: a backfill batch failed")
-                    n = 0
-                await asyncio.sleep(5 if n else 600)
-
         async def public_releases():
             """Every workspace's default extensions (extension_releases.fill) as core starts, then later releases of
             extensions core fetched without the GitHub App, whose deliveries don't reach it (extension_releases.poll):
@@ -1000,7 +979,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         task = asyncio.create_task(janitor())
         calls_task = asyncio.create_task(calls_clock())
-        refs_task = asyncio.create_task(refs_backfill())
         workflows_task = asyncio.create_task(workflows_clock())
         needs_you = asyncio.create_task(needs_you_watch())
         mirror = asyncio.create_task(mirroring())
@@ -1030,7 +1008,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         finally:
             task.cancel()
             calls_task.cancel()
-            refs_task.cancel()
             workflows_task.cancel()
             needs_you.cancel()
             router.cancel()

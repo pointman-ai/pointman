@@ -450,8 +450,7 @@ first post `thread_for` makes.
 - **Named in its text, too** (MB-618; James, thread 1018 [19146]): a post is also about every item its
   text names (`PFE-12`, `pointman://item/PFE-12`), as core finds them when it's written or edited
   ([references.md](references.md), "Refs in text"). A post that carries an item and names it is about it
-  once. Text only names items of its own workspace, so of its poster's. Older posts count once the
-  backfill has read them.
+  once. Text only names items of its own workspace, so of its poster's.
 - **On a post:** `PostOut.item` and `ThreadOut.item` (the first post's) are `{id, ref, title, state,
   category}`, or null. `PostOut.items` is every item the post is about, once each: `item` first, then those
   its text names in the order written. The typed `Post` has the same as `item` and `links` (with pages outside Pointman, EXT-83).
