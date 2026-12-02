@@ -2,9 +2,13 @@
 to the app streams whose traces_held names the run or its channel, never to a long poll. Each text is cut to 2 KB, and
 withheld from those who don't read the run's words."""
 
+import pytest
+
 from tests.test_terminals import event, next_of, stream
 from tests.test_traces import RUN, WS, append, core, ok, run  # noqa: F401  (core: a fixture)
 from tests.test_video_panes import APP
+
+pytestmark = pytest.mark.both_cores     # the Rust core answers some of these calls (tests/both_cores.py)
 
 
 def held(ws, runs=(), channels=()) -> None:

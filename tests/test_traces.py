@@ -21,6 +21,8 @@ from tests import fake_waker
 from tests.test_server import make_token
 from tests.test_terminals import device
 
+pytestmark = pytest.mark.both_cores     # the Rust core answers some of these calls (tests/both_cores.py)
+
 WS = "/v1/workspaces/ws_1"
 FIXTURES = Path(__file__).parent / "fixtures" / "traces"
 EXPECTED = json.loads((FIXTURES / "waterfalls.json").read_text())

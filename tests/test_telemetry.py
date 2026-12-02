@@ -13,6 +13,8 @@ from tests.test_server import make_token
 
 W = "/v1/workspaces/ws_1"
 
+pytestmark = pytest.mark.both_cores     # the Rust core answers some of these calls (tests/both_cores.py)
+
 
 def test_machines_report_their_vital_signs_and_the_layout_arranges_the_panels(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")

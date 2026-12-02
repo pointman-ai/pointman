@@ -6,6 +6,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod at_work;
+pub mod auditlog;
 pub mod auth;
 pub mod config;
 pub mod devices;
@@ -26,6 +27,8 @@ mod python;
 pub mod refs;
 mod schema;
 pub mod themes;
+pub mod traces;
+pub mod usage;
 pub mod workspace;
 pub mod workspaces;
 
@@ -106,6 +109,15 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("DeviceService", "LeaveDevice", |c, r| Box::pin(devices::leave_device(c, r))),
     ("AppService", "ListApps", |c, r| Box::pin(devices::list_apps(c, r))),
     ("AppService", "DeleteApp", |c, r| Box::pin(devices::delete_app(c, r))),
+    // TraceService's run events (traces.rs), TimingService, TelemetryLayoutService and TelemetryEventService
+    // (usage.rs), AuditEventService (auditlog.rs)
+    ("TraceService", "ListRunEvents", |c, r| Box::pin(traces::list_run_events(c, r))),
+    ("TraceService", "AppendRunEvents", |c, r| Box::pin(traces::append_run_events(c, r))),
+    ("TraceService", "AttachRunLog", |c, r| Box::pin(traces::attach_run_log(c, r))),
+    ("TimingService", "RecordTimings", |c, r| Box::pin(usage::record_timings(c, r))),
+    ("TelemetryLayoutService", "UpdateTelemetryLayout", |c, r| Box::pin(usage::update_telemetry_layout(c, r))),
+    ("TelemetryEventService", "ListTelemetryEvents", |c, r| Box::pin(usage::list_telemetry_events(c, r))),
+    ("AuditEventService", "ListAuditEvents", |c, r| Box::pin(auditlog::list_audit_events(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -280,6 +292,45 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &["member_id", "workspace_id", "device_id", "version", "layout", "updated_at", "updated_by", "unclaimed"],
     ),
     ("terminals", &["token_id", "closed_at"]),
+    // TraceService's run events (traces.rs), TimingService, TelemetryLayoutService and TelemetryEventService
+    // (usage.rs), AuditEventService (auditlog.rs)
+    ("agent_runs", &["id", "member_id", "channel_id", "status", "machine_id", "activity", "steps", "activity_at"]),
+    (
+        "run_events",
+        &[
+            "run_id",
+            "seq",
+            "at",
+            "kind",
+            "model",
+            "tool",
+            "call",
+            "parent_call",
+            "request",
+            "text",
+            "cut",
+            "error",
+            "tokens_in",
+            "tokens_out",
+            "tokens_cached",
+            "cost_usd",
+            "ms",
+            "channel_id",
+        ],
+    ),
+    ("run_event_batches", &["event_id", "run_id", "first_seq", "last_seq"]),
+    ("run_logs", &["run_id", "blob", "bytes", "attached_at"]),
+    ("events", &["id", "at", "workspace_id", "channel_id", "kind", "subject"]),
+    ("blobs", &["sha256", "size", "held_on"]),
+    ("workspace_blobs", &["workspace_id", "sha256"]),
+    ("agent_settings", &["machine_id"]),
+    ("members", &["created_at", "machine_id", "cwd"]),
+    ("audit", &["id"]),
+    (
+        "app_timings",
+        &["workspace_id", "member_id", "device", "app", "build", "name", "ms", "origin", "detail", "at", "received_at"],
+    ),
+    ("telemetry_layouts", &["id", "panels", "updated_at", "updated_by"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).

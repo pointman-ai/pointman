@@ -11,6 +11,8 @@ from tests.test_server import make_token
 from tests.test_terminals import core  # noqa: F401  (a fixture: james the owner, on a device; editor; scene; mac)
 from tests.test_v1 import ok
 
+pytestmark = pytest.mark.both_cores     # the Rust core answers some of these calls (tests/both_cores.py)
+
 NEXT = "/v1"
 WS = f"{NEXT}/workspaces/ws_1"
 

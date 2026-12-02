@@ -77,7 +77,13 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   over), signing out an app with terminals open (Python's streams close them), and a signed payload serde reads
   otherwise than `json.loads`. Closing a visit from a search whose words aren't ASCII (search.py keys them with
   Unicode's `\w`), a page's `after` in digits past ASCII, and PublishDocs before the board's owner is a member
-  (db.owner_member makes one).
+  (db.owner_member makes one). Run events, timings, the telemetry layout and its events, and the audit: a run's log
+  attached in place of another (Python drops the old one's bytes from storage), a layout naming a panel that isn't
+  the board's own (extensions' panels are in Python's registry), a run's words read when the board has no owner yet
+  (Python makes one), an audit target that's a workspace or a secret (only Python's refs fill name them) or a detail
+  a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
+  where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
+  text Python doesn't clean.
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
