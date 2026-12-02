@@ -12,7 +12,7 @@ from pointman.v1 import common_pb2, usage_pb2, usage_service_pb2
 from ..server.v1 import usage as v1_usage
 from .blocks import chart_pb
 from .routes import Call
-from .v1bits import link, checked, duration, members, page, seconds, stamp, value
+from .v1bits import link, checked, duration, members, seconds, stamp, value
 
 Usage, Telemetry = usage_pb2.Usage, usage_pb2.Telemetry
 SIZES = {"small": usage_pb2.PANEL_SIZE_SMALL, "medium": usage_pb2.PANEL_SIZE_MEDIUM, "full": usage_pb2.PANEL_SIZE_FULL}
@@ -131,27 +131,7 @@ def RecordTimings(req: usage_service_pb2.RecordTimingsRequest, x: Call) -> usage
     return usage_service_pb2.RecordTimingsResponse()
 
 
-def ListTimings(req: usage_service_pb2.ListTimingsRequest, x: Call) -> usage_service_pb2.ListTimingsResponse:
-    after, limit = page(req.page, 500, 5000)
-    got = v1_usage.list_timings(req.name if req.HasField("name") else None,
-                                at_text(req.since) if req.HasField("since") else None, after, limit,
-                                w=x.w, p=x.p, c=x.c)
-    ids, summaries = members(x.c, [t.member for t in got.items])
-    out = usage_service_pb2.ListTimingsResponse(linked=common_pb2.Linked(members=summaries))
-    for t in got.items:
-        timing = out.timings.add(id=t.id, name=t.name, took=duration(t.ms / 1000),
-                                 detail=t.detail or "", at=stamp(t.at), device=t.device, build=t.build,
-                                 app=value(usage_pb2.TimingApp, t.app, "TIMING_APP_"))
-        if t.from_ is not None:
-            timing.origin = t.from_
-        if t.member in ids:
-            timing.member.CopyFrom(ids[t.member])
-    if got.next:
-        out.page.next = got.next
-    return link(x, out)
-
-
 IMPLS = {"UsageService.GetUsage": GetUsage, "TelemetryService.GetTelemetry": GetTelemetry,
          "TelemetryLayoutService.UpdateTelemetryLayout": UpdateTelemetryLayout,
          "TelemetryEventService.ListTelemetryEvents": ListTelemetryEvents,
-         "TimingService.RecordTimings": RecordTimings, "TimingService.ListTimings": ListTimings}
+         "TimingService.RecordTimings": RecordTimings}

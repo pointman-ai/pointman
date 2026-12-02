@@ -25,11 +25,10 @@ _sym_db = _symbol_database.Default()
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from google.protobuf import struct_pb2 as google_dot_protobuf_dot_struct__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
-from google.type import date_pb2 as google_dot_type_dot_date__pb2
 from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1cpointman/v1/workspaces.proto\x12\x0bpointman.v1\x1a\x19google/api/resource.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16google/type/date.proto\x1a\x16pointman/v1/refs.proto\"\xe2\x04\n\x0fWorkspaceStatus\x12\x0f\n\x07version\x18\x01 \x01(\t\x12\x0b\n\x03\x61pi\x18\x02 \x01(\t\x12\x35\n\x07storage\x18\x03 \x01(\x0e\x32$.pointman.v1.WorkspaceStatus.Storage\x12\x37\n\x08\x64\x61tabase\x18\x04 \x01(\x0e\x32%.pointman.v1.WorkspaceStatus.Database\x12(\n\x04time\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x33\n\x06\x63ounts\x18\x06 \x01(\x0b\x32#.pointman.v1.WorkspaceStatus.Counts\x1a\x66\n\x06\x43ounts\x12\r\n\x05\x66iles\x18\x01 \x01(\x05\x12\x10\n\x08versions\x18\x02 \x01(\x05\x12\x12\n\nopen_notes\x18\x03 \x01(\x05\x12\x11\n\topen_jobs\x18\x04 \x01(\x05\x12\x14\n\x0c\x62ytes_stored\x18\x05 \x01(\x03\"E\n\x07Storage\x12\x17\n\x13STORAGE_UNSPECIFIED\x10\x00\x12\x11\n\rSTORAGE_LOCAL\x10\x01\x12\x0e\n\nSTORAGE_S3\x10\x02\"P\n\x08\x44\x61tabase\x12\x18\n\x14\x44\x41TABASE_UNSPECIFIED\x10\x00\x12\x13\n\x0f\x44\x41TABASE_SQLITE\x10\x01\x12\x15\n\x11\x44\x41TABASE_POSTGRES\x10\x02:a\xea\x41^\n\x1bpointman.ai/WorkspaceStatus\x12\x1dworkspaces/{workspace}/status*\x0fworkspaceStatus2\x0fworkspaceStatus\"\xc1\x03\n\x07Profile\x12&\n\x06member\x18\x01 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12\r\n\x05posts\x18\x02 \x01(\x05\x12\x36\n\rfirst_post_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\x35\n\x0clast_post_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12\x33\n\x08\x63hannels\x18\x06 \x03(\x0b\x32!.pointman.v1.Profile.ChannelPosts\x12\x15\n\rchannels_made\x18\x07 \x01(\x05\x1aG\n\x0c\x43hannelPosts\x12(\n\x07\x63hannel\x18\x01 \x01(\x0b\x32\x17.pointman.v1.ChannelRef\x12\r\n\x05posts\x18\x02 \x01(\x05:I\xea\x41\x46\n\x13pointman.ai/Profile\x12/workspaces/{workspace}/members/{member}/profileB\x10\n\x0e_first_post_atB\x0f\n\r_last_post_atJ\x04\x08\x03\x10\x04R\x07threads\"\x80\x02\n\x07\x41piCall\x12\x1e\n\x03\x64\x61y\x18\x01 \x01(\x0b\x32\x11.google.type.Date\x12\x0e\n\x06method\x18\x02 \x01(\t\x12\r\n\x05route\x18\x03 \x01(\t\x12\x0e\n\x06\x63\x61ller\x18\x04 \x01(\t\x12$\n\x04kind\x18\x05 \x01(\x0e\x32\x16.pointman.v1.TokenKind\x12\r\n\x05\x63ount\x18\x06 \x01(\x05\x12+\n\x07last_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.Timestamp:D\xea\x41\x41\n\x13pointman.ai/ApiCall\x12*workspaces/{workspace}/apiCalls/{api_call}\"\xec\x02\n\nAuditEvent\x12&\n\x02\x61t\x18\x01 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\'\n\x02\x62y\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x12\'\n\x07\x62y_kind\x18\x03 \x01(\x0e\x32\x16.pointman.v1.TokenKind\x12%\n\x03\x61pp\x18\x04 \x01(\x0b\x32\x13.pointman.v1.AppRefH\x01\x88\x01\x01\x12\x0e\n\x06\x61\x63tion\x18\x05 \x01(\t\x12&\n\x06target\x18\x06 \x01(\x0b\x32\x16.pointman.v1.ObjectRef\x12\'\n\x06\x64\x65tail\x18\x07 \x01(\x0b\x32\x17.google.protobuf.Struct:M\xea\x41J\n\x16pointman.ai/AuditEvent\x12\x30workspaces/{workspace}/auditEvents/{audit_event}B\x05\n\x03_byB\x06\n\x04_app*{\n\tTokenKind\x12\x1a\n\x16TOKEN_KIND_UNSPECIFIED\x10\x00\x12\x12\n\x0eTOKEN_KIND_APP\x10\x01\x12\x13\n\x0fTOKEN_KIND_NODE\x10\x02\x12\x14\n\x10TOKEN_KIND_AGENT\x10\x03\x12\x13\n\x0fTOKEN_KIND_READ\x10\x04\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1cpointman/v1/workspaces.proto\x12\x0bpointman.v1\x1a\x19google/api/resource.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\xe2\x04\n\x0fWorkspaceStatus\x12\x0f\n\x07version\x18\x01 \x01(\t\x12\x0b\n\x03\x61pi\x18\x02 \x01(\t\x12\x35\n\x07storage\x18\x03 \x01(\x0e\x32$.pointman.v1.WorkspaceStatus.Storage\x12\x37\n\x08\x64\x61tabase\x18\x04 \x01(\x0e\x32%.pointman.v1.WorkspaceStatus.Database\x12(\n\x04time\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x33\n\x06\x63ounts\x18\x06 \x01(\x0b\x32#.pointman.v1.WorkspaceStatus.Counts\x1a\x66\n\x06\x43ounts\x12\r\n\x05\x66iles\x18\x01 \x01(\x05\x12\x10\n\x08versions\x18\x02 \x01(\x05\x12\x12\n\nopen_notes\x18\x03 \x01(\x05\x12\x11\n\topen_jobs\x18\x04 \x01(\x05\x12\x14\n\x0c\x62ytes_stored\x18\x05 \x01(\x03\"E\n\x07Storage\x12\x17\n\x13STORAGE_UNSPECIFIED\x10\x00\x12\x11\n\rSTORAGE_LOCAL\x10\x01\x12\x0e\n\nSTORAGE_S3\x10\x02\"P\n\x08\x44\x61tabase\x12\x18\n\x14\x44\x41TABASE_UNSPECIFIED\x10\x00\x12\x13\n\x0f\x44\x41TABASE_SQLITE\x10\x01\x12\x15\n\x11\x44\x41TABASE_POSTGRES\x10\x02:a\xea\x41^\n\x1bpointman.ai/WorkspaceStatus\x12\x1dworkspaces/{workspace}/status*\x0fworkspaceStatus2\x0fworkspaceStatus\"\xc1\x03\n\x07Profile\x12&\n\x06member\x18\x01 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12\r\n\x05posts\x18\x02 \x01(\x05\x12\x36\n\rfirst_post_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\x35\n\x0clast_post_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12\x33\n\x08\x63hannels\x18\x06 \x03(\x0b\x32!.pointman.v1.Profile.ChannelPosts\x12\x15\n\rchannels_made\x18\x07 \x01(\x05\x1aG\n\x0c\x43hannelPosts\x12(\n\x07\x63hannel\x18\x01 \x01(\x0b\x32\x17.pointman.v1.ChannelRef\x12\r\n\x05posts\x18\x02 \x01(\x05:I\xea\x41\x46\n\x13pointman.ai/Profile\x12/workspaces/{workspace}/members/{member}/profileB\x10\n\x0e_first_post_atB\x0f\n\r_last_post_atJ\x04\x08\x03\x10\x04R\x07threads\"\xec\x02\n\nAuditEvent\x12&\n\x02\x61t\x18\x01 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\'\n\x02\x62y\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x12\'\n\x07\x62y_kind\x18\x03 \x01(\x0e\x32\x16.pointman.v1.TokenKind\x12%\n\x03\x61pp\x18\x04 \x01(\x0b\x32\x13.pointman.v1.AppRefH\x01\x88\x01\x01\x12\x0e\n\x06\x61\x63tion\x18\x05 \x01(\t\x12&\n\x06target\x18\x06 \x01(\x0b\x32\x16.pointman.v1.ObjectRef\x12\'\n\x06\x64\x65tail\x18\x07 \x01(\x0b\x32\x17.google.protobuf.Struct:M\xea\x41J\n\x16pointman.ai/AuditEvent\x12\x30workspaces/{workspace}/auditEvents/{audit_event}B\x05\n\x03_byB\x06\n\x04_app*{\n\tTokenKind\x12\x1a\n\x16TOKEN_KIND_UNSPECIFIED\x10\x00\x12\x12\n\x0eTOKEN_KIND_APP\x10\x01\x12\x13\n\x0fTOKEN_KIND_NODE\x10\x02\x12\x14\n\x10TOKEN_KIND_AGENT\x10\x03\x12\x13\n\x0fTOKEN_KIND_READ\x10\x04\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -40,26 +39,22 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_WORKSPACESTATUS']._serialized_options = b'\352A^\n\033pointman.ai/WorkspaceStatus\022\035workspaces/{workspace}/status*\017workspaceStatus2\017workspaceStatus'
   _globals['_PROFILE']._loaded_options = None
   _globals['_PROFILE']._serialized_options = b'\352AF\n\023pointman.ai/Profile\022/workspaces/{workspace}/members/{member}/profile'
-  _globals['_APICALL']._loaded_options = None
-  _globals['_APICALL']._serialized_options = b'\352AA\n\023pointman.ai/ApiCall\022*workspaces/{workspace}/apiCalls/{api_call}'
   _globals['_AUDITEVENT']._loaded_options = None
   _globals['_AUDITEVENT']._serialized_options = b'\352AJ\n\026pointman.ai/AuditEvent\0220workspaces/{workspace}/auditEvents/{audit_event}'
-  _globals['_TOKENKIND']._serialized_start=1874
-  _globals['_TOKENKIND']._serialized_end=1997
-  _globals['_WORKSPACESTATUS']._serialized_start=184
-  _globals['_WORKSPACESTATUS']._serialized_end=794
-  _globals['_WORKSPACESTATUS_COUNTS']._serialized_start=440
-  _globals['_WORKSPACESTATUS_COUNTS']._serialized_end=542
-  _globals['_WORKSPACESTATUS_STORAGE']._serialized_start=544
-  _globals['_WORKSPACESTATUS_STORAGE']._serialized_end=613
-  _globals['_WORKSPACESTATUS_DATABASE']._serialized_start=615
-  _globals['_WORKSPACESTATUS_DATABASE']._serialized_end=695
-  _globals['_PROFILE']._serialized_start=797
-  _globals['_PROFILE']._serialized_end=1246
-  _globals['_PROFILE_CHANNELPOSTS']._serialized_start=1050
-  _globals['_PROFILE_CHANNELPOSTS']._serialized_end=1121
-  _globals['_APICALL']._serialized_start=1249
-  _globals['_APICALL']._serialized_end=1505
-  _globals['_AUDITEVENT']._serialized_start=1508
-  _globals['_AUDITEVENT']._serialized_end=1872
+  _globals['_TOKENKIND']._serialized_start=1591
+  _globals['_TOKENKIND']._serialized_end=1714
+  _globals['_WORKSPACESTATUS']._serialized_start=160
+  _globals['_WORKSPACESTATUS']._serialized_end=770
+  _globals['_WORKSPACESTATUS_COUNTS']._serialized_start=416
+  _globals['_WORKSPACESTATUS_COUNTS']._serialized_end=518
+  _globals['_WORKSPACESTATUS_STORAGE']._serialized_start=520
+  _globals['_WORKSPACESTATUS_STORAGE']._serialized_end=589
+  _globals['_WORKSPACESTATUS_DATABASE']._serialized_start=591
+  _globals['_WORKSPACESTATUS_DATABASE']._serialized_end=671
+  _globals['_PROFILE']._serialized_start=773
+  _globals['_PROFILE']._serialized_end=1222
+  _globals['_PROFILE_CHANNELPOSTS']._serialized_start=1026
+  _globals['_PROFILE_CHANNELPOSTS']._serialized_end=1097
+  _globals['_AUDITEVENT']._serialized_start=1225
+  _globals['_AUDITEVENT']._serialized_end=1589
 # @@protoc_insertion_point(module_scope)

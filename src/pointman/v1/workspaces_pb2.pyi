@@ -3,7 +3,6 @@ import datetime
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from google.type import date_pb2 as _date_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -94,24 +93,6 @@ class Profile(_message.Message):
     channels: _containers.RepeatedCompositeFieldContainer[Profile.ChannelPosts]
     channels_made: int
     def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., posts: _Optional[int] = ..., first_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., channels: _Optional[_Iterable[_Union[Profile.ChannelPosts, _Mapping]]] = ..., channels_made: _Optional[int] = ...) -> None: ...
-
-class ApiCall(_message.Message):
-    __slots__ = ("day", "method", "route", "caller", "kind", "count", "last_at")
-    DAY_FIELD_NUMBER: _ClassVar[int]
-    METHOD_FIELD_NUMBER: _ClassVar[int]
-    ROUTE_FIELD_NUMBER: _ClassVar[int]
-    CALLER_FIELD_NUMBER: _ClassVar[int]
-    KIND_FIELD_NUMBER: _ClassVar[int]
-    COUNT_FIELD_NUMBER: _ClassVar[int]
-    LAST_AT_FIELD_NUMBER: _ClassVar[int]
-    day: _date_pb2.Date
-    method: str
-    route: str
-    caller: str
-    kind: TokenKind
-    count: int
-    last_at: _timestamp_pb2.Timestamp
-    def __init__(self, day: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., method: _Optional[str] = ..., route: _Optional[str] = ..., caller: _Optional[str] = ..., kind: _Optional[_Union[TokenKind, str]] = ..., count: _Optional[int] = ..., last_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class AuditEvent(_message.Message):
     __slots__ = ("at", "by", "by_kind", "app", "action", "target", "detail")

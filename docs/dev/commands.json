@@ -1068,16 +1068,6 @@
       "typed": true
     },
     {
-      "name": "api-calls",
-      "usage": "/api-calls list [flags]",
-      "summary": "api-calls: list",
-      "verbs": [
-        "list"
-      ],
-      "channel": false,
-      "typed": true
-    },
-    {
       "name": "audit-events",
       "usage": "/audit-events list [flags]",
       "summary": "audit-events: list",
@@ -1447,11 +1437,10 @@
     },
     {
       "name": "timings",
-      "usage": "/timings record [flags] · /timings list [flags]",
-      "summary": "timings: record, list",
+      "usage": "/timings record [flags]",
+      "summary": "timings: record",
       "verbs": [
-        "record",
-        "list"
+        "record"
       ],
       "channel": false,
       "typed": true

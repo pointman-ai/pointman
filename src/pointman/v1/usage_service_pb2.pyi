@@ -116,25 +116,3 @@ class RecordTimingsRequest(_message.Message):
 class RecordTimingsResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
-
-class ListTimingsRequest(_message.Message):
-    __slots__ = ("workspace", "name", "since", "page")
-    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    NAME_FIELD_NUMBER: _ClassVar[int]
-    SINCE_FIELD_NUMBER: _ClassVar[int]
-    PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _refs_pb2.WorkspaceRef
-    name: str
-    since: _timestamp_pb2.Timestamp
-    page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., name: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
-
-class ListTimingsResponse(_message.Message):
-    __slots__ = ("timings", "linked", "page")
-    TIMINGS_FIELD_NUMBER: _ClassVar[int]
-    LINKED_FIELD_NUMBER: _ClassVar[int]
-    PAGE_FIELD_NUMBER: _ClassVar[int]
-    timings: _containers.RepeatedCompositeFieldContainer[_usage_pb2.Timing]
-    linked: _common_pb2.Linked
-    page: _common_pb2.PageInfo
-    def __init__(self, timings: _Optional[_Iterable[_Union[_usage_pb2.Timing, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...

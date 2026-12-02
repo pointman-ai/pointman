@@ -5,7 +5,6 @@
 //   UpdateTelemetryLayout   PATCH /v1/workspaces/{workspace}/telemetry/layout
 //   ListTelemetryEvents     GET   /v1/workspaces/{workspace}/telemetry/events
 //   RecordTimings           POST  /v1/workspaces/{workspace}/timings:record
-//   ListTimings             GET   /v1/workspaces/{workspace}/timings
 syntax = "proto3";
 
 package pointman.v1;
@@ -61,10 +60,6 @@ service TimingService {
   // What an app timed: how long you waited for a channel, the first screen, a post to send. Any person's app in the
   // workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
   rpc RecordTimings(RecordTimingsRequest) returns (RecordTimingsResponse) {
-    option (pointman.v1.callers) = CALLER_PERSON;
-  }
-  // The apps' timings, newest first, for the workspace's owners and admins (the latency bench).
-  rpc ListTimings(ListTimingsRequest) returns (ListTimingsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
 }
@@ -143,19 +138,3 @@ message RecordTimingsRequest {
 }
 
 message RecordTimingsResponse {}
-
-message ListTimingsRequest {
-  WorkspaceRef workspace = 1;
-  // Only this one, like channel.
-  optional string name = 2 [(buf.validate.field).string.max_len = 32];
-  // Only those timed at or after it.
-  optional google.protobuf.Timestamp since = 3;
-  // At most 5000 a page; 500 unless you say.
-  PageRequest page = 4;
-}
-
-message ListTimingsResponse {
-  repeated Timing timings = 1;
-  Linked linked = 2;  // whose apps
-  PageInfo page = 3;
-}

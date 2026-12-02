@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
 from .admin import hash_token
@@ -3264,16 +3264,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         streamable_http_path="/mcp", stateless_http=True, json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))))
     alias_node_routes()      # (after every /api route is defined)
-
-    @app.middleware("http")
-    async def count_api_calls(request: Request, call_next):
-        """Every /api request, by route and caller (api_usage.py), so /api can go once nothing calls it."""
-        response = await call_next(request)
-        if request.url.path.startswith("/api/"):
-            route = getattr(request.scope.get("route"), "path", None) or request.url.path
-            if api_usage.count(request.method, route, request.headers.get("authorization")):
-                asyncio.get_running_loop().run_in_executor(None, api_usage.flush, db_path)
-        return response
 
     otel.instrument(app)
     return app

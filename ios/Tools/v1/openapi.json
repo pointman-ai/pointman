@@ -699,36 +699,6 @@
     },
     "type": "object"
    },
-   "ApiCall": {
-    "description": "Calls to /api, the old API, by day, route and caller: /api goes once a day passes with none.",
-    "properties": {
-     "caller": {
-      "description": "The token's name: \"none\" for no token, \"unknown\" for one core doesn't have.",
-      "type": "string"
-     },
-     "count": {
-      "format": "int32",
-      "type": "integer"
-     },
-     "day": {
-      "$ref": "#/components/schemas/Date"
-     },
-     "kind": {
-      "$ref": "#/components/schemas/TokenKind"
-     },
-     "lastAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "method": {
-      "type": "string"
-     },
-     "route": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "App": {
     "description": "An app signed in as you: the iPhone, iPad or Mac app, or the CLI. Each signs in, and out, on its own.",
     "properties": {
@@ -11369,20 +11339,6 @@
     },
     "type": "object"
    },
-   "ListApiCallsResponse": {
-    "properties": {
-     "apiCalls": {
-      "items": {
-       "$ref": "#/components/schemas/ApiCall"
-      },
-      "type": "array"
-     },
-     "page": {
-      "$ref": "#/components/schemas/PageInfo"
-     }
-    },
-    "type": "object"
-   },
    "ListApprovalsResponse": {
     "properties": {
      "approvals": {
@@ -12384,24 +12340,6 @@
       "description": "0: none yet. One version for all of them: send it back with a change.",
       "format": "int32",
       "type": "integer"
-     }
-    },
-    "type": "object"
-   },
-   "ListTimingsResponse": {
-    "properties": {
-     "linked": {
-      "$ref": "#/components/schemas/Linked",
-      "description": "whose apps"
-     },
-     "page": {
-      "$ref": "#/components/schemas/PageInfo"
-     },
-     "timings": {
-      "items": {
-       "$ref": "#/components/schemas/Timing"
-      },
-      "type": "array"
      }
     },
     "type": "object"
@@ -21131,50 +21069,6 @@
     },
     "type": "object"
    },
-   "Timing": {
-    "description": "What an app timed: how long you waited for a channel, the first screen, a post to send. Kept 30 days.",
-    "properties": {
-     "app": {
-      "$ref": "#/components/schemas/TimingApp"
-     },
-     "at": {
-      "description": "When the app timed it, by its clock.",
-      "format": "date-time",
-      "type": "string"
-     },
-     "build": {
-      "type": "string"
-     },
-     "detail": {
-      "description": "Like 50 posts.",
-      "type": "string"
-     },
-     "device": {
-      "type": "string"
-     },
-     "id": {
-      "type": "string"
-     },
-     "member": {
-      "$ref": "#/components/schemas/MemberRef",
-      "description": "Whose app."
-     },
-     "name": {
-      "description": "What: channel, launch, send, inbox, needs-you, today…",
-      "type": "string"
-     },
-     "origin": {
-      "description": "A channel's: where it came from (cache, prefetched, cold, disk…).",
-      "type": "string"
-     },
-     "took": {
-      "description": "How long it took.",
-      "pattern": "^-?\\d+(\\.\\d+)?s$",
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "TimingApp": {
     "description": "Known values: TIMING_APP_UNSPECIFIED, TIMING_APP_IOS, TIMING_APP_MAC",
     "type": "string"
@@ -27187,66 +27081,6 @@
     "summary": "Change an agent's settings: owners and admins. Its next wake has them.",
     "tags": [
      "AgentService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/apiCalls": {
-   "get": {
-    "operationId": "listApiCalls",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "How many days back, today being the first: 1 to 30.",
-      "in": "query",
-      "name": "days",
-      "required": false,
-      "schema": {
-       "format": "int32",
-       "type": "integer"
-      }
-     },
-     {
-      "description": "The page after this one: the `next` of the last.",
-      "in": "query",
-      "name": "after",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "How many at most.",
-      "in": "query",
-      "name": "limit",
-      "required": false,
-      "schema": {
-       "format": "int32",
-       "type": "integer"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ListApiCallsResponse"
-        }
-       }
-      },
-      "description": "ListApiCallsResponse"
-     }
-    },
-    "summary": "Who still calls /api, and how often: by day, route and caller, the busiest first. A workspace's owners and admins.",
-    "tags": [
-     "ApiCallService"
     ]
    }
   },
@@ -40724,75 +40558,6 @@
     "summary": "Mark a thread read, up to a reply or all of it.",
     "tags": [
      "ReadStateService"
-    ]
-   }
-  },
-  "/v1/workspaces/{workspace.id}/timings": {
-   "get": {
-    "operationId": "listTimings",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "workspace.id",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "Only this one, like channel.",
-      "in": "query",
-      "name": "name",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "Only those timed at or after it.",
-      "in": "query",
-      "name": "since",
-      "required": false,
-      "schema": {
-       "format": "date-time",
-       "type": "string"
-      }
-     },
-     {
-      "description": "The page after this one: the `next` of the last.",
-      "in": "query",
-      "name": "after",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "description": "How many at most.",
-      "in": "query",
-      "name": "limit",
-      "required": false,
-      "schema": {
-       "format": "int32",
-       "type": "integer"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ListTimingsResponse"
-        }
-       }
-      },
-      "description": "ListTimingsResponse"
-     }
-    },
-    "summary": "The apps' timings, newest first, for the workspace's owners and admins (the latency bench).",
-    "tags": [
-     "TimingService"
     ]
    }
   },

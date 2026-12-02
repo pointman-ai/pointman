@@ -6,8 +6,7 @@ at}]}`, where a name is what was waited for (`thread`, `launch`, `send`, `inbox`
 `needs-you`, `today`) and `from` says where a thread came from (`cache`, `prefetched`, `cold`,
 `disk`). Core keeps every item that makes sense and drops the rest without failing the batch: an app
 keeps a batch that fails and sends it again, so one bad item mustn't hold the others back for good.
-They're kept 30 days (db.prune_events) and read back by owners and admins (`GET …/timings`, MB-197's
-bench).
+They're kept 30 days (db.prune_events).
 """
 
 from __future__ import annotations
@@ -59,21 +58,3 @@ def record(conn, workspace_id: int, member_id: int, device: str, app: str, build
                       received))
     return len(rows)
 
-
-def read(conn, workspace_id: int, *, name: str | None = None, since: float | None = None,
-         before: int | None = None, limit: int = 500) -> list:
-    """A workspace's timings, newest first: one name, at or after `since`, older than the id `before`
-    (paging). One more than `limit`, so the caller can tell there's another page."""
-    where, args = ["t.workspace_id = ?"], [workspace_id]
-    if name:
-        where.append("t.name = ?")
-        args.append(name)
-    if since is not None:
-        where.append("t.at >= ?")
-        args.append(since)
-    if before is not None:
-        where.append("t.id < ?")
-        args.append(before)
-    return conn.execute(f"""SELECT t.*, m.handle FROM app_timings t JOIN members m ON m.id = t.member_id
-                            WHERE {' AND '.join(where)} ORDER BY t.id DESC LIMIT ?""",
-                        (*args, limit + 1)).fetchall()

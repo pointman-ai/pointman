@@ -8,7 +8,6 @@ import re
 from functools import cache
 
 from google.protobuf import json_format
-from google.type import date_pb2
 
 from pointman.v1 import (
     common_pb2,
@@ -215,18 +214,6 @@ def GetWorkspaceStatus(req: workspaces_service_pb2.GetWorkspaceStatusRequest,
     return workspaces_service_pb2.GetWorkspaceStatusResponse(workspace_status=out)
 
 
-def ListApiCalls(req: workspaces_service_pb2.ListApiCallsRequest, x: Call) -> workspaces_service_pb2.ListApiCallsResponse:
-    rows = v1_people.list_api_calls(req.days if req.HasField("days") else 1, w=x.w, c=x.c)
-    items, page = paged(rows, req.page)
-    out = []
-    for r in items:
-        y, m, d = (int(part) for part in r.day.split("-"))
-        out.append(workspaces_pb2.ApiCall(day=date_pb2.Date(year=y, month=m, day=d), method=r.method, route=r.route,
-                                          caller=r.caller, kind=TOKENS.get(r.kind, 0), count=r.count,
-                                          last_at=stamp(r.last_at)))
-    return workspaces_service_pb2.ListApiCallsResponse(api_calls=out, page=page)
-
-
 # an action whose target the audit keeps by name: the kind it names (machine.approve's mac-m4, extension.install's rota)
 TARGET_NAMED = {"machine": "machine", "node": "machine", "extension": "extension", "secret": "secret",
                 "project": "project"}
@@ -354,7 +341,6 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
 IMPLS = {
     **{f"WorkspaceService.{fn.__name__}": fn for fn in (ListWorkspaces, GetWorkspace, UpdateWorkspace,
                                                         GetWorkspaceStatus)},
-    "ApiCallService.ListApiCalls": ListApiCalls,
     "AuditEventService.ListAuditEvents": ListAuditEvents,
     **{f"MemberService.{fn.__name__}": fn for fn in (ListMembers, GetMember, UpdateMember, CreateMember)},
     "ProfileService.GetProfile": GetProfile,

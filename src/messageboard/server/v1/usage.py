@@ -12,9 +12,8 @@ from pydantic import BaseModel, Field
 
 from .. import agent_log, ext_panels, telemetry, timings, usage
 from .. import db as core_db
-from .common import ApiError, Workspace, conn, decode, encode, iso, person, workspace
+from .common import ApiError, Workspace, conn, encode, iso, person, workspace
 from .conversations import actor
-from .models import Page
 
 router = APIRouter()
 
@@ -104,49 +103,11 @@ class TimingsIn(BaseModel):
         "dropped, not refused, so the rest are kept"))
 
 
-class TimingOut(BaseModel):
-    id: str = Field(examples=["tim_42"])
-    name: str = Field(examples=["channel"])
-    ms: int
-    from_: str | None = Field(None, alias="from", description="a channel's: cache | prefetched | cold | disk")
-    detail: str = Field(examples=["50 posts"])
-    at: str = Field(description="when the app timed it, by its clock")
-    device: str
-    app: str = Field(examples=["ios"])
-    build: str
-    member: str = Field(description="whose app (handle)")
-
-    model_config = {"populate_by_name": True}
-
-
 @router.post("/workspaces/{ws}/timings", status_code=204, tags=["usage"])
 def add_timings(body: TimingsIn, w: Workspace = Depends(workspace), p=Depends(person),
                 c: sqlite3.Connection = Depends(conn)):
     """What an app timed: how long you waited for a channel, the first screen, a post to send. Any
-    person's app in the workspace sends them; the latency bench reads them back (MB-245)."""
+    person's app in the workspace sends them (MB-245)."""
     with core_db.transaction(c):
         timings.record(c, w.id, p.member_id, body.device, body.app, body.build, body.items)
     return Response(status_code=204)
-
-
-@router.get("/workspaces/{ws}/timings", response_model=Page[TimingOut], response_model_by_alias=True,
-            tags=["usage"])
-def list_timings(name: str | None = Query(None, examples=["channel"]),
-                 since: str | None = Query(None, description="ISO 8601: only those timed at or after it"),
-                 after: str | None = None, limit: int = Query(500, ge=1, le=5000),
-                 w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """The apps' timings, newest first, for the workspace's owners and admins (the latency bench,
-    MB-197): one `name`, and `since` a time. Kept 30 days."""
-    if w.role not in ("owner", "admin"):
-        raise ApiError(403, "forbidden", "the apps' timings are for the workspace's owners and admins")
-    start = None
-    if since is not None and (start := timings.when(since)) is None:
-        raise ApiError(400, "invalid_request", "since: a time in ISO 8601, like 2026-10-06T14:00:00Z")
-    rows = timings.read(c, w.id, name=name, since=start, before=decode("timing", after) if after else None,
-                        limit=limit)
-    more = len(rows) > limit
-    rows = rows[:limit]
-    items = [TimingOut(id=encode("timing", r["id"]), name=r["name"], ms=r["ms"], from_=r["origin"],
-                       detail=r["detail"], at=iso(r["at"]), device=r["device"], app=r["app"], build=r["build"],
-                       member=r["handle"]) for r in rows]
-    return Page[TimingOut](items=items, next=encode("timing", rows[-1]["id"]) if more else None)

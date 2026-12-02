@@ -112,23 +112,8 @@ def test_a_profile_and_its_posts(core):  # noqa: F811
     assert c.get(f"{WS}/members/nobody/profile", headers=james).status_code == 404
 
 
-def test_api_calls_and_the_audit_are_owners_and_admins(core):  # noqa: F811
+def test_the_audit_is_owners_and_admins(core):  # noqa: F811
     c, james, editor, scene = core["c"], core["james"], core["editor"], core["scene"]
-    from messageboard.server import api_usage
-
-    api_usage.flush(core["data"] / "board.db")
-    assert c.get("/api/channels", headers=james).status_code == 200   # who still calls /api
-    api_usage.flush(core["data"] / "board.db")
-    r = c.get(f"{WS}/apiCalls", headers=james, params={"days": 7})
-    assert r.status_code == 200, r.text
-    # by route and caller (this test's own token: a flush left running by an earlier test can land here too)
-    calls = {(a["method"], a["route"], a["caller"]): a for a in r.json()["apiCalls"]}
-    mine = calls[("GET", "/api/channels", "james")]
-    assert (mine["count"], mine["kind"]) == (1, "TOKEN_KIND_APP") and mine["lastAt"].endswith("Z")
-    assert not any(route.startswith("/v1") for _, route, _ in calls)    # /v1 isn't counted
-    assert c.get(f"{WS}/apiCalls", headers=james, params={"days": 31}).status_code == 422
-    assert c.get(f"{WS}/apiCalls", headers=editor).status_code == 403
-
     # something audited: an app signed out
     from tests.test_terminals import pair_from
 
