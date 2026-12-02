@@ -568,7 +568,7 @@ def test_a_terminal_on_a_path_of_its_own_says_where_and_isnt_idle_here(fast, cor
 
 def test_core_kinds_arent_jobs_anyone_can_ask_for(core):
     c, james = core["c"], core["james"]
-    assert c.post("/api/requests", headers=james, json={"kind": "terminal.open", "params": {}}).status_code == 400
+    assert c.post(f"{W}/jobs", headers=james, json={"job": {"kind": "terminal.open"}}).status_code == 400
     assert c.post(f"{W}/jobs", headers=james, json={"job": {"kind": "session.answer"}}).status_code == 400
 
 

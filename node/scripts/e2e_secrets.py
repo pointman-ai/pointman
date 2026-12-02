@@ -158,11 +158,12 @@ def main() -> None:
         studio = Node(binary, scratch, url, files["mac"], "studio-rs", "studio")
         nodes.append(studio)
         fp = studio.fingerprint()
-        machines = wait_until(lambda: {m["machine"]: m for m in http.get("/api/machines", headers=james).json()}
+        machines = wait_until(lambda: {m["name"]: m for m in http.get("/v1/workspaces/ws_1/machines", headers=james).json()["machines"]}
                               .get("studio"), 10, "studio's key in core")
-        assert machines["fingerprint"] == fp and machines["status"] == "pending", machines
-        r = http.post("/api/machines/approve", headers=james, json={"machine": "studio", "fingerprint": fp})
-        assert r.status_code == 200 and r.json()["status"] == "approved", r.text
+        assert machines["fingerprint"] == fp and machines["state"] == "STATE_PENDING", machines
+        r = http.post("/v1/workspaces/ws_1/machines:approve", headers=james,
+                      json={"machine": {"name": "studio"}, "fingerprint": fp})
+        assert r.status_code == 200 and r.json()["machine"]["state"] == "STATE_APPROVED", r.text
         assert "is waiting for approval" in studio.log.read_text()
         print(f"ok  studio's key {fp} sent by the Rust node (PUT /v1/node/agent/machine-key, opens v1+age), approved by James")
 
@@ -196,8 +197,8 @@ def main() -> None:
 
         # ---- claims: while studio takes the secret kinds, the Python node's claim gets none
         studio.update("node_ping")
-        wait_until(lambda: [n for n in http.get("/api/nodes", headers=james).json()
-                            if n["node"] == "studio-rs" and n["kinds"] == ["node_ping"]], 5, "studio to drop them")
+        wait_until(lambda: [n for n in http.get("/v1/workspaces/ws_1/nodes", headers=james).json()["nodes"]
+                            if n["name"] == "studio-rs" and n["kinds"] == ["node_ping"]], 5, "studio to drop them")
         text, err = scene.tool("share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
                                channel=channel, wait="0")
         said.append(text)
@@ -222,7 +223,7 @@ def main() -> None:
         laptop = Node(binary, scratch, url, files["mac2"], "laptop-rs", "laptop")
         nodes.append(laptop)
         lfp = laptop.fingerprint()
-        wait_until(lambda: {m["machine"]: m for m in http.get("/api/machines", headers=james).json()}.get("laptop"),
+        wait_until(lambda: {m["name"]: m for m in http.get("/v1/workspaces/ws_1/machines", headers=james).json()["machines"]}.get("laptop"),
                    10, "laptop's key in core")
         (laptop.home / "b").mkdir()
         editor_laptop = Session(binary, laptop, tok["editor"], "S1", scratch / "relays.log")
@@ -230,7 +231,8 @@ def main() -> None:
         text, err = editor_laptop.tool("save_secret", share="sec_1", path="~/b", wait="15s")
         said.append(text)
         assert err and "laptop isn't approved" in text, text
-        r = http.post("/api/machines/approve", headers=james, json={"machine": "laptop", "fingerprint": lfp})
+        r = http.post("/v1/workspaces/ws_1/machines:approve", headers=james,
+                      json={"machine": {"name": "laptop"}, "fingerprint": lfp})
         assert r.status_code == 200, r.text
         text, err = editor_laptop.tool("save_secret", share="sec_1", path="~/b", wait="15s")
         said.append(text)

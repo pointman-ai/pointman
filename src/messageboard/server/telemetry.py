@@ -5,7 +5,7 @@ a sample a minute). Every panel is a chart/v1 spec, the format of agents' chart 
 apps draw them with the chart cards they already have, and agents can read or reuse them.
 
 The layout is a list of {"panel": <id in PANELS>, "size": small | medium | full}, kept in the
-database and changed by people (PUT /api/telemetry/layout) or agents (the update_telemetry_layout MCP
+database and changed by people (UpdateTelemetryLayout) or agents (the update_telemetry_layout MCP
 tool). A new panel is one entry in PANELS and one builder.
 """
 

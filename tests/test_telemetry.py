@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 from messageboard.server.app import create_app
 from tests.test_server import make_token
 
+W = "/v1/workspaces/ws_1"
+
 
 def test_machines_report_their_vital_signs_and_the_layout_arranges_the_panels(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
@@ -22,32 +24,34 @@ def test_machines_report_their_vital_signs_and_the_layout_arranges_the_panels(tm
                     "thermal": "nominal", "load": 4.2} for i in range(5)]
         assert c.post("/api/agent/metrics", json={"machine": "studio", "samples": samples}, headers=mac).json() \
             == {"recorded": 5}
-        board = c.get("/api/telemetry", params={"days": 1}, headers=james).json()
+        board = c.get(f"{W}/telemetry", params={"days": 1}, headers=james).json()["telemetry"]
         shown = {p["panel"]: p for p in board["panels"]}
-        assert shown["machines"]["size"] == "full" and shown["machines"]["spec"]["type"] == "table"
-        row = shown["machines"]["spec"]["data"]["rows"][0]
+        assert shown["machines"]["size"] == "PANEL_SIZE_FULL" and shown["machines"]["chart"]["type"] == "TYPE_TABLE"
+        row = shown["machines"]["chart"]["data"]["rows"][0]
         assert row[0] == "studio" and row[1] == 20 and row[2] == "50 of 128" and row[5] == "nominal"
-        assert shown["cpu"]["spec"]["type"] == "line" and shown["cpu"]["spec"]["encoding"]["x"]["type"] == "temporal"
+        cpu = shown["cpu"]["chart"]
+        assert cpu["type"] == "TYPE_LINE" and cpu["encoding"]["x"]["type"] == "FIELD_TYPE_TEMPORAL"
         # times carry seconds: the apps read "…T09:15+08:00" as just its date, so a day's points stacked at midnight
         import re
         assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", r[0])
-                   for r in shown["cpu"]["spec"]["data"]["rows"])
+                   for r in cpu["data"]["rows"])
         assert "temperature" in {p["panel"] for p in board["available"]}
         # the layout is whatever people (or agents) set: these panels, these sizes, this order
-        r = c.put("/api/telemetry/layout", json={"panels": [{"panel": "cpu", "size": "full"},
-                                                            {"panel": "machines", "size": "medium"}]}, headers=james)
+        r = c.patch(f"{W}/telemetry/layout", json={"panels": [{"panel": "cpu", "size": "PANEL_SIZE_FULL"},
+                    {"panel": "machines", "size": "PANEL_SIZE_MEDIUM"}]}, headers=james)
         assert r.status_code == 200
-        board = c.get("/api/telemetry", params={"days": 1}, headers=james).json()
-        assert [(p["panel"], p["size"]) for p in board["panels"]] == [("cpu", "full"), ("machines", "medium")]
-        bad = c.put("/api/telemetry/layout", json={"panels": [{"panel": "nope"}]}, headers=james)
-        assert bad.status_code == 400 and "Panels:" in bad.json()["detail"]
-        assert c.put("/api/telemetry/layout", json={"panels": [{"panel": "cpu", "size": "huge"}]},
-                     headers=james).status_code == 400
-        c.put("/api/telemetry/layout", json={"panels": []}, headers=james)      # back to the default
-        board = c.get("/api/telemetry", headers=james).json()
-        assert board["panels"][0]["panel"] == "tokens" and board["panels"][0]["size"] == "small"
+        board = c.get(f"{W}/telemetry", params={"days": 1}, headers=james).json()["telemetry"]
+        assert [(p["panel"], p["size"]) for p in board["panels"]] == [("cpu", "PANEL_SIZE_FULL"),
+                                                                      ("machines", "PANEL_SIZE_MEDIUM")]
+        bad = c.patch(f"{W}/telemetry/layout", json={"panels": [{"panel": "nope"}]}, headers=james)
+        assert bad.status_code == 400 and "Panels:" in bad.json()["error"]["message"]
+        assert c.patch(f"{W}/telemetry/layout", json={"panels": [{"panel": "cpu", "size": "huge"}]},
+                       headers=james).status_code == 400
+        c.patch(f"{W}/telemetry/layout", json={"panels": []}, headers=james)      # back to the default
+        board = c.get(f"{W}/telemetry", headers=james).json()["telemetry"]
+        assert board["panels"][0]["panel"] == "tokens" and board["panels"][0]["size"] == "PANEL_SIZE_SMALL"
         # the dashboard the current apps draw is unchanged
-        assert c.get("/api/usage", headers=james).json()["charts"][0]["title"] == "Tokens"
+        assert c.get(f"{W}/usage", headers=james).json()["usage"]["charts"][0]["title"] == "Tokens"
 
 
 def test_a_board_from_before_keeps_its_layout_under_the_tables_new_name(tmp_path, monkeypatch):
@@ -58,7 +62,7 @@ def test_a_board_from_before_keeps_its_layout_under_the_tables_new_name(tmp_path
     monkeypatch.setenv("MB_STORAGE", "local")
     with TestClient(create_app(tmp_path)) as c:
         james = make_token(tmp_path, "james", "member", "human")
-        c.put("/api/telemetry/layout", json={"panels": [{"panel": "cpu", "size": "full"}]}, headers=james)
+        c.patch(f"{W}/telemetry/layout", json={"panels": [{"panel": "cpu", "size": "PANEL_SIZE_FULL"}]}, headers=james)
     # core has stopped, as before any restart: its reads can deadlock with the script
     conn = db.connect(tmp_path / "board.db")
     try:
@@ -194,20 +198,6 @@ def test_grouped_today_preserves_timezone_quarters_and_boundary_usage(env, monke
         assert [r[0] for r in rows] == [r[0] for r in tokens(total)["data"]["rows"]]
     finally:
         conn.close()
-
-
-def test_legacy_telemetry_selector_defaults_to_agent_and_rejects_unknown(env):  # noqa: F811
-    c, james = env["client"], env["james"]
-    for group_by in (None, "agent", "model", "harness", "machine", "total"):
-        r = c.get("/api/telemetry", headers=james, params={} if group_by is None else {"group_by": group_by})
-        assert r.status_code == 200, r.text
-        spec = next(p["spec"] for p in r.json()["panels"] if p["panel"] == "tokens_by_day")
-        if group_by == "total":
-            assert not spec["encoding"].get("series")
-        else:
-            assert spec["encoding"]["series"]["field"] == (group_by or "agent")
-    for invalid in ("", "tool", "nope"):
-        assert c.get("/api/telemetry", headers=james, params={"group_by": invalid}).status_code == 422
 
 
 def test_time_series_ties_and_other_name_do_not_lose_groups(env, monkeypatch):  # noqa: F811

@@ -62,11 +62,16 @@ def publish(client, headers, path, files, kind="image", **extra):
     return r.json()
 
 
+def files(client, headers) -> list[dict]:
+    """The files the caller sees, the newest first, each with its latest version (listFiles)."""
+    return client.get("/v1/workspaces/ws_1/files", headers=headers).json().get("files", [])
+
+
 def test_auth_required(env):
     client, agent, viewer = env
-    assert client.get("/api/feed").status_code == 401
-    assert client.get("/api/feed", headers={"Authorization": "Bearer nope"}).status_code == 401
-    assert client.get("/api/feed", headers=viewer).status_code == 200
+    assert client.get("/v1/workspaces/ws_1/files").status_code == 401
+    assert client.get("/v1/workspaces/ws_1/files", headers={"Authorization": "Bearer nope"}).status_code == 401
+    assert client.get("/v1/workspaces/ws_1/files", headers=viewer).status_code == 200
     # members can upload attachments, but only the Mac publishes dailies
     r = client.post("/api/uploads", json={"sha256": "0" * 64, "size": 1}, headers=viewer)
     assert r.status_code == 200
@@ -93,12 +98,10 @@ def test_upload_publish_feed_and_media(env):
                      {"role": "thumb", "sha256": sha, "name": "a-thumb.png", "mime": "image/png"}])
     assert again["deduped"] and again["version_id"] == out["version_id"]
 
-    feed = client.get("/api/feed", headers=viewer).json()
-    assert len(feed["items"]) == 1
-    item = feed["items"][0]
-    assert item["asset"]["project"]["slug"] == "scene"
-    assert item["version"]["caption"] == "first pass"
-    url = next(f["url"] for f in item["version"]["files"] if f["role"] == "image")
+    [item] = files(client, viewer)
+    assert item["project"] == "scene"
+    assert item["latest"]["caption"] == "first pass"
+    url = next(f["url"] for f in item["latest"]["renditions"] if f["role"] == "image")
 
     r = client.get(url)
     assert r.status_code == 200 and r.content == data
@@ -110,16 +113,6 @@ def test_upload_publish_feed_and_media(env):
     # tampered signature
     assert client.get(url.replace("s=", "s=0")).status_code == 403
 
-    assert len(client.get("/api/assets", params={"prefix": "scene/concept/"}, headers=viewer).json()) == 1
-    assert client.get("/api/assets", params={"prefix": "scene/concep_/"}, headers=viewer).json() == []
-    assert len(client.get("/api/assets", params={"parent": "scene/concept"}, headers=viewer).json()) == 1
-    assert client.get("/api/assets", params={"parent": "scene"}, headers=viewer).json() == []
-
-
-    projects = client.get("/api/projects", headers=viewer).json()
-    assert projects[0]["slug"] == "scene" and projects[0]["asset_count"] == 1
-    assert projects[0]["cover_url"]
-
 
 def test_versions_and_notes(env):
     client, agent, viewer = env
@@ -129,10 +122,11 @@ def test_versions_and_notes(env):
     b = publish(client, agent, "jev/cut.mp4", [{"role": "video", "sha256": v2, "name": "cut.mp4"}], kind="video")
     assert b["number"] == 2 and b["asset_id"] == a["asset_id"]
 
-    r = client.post(f"/api/assets/{a['asset_id']}/notes", json={"body": "cut this pause", "timecode": 12.5},
-                    headers=viewer)
-    note = r.json()
-    assert note["version_id"] == b["version_id"] and note["author"] == "iphone"
+    r = client.post("/v1/workspaces/ws_1/notes", headers=viewer,
+                    json={"file": {"id": f"file_{a['asset_id']}"}, "text": "cut this pause", "timecode": "12.500s"})
+    note = r.json()["note"]
+    assert note["version"]["id"] == f"ver_{b['version_id']}" and r.json()["linked"]["members"][0]["handle"] == "iphone"
+    nid = int(note["id"].removeprefix("note_"))
 
     detail = client.get(f"/api/assets/{a['asset_id']}", headers=viewer).json()
     assert [v["number"] for v in detail["versions"]] == [2, 1]
@@ -140,21 +134,21 @@ def test_versions_and_notes(env):
 
     since = time.time() - 60
     changed = client.get("/api/notes", params={"since": since, "include_deleted": True}, headers=agent).json()
-    assert [n["id"] for n in changed] == [note["id"]]
-    client.post(f"/api/notes/{note['id']}/synced", json={"info": {"marker_frame": 312}}, headers=agent)
+    assert [n["id"] for n in changed] == [nid]
+    client.post(f"/api/notes/{nid}/synced", json={"info": {"marker_frame": 312}}, headers=agent)
     assert client.get("/api/notes", headers=viewer).json()[0]["sync_info"] == {"marker_frame": 312}
 
-    client.patch(f"/api/notes/{note['id']}", json={"resolved": True}, headers=viewer)
+    client.patch(f"/v1/workspaces/ws_1/notes/{note['id']}", json={"resolved": True}, headers=viewer)
     assert client.get(f"/api/assets/{a['asset_id']}", headers=viewer).json()["open_notes"] == 0
-    client.delete(f"/api/notes/{note['id']}", headers=viewer)
+    client.delete(f"/v1/workspaces/ws_1/notes/{note['id']}", headers=viewer)
     assert client.get("/api/notes", headers=viewer).json() == []
 
 
 def test_requests_flow(env):
     client, agent, viewer = env
-    r = client.post("/api/requests", json={"kind": "resolve_render", "params": {}}, headers=viewer).json()
-    assert r["status"] == "queued"
-    assert client.post("/api/requests", json={"kind": "rm -rf"}, headers=viewer).status_code == 400
+    r = client.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "resolve_render"}}, headers=viewer).json()["job"]
+    assert r["state"] == "STATE_QUEUED"
+    r["id"] = int(r["id"].removeprefix("job_"))
     # agent that can't do Resolve work skips it
     assert client.post("/api/requests/claim", json={"kinds": ["publish"]}, headers=agent).json() is None
     claimed = client.post("/api/requests/claim", json={}, headers=agent).json()
@@ -191,11 +185,11 @@ def test_heartbeat_index_and_browse(env):
         {"path": "scene/a.png", "size": 1, "mtime": 9, "kind": "image"},
     ]}
     client.put("/api/agent/index", content=gzip.compress(json.dumps(index).encode()), headers=agent)
-    top = client.get("/api/files", headers=viewer).json()
+    top = client.get("/v1/workspaces/ws_1/folder", headers=viewer).json()["folder"]
     assert [e["name"] for e in top["entries"]] == ["scene", "jev"]
-    jev = client.get("/api/files", params={"path": "jev"}, headers=viewer).json()
+    jev = client.get("/v1/workspaces/ws_1/folder", params={"path": "jev"}, headers=viewer).json()["folder"]
     assert [e["name"] for e in jev["entries"]] == ["raw", "notes.pdf"]
-    assert jev["entries"][0]["count"] == 2 and jev["entries"][0]["size"] == 150
+    assert jev["entries"][0]["count"] == 2 and jev["entries"][0]["size"] == "150"
 
 
 def test_page_bundle_served_under_signed_prefix(env):
@@ -207,9 +201,9 @@ def test_page_bundle_served_under_signed_prefix(env):
             [{"role": "page", "sha256": h, "name": "compare.html", "path": "compare.html", "mime": "text/html"},
              {"role": "page_file", "sha256": w, "name": "1-raw.wav", "path": "1-raw.wav", "mime": "audio/wav"}],
             kind="page")
-    version = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]
-    assert all(f["role"] != "page_file" for f in version["files"])
-    page_url = version["page_url"]
+    version = files(client, viewer)[0]["latest"]
+    assert all(f["role"] != "page_file" for f in version["renditions"])
+    page_url = version["pageUrl"]
     assert client.get(page_url).content == html
     # published HTML runs sandboxed, so it can't read the web viewer's token
     assert "sandbox" in client.get(page_url).headers["content-security-policy"]
@@ -340,7 +334,7 @@ def test_images_come_resized_for_the_screen(tmp_path):
     png = buf.getvalue()
     sha = upload(client, agent, png, "image/png")
     publish(client, agent, "scene/big.png", [{"role": "image", "sha256": sha, "name": "big.png", "mime": "image/png"}])
-    url = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    url = files(client, viewer)[0]["latest"]["renditions"][0]["url"]
     r = client.get(url + "&w=1000")                  # snapped up to 1280
     assert r.status_code == 200 and r.headers["content-type"] == "image/webp" and len(r.content) < len(png)
     im = Image.open(io.BytesIO(r.content))
@@ -356,13 +350,13 @@ def test_images_come_resized_for_the_screen(tmp_path):
     Image.new("RGB", (300, 200), (10, 20, 30)).save(buf, "PNG")
     small = upload(client, agent, buf.getvalue(), "image/png")
     publish(client, agent, "scene/small.png", [{"role": "image", "sha256": small, "name": "small.png", "mime": "image/png"}])
-    surl = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    surl = files(client, viewer)[0]["latest"]["renditions"][0]["url"]
     assert client.get(surl + "&w=640").content == buf.getvalue()
     # not an image: the file as it is
     doc = upload(client, agent, b"%PDF-1.4 hello", "application/pdf")
     publish(client, agent, "scene/brief.pdf", [{"role": "document", "sha256": doc, "name": "brief.pdf",
                                                 "mime": "application/pdf"}], kind="document")
-    durl = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    durl = files(client, viewer)[0]["latest"]["renditions"][0]["url"]
     assert client.get(durl + "&w=320").content == b"%PDF-1.4 hello"
 
 

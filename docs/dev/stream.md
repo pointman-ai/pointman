@@ -178,7 +178,7 @@ jittered delay, so a core restart isn't met by every node at the same instant.
 08:53, once it woke):
 
 - **Core** drops its stream within 40 s, as for any node that stops answering. The node is offline then
-  (`/api/nodes` leaves it out, the apps hear `node.updated`), no new job is claimed for it, and the jobs it had
+  (`ListNodes` leaves it out, the apps hear `node.updated`), no new job is claimed for it, and the jobs it had
   stay `running`, claimed by it, and are sent to it again when it reconnects (`push_commands`).
 - **The node** measures silence on a clock that goes on while the machine sleeps (CLOCK_MONOTONIC on a Mac,
   CLOCK_BOOTTIME on Linux), not only tokio's, which stops with a Mac. So the first ping after it wakes finds a
@@ -234,7 +234,7 @@ has one connection for everything: its calls, and what happens, pushed.
   reloads what it shows, then follows from the gap's cursor. Nothing is replayed in bulk.
 - **Calls** run with the app's own token, so the same checks apply as over HTTPS. At most 64 in
   flight on an app's stream. A call to `/mcp` never carries `X-MB-Node`: an app vouches for no one.
-- **No commands:** an app takes no jobs, whatever `kinds` it sends, and isn't a node: `/api/nodes`,
+- **No commands:** an app takes no jobs, whatever `kinds` it sends, and isn't a node: `ListNodes`,
   `/v1/…/nodes` and the claim rules count only nodes. Core keeps apps on the stream in
   `streams.apps`, for presence when `/v1` shows it.
 
@@ -267,7 +267,7 @@ its bytes go on the stream, both ways, as frames core relays without opening:
 
 ## Which nodes are on it
 
-`GET /api/nodes` (any member) lists every node core knows: those on the stream now (`via: "stream"`,
+`ListNodes` (any member) lists every node core knows: those on the stream now (`via: "stream"`,
 with the kinds each takes) and those that report over HTTPS (`via: "http"`, today's Python node, from
 its heartbeats; `kinds: null` means it takes everything a stream node doesn't). The apps show these on
 each machine's page.

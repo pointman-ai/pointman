@@ -23,9 +23,9 @@ def main():
     ap.add_argument("--thumb-query", default="", help="extra query for thumbnail URLs, e.g. w=320")
     args = ap.parse_args()
     c = httpx.Client(base_url=BASE, headers={"Authorization": f"Bearer {os.environ['MB_TOKEN']}"}, timeout=60)
-    items = c.get("/api/feed", params={"limit": 200, "kind": "image"}).json()["items"]
-    full = [f for it in items[120:200] for f in it["version"]["files"] if f["role"] == "image"][:8]
-    thumbs = [f for it in items[:60] for f in it["version"]["files"] if f["role"] == "thumb"][:20]
+    items = c.get("/v1/workspaces/ws_1/files", params={"limit": 200, "kind": "FILE_KIND_IMAGE"}).json()["files"]
+    full = [f for it in items[120:200] for f in it["latest"]["renditions"] if f["role"] == "image"][:8]
+    thumbs = [f for it in items[:60] for f in it["latest"]["renditions"] if f["role"] == "thumb"][:20]
     q = ("&" + args.query) if args.query else ""
     tq = ("&" + args.thumb_query) if args.thumb_query else ""
     cold = []

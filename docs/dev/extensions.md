@@ -935,7 +935,7 @@ shipwright's part; what it needs from the manifest:
   9921 [12842]).
 - **Per node:** each extension installed, its version, state (`installing`, `running`, `failed`,
   `off`), settings, and its latest events. The node reports these in `hello`, then in `update`
-  when one changes; `/api/nodes` shows them.
+  when one changes; `ListNodes` shows them.
 - **Today:** each extension's `today` in `hello` and `update` is what core lists in Today's `available`
   ([today.md](today.md#extensions-sections)).
 - **Routing:** the stream's `hello` gains `extensions: [{id, version, state}]`, and its `kinds` include

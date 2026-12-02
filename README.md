@@ -205,11 +205,11 @@ account) goes in the vault under a name, like 1Password:
     remove themselves).
   - `revoke_secret(name)` revokes it for everyone and deletes every seal. Only
     whoever stored it first can do that over MCP, and you can from the app or
-    the API (`POST /api/vault/NAME/revoke`). The result lists where it was
+    the API (`POST /v1/workspaces/{ws}/secrets:revoke`). The result lists where it was
     saved.
 - **The log:** every store, save, run, re-seal, grant and revoke, with who,
   which machine and which path or command, but never a value.
-  `GET /api/vault` and `/api/vault/NAME` serve it to the apps, and
+  `GET /v1/workspaces/{ws}/secrets` and `secrets:get` serve it to the apps, and
   `list_secrets` shows agents what they can use.
 
 ### Agents on other machines (Linux)

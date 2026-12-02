@@ -162,9 +162,6 @@ def test_already_finished_unwatch_watching_and_mistakes(made):
     assert r.status_code == 201, r.text           # (kept as written, with @board's why under it: MB-718)
     assert board_rows(made, "SELECT COUNT(*) AS n FROM github_watches WHERE done_at IS NULL") == [{"n": 0}]
 
-    names = [x["name"] for x in c.get("/api/commands", headers=made["env"]["james"]).json()["commands"]]
-    assert "github" not in names                        # (run now, as the API's get: an app this old can't)
-
 
 def test_new_commits_move_the_watch_and_it_gives_up_in_the_end(made, monkeypatch):
     fake = made["fake"]

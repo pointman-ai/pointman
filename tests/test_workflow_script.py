@@ -141,10 +141,8 @@ def test_a_run_step_queues_its_script_as_the_robot_with_the_secrets_names_only(c
     assert round(w["until"] - w["created_at"]) == 12 * 60 and round(w["claim_by"] - w["created_at"]) == 3 * 60
     # core's own kind: no one queues it by hand, and job lists don't show it
     r = cve["c"].post("/v1/workspaces/ws_1/jobs", headers=cve["james"],
-                      json={"kind": "workflow.run", "machine": "studio", "params": params})
-    assert r.status_code == 400, r.text
-    assert cve["c"].post("/api/requests", headers=cve["james"],
-                         json={"kind": "workflow.run", "params": params}).status_code == 400
+                      json={"job": {"kind": "workflow.run", "machine": {"name": "studio"}}})
+    assert r.status_code == 400 and "unknown kind" in r.text, r.text
     assert cve["c"].get(f"/v1/workspaces/ws_1/jobs/job_{job['id']}", headers=cve["james"]).status_code == 404
     # its seals go only to the node that took it, bound to its machine, for this job
     assert seals(cve, job["id"]).status_code == 409                        # not taken yet
@@ -292,7 +290,8 @@ def test_a_script_its_node_lost_to_a_restart_is_failed_never_sent_again(stream_o
     for job in jobs.values():
         take(cve, job)
     report(cve, jobs[held], "running", progress=10)
-    ping = cve["c"].post("/api/requests", headers=cve["james"], json={"kind": "node_ping", "params": {}}).json()["id"]
+    ping = int(cve["c"].post("/v1/workspaces/ws_1/jobs", headers=cve["james"],
+                             json={"job": {"kind": "node_ping"}}).json()["job"]["id"][4:])
     take(cve, ping)
     hello = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
              "kinds": ["workflow.run", "node_ping"], "run_steps": [f"job_{jobs[held]}"]}

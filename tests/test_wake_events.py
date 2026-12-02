@@ -228,10 +228,10 @@ def test_a_finished_job_wakes_the_agent_that_asked(core):
         assert f"files: pointman://asset/{barn['asset_id']}" in said(wake)
         done(c, mac, wake)
         # a person's job: no word from the machine
-        mine = c.post("/api/requests", headers=james,
-                      json={"kind": "resolve_render", "params": {"channel_id": cid}}).json()
+        mine = c.post("/v1/workspaces/ws_1/jobs", headers=james,
+                      json={"job": {"kind": "resolve_render"}, "channel": {"id": f"ch_{cid}"}}).json()["job"]
         n = len(posts(core, root))
-        c.patch(f"/api/requests/{mine['id']}", headers=mac, json={"status": "failed", "message": "no"})
+        c.patch(f"/api/requests/{mine['id'][4:]}", headers=mac, json={"status": "failed", "message": "no"})
         time.sleep(0.5)
         assert len(posts(core, root)) == n and len(wakes(core)) == 3, queue(core, None)
 

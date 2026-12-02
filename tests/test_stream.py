@@ -45,6 +45,17 @@ def replies(ws, n):
     return out
 
 
+def job(c, who, kind="node_ping", params=None) -> int:
+    """A job asked for (createJob): its number, as the stream's frames carry it."""
+    r = c.post("/v1/workspaces/ws_1/jobs", headers=who, json={"job": {"kind": kind, "params": params or {}}})
+    assert r.status_code == 201, r.text
+    return int(r.json()["job"]["id"].removeprefix("job_"))
+
+
+def nodes(c, who) -> list[dict]:
+    return c.get("/v1/workspaces/ws_1/nodes", headers=who).json().get("nodes", [])
+
+
 def test_off_unless_switched_on(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.delenv("MB_STREAM", raising=False)
@@ -163,7 +174,7 @@ def test_tool_calls_reach_mcp_as_the_sessions_own(core):
 def test_jobs_come_down_as_commands_and_survive_a_reconnect(core):
     c, james = core["c"], core["james"]
     with connect(c, core["mac"]) as (ws, _):
-        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"delay_ms": 250}}).json()["id"]
+        rid = job(c, james, params={"nodePing": {"delayMs": "0.250s"}})
         cmd = ws.receive_json()
         assert cmd == {"t": "command", "id": rid, "kind": "node_ping", "params": {"delay_ms": 250}, "machine": None,
                        "created_at": cmd["created_at"], "created_by": cmd["created_by"]}
@@ -191,10 +202,8 @@ def test_a_commands_references_come_with_both_halves(core):
     finally:
         conn.close()
     with connect(c, core["mac"], {**HELLO, "kinds": ["rescan"]}) as (ws, _):
-        for stored in ("scene", scene):            # by its handle, as core stores it, and by its id
-            r = c.post("/api/requests", headers=james, json={"kind": "rescan",
-                                                             "params": {"request_id": 1, "by": stored}})
-            assert r.status_code == 200, r.text
+        for stored in ({"name": "scene"}, {"id": scene}):            # by its handle, as core stores it, and by its id
+            job(c, james, "rescan", {"rescan": {"job": {"id": "job_1"}, "by": stored}})
             got = wire.loads(ws.receive_text()).command.params.rescan
             assert (got.by.id, got.by.name, got.job.id) == (scene, "scene", "job_1")
 
@@ -202,7 +211,7 @@ def test_a_commands_references_come_with_both_halves(core):
 def test_a_node_takes_only_its_kinds_and_its_machine(core):
     c, james = core["c"], core["james"]
     with connect(c, core["mac"], {**HELLO, "kinds": []}) as (ws, _):
-        c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}})
+        job(c, james)
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/api/status"})
         assert ws.receive_json()["t"] == "reply"          # no command came first: it takes nothing
     queued = c.get("/api/requests", headers=james, params={"status": "queued"}).json()
@@ -214,27 +223,15 @@ def test_a_node_is_given_every_kind_it_takes_not_only_its_first_64(core):
     c, james = core["c"], core["james"]
     kinds = [f"ext{i}.verb" for i in range(99)] + ["node_ping"]
     with connect(c, core["mac"], {**HELLO, "kinds": kinds}) as (ws, _):
-        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
+        rid = job(c, james)
         got = ws.receive_json()
         assert got["t"] == "command" and got["kind"] == "node_ping" and got["id"] == rid, got
-        assert c.get("/api/nodes", headers=james).json()[0]["kinds"][-1] == "node_ping"
+        assert nodes(c, james)[0]["kinds"][-1] == "node_ping"
     # and every extension it runs, past 64 too
     many = [{"id": f"ext{i}", "version": "1.0.0", "state": "running"} for i in range(100)]
     with connect(c, core["mac"], {**HELLO, "extensions": many}) as (ws, _):
-        [node] = [n for n in c.get("/api/nodes", headers=james).json() if n.get("via") == "stream"]
+        [node] = [n for n in nodes(c, james) if n["via"] == "VIA_STREAM"]
         assert len(node["extensions"]) == 100, len(node["extensions"])
-
-
-def test_nodes_lists_both_kinds(core):
-    c, james = core["c"], core["james"]
-    c.post("/api/agent/heartbeat", headers=core["mac"], json={"info": {"hostname": "studio", "version": "0.1.0"}})
-    with connect(c, core["mac"]) as (ws, _):
-        nodes = c.get("/api/nodes", headers=james).json()
-        by = {n["via"]: n for n in nodes}
-        assert by["stream"]["node"] == "studio-rs" and by["stream"]["kinds"] == ["node_ping"] and by["stream"]["online"]
-        assert by["http"]["machine"] == "studio" and by["http"]["kinds"] is None and by["http"]["online"]
-    time.sleep(0.2)
-    assert [n["via"] for n in c.get("/api/nodes", headers=james).json()] == ["http"]
 
 
 def test_a_kind_a_stream_node_takes_is_its_alone_on_its_machine(core):
@@ -242,28 +239,28 @@ def test_a_kind_a_stream_node_takes_is_its_alone_on_its_machine(core):
     c, james, mac = core["c"], core["james"], core["mac"]
     claim = {"kinds": ["node_ping"], "machine": "studio"}
     with connect(c, mac, {**HELLO, "kinds": ["node_ping"]}) as (ws, _):
-        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
+        rid = job(c, james)
         assert ws.receive_json()["id"] == rid             # the stream node got it
-        c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}})
+        job(c, james)
         assert ws.receive_json()["t"] == "command"
         assert c.post("/api/requests/claim", headers=mac, json=claim).json() is None   # not the Python node
         # another machine's Python node is unaffected (the stream node is studio's)
-        c.post("/api/requests", headers=james, json={"kind": "publish", "params": {}})
+        job(c, james, "publish")
         got = c.post("/api/requests/claim", headers=mac, json={"kinds": ["publish"], "machine": "laptop"}).json()
         assert got["kind"] == "publish"
     time.sleep(0.2)
-    rid3 = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
+    rid3 = job(c, james)
     assert c.post("/api/requests/claim", headers=mac, json=claim).json()["id"] == rid3   # gone: the Python node's again
 
 
 def test_a_node_can_change_what_it_takes_and_hears_of_cancels(core):
     c, james = core["c"], core["james"]
     with connect(c, core["mac"], {**HELLO, "kinds": []}) as (ws, _):
-        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
+        rid = job(c, james)
         ws.send_json({"t": "update", "kinds": ["node_ping"], "extensions": [{"id": "resolve", "version": "1",
                                                                              "state": "running"}]})
         assert ws.receive_json()["id"] == rid                       # an extension started: its jobs come
-        node = [n for n in c.get("/api/nodes", headers=james).json() if n["via"] == "stream"][0]
+        node = [n for n in nodes(c, james) if n["via"] == "VIA_STREAM"][0]
         assert node["extensions"] == [{"id": "resolve", "version": "1", "state": "running"}]
         c.patch(f"/api/requests/{rid}", headers=james, json={"status": "cancelled"})
         assert ws.receive_json() == {"t": "cancel", "id": rid}      # the phone cancelled it: stop
@@ -327,7 +324,7 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
         assert replies(ws, 1)[1]["body"]["me"]["handle"] == "james"
         # an app takes no jobs, whatever it says it takes
-        c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}})
+        job(c, james)
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/workspaces/ws_1/nodes"})
         r = ws.receive_json()
         while r["t"] == "event":
@@ -457,9 +454,7 @@ def test_notifications_say_which_workspace_and_whether_jobs_changed(core):
     # its own workspace's, among any other: the server's own work can add a workspace-1 event to the window (MB-648)
     got = asyncio.run(after(event_in_acme, lambda said: "2" in said.get(pg.EVENTS, ()) and pg.CHANNEL in said))
     assert "2" in got[pg.EVENTS] and pg.JOBS not in got
-    got = asyncio.run(after(lambda: core["c"].post("/api/requests", headers=core["james"],
-                                                   json={"kind": "node_ping", "params": {}}),
-                            lambda said: pg.JOBS in said))
+    got = asyncio.run(after(lambda: job(core["c"], core["james"]), lambda said: pg.JOBS in said))
     assert pg.JOBS in got
 
 
@@ -518,13 +513,13 @@ def test_notes_and_syncs_are_pushed_when_they_change_and_only_then(core):
     with connect(c, mac) as (ws, welcome):
         assert welcome["t"] == "welcome"
         assert frames_up_to_a_reply(ws, 1) == []                           # nothing changed since it came
-        note = c.post(f"/api/assets/{int(fid.removeprefix('file_'))}/notes", json={"body": "too dark"}, headers=james)
-        assert note.status_code == 200, note.text
-        nid = note.json()["id"]
+        note = c.post("/v1/workspaces/ws_1/notes", json={"file": {"id": fid}, "text": "too dark"}, headers=james)
+        assert note.status_code == 201, note.text
+        nid = note.json()["note"]["id"]
         assert frames_up_to_a_reply(ws, 2) == [{"t": "notes"}]
-        assert c.post(f"/api/notes/{nid}/synced", json={"info": {"marker": "placed"}}, headers=mac).status_code == 200
+        assert c.post(f"/api/notes/{nid[5:]}/synced", json={"info": {"marker": "placed"}}, headers=mac).status_code == 200
         assert frames_up_to_a_reply(ws, 3) == []
-        assert c.patch(f"/api/notes/{nid}", json={"resolved": True}, headers=james).status_code == 200
+        assert c.patch(f"/v1/workspaces/ws_1/notes/{nid}", json={"resolved": True}, headers=james).status_code == 200
         assert frames_up_to_a_reply(ws, 4) == [{"t": "notes"}]
         conn = db.connect(core["data"] / "board.db")
         try:                                                               # another workspace's note: not its own
@@ -553,7 +548,7 @@ def test_notes_and_syncs_are_pushed_when_they_change_and_only_then(core):
         assert frames_up_to_a_reply(ws, 6) == []
         assert c.patch(f"/api/syncs/{sid}", json={"paused": True}, headers=james).status_code == 200
         assert frames_up_to_a_reply(ws, 7) == [{"t": "syncs"}]
-        assert c.delete(f"/api/notes/{nid}", headers=james).status_code == 200
+        assert c.delete(f"/v1/workspaces/ws_1/notes/{nid}", headers=james).status_code == 200
         assert c.delete(f"/api/syncs/{sid}", headers=james).status_code == 200
         assert frames_up_to_a_reply(ws, 8) == [{"t": "notes"}, {"t": "syncs"}]
 

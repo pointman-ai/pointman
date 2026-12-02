@@ -85,8 +85,9 @@ def test_stopping_a_run_from_the_app(world):
     http, james, scene, node = world["http"], world["james"], world["scene"], world["node"]
     post(http, james, general(http, james), "@scene long job")
     rid = node.take("agent.wake")["params"]["run_id"]
-    assert http.post(f"/api/runs/{rid}/cancel", headers=scene).status_code == 403
-    assert http.post(f"/api/runs/{rid}/cancel", headers=james).json()["status"] == "cancelling"
+    stop = f"/v1/workspaces/ws_1/runs/run_{rid}:stop"
+    assert http.post(stop, headers=scene).status_code == 403
+    assert http.post(stop, headers=james).json()["run"]["state"] == "STATE_CANCELLING"
     node.finish(rid, "cancelled")
     assert runs(http, james)[0]["status"] == "cancelled"
 

@@ -108,8 +108,9 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         report = {"machine": "studio", "sessions": [{"handle": "scene", "state": "working",
                                                      "session_id": p["session"]["id"]}]}
         assert c.post("/api/agent/resident", headers=mac, json=report).status_code == 200
-        shown = [n for n in c.get("/api/nodes", headers=james).json() if n["via"] == "stream"][0]["sessions"]
-        assert [(x["handle"], x["state"]) for x in shown] == [("scene", "working")] and "channel" not in shown[0]
+        shown = [n for n in c.get(f"{V1}/nodes", headers=james).json()["nodes"] if n["via"] == "VIA_STREAM"][0]["sessions"]
+        scene = c.get("/v1/me", headers=core["scene"]).json()["me"]["id"]
+        assert [(x["agent"]["id"], x["state"]) for x in shown] == [(scene, "STATE_WORKING")] and "channel" not in shown[0]
         c.patch(f"/api/runs/{p['run_id']}", headers=mac, json={"status": "done"})
         report["sessions"][0]["state"] = "idle"
         c.post("/api/agent/resident", headers=mac, json=report)

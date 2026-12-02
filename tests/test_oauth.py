@@ -126,9 +126,10 @@ def test_a_session_signs_in_through_its_node_and_never_sees_a_token(node):
     assert sheep.load(studio, "james")["access_token"] in up.access
 
     # the token is sealed in the vault, as James's, and only James is on it
-    item = c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()
-    assert item["created_by"] == "james" and item["access"] == ["james"] and item["machines"] == ["studio"]
-    assert item["kind"] == "oauth" and {e["action"] for e in item["log"]} >= {"stored", "run"}
+    item = c.get(f"{WS}/secrets/oauth.sheep.james", headers=node["james"]).json()["secret"]
+    assert item["createdBy"]["name"] == "james" and [m["name"] for m in item["access"]] == ["james"]
+    assert [m["name"] for m in item["machines"]] == ["studio"]
+    assert {e["action"] for e in item["log"]} >= {"ACTION_STORED", "ACTION_RUN"}
     audit = c.get(f"{WS}/auditEvents", params={"limit": 200},
                   headers=app_token(node["data"], "james", "iPhone")).json()["auditEvents"]
     assert any(a["action"] == "oauth.sign_in" and a["detail"]["started_by"] == "scene" for a in audit)
@@ -137,20 +138,6 @@ def test_a_session_signs_in_through_its_node_and_never_sees_a_token(node):
     for token in up.access:
         assert token not in stored
     assert not up.codes and "code-" not in stored
-
-
-def test_the_app_starts_a_sign_in_for_a_person(node):
-    c, up = node["c"], node["up"]
-    r = c.post("/api/integrations/sheep/sign-in", headers=node["james"], json={"machine": "studio", "wait": 15})
-    assert r.status_code == 200, r.text
-    got = r.json()
-    assert got["status"] == "done" and got["url"].startswith("http://test/oauth/go/")           # core's go link
-    assert follow_sign_in(up, c, got["url"], app_token(node["data"], "james", "iPhone"))["state"] == "STATE_DONE"
-    item = c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()
-    assert item["access"] == ["james"]
-    # agents can't start one for someone
-    assert c.post("/api/integrations/sheep/sign-in", headers=node["t"]["scene"],
-                  json={"machine": "studio"}).status_code == 403
 
 
 def test_the_app_signs_in_through_the_extensions_route(node):
@@ -167,7 +154,8 @@ def test_the_app_signs_in_through_the_extensions_route(node):
     assert follow_sign_in(up, c, got["url"], app)["state"] == "STATE_DONE"
     # once it's back, its go link opens nothing
     assert "used or has expired" in came_back_with(c.get(urlparse(got["url"]).path, follow_redirects=False))
-    assert c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()["access"] == ["james"]
+    assert [m["name"] for m in c.get(f"{WS}/secrets/oauth.sheep.james", headers=app).json()["secret"]["access"]] == \
+        ["james"]
     conn = db.connect(node["data"] / "board.db")
     try:
         james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
@@ -285,8 +273,8 @@ def test_only_a_node_asks_whose_a_session_is(node):
 
 def test_another_persons_session_doesnt_ride_your_sign_in(node):
     c, up, studio = node["c"], node["up"], node["studio"]
-    r = c.post("/api/integrations/sheep/sign-in", headers=node["james"], json={"machine": "studio", "wait": 15})
-    follow_sign_in(up, c, r.json()["url"], app_token(node["data"], "james", "iPhone"))
+    app = app_token(node["data"], "james", "iPhone")
+    follow_sign_in(up, c, start(c, app, "sheep", ["studio"]).json()["signIn"]["url"], app)
     ana = make_token(node["data"], "ana", "member", "human")
     conn = db.connect(node["data"] / "board.db")
     conn.execute("UPDATE members SET spawned_by = (SELECT id FROM members WHERE handle = 'ana') "

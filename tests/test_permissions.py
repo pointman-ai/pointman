@@ -174,7 +174,6 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
               "channel": {"id": core["channel"]}, "askedBy": {"name": "scene"}, "signed": signed}  # well formed, and still no
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "permission.add", "params": {"permissionAdd": shaped}}})
     assert r.status_code == 400 and "unknown kind" in r.text, r.text
-    assert c.post("/api/requests", headers=james, json={"kind": "permission.add", "params": {}}).status_code == 400
 
 
 def test_an_approval_must_be_signed_by_an_owners_device_for_exactly_this(core):

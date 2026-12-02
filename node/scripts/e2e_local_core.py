@@ -1,7 +1,7 @@
 """pointman-node end to end against a real local core (scripts/local_core.py), and the numbers for its README.
 
 Starts a throwaway core with the stream on, then `pointman-node run` against it, and checks: the node
-connects and is listed in /api/nodes; a node_ping job queued by a person is done by the node; a
+connects and is listed in ListNodes; a node_ping job queued by a person is done by the node; a
 session's MCP calls go through `pointman-node mcp` -> socket -> stream -> core's /mcp and back; after a
 core restart the node reconnects by itself. Then measures: latency through the socket (`pointman-node
 bench`), the same calls over plain HTTP as today's `mb mcp` makes them, `pointman-node mcp` start-up (launch
@@ -190,19 +190,23 @@ def main() -> None:
 
         # 1. connected, and core lists it
         def listed():
-            nodes = httpx.get(url + "/api/nodes", headers=person).json()
-            return [n for n in nodes if n["node"] == "localnode" and n.get("via") == "stream"]
-        n = wait_until(listed, 10, "the node in /api/nodes")[0]
+            nodes = httpx.get(url + "/v1/workspaces/ws_1/nodes", headers=person).json()["nodes"]
+            return [n for n in nodes if n["name"] == "localnode" and n.get("via") == "VIA_STREAM"]
+        n = wait_until(listed, 10, "the node in ListNodes")[0]
         results["connect_ms"] = round((time.perf_counter() - t) * 1000, 1)
-        assert n["kinds"] == ["node_ping"] and n["protocol"] == 1, n
+        assert n["kinds"] == ["node_ping"], n
         print("ok  node connected and listed:", json.dumps(n))
         time.sleep(2)
         results["node_rss_kb_connected_fresh"] = rss_kb(node.pid)
         print(f"    node RSS, connected, before any call: {results['node_rss_kb_connected_fresh'] / 1024:.1f} MB")
 
+        def queue(job):
+            r = httpx.post(url + "/v1/workspaces/ws_1/jobs", headers=person, json={"job": job})
+            return int(r.json()["job"]["id"].removeprefix("job_"))
+
         # 2. a job: a person queues node_ping, the node does it
         t = time.perf_counter()
-        rid = httpx.post(url + "/api/requests", headers=person, json={"kind": "node_ping", "params": {}}).json()["id"]
+        rid = queue({"kind": "node_ping"})
 
         def done():
             r = [x for x in httpx.get(url + "/api/requests", headers=person).json() if x["id"] == rid][0]
@@ -214,8 +218,7 @@ def main() -> None:
         print(f"ok  node_ping {rid} done: {r['message']!r} {r['result']}")
 
         # 2b. a cancel: a slow node_ping, cancelled by the person while it runs
-        rid = httpx.post(url + "/api/requests", headers=person,
-                         json={"kind": "node_ping", "params": {"delay_ms": 10000}}).json()["id"]
+        rid = queue({"kind": "node_ping", "params": {"nodePing": {"delayMs": "10s"}}})
 
         def status_of(i):
             return [x for x in httpx.get(url + "/api/requests", headers=person).json() if x["id"] == i][0]
@@ -240,7 +243,7 @@ def main() -> None:
                        capture_output=True)
         wait_until(lambda: listed()[0]["kinds"] == ["node_ping"], 5, "core to see the kinds back")
         assert node_log.read_text().count("connected to core") == 1, "updates must not reconnect"
-        print(f"ok  update: {out!r}; /api/nodes showed [node_ping, rescan], then [node_ping], same connection")
+        print(f"ok  update: {out!r}; ListNodes showed [node_ping, rescan], then [node_ping], same connection")
 
         # 3. a session's MCP calls through `pointman-node mcp`
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MB_", "CLAUDE"))}

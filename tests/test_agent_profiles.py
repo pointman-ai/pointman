@@ -254,16 +254,13 @@ def test_spawn_from_a_profile(world):
     assert (exts["loupe"]["kind"], exts["loupe"]["adds"], exts["loupe"]["runsIn"]) == (
         "KIND_PROFILE", ["ADDS_AGENT"], "RUNS_IN_NODE")
     assert exts["loupe"]["agents"] == [{"id": got["id"], "name": "ux2"}] and exts["loupe"]["state"] == "STATE_READY"
-    # and "/" offers it after --profile (thread 7431 [13557]), not as a type: /api's menu and ListCommands
-    for cmds, optional in (({cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]},
-                            "optional"),
-                           ({cmd["name"]: cmd for cmd in c.get(f"{BASE}/commands", headers=james).json()["commands"]},
-                            "omittable")):
-        types, last = cmds["spawn"]["args"][1]["choices"], cmds["spawn"]["args"][-1]
-        assert types[:2] == ["claude", "codex"] and "loupe" not in types
-        assert {k: last[k] for k in ("name", "flag", optional, "choices", "hint")} == {
-            "name": "profile", "flag": "--profile", optional: True, "choices": ["loupe"],
-            "hint": "the agent profile it's made from"}
+    # and "/" offers it after --profile (thread 7431 [13557]), not as a type: ListCommands
+    cmds = {cmd["name"]: cmd for cmd in c.get(f"{BASE}/commands", headers=james).json()["commands"]}
+    types, last = cmds["spawn"]["args"][1]["choices"], cmds["spawn"]["args"][-1]
+    assert types[:2] == ["claude", "codex"] and "loupe" not in types
+    assert {k: last[k] for k in ("name", "flag", "omittable", "choices", "hint")} == {
+        "name": "profile", "flag": "--profile", "omittable": True, "choices": ["loupe"],
+        "hint": "the agent profile it's made from"}
 
 
 def test_a_profiles_folder_client_and_residence(world):

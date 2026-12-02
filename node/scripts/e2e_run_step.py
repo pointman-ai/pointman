@@ -144,11 +144,12 @@ def main() -> None:
 
         node = Node(Path(a.bin).resolve(), scratch, url, files["mac"])
         fp = node.fingerprint()
-        wait_until(lambda: {m["machine"]: m for m in http.get("/api/machines", headers=james).json()}.get("studio"),
+        wait_until(lambda: {m["name"]: m for m in http.get("/v1/workspaces/ws_1/machines", headers=james).json()["machines"]}.get("studio"),
                    10, "studio's key in core")
-        r = http.post("/api/machines/approve", headers=james, json={"machine": "studio", "fingerprint": fp})
+        r = http.post("/v1/workspaces/ws_1/machines:approve", headers=james,
+                      json={"machine": {"name": "studio"}, "fingerprint": fp})
         assert r.status_code == 200, r.text
-        wait_until(lambda: [n for n in http.get("/api/nodes", headers=james).json() if n["node"] == "studio-rs"
+        wait_until(lambda: [n for n in http.get("/v1/workspaces/ws_1/nodes", headers=james).json()["nodes"] if n["name"] == "studio-rs"
                             and "workflow.run" in n["kinds"]], 10, "studio to take workflow.run")
         print(f"ok  studio's node is on the stream taking workflow.run, its key {fp} approved")
 
@@ -242,7 +243,7 @@ def main() -> None:
 
         def node_back():
             node.start()
-            wait_until(lambda: [n for n in http.get("/api/nodes", headers=james).json() if n["node"] == "studio-rs"
+            wait_until(lambda: [n for n in http.get("/v1/workspaces/ws_1/nodes", headers=james).json()["nodes"] if n["name"] == "studio-rs"
                                 and "workflow.run" in n["kinds"]], 20, "studio back on the stream")
 
         (state / "started").unlink(missing_ok=True)

@@ -116,7 +116,7 @@ def main() -> None:
             return r
 
         fp = studio.fingerprint()
-        wait_until(lambda: {m["machine"]: m for m in http.get("/api/machines", headers=james).json()}.get("studio"),
+        wait_until(lambda: {m["name"]: m for m in http.get("/v1/workspaces/ws_1/machines", headers=james).json()["machines"]}.get("studio"),
                    10, "studio's key in core")
         out = run("rust", "machine", "approve", "studio", "--fingerprint", fp).stdout
         assert out.startswith("Approved studio"), out

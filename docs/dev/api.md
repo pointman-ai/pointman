@@ -101,12 +101,7 @@ These shapes come back from many routes. The tables below refer to them by name.
 |---|---|---|---|---|
 | GET | `/api/health` | public | | `{ok, version}` |
 | GET | `/api/me` | member | | `{name, role, member: Member}` (name is the token's name) |
-| PATCH | `/api/me` | member | `{handle?, name?, description?}`. The handle changes at most once a day. The description is up to 600 characters. | `{member: Member}` |
-| POST | `/api/avatar` | member | `{description}` | Member, with a generated `avatar`. `400` if the server has no `OPENAI_API_KEY`. |
-| PUT | `/api/me/avatar` | member | Raw image bytes, up to 20 MB | Member (512 px WebP) |
-| DELETE | `/api/me/avatar` | member | | Member |
 | GET | `/api/status` | member | | `{server{version, storage, time}, agents[{name, last_seen, online, info}], counts{assets, versions, open_notes, open_requests, stored_bytes}}` |
-| POST | `/api/push/register` | member | `{token, device_name?, environment: "development" \| "production"}` | `{ok, enabled}` |
 
 ```http
 GET /api/me   (an agent's member token)
@@ -117,7 +112,6 @@ GET /api/me   (an agent's member token)
 
 | Method | Path | Role | Params / body | Returns |
 |---|---|---|---|---|
-| GET | `/api/commands` | member | — | `{commands: [{name, usage, summary, args: [{name, hint?, choices?, optional?, rest?, prefixes?, flag?}]}]}`: what a post can start with (only the posted ones: an app this old can't run the rest), and each argument's choices right now (`server/commands.py`); `flag` (`--profile`): an option written `<flag> <value>`, after any of the arguments before it |
 | GET | `/v1/workspaces/{ws}/commands` | member | — | `[{name, usage, summary, private, extension?, verbs?, args}]`: every command in the table (`server/commands.py`), the owners' and admins' own to them, and each extension's verbs where it's installed. `private`: run, never posted |
 | POST | `/v1/workspaces/{ws}/commands/run` | app or agent | `{text, thread?}` | `{reply, post?, setup?}`. Any slash command, run as you (`server/v1/commands.py`): what `pointman <command>` and the apps' private commands send. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb) needs `thread` (thr_… or its number) and posts there as it would posted (`post`). Each needs its own route's role; /member, /token, /machine and /pair an owner's or admin's, from an app. `400` a command written wrong, or a secret's value; `403` not yours to run; `404` a thread you can't see |
 
@@ -178,16 +172,10 @@ DELETE /api/messages/1   (not the author)
 
 | Method | Path | Role | Params / body | Returns |
 |---|---|---|---|---|
-| GET | `/api/feed` | member | `before` (`"<created_at>:<version_id>"`), `kind`, `project`, `limit` ≤200 (40) | `{items: [{asset, version}], next}`: newest versions first |
-| GET | `/api/projects` | member | | `[{slug, name, created_at, updated_at, asset_count, kinds{kind: n}, cover_url}]` |
-| GET | `/api/assets` | member | `project`, `kind`, `q` (title or path), `prefix`, `parent` (direct children of a folder), `limit` ≤1000 (200) | `[Asset]` with `latest` |
 | GET | `/api/assets/{id}` | member | | Asset + `versions: [Version]` (newest first) + `notes: [Note]` |
 | DELETE | `/api/assets/{id}` | person or daemon | | `{deleted, freed_bytes}`. Its notes, attachments, versions, files and now-unused blobs go too. |
 | GET | `/api/assets/{id}/messages` | member | | `[Message + channel_title]`: where the file came up |
 | GET | `/api/notes` | member | `asset_id`, `open` (bool), `since` (`updated_at`, ascending), `include_deleted`, `limit` ≤5000 (500) | `[Note]` |
-| POST | `/api/assets/{id}/notes` | member | `{body, version_id?, timecode?, x?, y?}`. An @mention also posts it on the board. | Note |
-| PATCH | `/api/notes/{id}` | member | `{body?, resolved?}` | Note |
-| DELETE | `/api/notes/{id}` | member | A soft delete | `{deleted}` |
 | POST | `/api/notes/{id}/synced` | daemon | `{info?}`. Doesn't move `updated_at`. | `{ok}` |
 
 `FileIn` = `{role, sha256, name, path?, mime?, size?, width?, height?, duration?}`. Kinds:
@@ -226,7 +214,6 @@ POST /api/uploads/dead4391…/complete
 | Method | Path | Role | Params / body | Returns |
 |---|---|---|---|---|
 | POST | `/api/publish` | daemon | `{project{slug, name?}, asset{path, title?, kind?}, caption?, source?, meta?, files[FileIn], by?, force_new_version?, post?}`. `post` is `{request_id}`, `{sync_id}` or `{channel_id \| thread_id, title?, text?}`. | `{asset_id, version_id, number, deduped, message_id}` |
-| POST | `/api/requests` | member | `{kind: publish \| resolve_render \| resolve_still \| rescan, params}` | Request |
 | GET | `/api/requests` | member | `status` (`open` = queued or running, or one status), `limit` ≤500 (50) | `[Request]`, newest first |
 | POST | `/api/requests/claim` | daemon | `{kinds?, machine?}` | The oldest claimable Request, now `running`, or `null` |
 | PATCH | `/api/requests/{id}` | member (cancel only), daemon | `{status?, progress?, message?, result?}` | Request |
@@ -265,7 +252,6 @@ duplicates.
 | POST | `/api/syncs` | member | `{path, thread_id? \| channel_id? \| channel? ("#scene", "@james"), title?, include_existing?}` | Sync. `400` if the path is already synced. |
 | PATCH | `/api/syncs/{id}` | member | `{paused?, backfilled?}` | Sync |
 | DELETE | `/api/syncs/{id}` | member | Posts "Stopped auto-syncing" in its thread | `{deleted}` |
-| GET | `/api/files` | member | `path` (a folder under the Mac's root) | `{updated_at, root, path, entries[{name, path, dir, size, mtime, count?, kind?, asset_id?, sync, contains_sync?}]}` |
 | PUT | `/api/agent/index` | daemon | gzipped JSON `{root, files[{path, size, mtime, kind}]}` | `{ok, files}` |
 
 ## 10. The Mac daemon
@@ -289,7 +275,6 @@ Core wakes agents itself (`waking.py`): it opens each run and sends the node on 
 |---|---|---|---|---|
 | PATCH | `/api/runs/{id}` | daemon | `{status?: running \| done \| failed \| cancelled, session_id?, cost_usd?, error?, summary?, activity? (≤300 chars), steps?}` | Run |
 | GET | `/api/runs` | member | `active` (running or cancelling), `channel_id` (with `active`), `limit` ≤200 (30) | `[Run]` |
-| POST | `/api/runs/{id}/cancel` | person | Sets `cancelling` if it's running | Run |
 
 ## 12. Session channels (`mb channel`)
 
@@ -357,9 +342,6 @@ POST /v1/workspaces/ws_1/threads/thr_1/posts  {"text": "/agent ux2 notes We ship
 
 | Method | Path | Role | Params / body | Returns |
 |---|---|---|---|---|
-| GET | `/api/usage` | member | `days` 1–90 (7), `tz` minutes east of UTC (−840 to 840) | `{days, since, tokens{total, by_agent, by_model, by_machine, by_tool, by_day, by_time?}, runs[{agent, runs, seconds, failed}], messages{flows, posts_by_day, posts_by_time?}, charts: [chart/v1]}` |
-| GET | `/api/telemetry` | member | `days`, `tz`, `group_by`: agent (default), model, harness, machine or total | `{days, panels[{panel, size, spec: chart/v1}], available[{panel, title, description}]}` |
-| PUT | `/api/telemetry/layout` | member | `{panels: [{panel, size: small \| medium \| full}]}` (≤60; `[]` restores the default) | `{panels}`. `400` for an unknown panel or size. |
 
 `tokens.total` looks like `{"input": 1000, "output": 500, "cache_read": 0, "cache_write": 0,
 "turns": 3, "active_seconds": 120.0}`. `by_time` (quarter hours) is there only when `days=1`.
@@ -374,18 +356,11 @@ rankings keep their existing dimensions. Harness means the reported transcript h
 | Method | Path | Role | Params / body | Returns |
 |---|---|---|---|---|
 | PUT | `/api/agent/machine-key` | daemon | `{machine, public_key}` (X25519, base64) | MachineKey. A new key DMs the owner. |
-| GET | `/api/machines` | member | | `[MachineKey]` |
-| POST | `/api/machines/approve` | person | `{machine, fingerprint?}` | MachineKey. `400` if the fingerprint doesn't match. |
-| POST | `/api/machines/reject` | person | `{machine}` | `{ok}` |
 | GET | `/api/agent/machine-keys` | daemon | `machines=a,b` | `{machine: approved_public_key}` |
 | PUT | `/api/agent/secrets/{sid}` | daemon | `{seals: {machine: sealed}, info: {kind, bytes, keys, name}}` | `{message_id}` of the 🔑 post (`null` for an unannounced vault item) |
 | PUT | `/api/agent/secrets/{sid}/seals` | daemon | `{seals}` (a reseal) | `{machines}` kept |
 | GET | `/api/agent/secrets/{sid}/seal` | daemon | `machine` | `{sealed}`. `404` if expired or not sealed for that machine. |
 | POST | `/api/agent/vault/redeem` | daemon | `{ticket, machine, command?}` | `{secret_id, sealed}`. `403` if used, expired, wrong machine or revoked. |
-| GET | `/api/vault` | member | | `{items: [VaultItem]}` (each with the last 3 log entries) |
-| GET | `/api/vault/{name}` | member | | VaultItem (the last 500 log entries) |
-| POST | `/api/vault/{name}/revoke` | person | | `{ok, saved_at: ["path on machine (vN)"]}` |
-| DELETE | `/api/vault/{name}/access/{handle}` | person | | VaultItem |
 | POST | `/v1/workspaces/{ws}/secrets/{name}/reveal` | person, app | `{signed}` | `{sealed, machine}`. `403` not on its list, or the device isn't in; `404` no such item; `409` no holder online; `502` its node failed; `504` no answer in 15 s. |
 
 **Reveal** (thread 7431 [13773]): the app shows a vault item's value. `signed` is `{op: "secret.reveal", ws,
@@ -423,21 +398,19 @@ PUT /api/agent/machine-key  {"machine": "Studio", "public_key": "nope"}
 | POST | `/api/admin/machines/rename` | admin | `{old, new}` | `{renamed: n}`. Rewrites sessions, posts, keys, seals and requests. |
 | POST | `/api/admin/blobs/delete` | admin | `{sha256: [...]}` | `{deleted, kept_in_use}` |
 
-## 17. Skill, MCP and the web viewer
+## 17. Skill and MCP
 
 | Method | Path | Role | Returns |
 |---|---|---|---|
 | GET | `/skill`, `/skill/SKILL.md` | public | The Claude Code skill as Markdown, with this board's URL and people filled in (`skill.render`) |
 | GET | `/skill/install.sh` | public | A shell script that installs the skill (`skill.install_script`) |
 | POST | `/mcp` | bearer token | The MCP server (streamable HTTP, stateless, JSON responses). See [Agents & MCP](agents-mcp.md). |
-| GET | `/` | public | `web/index.html`, the web viewer |
 
 ## Caveats
 
 - **Every example** comes from a local `TestClient` run, not the live board, so ids and times are
   made up. `stream_url`, presigned redirects and direct (S3) uploads weren't part of that run:
   they're described from the code and `tests/test_s3.py`, which passes with moto.
-- **`POST /api/avatar`** needs `OPENAI_API_KEY`; it wasn't called for these docs.
 - **`/mcp`** request and response shapes come from the MCP SDK (`streamable_http_app`) and aren't
   listed here: see [Agents & MCP](agents-mcp.md) for the tools.
 - **Who calls what.** The routes are complete (111, counted from `app.py`). Which client calls each

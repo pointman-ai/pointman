@@ -27,7 +27,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.routing import APIRoute
-from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
+from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, RedirectResponse,
                                StreamingResponse)
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.routing import Mount
@@ -35,9 +35,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from ..typed import jobparams
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, api_usage, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
 from .admin import hash_token
@@ -163,19 +162,6 @@ def choose_part_size(size: int, wanted: int | None) -> int:
     return max(part, -(-size // (10_000 * MiB)) * MiB)
 
 
-class NoteIn(BaseModel):
-    body: str
-    version_id: int | None = None
-    timecode: float | None = None
-    x: float | None = None
-    y: float | None = None
-
-
-class NotePatch(BaseModel):
-    body: str | None = None
-    resolved: bool | None = None
-
-
 class NoteSynced(BaseModel):
     info: dict[str, Any] | None = None
 
@@ -196,20 +182,11 @@ class DeliveryIn(BaseModel):
     by: str | None = Field(None, max_length=64)
 
 
-class RequestIn(BaseModel):
-    kind: str
-    params: dict[str, Any] = {}
-
-
 class RequestPatch(BaseModel):
     status: Literal["queued", "running", "done", "failed", "cancelled"] | None = None
     progress: float | None = None
     message: str | None = None
     result: dict[str, Any] | None = None
-
-
-class AvatarIn(BaseModel):
-    description: str
 
 
 class ClaimIn(BaseModel):
@@ -259,11 +236,6 @@ class OAuthTokensIn(BaseModel):
     state: str | None = None        # a sign-in's (its code taken here): this machine refreshes them from now on
 
 
-class SignInIn(BaseModel):
-    machine: str
-    wait: float = Field(20, ge=0, le=30)
-
-
 class _NoOAuthCodes(logging.Filter):
     """Access log lines for pages a sign-in comes back to (/oauth/callback, the GitHub App's) without
     their query: a code or state is never written down."""
@@ -303,10 +275,6 @@ class MetricsIn(BaseModel):
     samples: list[dict[str, Any]] = Field(default=[], max_length=2000)   # agent/machine.py samples
 
 
-class LayoutIn(BaseModel):
-    panels: list[dict[str, Any]] = Field(default=[], max_length=60)     # [{"panel": id, "size": ...}]; [] = default
-
-
 class LookupAnswersIn(BaseModel):
     machine: str
     results: list[dict[str, Any]] = []
@@ -342,12 +310,6 @@ class SyncPatch(BaseModel):
     backfilled: bool | None = None
 
 
-class NameIn(BaseModel):
-    handle: str | None = None
-    name: str | None = None
-    description: str | None = None      # the profile's: focus areas, abilities, what you work on
-
-
 class RunLimit(BaseModel):
     """A run stopped at its account's usage or spend limit, as its node read it (thread 11406): the harness, when the
     limit resets (unix seconds; None when it didn't say) and the harness's own words."""
@@ -368,12 +330,6 @@ class RunPatch(BaseModel):
     taken: list[int] | None = None   # posts handed to the running session (wake.py deliver): 👀, and out of the inbox
     limit: RunLimit | None = None    # with failed: it stopped at its account's usage or spend limit (unheard.py)
     give_back: bool | None = None    # with failed: its session never read what it took (hung, MB-941): it wakes again
-
-
-class PushRegisterIn(BaseModel):
-    token: str
-    device_name: str | None = None
-    environment: Literal["development", "production"] = "development"
 
 
 # ---------------------------------------------------------------- app
@@ -1246,44 +1202,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def me(p: Principal = Depends(viewer), conn=Depends(get_db)):
         return {"name": p.name, "role": p.role, "member": member_out(board.member(conn, p.member_id))}
 
-    @app.post("/api/avatar")
-    def generate_avatar(body: AvatarIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Draw the caller a profile picture from a description (gpt-image-2, on the server)."""
-        try:
-            avatars.store(conn, storage, p.member_id, avatars.generate(body.description))
-        except avatars.AvatarError as e:
-            raise HTTPException(400, str(e)) from e
-        return member_out(board.member(conn, p.member_id))
-
-    @app.put("/api/me/avatar")
-    async def upload_avatar(request: Request, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Your profile picture from a photo (the request body): kept as a 512 px square."""
-        data = await request.body()
-        if len(data) > 20 << 20:
-            raise HTTPException(413, "a profile picture can be up to 20 MB")
-        try:
-            webp = await asyncio.to_thread(avatars.square, data)
-            await asyncio.to_thread(avatars.store, conn, storage, p.member_id, webp)
-        except avatars.AvatarError as e:
-            raise HTTPException(400, str(e)) from e
-        return member_out(board.member(conn, p.member_id))
-
-    @app.delete("/api/me/avatar")
-    def remove_avatar(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        conn.execute("UPDATE members SET avatar_sha = NULL WHERE id = ?", (p.member_id,))
-        return member_out(board.member(conn, p.member_id))
-
-    @app.patch("/api/me")
-    def rename_me(body: NameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Your handle (unique, at most once a day) and display name, and your profile's description
-        (any time); agents use update_me over MCP."""
-        with db.transaction(conn):
-            if body.handle:
-                board.rename(conn, p.member_id, body.handle, body.name)
-            if body.description is not None:
-                board.set_description(conn, p.member_id, body.description)
-        return {"member": member_out(board.member(conn, p.member_id))}
-
     @app.get("/api/status")
     def status(p: Principal = Depends(viewer), conn=Depends(get_db)):
         agents = []
@@ -1301,86 +1219,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 "agents": agents, "counts": dict(counts)}
 
     # ------------------------------------------------------------ browsing
-
-    @app.get("/api/feed")
-    def feed(before: str | None = None, kind: str | None = None, project: str | None = None,
-             limit: int = Query(40, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-818)
-        where, args = [seen], list(seen_args)
-        if before:
-            t, _, vid = before.partition(":")
-            where.append("(v.created_at < ? OR (v.created_at = ? AND v.id < ?))")
-            args += [float(t), float(t), int(vid or 0)]
-        if kind:
-            where.append("a.kind = ?")
-            args.append(kind)
-        if project:
-            where.append("p.slug = ?")
-            args.append(project)
-        sql = """SELECT v.* FROM versions v JOIN assets a ON a.id = v.asset_id
-                 JOIN projects p ON p.id = a.project_id WHERE """ + " AND ".join(where)
-        sql += " ORDER BY v.created_at DESC, v.id DESC LIMIT ?"
-        vrows = conn.execute(sql, args + [limit]).fetchall()
-        versions = versions_out(conn, vrows)
-        asset_ids = sorted({v["asset_id"] for v in versions})
-        assets = {}
-        if asset_ids:
-            marks = ",".join("?" * len(asset_ids))
-            for a in conn.execute(ASSET_SELECT + f" WHERE a.id IN ({marks})", asset_ids):
-                assets[a["id"]] = asset_out(a, None)
-        items = [{"asset": assets[v["asset_id"]], "version": v} for v in versions]
-        nxt = f"{vrows[-1]['created_at']}:{vrows[-1]['id']}" if len(vrows) == limit else None
-        return {"items": items, "next": nxt}
-
-    @app.get("/api/projects")
-    def projects(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """The projects of the caller's workspaces, counted and covered by the files they may see (MB-818)."""
-        seen, args = seen_files(conn, p)
-        out = []
-        for r in conn.execute(f"""
-            SELECT p.*, COUNT(a.id) asset_count FROM projects p LEFT JOIN assets a ON a.project_id = p.id AND {seen}
-            WHERE p.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)
-            GROUP BY p.id ORDER BY p.updated_at DESC""", (*args, p.member_id)):
-            cover = conn.execute(f"""
-                SELECT f.sha256, f.name FROM assets a JOIN projects p ON p.id = a.project_id
-                JOIN files f ON f.version_id = a.latest_version_id
-                WHERE a.project_id = ? AND f.role = 'thumb' AND {seen} ORDER BY a.updated_at DESC LIMIT 1""",
-                (r["id"], *args)).fetchone()
-            kinds = {k["kind"]: k["n"] for k in conn.execute(
-                f"""SELECT a.kind, COUNT(*) n FROM assets a JOIN projects p ON p.id = a.project_id
-                    WHERE a.project_id = ? AND {seen} GROUP BY a.kind""", (r["id"], *args))}
-            out.append({"slug": r["slug"], "name": r["name"], "created_at": r["created_at"],
-                        "updated_at": r["updated_at"], "asset_count": r["asset_count"], "kinds": kinds,
-                        "cover_url": media_url(cover["sha256"], cover["name"]) if cover else None})
-        return out
-
-    @app.get("/api/assets")
-    def list_assets(project: str | None = None, kind: str | None = None, q: str | None = None,
-                    prefix: str | None = None, parent: str | None = None, limit: int = Query(200, le=1000),
-                    p: Principal = Depends(viewer), conn=Depends(get_db)):
-        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-818)
-        where, args = [seen], list(seen_args)
-        if parent is not None:
-            # files directly inside this folder (not in subfolders)
-            base = parent.strip("/") + "/"
-            where.append("substr(a.path, 1, CAST(? AS INTEGER)) = ? AND substr(a.path, CAST(? AS INTEGER)) NOT LIKE '%/%'")
-            args += [len(base), base, len(base) + 1]
-        if prefix:
-            # not LIKE: underscores are common in file names
-            where.append("substr(a.path, 1, CAST(? AS INTEGER)) = ?")
-            args += [len(prefix), prefix]
-        if project:
-            where.append("p.slug = ?")
-            args.append(project)
-        if kind:
-            where.append("a.kind = ?")
-            args.append(kind)
-        if q:
-            where.append(f"({db.contains('a.title')} OR {db.contains('a.path')})")
-            args += [f"%{db.like_escape(q)}%"] * 2
-        sql = ASSET_SELECT + " WHERE " + " AND ".join(where)
-        sql += " ORDER BY a.updated_at DESC LIMIT ?"
-        return assets_out(conn, conn.execute(sql, args + [limit]).fetchall())
 
     @app.get("/api/assets/{asset_id}")
     def get_file(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -1565,7 +1403,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.warm_renditions = warm_renditions
 
     # Published HTML is untrusted: it runs in a sandbox with an opaque origin, so it
-    # can't read the web viewer's token or call the API as the viewer.
+    # can't read a viewer's token or call the API as them.
     SANDBOX = {"Content-Security-Policy": "sandbox allow-scripts allow-popups allow-forms allow-modals",
                "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*"}
     SCRIPTABLE = ("text/html", "application/xhtml", "image/svg", "text/xml", "application/xml")
@@ -2108,62 +1946,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         sql += " ORDER BY n.updated_at DESC LIMIT ?" if since is None else " ORDER BY n.updated_at ASC LIMIT ?"
         return [note_out(n) for n in conn.execute(sql, args + [limit])]
 
-    @app.post("/api/assets/{asset_id}/notes")
-    def add_note(asset_id: int, body: NoteIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """A note on a file the caller can see, in a workspace they're in, unless they're its guest (MB-653, as
-        /v1's CreateNote)."""
-        seen, args = seen_files(conn, p)
-        a = conn.execute(f"""SELECT wm.role FROM assets a JOIN projects p ON p.id = a.project_id
-                             JOIN workspace_members wm ON wm.workspace_id = p.workspace_id AND wm.member_id = ?
-                             WHERE a.id = ? AND {seen}""", (p.member_id, asset_id, *args)).fetchone()
-        if a is None:
-            raise HTTPException(404, "no such asset")
-        if a["role"] == "guest":
-            raise HTTPException(403, "guests can't add notes")
-        with db.transaction(conn):
-            nid = board.add_note(conn, asset_id, p.member_id, body.body, version_id=body.version_id,
-                                 timecode=body.timecode, x=body.x, y=body.y)
-        return note_out(conn.execute(NOTE_SELECT + " WHERE n.id = ?", (nid,)).fetchone())
-
-    def seen_note(conn, p: Principal, note_id: int) -> sqlite3.Row:
-        """A note `p` may see, with their `role` in its workspace (MB-650): 404 unless they're in that workspace and
-        can see its file there, as /v1's note routes check (v1/files.py's note_row)."""
-        from .v1.files import seen_where
-
-        n = conn.execute("""SELECT n.*, pr.workspace_id, wm.role FROM notes n JOIN assets a ON a.id = n.asset_id
-                            JOIN projects pr ON pr.id = a.project_id
-                            JOIN workspace_members wm ON wm.workspace_id = pr.workspace_id AND wm.member_id = ?
-                            WHERE n.id = ? AND n.deleted = 0""", (p.member_id, note_id)).fetchone()
-        if n is not None:
-            cond, args = seen_where(SimpleNamespace(id=n["workspace_id"]), p)
-            if conn.execute(f"SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ? AND {cond}",
-                            (n["asset_id"], *args)).fetchone():
-                return n
-        raise HTTPException(404, "no such note")
-
-    @app.patch("/api/notes/{note_id}")
-    def patch_note(note_id: int, body: NotePatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Resolve a note (or open it again): anyone but a guest. Change its words: whoever wrote it (MB-650, as /v1)."""
-        n = seen_note(conn, p, note_id)
-        if n["role"] == "guest":
-            raise HTTPException(403, "guests can't change notes")
-        if body.body is not None and n["author_id"] != p.member_id:
-            raise HTTPException(403, "only whoever wrote a note changes its words")
-        conn.execute("UPDATE notes SET body = ?, resolved = ?, updated_at = ? WHERE id = ?",
-                     (body.body.strip() if body.body is not None else n["body"],
-                      int(body.resolved) if body.resolved is not None else n["resolved"], db.now(), note_id))
-        return note_out(conn.execute(NOTE_SELECT + " WHERE n.id = ?", (note_id,)).fetchone())
-
-    @app.delete("/api/notes/{note_id}")
-    def delete_note(note_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Delete a note: whoever wrote it, or its workspace's owners and admins (MB-650, as /v1)."""
-        n = seen_note(conn, p, note_id)
-        if n["author_id"] != p.member_id and n["role"] not in ("owner", "admin"):
-            raise HTTPException(403, "only whoever wrote a note (or an owner or admin) deletes it")
-        with db.transaction(conn):
-            board.delete_note(conn, note_id, p.member_id)
-        return {"deleted": note_id}
-
     @app.post("/api/notes/{note_id}/synced")
     def note_synced(note_id: int, body: NoteSynced, p: Principal = Depends(agent), conn=Depends(get_db)):
         # doesn't bump updated_at, so the agent's `since` cursor doesn't see its own write
@@ -2172,20 +1954,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"ok": True}
 
     # ------------------------------------------------------------ requests (phone -> Mac)
-
-    @app.post("/api/requests")
-    def create_request(body: RequestIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        # an extension's command: one of the caller's workspace's extensions (blender.render, from its own repo)
-        if body.kind not in REQUEST_KINDS and body.kind not in ext_commands.kinds(
-                ctx.registry, conn, audit.workspace_of(conn, p.member_id)) \
-                or body.kind.startswith(terminals.CORE_KINDS):     # core's own, owners only (terminals.py)
-            raise HTTPException(400, f"unknown request kind {body.kind!r}")
-        t = db.now()
-        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, created_at,
-                                                    updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (body.kind, db.dumps(body.params), p.handle, p.member_id,
-                            audit.workspace_of(conn, p.member_id), t, t)).fetchone()[0]
-        return request_out(conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone(), p, conn)
 
     @app.get("/api/requests")
     def list_requests(status: str | None = None, limit: int = Query(50, le=500),
@@ -2504,40 +2272,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                 body=f"Its key: {out['fingerprint']}. Settings → Machines.", data={}, member_id=owner)
         return out
 
-    class MachineApproveIn(BaseModel):
-        machine: str
-        fingerprint: str | None = None
-
     def person(p: Principal) -> None:
         if p.kind != "human" and not p.admin:
             raise HTTPException(403, "only a person can do that (approve machines, revoke secrets)")
-
-    @app.get("/api/machines")
-    def list_machine_keys(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Machines that sent a key for secrets: approved, pending, or with a new key to approve."""
-        return vault.all_machine_keys(conn)
-
-    @app.post("/api/machines/approve")
-    def approve_machine(body: MachineApproveIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        person(p)
-        try:
-            with db.transaction(conn):
-                out = vault.approve(conn, body.machine, p.handle if p.kind == "human" else p.name, body.fingerprint)
-                audit.by(conn, p, "machine.approve", body.machine, {"fingerprint": body.fingerprint})
-                return out
-        except board.BoardError as e:
-            raise HTTPException(400, str(e)) from e
-
-    @app.post("/api/machines/reject")
-    def reject_machine(body: MachineApproveIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        person(p)
-        try:
-            with db.transaction(conn):
-                vault.reject(conn, body.machine)
-                audit.by(conn, p, "machine.reject", body.machine)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e)) from e
-        return {"ok": True}
 
     @app.get("/api/agent/machine-keys")
     def get_machine_keys(machines: str, formats: bool = False, p: Principal = Depends(agent), conn=Depends(get_db)):
@@ -2660,51 +2397,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(400, str(e)) from e
         return {"secret_id": sid, "keys": vault.machine_keys(conn, [body.machine], formats=True)}
 
-    @app.post("/api/integrations/{extension}/sign-in")
-    async def start_sign_in(extension: str, body: SignInIn, p: Principal = Depends(viewer)):
-        """Sign in to an integration on a machine (Spacesheep): its node makes the link. Returns the
-        request, with `url` to open once the node has made it (within `wait` seconds)."""
-        person(p)
-
-        def queue() -> int:
-            c = db.connect(db_path)
-            try:
-                oauth.check_extension(extension)
-                t = db.now()
-                with db.transaction(c):
-                    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
-                                                              created_at, updated_at)
-                                        VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                                     (db.dumps(jobparams.params("oauth_start", {"extension": extension, "person": p.handle,
-                                                                            "started_by": p.handle})),
-                                      p.handle, p.member_id, names.known_machine(c, body.machine),
-                                      audit.workspace_of(c, p.member_id), t, t)).fetchone()[0]
-            finally:
-                c.close()
-
-        try:
-            rid = await asyncio.to_thread(queue)
-        except oauth.OAuthError as e:
-            raise HTTPException(400, str(e)) from e
-        req = await _request_when_done(rid, body.wait)
-        return {"request_id": rid, "status": req["status"], "message": req["message"],
-                "url": (db.loads(req["result"], {}) or {}).get("url")}
-
-    async def _request_when_done(rid: int, wait: float):
-        def get():
-            c = db.connect(db_path)
-            try:
-                return c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()
-            finally:
-                c.close()
-
-        deadline = time.monotonic() + wait
-        while True:
-            req = await asyncio.to_thread(get)
-            if req["status"] in ("done", "failed", "cancelled") or time.monotonic() >= deadline:
-                return req
-            await asyncio.sleep(0.4)
-
     @app.get("/oauth/callback", include_in_schema=False)
     async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
                              error_description: str | None = None):
@@ -2758,44 +2450,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     # the vault, for people (the apps): names, access, versions and every use, never a value
 
-    @app.get("/api/vault")
-    def vault_items(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return {"items": vault.items(conn, None if p.kind == "human" else p.member_id)}
-
-    @app.get("/api/vault/{name}")
-    def vault_item(name: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if p.kind != "human" and not vault.may_use_item(conn, name, p.member_id):
-            raise HTTPException(404, f"there's no {name} in the vault")
-        try:
-            return vault.item_out(conn, name, log_limit=500)
-        except board.BoardError as e:
-            raise HTTPException(404, str(e)) from e
-
-    @app.post("/api/vault/{name}/revoke")
-    def vault_revoke(name: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        person(p)
-        try:
-            with db.transaction(conn):
-                saved = vault.revoke(conn, name, p.member_id, "@" + p.handle)
-                audit.by(conn, p, "secret.revoke", name)
-        except board.BoardError as e:
-            raise HTTPException(404, str(e)) from e
-        return {"ok": True, "saved_at": saved}
-
-    @app.delete("/api/vault/{name}/access/{handle}")
-    def vault_take_away(name: str, handle: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        person(p)
-        m = board.member_by_handle(conn, handle)
-        if m is None:
-            raise HTTPException(404, f"no member @{handle}")
-        try:
-            with db.transaction(conn):
-                vault.take_away(conn, name, m["id"], p.member_id, "@" + p.handle)
-                audit.by(conn, p, "secret.access_removed", name, {"from": handle})
-        except board.BoardError as e:
-            raise HTTPException(400, str(e)) from e
-        return vault.item_out(conn, name)
-
     @app.get("/api/agent/secrets/{sid}/seal")
     def get_secret_seal(sid: int, machine: str, p: Principal = Depends(agent), conn=Depends(get_db)):
         """What only that machine's key opens (for a save_secret it was asked to do)."""
@@ -2816,10 +2470,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         root = excluded.root, data = excluded.data""",
                      (p.member_id, db.now(), payload.get("root"), raw))
         return {"ok": True, "files": len(payload.get("files", []))}
-
-    @app.get("/api/files")
-    def browse(path: str = "", p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return browse_files(conn, p, caller_workspaces(conn, p.member_id), path)
 
     def browse_files(conn, p, workspaces: list[int], path: str = "") -> dict:
         """A folder of the machine's watched tree, from the file list it last sent: folders first,
@@ -2886,15 +2536,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     ctx.browse_files = browse_files
 
     # ------------------------------------------------------------ push notifications
-
-    @app.post("/api/push/register")
-    def push_register(body: PushRegisterIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        conn.execute("""INSERT INTO push_devices (token, device_name, environment, member_id, created_at)
-                        VALUES (?, ?, ?, ?, ?)
-                        ON CONFLICT(token) DO UPDATE SET device_name = excluded.device_name,
-                        environment = excluded.environment, member_id = excluded.member_id""",
-                     (body.token, body.device_name or p.name, body.environment, p.member_id, db.now()))
-        return {"ok": True, "enabled": notifier.enabled}
 
     # ------------------------------------------------------------ board: serialising
 
@@ -3111,12 +2752,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         out = admin.revoke_token(conn, name)
         audit.by(conn, p, "token.revoke", name)
         return {"revoked": out}
-
-    @app.get("/api/commands")
-    def list_commands(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """What typing "/" in a composer offers: each command's usage and its arguments, with the
-        choices it has right now (commands.listing). Only the posted ones: an app this old can't run the rest."""
-        return {"commands": [c for c in commands.listing(conn, p.member_id, ctx) if not c["private"]]}
 
     @app.get("/api/channels")
     def list_channels(p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3370,30 +3005,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         """A machine's vital signs: CPU, memory, GPU, temperature (agent/machine.py)."""
         return {"recorded": telemetry.record(conn, body.machine, body.samples)}
 
-    @app.get("/api/telemetry")
-    def get_telemetry(days: int = Query(7, ge=1, le=90), tz: int = Query(0, ge=-840, le=840),
-                      group_by: usage.GroupBy = Query("agent"),
-                      p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """The telemetry board: its panels in order, each with a size and a chart spec, and every
-        panel there is (telemetry.py)."""
-        return telemetry.board(conn, days=days, tz_minutes=tz, group_by=group_by)
-
-    @app.put("/api/telemetry/layout")
-    def update_telemetry_layout(body: LayoutIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Which panels the telemetry board shows, at what size, in what order ([] for the default)."""
-        try:
-            return {"panels": telemetry.set_layout(conn, body.panels, p.handle)}
-        except telemetry.LayoutError as e:
-            raise HTTPException(400, str(e)) from e
-
-    @app.get("/api/usage")
-    def get_usage(days: int = Query(7, ge=1, le=90), tz: int = Query(0, ge=-840, le=840),
-                  p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """The telemetry dashboard: tokens by agent, model, machine and day, time spent working,
-        woken runs, and who wrote to whom, over the last `days` days (in the viewer's time zone:
-        `tz` minutes east of UTC)."""
-        return usage.summary(conn, days=days, tz_minutes=tz)
-
     @app.post("/api/agent/sessions")
     def report_sessions(body: SessionsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         """A Mac's live Claude Code sessions, from its registry."""
@@ -3558,15 +3169,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                     JOIN members m ON m.id = r.member_id ORDER BY r.id DESC LIMIT ?""", (limit,)).fetchall()
         return [run_out(r) for r in rows]
 
-    @app.post("/api/runs/{rid}/cancel")
-    def cancel_run(rid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if p.kind != "human" and not p.admin:
-            raise HTTPException(403, "only people can stop an agent's run")
-        with db.transaction(conn):
-            if waking.stop_run(conn, rid) is not None:
-                audit.by(conn, p, "run.stop", f"run_{rid}")
-        return one_run(conn, rid)
-
     # ------------------------------------------------------------ skill + MCP for agents
 
     def base_url(request: Request) -> str:
@@ -3589,16 +3191,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.mcp = mcp_server
     ctx.refresh_instructions()
     changes.on_change.append(ctx.refresh_instructions_soon)
-    # ------------------------------------------------------------ web viewer
-
-    web_index = Path(__file__).parent / "web" / "index.html"
-
-    @app.get("/", response_class=HTMLResponse)
-    def web():
-        if web_index.exists():
-            return HTMLResponse(web_index.read_text(encoding="utf-8"))
-        return HTMLResponse("<p>Pointman core</p>")
-
     # ------------------------------------------------------------ the stream (docs/dev/stream.md)
 
     stream_router, streams = stream.router(app, db_path=db_path, changes=changes,
@@ -3628,25 +3220,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                                                   for e in [*n.extensions, *(n.harnesses or [])])}
     ext_commands.streamed = lambda: [(n.machine, {e["id"]: e["state"] for e in n.extensions})
                                      for n in list(streams.nodes.values()) if n.machine]
-
-    @app.get("/api/nodes")
-    def nodes(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Every node core knows: those on the stream now, and those that report over HTTPS (today's
-        Python node, from its heartbeats). kinds: what a stream node takes; None takes everything else."""
-        out = streams.list()
-        for n in out:                    # a stream node's resident sessions, as it last reported them
-            n["sessions"] = [dict(r) for r in conn.execute(
-                """SELECT m.handle, r.state, r.session_id, r.since, r.state_since FROM resident_sessions r
-                   JOIN members m ON m.id = r.member_id
-                   WHERE r.machine_id = (SELECT id FROM machines WHERE name = ?) ORDER BY m.handle""",
-                (n["machine"] or "",))]
-        for r in conn.execute("SELECT * FROM agents ORDER BY name"):
-            info = db.loads(r["info"], {})
-            out.append({"node": r["name"], "machine": info.get("hostname") or r["name"], "version": info.get("version"),
-                        "via": "http", "protocol": None, "kinds": None,
-                        "online": db.now() - r["last_seen"] < ONLINE_SECONDS, "since": None,
-                        "last_seen": r["last_seen"]})
-        return out
 
     # /v1 (v1/, docs/dev/api-v1.md): the calls from the .proto files (TYPES-12) and the plain routes beside them
     from ..typed import routes as typed_routes
