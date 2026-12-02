@@ -1053,13 +1053,14 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
 
         async def keep_seen() -> None:
             """Its person is on the board while their app is open: their last_seen kept fresh, so a read of the table
-            (the Rust core's Member.online) sees them as streams.apps does here."""
+            (the Rust core's Member.online) sees them as streams.apps does here. Connecting touched it already
+            (principal_for_token), so the first touch waits."""
             while True:
+                await asyncio.sleep(SEEN_SECONDS)
                 try:
                     await asyncio.to_thread(touch_seen)
                 except Exception:  # noqa: BLE001 - a missed touch: the next one is SEEN_SECONDS away
                     log.exception("stream: app %s's last_seen wasn't kept", app_conn.name)
-                await asyncio.sleep(SEEN_SECONDS)
 
         pusher = asyncio.create_task(push_events())
         seer = asyncio.create_task(keep_seen())
