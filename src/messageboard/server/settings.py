@@ -218,8 +218,6 @@ SETTINGS: tuple[Setting, ...] = (
       "outside EXTENSION_OWNERS: its official and verified publishers' are added, a community one's once an owner "
       "confirms its warning.", "github"),
     # integrations and push
-    S("LINEAR_API_KEY", "secret", None, "Linear's API key, for Linear-led project mirrors. Unset, they don't "
-      "sync.", "integrations"),
     S("OPENAI_API_KEY", "secret", None, "Turns on generate_avatar (OpenAI's image model).", "integrations",
       raw=True),
     S("ANTHROPIC_API_KEY", "secret", None, "Turns on the board's notes (notes.py): core sends each thread's new "

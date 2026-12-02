@@ -36,7 +36,7 @@ later through its own kinds ([section 8](#8--later-creative-kinds)).
 | First fit | Board engineering and Spark. |
 | Projects | **Their own thing.** A project links threads, channels and repos; it isn't one of them. |
 | Files | Held **on the board**, with no file kept in step in a repo ([2244]). Automation shouldn't need a commit for every move. `mb projects export` and `apply` still copy a file out and back by hand, and `mb projects check` reads one in CI. A plan-only repo sync is left for later, if open source wants one. |
-| Linear | Core uses **James's Linear API key** (from the vault), so nothing needs refreshing. Its changes show in Linear as James ([2138]). |
+| Linear | Through the `linear` extension, with its own keys from the vault. Core keeps no copy of a Linear-led project. |
 | Merging | shipwright reviews and merges the projects PRs, and deploys them ([2129]). |
 | Apps | A **kanban per project**, with task views and the rest ([2132]). loupe brings design options first, in its own thread ([2133], [2140]). |
 

@@ -1,6 +1,6 @@
 """Bounds on the numbers core takes in typed fields (iobugs and loupe, thread 7376: a card's estimate of 1e19
-and an image 5e18 px wide crashed the apps). Each is refused at the edge, saying why; one copied from outside
-(Linear) or measured from a file (a node's publish) is left out and logged instead."""
+and an image 5e18 px wide crashed the apps). Each is refused at the edge, saying why; one measured from a file
+(a node's publish) is left out and logged instead."""
 
 import logging
 import math
@@ -8,11 +8,10 @@ from contextlib import contextmanager
 
 import pytest
 
-from messageboard.server import agent_registry, board, db, linear_mirror, vault
+from messageboard.server import agent_registry, board, db, vault
 from messageboard.server import projects as pj
 from tests.fake_waker import on_node
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
-from tests.test_linear_mirror import again, item, spark  # noqa: F401  (spark is a fixture)
 from tests.test_project_files import FILE, put
 from tests.test_server import publish
 from tests.test_server import upload as upload_api
@@ -89,20 +88,6 @@ def test_an_items_estimate_is_bounded_however_it_comes_in(env):  # noqa: F811
     for bad in ("1e19", "inf", "nan", "-3"):
         r = put(c, james, FILE.replace('priority = "high"', f'priority = "high"\nestimate = {bad}'), key="MB")
         assert r.status_code == 422 and "0 to 1000" in r.text, (bad, r.text)
-
-
-def test_an_estimate_out_of_bounds_from_linear_is_left_out(spark):  # noqa: F811
-    spark["fake"].issues["i-1893"]["estimate"] = 1e19
-    with warned(linear_mirror.__name__) as warnings:
-        assert linear_mirror.sync_once(spark["db"]) == 2          # the issue still comes in
-    bug = item(spark, "ALA-1893")
-    assert bug["estimate"] is None and bug["title"] == "/v1/content/filter ignores title"
-    assert any("ALA-1893's estimate 1e+19 left out" in w for w in warnings), warnings
-    assert not [w for w in spark["fake"].writes if "estimate" in w[1]]          # and isn't sent back
-    spark["fake"].issues["i-1893"]["estimate"] = 3
-    spark["fake"].issues["i-1893"]["updatedAt"] = "2026-10-05T10:00:00.000Z"
-    again(spark)
-    assert item(spark, "ALA-1893")["estimate"] == 3
 
 
 def test_a_files_width_height_and_duration(env):  # noqa: F811

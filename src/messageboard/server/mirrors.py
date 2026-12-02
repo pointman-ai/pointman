@@ -11,7 +11,7 @@ team's `led_by` and `[team.<slug>.<tool>]` (teams). This module keeps what the s
 - **mirror_pending**: items a sync must still send, with the last error, retried on its next pass.
 - **mirror_cursors**: how far each tool's sync has read core's event log.
 
-Each tool's sync (github_mirror.py, linear_mirror.py) reads `changed_items` and writes back with
+Each tool's sync (github_mirror.py, github_links.py) reads `changed_items` and writes back with
 `link` and `remember`."""
 
 from __future__ import annotations
