@@ -1495,6 +1495,20 @@ impl Waker {
             .collect()
     }
 
+    /// Run `run`'s message for extensions' `agent.run` (EXT-198), as it starts: its agent (by handle) and session as
+    /// `agents.sessions` names them, and the channel it was woken for. None for a run the node keeps no agent of.
+    pub fn agent_run(&self, run: i64) -> Option<wire::AgentRunRequest> {
+        let (handle, channel, session_id) = self.runs.who(run)?;
+        let known = || self.known.lock().unwrap().get(&handle).cloned();
+        Some(wire::AgentRunRequest {
+            session_id: Some(session_id).filter(|s| !s.is_empty()).or_else(known)?,
+            agent: MemberRef { name: handle, ..Default::default() }.into(),
+            run: wire::run_id(run).into(),
+            channel: (channel != 0).then(|| wire::channel_id(channel as i64)).into(),
+            ..Default::default()
+        })
+    }
+
     /// An agent's own folders on this machine, as this node's own records have them, never as a job names them
     /// (MB-873): wake.toml's folder for it, the folder its latest session here started in and its resident one's
     /// (wakes.json), its private home (`<state>/homes/<harness>/<agent>`: an OpenCode agent's HOME) and its Claude Code
@@ -1831,6 +1845,7 @@ impl Waker {
                 harness: &wake.harness,
                 handle: &wake.handle,
                 channel: wake.channel,
+                session_id: &wake.session_id,
                 connectors: wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
                 model: wake.model.clone(),
                 argv,
@@ -2020,6 +2035,7 @@ impl Waker {
                     harness: &wake.harness,
                     handle: &wake.handle,
                     channel: wake.channel,
+                    session_id: &wake.session_id,
                     connectors: wake
                         .mcp_servers
                         .iter()

@@ -104,6 +104,7 @@ notifications! {
     AgentsLeftRequest => "agents.left";
     NotesChangedRequest => "notes.changed";
     SyncsChangedRequest => "syncs.changed";
+    AgentRunRequest => "agent.run";
     ProgressRequest => "progress";
     OutputRequest => "output";
     DoneRequest => "done";
@@ -514,6 +515,7 @@ mod tests {
             "agents.left" => same::<AgentsLeftRequest>(&r("params"), params),
             "notes.changed" => same::<NotesChangedRequest>(&r("params"), params),
             "syncs.changed" => same::<SyncsChangedRequest>(&r("params"), params),
+            "agent.run" => same::<AgentRunRequest>(&r("params"), params),
             "progress" => same::<ProgressRequest>(&r("params"), params),
             "output" => same::<OutputRequest>(&r("params"), params),
             "done" => same::<DoneRequest>(&r("params"), params),
@@ -619,7 +621,7 @@ mod tests {
         }
         let known: BTreeSet<String> = REQUESTS.iter().chain(NOTIFICATIONS).map(|m| m.to_string()).collect();
         assert_eq!(seen, known, "one fixture for each method");
-        assert_eq!(known.len(), 62);
+        assert_eq!(known.len(), 63);
     }
 
     #[test]

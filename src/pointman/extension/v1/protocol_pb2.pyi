@@ -919,6 +919,32 @@ class SyncsChangedRequest(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class AgentRunRequest(_message.Message):
+    __slots__ = ("agent", "session_id", "run", "channel", "state", "activity", "steps")
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[AgentRunRequest.State]
+        STATE_WORKING: _ClassVar[AgentRunRequest.State]
+        STATE_ENDED: _ClassVar[AgentRunRequest.State]
+    STATE_UNSPECIFIED: AgentRunRequest.State
+    STATE_WORKING: AgentRunRequest.State
+    STATE_ENDED: AgentRunRequest.State
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    ACTIVITY_FIELD_NUMBER: _ClassVar[int]
+    STEPS_FIELD_NUMBER: _ClassVar[int]
+    agent: _refs_pb2.MemberRef
+    session_id: str
+    run: _refs_pb2.RunRef
+    channel: _refs_pb2.ChannelRef
+    state: AgentRunRequest.State
+    activity: str
+    steps: int
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session_id: _Optional[str] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., state: _Optional[_Union[AgentRunRequest.State, str]] = ..., activity: _Optional[str] = ..., steps: _Optional[int] = ...) -> None: ...
+
 class SecretGetRequest(_message.Message):
     __slots__ = ("secret",)
     SECRET_FIELD_NUMBER: _ClassVar[int]

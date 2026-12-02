@@ -745,6 +745,9 @@ struct Meta {
     /// The channel of the post that woke it (0: none known, as a run from before the flatter board).
     #[serde(default)]
     channel: u64,
+    /// Its session ("" from before it was kept).
+    #[serde(default)]
+    session_id: String,
     account: Option<String>,
     keeper: Option<u32>,
     /// Its session's running cost when it began (none for a new session; None when that isn't known), so
@@ -793,6 +796,8 @@ pub struct Start<'a> {
     pub run_id: i64,
     pub handle: &'a str,
     pub channel: u64,
+    /// The session it runs (or resumes), as `agents.sessions` names it.
+    pub session_id: &'a str,
     /// The claude.ai connectors it was granted: the hooks keep it on the machine's own login for them.
     pub connectors: Vec<String>,
     pub model: Option<String>,
@@ -822,6 +827,12 @@ impl Runs {
             costs: Mutex::default(),
             stops: Mutex::default(),
         })
+    }
+
+    /// Whose run `run_id` is, while it's kept: its agent's handle, its channel (0: none) and its session.
+    pub fn who(&self, run_id: i64) -> Option<(String, u64, String)> {
+        let meta: Meta = serde_json::from_slice(&std::fs::read(file(&self.logs, run_id, "meta.json")).ok()?).ok()?;
+        Some((meta.handle, meta.channel, meta.session_id))
     }
 
     /// The runs' traces: the node gives them their way to core once it has it.
@@ -977,6 +988,7 @@ impl Runs {
             run_id: s.run_id,
             handle: s.handle.into(),
             channel: s.channel,
+            session_id: s.session_id.into(),
             account: prepared.account.clone(),
             keeper: pid,
             cost_before: self.cost_before(spec, &s.argv),
@@ -1866,6 +1878,7 @@ mod tests {
                 run_id: 1,
                 handle: "scene",
                 channel: 9,
+                session_id: "fixture-session",
                 connectors: vec![],
                 model: None,
                 argv: argv.clone(),
@@ -1884,6 +1897,7 @@ mod tests {
             run_id: 1,
             handle: "scene".into(),
             channel: 9,
+            session_id: "fixture-session".into(),
             account: Some("previous".into()),
             keeper: None,
             cost_before: None,

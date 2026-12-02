@@ -2104,6 +2104,27 @@ class SyncsChangedRequest(Message):
 
 
 @dataclass(kw_only=True)
+class AgentRunRequest(Message):
+    """A run of an agent this node wakes: the agent, its session and channel as AgentsSessions names them."""
+
+    class State(enum.IntEnum):
+        STATE_UNSPECIFIED = 0
+        STATE_WORKING = 1
+        STATE_ENDED = 2
+
+    agent: MemberRef | None = None
+    session_id: str = ""
+    run: RunRef | None = None
+    # The channel of the post that woke it; unset for none.
+    channel: ChannelRef | None = None
+    state: AgentRunRequest.State = 0
+    # What it's doing as core has it (the run's activity): masked, 300 characters at most.
+    activity: str = ""
+    # Its steps so far.
+    steps: int = 0
+
+
+@dataclass(kw_only=True)
 class SecretGetRequest(Message):
 
     # A vault item its permissions.secrets name or cover.
@@ -2456,6 +2477,7 @@ AgentsTurnRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('s
 AgentsLeftRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('reason', 'reason', 'enum', AgentsLeftRequest.Reason, 'one', None), ('error', 'error', 'string', None, 'opt', None))
 NotesChangedRequest._SPEC = ()
 SyncsChangedRequest._SPEC = ()
+AgentRunRequest._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('run', 'run', 'message', RunRef, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None), ('state', 'state', 'enum', AgentRunRequest.State, 'one', None), ('activity', 'activity', 'string', None, 'one', None), ('steps', 'steps', 'int32', None, 'one', None))
 SecretGetRequest._SPEC = (('secret', 'secret', 'message', SecretRef, 'opt', None),)
 SecretGetResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
 SecretListRequest._SPEC = (('prefix', 'prefix', 'string', None, 'one', None),)
@@ -2520,6 +2542,7 @@ METHODS: dict[str, Method] = {
     'agents.left': Method('agents.left', 'AgentsLeft', 'extension', AgentsLeftRequest, None),
     'notes.changed': Method('notes.changed', 'NotesChanged', 'extension', NotesChangedRequest, None),
     'syncs.changed': Method('syncs.changed', 'SyncsChanged', 'extension', SyncsChangedRequest, None),
+    'agent.run': Method('agent.run', 'AgentRun', 'extension', AgentRunRequest, None),
     'progress': Method('progress', 'Progress', 'node', ProgressRequest, None),
     'output': Method('output', 'Output', 'node', OutputRequest, None),
     'done': Method('done', 'Done', 'node', DoneRequest, None),
