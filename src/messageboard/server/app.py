@@ -636,12 +636,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     AGENT_REST = settings.on("AGENT_REST")     # agent tokens on the REST API (off: MCP only)
     otel.start()                # OpenTelemetry when OTEL_* says where (otel.py): before the first query
     github_app.configure(data_dir)
-    # a board still in a SQLite file (production's, moved 5 Oct; a laptop's): on core's first start on
-    # Postgres it comes across, checked row for row, before anything is served (pgcopy.py, thread 1808)
-    if (data_dir / "board.db").exists() and db.postgres_url_for is None:
-        from . import pgcopy
-
-        pgcopy.adopt(data_dir / "board.db", db.postgres_url(db_path), log=log.info)
     schema.create(db_path)      # the board's tables and every module's (schema.py)
     storage = from_env(data_dir)
     secret = load_secret(data_dir)

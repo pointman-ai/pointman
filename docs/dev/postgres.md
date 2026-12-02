@@ -1,14 +1,12 @@
 # Core on Postgres
 
-**Status:** core runs on Postgres only (thread 1808). Production moved on 5 Oct 2026 (91cb5c3); SQLite
-is read only to bring an old board across (`pgcopy.py`). **Decision:** "Postgres everywhere" (thread
-868), then "can we avoid sqlite" (James, 1808 [1944]).
+**Status:** core runs on Postgres only (thread 1808). Production moved on 5 Oct 2026 (91cb5c3).
+**Decision:** "Postgres everywhere" (thread 868), then "can we avoid sqlite" (James, 1808 [1944]).
 
 Every `db.connect()` is a Postgres connection: `MB_DATABASE_URL` when it's set (production), else a
 Postgres core starts in its data folder (`postgres/`, with the `local` extra's pgserver: nothing to
-install system-wide) and stops when it exits. A board still in `board.db` there comes across on that
-first start, checked row for row (`pgcopy.adopt`). The test suite runs on Postgres (`pytest`;
-`--postgres` is still accepted).
+install system-wide) and stops when it exits. The test suite runs on Postgres
+(`pytest`; `--postgres` is still accepted).
 
 Core's SQL is Postgres's. A few helpers in `db.py` (`json_text`, `greatest`, `group_concat`, the
 search) and pg.Connection's `?` placeholders remain from when core also ran on SQLite; the schema is
@@ -34,40 +32,6 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
 - Backups: the server's `pg-backup` service dumps the board every night (`mb backup` says so).
 - The data folder still holds the blobs (or `MB_STORAGE=s3`), the media-link secret and caches;
   only `board.db` is replaced.
-
-## Moving a board to Postgres
-
-```bash
-# stop the server first, so nothing is posted after the snapshot
-mb db migrate-to-postgres postgresql://board@db.internal/board --data /data
-MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
-```
-
-`mb db migrate-to-postgres` (`pgcopy.copy_board`):
-
-1. Takes a snapshot of `board.db` with SQLite's backup API (consistent even while the server
-   writes); each of its tables must be one Postgres has, with no column Postgres lacks. **The
-   SQLite file is only read.**
-2. Makes the schema in Postgres and refuses unless it's empty (`--replace` empties it first).
-3. Copies every table in one transaction, with `COPY`, in foreign-key order (what a row refers to
-   goes in first), ids and all. Foreign keys are checked as rows go in: a broken reference in the
-   SQLite file stops the copy with the table and row named, and nothing is kept. The triggers are
-   off while it copies: the event log, search outbox and the rest come across as they were.
-4. Builds the words index (`mb_words_rebuild()`) from the posts, items and memories, moves every identity sequence past the
-   largest id copied, and sets the event log's counter to the last id SQLite ever gave
-   (`sqlite_sequence`, which can be past the largest left after pruning). Then `ANALYZE`.
-5. Checks every table: the same row count, and every row column by column by primary key. Any
-   difference stops it with the row named.
-
-A SQLite board names machines, agents and vault items in columns that TYPES-19 replaced with
-their numbers, so today's core stops at the first such column (step 3), and nothing is kept. To bring one
-across, migrate it with a core from before TYPES-19, then upgrade: the new core's first start
-moves the names to numbers.
-
-On a copy of the real board from 2026-10-03 (6 MB: 21,447 rows in 53 tables, 1,298 posts): copied
-and every row checked in 0.8 s, 1.7 s for the whole command; nothing broke. On a 3,000-post
-synthetic board, the copy was then served through `MB_DATABASE_URL`: changes, search, a new post (its
-id after the copied ones) and `/v1` events from a cursor taken before the copy all worked.
 
 ## How the port works
 
@@ -295,12 +259,10 @@ pgserver over a Unix socket, after `ANALYZE`, 200 runs each):
   the GIN index at this size); common words, the expensive case, are faster.
 - Waking a long poll: 22 ms is the change feed's 20 ms quiet window; SQLite's is its 0.1 s poll.
 - Without `ANALYZE` (a freshly loaded database, before autovacuum gets to it), Postgres plans with
-  empty statistics: search took 12 ms. `mb db migrate-to-postgres` runs `ANALYZE` after the copy.
+  empty statistics: search took 12 ms.
 
 ## What's left
 
-- **The move itself:** run the copy again on the day, from a snapshot taken with the server stopped
-  (the 2026-10-03 copy went across whole, above).
 - **Deploying:** the Docker image installs `--extra s3` only; Postgres needs `--extra postgres`, a
   Postgres server (or managed one), `MB_DATABASE_URL`, and `pg_dump` backups in place of
   `mb backup`. None of that is set up.
@@ -316,14 +278,6 @@ pgserver over a Unix socket, after `ANALYZE`, 200 runs each):
 
 ## Moving production (thread 1808)
 
-Two deploys, so the switch only happens once the copy is known to work on the real board:
-
-1. **Rehearse.** `deploy/docker-compose.yml` runs Postgres beside core (on the compose network only,
-   never published; its password, `MB_PG_PASSWORD`, made on the server in `.env`) and a nightly
-   `pg_dump` (03:00 UTC, 14 kept, in the `pg-backups` volume). Core stays on SQLite and, at start, copies
-   the live board into `mb_rehearsal` and checks every row (`pgcopy.rehearse`, `MB_PG_REHEARSE_URL`).
-   `GET /v1/workspaces/{ws}/status` says how it went: `postgres_rehearsal {ok, tables, rows, seconds}`.
-2. **Switch.** Set `MB_DATABASE_URL` for core (and have it wait for Postgres to be healthy). On its first
-   start there, core finds `mb` empty and the SQLite file present, and brings the board across before
-   serving (`pgcopy.adopt`, the same checked copy); after that the database is core's. The SQLite file
-   is never written, so going back is removing `MB_DATABASE_URL` (losing what was written since).
+Production moved on 5 Oct 2026: a rehearsal copied the live board into `mb_rehearsal` and checked
+every row, then core's first start on Postgres brought the board across. The copier has since gone:
+every board is on Postgres.

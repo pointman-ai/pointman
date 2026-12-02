@@ -76,24 +76,18 @@ def timed(fn, n: int = 200) -> tuple[float, float]:
     return statistics.median(ts), ts[int(len(ts) * 0.95)]
 
 
-def run(path: Path, posts: int, given: bool = False) -> dict[str, tuple[float, float]]:
+def run(path: Path, posts: int) -> dict[str, tuple[float, float]]:
     db.init(path)
     conn = db.connect(path)
-    if given:       # a board you gave (--board): its owner, and its thread with the most replies
-        me = conn.execute("SELECT id FROM members WHERE kind = 'human' ORDER BY id LIMIT 1").fetchone()[0]
-        thread = conn.execute("SELECT id FROM messages WHERE in_thread IS NULL AND deleted = 0 "
-                              "ORDER BY reply_count DESC LIMIT 1").fetchone()[0]
-        built = 0.0
-    else:
-        t = time.perf_counter()
-        ids = build(conn, posts)
-        built = time.perf_counter() - t
-        me, thread = ids["me"], ids["thread"]
+    t = time.perf_counter()
+    ids = build(conn, posts)
+    built = time.perf_counter() - t
+    me, thread = ids["me"], ids["thread"]
     if db.is_postgres(conn):
         conn.execute("ANALYZE")       # (autovacuum would, within a minute or so)
     rows = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
     replies = len(board.thread(conn, thread)[1])
-    print(f"  {'a given board' if given else 'built'}: {rows} posts" + ("" if given else f" in {built:.1f} s")
+    print(f"  built: {rows} posts in {built:.1f} s"
           + f"; the thread timed has {replies} replies")
     eng = conn.execute("SELECT channel_id FROM messages WHERE id = ?", (thread,)).fetchone()[0]
     out = {
@@ -128,18 +122,11 @@ async def wake_latency(path, conn, channel: int, me: int, thread: int, n: int = 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--posts", type=int, default=12000)
-    ap.add_argument("--board", type=Path, help="time a copy of this board.db instead of a synthetic one "
-                                               "(it's only read: copied, and copied into Postgres)")
     args = ap.parse_args()
     results = {}
     with tempfile.TemporaryDirectory() as tmp:
         print("SQLite")
-        if args.board:
-            import shutil
-
-            (Path(tmp) / "sqlite").mkdir()
-            shutil.copyfile(args.board, Path(tmp) / "sqlite" / "board.db")
-        results["SQLite"] = run(Path(tmp) / "sqlite" / "board.db", args.posts, given=bool(args.board))
+        results["SQLite"] = run(Path(tmp) / "sqlite" / "board.db", args.posts)
         url = os.environ.get("MB_BENCH_DATABASE_URL")
         if not url:
             import pgserver
@@ -151,12 +138,8 @@ def main() -> None:
                 a.execute("CREATE DATABASE mb_bench TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C'")
             url = psycopg.conninfo.make_conninfo(srv.get_uri(), dbname="mb_bench")
         print("Postgres")
-        if args.board:
-            from messageboard.server import pgcopy
-
-            pgcopy.copy_board(args.board, url, replace=True, log=lambda _: None)
         db.postgres_url_for = lambda path: url
-        results["Postgres"] = run(Path(tmp) / "pg" / "board.db", args.posts, given=bool(args.board))
+        results["Postgres"] = run(Path(tmp) / "pg" / "board.db", args.posts)
         pg.close_pools()
     print(f"\n{'path':<30} {'SQLite p50 / p95':>20} {'Postgres p50 / p95':>22}")
     for k in results["SQLite"]:

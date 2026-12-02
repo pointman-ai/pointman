@@ -313,7 +313,7 @@ class Connection:
             self._held()
 
     def copy(self, sql: str):
-        """COPY ... FROM STDIN inside a transaction (pgcopy: a board's rows, fast)."""
+        """COPY ... FROM STDIN inside a transaction (a table's rows, fast)."""
         if self._tx is None:
             raise psycopg.ProgrammingError("COPY runs inside a transaction (db.transaction)")
         return self._tx.cursor().copy(sql)
@@ -4074,16 +4074,6 @@ def columns(conn, table: str) -> list[str]:
     return [r[0] for r in conn.execute(
         """SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema()
            AND table_name = ? ORDER BY ordinal_position""", (table,))]
-
-
-def after_copy(conn, last_event_id: int = 0) -> None:
-    """Rows went in with their own ids (pgcopy): every identity carries on after its table's largest,
-    and the event log after the last id SQLite gave (sqlite_sequence: it may have pruned past it)."""
-    for t in tables(conn):
-        reset_id_sequence(conn, t)
-    conn.execute("""INSERT INTO events_head (one, last)
-                    VALUES (1, GREATEST(CAST(? AS BIGINT), (SELECT COALESCE(MAX(id), 0) FROM events)))
-                    ON CONFLICT (one) DO UPDATE SET last = excluded.last""", (last_event_id,))
 
 
 def reset_id_sequence(conn, table: str) -> None:
