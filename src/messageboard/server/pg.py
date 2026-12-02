@@ -1453,7 +1453,7 @@ CREATE TABLE IF NOT EXISTS docs_pages (
     published_at double precision NOT NULL,
     PRIMARY KEY (workspace_id, name)
 );
--- who still calls /api (api_usage.py)
+-- who called /api, by day: no longer written; waits for its drop migration
 CREATE TABLE IF NOT EXISTS api_calls (
     day text NOT NULL,
     method text NOT NULL,
