@@ -63,8 +63,10 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
 - **What only Python answers goes to Python,** decided before Rust writes anything: the request as it came, to
   `MB_PYTHON_URL` (`http://board:8787` in compose), and Python's answer back as Python's (`x-pointman-core: python`).
   Each is one line in Rust's log, `to python: <Method> <path>: <case>`. The cases: a card only Python makes (the
-  github extension's; a workflow's, run's, item's, milestone's, sprint's, pane's, Needs-you record's or terminal's,
-  which no job names; a file's with a bucket stream link, when `MB_STORAGE` is s3), cancelling job 2 of an agent's
+  github extension's; a workflow's, milestone's, sprint's, pane's, Needs-you record's or terminal's, which no job
+  names; a file's with a bucket stream link, when `MB_STORAGE` is s3), at work: two sessions last seen in one item's
+  channel (Python gives the item to one of them, by an order Postgres doesn't promise) or a page's `after` in digits
+  past ASCII, an item card whose category Python's enum hasn't, cancelling job 2 of an agent's
   move (agent_moves.ended makes job 3 with the workspace's MCP servers sealed to its machine), cancelling a
   finished part of a split render (splits.py brings its render up to date), and creating a job of a built-in kind
   (its params' own rules are protovalidate's), one given more than its kind, params and machine's name, one whose
@@ -79,6 +81,10 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   refuse what Python takes, and such a value's refusal goes to Python, as Rust can't word it. Rust taking what Python
   refuses would queue a job Python wouldn't have. A new job's params are stored with their keys in another order than
   Python's, whose own order changes from run to run (protobuf's Struct map): the same JSON, other text.
+- A member is online when they used the board in the last 10 minutes (members.last_seen, board.LIVE_SECONDS). Python
+  also counts an app on its stream (streams.apps, in its memory), so the stream touches its person's last_seen when it
+  opens and every 5 minutes while it's open (stream.py SEEN_SECONDS): Rust reads the same from the table. A member's
+  `lastSeenAt` moves while their app is open, in both cores' answers.
 - A node's stream counts for an extension card's state only while its heartbeat is fresh (120 s), and its machine's
   newest `node_streams` row is read. A node on the stream beats every 30 s, so this lags Python only when a stream
   stops beating.
@@ -87,10 +93,16 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   node half) and skips a release whose manifest its checks refuse, for the next older one; Rust counts every release.
 - An extension card reads `[extension]`'s name and version and which tables a manifest has. A release whose manifest
   Python's checks refuse (and leave out of the catalogue) still gets a card here.
-- Rust reads its settings under `MB_` only (`MB_SECRET`, `MB_DATA`, `MB_PYTHON_URL`, `MB_STORAGE`, `MB_EXTENSIONS`,
+- Rust reads its settings under `MB_` only, APNs' aside (`MB_SECRET`, `MB_DATA`, `MB_PYTHON_URL`, `MB_STORAGE`, `MB_EXTENSIONS`,
   `MB_OWNER`); Python reads `POINTMAN_` and `DAILIES_` names too. It never makes the signing secret: without
   `MB_SECRET` or `$MB_DATA/secret` it refuses to start.
 
+- MeService: UpdateAvatar (Pillow's resize and WebP) and GenerateAvatar (OpenAI) are Python's alone. UpdateMe hands
+  Python a new handle (board.rename rewrites old posts' mentions and may queue a rename_agent job), changes naming
+  workspaces or an app, and an update mask that isn't a string or has `_` or a character past ASCII. CreatePushToken's
+  `enabled` reads the APNs key file at each call (push.py reads it at start) under push.py's three prefixes, so board-rs
+  needs the same APNS settings and key file as the board. CreatePairing's link names the host as the request's
+  headers give it (X-Forwarded-Proto, X-Forwarded-Host, Host); with no Host it goes to Python.
 - A request that doesn't parse gets Python's status and code, in buffa's words rather than protobuf-python's.
 - Every number in a JSON body must be within ±2^53, checked before the sign-in, in numbers.py's words. A JSON body
   serde can't read (NaN, Infinity, 1e400 among them) goes to Python, as does one with a run of 19 or more digits:

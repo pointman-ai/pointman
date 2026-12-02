@@ -349,6 +349,31 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         assert gap["t"] == "gap" and gap["cursor"] == welcome["cursor"]
 
 
+def test_an_open_app_keeps_its_person_seen_and_a_closed_one_stops(core, monkeypatch):
+    # the table says they're here while an app is open, as streams.apps does (the Rust core reads only the table):
+    # an idle app is still live after LIVE_SECONDS, and its first touch waits, since connecting wrote last_seen already
+    from messageboard.server import board, db
+
+    monkeypatch.setattr(stream, "SEEN_SECONDS", 1.0)
+    conn = db.connect(core["data"] / "board.db")
+    last_seen = lambda: conn.execute("SELECT last_seen FROM members WHERE handle = 'james'").fetchone()[0]  # noqa: E731
+    with connect(core["c"], core["james"], APP) as (ws, welcome):
+        assert welcome["t"] == "welcome"
+        # idle past LIVE_SECONDS: the table would say they've gone
+        conn.execute("UPDATE members SET last_seen = ? WHERE handle = 'james'", (time.time() - board.LIVE_SECONDS - 60,))
+        stale = last_seen()
+        time.sleep(0.3)
+        assert last_seen() == stale              # no second write on connect
+        deadline = time.time() + 5
+        while last_seen() == stale and time.time() < deadline:
+            time.sleep(0.05)
+        assert last_seen() > time.time() - board.LIVE_SECONDS
+    conn.execute("UPDATE members SET last_seen = 1 WHERE handle = 'james'")
+    time.sleep(1.5)
+    assert last_seen() == 1
+    conn.close()
+
+
 def test_an_app_hears_only_what_its_person_may_see(core):
     c, james = core["c"], core["james"]
     editor = make_token(core["data"], "editor", "member", "human")

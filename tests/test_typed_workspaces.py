@@ -2,6 +2,8 @@
 protobuf's standard JSON, each answering what today's /v1 route does, and refusing what it refuses (who may call,
 owners' and admins' calls, the values protovalidate checks)."""
 
+import pytest
+
 from messageboard import __version__
 from messageboard.server.v1 import API_VERSION
 from tests.fake_waker import channel
@@ -41,6 +43,7 @@ def test_workspaces_and_their_status(core):  # noqa: F811
     assert status["time"].endswith("Z") and status["counts"].get("files", 0) == 0          # none uploaded yet
 
 
+@pytest.mark.both_cores
 def test_members_one_member_and_unlocking(core):  # noqa: F811
     c, james, scene, editor, mac = core["c"], core["james"], core["scene"], core["editor"], core["mac"]
     r = c.get(f"{WS}/members", headers=james)

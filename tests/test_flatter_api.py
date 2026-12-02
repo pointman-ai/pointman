@@ -2,6 +2,8 @@
 use: channels (made, listed, browsed, joined, left, renamed, archived), one DM per set of people, posts and their
 threads, groups (each person's own), follows and read states."""
 
+import pytest
+
 from tests.test_board import env  # noqa: F401  (a fixture)
 
 BASE = "/v1/workspaces/ws_1"
@@ -121,6 +123,7 @@ def test_renaming_and_archiving_a_channel(env):
     post(c, james, "hello again", channel=ch["id"])
 
 
+@pytest.mark.both_cores
 def test_groups_are_each_persons_own(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     a, b = new_channel(c, james, "Alpha"), new_channel(c, james, "Beta")

@@ -147,6 +147,7 @@ def test_a_machines_new_key_pushes_its_owner_only(env, monkeypatch):  # noqa: F8
     assert c.get(f"{W}/inbox", headers=env["james"]).json()["items"][0]["alert"] is True   # the DM about it notifies
 
 
+@pytest.mark.both_cores
 def test_a_push_is_one_persons_devices(env, monkeypatch):  # noqa: F811
     """send_async needs the person: there's no push to every device any more. Sent, it goes to theirs alone (to a
     stand-in for Apple: nothing leaves the test)."""

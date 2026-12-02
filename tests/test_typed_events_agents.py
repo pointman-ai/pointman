@@ -5,6 +5,8 @@ names. Each event has its resource as it is when read, so a test reads after eac
 
 import time
 
+import pytest
+
 from messageboard.server import db, names
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import on_node, open_run
@@ -105,6 +107,7 @@ def test_a_jobs_queue_progress_and_cancel(env):  # noqa: F811
     assert cancelled["takenBy"] == taken["takenBy"] and cancelled["requestedBy"] == asked["requestedBy"]
 
 
+@pytest.mark.both_cores
 def test_who_is_at_work(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
     ok(c.post(f"{NEXT}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}),

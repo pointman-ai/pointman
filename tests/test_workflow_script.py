@@ -350,6 +350,7 @@ def test_only_an_owner_decides_what_script_runs(cve):  # noqa: F811
     assert wf.get(conn, 1, "refresh")["live_revision"] == 1
 
 
+@pytest.mark.both_cores
 def test_a_workspace_robot_no_extension_owns_runs_a_step_with_its_granted_secret(cve):  # noqa: F811
     """boardsmith, [24278]: gtm's refresh has no extension, so an owner makes the workspace a robot of its own
     (CreateMember, kind robot: no extension, no token, audited), grants it the secret as any member is, and the run

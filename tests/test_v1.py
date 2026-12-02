@@ -1508,6 +1508,7 @@ def test_notes_on_files(env):
     assert listed() == ["at 2s"]
 
 
+@pytest.mark.both_cores
 def test_members_say_their_role_and_whether_theyre_here(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     ok(c.get("/v1/me", headers=scene))
@@ -1676,6 +1677,7 @@ def test_the_channel_screen_and_profiles(env):
     assert me["description"] == "x" * 600 and me["name"] == "J" * 64
 
 
+@pytest.mark.both_cores
 def test_the_rest_of_what_the_apps_call(env):
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     tid = new_channel(c, scene, "Ask", "hi")["id"]
@@ -1732,6 +1734,7 @@ def test_the_rest_of_what_the_apps_call(env):
     assert "panels" in ok(c.get("/v1/workspaces/ws_1/telemetry", headers=james))["telemetry"]
 
 
+@pytest.mark.both_cores
 def test_pushes_go_to_the_app_id_each_phone_registered_with(env):
     """MB-119: the iPhone app moved from ai.aurelio.dailies to ai.pointman.ios, and both are installed
     for a while; each device's pushes go to the bundle id it registered with, if core knows it."""
@@ -1751,6 +1754,7 @@ def test_pushes_go_to_the_app_id_each_phone_registered_with(env):
     assert n.topic_for("com.someone.else") == "ai.aurelio.dailies"      # only ids core knows
 
 
+@pytest.mark.both_cores
 def test_pairing_a_new_device_from_an_app(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     made = ok(c.post("/v1/me/pairings", json={"pairing": {"name": "iPad"}}, headers=james), 201)["pairing"]
@@ -1779,6 +1783,7 @@ def test_pairing_a_new_device_from_an_app(env):
     assert c.post("/v1/me/apps", json={"pairingCode": code2}).status_code == 400
 
 
+@pytest.mark.both_cores
 def test_my_progress_for_unlocking_looks(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     conn = db.connect(env["data"] / "board.db")
@@ -1895,6 +1900,7 @@ def test_browsing_a_machines_folders(env):
     assert inner["b.mov"].get("dir", False) is False and inner["b.mov"]["size"] == "20" and inner["loft"]["dir"]
 
 
+@pytest.mark.both_cores
 def test_unlocking_everything_for_testing(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     progress = lambda who: ok(c.get("/v1/me/progress", headers=who))["myProgress"]  # noqa: E731
