@@ -45,7 +45,7 @@ struct Kept {
     by: Option<String>,
 }
 
-async fn kept(db: &impl GenericClient, me: i64) -> Result<Kept, ApiError> {
+async fn kept(db: &crate::Timed<impl GenericClient>, me: i64) -> Result<Kept, ApiError> {
     let row = db
         .query_opt(
             "SELECT version, updated_at, (SELECT handle FROM members WHERE id = updated_by) FROM person_themes \

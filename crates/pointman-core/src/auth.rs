@@ -133,7 +133,7 @@ fn mac(token: &str, member: i64, method: &Method, at: i64, signed: &Signed) -> H
 
 /// The caller of a request, with the rate-limit headers to answer with; refused as Python refuses it.
 pub async fn caller(
-    db: &deadpool_postgres::Object,
+    db: &crate::Db,
     buckets: &Buckets,
     method: &Method,
     headers: &HeaderMap,

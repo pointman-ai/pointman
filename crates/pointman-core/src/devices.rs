@@ -187,7 +187,10 @@ async fn a_device(call: &Call) -> Result<(), ApiError> {
 }
 
 /// devices.py `roots`: the devices pinned on these workspaces' machines, each with the machines that pinned it.
-async fn roots(db: &impl GenericClient, workspaces: &[i64]) -> Result<HashMap<String, Vec<String>>, ApiError> {
+async fn roots(
+    db: &crate::Timed<impl GenericClient>,
+    workspaces: &[i64],
+) -> Result<HashMap<String, Vec<String>>, ApiError> {
     let sql = format!(
         "SELECT mc.name, d.devices FROM machine_devices d JOIN machines mc ON mc.id = d.machine_id \
          WHERE {} = ANY($1) ORDER BY mc.name",
@@ -401,7 +404,7 @@ pub async fn create_device(mut call: Call, given: Value) -> Result<Value, ApiErr
 }
 
 /// The caller's first workspace, where audit.by puts a row with none named (audit.workspace_of).
-async fn first_workspace_tx(tx: &deadpool_postgres::Transaction<'_>, m: i64) -> Result<i64, ApiError> {
+async fn first_workspace_tx(tx: &crate::Tx<'_>, m: i64) -> Result<i64, ApiError> {
     let sql = "SELECT workspace_id FROM workspace_members WHERE member_id = $1 ORDER BY workspace_id LIMIT 1";
     Ok(tx.query_opt(sql, &[&m]).await?.map_or(1, |r| r.get(0)))
 }
@@ -409,7 +412,13 @@ async fn first_workspace_tx(tx: &deadpool_postgres::Transaction<'_>, m: i64) -> 
 /// Whether registering this key would make a new device that's in, from a sign-in with no device yet: the push
 /// terminals.py `add_device` sends ("<name> is in"). Not one that would be refused, nor a key this sign-in replaces,
 /// nor one forgotten on this sign-in (it comes back out).
-async fn pushes(db: &impl GenericClient, m: i64, t: i64, fp: &str, kind: Option<&str>) -> Result<bool, ApiError> {
+async fn pushes(
+    db: &crate::Timed<impl GenericClient>,
+    m: i64,
+    t: i64,
+    fp: &str,
+    kind: Option<&str>,
+) -> Result<bool, ApiError> {
     let row = db
         .query_one(
             "SELECT EXISTS (SELECT 1 FROM devices WHERE member_id = $1 AND fingerprint = $3), \
@@ -484,12 +493,7 @@ pub async fn update_device(mut call: Call, given: Value) -> Result<Value, ApiErr
 /// panes.py `share`: one of this person's devices starts or stops sharing its panes, in each workspace. On, it moves
 /// onto the shared layout (its own becomes it when there's none); off, it gets a copy of the shared one. (Its name and
 /// whether it changed; None when it isn't theirs.)
-async fn share(
-    tx: &deadpool_postgres::Transaction<'_>,
-    m: i64,
-    device: i64,
-    on: bool,
-) -> Result<Option<(String, bool)>, ApiError> {
+async fn share(tx: &crate::Tx<'_>, m: i64, device: i64, on: bool) -> Result<Option<(String, bool)>, ApiError> {
     let d = tx
         .query_opt("SELECT name, share_panes FROM devices WHERE id = $1 AND member_id = $2 FOR UPDATE", &[&device, &m])
         .await?;
@@ -631,7 +635,7 @@ async fn signed_for(
 /// devices.py `signed_in` over `check`: signed by one of this person's devices that's in, saying exactly what's asked
 /// (`expected`, then ws), within a minute of now, with a nonce. Its signer's fingerprint.
 async fn signed_in(
-    tx: &deadpool_postgres::Transaction<'_>,
+    tx: &crate::Tx<'_>,
     m: i64,
     s: &pb::Signed,
     data: &serde_json::Map<String, Value>,
@@ -693,7 +697,7 @@ async fn signed_in(
 }
 
 /// devices.py `once`: a join's or leave's nonce, taken once.
-async fn once(tx: &deadpool_postgres::Transaction<'_>, nonce: &str) -> Result<(), ApiError> {
+async fn once(tx: &crate::Tx<'_>, nonce: &str) -> Result<(), ApiError> {
     tx.execute("DELETE FROM device_nonces WHERE at < $1", &[&(now() - NONCE_SECONDS)]).await?;
     let took = tx
         .query_opt(

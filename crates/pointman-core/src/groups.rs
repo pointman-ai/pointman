@@ -116,7 +116,7 @@ async fn groups_out(call: &Call, w: &Workspace, only: Option<i64>) -> Result<Vec
 
 /// conversations.py `group_row`: one of the person's groups in the workspace, by its id, as its number and rank.
 async fn group_row(
-    db: &impl deadpool_postgres::GenericClient,
+    db: &crate::Timed<impl deadpool_postgres::GenericClient>,
     call: &Call,
     w: &Workspace,
     id: &str,

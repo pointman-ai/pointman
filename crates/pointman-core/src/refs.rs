@@ -22,7 +22,7 @@ pub struct Device {
 
 /// The person's devices, oldest first (pane_agents.devices_of). Neither an old key a newer one replaced nor a
 /// machine's own key is one.
-pub async fn devices_of(db: &deadpool_postgres::Object, member_id: i64) -> Result<Vec<Device>, ApiError> {
+pub async fn devices_of(db: &crate::Db, member_id: i64) -> Result<Vec<Device>, ApiError> {
     let rows = db
         .query(
             "SELECT id, name, token_id, kind FROM devices WHERE member_id = $1 AND replaced_by IS NULL \
@@ -82,7 +82,7 @@ fn number(id: &str) -> Option<i64> {
 /// `w`: the call's workspace, where a member is named only to a reader who may see them named (refs.py _read_names,
 /// workspace.rs `member_seen`). `in_workspace`: the call has one, so a call that never checked it names no member.
 pub async fn fill(
-    db: &deadpool_postgres::Object,
+    db: &crate::Db,
     p: &Principal,
     out: &mut Value,
     message: &str,

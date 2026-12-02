@@ -78,7 +78,7 @@ struct Kept {
     by: Option<String>,
 }
 
-async fn kept(db: &impl GenericClient, me: i64, lock: bool) -> Result<Kept, ApiError> {
+async fn kept(db: &crate::Timed<impl GenericClient>, me: i64, lock: bool) -> Result<Kept, ApiError> {
     let sql = "SELECT version, config, layers, groups, updated_at, \
                (SELECT handle FROM members WHERE id = updated_by) FROM person_config WHERE member_id = $1";
     let row = db.query_opt(&format!("{sql}{}", if lock { " FOR UPDATE" } else { "" }), &[&me]).await?;

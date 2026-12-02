@@ -103,7 +103,7 @@ struct Catalogue {
     pending: HashMap<String, Vec<String>>,
 }
 
-async fn catalogue(db: &impl deadpool_postgres::GenericClient, ws: i64) -> Result<Catalogue, ApiError> {
+async fn catalogue(db: &crate::Timed<impl deadpool_postgres::GenericClient>, ws: i64) -> Result<Catalogue, ApiError> {
     let sql = format!(
         "SELECT ext, version, created_at FROM extension_releases WHERE workspace_id = $1 AND NOT {HELD} ORDER BY id"
     );
@@ -204,7 +204,7 @@ struct Node {
 /// Each node's health in the workspace (or the one named): with `everything`, every part, else only those that need
 /// something, are failing, or wait for an OK. `pending` only as ListHealth reads it (a fix reads none).
 async fn nodes(
-    db: &impl deadpool_postgres::GenericClient,
+    db: &crate::Timed<impl deadpool_postgres::GenericClient>,
     ws: i64,
     machine: Option<&str>,
     everything: bool,
@@ -477,7 +477,7 @@ pub async fn fix_health(mut call: Call, given: Value) -> Result<Value, ApiError>
 
 /// A job for a machine's node, as node_health.py writes one (no machine: names.known_machine's 404).
 async fn insert(
-    tx: &impl deadpool_postgres::GenericClient,
+    tx: &crate::Timed<impl deadpool_postgres::GenericClient>,
     kind: &str,
     params: &Value,
     p: &crate::auth::Principal,

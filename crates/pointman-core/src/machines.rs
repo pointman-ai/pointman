@@ -159,7 +159,7 @@ async fn own_machine(call: &Call, w: &Workspace, machine: &str) -> Result<Option
 
 /// An audit row for the call's caller (audit.by): its member and token, in the workspace.
 pub async fn audit(
-    tx: &deadpool_postgres::Transaction<'_>,
+    tx: &crate::Tx<'_>,
     call_p: &crate::auth::Principal,
     w: i64,
     action: &str,
