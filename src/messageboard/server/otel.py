@@ -157,6 +157,8 @@ def telling(exporter):
     value."""
     from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
+    _hear(exporter)
+
     class Telling(SpanExporter):
         def export(self, spans):
             result = exporter.export(spans)
@@ -171,6 +173,33 @@ def telling(exporter):
             return exporter.force_flush(timeout_millis)
 
     return Telling()
+
+
+def _hear(exporter) -> None:
+    """The collector's own words on a batch it refuses (MB-1035: the exporter's line has the status, never the
+    answer's text). It reaches into the exporter's transport, so an exporter without one stays as it was."""
+    transport = getattr(getattr(exporter, "_client", None), "_transport", None)
+    request = getattr(transport, "request", None)
+    if request is None:
+        return
+
+    def heard(*args, **kwargs):
+        result = request(*args, **kwargs)
+        if (result.status_code or 0) >= 400:
+            try:
+                log.warning("otel: the collector answered %s: %s", result.status_code, result.text()[:300])
+            except Exception:  # noqa: BLE001  (an answer that can't be read changes nothing)
+                pass
+        return result
+
+    transport.request = heard
+
+
+def untraced():
+    """No spans inside: for a bulk write whose statements would each be one (MB-1035: a node's usage report was
+    thousands of INSERT spans, more than the exporter could send)."""
+    from opentelemetry.instrumentation.utils import suppress_instrumentation
+    return suppress_instrumentation()
 
 
 def _batch(spans) -> str:

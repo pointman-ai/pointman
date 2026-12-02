@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from . import charts as chart_specs
-from . import db, names, notes, prices
+from . import db, names, notes, otel, prices
 
 TOKENS = ("input", "output", "cache_read", "cache_write")
 GroupBy = Literal["agent", "model", "harness", "machine", "total"]
@@ -27,7 +27,7 @@ def record(conn, machine: str, rows: list[dict]) -> int:
     """A machine's totals for some (session, hour, model) buckets, replacing what it sent before
     (totals, not increments, so a report that's sent twice counts once)."""
     t = db.now()
-    with db.transaction(conn):
+    with db.transaction(conn), otel.untraced():        # one span a row is thousands for a node's report (MB-1035)
         number = names.machine_number(conn, machine, make=True)
         for r in rows:
             conn.execute("""INSERT INTO usage (machine_id, session_id, hour, model, tool, cwd, input, output,
