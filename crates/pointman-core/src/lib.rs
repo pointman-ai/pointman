@@ -316,8 +316,8 @@ pub fn ints(v: Value) -> Value {
 }
 
 /// A path or query value, given as text, as its field's JSON (typed/routes.py from_text): true or false, numbers and
-/// enums as themselves, a Ref as {"id"} when shaped as an id (job_12), else {"name"}; anything else as text, for the
-/// parse to refuse.
+/// enums as themselves, a date (YYYY-MM-DD) as its parts, a Ref as {"id"} when shaped as an id (job_12), else {"name"},
+/// a oneof (ObjectRef) as the member the text fits; anything else as text, for the parse to refuse.
 fn from_text(f: &FieldDescriptor, text: &str) -> Value {
     let pool = pointman_types::pool();
     let kind = match f.kind() {
@@ -349,20 +349,87 @@ fn from_text(f: &FieldDescriptor, text: &str) -> Value {
             }
         }
         SingularKind::Message(m) => {
-            let named = pool.message(m).fields().iter().any(|f| f.name() == "name");
-            let shaped = text.split_once('_').is_some_and(|(a, b)| {
-                !a.is_empty()
-                    && a.bytes().all(|c| c.is_ascii_lowercase())
-                    && !b.is_empty()
-                    && b.bytes().all(|c| c.is_ascii_digit())
-            });
-            if !named || shaped {
-                json!({"id": text})
-            } else {
-                json!({"name": text.trim_start_matches(['@', '#'])})
+            let msg = pool.message(m);
+            if msg.full_name() == "google.type.Date" {
+                return day(text)
+                    .map_or(text.into(), |(year, month, day)| json!({"year": year, "month": month, "day": day}));
+            }
+            let short = msg.full_name().rsplit('.').next().unwrap_or("");
+            let names: Vec<&str> = msg.fields().iter().map(|f| f.name()).collect();
+            let named = names.contains(&"name");
+            if short.ends_with("Ref") && short != "ObjectRef" && (named || names == ["id"]) {
+                let shaped = text.split_once('_').is_some_and(|(a, b)| {
+                    !a.is_empty()
+                        && a.bytes().all(|c| c.is_ascii_lowercase())
+                        && !b.is_empty()
+                        && b.bytes().all(|c| c.is_ascii_digit())
+                });
+                return if !named || shaped {
+                    json!({"id": text})
+                } else {
+                    json!({"name": text.trim_start_matches(['@', '#'])})
+                };
+            }
+            // its own oneofs' members, not the one proto3 makes for each `optional` field
+            let members: Vec<&FieldDescriptor> = msg
+                .oneofs()
+                .iter()
+                .filter(|o| !o.is_synthetic())
+                .flat_map(|o| o.field_indices().iter().map(|&i| &msg.fields()[usize::from(i)]))
+                .collect();
+            let scalar = |f: &FieldDescriptor| !matches!(f.kind(), FieldKind::Singular(SingularKind::Message(_)));
+            // an id first: its prefix says which (mem_7 would match a handle's pattern too)
+            for f in &members {
+                if let FieldKind::Singular(SingularKind::Message(inner)) = f.kind() {
+                    let prefix = pool.message(inner).options().and_then(|o| text_option(o, &["pointman.v1.id_prefix"]));
+                    if prefix.is_some_and(|p| !p.is_empty() && text.starts_with(&format!("{p}_"))) {
+                        return json!({f.json_name(): {"id": text}});
+                    }
+                }
+            }
+            for f in members.iter().filter(|f| scalar(f)) {
+                let pattern = f.options().and_then(|o| text_option(o, &["buf.validate.field", "string", "pattern"]));
+                // Python's re.match: from the start, not the whole text
+                if pattern.is_none_or(|p| regex::Regex::new(&format!("^(?:{p})")).is_ok_and(|re| re.is_match(text))) {
+                    return json!({f.json_name(): text});
+                }
+            }
+            match (members.iter().find(|f| scalar(f)), members.first()) {
+                (Some(f), _) => json!({f.json_name(): text}),
+                (None, Some(f)) => json!({f.json_name(): {"id": text}}),
+                (None, None) => text.into(),
             }
         }
         _ => text.into(),
+    }
+}
+
+/// YYYY-MM-DD as a real day's year, month and day (Python's date.fromisoformat after its pattern).
+fn day(text: &str) -> Option<(i64, i64, i64)> {
+    let b = text.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| {
+        text[r.clone()].bytes().all(|c| c.is_ascii_digit()).then(|| text[r].parse::<i64>().ok())?
+    };
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    (y >= 1 && (1..=12).contains(&m) && d >= 1 && d <= days[(m - 1) as usize]).then_some((y, m, d))
+}
+
+/// A custom option's text, by reflection: an extension of `options`, then fields within it (buf.validate.field's
+/// string.pattern).
+fn text_option<O: buffa::Message + buffa::MessageName>(options: &O, path: &[&str]) -> Option<String> {
+    let mut v = pointman_client::doors::option(pointman_types::pool(), options, path[0])?;
+    for name in &path[1..] {
+        let buffa_descriptor::reflect::Value::Message(m) = v else { return None };
+        v = pointman_client::doors::get(&m, name)?.clone();
+    }
+    match v {
+        buffa_descriptor::reflect::Value::String(s) => Some(s),
+        _ => None,
     }
 }
 
@@ -491,7 +558,10 @@ async fn endpoint(
     body: Bytes,
     member: &OnceLock<i64>,
 ) -> Result<Response, ApiError> {
-    let query = Query::<Vec<(String, String)>>::try_from_uri(&uri).map(|Query(q)| q).unwrap_or_default();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&uri) {
+        Ok(Query(q)) => q,
+        Err(_) => return Err(ApiError::bad("the query isn't readable")), // never as no query: a list unfiltered
+    };
     // a call Python placed on an agent (X-MB-As) never goes back to Python over HTTP, where it would be the token's
     // member's: Python runs it itself on this answer, which says nothing was done
     let signed = headers.contains_key("x-mb-as");
@@ -826,6 +896,25 @@ fn quote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_dates_and_oneofs_as_python_does() {
+        // each answer is typed/routes.py from_text's for the same field and text
+        let field = |msg: &str, name: &str| {
+            let m = pointman_types::pool().message_by_name(msg).unwrap();
+            m.fields().iter().find(|f| f.name() == name).unwrap().clone()
+        };
+        let day = field("pointman.v1.ListTodosRequest", "day");
+        assert_eq!(super::from_text(&day, "2026-12-02"), serde_json::json!({"year": 2026, "month": 12, "day": 2}));
+        assert_eq!(super::from_text(&day, "2024-02-29"), serde_json::json!({"year": 2024, "month": 2, "day": 29}));
+        assert_eq!(super::from_text(&day, "2026-02-30"), serde_json::json!("2026-02-30"));
+        assert_eq!(super::from_text(&day, "12/02"), serde_json::json!("12/02"));
+        let target = field("pointman.v1.AuditEvent", "target");
+        assert_eq!(super::from_text(&target, "task_12"), serde_json::json!({"task": {"id": "task_12"}}));
+        assert_eq!(super::from_text(&target, "mem_7"), serde_json::json!({"member": {"id": "mem_7"}}));
+        assert_eq!(super::from_text(&target, "https://x.dev/a b"), serde_json::json!({"url": "https://x.dev/a b"}));
+        assert_eq!(super::from_text(&target, "MB-12"), serde_json::json!({"url": "MB-12"}));
+    }
+
     #[test]
     fn a_signed_call_logs_one_line_without_its_header() {
         let took = std::time::Duration::from_millis(12);
