@@ -288,7 +288,7 @@ pub async fn close_engagement(mut call: Call, given: Value) -> Result<Value, Api
 /// engage.py `bump`: one more good or bad for a subject under a query key ('' overall), both counts decayed to now
 /// first; none when this member gave it one in the last day.
 async fn bump(
-    tx: &deadpool_postgres::Transaction<'_>,
+    tx: &crate::Tx<'_>,
     member: i64,
     kind: &str,
     subject: i64,

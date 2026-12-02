@@ -144,6 +144,7 @@ def test_me_workspaces_and_errors(env):
     assert c.get("/v1/workspaces/ws_1/threads/ch_1", headers=james).json()["error"]["code"] == "invalid_request"
 
 
+@pytest.mark.both_cores
 def test_responses_say_cores_own_time(env):
     """MB-198: every /v1 response has a Server-Timing header with core's database time (and statements) and its total,
     so a client can tell core's time from the network's. Errors have it too; other paths don't."""

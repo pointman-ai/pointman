@@ -283,7 +283,7 @@ pub async fn cancel_job(mut call: Call, given: Value) -> Result<Value, ApiError>
 
 /// splits.py `after_update` for a cancel: a join's end ends its render; a part cancelled stops the rest, and its
 /// render; a split render cancelled cancels its parts. (A finished part went to Python before.)
-async fn after_update(tx: &tokio_postgres::Transaction<'_>, id: i64) -> Result<(), ApiError> {
+async fn after_update(tx: &crate::Tx<'_>, id: i64) -> Result<(), ApiError> {
     let Some(r) = tx.query_opt(&format!("{JOB} WHERE id = $1"), &[&id]).await?.map(|r| row(&r)) else {
         return Ok(());
     };

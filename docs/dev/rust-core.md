@@ -18,6 +18,7 @@ and any call can move back.
 | Themes | checked by `crates/pointman-themes`, the node's checks too, against `themes/schema.toml` |
 | Schema | Python's: Rust changes none. At start it checks the tables and columns its calls use, and refuses to start without them |
 | Which core | every answer carries `x-pointman-core: rust` (Python's: `python`) |
+| Timing | `Server-Timing`'s `db` (time and statements) and `total`, as Python's ServerTiming writes them (timing.rs): the call's connection and write transaction time each statement, as pg.py `_timed` does |
 
 ## Running it
 
@@ -96,6 +97,9 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   also counts an app on its stream (streams.apps, in its memory), so the stream touches its person's last_seen when it
   opens and every 5 minutes while it's open (stream.py SEEN_SECONDS): Rust reads the same from the table. A member's
   `lastSeenAt` moves while their app is open, in both cores' answers.
+- A device counts as in, for a join or leave it signs, from its own sign-in until it's taken out (no `left_at`), or
+  while it's a root pinned on the workspace's machines: never "has joined". Both cores read it so (devices.py
+  `is_in`).
 - A node's stream counts for an extension card's state only while its heartbeat is fresh (120 s), and its machine's
   newest `node_streams` row is read. A node on the stream beats every 30 s, so this lags Python only when a stream
   stops beating.
@@ -120,7 +124,6 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   Python keeps a whole number's digits where Rust reads a float.
 - A theme that isn't TOML gets the same line, in toml_edit's words rather than tomllib's.
 - A settings change's keys are kept in the order sent; Python's come out of a protobuf map in its own order.
-- Its answers carry no `Server-Timing` header (Python's database time and total, MB-198).
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.
 - MCP tools, slash commands and calls over the node's websocket run Python's code inside its process: they stay
   Python's until the tool server moves.

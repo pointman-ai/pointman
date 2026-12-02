@@ -27,6 +27,7 @@ mod python;
 pub mod refs;
 mod schema;
 pub mod themes;
+pub mod timing;
 pub mod traces;
 pub mod usage;
 pub mod workspace;
@@ -336,6 +337,11 @@ const SCHEMA: &[(&str, &[&str])] = &[
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
 const WRITER_LOCK: i64 = 0x6D62;
 
+pub use timing::Timed;
+/// A call's connection and its write transaction, their statements timed for Server-Timing (timing.rs).
+pub type Db = Timed<deadpool_postgres::Object>;
+pub type Tx<'a> = Timed<deadpool_postgres::Transaction<'a>>;
+
 pub struct Core {
     pub pool: deadpool_postgres::Pool,
     buckets: Buckets,
@@ -350,7 +356,7 @@ pub struct Core {
 
 /// One call's database connection and caller, with what every implementation does to its request and answer.
 pub struct Call {
-    pub db: deadpool_postgres::Object,
+    pub db: Db,
     pub p: Principal,
     pub core: Arc<Core>,
     /// The workspace the call checked (workspace.rs), for its answer's names.
@@ -382,9 +388,10 @@ impl Call {
     }
 
     /// A write: one transaction that holds Python's writer lock first (db.transaction), rolled back unless committed.
-    pub async fn write(&mut self) -> Result<deadpool_postgres::Transaction<'_>, ApiError> {
+    pub async fn write(&mut self) -> Result<Tx<'_>, ApiError> {
         self.wrote.store(true, Ordering::SeqCst);
-        let tx = self.db.transaction().await?;
+        let spent = self.db.spent.clone();
+        let tx = Timed { c: spent.time(self.db.c.transaction()).await?, spent };
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITER_LOCK]).await?;
         Ok(tx)
     }
@@ -407,13 +414,7 @@ impl Call {
 }
 
 /// An audit row, as audit.record writes one for a member with no token: in their first workspace (1 for none).
-pub async fn audit(
-    tx: &deadpool_postgres::Transaction<'_>,
-    member_id: i64,
-    action: &str,
-    target: &str,
-    detail: Value,
-) -> Result<(), ApiError> {
+pub async fn audit(tx: &Tx<'_>, member_id: i64, action: &str, target: &str, detail: Value) -> Result<(), ApiError> {
     let ws = "SELECT workspace_id FROM workspace_members WHERE member_id = $1 ORDER BY workspace_id LIMIT 1";
     let ws: i64 = tx.query_opt(ws, &[&member_id]).await?.map_or(1, |r| r.get(0));
     let detail = detail.as_object().is_some_and(|o| !o.is_empty()).then(|| py::dumps(&detail, true));
@@ -759,6 +760,7 @@ async fn endpoint(
     uri: axum::http::Uri,
     body: Bytes,
     member: &OnceLock<i64>,
+    spent: &Arc<timing::Spent>,
 ) -> Result<Response, ApiError> {
     let query = match Query::<Vec<(String, String)>>::try_from_uri(&uri) {
         Ok(Query(q)) => q,
@@ -804,7 +806,7 @@ async fn endpoint(
         }
     }
     // a connection only once the body is this core's: a hand-off above holds none while Python answers
-    let db = core.pool.get().await?;
+    let db = timing::Timed { c: core.pool.get().await?, spent: spent.clone() };
     let target = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
     let signed_by = auth::Signed { key: &core.signs_as, target, body: &body };
     let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address, &signed_by).await?;
@@ -878,7 +880,7 @@ async fn endpoint(
     };
     // a connection for the names, once the call's own is back in the pool: never two held at once, so a full pool
     // can't leave every request waiting on a second one
-    let fills = core.pool.get().await?;
+    let fills = timing::Timed { c: core.pool.get().await?, spent: spent.clone() };
     let in_workspace = fields.iter().any(|f| f.name() == "workspace");
     refs::fill(&fills, &who, &mut out, &route.output, in_workspace, w.get()).await?;
     let status = if route.method.starts_with("Create") { StatusCode::CREATED } else { StatusCode::OK };
@@ -989,10 +991,16 @@ pub fn router(core: Arc<Core>) -> Router {
                         v.truncate(v.len() - verb.len());
                     }
                 }
-                let signed =
-                    headers.contains_key("x-mb-as").then(|| (uri.path().to_string(), std::time::Instant::now()));
-                let member = OnceLock::new();
-                let r = endpoint(core, route.clone(), headers, vars, peer, uri, body, &member).await.into_response();
+                let started = std::time::Instant::now();
+                let signed = headers.contains_key("x-mb-as").then(|| (uri.path().to_string(), started));
+                let (member, spent) = (OnceLock::new(), Arc::default());
+                let mut r = endpoint(core, route.clone(), headers, vars, peer, uri, body, &member, &spent)
+                    .await
+                    .into_response();
+                // core's own time, as Python's ServerTiming says it (an answer Python gave, passed on, keeps Python's)
+                if let Ok(v) = HeaderValue::from_str(&spent.header(started.elapsed())) {
+                    r.headers_mut().entry("server-timing").or_insert(v);
+                }
                 if let Some((path, started)) = signed {
                     eprintln!(
                         "{}",
