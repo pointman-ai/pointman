@@ -8,6 +8,9 @@
 pub mod at_work;
 pub mod auth;
 pub mod config;
+pub mod devices;
+pub mod docs;
+pub mod engage;
 pub mod error;
 pub mod extensions;
 pub mod files;
@@ -24,6 +27,7 @@ pub mod refs;
 mod schema;
 pub mod themes;
 pub mod workspace;
+pub mod workspaces;
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -84,6 +88,24 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // AtWorkService (at_work.rs)
     ("AtWorkService", "ListAtWork", |c, r| Box::pin(at_work::list_at_work(c, r))),
     ("AtWorkService", "GetAtWork", |c, r| Box::pin(at_work::get_at_work(c, r))),
+    // WorkspaceService, DocService, EngagementService, DeviceService and AppService (workspaces.rs, docs.rs,
+    // engage.rs, devices.rs)
+    ("WorkspaceService", "ListWorkspaces", |c, r| Box::pin(workspaces::list_workspaces(c, r))),
+    ("WorkspaceService", "GetWorkspace", |c, r| Box::pin(workspaces::get_workspace(c, r))),
+    ("WorkspaceService", "UpdateWorkspace", |c, r| Box::pin(workspaces::update_workspace(c, r))),
+    ("WorkspaceService", "GetWorkspaceStatus", |c, r| Box::pin(workspaces::get_workspace_status(c, r))),
+    ("DocService", "ListDocs", |c, r| Box::pin(docs::list_docs(c, r))),
+    ("DocService", "PublishDocs", |c, r| Box::pin(docs::publish_docs(c, r))),
+    ("EngagementService", "CreateEngagement", |c, r| Box::pin(engage::create_engagement(c, r))),
+    ("EngagementService", "CloseEngagement", |c, r| Box::pin(engage::close_engagement(c, r))),
+    ("DeviceService", "ListDevices", |c, r| Box::pin(devices::list_devices(c, r))),
+    ("DeviceService", "CreateDevice", |c, r| Box::pin(devices::create_device(c, r))),
+    ("DeviceService", "UpdateDevice", |c, r| Box::pin(devices::update_device(c, r))),
+    ("DeviceService", "DeleteDevice", |c, r| Box::pin(devices::delete_device(c, r))),
+    ("DeviceService", "JoinDevice", |c, r| Box::pin(devices::join_device(c, r))),
+    ("DeviceService", "LeaveDevice", |c, r| Box::pin(devices::leave_device(c, r))),
+    ("AppService", "ListApps", |c, r| Box::pin(devices::list_apps(c, r))),
+    ("AppService", "DeleteApp", |c, r| Box::pin(devices::delete_app(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -207,6 +229,57 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("item_runs", &["item_id", "run_id", "at"]),
     ("item_refs", &["workspace_id", "ref", "item_id"]),
     ("items", &["id", "workspace_id", "level", "kind", "ref", "slug", "title", "state", "category", "archived_at"]),
+    // WorkspaceService (workspaces.rs), DocService (docs.rs), EngagementService (engage.rs), DeviceService and
+    // AppService (devices.rs)
+    ("notes", &["asset_id", "deleted", "resolved"]),
+    ("blobs", &["sha256", "size", "held_on"]),
+    (
+        "docs_pages",
+        &["workspace_id", "name", "title", "source", "repo", "url", "space", "sha", "commit_sha", "published_at"],
+    ),
+    ("channels", &["last_post_id"]),
+    ("channel_members", &["last_read"]),
+    ("items", &["id", "workspace_id", "ref"]),
+    (
+        "engagement",
+        &[
+            "id",
+            "workspace_id",
+            "member_id",
+            "subject_kind",
+            "subject_id",
+            "source",
+            "query",
+            "opened_at",
+            "closed_at",
+            "dwell",
+            "read_to_end",
+            "posted",
+            "had_unread",
+        ],
+    ),
+    ("nav_votes", &["member_id", "subject_kind", "subject_id", "query_key", "which", "at"]),
+    ("nav_counters", &["subject_kind", "subject_id", "query_key", "good", "bad", "updated_at"]),
+    (
+        "devices",
+        &[
+            "public_key",
+            "fingerprint",
+            "created_at",
+            "share_panes",
+            "approved_by",
+            "join_signed",
+            "joined_at",
+            "left_at",
+        ],
+    ),
+    ("device_removals", &["member_id", "fingerprint", "token_id", "removed_at"]),
+    ("device_nonces", &["nonce", "at"]),
+    (
+        "layouts",
+        &["member_id", "workspace_id", "device_id", "version", "layout", "updated_at", "updated_by", "unclaimed"],
+    ),
+    ("terminals", &["token_id", "closed_at"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).

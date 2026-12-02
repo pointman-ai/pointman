@@ -72,7 +72,12 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   (its params' own rules are protovalidate's), one given more than its kind, params and machine's name, one whose
   params break their JSON Schema in a way Rust can't word as Python's jsonschema does (more than one problem, a
   keyword past the common ones, a float or a non-ASCII string in the words), a split's frames that aren't ASCII
-  text, or a request_id whose first answer wasn't a job.
+  text, or a request_id whose first answer wasn't a job. Devices and apps: registering a device that's in at once
+  (its arrival is a push from Python's process), a join that replaces a key on the same sign-in (its layouts carry
+  over), signing out an app with terminals open (Python's streams close them), and a signed payload serde reads
+  otherwise than `json.loads`. Closing a visit from a search whose words aren't ASCII (search.py keys them with
+  Unicode's `\w`), a page's `after` in digits past ASCII, and PublishDocs before the board's owner is a member
+  (db.owner_member makes one).
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
@@ -94,7 +99,7 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
 - An extension card reads `[extension]`'s name and version and which tables a manifest has. A release whose manifest
   Python's checks refuse (and leave out of the catalogue) still gets a card here.
 - Rust reads its settings under `MB_` only, APNs' aside (`MB_SECRET`, `MB_DATA`, `MB_PYTHON_URL`, `MB_STORAGE`, `MB_EXTENSIONS`,
-  `MB_OWNER`); Python reads `POINTMAN_` and `DAILIES_` names too. It never makes the signing secret: without
+  `MB_OWNER`, `MB_DOCS_REPO`); Python reads `POINTMAN_` and `DAILIES_` names too. It never makes the signing secret: without
   `MB_SECRET` or `$MB_DATA/secret` it refuses to start.
 
 - MeService: UpdateAvatar (Pillow's resize and WebP) and GenerateAvatar (OpenAI) are Python's alone. UpdateMe hands
@@ -109,6 +114,7 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   Python keeps a whole number's digits where Rust reads a float.
 - A theme that isn't TOML gets the same line, in toml_edit's words rather than tomllib's.
 - A settings change's keys are kept in the order sent; Python's come out of a protobuf map in its own order.
+- Its answers carry no `Server-Timing` header (Python's database time and total, MB-198).
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.
 - MCP tools, slash commands and calls over the node's websocket run Python's code inside its process: they stay
   Python's until the tool server moves.

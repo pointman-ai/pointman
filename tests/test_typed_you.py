@@ -28,6 +28,7 @@ def png() -> str:
     return base64.b64encode(out.getvalue()).decode()
 
 
+@pytest.mark.both_cores
 def test_who_you_are_and_changing_it(core):  # noqa: F811
     c, james, scene, mac = core["c"], core["james"], core["scene"], core["mac"]
     r = c.get(ME, headers=james)
@@ -163,6 +164,7 @@ def test_progress_push_and_pairing(core):  # noqa: F811
     assert c.post(f"{ME}/pairings", headers=scene, json={}).status_code == 403
 
 
+@pytest.mark.both_cores
 def test_apps_and_a_new_devices_sign_in(core):  # noqa: F811
     c, james, scene = core["c"], core["james"], core["scene"]
     spare = pair_from(c, james, "Spare iPad")

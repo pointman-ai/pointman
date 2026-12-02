@@ -89,6 +89,7 @@ def message(c, headers, mid: int) -> dict:
     return r.json()
 
 
+@pytest.mark.both_cores
 def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agent(core):
     """`pointman push C0028.mov --to @editor --into renders/C0028 --thread N` on studio: job 1 offers it there; done,
     job 2 fetches it into mac-m4's inbox over iroh, with the offer and its key; done, the record: a version of
@@ -202,6 +203,7 @@ def test_the_offers_key_is_only_for_its_jobs_own_node(core):
         assert "key" not in r.json()["params"]["offer"]
 
 
+@pytest.mark.both_cores
 def test_a_fetch_that_fails_goes_by_the_relay_and_the_upload_clears_held_on(core):
     """Job 2 failed (studio unreachable): job 3, file.upload on studio, sends it to core as push does, which stores the
     bytes and clears held_on (an earlier direct delivery left them held); then job 4 fetches it on mac-m4 from core's

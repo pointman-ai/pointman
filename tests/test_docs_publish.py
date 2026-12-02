@@ -6,9 +6,13 @@ import hashlib
 import hmac
 import json
 
+import pytest
+
 from messageboard.server import db, docs
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_v1 import app_token
+
+pytestmark = pytest.mark.both_cores     # DocService is the Rust core's too (tests/both_cores.py)
 
 SHA = "c" * 40
 

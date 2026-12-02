@@ -617,6 +617,7 @@ def pair_from(c, asker, name):
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.mark.both_cores
 def test_only_a_devices_app_answers_and_opens_terminals(core):
     """B2: a person's token made over the API (the admin token in a Mac's agent.toml) isn't a device's,
     and can't pair its way to being one; a device pairs devices."""
@@ -856,6 +857,7 @@ def device_fingerprint(c, headers, name, key, kind="KIND_MOBILE") -> str:
     return r.json()["device"]["fingerprint"]
 
 
+@pytest.mark.both_cores
 def test_a_device_registers_its_key_and_nodes_list_them(core):
     c, james = core["c"], core["james"]
     k, public = device_key()
@@ -1173,6 +1175,7 @@ def test_the_same_pane_opened_again_from_its_app_closes_the_old_one(core):
         "opened again", None]
 
 
+@pytest.mark.both_cores
 def test_signing_out_an_app_closes_its_terminals(core):
     """Only that app held their keys: nothing could come back to them, so they close."""
     c, james = core["c"], core["james"]

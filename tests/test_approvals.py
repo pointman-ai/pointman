@@ -101,6 +101,7 @@ def call(c, mac, a, method, path, body=None):
                   json={"machine": "studio", "method": method, "path": path, **({"body": body} if body else {})})
 
 
+@pytest.mark.both_cores
 def test_a_node_asks_james_approves_and_its_calls_run_as_him(core):
     c, mac, james = core["c"], core["mac"], core["james"]
     k, fp = james_device(core)

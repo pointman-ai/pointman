@@ -3,6 +3,8 @@ docs/dev/flatter-board.md): your inbox, unread mentions, read states, Needs you 
 and the visits the apps log, through the routes core builds. Each answers what today's /v1 route does, as the .proto's
 messages with what they link beside them, and refuses what /v1 refuses, plus what the .proto's rules and callers do."""
 
+import pytest
+
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_needs import BUILD, bind, report
 from tests.test_server import make_token
@@ -234,6 +236,7 @@ def test_following_threads(env):  # noqa: F811
     assert ok(c.get(f"{NEXT}/follows", headers=env["mac"])) == {"linked": {}}   # a node's own follows, as /v1: none
 
 
+@pytest.mark.both_cores
 def test_visits_are_a_persons(env):  # noqa: F811
     c, james = env["client"], env["james"]
     ch, _ = channel(c, james, "Visit")
@@ -271,6 +274,7 @@ def test_visits_are_a_persons(env):  # noqa: F811
     assert c.post(f"{NEXT}/engagements/{eid}:close", json={"dwell": "1s"}, headers=other).status_code == 404
 
 
+@pytest.mark.both_cores
 def test_the_attention_doors(env):  # noqa: F811
     """Each call's route, MCP tool and CLI command as the doors give them: agents get none of the person's."""
     from messageboard.typed.doors import descriptors, doors

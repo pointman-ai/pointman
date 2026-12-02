@@ -124,6 +124,7 @@ def test_the_spec_is_served_and_names_every_route(env):
     assert not clashes, clashes
 
 
+@pytest.mark.both_cores
 def test_me_workspaces_and_errors(env):
     c, james = env["client"], env["james"]
     me = c.get("/v1/me", headers=james).json()["me"]
@@ -155,6 +156,7 @@ def test_responses_say_cores_own_time(env):
     assert "server-timing" not in c.get("/api/health").headers
 
 
+@pytest.mark.both_cores
 def test_apps_signed_in_as_you_and_signing_one_out(env):
     c = env["client"]
     phone = app_token(env["data"], "james", "iPhone")
@@ -385,6 +387,7 @@ def test_the_inbox_pages_newest_first_and_counts_unread(env):
     assert got == ids[::-1]
 
 
+@pytest.mark.both_cores
 def test_the_audit_keeps_who_edited_and_deleted(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = new_channel(c, james, "T", "first")
@@ -1804,6 +1807,7 @@ def test_my_progress_for_unlocking_looks(env):
     assert got["posts"] == 5 and "inviteUrl" not in got and got.get("joined", 0) == 0
 
 
+@pytest.mark.both_cores
 def test_the_last_fields_the_apps_show(env):
     machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]

@@ -1,6 +1,8 @@
 """The developer docs through the typed routes (TYPES-5): PublishDocs queues the build for a machine, as /v1's does,
 and ListDocs lists the pages it published."""
 
+import pytest
+
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_typed_conversations import NEXT, ok
@@ -9,6 +11,7 @@ from tests.test_v1 import app_token
 SHA = "4f7c1d0e9b2a8c3f5e6d7a8b9c0d1e2f3a4b5c6d"
 
 
+@pytest.mark.both_cores
 def test_docs_through_the_typed_routes(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
     assert "docs" not in ok(c.get(f"{NEXT}/docs", headers=james))
