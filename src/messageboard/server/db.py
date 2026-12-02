@@ -103,6 +103,16 @@ def connect(path: Path):
     return pg.connect(postgres_url(path))
 
 
+def has_board(path: Path) -> bool:
+    """Postgres holds a board: its members table, with someone in it."""
+    conn = connect(path)
+    try:
+        return (conn.execute("SELECT to_regclass('members')").fetchone()[0] is not None
+                and conn.execute("SELECT 1 FROM members LIMIT 1").fetchone() is not None)
+    finally:
+        conn.close()
+
+
 def init(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = connect(path)
