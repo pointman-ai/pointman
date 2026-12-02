@@ -43,6 +43,9 @@ MB_PYTHON_URL = "the Rust core's: Python's core, for the requests only it answer
 MB_STORAGE = "the Rust core's: Python's core's storage kind (`s3`: a file card with a bucket link is Python's to make)"
 MB_EXTENSIONS = "the Rust core's: the folder of the services core runs (else ./extensions), for their cards"
 MB_OWNER = "the Rust core's: the board's owner's handle, as Python's core's, for whose sign-ins an agent uses"
+POINTMAN_APNS_KEY = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the APNs key file, read for CreatePushToken's `enabled`"
+POINTMAN_APNS_KEY_ID = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the APNs key's id, for CreatePushToken's `enabled`"
+POINTMAN_APNS_TEAM_ID = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the Apple team id, for CreatePushToken's `enabled`"
 
 # ------------------------------------------------------------------------------------------- agent.toml
 
