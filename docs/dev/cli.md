@@ -1035,7 +1035,7 @@ For whoever runs the server. These run where core is: inside its container on th
 
 | Command | What it does |
 |---|---|
-| `pointman core serve [--port 8787] [--data D] [--keep-awake] [--moved-to URL]` | Runs core. `--moved-to` answers every request with the board's new address, so old apps follow it |
+| `pointman core serve [--port 8787] [--data D] [--keep-awake]` | Runs core |
 | `pointman core backup [--keep 60]` | Copies core's database dumps into the bucket (cron, every 6 hours; 60 is 15 days) |
 | `pointman core storage stats\|verify\|push-s3 [--jobs 8]` | Blob storage: totals, a check that every blob is there, or a copy of local blobs to S3 |
 | `pointman core db migrate-to-postgres URL [--replace]` | Copies a SQLite board into an empty Postgres database and checks every row ([Postgres](postgres.md)) |

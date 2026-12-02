@@ -227,20 +227,6 @@ def test_delete_asset_frees_blobs(env, tmp_path):
     assert not (tmp_path / "blobs" / sha[:2] / sha).exists()
 
 
-def test_moved_server_points_everyone_at_the_new_address():
-    from messageboard.server.app import create_moved_app
-
-    client = TestClient(create_moved_app("https://board.example.com/"))
-    r = client.get("/api/channels", headers={"Authorization": "Bearer x"})
-    assert r.status_code == 410 and r.headers["x-mb-moved-to"] == "https://board.example.com"
-    assert r.json()["moved_to"] == "https://board.example.com"
-    assert client.post("/api/uploads", json={}).status_code == 410
-    h = client.get("/api/health")
-    assert h.status_code == 200 and h.json()["moved_to"] == "https://board.example.com"
-    s = client.get("/skill/install.sh", follow_redirects=False)
-    assert s.status_code == 308 and s.headers["location"] == "https://board.example.com/skill/install.sh"
-
-
 def test_admin_api_manages_members_and_tokens(tmp_path, capsys):
     from messageboard import cli
 

@@ -30,7 +30,7 @@ For what the pieces *are*, start with the [overview](overview.md).
 |---|---|---|---|
 | `james.pointman.network` | `board` + `caddy` containers | `/opt/message-board/deploy/.env` | `docker compose logs -f board` |
 | The bucket | media, DB backups | `MB_S3_*` in `.env` | — |
-| The Mac | launchd `ai.aurelio.messageboard.agent` (+ a `--moved-to` stub server) | `~/.config/pointman/agent.toml`, `wake.toml` | `~/Library/Logs/message-board/` |
+| The Mac | launchd `ai.aurelio.messageboard.agent` | `~/.config/pointman/agent.toml`, `wake.toml` | `~/Library/Logs/message-board/` |
 | nixos | systemd user unit `mb-agent` | the same two files | `journalctl --user -u mb-agent`, `~/.local/state/message-board/logs/` |
 | Your checkout | `uv run pytest`, a scratch `mb serve` | env vars | the terminal |
 
@@ -243,7 +243,7 @@ docker compose exec board mb token create <mac-name> --role daemon # → token i
 ```
 
 The 2026-09-29 move from the Mac (library pushed with `push-s3`, a `sqlite3 .backup` snapshot and
-`secret` copied into the volume, every client re-pointed, `mb serve --moved-to` left on the Mac)
+`secret` copied into the volume, every client re-pointed)
 is written up step by step in [deploy/README.md](../../deploy/README.md).
 
 ---
@@ -349,9 +349,6 @@ tail -f ~/Library/Logs/message-board/agent.log
   `/Users/<you>/.local/bin/pointman-node`, `CodeRequirement` its designated requirement (`codesign -d -r-
   ~/.local/bin/pointman-node`), and `Authorization` `Allow`. macOS takes this payload only from an MDM server,
   never from a profile installed by hand, and it holds across upgrades while the signing identity does.
-- **The stub server:** `ai.aurelio.messageboard.server` runs `mb serve --moved-to
-  https://james.pointman.network` at the old local address. Every request gets `410` with
-  `X-MB-Moved-To`.
 - **The apps** aren't installed by any script. In practice the Mac app is a Release build of
   `macos/` copied into `/Applications` (quit, replace, reopen), and the phone gets its build with
   `xcrun devicectl device install app` (10.6). See [Apps](apps.md).
@@ -407,7 +404,7 @@ There's no `conftest.py`. Most tests build the app in-process with
 
 | File | Covers |
 |---|---|
-| `test_server.py` | auth, uploads, publish, media, notes, requests, pages, `--moved-to`, admin API, renditions |
+| `test_server.py` | auth, uploads, publish, media, notes, requests, pages, admin API, renditions |
 | `test_board.py` | threads, mentions, inbox, DMs, MCP tools, instruction length, agents MCP-only |
 | `test_agent.py` | the agent end to end: publishing, notes, sequences, rules, syncs, stalled lookups (needs `ffmpeg`, else skipped) |
 | `test_agent_stop.py` | a stopping agent exits; takeovers (10.2) |
@@ -520,8 +517,7 @@ trailer.
 
 ### 10.1 The board is down or slow
 
-1. `/api/health` should give `{"ok":true,…}`. The old Mac address gives `"ok":false,"moved_to":…`
-   by design.
+1. `/api/health` should give `{"ok":true,…}`.
 2. `docker compose ps`, then `docker compose logs --tail 200 board`. After a failed deploy the
    traceback is there; roll back (§4).
 3. `docker compose logs caddy` for certificate errors (DNS, ports 80/443).

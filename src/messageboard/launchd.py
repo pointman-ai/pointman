@@ -52,11 +52,11 @@ def plist(label: str, argv: list[str], log: Path, *, background: bool, env: dict
     })
 
 
-def install(*, port: int, moved_to: str | None = None) -> None:
+def install(*, port: int) -> None:
     exe = mb_executable()
     LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    argv = [str(exe), "core", "serve", "--port", str(port)] + (["--moved-to", moved_to] if moved_to else ["--keep-awake"])
+    argv = [str(exe), "core", "serve", "--port", str(port), "--keep-awake"]
     path = LAUNCH_AGENTS / f"{LABEL}.plist"
     _bootout(LABEL)
     path.write_bytes(plist(LABEL, argv, LOG_DIR / "server.log", background=False))
