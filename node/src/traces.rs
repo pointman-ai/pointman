@@ -1286,7 +1286,12 @@ impl Traces {
                 let first = (tell.who)(run).map(|m| Told { run: m, now: Default::default(), heard: None, at: None });
                 told.insert(run, first);
             }
-            let Some(Some(t)) = told.get_mut(&run) else { return };
+            let Some(Some(t)) = told.get_mut(&run) else {
+                if ended {
+                    told.remove(&run); // a run of no agent's is forgotten as it ends
+                }
+                return;
+            };
             if let Some(d) = doing {
                 t.now = d;
             }
@@ -2192,6 +2197,7 @@ mod tests {
                 json!({"run": {"id": "run_1"}, "state": "STATE_ENDED", "activity": "Reading wake.py", "steps": 2}),
             ]
         );
+        assert!(traces.told.lock().unwrap().is_empty(), "no run stays told once it's ended");
     }
 
     #[test]
