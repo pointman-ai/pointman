@@ -430,6 +430,13 @@ def test_a_refused_batch_says_the_collectors_own_words(caplog):
     lines = [r.getMessage() for r in caplog.records if "the collector answered" in r.getMessage()]
     assert len(lines) == 1 and lines[0].startswith("otel: the collector answered 422: span x: attribute too long")
     assert len(lines[0]) < 340                                               # its first 300 characters
+    # the real exporter still has what _hear reaches for: a library update that renames it fails here, not silently
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    real = OTLPSpanExporter(endpoint="http://collector:4318/v1/traces")
+    before = real._client._transport.request
+    otel.telling(real)
+    assert real._client._transport.request is not before
+    real.shutdown()
 
 
 def test_a_nodes_usage_report_is_one_span_not_one_a_row(traced):
