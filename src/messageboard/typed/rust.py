@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
@@ -29,6 +30,7 @@ LINE = re.compile(r'^"~(\^[A-Z]+ /[^"]*\$)" yes$')   # push.sh checks every line
 VAR = re.compile(r"\{([a-z_.]+)\}")
 _lines: tuple[float, list[re.Pattern]] = (-1.0, [])
 _client: httpx.AsyncClient | None = None
+log = logging.getLogger(__name__)
 
 
 def routed(method: str, path: str) -> bool:
@@ -88,9 +90,12 @@ async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
         _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
     try:
         r = await _client.request(door["http"], path, content=body, headers=sent)
-    except (httpx.ConnectError, httpx.ConnectTimeout):
-        return None                       # it never got the call (refused, or frozen before taking it)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+        # it never got the call (refused, or frozen before taking it): counted, so a Rust core that's down shows
+        log.warning("rust core: %s %s member %d ran in Python: %s", door["http"], path, member_id, type(e).__name__)
+        return None
     except httpx.HTTPError as e:
+        log.warning("rust core: %s %s member %d tool error: %s", door["http"], path, member_id, type(e).__name__)
         raise ToolError(f"{door['mcp']}: the Rust core didn't finish answering ({type(e).__name__}), and may have done "
                         "it: look before trying again.") from None
     try:
@@ -101,7 +106,10 @@ async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
         return json_format.ParseDict(answer, out_cls(), ignore_unknown_fields=True)
     error = answer.get("error") or {}
     if r.status_code == 409 and error.get("code") == "to_python":
+        log.warning("rust core: %s %s member %d ran in Python: to_python", door["http"], path, member_id)
         return None                       # it did nothing, and says so
+    log.warning("rust core: %s %s member %d tool error: %d %s", door["http"], path, member_id, r.status_code,
+                error.get("code") or "")
     from ..server.v1 import common as v1_common
     from .mcp import said
 
