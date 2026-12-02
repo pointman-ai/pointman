@@ -73,7 +73,8 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
         c.get("/v1/workspaces/ws_1/jobs", headers=james)    # (starts the Rust core)
         (core,) = both_cores.LIVE.values()
         calls = tmp_path / "rust-calls"
-        calls.write_text('"~^POST /v1/workspaces/[^/]+/jobs$" yes\n"~^POST /v1/workspaces/[^/]+/jobs/[^/]+:cancel$" yes\n')
+        calls.write_text('"~^POST /v1/workspaces/[^/]+/jobs$" yes\n"~^POST /v1/workspaces/[^/]+/jobs/[^/]+:cancel$" yes\n'
+                         '"~^POST /v1/workspaces/[^/]+/health:(fix|check)$" yes\n')
         monkeypatch.setenv("MB_RUST_URL", core.base)
         monkeypatch.setenv("MB_RUST_CALLS", str(calls))
         monkeypatch.setattr(rust, "_client", None)
@@ -89,12 +90,14 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
     assert "scene-cut" in line(text, "requested_by"), text
     text, err = call(c, run, "cancel_job", job=line(text, "id"))          # its own job: the run's agent cancels it
     assert not err and line(text, "state") == "cancelled", text
+    text, err = call(c, run, "check_health", machine="studio")             # a health.check job, the run's agent's
+    assert not err and "studio" in text, text
     text, err = call(c, run, "create_job", kind="node_ping", params={"node_ping": {"delay_ms": "1.500s"}},
                      machine="studio")
     assert not err, text
     assert "scene-cut" in line(text, "requested_by"), text
     if both_cores.CORE == "rust":
-        assert len(sent) == 3 and None not in sent[:2] and sent[2] is None, sent   # (Rust's twice, then handed back)
+        assert len(sent) == 4 and None not in sent[:3] and sent[3] is None, sent   # (Rust's 3 times, then handed back)
 
 
 @pytest.mark.parametrize("fails, made", [
