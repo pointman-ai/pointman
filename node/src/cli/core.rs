@@ -1,6 +1,6 @@
 //! `pointman core …` (MB-379: no Python on nodes): the core commands people run from their own machine, with
 //! cli.py's arguments, help and printed lines. `ext list` reads the workspace's catalogue with this machine's
-//! token; `ext remove` acts as you, approved on your device. Core's own (serve, backup, db, storage,
+//! token; `ext remove` acts as you, approved on your device. Core's own (serve, backup, storage,
 //! setup-local, token, and `pointman launchd`) run where core is, so here they only say so: a token, or a
 //! pairing, is never made from a machine (thread 10562 [11225], [11241]).
 
@@ -12,7 +12,7 @@ use super::api::{self, Card, Core};
 use super::mcp_servers::text;
 
 #[derive(Args)]
-#[command(after_help = "Core's own (serve, backup, db, storage, setup-local, token) and `pointman launchd` run \
+#[command(after_help = "Core's own (serve, backup, storage, setup-local, token) and `pointman launchd` run \
                         where core is: on its server, or `uv run pointman …` in a checkout.")]
 pub struct CoreArgs {
     #[command(subcommand)]
@@ -44,7 +44,7 @@ enum ExtCmd {
 
 /// Core's own commands, which need its data: they run on its server (or in a checkout), never here. `token`
 /// makes a lasting way to act as someone, so it's only ever made there.
-const WHERE_CORE_IS: [&str; 6] = ["serve", "backup", "db", "storage", "setup-local", "token"];
+const WHERE_CORE_IS: [&str; 5] = ["serve", "backup", "storage", "setup-local", "token"];
 
 /// The one error for a command of core's own (`core serve`, `launchd`, …).
 pub fn where_core_is(cmd: &str) -> anyhow::Error {
