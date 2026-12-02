@@ -102,8 +102,9 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
     (httpx.RemoteProtocolError("cut"), 0),
     (httpx.Response(500, json={"error": {"code": "internal", "message": "it broke"}}), 0),
 ])
-def test_a_create_is_never_made_twice(env, tmp_path, monkeypatch, fails, made):  # noqa: F811
-    """Only a call the Rust core never got (or says it did nothing with: 409) runs here too (rule 5)."""
+def test_a_create_is_never_made_twice(env, tmp_path, monkeypatch, caplog, fails, made):  # noqa: F811
+    """Only a call the Rust core never got (or says it did nothing with: 409) runs here too (rule 5). Either way the
+    board logs one line saying which (MB-1029), and never the signed header."""
     run = placed(env)
     calls = tmp_path / "rust-calls"
     calls.write_text('"~^POST /v1/workspaces/[^/]+/jobs$" yes\n')
@@ -121,6 +122,9 @@ def test_a_create_is_never_made_twice(env, tmp_path, monkeypatch, fails, made): 
     text, err = call(env["client"], run, "create_job", kind="resolve_render", params={"extension": {"timeline": "A"}})
     assert len(asked) == 1 and renders(env) == made, text
     assert err == (made == 0), text
+    said = [r.getMessage() for r in caplog.records if r.name == rust.__name__]
+    assert len(said) == 1 and ("ran in Python" if made else "tool error") in said[0], said
+    assert said[0].startswith("rust core: POST /v1/workspaces/") and asked[0].split(".")[-1] not in said[0], said
     if made:
         assert "scene-cut" in line(text, "requested_by"), text
     elif isinstance(fails, httpx.Response):

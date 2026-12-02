@@ -471,7 +471,16 @@ fn handed(wrote: bool, signed: bool, why: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// One call: its caller checked, its request built from the body or query and the path, then its implementation.
+/// The log line for a call the board signed (X-MB-As, MB-1029): what was asked, the answer's status, how long it took
+/// and the agent it was for, once checked ("?" when it was refused before then). Never the header or the token.
+fn signed_line(method: &Method, path: &str, status: u16, took: std::time::Duration, member: Option<&i64>) -> String {
+    let member = member.map_or("?".to_string(), |m| m.to_string());
+    format!("signed call: {method} {path} {status} {} ms member {member}", took.as_millis())
+}
+
+/// One call: its caller checked (`member`: the agent a signed call is for, once checked), its request built from the
+/// body or query and the path, then its implementation.
+#[allow(clippy::too_many_arguments)]
 async fn endpoint(
     core: Arc<Core>,
     route: Arc<Route>,
@@ -480,6 +489,7 @@ async fn endpoint(
     peer: SocketAddr,
     uri: axum::http::Uri,
     body: Bytes,
+    member: &OnceLock<i64>,
 ) -> Result<Response, ApiError> {
     let query = Query::<Vec<(String, String)>>::try_from_uri(&uri).map(|Query(q)| q).unwrap_or_default();
     // a call Python placed on an agent (X-MB-As) never goes back to Python over HTTP, where it would be the token's
@@ -526,6 +536,7 @@ async fn endpoint(
     let target = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
     let signed_by = auth::Signed { key: &core.signs_as, target, body: &body };
     let (p, said) = auth::caller(&db, &core.buckets, &route.http, &headers, &address, &signed_by).await?;
+    let _ = member.set(p.member_id);
     let allowed = |c: &str| match c {
         "people" => p.caller() == 1,
         "agents" => p.caller() == 2,
@@ -698,7 +709,17 @@ pub fn router(core: Arc<Core>) -> Router {
                         v.truncate(v.len() - verb.len());
                     }
                 }
-                endpoint(core, route.clone(), headers, vars, peer, uri, body).await.into_response()
+                let signed =
+                    headers.contains_key("x-mb-as").then(|| (uri.path().to_string(), std::time::Instant::now()));
+                let member = OnceLock::new();
+                let r = endpoint(core, route.clone(), headers, vars, peer, uri, body, &member).await.into_response();
+                if let Some((path, started)) = signed {
+                    eprintln!(
+                        "{}",
+                        signed_line(&route.http, &path, r.status().as_u16(), started.elapsed(), member.get())
+                    );
+                }
+                r
             }
         };
         let filter = MethodFilter::try_from(http).expect("GET, POST, PATCH or DELETE");
@@ -805,6 +826,15 @@ fn quote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_signed_call_logs_one_line_without_its_header() {
+        let took = std::time::Duration::from_millis(12);
+        let line = super::signed_line(&super::Method::POST, "/v1/workspaces/ws_1/jobs", 201, took, Some(&44));
+        assert_eq!(line, "signed call: POST /v1/workspaces/ws_1/jobs 201 12 ms member 44");
+        let refused = super::signed_line(&super::Method::POST, "/v1/workspaces/ws_1/jobs", 401, took, None);
+        assert_eq!(refused, "signed call: POST /v1/workspaces/ws_1/jobs 401 12 ms member ?");
+    }
+
     use super::*;
 
     #[test]
