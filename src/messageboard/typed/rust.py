@@ -134,6 +134,8 @@ async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
         _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
     call = _client.build_request(door["http"], f"{path}?{q}" if reads and q else path, content=body or None,
                                  headers=sent)
+    if call.url.raw_path.split(b"?")[0].decode() != path:
+        return None                       # httpx would send another path (a `..` value): only the path rust-calls named
     call.headers["x-mb-as"] = signature(core.derive("x-mb-as/v1"), token, member_id, door["http"],
                                         call.url.raw_path.decode(), body, int(time.time()))   # path and query, as sent
     try:

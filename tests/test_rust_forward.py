@@ -40,6 +40,20 @@ def test_the_calls_it_sends_are_rust_calls_own(tmp_path, monkeypatch):
     assert not rust.routed("POST", "/v1/workspaces/ws_1/jobs")
 
 
+def test_an_agents_call_whose_path_httpx_would_rewrite_runs_here(tmp_path, monkeypatch):
+    import anyio
+    calls = tmp_path / "rust-calls"
+    calls.write_text('"~^GET /v1/workspaces/[^/]+/jobs/[^/]+$" yes\n')
+    monkeypatch.setenv("MB_RUST_CALLS", str(calls))
+    monkeypatch.setenv("MB_RUST_URL", "http://rust")
+    monkeypatch.setattr(rust, "_client", httpx.AsyncClient(base_url="http://rust", transport=httpx.MockTransport(
+        lambda r: pytest.fail(f"sent {r.url}"))))
+    from pointman.v1 import jobs_service_pb2 as jobs
+    req = jobs.GetJobRequest(workspace={"id": "ws_1"}, job={"id": ".."})
+    door = {"http": "GET", "path": "/v1/workspaces/{workspace.id}/jobs/{job.id}", "mcp": "get_job"}
+    assert anyio.run(rust.send, None, {"authorization": "Bearer t"}, door, req, jobs.GetJobResponse, 7) is None
+
+
 def test_a_reads_query_is_an_apps():
     from pointman.v1 import jobs_service_pb2 as jobs
     door = {"path": "/v1/workspaces/{workspace.id}/jobs"}
