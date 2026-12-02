@@ -532,7 +532,6 @@ def test_each_machines_own_device_approvals_are_gone(core):
     # nor asked for as a job, nor listed
     r = c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"job": {"kind": "device.allow"}})
     assert r.status_code == 400 and "unknown kind" in r.text, r.text
-    assert c.post("/api/requests", headers=james, json={"kind": "device.remove", "params": {}}).status_code == 400
     assert rows(core, "SELECT COUNT(*) AS n FROM requests WHERE kind LIKE 'device.%'")[0]["n"] == 0
 
 

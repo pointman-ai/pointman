@@ -37,23 +37,20 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
         assert loft.status_code == 201, loft.text
         c.post("/v1/workspaces/ws_1/posts", headers=scene, json={
             "channel": {"id": loft.json()["channel"]["id"]}, "blocks": [{"text": {"markdown": "Done, @james have a look"}}]})
-        u = c.get("/api/usage", params={"days": 1, "tz": 480}, headers=james).json()
-        agents = {r["agent"]: r for r in u["tokens"]["by_agent"]}
-        assert agents["@message-board-56"]["output"] == 500 and agents["notes (not on the board)"]["output"] == 20
-        assert u["tokens"]["total"]["turns"] == 5 and u["tokens"]["by_machine"][0]["machine"] == "studio"
-        assert u["messages"]["flows"] == {"person→agent": 1, "agent→person": 1}
-        # the apps' dashboard: the same numbers as chart specs, drawn by the cards that draw posted charts
-        from messageboard.server import charts
+        u = c.get("/v1/workspaces/ws_1/usage", params={"days": 1, "tz": 480}, headers=james).json()["usage"]
+        agents = {r["key"]: r["tally"] for r in u["tokens"]["byAgent"]}
+        assert agents["@message-board-56"]["output"] == "500" and agents["notes (not on the board)"]["output"] == "20"
+        assert u["tokens"]["total"]["turns"] == "5" and u["tokens"]["byMachine"][0]["key"] == "studio"
+        assert u["messages"]["flows"] == {"person→agent": "1", "agent→person": "1"}
+        # the apps' dashboard: the same numbers as charts (each spec checked on the way: typed/blocks.py chart_pb)
         cards = {c_["title"]: c_ for c_ in u["charts"]}
-        for spec in cards.values():
-            charts.validate_spec(spec)
         assert cards["Tokens"]["data"]["rows"][0][1] == 520 and cards["Messages"]["data"]["rows"][0][1] == 2
         assert ["@message-board-56", 500] in cards["Output tokens by agent"]["data"]["rows"]
         assert {"Output tokens every 15 minutes", "Working time by agent", "Who wrote to whom",
                 "Posts every 15 minutes"} <= set(cards)
         # the same tokens at API list prices (Opus 5.5: $4 in, $5 cache write, $0.20 cache read, $20 out per
         # million), always labelled as not what's paid
-        assert abs(u["tokens"]["total"]["api_usd"] - (12340 + 2740) / 1e6) < 1e-9 and u["tokens"]["unpriced"] == []
+        assert abs(u["tokens"]["total"]["apiUsd"] - (12340 + 2740) / 1e6) < 1e-9 and "unpriced" not in u["tokens"]
         cost = cards["API-price cost (not what you pay)"]
         assert abs(cost["data"]["rows"][0][1] - 0.01508) < 1e-9 and "not what you pay" in cost["description"]
         assert "API-price cost every 15 minutes (not what you pay)" in cards
@@ -62,13 +59,14 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
         tz = timezone(timedelta(minutes=480))
         local = datetime.fromtimestamp(now, tz)
         quarters = cards["Output tokens every 15 minutes"]
-        assert quarters["encoding"]["x"]["time_unit"] == "minute"
+        assert quarters["encoding"]["x"]["timeUnit"] == "TIME_UNIT_MINUTE"
         assert len(quarters["data"]["rows"]) >= (local.hour * 60 + local.minute) // 15 + 1
         quarter = local.replace(minute=local.minute - local.minute % 15, second=0, microsecond=0).isoformat()
         assert [quarter, 520] in quarters["data"]["rows"] and sum(r[1] for r in quarters["data"]["rows"]) == 520
         assert [r[2] for r in cards["Posts every 15 minutes"]["data"]["rows"]] == [1, 1]
         # longer periods stay by day
-        week = {c_["title"] for c_ in c.get("/api/usage", params={"days": 7, "tz": 480}, headers=james).json()["charts"]}
+        week = {c_["title"] for c_ in c.get("/v1/workspaces/ws_1/usage", params={"days": 7, "tz": 480},
+                                            headers=james).json()["usage"]["charts"]}
         assert {"Output tokens by day", "Posts by day"} <= week
         monkeypatch.delenv("MB_AGENT_REST")
         # an agent reads the same numbers through get_usage, the period and time zone as the app asks for them

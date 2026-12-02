@@ -602,8 +602,8 @@ from launch to its answer to `initialize`.
 - `scripts/e2e_local_core.py`: against a **real local core** (`scripts/local_core.py`: a fresh data
   dir, `MB_STREAM=1`, throwaway tokens made like `tests/test_server.py`'s `make_token`, and every
   `MB_*` setting cleared so nothing reaches a real service). It checks that the node is listed in
-  `/api/nodes`, that a person's `node_ping` is done, that cancelling a running one stops it, that
-  `update` changes `/api/nodes` without reconnecting, that `initialize`, `tools/list` and
+  `ListNodes`, that a person's `node_ping` is done, that cancelling a running one stops it, that
+  `update` changes `ListNodes` without reconnecting, that `initialize`, `tools/list` and
   `tools/call get_me` work through `pointman-node mcp`, that the node reconnects after core restarts, and
   that no token is in its log. Then it measures. It never uses the production core or a real token.
 

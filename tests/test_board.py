@@ -280,9 +280,9 @@ def test_files_are_only_posted_where_someone_asks(env):
     assert c.get(f"/api/messages/{out['message_id']}", headers=james).json()["in_thread"] == pushed["id"]
 
     # a Resolve preview someone asked for goes to the project's "Resolve previews" channel
-    req = c.post("/api/requests", json={"kind": "resolve_render", "params": {}}, headers=james).json()
+    req = c.post(f"{V1}/jobs", json={"job": {"kind": "resolve_render"}}, headers=james).json()["job"]
     v = publish(c, mac, "resolve/previews/edit.mp4", [{"role": "video", "sha256": a, "name": "edit.mp4"}],
-                kind="timeline", post={"request_id": req["id"]})
+                kind="timeline", post={"request_id": num(req["id"])})
     posted = c.get(f"/api/messages/{v['message_id']}", headers=james).json()
     previews = ok(c.get(f"{V1}/channels/ch_{posted['channel_id']}", headers=james))["channel"]
     assert previews["name"] == "Resolve previews · resolve"
@@ -291,18 +291,18 @@ def test_files_are_only_posted_where_someone_asks(env):
 def test_shared_file_is_posted_as_the_agent_that_asked(env):
     c, mac, scene = env["client"], env["mac"], env["scene"]
     general = channel_id(c, scene, "general")
-    req = c.post("/api/requests", json={"kind": "publish", "params": {
-        "path": "scene/work/v3.png", "channel_id": general, "text": "Is the window light too blue? @james"}},
-        headers=scene).json()
+    req = c.post(f"{V1}/jobs", json={"job": {"kind": "publish", "params": {"publish": {
+        "path": "scene/work/v3.png", "channel": {"id": f"ch_{general}"}, "text": "Is the window light too blue? @james"}}}},
+        headers=scene).json()["job"]
     sha = upload(c, mac, b"render")
     out = publish(c, mac, "scene/work/v3.png", [{"role": "image", "sha256": sha, "name": "v3.png"}],
-                  post={"request_id": req["id"]})
+                  post={"request_id": num(req["id"])})
     msg = c.get(f"/api/messages/{out['message_id']}", headers=env["james"]).json()
     assert msg["author"]["handle"] == "scene" and msg["channel_id"] == general
     assert msg["attachments"][0]["asset"]["path"] == "scene/work/v3.png" and msg["mentions"] == ["james"]
     # sharing it again (unchanged file) still posts
     again = publish(c, mac, "scene/work/v3.png", [{"role": "image", "sha256": sha, "name": "v3.png"}],
-                    post={"request_id": req["id"]})
+                    post={"request_id": num(req["id"])})
     assert again["deduped"] and again["message_id"] and again["message_id"] != out["message_id"]
 
 
@@ -480,28 +480,27 @@ def test_notes_with_mentions_go_to_the_board(env):
     c, mac, james, scene = env["client"], env["mac"], env["james"], env["scene"]
     sha = upload(c, mac, b"cut")
     a = publish(c, mac, "scene/renders/cut.mp4", [{"role": "video", "sha256": sha, "name": "cut.mp4"}], kind="video")
-    note = c.post(f"/api/assets/{a['asset_id']}/notes", headers=james,
-                  json={"body": "@scene the flicker starts here", "timecode": 81.5}).json()
-    assert note["message_id"]
-    assert inbox(c, scene) == [("WHY_MENTION", f"post_{note['message_id']}")]
-    m = c.get(f"/api/messages/{note['message_id']}", headers=james).json()
+    fid = f"file_{a['asset_id']}"
+    add = lambda text, **at: ok(c.post(f"{V1}/notes", json={"file": {"id": fid}, "text": text, **at}, headers=james),
+                                201)["note"]
+    note = add("@scene the flicker starts here", timecode="81.5s")["post"]["id"]
+    assert inbox(c, scene) == [("WHY_MENTION", note)]
+    m = c.get(f"/api/messages/{num(note)}", headers=james).json()
     assert m["kind"] == "note" and "at 1:21" in m["body"] and m["attachments"][0]["asset"]["id"] == a["asset_id"]
     # never posted anywhere yet: it goes in the file's own "Notes on …" channel
     assert ok(c.get(f"{V1}/channels/ch_{m['channel_id']}", headers=james))["channel"]["name"] == "Notes on cut.mp4"
     # later notes that mention someone go where the file is being talked about: there
-    note2 = c.post(f"/api/assets/{a['asset_id']}/notes", headers=james,
-                   json={"body": "@scene and here", "timecode": 90}).json()
-    assert c.get(f"/api/messages/{note2['message_id']}", headers=james).json()["channel_id"] == m["channel_id"]
+    note2 = add("@scene and here", timecode="90s")["post"]["id"]
+    assert c.get(f"/api/messages/{num(note2)}", headers=james).json()["channel_id"] == m["channel_id"]
     # a note without mentions stays on the file only
-    plain = c.post(f"/api/assets/{a['asset_id']}/notes", headers=james, json={"body": "nice"}).json()
-    assert plain["message_id"] is None
+    assert "post" not in add("nice")
     # the file lists where it came up
-    where = ok(c.get(f"{V1}/files/file_{a['asset_id']}/posts", headers=james))["filePosts"]
-    assert {p["post"]["id"] for p in where} == {f"post_{note['message_id']}", f"post_{note2['message_id']}"}
+    where = ok(c.get(f"{V1}/files/{fid}/posts", headers=james))["filePosts"]
+    assert {p["post"]["id"] for p in where} == {note, note2}
     assert {p["channel"]["id"] for p in where} == {f"ch_{m['channel_id']}"}
     # agents reading the channel see the note's place in the file
     text, _ = call(c, scene, "list_posts", channel=f"ch_{m['channel_id']}")
-    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"id":"file_{a["asset_id"]}"}},' in text
+    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"id":"{fid}"}},' in text
 
 
 def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
@@ -529,9 +528,9 @@ def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
         th = threading.Thread(target=wait, args=(first["etag"],))
         th.start()
         _time.sleep(0.4)
-        req = client.post("/api/requests", json={"kind": "rescan"}, headers=phone).json()
+        req = client.post(f"{V1}/jobs", json={"job": {"kind": "rescan"}}, headers=phone).json()["job"]
         th.join(10)
-        assert got["s"] < 3 and got["r"]["requests"] == [req["id"]]
+        assert got["s"] < 3 and got["r"]["requests"] == [num(req["id"])]
 
         sha = upload(client, mac, b"img" * 100, "image/png")
         asset = publish(client, mac, "p/a.png", [{"role": "image", "sha256": sha, "name": "a.png"}])["asset_id"]
@@ -539,7 +538,7 @@ def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
         th = threading.Thread(target=wait, args=(before["etag"],))
         th.start()
         _time.sleep(0.4)
-        client.post(f"/api/assets/{asset}/notes", json={"body": "too dark"}, headers=phone)
+        client.post(f"{V1}/notes", json={"file": {"id": f"file_{asset}"}, "text": "too dark"}, headers=phone)
         th.join(10)
         assert got["s"] < 3 and got["r"]["notes"][0] == before["notes"][0] + 1
 
@@ -1060,9 +1059,8 @@ def test_profiles_say_what_someone_does_and_show_their_posts(env):
     """Anyone can describe themselves (people in the app, agents with update_me); a profile shows
     that and the posts the viewer can see, in the app and over MCP."""
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
-    r = c.patch("/api/me", json={"description": "Runs the channel; decides what ships."}, headers=james)
-    assert r.json()["member"]["description"] == "Runs the channel; decides what ships."
-    assert c.patch("/api/me", json={"description": "x" * 601}, headers=james).status_code == 400
+    r = c.patch("/v1/me", json={"changes": {"description": "Runs the channel; decides what ships."}}, headers=james)
+    assert r.json()["me"]["description"] == "Runs the channel; decides what ships."
     text, err = call(c, scene, "update_me", description="Blender scenes and lighting. Has the RTX box for renders.")
     assert not err and "RTX box" in line(text, "description")
     ch = new_channel(c, scene, "Loft", "Relit the loft")["id"]
@@ -1214,8 +1212,8 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     conn.close()
     text, err = call(c, env["editor"], "update_me", handle="cutter")
     assert err and "wake list" in text
-    r = c.patch("/api/me", json={"handle": "jb", "name": "James"}, headers=james)
-    assert r.status_code == 200 and r.json()["member"]["handle"] == "jb"
+    r = c.patch("/v1/me", json={"changes": {"handle": "jb", "name": "James"}}, headers=james)
+    assert r.status_code == 200 and r.json()["me"]["handle"] == "jb"
 
 
 def test_a_session_is_never_signed_as_the_shared_token(env, monkeypatch):

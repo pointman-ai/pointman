@@ -136,13 +136,11 @@ def test_a_notes_moment_and_spot(env):  # noqa: F811
     for body in ({"timecode": "604801s"}, {"timecode": "-1s"}, {"x": 1.5}):
         r = note(text="x", **body)
         assert r.status_code == 422 and message(r).startswith(next(iter(body))), (body, r.text)
-    # every way in says why: the MCP tool (the .proto's bounds), and the old /api and core itself (board.add_note)
+    # every way in says why: the MCP tool (the .proto's bounds), and core itself (board.add_note)
     text, err = call(c, scene, "create_note", file=fid, text="x", timecode="10000000000000000000s")
     assert err and "Duration is not valid" in text, text
     text, err = call(c, scene, "create_note", file=fid, text="x", timecode="168h1s")
     assert err and "timecode: must be greater than or equal to 0s and less than or equal to 604800s" in text, text
-    r = c.post(f"/api/assets/{int(fid[5:])}/notes", json={"body": "x", "x": 2, "y": 0.5}, headers=james)
-    assert r.status_code == 400 and "x: a fraction" in r.text, r.text
     conn = db.connect(env["data"] / "board.db")
     try:
         for kw in ({"timecode": math.nan}, {"timecode": math.inf}, {"y": math.nan}, {"x": -0.1}):

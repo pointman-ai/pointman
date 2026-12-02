@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from messageboard.server.app import create_app
 from tests.fake_ext_node import publish
 from tests.fake_waker import channel, posts_in
-from tests.test_server import make_token
+from tests.test_server import files, make_token
 
 
 @pytest.fixture
@@ -80,12 +80,11 @@ def test_a_synced_folder_publishes_into_its_channel_and_notes_come_back(world):
     dailies(c, mac, root, "scene/concept.png", "image", [("image", "scene/concept.png", png(), "image/png", None)],
             sync_id=scene["id"])
 
-    items = {i["asset"]["path"]: i for i in c.get("/api/feed", headers=viewer).json()["items"]}
+    items = {f["path"]: f for f in files(c, viewer)}
     assert set(items) == {"jev/raw/C0001.MP4", "jev/compare/page.html", "scene/concept.png"}
-    proxy = next(f for f in items["jev/raw/C0001.MP4"]["version"]["files"] if f["role"] == "video")
+    proxy = next(f for f in items["jev/raw/C0001.MP4"]["latest"]["renditions"] if f["role"] == "video")
     assert proxy["mime"] == "video/mp4" and c.get(proxy["url"]).content == b"a 360p proxy"
-    page = items["jev/compare/page.html"]["version"]
-    base = page["page_url"].rsplit("/", 1)[0]
+    base = items["jev/compare/page.html"]["latest"]["pageUrl"].rsplit("/", 1)[0]
     assert c.get(f"{base}/a.wav").content == b"RIFF....WAVE"
     assert c.get(f"{base}/_up/jev/notes.json").text == "{}"
     assert {a["asset"]["path"] for m in posts(c, viewer, jev) for a in m["attachments"]} == {"jev/raw/C0001.MP4",
@@ -98,8 +97,9 @@ def test_a_synced_folder_publishes_into_its_channel_and_notes_come_back(world):
 
     # a note from the phone comes to the node, which writes it out and marks it seen
     since = time.time() - 60
-    note = c.post(f"/api/assets/{video['asset_id']}/notes", json={"body": "Punch in here", "timecode": 75.2},
-                  headers=viewer).json()
+    note = c.post("/v1/workspaces/ws_1/notes", headers=viewer, json={
+        "file": {"id": f"file_{video['asset_id']}"}, "text": "Punch in here", "timecode": "75.200s"}).json()["note"]
+    note["id"] = int(note["id"].removeprefix("note_"))
     changed = c.get(f"/v1/node/notes?since={since}&include_deleted=true&limit=5000", headers=mac).json()
     assert [n["id"] for n in changed] == [note["id"]]
     n = changed[0]          # what the dailies write out (dailies.py's sync_notes)
@@ -134,5 +134,5 @@ def test_frames_published_alone_come_off_the_board_once_theyre_a_sequence(world)
             [("video", ".work/Anim.mp4", b"the frames as a video", "video/mp4", None)])
     for f in frames:
         assert c.delete(f"/v1/node/assets/{f['asset_id']}", headers=mac).status_code == 200
-    paths = [i["asset"]["path"] for i in c.get("/api/feed", headers=viewer).json()["items"]]
+    paths = [f["path"] for f in files(c, viewer)]
     assert paths == ["scene/renders/Anim-####.png"]

@@ -111,5 +111,5 @@ def test_bad_pins_are_refused_and_post_nothing(env):
 
 
 def test_the_command_menu_lists_pin_and_unpin(env):
-    names = [c["name"] for c in env["c"].get("/api/commands", headers=env["james"]).json()["commands"]]
+    names = [c["name"] for c in env["c"].get("/v1/workspaces/ws_1/commands", headers=env["james"]).json()["commands"]]
     assert {"pin", "unpin"} <= set(names)

@@ -614,7 +614,7 @@ node-allow.toml (`permission_mode = "auto"`, `allowed_tools = ["mcp__message-boa
 |---|---|
 | Output | `~/Library/Logs/message-board/runs/run-<id>.json` (stdout), `.log` (stderr) |
 | Start, end | `agent.log`: `wake: started @h for message M (run R, new\|resumed\|forked session S)`; `wake: @h run R done\|failed\|cancelled` |
-| Stop | **Stop** in the app → `POST /api/runs/{id}/cancel` (people only) → SIGTERM to the process group, SIGKILL 5 s later |
+| Stop | **Stop** in the app → `POST /v1/workspaces/{ws}/runs/{id}:stop` (people only) → SIGTERM to the process group, SIGKILL 5 s later |
 | Time limit | none by default; with `max_minutes` set, a run past it is stopped, and "<handle> couldn't finish this: …" posted |
 
 A `wake.toml` agent gets one session per thread, resumed on each later mention. An open session

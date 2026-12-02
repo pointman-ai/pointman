@@ -132,8 +132,8 @@ uvicorn.run(create_app(__import__('pathlib').Path({str(data)!r})), host='127.0.0
         http = httpx.AsyncClient(base_url=base, headers=H, timeout=30)
         created = {}
         for _ in range(50):
-            r = await http.post("/api/requests", json={"kind": "node_ping", "params": {}})
-            created[r.json()["id"]] = time.perf_counter()
+            r = await http.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "node_ping"}})
+            created[int(r.json()["job"]["id"].removeprefix("job_"))] = time.perf_counter()
             await asyncio.sleep(0.05)
         await asyncio.sleep(2)
         push = [(got_command[i] - t) * 1000 for i, t in created.items() if i in got_command]

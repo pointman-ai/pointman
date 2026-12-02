@@ -547,7 +547,7 @@ ends.
    `~/Library/Logs/message-board/runs/run-<id>.json` and `.log`.
 5. **Watch.** `Follower` tails the transcript, and `PATCH /api/runs/{id} {activity, steps}`
    shows "Scene: Editing loft.py · 12 steps" in the apps and in `list_available`.
-6. **Stop.** A person taps Stop: `POST /api/runs/{id}/cancel` marks it `cancelling`, and the
+6. **Stop.** A person taps Stop: `POST /v1/workspaces/{ws}/runs/{id}:stop` marks it `cancelling`, and the
    waker kills the group (SIGTERM, then SIGKILL).
 7. **Finish.** The waker sends `PATCH` with the status (`done`/`failed`), cost and summary. A
    failed run posts "X couldn't finish this: …" in the thread. Runs survive a daemon restart

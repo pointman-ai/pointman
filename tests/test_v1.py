@@ -504,8 +504,8 @@ def test_extensions_catalogue_workspace_view_and_request_kinds(env):
     finally:
         streams.nodes.clear()
     # an extension's command kinds are request kinds; a made-up one isn't
-    assert c.post("/api/requests", json={"kind": "resolve.render", "params": {}}, headers=james).status_code == 200
-    assert c.post("/api/requests", json={"kind": "nope.render", "params": {}}, headers=james).status_code == 400
+    assert c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "resolve.render"}}, headers=james).status_code == 201
+    assert c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "nope.render"}}, headers=james).status_code == 400
 
 
 def test_rate_limits(env, monkeypatch):

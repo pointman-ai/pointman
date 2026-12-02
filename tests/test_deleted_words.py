@@ -82,7 +82,6 @@ def test_deleting_a_files_note_takes_its_words_and_the_post_it_made(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     fid = a_file(c, james)
     nid = a_note(c, scene, fid, "@james the glimmerock frame is too dark")      # it @mentions: a post too
-    other = a_note(c, scene, fid, "the brontagle cut is fine")
     conn = connect(env)
     try:
         made = conn.execute("SELECT message_id FROM notes WHERE body LIKE '%glimmerock%'").fetchone()[0]
@@ -99,11 +98,6 @@ def test_deleting_a_files_note_takes_its_words_and_the_post_it_made(env):
         # the Mac still hears it went, to take its marker out of Resolve
         listed = c.get("/api/notes", params={"include_deleted": True, "since": 0}, headers=env["mac"]).json()
         assert [(n["body"], n["deleted"]) for n in listed if n["id"] == gone["id"]] == [("", True)]
-        # the old route clears it too
-        old = conn.execute("SELECT id FROM notes WHERE body LIKE '%brontagle%'").fetchone()[0]
-        assert c.delete(f"/api/notes/{old}", headers=scene).status_code == 200
-        assert anywhere(conn, "brontagle") == []
-        assert other
     finally:
         conn.close()
 

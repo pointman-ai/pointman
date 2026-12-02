@@ -26,6 +26,7 @@ from tests.test_v1 import text_of
 KEY = "sk-live-0123456789abcdef"
 ENV = f"OPENAI_API_KEY={KEY}\n"
 SHARED = {"kind": "env", "vars": {"OPENAI_API_KEY": KEY}}
+WS = "/v1/workspaces/ws_1"
 
 
 def whole(text: str, name: str = ".env") -> dict:
@@ -63,7 +64,8 @@ def board(tmp_path, monkeypatch):
         n = Node(app, token, name, opens=opens)
         n.announce()
         if approve:
-            assert c.post("/api/machines/approve", headers=james, json={"machine": name}).status_code == 200
+            assert c.post(f"{WS}/machines/{name}:approve", headers=james,
+                          json={"fingerprint": vault.fingerprint(n.public)}).status_code == 200
         return n
 
     yield {"c": c, "app": app, "data": data, "ch": ch, "channel": f"ch_{ch}", "s": as_session, "t": t, "james": james,
@@ -178,8 +180,8 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     linux_token = make_token(board["data"], "linux", "agent")
     linux = board["node"]("linux", approve=False, token=linux_token)
     fp = vault.fingerprint(linux.public)
-    machines = {m["machine"]: m for m in c.get("/api/machines", headers=james).json()}
-    assert machines["linux"]["status"] == "pending" and machines["linux"]["fingerprint"] == fp
+    machines = {m["name"]: m for m in c.get(f"{WS}/machines", headers=james).json()["machines"]}
+    assert machines["linux"]["state"] == "STATE_PENDING" and machines["linux"]["fingerprint"] == fp
     # James hears about it in a DM, with the fingerprint to compare
     dm = c.get("/v1/workspaces/ws_1/inbox", headers=james).json()["items"][0]
     assert dm["why"] == "WHY_DM" and fp in text_of(dm["post"]) and "linux" in text_of(dm["post"])
@@ -199,11 +201,13 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     assert not err and line(text, "unsealed").startswith("linux"), text   # not approved for secrets yet
     assert c.get("/api/agent/secrets/1/seal", params={"machine": "linux"}, headers=linux_token).status_code == 404
     # agents can't approve machines; a person can, if the fingerprint is the one they compared
-    assert c.post("/api/machines/approve", headers=board["t"]["scene"], json={"machine": "linux"}).status_code == 403
-    r = c.post("/api/machines/approve", headers=james, json={"machine": "linux", "fingerprint": "0000-0000-0000-0000"})
-    assert r.status_code == 400 and "don't approve it" in r.json()["detail"]
-    r = c.post("/api/machines/approve", headers=james, json={"machine": "linux", "fingerprint": fp.lower()})
-    assert r.status_code == 200 and r.json()["status"] == "approved" and r.json()["approved_by"] == "james"
+    approve = f"{WS}/machines/linux:approve"
+    assert c.post(approve, headers=board["t"]["scene"], json={"fingerprint": fp}).status_code == 403
+    r = c.post(approve, headers=james, json={"fingerprint": "0000-0000-0000-0000"})
+    assert r.status_code == 400 and "don't approve it" in r.json()["error"]["message"]
+    r = c.post(approve, headers=james, json={"fingerprint": fp.lower()})
+    got = r.json()["machine"]
+    assert r.status_code == 200 and got["state"] == "STATE_APPROVED" and got["approvedBy"]["name"] == "james"
     # now a share reaches it
     timer = threading.Timer(0.5, studio.poll)
     timer.start()
@@ -243,7 +247,7 @@ def test_core_says_which_sealed_formats_each_machine_opens(board):
 def test_a_new_key_for_a_known_machine_needs_approving_again(board):
     c, james = board["c"], board["james"]
     board["node"]()
-    approved = c.get("/api/machines", headers=james).json()[0]
+    approved = c.get(f"{WS}/machines", headers=james).json()["machines"][0]
     # someone else's token sends a key for studio: it waits, and studio's approved key is still the one used
     other = make_token(board["data"], "mac2", "agent")
     bogus = sealing.public_key(sealing.new_key())
@@ -252,8 +256,8 @@ def test_a_new_key_for_a_known_machine_needs_approving_again(board):
     keys = c.get("/api/agent/machine-keys", params={"machines": "studio"}, headers=board["mac"]).json()
     assert vault.fingerprint(keys["studio"]) == approved["fingerprint"]
     # turned down: back to the approved key; a machine never approved is forgotten
-    assert c.post("/api/machines/reject", headers=james, json={"machine": "studio"}).status_code == 200
-    assert c.get("/api/machines", headers=james).json()[0]["status"] == "approved"
+    assert c.post(f"{WS}/machines/studio:reject", headers=james, json={}).status_code == 200
+    assert c.get(f"{WS}/machines", headers=james).json()["machines"][0]["state"] == "STATE_APPROVED"
     assert c.put("/api/agent/machine-key", headers=other, json={"machine": "x", "public_key": "AAAA"}).status_code == 400
 
 
@@ -334,12 +338,14 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines):
 
     # the log has every use (and never the value)
     james = b["james"]
-    page = c.get("/api/vault/OPENAI_API_KEY", headers=james).json()
-    assert page["version"] == 2 and page["access"] == ["scene", "editor"] and page["machines"] == ["laptop", "studio"]
-    assert [e["action"] for e in reversed(page["log"])] == ["granted", "stored", "resealed", "saved", "stored",
-                                                            "resealed", "run"]
+    page = c.get(f"{WS}/secrets/OPENAI_API_KEY", headers=james).json()["secret"]
+    names = lambda refs: [m["name"] for m in refs]  # noqa: E731
+    assert page["version"] == 2 and names(page["access"]) == ["scene", "editor"]
+    assert names(page["machines"]) == ["laptop", "studio"]
+    assert [e["action"].removeprefix("ACTION_").lower() for e in reversed(page["log"])] == [
+        "granted", "stored", "resealed", "saved", "stored", "resealed", "run"]
     run = page["log"][0]
-    assert run["by"] == "editor" and run["machine"] == "laptop" and run["detail"] == "python"
+    assert run["by"]["name"] == "editor" and run["machine"]["name"] == "laptop" and run["detail"] == "python"
     assert KEY not in json.dumps(page) and KEY2 not in json.dumps(page)
     stored = "".join(str(r) for t in ("secrets", "secret_seals", "requests", "vault_log", "vault_tickets")
                      for r in db.connect(b["data"] / "board.db").execute(f"SELECT * FROM {t}"))
@@ -373,12 +379,12 @@ def test_granting_a_vault_item_and_whole_files(two_machines):
     assert not err and "sets:" not in text, text      # a whole file: its path in $MB_SECRET_FILE, no variables
     ticket = line(text, "ticket")
     assert laptop.redeem(ticket) == whole('{"private_key": "PEM"}', "sa.json")
-    assert c.get("/api/vault/gcp-sa", headers=b["james"]).json()["version"] == 1
+    assert c.get(f"{WS}/secrets/gcp-sa", headers=b["james"]).json()["secret"]["version"] == 1
     # someone can give up their own access; a person revokes it all from the app
+    assert c.post(f"{WS}/secrets/gcp-sa:revoke", headers=b["t"]["editor"], json={}).status_code == 403  # not theirs
     assert not call(c, s["editor"], "revoke_secret", secret="gcp-sa", member="@editor")[1]
-    assert c.post("/api/vault/gcp-sa/revoke", headers=b["t"]["scene"]).status_code == 403   # not a person
-    assert c.post("/api/vault/gcp-sa/revoke", headers=b["james"]).json()["ok"]
-    assert c.get("/api/vault", headers=b["james"]).json()["items"] == []
+    assert c.post(f"{WS}/secrets/gcp-sa:revoke", headers=b["james"], json={}).status_code == 200
+    assert "secrets" not in c.get(f"{WS}/secrets", headers=b["james"]).json()
 
 
 def test_a_one_off_share_reaches_a_machine_approved_later(two_machines):
@@ -393,7 +399,8 @@ def test_a_one_off_share_reaches_a_machine_approved_later(two_machines):
         call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], channel=b["channel"], wait="15s")
         text, err = call(c, s["editor"], "save_secret", share="sec_1", path="~/b", wait="15s")
         assert err and "laptop isn't approved" in text, text
-        assert c.post("/api/machines/approve", headers=b["james"], json={"machine": "laptop"}).status_code == 200
+        assert c.post(f"{WS}/machines/laptop:approve", headers=b["james"],
+                      json={"fingerprint": vault.fingerprint(laptop.public)}).status_code == 200
         text, err = call(c, s["editor"], "save_secret", share="sec_1", path="~/b", wait="15s")
     assert not err, text
     assert laptop.saved == {"~/b": whole(ENV)}

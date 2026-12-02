@@ -24,6 +24,11 @@ def members(c, who) -> list[dict]:
     return c.get(f"{BASE}/members", headers=who).json()["members"]
 
 
+def menu(c, who) -> dict[str, dict]:
+    """ListCommands: what "/" offers, by name."""
+    return {cmd["name"]: cmd for cmd in c.get(f"{BASE}/commands", headers=who).json()["commands"]}
+
+
 def run(c, who, text, channel: int | None = None):
     """RunCommand: the line's command (after its /) and the rest of it, and the channel it's run in, as `pointman
     spawn` sends it."""
@@ -194,7 +199,7 @@ def test_a_catalogue_client_still_needs_its_node(world):
         "harness 'gemini-cli' isn't a harness extension in the workspace's catalogue (pm add gemini-cli)")
     assert not any(m["handle"] == "gem" for m in members(c, james)), "no member"
     node.quiet(0.3)
-    cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
+    cmds = menu(c, james)
     assert cmds["spawn"]["usage"] == "/spawn <name> [harness] [machine] [~/folder] [--profile <profile>]"
     assert "gemini" in cmds["spawn"]["args"][1]["choices"]
 
@@ -354,15 +359,15 @@ def test_a_failed_spawn_says_why_on_its_card(world):
 def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     c, james, ch = world["c"], world["james"], world["ch"]
     c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn thumbs codex"}, headers=james)
-    cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
+    cmds = menu(c, james)
     assert cmds["spawn"]["usage"] == "/spawn <name> [harness] [machine] [~/folder] [--profile <profile>]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
     # every catalogue client, then the clients' model suggestions (full names join once a machine runs them)
     assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
                                        "claude:haiku"]
-    assert args["machine"]["choices"] == ["studio"] and args["machine"]["optional"]
+    assert args["machine"]["choices"] == ["studio"] and args["machine"]["omittable"]
     # last, the agent profile as a flag (thread 7431 [13557]): the workspace's profiles, none here
-    assert cmds["spawn"]["args"][-1] == {"name": "profile", "flag": "--profile", "optional": True, "choices": [],
+    assert cmds["spawn"]["args"][-1] == {"name": "profile", "flag": "--profile", "omittable": True,
                                          "hint": "the agent profile it's made from"}
     assert cmds["despawn"]["args"][0]["choices"] == ["thumbs"]       # what James may despawn now
     # every usage line is the one the parser asks for when a command is malformed
@@ -384,17 +389,16 @@ def test_spawn_suggests_the_folders_each_machine_has_worked_in(world):
                       "/private/tmp/mb-spike", "/private/var/folders/0d/T/x", "/Users/j/.cache/vault",
                       "/Users/j", "/private/tmp/claude-501/p/7a3f/scratchpad/ka"])
     report("nixos", ["/home/j/Documents/board", "/home/j/Documents/board", "/home/j/render"])
-    args = {a["name"]: a for a in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
-                                   ["commands"]}["spawn"]["args"]}
+    args = {a["name"]: a for a in menu(c, james)["spawn"]["args"]}
     folder = args["folder"]
     # each machine's own, most used first, as ~ paths, with temporary, hidden and home left out
-    assert folder["choices_by"] == {"arg": "machine", "values": {
-        "studio": ["~/Documents/youtube", "~/Documents/board"],
-        "nixos": ["~/Documents/board", "~/render"]}}
+    assert folder["choicesBy"] == {"arg": "machine", "values": {
+        "studio": {"values": ["~/Documents/youtube", "~/Documents/board"]},
+        "nixos": {"values": ["~/Documents/board", "~/render"]}}}
     # and all machines together, for apps that don't read choices_by
     assert folder["choices"][:1] == ["~/Documents/board"] and set(folder["choices"]) == {
         "~/Documents/youtube", "~/Documents/board", "~/render"}
-    assert folder["optional"] and folder["prefixes"] == ["~", "/"]
+    assert folder["omittable"] and folder["prefixes"] == ["~", "/"]
 
 
 def test_a_spawned_agent_renames_itself_and_its_machine_follows(world):
@@ -635,8 +639,7 @@ def test_spawn_suggests_the_models_its_client_knows(world):
     ran("claude-opus-4-1", 40 * 86400)           # not lately
     ran("<synthetic>", 60)                       # not a model
     ran("gpt-5-codex", 7200, tool="codex")
-    args = {a["name"]: a for a in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
-                                   ["commands"]}["spawn"]["args"]}
+    args = {a["name"]: a for a in menu(c, james)["spawn"]["args"]}
     assert args["type"]["choices"] == [
         "claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
         "claude:claude-sonnet-5-5", "claude:claude-haiku-4-5-20251001", "codex:gpt-5-codex"]
@@ -678,8 +681,7 @@ def test_an_agent_that_cant_start_on_its_model_is_dropped_and_its_spawner_told(w
                              "It's despawned, so it's off the lists. `/spawn configurator claude:sonnet` brings it "
                              "back on another model.")
     assert "configurator" not in [m["handle"] for m in members(c, james)]
-    assert "configurator" not in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
-                                  ["commands"]}["despawn"]["args"][0]["choices"]
+    assert "configurator" not in menu(c, james)["despawn"]["args"][0].get("choices", [])
     # its machine is told, which drops its token file and closes its session
     assert [r["params"]["handle"] for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "despawn"] == [
         "configurator"]

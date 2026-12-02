@@ -518,7 +518,7 @@ main ([cfbe75c](https://github.com/jamescalam/message-board/commit/cfbe75c),
 `MB_STREAM=1`, opened only by a node's token. A node's calls are core's own HTTP API carried over the
 stream and run inside core, so no endpoint has a second implementation; jobs come down as commands
 from the request log, again after a reconnect; a kind a stream node takes is its alone on its
-machine, so the Rust node takes jobs over from the Python one a kind at a time. `GET /api/nodes` lists
+machine, so the Rust node takes jobs over from the Python one a kind at a time. `ListNodes` lists
 both kinds of node for the apps. Apps are on it too (shipwright, 39262bc): their own calls, and the
 board's events from a cursor.
 

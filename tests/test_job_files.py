@@ -11,9 +11,13 @@ from tests.test_server import make_token
 from tests.test_v1 import ok
 
 
+def queue(c, who) -> int:
+    return int(ok(c.post("/v1/workspaces/ws_1/jobs", headers=who, json={"job": {"kind": "node_ping"}}), 201)["job"]["id"][4:])
+
+
 def a_job(c, who, node) -> int:
     """A job `who` asks for, which `node` takes: its id."""
-    rid = ok(c.post("/api/requests", headers=who, json={"kind": "node_ping", "params": {}}))["id"]
+    rid = queue(c, who)
     assert ok(c.post("/api/requests/claim", headers=node, json={"kinds": ["node_ping"]}))["id"] == rid
     return rid
 
@@ -69,7 +73,7 @@ def test_only_the_node_running_the_job_gets_its_files(env):
     assert ok(fetched(c, mac, rid, fid))["id"] == fid
     ok(c.patch(f"/api/requests/{rid}", headers=mac, json={"status": "done"}))
     assert fetched(c, mac, rid, fid).status_code == 404, "a job that has ended"
-    queued = ok(c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}))["id"]
+    queued = queue(c, james)
     assert fetched(c, mac, queued, fid).status_code == 404, "a job nobody has taken"
 
 

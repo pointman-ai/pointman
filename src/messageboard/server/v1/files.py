@@ -481,7 +481,10 @@ def note_row(c: sqlite3.Connection, ctx, w: Workspace, p, note: str) -> sqlite3.
     n = c.execute(NOTES + " WHERE n.id = ? AND n.deleted = 0", (decode("note", note),)).fetchone()
     if n is None:
         raise not_found("note")
-    file_row(c, ctx, w, p, encode("file", n["asset_id"]))      # a note is seen where its file is
+    try:
+        file_row(c, ctx, w, p, encode("file", n["asset_id"]))  # a note is seen where its file is
+    except ApiError as e:
+        raise not_found("note") if e.status == 404 else e      # (a hidden one isn't told apart from none)
     return n
 
 

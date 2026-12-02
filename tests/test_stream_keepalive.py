@@ -17,6 +17,7 @@ from messageboard.server import stream
 from messageboard.server.app import create_app
 from tests import stream_wire
 from tests.test_server import make_token
+from tests.test_stream import job, nodes
 
 PING = 0.5
 HELLO = {"t": "hello", "protocol": 2, "node": "air-rs", "machine": "air", "version": "0.1.0", "kinds": ["node_ping"]}
@@ -107,7 +108,7 @@ class Node:
 
 
 def on_stream(core) -> bool:
-    return any(n["via"] == "stream" for n in core["http"].get("/api/nodes", headers=core["james"]).json())
+    return any(n["via"] == "VIA_STREAM" for n in nodes(core["http"], core["james"]))
 
 
 def test_core_serves_with_a_ping_every_20_s_answered_within_20():
@@ -117,7 +118,7 @@ def test_core_serves_with_a_ping_every_20_s_answered_within_20():
 def test_a_node_that_stops_answering_is_dropped_and_gets_its_jobs_when_back(core):
     http, james = core["http"], core["james"]
     node = Node(core["port"], core["node"])
-    rid = http.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"n": 1}}).json()["id"]
+    rid = job(http, james)
     assert node.next_text()["id"] == rid             # claimed for it, and sent
     assert on_stream(core)
 
@@ -130,7 +131,7 @@ def test_a_node_that_stops_answering_is_dropped_and_gets_its_jobs_when_back(core
     assert gone_after >= PING, f"dropped before a ping could go unanswered ({gone_after:.2f} s)"
 
     # offline: a job queued meanwhile isn't claimed for it, and the one it had is still its own
-    later = http.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"n": 2}}).json()["id"]
+    later = job(http, james)
     time.sleep(PING * 2)
     jobs = {r["id"]: r for r in http.get("/api/requests", headers=james).json()}
     assert jobs[later]["status"] == "queued" and jobs[later]["claimed_by"] is None

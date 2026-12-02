@@ -58,7 +58,7 @@ CALL_HEADERS = {"authorization", "x-mb-session", "x-mb-machine", "accept", "cont
 def keepalive(ping: float = PING_SECONDS) -> dict:
     """uvicorn's WebSocket pings, as core serves (cli.py's serve): one every `ping` seconds, and a stream whose node
     hasn't answered in `ping` more is closed. A node that stops answering (a Mac asleep, MB-577: the Air's stream was
-    kept 31 minutes) is then off the stream within 40 s: offline in /api/nodes, given no new jobs, and sent the ones
+    kept 31 minutes) is then off the stream within 40 s: offline in ListNodes, given no new jobs, and sent the ones
     it has again when it's back (push_commands). Set here, not left to uvicorn's defaults, which another server or
     version could change."""
     return {"ws_ping_interval": ping, "ws_ping_timeout": ping}
@@ -66,7 +66,7 @@ def keepalive(ping: float = PING_SECONDS) -> dict:
 
 @dataclass
 class Node:
-    """A node on the stream, as /api/nodes lists it."""
+    """A node on the stream, as ListNodes lists it."""
     conn_id: str
     name: str
     machine: str | None

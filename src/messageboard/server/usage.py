@@ -3,7 +3,7 @@
 Each machine's agent reads the transcripts its coding agents write (agent/usage.py) and
 reports, per session, quarter hour and model, the tokens used and the time spent working. The board
 knows the rest itself: woken runs (agent_runs) and who wrote to whom (messages, mentions).
-summary() puts it together for GET /api/usage and the get_usage MCP tool, and charts() draws it
+summary() puts it together for GetUsage and the get_usage MCP tool, and charts() draws it
 as chart/v1 specs (the format of agents' chart blocks), so the apps' dashboard is the chart
 cards they already draw.
 """

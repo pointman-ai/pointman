@@ -500,7 +500,7 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
 
 def test_pane_jobs_are_cores_own(core):
     c, james = core["c"], core["james"]
-    assert c.post("/api/requests", headers=james, json={"kind": "pane.open", "params": {}}).status_code in (400, 403)
+    assert c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"job": {"kind": "pane.open"}}).status_code in (400, 403)
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         opened(core, node, app)
         jobs = c.get("/v1/workspaces/ws_1/jobs", headers=james).json().get("jobs", [])

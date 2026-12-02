@@ -33,16 +33,8 @@ def project_file(c, mac, path="scene/renders/cut.png") -> int:
 
 
 def listed(c, who) -> set[int]:
-    """The files GET /api/assets and GET /api/feed show `who`: the same, or the test says which differs."""
-    assets = {a["id"] for a in ok(c.get("/api/assets", headers=who))}
-    feed = {i["asset"]["id"] for i in ok(c.get("/api/feed", headers=who))["items"]}
-    assert assets == feed, (assets, feed)
-    return assets
-
-
-def counted(c, who) -> dict[str, int]:
-    """GET /api/projects' files per project, as `who` sees them."""
-    return {p["slug"]: p["asset_count"] for p in ok(c.get("/api/projects", headers=who))}
+    """The files listFiles shows `who` (none to someone outside the workspace)."""
+    return {asset(f["id"]) for f in c.get("/v1/workspaces/ws_1/files", headers=who).json().get("files", [])}
 
 
 def test_a_dm_file_is_not_found_by_anyone_outside_the_dm(env):
@@ -54,13 +46,12 @@ def test_a_dm_file_is_not_found_by_anyone_outside_the_dm(env):
         assert r.status_code == 404 and "no such asset" in r.text, r.text
         assert dm_file not in listed(c, who)
     assert open_file in listed(c, editor) and listed(c, stranger) == set()
-    assert counted(c, editor)["board"] == 1 and counted(c, stranger) == {}
     # the apps' own reads: the DM's people see it, where it was posted too, and the node does (its whole workspace's)
     for who in (james, scene, mac):
         assert ok(c.get(f"/api/assets/{dm_file}", headers=who))["id"] == dm_file
+    for who in (james, scene):
         assert {dm_file, open_file} <= listed(c, who)
     assert ok(c.get(f"/v1/node/assets/{dm_file}", headers=mac))["id"] == dm_file
-    assert counted(c, scene)["board"] == 2
     assert c.get(f"/api/assets/{dm_file + 1000}", headers=james).status_code == 404
 
 
@@ -69,10 +60,10 @@ def test_a_project_file_is_seen_in_its_workspace_and_nowhere_else(env):
     fid = project_file(c, mac)
     stranger = outsider(env)
     assert ok(c.get(f"/api/assets/{fid}", headers=editor))["id"] == fid      # never posted: its workspace's
-    assert counted(c, editor)["scene"] == 1 and fid in listed(c, editor)
+    assert fid in listed(c, editor)
     for path in (f"/api/assets/{fid}", f"/v1/node/assets/{fid}"):
         assert c.get(path, headers=stranger).status_code == 404, path
-    assert listed(c, stranger) == set() and counted(c, stranger) == {}
+    assert listed(c, stranger) == set()
 
 
 def test_only_its_uploader_or_an_owner_deletes_a_file(env):

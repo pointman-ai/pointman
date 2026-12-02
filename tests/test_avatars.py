@@ -58,21 +58,18 @@ def test_an_agent_has_its_face_drawn(env, openai):
     assert a["mime"] == "image/webp" and a["width"] == 512 and a["url"] == line(text, "url")
     img = Image.open(io.BytesIO(c.get(a["url"]).content))
     assert img.format == "WEBP" and img.size == (512, 512)
-    # the API does the same for whoever calls it
-    me = c.post("/api/avatar", json={"description": "a calm fox producer"}, headers=james).json()
-    assert me["avatar"]["sha256"] and len(openai) == 2
 
 
 def test_people_upload_a_photo(env):
     c, james = env["client"], env["james"]
     c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", json={"body": "Hi"}, headers=james)
-    me = c.put("/api/me/avatar", content=_png(800, 400), headers=james).json()
-    img = Image.open(io.BytesIO(c.get(me["avatar"]["url"]).content))
+    me = c.put("/v1/me/avatar", content=_png(800, 400), headers=james).json()
+    img = Image.open(io.BytesIO(c.get(me["avatar_url"]).content))
     assert img.size == (512, 512)                                 # cropped to a square
-    assert _avatar(c, james, "james")["sha256"] == me["avatar"]["sha256"]
-    r = c.put("/api/me/avatar", content=b"not an image", headers=james)
-    assert r.status_code == 400 and "isn't an image" in r.json()["detail"]
-    assert "avatar" not in c.delete("/api/me/avatar", headers=james).json()
+    assert _avatar(c, james, "james")["url"] == me["avatar_url"]
+    r = c.put("/v1/me/avatar", content=b"not an image", headers=james)
+    assert r.status_code == 400 and "isn't an image" in r.json()["error"]["message"]
+    assert "avatar_url" not in c.delete("/v1/me/avatar", headers=james).json()
 
 
 def test_without_a_key_it_says_so(env, monkeypatch):

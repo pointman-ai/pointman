@@ -199,16 +199,17 @@ def a_media(walls, a_channel):
     out = publish(c, node, "alpha-film/concept/zebracorp.png",
                   [{"role": "image", "sha256": sha, "name": "zebracorp.png", "mime": "image/png", "size": len(data)}],
                   caption="zebracorp first pass")
-    note = made(c.post(f"/api/assets/{out['asset_id']}/notes", headers=walls["ada"],
-                       json={"body": "zebracorp logo too big"}))
+    note = made(c.post("/v1/workspaces/ws_1/notes", headers=walls["ada"],
+                       json={"file": {"id": f"file_{out['asset_id']}"}, "text": "zebracorp logo too big"}))["note"]
     asset = made(c.get(f"/api/assets/{out['asset_id']}", headers=walls["ada"]))
     url = next(f["url"] for v in asset["versions"] for f in v["files"] if f["role"] == "image")
-    return {"asset": out["asset_id"], "version": out["version_id"], "sha": sha, "note": note["id"], "url": url}
+    return {"asset": out["asset_id"], "version": out["version_id"], "sha": sha, "note": int(note["id"][5:]), "url": url}
 
 
 @pytest.fixture
 def a_machine(walls):
     """A's node on `alpha-mac`: its heartbeat, its machine key (approved by @ada) and its sessions."""
+    from messageboard.server import vault
     from tests import sealing
 
     c, node = walls["c"], walls["anode"]
@@ -217,7 +218,8 @@ def a_machine(walls):
     key = sealing.new_key()
     made(c.put("/api/agent/machine-key", headers=node,
                json={"machine": "alpha-mac", "public_key": sealing.public_key(key)}))
-    made(c.post("/api/machines/approve", headers=walls["ada"], json={"machine": "alpha-mac"}))
+    made(c.post("/v1/workspaces/ws_1/machines/alpha-mac:approve", headers=walls["ada"],
+                json={"fingerprint": vault.fingerprint(sealing.public_key(key))}))
     made(c.post("/api/agent/resident", headers=node, json={"machine": "alpha-mac", "sessions": [
         {"handle": "axel", "state": "idle"}]}))
     made(c.post("/api/agent/sessions", headers=node, json={"machine": "alpha-mac", "sessions": [
@@ -243,8 +245,10 @@ def a_vault(walls, a_machine):
 @pytest.fixture
 def a_job(walls):
     """A job @ada asked for (its params name A's plans)."""
-    return made(walls["c"].post("/api/requests", headers=walls["ada"],
-                                json={"kind": "node_ping", "params": {"note": "zebracorp"}}))["id"]
+    job = made(walls["c"].post("/v1/workspaces/ws_1/jobs", headers=walls["ada"],
+                               json={"job": {"kind": "node_ping", "params": {"nodePing": {}}}}))["job"]["id"]
+    return sql(walls, "UPDATE requests SET params = ? WHERE id = ? RETURNING id",   # (a node_ping has no note on /v1)
+               (db.dumps({"note": "zebracorp"}), int(job[4:])))[0]["id"]
 
 
 # ---------------------------------------------------------------- the legacy /api routes (app.py)
@@ -284,7 +288,7 @@ def test_b_cant_read_as_conversations_through_api(walls, a_channel, path):
 
 
 API_MEDIA_READS = [
-    "/api/feed", "/api/projects", "/api/assets", "/api/assets/{asset}",   # (MB-818)
+    "/api/assets/{asset}",                              # (MB-818)
     "/api/notes",                                       # (MB-653)
 ]
 
@@ -307,39 +311,10 @@ def test_b_cant_list_as_files_in_a_channel(walls, a_channel, a_media):
     assert r.status_code in (403, 404), (r.status_code, r.text[:300])
 
 
-API_PEOPLE_READS = [
-    pytest.param("/api/nodes", marks=gap("reads", "GET /api/nodes lists A's machines and sessions", "app.py:3437",
-                                         LEGACY_FIX)),
-    pytest.param("/api/machines", marks=gap("reads", "GET /api/machines lists A's machines and keys", "app.py:2084",
-                                            "bind machines to their node's workspace (security review B6)")),
-]
-
-
-def handles_in(r) -> set[str]:
-    import re
-    return set(re.findall(r'"(?:handle|machine|hostname)":\s*"([^"]+)"', r.text))
-
-
-@pytest.mark.parametrize("path", API_PEOPLE_READS)
-def test_b_cant_list_as_people_or_machines_through_api(walls, a_machine, path):
-    r = walls["c"].get(path, headers=walls["bea"])
-    assert refused(r) or not ({"ada", "axel", "anode", "alpha-mac"} & handles_in(r)
-                              or "alpha-mac" in r.text), r.text[:300]
-
-
 @gap("reads", "GET /api/requests lists A's jobs with their params", "app.py:1884", LEGACY_FIX)
 def test_b_cant_list_as_jobs_through_api(walls, a_job):
     r = walls["c"].get("/api/requests", headers=walls["bea"])
     assert refused(r) or not leaks(r), r.text[:300]
-
-
-@gap("secrets", "GET /api/vault and /api/vault/{name} show a person every item in the core: A's names, who may use "
-     "them, their machines and use log", "app.py:2309-2321, vault.items(None) (vault.py:521)",
-     "list only the caller's workspace's items (vault_items.workspace_id)")
-def test_b_cant_see_as_vault_through_api(walls, a_vault):
-    c = walls["c"]
-    assert not leaks(c.get("/api/vault", headers=walls["bea"]))
-    assert refused(c.get(f"/api/vault/{a_vault}", headers=walls["bea"]))
 
 
 def posts_in(w, channel_n) -> list[str]:
@@ -375,66 +350,20 @@ def test_bs_node_cant_fetch_as_file(walls, a_media):
     assert made(c.get(f"/v1/node/assets/{a_media['asset']}", headers=walls["anode"]))["id"] == a_media["asset"]
 
 
-def test_b_cant_note_as_file_through_api(walls, a_media):
-    """MB-653: the old route adds a note only to a file the caller can see in their own workspace."""
-    r = walls["c"].post(f"/api/assets/{a_media['asset']}/notes", headers=walls["bea"], json={"body": "bravo was here"})
-    assert r.status_code == 404
-    assert not sql(walls, "SELECT 1 FROM notes WHERE asset_id = ? AND body LIKE '%bravo%'", (a_media["asset"],))
-
-
-def test_bs_node_cant_read_or_note_as_notes_through_api(walls, a_media):
+def test_bs_node_cant_read_or_note_as_notes(walls, a_media):
     """MB-653: a node sees every note in its own workspace (as its machine's extensions need) and none outside it."""
     listed = lambda node: [n["id"] for n in made(walls["c"].get("/v1/node/notes", headers=walls[node]))]
     assert listed("anode") == [a_media["note"]] and listed("bnode") == []
-    r = walls["c"].post(f"/api/assets/{a_media['asset']}/notes", headers=walls["bnode"], json={"body": "bravo was here"})
-    assert r.status_code == 404
+    r = walls["c"].post("/v1/workspaces/ws_2/notes", headers=walls["bnode"],
+                        json={"file": {"id": f"file_{a_media['asset']}"}, "text": "bravo was here"})
+    assert r.status_code == 403                                        # (a node makes no notes on /v1)
     assert not sql(walls, "SELECT 1 FROM notes WHERE asset_id = ? AND body LIKE '%bravo%'", (a_media["asset"],))
-
-
-def test_b_cant_edit_or_delete_as_note_through_api(walls, a_media):
-    """MB-650: the old note routes check its workspace and author, as /v1's do."""
-    r = walls["c"].patch(f"/api/notes/{a_media['note']}", headers=walls["bea"], json={"body": "bravo was here"})
-    assert r.status_code == 404
-    assert walls["c"].delete(f"/api/notes/{a_media['note']}", headers=walls["bea"]).status_code == 404
-    assert sql(walls, "SELECT body, deleted FROM notes WHERE id = ?", (a_media["note"],)) == [
-        {"body": "zebracorp logo too big", "deleted": 0}]
 
 
 @gap("writes", "PATCH /api/requests/{id} cancels A's job", "app.py:1926 (by id)", LEGACY_FIX)
 def test_b_cant_cancel_as_job_through_api(walls, a_job):
     walls["c"].patch(f"/api/requests/{a_job}", headers=walls["bea"], json={"status": "cancelled"})
     assert sql(walls, "SELECT status FROM requests WHERE id = ?", (a_job,))[0]["status"] == "queued"
-
-
-@gap("writes", "POST /api/runs/{id}/cancel stops A's agent's run", "app.py:3381 (by id)", LEGACY_FIX)
-def test_b_cant_stop_as_run_through_api(walls, a_channel):
-    from tests.fake_waker import open_run
-
-    run = open_run(walls["data"], "axel", a_channel["post_n"])
-    walls["c"].post(f"/api/runs/{run}/cancel", headers=walls["bea"])
-    assert sql(walls, "SELECT status FROM agent_runs WHERE id = ?", (run,))[0]["status"] == "running"
-
-
-@gap("secrets", "POST /api/vault/{name}/revoke: a person in B revokes A's secret, its seals and access",
-     "app.py:2322, vault.revoke (vault.py:308); item names are core-wide",
-     "look items up within the caller's workspace (vault_items.workspace_id)")
-def test_b_cant_revoke_as_secret_through_api(walls, a_vault):
-    walls["c"].post(f"/api/vault/{a_vault}/revoke", headers=walls["bea"])
-    assert sql(walls, "SELECT revoked_at FROM vault_items WHERE name = ?", (a_vault,))[0]["revoked_at"] is None
-
-
-@gap("secrets", "POST /api/machines/approve (and /reject): a person in B approves the key A's machine sent, which "
-     "A's secrets are then sealed to", "app.py:2089-2110, vault.approve",
-     "only the machine's workspace's owners decide (as /v1's ApproveMachine does)")
-def test_b_cant_approve_as_machines_key_through_api(walls, a_machine):
-    from tests import sealing
-
-    c = walls["c"]
-    made(c.put("/api/agent/machine-key", headers=walls["anode"],
-               json={"machine": "alpha-mac", "public_key": sealing.public_key(sealing.new_key())}))
-    before = sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"]
-    c.post("/api/machines/approve", headers=walls["bea"], json={"machine": "alpha-mac"})
-    assert sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"] == before
 
 
 def test_b_cant_dm_as_person_through_api(walls):
@@ -447,18 +376,19 @@ def test_a_channel_b_makes_is_bs(walls):
     assert sql(walls, "SELECT workspace_id FROM channels WHERE name = 'bravo-news'")[0]["workspace_id"] == 2
 
 
-def test_a_job_b_asks_for_through_api_is_bs(walls):
-    rid = made(walls["c"].post("/api/requests", headers=walls["bea"], json={"kind": "node_ping", "params": {}}))["id"]
-    assert sql(walls, "SELECT workspace_id FROM requests WHERE id = ?", (rid,))[0]["workspace_id"] == 2
+def test_a_job_b_asks_for_is_bs(walls):
+    job = made(walls["c"].post("/v1/workspaces/ws_2/jobs", headers=walls["bea"],
+                               json={"job": {"kind": "node_ping", "params": {"nodePing": {}}}}))["job"]["id"]
+    assert sql(walls, "SELECT workspace_id FROM requests WHERE id = ?", (int(job[4:]),))[0]["workspace_id"] == 2
 
 
-@gap("writes", "PUT /api/telemetry/layout: B rearranges A's telemetry page (one row for the core)",
-     "app.py:3232, telemetry.py:146 (telemetry_layouts id = 1); /v1's UpdateTelemetryLayout too",
+@gap("writes", "UpdateTelemetryLayout (PATCH /v1/workspaces/ws_2/telemetry/layout): B rearranges A's telemetry "
+     "page (one row for the core)", "telemetry.py:146 (telemetry_layouts id = 1)",
      "a layout per workspace")
 def test_b_cant_rearrange_as_telemetry(walls):
     c = walls["c"]
-    made(c.put("/api/telemetry/layout", headers=walls["ada"], json={"panels": [{"panel": "tokens"}]}))
-    c.put("/api/telemetry/layout", headers=walls["bea"], json={"panels": [{"panel": "cpu"}]})
+    made(c.patch("/v1/workspaces/ws_1/telemetry/layout", headers=walls["ada"], json={"panels": [{"panel": "tokens"}]}))
+    c.patch("/v1/workspaces/ws_2/telemetry/layout", headers=walls["bea"], json={"panels": [{"panel": "cpu"}]})
     assert "cpu" not in str(sql(walls, "SELECT panels FROM telemetry_layouts"))
 
 
@@ -936,6 +866,9 @@ V1_CANARIES = [   # each typed call B could reach A's things by, with a body it 
     ("GET", "/v1/workspaces/ws_2/files/file_{asset}", None),                                 # GetFile
     ("DELETE", "/v1/workspaces/ws_2/files/file_{asset}", None),                              # DeleteFile
     ("GET", "/v1/workspaces/ws_2/notes?file=file_{asset}", None),                            # ListNotes
+    ("POST", "/v1/workspaces/ws_2/notes", {"file": {"id": "file_{asset}"}, "text": "bravo"}),   # CreateNote
+    ("PATCH", "/v1/workspaces/ws_2/notes/note_{note}", {"text": "bravo"}),                   # UpdateNote
+    ("DELETE", "/v1/workspaces/ws_2/notes/note_{note}", None),                               # DeleteNote
     ("GET", "/v1/workspaces/ws_2/jobs/job_{job}", None),                                     # GetJob
     ("POST", "/v1/workspaces/ws_2/jobs/job_{job}:cancel", {}),                               # CancelJob
     ("GET", "/v1/workspaces/ws_2/runs/run_{run}", None),                                     # GetRun
@@ -1017,8 +950,7 @@ def leaks_json(got) -> bool:
     return any(s in text for s in (SECRET, "alpha-plans", "alpha-film", "alpha-mac", '"ada"', '"axel"'))
 
 
-@gap("reads", "ListCommands (GET /v1/workspaces/ws_2/commands) offers A's machines for /spawn (and /api/commands "
-     "too)",
+@gap("reads", "ListCommands (GET /v1/workspaces/ws_2/commands) offers A's machines for /spawn",
      "spawning.machines (spawning.py:40): every machine_sessions machine in the core", "the workspace's machines")
 def test_bs_commands_offer_none_of_as_machines(walls, a_machine):
     got = made(walls["c"].get("/v1/workspaces/ws_2/commands", headers=walls["bea"]))
@@ -1095,10 +1027,8 @@ def test_bs_folders_show_none_of_as_files(walls):
     made(walls["c"].put("/api/agent/index", headers=walls["anode"], content=index))
     got = made(walls["c"].get("/v1/workspaces/ws_2/folder", headers=walls["bea"]))
     assert not leaks_json(got), got
-    assert made(walls["c"].get("/api/files", headers=walls["bea"]))["entries"] == []     # /api's too (MB-819)
     a_sees = made(walls["c"].get("/v1/workspaces/ws_1/folder", headers=walls["ada"]))   # A's own still see it
     assert [e["name"] for e in a_sees["folder"]["entries"]] == ["zebracorp"], a_sees
-    assert [e["name"] for e in made(walls["c"].get("/api/files", headers=walls["ada"]))["entries"]] == ["zebracorp"]
 
 
 def test_bs_memory_cant_cite_as_post(walls, a_channel):

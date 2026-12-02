@@ -10,7 +10,7 @@ moto = pytest.importorskip("moto")
 
 from messageboard.server.app import create_app  # noqa: E402
 from tests.fake_ext_node import upload as node_upload  # noqa: E402
-from tests.test_server import make_token, publish, upload  # noqa: E402
+from tests.test_server import files, make_token, publish, upload  # noqa: E402
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def test_media_redirects_to_presigned_s3(s3_env):
     assert not list((app.state.data_dir / "uploads").glob("*.part"))
     publish(client, agent, "jev/cut.mp4", [{"role": "video", "sha256": sha, "name": "cut.mp4", "mime": "video/mp4"}],
             kind="video")
-    url = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    url = files(client, viewer)[0]["latest"]["renditions"][0]["url"]
     r = client.get(url, follow_redirects=False)
     assert r.status_code == 307
     assert "dailies-test" in r.headers["location"] and "X-Amz-Signature" in r.headers["location"]
@@ -48,7 +48,7 @@ def test_page_html_is_proxied_from_s3(s3_env):
     sha = upload(client, agent, html, "text/html")
     publish(client, agent, "jev/p.html", [{"role": "page", "sha256": sha, "name": "p.html", "path": "p.html",
                                            "mime": "text/html"}], kind="page")
-    page = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["page_url"]
+    page = files(client, viewer)[0]["latest"]["pageUrl"]
     r = client.get(page, follow_redirects=False)
     assert r.status_code == 200 and r.content == html
 
@@ -280,7 +280,7 @@ def test_small_media_is_served_from_the_board_cache(s3_env):
     data = b"thumbnail bytes" * 200
     sha = upload(client, agent, data, "image/jpeg")
     publish(client, agent, "jev/t.jpg", [{"role": "image", "sha256": sha, "name": "t.jpg", "mime": "image/jpeg"}])
-    url = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    url = files(client, viewer)[0]["latest"]["renditions"][0]["url"]
     r = client.get(url, follow_redirects=False)
     assert r.status_code == 200 and r.content == data and r.headers["content-type"] == "image/jpeg"
     assert "immutable" in r.headers["cache-control"]
@@ -322,9 +322,9 @@ def test_big_files_come_with_a_direct_stream_url(s3_env):
                                           "size": len(data)},
                                          {"role": "poster", "sha256": small, "name": "p.jpg", "mime": "image/jpeg",
                                           "size": 6}], kind="video")
-    files = {f["role"]: f for f in client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"]}
-    assert "X-Amz-Signature" in files["video"]["stream_url"] and "dailies-test" in files["video"]["stream_url"]
-    assert "stream_url" not in files["poster"]          # small: served by the board itself
+    got = {f["role"]: f for f in files(client, viewer)[0]["latest"]["renditions"]}
+    assert "X-Amz-Signature" in got["video"]["streamUrl"] and "dailies-test" in got["video"]["streamUrl"]
+    assert "streamUrl" not in got["poster"]          # small: served by the board itself
 
 
 def test_v1_uploads_to_the_bucket_are_staged_and_checked(s3_http):

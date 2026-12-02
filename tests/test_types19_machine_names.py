@@ -11,6 +11,7 @@ from messageboard.server import agent_registry, db, names, sessions
 from tests.test_node_sessions import STUDIO_M, core, register  # noqa: F401  (core: a fixture)
 from tests.test_oauth import node  # noqa: F401  (a fixture)
 from tests.test_secrets import board  # noqa: F401  (node's fixture)
+from tests.test_sign_ins import start
 from tests.test_workflow_engine import (  # noqa: F401  (fixtures)
     G,
     T,
@@ -99,8 +100,8 @@ def test_a_machines_name_from_before_its_rename_fails_a_step(cve):  # noqa: F811
 def test_a_request_naming_a_machine_none_has_is_404_and_makes_none(node):  # noqa: F811
     c, conn = node["c"], db.connect(node["data"] / "board.db")
     before = machines(conn)
-    r = c.post("/api/integrations/sheep/sign-in", headers=node["james"], json={"machine": "studoi", "wait": 0})
-    assert (r.status_code, r.json()) == (404, {"detail": "no machine called studoi"})
+    r = start(c, node["james"], "sheep", ["studoi"])
+    assert (r.status_code, r.json()["error"]["message"]) == (404, "nodes[0]: no machine studoi"), r.text
     assert machines(conn) == before and "studoi" not in before
     assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind = 'oauth_start'").fetchone()[0] == 0
     conn.close()

@@ -82,8 +82,8 @@ def main() -> None:
                                           stderr=open(home / "node.log", "w"), env=env))
 
             def listed():
-                nodes = person.get("/api/nodes").json()
-                return [n for n in nodes if n["node"] == name and n.get("via") == "stream" and "file.fetch" in n["kinds"]]
+                nodes = person.get("/v1/workspaces/ws_1/nodes").json()["nodes"]
+                return [n for n in nodes if n["name"] == name and n.get("via") == "VIA_STREAM" and "file.fetch" in n["kinds"]]
             wait_until(listed, 20, f"node {name} on the stream")
             return home, env
 

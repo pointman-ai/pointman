@@ -27,10 +27,10 @@ async def main():
     async with httpx.AsyncClient(base_url=cfg.server, http2=True, headers={"Authorization": f"Bearer {token}"},
                                  timeout=60, follow_redirects=True,
                                  limits=httpx.Limits(max_connections=6)) as c:
-        feed = (await c.get("/api/feed", params={"limit": 80})).json()["items"]
+        feed = (await c.get("/v1/workspaces/ws_1/files", params={"limit": 80})).json()["files"]
         urls = []
         for it in feed:
-            for f in it["version"]["files"]:
+            for f in it["latest"]["renditions"]:
                 if f["role"] == args.role:
                     urls.append(f["url"])
         urls = urls[: args.n]

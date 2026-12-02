@@ -119,13 +119,14 @@ def test_a_file_shared_and_a_job_ending_push_nobody(env, monkeypatch):  # noqa: 
     sent = sent_to(env, monkeypatch)
     sha = upload(c, mac, png(), mime="image/png")
     publish(c, mac, "loft/cut.png", [{"role": "image", "sha256": sha, "name": "cut.png", "mime": "image/png"}])
-    job = c.post("/api/requests", json={"kind": "resolve.render", "params": {}}, headers=james)
-    assert job.status_code == 200, job.text
+    job = c.post(f"{W}/jobs", json={"job": {"kind": "resolve.render"}}, headers=james)
+    assert job.status_code == 201, job.text
     for status in ("running", "done"):
-        r = c.patch(f"/api/requests/{job.json()['id']}", json={"status": status, "message": "rendered"}, headers=mac)
+        r = c.patch(f"/api/requests/{job.json()['job']['id'][4:]}", json={"status": status, "message": "rendered"},
+                    headers=mac)
         assert r.status_code == 200, r.text
-    failed = c.post("/api/requests", json={"kind": "resolve.render", "params": {}}, headers=james).json()
-    assert c.patch(f"/api/requests/{failed['id']}", json={"status": "failed", "message": "no"},
+    failed = c.post(f"{W}/jobs", json={"job": {"kind": "resolve.render"}}, headers=james).json()["job"]
+    assert c.patch(f"/api/requests/{failed['id'][4:]}", json={"status": "failed", "message": "no"},
                    headers=mac).status_code == 200
     assert sent == []
 

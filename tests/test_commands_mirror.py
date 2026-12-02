@@ -153,9 +153,6 @@ def test_the_menu_has_every_command_as_the_table_says(core):  # noqa: F811
             (entry["usage"], entry["summary"], entry.get("private", False)), entry["name"]
     theirs = {x["name"] for x in c.get(f"{NEXT}/commands", headers=core["scene"]).json()["commands"]}
     assert {"health", "tasks", "secrets", "pin"} <= theirs and not {"member", "token", "agent"} & theirs
-    # an app too old to run commands is offered only the posted ones
-    old = {x["name"] for x in c.get("/api/commands", headers=core["james"]).json()["commands"]}
-    assert old == {"spawn", "despawn", "pin", "unpin"}
 
 
 # ---------------------------------------------------------------- the run route
