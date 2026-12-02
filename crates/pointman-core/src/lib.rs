@@ -5,15 +5,19 @@
 // an error is the rare path, and its body is built once: not worth a box on every Result
 #![allow(clippy::result_large_err)]
 
+pub mod at_work;
 pub mod auth;
 pub mod config;
 pub mod error;
 pub mod extensions;
 pub mod files;
+pub mod groups;
 pub mod health;
 pub mod jobs;
 pub mod linked;
 pub mod machines;
+pub mod me;
+pub mod members;
 pub mod py;
 mod python;
 pub mod refs;
@@ -61,6 +65,25 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("HealthService", "ListHealth", |c, r| Box::pin(health::list_health(c, r))),
     ("HealthService", "FixHealth", |c, r| Box::pin(health::fix_health(c, r))),
     ("HealthService", "CheckHealth", |c, r| Box::pin(health::check_health(c, r))),
+    // MemberService (members.rs) and GroupService (groups.rs)
+    ("MemberService", "ListMembers", |c, r| Box::pin(members::list_members(c, r))),
+    ("MemberService", "GetMember", |c, r| Box::pin(members::get_member(c, r))),
+    ("MemberService", "UpdateMember", |c, r| Box::pin(members::update_member(c, r))),
+    ("MemberService", "CreateMember", |c, r| Box::pin(members::create_member(c, r))),
+    ("GroupService", "ListGroups", |c, r| Box::pin(groups::list_groups(c, r))),
+    ("GroupService", "CreateGroup", |c, r| Box::pin(groups::create_group(c, r))),
+    ("GroupService", "UpdateGroup", |c, r| Box::pin(groups::update_group(c, r))),
+    ("GroupService", "DeleteGroup", |c, r| Box::pin(groups::delete_group(c, r))),
+    // MeService (me.rs)
+    ("MeService", "GetMe", |c, r| Box::pin(me::get_me(c, r))),
+    ("MeService", "UpdateMe", |c, r| Box::pin(me::update_me(c, r))),
+    ("MeService", "DeleteAvatar", |c, r| Box::pin(me::delete_avatar(c, r))),
+    ("MeService", "GetMyProgress", |c, r| Box::pin(me::get_my_progress(c, r))),
+    ("MeService", "CreatePushToken", |c, r| Box::pin(me::create_push_token(c, r))),
+    ("MeService", "CreatePairing", |c, r| Box::pin(me::create_pairing(c, r))),
+    // AtWorkService (at_work.rs)
+    ("AtWorkService", "ListAtWork", |c, r| Box::pin(at_work::list_at_work(c, r))),
+    ("AtWorkService", "GetAtWork", |c, r| Box::pin(at_work::get_at_work(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -131,6 +154,59 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("node_health", &["workspace_id", "machine_id", "parts", "reported_at"]),
     ("routing_log", &["node", "decided_by", "created_at"]),
     ("extension_holds", &["state", "created_at"]),
+    // MemberService (members.rs) and GroupService (groups.rs)
+    (
+        "members",
+        &[
+            "description",
+            "session_id",
+            "session_status",
+            "cwd",
+            "machine_id",
+            "unlock_all",
+            "extension",
+            "shown",
+            "wake",
+            "created_at",
+            "robot_by",
+        ],
+    ),
+    ("workspace_members", &["joined_at"]),
+    ("agent_runs", &["member_id", "status"]),
+    ("groups", &["id", "workspace_id", "member_id", "name", "rank", "folded"]),
+    ("group_channels", &["member_id", "channel_id", "group_id", "rank"]),
+    // MeService (me.rs)
+    ("members", &["description", "renamed_at", "unlock_all", "shown"]),
+    ("tokens", &["created_at", "paired_at"]),
+    ("workspaces", &["name", "trace_days"]),
+    ("messages", &["meta"]),
+    ("push_devices", &["token", "device_name", "environment", "member_id", "created_at", "topic"]),
+    ("pairings", &["code_hash", "member_id", "name", "asked_by", "created_at", "expires_at", "used_at", "device"]),
+    // AtWorkService (at_work.rs), and the run and item cards they name (linked.rs)
+    ("members", &["session_id", "session_status", "session_seen", "created_at", "machine_id"]),
+    (
+        "agent_runs",
+        &[
+            "id",
+            "member_id",
+            "channel_id",
+            "status",
+            "activity",
+            "started_at",
+            "finished_at",
+            "activity_at",
+            "trigger_message_id",
+        ],
+    ),
+    ("run_activity", &["run_id", "at", "activity"]),
+    ("machine_sessions", &["machine_id", "session_id", "started_at"]),
+    ("resident_sessions", &["machine_id", "member_id", "state", "since", "state_since", "updated_at"]),
+    ("channel_presence", &["channel_id", "member_id", "seen_at", "doing"]),
+    ("channels", &["item_id"]),
+    ("item_moves", &["workspace_id", "item_id", "by_id", "at"]),
+    ("item_runs", &["item_id", "run_id", "at"]),
+    ("item_refs", &["workspace_id", "ref", "item_id"]),
+    ("items", &["id", "workspace_id", "level", "kind", "ref", "slug", "title", "state", "category", "archived_at"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -158,6 +234,8 @@ pub struct Call {
     pub themes: Arc<themes::Files>,
     /// Set once the call opens a write (`write`): after that, nothing it returns may go to Python (`handed`).
     pub wrote: Arc<AtomicBool>,
+    /// The request's headers, as Python's `request.headers` (a link naming this core: CreatePairing).
+    pub headers: HeaderMap,
 }
 
 impl Call {
@@ -657,7 +735,15 @@ async fn endpoint(
     let who = p.clone();
     let w = Arc::new(OnceLock::new());
     let wrote = Arc::new(AtomicBool::new(false));
-    let call = Call { db, p, core: core.clone(), w: w.clone(), themes: core.themes.clone(), wrote: wrote.clone() };
+    let call = Call {
+        db,
+        p,
+        core: core.clone(),
+        w: w.clone(),
+        themes: core.themes.clone(),
+        wrote: wrote.clone(),
+        headers: headers.clone(),
+    };
     let mut out = match (route.handler)(call, given).await {
         Err(e) if e.code == "to_python" => {
             eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);

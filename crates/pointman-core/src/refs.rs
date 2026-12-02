@@ -125,6 +125,17 @@ pub async fn fill(
                 .iter()
                 .map(|r| (r.get(0), r.get(1)))
                 .collect(),
+            // an item by its ref (an initiative by its slug), named only in the call's workspace (refs.py _read_names)
+            "item" | "initiative" | "project" | "epic" | "task" => db
+                .query(
+                    "SELECT id, CASE WHEN level = 'initiative' THEN slug ELSE ref END FROM items \
+                     WHERE id = ANY($1) AND ($2::bigint IS NULL OR workspace_id = $2)",
+                    &[&numbers, &w.map(|w| w.id)],
+                )
+                .await?
+                .iter()
+                .filter_map(|r| r.get::<_, Option<String>>(1).filter(|n| !n.is_empty()).map(|n| (r.get(0), n)))
+                .collect(),
             "device" => {
                 let owners = db.query("SELECT DISTINCT member_id FROM devices WHERE id = ANY($1)", &[&numbers]).await?;
                 let mut out = HashMap::new();

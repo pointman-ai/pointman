@@ -2,6 +2,8 @@
 a file's renditions for its inline view, an extension's answer, a post's own task, a channel's synced folder, the
 activity beside inbox and Needs you rows, and the summary of a session's parent beside the members list."""
 
+import pytest
+
 from messageboard.server import db, decisions, names
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
@@ -133,6 +135,7 @@ def test_inbox_and_needs_you_rows_carry_their_activity(env):  # noqa: F811
         assert [r["emoji"] for r in mine["reactions"]] == ["👍"], path
 
 
+@pytest.mark.both_cores
 def test_the_members_list_links_a_sessions_parent(env):  # noqa: F811
     machine_ref(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]

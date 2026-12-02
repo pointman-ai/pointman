@@ -167,6 +167,7 @@ def test_a_dm_the_reader_isnt_in_is_no_channel_to_them(env):  # noqa: F811
                                                                                                     nobodys.text)
 
 
+@pytest.mark.both_cores
 def test_a_member_by_its_handle_as_shown(env):  # noqa: F811
     """MB-948: a tool names a member as it's shown (`Atlas [Grokbot]`), and core finds it by its slug."""
     from messageboard.server import board, db as _db, names

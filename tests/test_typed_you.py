@@ -6,6 +6,8 @@ generate_avatar: TYPES-7)."""
 import base64
 import io
 
+import pytest
+
 from messageboard.server import avatars
 from tests.test_avatars import openai  # noqa: F401  (a fixture: OpenAI's image API, a stand-in)
 from tests.test_device_network import pin
@@ -14,6 +16,8 @@ from tests.test_server import make_token
 from tests.test_terminals import core, device_key, pair_from, sign  # noqa: F401  (core: a fixture)
 
 ME = "/v1/me"
+
+pytestmark = pytest.mark.both_cores
 
 
 def png() -> str:

@@ -5,6 +5,8 @@ moving and stopping are a person's."""
 import json
 import time
 
+import pytest
+
 from messageboard.server import db, names
 from tests import fake_waker
 from tests.test_board import env  # noqa: F401  (a fixture)
@@ -116,6 +118,7 @@ def work(env):  # noqa: F811
     return channel, fake_waker.kept(env["data"], "SELECT last_post_id FROM channels WHERE id = ?", channel)
 
 
+@pytest.mark.both_cores
 def test_runs_and_who_is_at_work(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     channel, first = work(env)

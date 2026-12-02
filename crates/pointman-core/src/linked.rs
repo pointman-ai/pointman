@@ -1,8 +1,8 @@
 //! The summaries an answer carries beside its messages (common.proto's Linked), as typed/convert.py `linked` makes
 //! them: every Ref the messages hold gets its card, once, unless the answer holds that resource whole, and only what
-//! the reader may see. Members, channels, posts, files and the kinds refkinds.py loads (calls, jobs, approvals,
-//! secrets, machines, extensions) are here. A card this core can't make as Python does (`Python`: a workflow's, an
-//! item's, the github extension's, a file's bucket link) is never made differently: the call hands the request to
+//! the reader may see. Members, channels, posts, files, items and the kinds refkinds.py loads (calls, jobs, approvals,
+//! secrets, machines, extensions, runs) are here. A card this core can't make as Python does (`Python`: a workflow's,
+//! the github extension's, a file's bucket link) is never made differently: the call hands the request to
 //! Python's core instead (lib.rs `to_python`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,7 +94,7 @@ impl Found {
     }
     /// The card kinds this core can't make as Python does, that these messages need (none: it can answer).
     pub fn python_only(&self) -> Option<&'static str> {
-        ["workflow", "workflow_run", "item", "milestone", "sprint", "run", "pane", "need_record", "terminal"]
+        ["workflow", "workflow_run", "milestone", "sprint", "pane", "need_record", "terminal"]
             .into_iter()
             .find(|k| !self.wanted(k).is_empty())
             .or_else(|| self.names.get("extension").is_some_and(|e| e.contains("github")).then_some("extension github"))
@@ -298,13 +298,17 @@ pub async fn linked(call: &Call, w: &Workspace, messages: &[(&Value, &str)]) -> 
     {
         push("files", f);
     }
-    for kind in ["machine", "extension", "call", "job", "approval", "secret"] {
+    for card in items(call, w, &found.wanted("item")).await? {
+        push(card.0, card.1);
+    }
+    for kind in ["machine", "run", "extension", "call", "job", "approval", "secret"] {
         let keys = found.wanted(kind);
         if keys.is_empty() {
             continue;
         }
         for card in match kind {
             "machine" => machines(call, w, &keys).await?,
+            "run" => runs(call, w, &keys).await?,
             "extension" => extensions::cards(call, w, &keys).await?,
             "call" => calls(call, w, &keys).await?,
             "job" => jobs(call, w, &keys).await?,
@@ -374,6 +378,85 @@ async fn machines(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Val
         }
         if let Some(t) = last_seen {
             s["lastSeenAt"] = stamp(t).into();
+        }
+        out.push(s);
+    }
+    Ok(out)
+}
+
+/// The workspace's items by number, whatever their ref's kind (convert.py `linked`'s items): each in its level's
+/// list, as (that list, its card).
+async fn items(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<(&'static str, Value)>, ApiError> {
+    let ids = numbers(keys);
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows = call
+        .db
+        .query(
+            "SELECT id, level, kind, ref, title, state, category, archived_at FROM items \
+             WHERE id = ANY($1) AND workspace_id = $2 ORDER BY id",
+            &[&ids, &w.id],
+        )
+        .await?;
+    let mut out = vec![];
+    for r in rows {
+        let (id, level, kind, rf, title, state, category, archived): (
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+            Option<f64>,
+        ) = (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5), r.get(6), r.get(7));
+        let Some(category) = enum_word("pointman.v1.Category", "CATEGORY_", Some(&category)) else {
+            return Err(ApiError::to_python("item category")); // Python's Category.Value refuses it
+        };
+        let state = json!({"kind": kind, "name": state, "category": category});
+        let rf = rf.unwrap_or_default();
+        out.push(match level.as_str() {
+            "task" => ("tasks", json!({"id": format!("task_{id}"), "ref": rf, "title": title, "state": state})),
+            "epic" => ("epics", json!({"id": format!("epic_{id}"), "ref": rf, "title": title, "state": state})),
+            "project" => (
+                "projects",
+                json!({"id": format!("project_{id}"), "key": rf, "title": title, "archived": archived.is_some()}),
+            ),
+            "initiative" => {
+                ("initiatives", json!({"id": format!("init_{id}"), "ref": rf, "title": title, "state": state}))
+            }
+            _ => continue,
+        });
+    }
+    Ok(out)
+}
+
+/// Agents' runs whose channel the reader reads (refkinds.py "run", convert.py `_run`).
+async fn runs(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Value>, ApiError> {
+    let ids = numbers(keys);
+    let rows = call
+        .db
+        .query(
+            "SELECT r.id, r.member_id, r.status, r.activity, r.started_at, r.finished_at FROM agent_runs r \
+             JOIN channels ch ON ch.id = r.channel_id WHERE r.id = ANY($1) AND ch.workspace_id = $2 \
+             AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM channel_members cm \
+                  WHERE cm.channel_id = ch.id AND cm.member_id = $3)) ORDER BY r.id::text",
+            &[&ids, &w.id, &call.p.member_id],
+        )
+        .await?;
+    let mut out = vec![];
+    for r in rows {
+        let (id, member, status, activity, started, finished): (i64, i64, String, Option<String>, f64, Option<f64>) =
+            (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5));
+        let mut s = json!({"id": format!("run_{id}"), "agent": {"id": format!("mem_{member}")},
+                           "state": enum_word("pointman.v1.Run.State", "STATE_", Some(&status)),
+                           "startedAt": stamp(started)});
+        if let Some(a) = activity.filter(|a| !a.is_empty()) {
+            s["activity"] = a.into();
+        }
+        if let Some(t) = finished {
+            s["finishedAt"] = stamp(t).into();
         }
         out.push(s);
     }

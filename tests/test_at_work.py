@@ -4,11 +4,14 @@ agent's rows whenever they change, so the page stays live."""
 
 import time
 
+import pytest
+
 from messageboard.server import board, db, names, sessions, waking
 from tests.fake_waker import post
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 
 BASE = "/v1/workspaces/ws_1"
+pytestmark = pytest.mark.both_cores     # ListAtWork and GetAtWork: the Rust core answers them too
 
 
 def ok(r, status=200) -> dict:

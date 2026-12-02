@@ -140,6 +140,7 @@ def test_a_robot_is_never_a_person():
         person_only(Robot(), Member(), "a member's own")
 
 
+@pytest.mark.both_cores
 def test_members_come_out_as_robots_apart_from_agents(core):  # noqa: F811
     c, james, mac = core["c"], core["james"], core["mac"]
     conn = db.connect(core["data"] / "board.db")
