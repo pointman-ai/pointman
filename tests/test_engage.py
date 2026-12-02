@@ -236,3 +236,34 @@ def test_a_done_counts_nothing_from_someone_whose_app_logs_no_visits(env, clock)
     clock["now"] += 10
     assert done(env, t).status_code == 200
     assert nav(env) == {}
+
+
+@pytest.mark.both_cores
+def test_a_visit_counts_on_either_core(env):
+    """Without the test clock, which the Rust core doesn't read: each open is aged in the database instead."""
+    t = opened(env)
+    conn = db.connect(env["data"] / "board.db")
+
+    def visit_(dwell, source="search", query=None, who="james"):
+        r = start(env, f"ch_{t}", source, query, who)
+        assert r.status_code == 201, r.text
+        eid = r.json()["engagement"]["id"]
+        with db.transaction(conn):
+            conn.execute("UPDATE engagement SET opened_at = opened_at - 60 WHERE id = ?", (num(eid),))
+        assert close(env, eid, dwell, who=who).json() == {}
+
+    try:
+        visit_(25, query="  Grade  from:@scene the SET ")   # good, overall and for its words
+        visit_(25, query="grade the set")                  # the same day, the same words: once
+        visit_(1, query="café")                            # words past ASCII: keyed as Python keys them
+        assert nav(env) == {("channel", t): pytest.approx((1.0, 1.0), rel=1e-4)}
+        assert nav(env, "grade the set") == {("channel", t): (1.0, 0.0)}
+        assert nav(env, "café") == {("channel", t): (0.0, 1.0)}
+        with db.transaction(conn):                         # a half-life on, another person's good adds one
+            conn.execute("UPDATE nav_counters SET updated_at = updated_at - ?", (rank.HALF_LIFE["nav"],))
+        visit_(25, source="list", who=people(env, 1)[0])
+        assert nav(env)[("channel", t)] == pytest.approx((1.5, 0.5), rel=1e-3)
+        visit_(90, source="list")                          # no longer than it was open
+        assert rows(env, "engagement")[-1]["dwell"] == pytest.approx(60, abs=5)
+    finally:
+        conn.close()

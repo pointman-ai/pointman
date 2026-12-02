@@ -178,6 +178,7 @@ def test_the_signature_must_say_exactly_this(vault, why, over, status):
     assert rows(v, "SELECT id FROM requests WHERE kind = 'secret.reveal'") == []
 
 
+@pytest.mark.both_cores
 def test_a_bad_signature_or_a_device_thats_not_in(vault):
     c, v = vault["c"], vault
     body = signed(v)

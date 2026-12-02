@@ -19,6 +19,8 @@ from tests.test_server import make_token
 from tests.test_terminals import device_key, next_of, rows
 from tests.stream_wire import opened
 
+pytestmark = pytest.mark.both_cores     # DeviceService answers from either core
+
 APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "app", "version": "2.0"}
 L = "/v1/workspaces/ws_1/layout"
 

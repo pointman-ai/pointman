@@ -1363,6 +1363,7 @@ def test_b_cant_read_search_or_follow_as_trace(walls, a_trace):
             raise AssertionError("no channel.created for B's own channel")
 
 
+@pytest.mark.both_cores
 def test_bs_owner_cant_change_as_trace_days(walls):
     c = walls["c"]
     for ws in (1, 2):

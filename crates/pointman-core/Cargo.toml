@@ -23,6 +23,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 jsonschema = { version = "0.64", default-features = false }
 hyper-util = { version = "0.1", features = ["tokio"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

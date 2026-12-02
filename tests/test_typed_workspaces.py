@@ -19,6 +19,7 @@ def ids(rows, key="id"):
     return [r[key] for r in rows]
 
 
+@pytest.mark.both_cores
 def test_workspaces_and_their_status(core):  # noqa: F811
     c, james, scene, mac = core["c"], core["james"], core["scene"], core["mac"]
     r = c.get(f"{NEXT}/workspaces", headers=james)

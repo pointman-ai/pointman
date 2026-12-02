@@ -79,6 +79,7 @@ def test_a_device_reads_app_toml_then_its_kind_then_its_own(env):  # noqa: F811
     assert config(c, d["phone"])["sources"]["app.vignette"] == "app.toml"
 
 
+@pytest.mark.both_cores
 def test_your_groups_in_their_order(env):  # noqa: F811
     c, james = env["client"], env["james"]
     d = devices(env)
@@ -132,6 +133,7 @@ def test_each_app_hears_its_own_view(env):  # noqa: F811
     assert "values" not in seen["mac"] and seen["mac"]["device"]["name"] == "mac-mini"
 
 
+@pytest.mark.both_cores
 def test_a_device_says_its_kind(env):  # noqa: F811
     c = env["client"]
     phone = app_token(env["data"], "james", "phone")

@@ -535,6 +535,7 @@ def test_a_workspace_that_keeps_them_for_good_and_a_running_run_keep_their_words
     assert listed(core, "run_42")[0]["text"] == "still going"
 
 
+@pytest.mark.both_cores
 def test_its_owners_and_admins_set_how_long(core):
     assert ok(core["c"].get(WS, headers=core["james"]))["workspace"]["traceDays"] == 90
     # nothing given is no change: never "for good" by omission (boardsmith, [23442])

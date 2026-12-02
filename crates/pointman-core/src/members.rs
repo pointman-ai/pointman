@@ -253,29 +253,10 @@ pub async fn list_members(call: Call, given: Value) -> Result<Value, ApiError> {
         };
         rows.retain(|r| Some(r.get::<_, String>("kind").as_str()) == want);
     }
-    let start = match req.page.after.as_deref() {
-        None => 0,
-        Some(a) if !a.is_ascii() => return Err(ApiError::to_python("a page.after of digits past ASCII")),
-        Some(a) if a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit()) => {
-            return Err(ApiError::new(422, "invalid_request", "page.after: the `next` of the page before"))
-        }
-        Some(a) => a.parse::<usize>().unwrap_or(usize::MAX),
-    };
-    let limit = match req.page.limit {
-        Some(l) if !(1..=500).contains(&l) => {
-            return Err(ApiError::new(422, "invalid_request", "page.limit: 1 to 500"))
-        }
-        Some(l) => l as usize,
-        None => 100,
-    };
-    let more = start.saturating_add(limit) < rows.len();
-    let rows: Vec<_> = rows.into_iter().skip(start).take(limit).collect();
+    let (rows, page) = crate::workspaces::paged(rows, &req.page, 100, 500)?;
     let listed = members_out(&call, &rows).await?;
     let held: Vec<(&Value, &str)> = listed.iter().map(|m| (m, "pointman.v1.Member")).collect();
-    let mut out = json!({"members": listed, "page": {}, "linked": linked(&call, &w, &held).await?});
-    if more {
-        out["page"]["next"] = (start + limit).to_string().into();
-    }
+    let out = json!({"members": listed, "page": page, "linked": linked(&call, &w, &held).await?});
     call.answer::<pointman_types::pb::ListMembersResponse>(out)
 }
 

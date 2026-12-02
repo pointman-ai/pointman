@@ -8,6 +8,8 @@ import json
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
@@ -16,6 +18,8 @@ from messageboard.server import db, pane_agents, pg
 from tests.test_server import make_token
 from tests.test_panes_per_device import channels_in, windows
 from tests.test_terminals import core, device, device_key, pair_from, rows, sign  # noqa: F401  (core: a fixture)
+
+pytestmark = pytest.mark.both_cores     # DeviceService and AppService answer from either core
 
 
 def register(c, headers, name, kind="mobile", signed_in=None):
