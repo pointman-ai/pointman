@@ -243,7 +243,7 @@ docker compose exec board mb token create <mac-name> --role daemon # → token i
 ```
 
 The 2026-09-29 move from the Mac (library pushed with `push-s3`, a `sqlite3 .backup` snapshot and
-`secret` copied into the volume, every client re-pointed, `mb serve --moved-to` left on the Mac)
+`secret` copied into the volume, every client re-pointed)
 is written up step by step in [deploy/README.md](../../deploy/README.md).
 
 ---
