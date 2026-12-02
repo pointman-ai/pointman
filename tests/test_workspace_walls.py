@@ -943,8 +943,8 @@ def test_b_cant_open_as_workspace(walls, a_things):
 
 def test_bs_own_workspace_lists_none_of_as(walls, a_things, a_machine):
     """Every typed /v1 listing under B's workspace (a GET with no other ids) holds nothing of A's, but for the gaps
-    marked elsewhere (usage, telemetry, api calls, the folder, commands)."""
-    known = {f"/v1/workspaces/{{workspace.id}}/{p}" for p in ("usage", "telemetry", "apiCalls", "folder", "commands")}
+    marked elsewhere (usage, telemetry, the folder, commands)."""
+    known = {f"/v1/workspaces/{{workspace.id}}/{p}" for p in ("usage", "telemetry", "folder", "commands")}
     leaked = []
     for method, path in v1_routes(walls):
         if method != "GET" or path.count("{") > 1 or path in known:
@@ -1011,24 +1011,6 @@ def test_bs_usage_shows_none_of_as(walls, a_machine):
     for path in ("/v1/workspaces/ws_2/usage", "/v1/workspaces/ws_2/telemetry"):
         got = made(walls["c"].get(path, headers=walls["bea"]))
         assert not leaks_json(got), (path, str(got)[:300])
-
-
-@gap("reads", "ListApiCalls (GET /v1/workspaces/ws_2/apiCalls) shows A's tokens' names and what they call",
-     "v1/people.py:270 (api_calls has no workspace)", "record the caller's workspace and filter by it")
-def test_bs_api_calls_show_none_of_as(walls, a_channel):
-    """The counts are kept in memory, and the first /api request a minute after the last flush sets off core's
-    own flush in the background. That flush can take A's count and not have written it yet when B looks, and
-    the gap seems closed when it isn't. Flushing first restarts that minute, so A's count stays for this
-    test's own flush, and A's row must be there before B's list says anything."""
-    from messageboard.server import api_usage
-
-    api_usage.flush(walls["data"] / "board.db")
-    made(walls["c"].get("/api/channels", headers=walls["ada"]))
-    api_usage.flush(walls["data"] / "board.db")
-    if not sql(walls, "SELECT 1 FROM api_calls WHERE caller = 'ada' AND route = '/api/channels'"):
-        raise Setup("A's /api/channels call wasn't counted")
-    got = made(walls["c"].get("/v1/workspaces/ws_2/apiCalls", headers=walls["bea"]))
-    assert "ada" not in {r["caller"] for r in got.get("apiCalls", [])}, got
 
 
 def test_bs_folders_show_none_of_as_files(walls):

@@ -1927,16 +1927,6 @@ class MemberChanges(BaseModel):
     unlock_all: bool | None = Field(None, description="open everything the apps unlock, for testing")
 
 
-class ApiCallOut(BaseModel):
-    day: str
-    method: str
-    route: str
-    caller: str = Field(description="the token's name (none: no token)")
-    kind: str | None = Field(None, description="app | node | agent")
-    count: int
-    last_at: str
-
-
 class Ref(BaseModel):
     """Anything named anywhere, as one shape the apps, the CLI and agents open (docs/dev/references.md, MB-611):
     resolved for whoever reads it."""

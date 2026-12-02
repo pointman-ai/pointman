@@ -1975,26 +1975,6 @@ def test_numbers_in_a_body_are_finite_and_within_2_53(env):
     assert ok(c.get(f"/v1/workspaces/ws_1/jobs/{job}", headers=james))["job"]["progress"] == 37.5
     assert c.patch(f"/api/requests/{claimed['id']}", json={"progress": 101}, headers=mac).status_code == 400   # /api too
 
-def test_who_still_calls_api(env):
-    from messageboard.server import api_usage
-
-    c, james, mac = env["client"], env["james"], env["mac"]
-    api_usage.flush(env["data"] / "board.db")
-    c.get("/api/me", headers=james)
-    c.get("/api/me", headers=james)
-    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
-    c.get("/v1/me", headers=james)                    # /v1 isn't counted
-    api_usage.flush(env["data"] / "board.db")
-    calls = {(x["method"], x["route"], x["caller"]): x for x in ok(c.get("/v1/workspaces/ws_1/apiCalls",
-                                                                        headers=james)).get("apiCalls", [])}
-    # (by this test's own token: on Postgres a flush left running by an earlier test can land here too)
-    me = calls[("GET", "/api/me", "james")]
-    assert me["count"] == 2 and me["kind"] == "TOKEN_KIND_APP"
-    assert any(k[1] == "/api/agent/heartbeat" and v.get("kind") == "TOKEN_KIND_NODE" for k, v in calls.items())
-    assert not any(k[1].startswith("/v1") for k in calls)
-    assert c.get("/v1/workspaces/ws_1/apiCalls", headers=env["scene"]).status_code == 403
-
-
 def test_projects_planned_and_actual_dates(env):
     """MB-79: `start` plans a Gantt bar's left end (target its right); `startedAt` and `closedAt` are
     what happened, from the moves: the first start that wasn't undone, or when it was made, if it was
@@ -2609,7 +2589,7 @@ def test_a_shared_identity_is_never_given_a_secret(env):
 
 
 def test_the_apps_timings_are_kept_for_the_bench(env):
-    """MB-245: the apps send what they timed (MB-199) and the workspace's owners and admins read it back."""
+    """MB-245: the apps send what they timed (MB-199), kept for the bench."""
     c, james = env["client"], env["james"]
     phone = app_token(env["data"], "james", "iPhone")
     batch = {"device": "James's iPhone", "app": "TIMING_APP_IOS", "build": "1.4 (212)", "items": [
@@ -2621,24 +2601,11 @@ def test_the_apps_timings_are_kept_for_the_bench(env):
         {"name": "inbox", "took": "-0.001s", "detail": "", "at": "2026-10-06T14:00:03Z"},
     ]}
     assert ok(c.post("/v1/workspaces/ws_1/timings:record", json=batch, headers=phone)) == {}
-    got = ok(c.get("/v1/workspaces/ws_1/timings", headers=james))
-    assert [(t["name"], t["took"], t.get("origin"), t.get("detail", "")) for t in got["timings"]] == [
-        ("send", "0.310s", None, ""), ("launch", "0.640s", None, "inbox"), ("thread", "0.072s", "cache", "50 posts")]
-    first = got["timings"][-1]
-    assert first["device"] == "James's iPhone" and first["app"] == "TIMING_APP_IOS" and first["build"] == "1.4 (212)"
-    assert [m["handle"] for m in got["linked"]["members"] if m["id"] == first["member"]["id"]] == ["james"]
-    assert first["at"].startswith("2026-10-06T14:00:00") and first["id"].startswith("tim_")
-    assert "page" not in got
-    # one name, since a time, and a page at a time
-    assert [t["name"] for t in ok(c.get("/v1/workspaces/ws_1/timings", params={"name": "thread"},
-                                        headers=james))["timings"]] == ["thread"]
-    assert [t["name"] for t in ok(c.get("/v1/workspaces/ws_1/timings", params={"since": "2026-10-06T14:00:01Z"},
-                                        headers=james))["timings"]] == ["send", "launch"]
-    page = ok(c.get("/v1/workspaces/ws_1/timings", params={"limit": 2}, headers=james))
-    assert len(page["timings"]) == 2 and page["page"]["next"]
-    rest = ok(c.get("/v1/workspaces/ws_1/timings", params={"limit": 2, "after": page["page"]["next"]}, headers=james))
-    assert [t["name"] for t in rest["timings"]] == ["thread"] and "page" not in rest
-    assert c.get("/v1/workspaces/ws_1/timings", params={"since": "soon"}, headers=james).status_code == 400
+    conn = db.connect(env["data"] / "board.db")
+    kept = conn.execute("SELECT name, ms, origin, detail, device, app, build FROM app_timings ORDER BY id").fetchall()
+    conn.close()
+    assert [tuple(r) for r in kept] == [(n, ms, o, d, "James's iPhone", "ios", "1.4 (212)") for n, ms, o, d in (
+        ("thread", 72, "cache", "50 posts"), ("launch", 640, None, "inbox"), ("send", 310, None, ""))]
     # a batch is at most 200, and an app is an iPhone, iPad or Mac
     r = c.post("/v1/workspaces/ws_1/timings:record", json={**batch, "items": [batch["items"][0]] * 201}, headers=phone)
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "items"
@@ -2649,7 +2616,7 @@ def test_the_apps_timings_are_kept_for_the_bench(env):
     assert r.status_code == 400 and "items[0].at" in r.json()["error"]["message"]
 
 
-def test_the_apps_timings_are_a_persons_and_owners_read_them(env):
+def test_the_apps_timings_are_a_persons(env):
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     batch = {"device": "Olive's Mac", "app": "TIMING_APP_MAC", "build": "1.4 (212)",
              "items": [{"name": "inbox", "took": "0.012s", "detail": "8 items", "at": "2026-10-06T14:00:00Z"}]}
@@ -2659,15 +2626,10 @@ def test_the_apps_timings_are_a_persons_and_owners_read_them(env):
     assert ok(record(olive)) == {}
     assert record(scene).status_code == 403
     assert record(mac).status_code == 403
-    # owners and admins read them
-    r = c.get("/v1/workspaces/ws_1/timings", headers=olive)
-    assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
-    assert c.get("/v1/workspaces/ws_1/timings", headers=scene).status_code == 403
-    got = ok(c.get("/v1/workspaces/ws_1/timings", headers=james))
-    handles = {m["id"]: m["handle"] for m in got["linked"]["members"]}
-    assert [handles[t["member"]["id"]] for t in got["timings"]] == ["olive"]
     # kept 30 days, pruned with the event log
     conn = db.connect(env["data"] / "board.db")
+    assert [r[0] for r in conn.execute("SELECT m.handle FROM app_timings t JOIN members m ON m.id = t.member_id")] == [
+        "olive"]
     conn.execute("UPDATE app_timings SET received_at = received_at - 31 * 86400")
     db.prune_events(conn)
     assert conn.execute("SELECT count(*) FROM app_timings").fetchone()[0] == 0

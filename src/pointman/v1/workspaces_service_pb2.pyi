@@ -1,4 +1,3 @@
-from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
@@ -66,24 +65,6 @@ class GetWorkspaceStatusResponse(_message.Message):
     WORKSPACE_STATUS_FIELD_NUMBER: _ClassVar[int]
     workspace_status: _workspaces_pb2.WorkspaceStatus
     def __init__(self, workspace_status: _Optional[_Union[_workspaces_pb2.WorkspaceStatus, _Mapping]] = ...) -> None: ...
-
-class ListApiCallsRequest(_message.Message):
-    __slots__ = ("workspace", "days", "page")
-    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    DAYS_FIELD_NUMBER: _ClassVar[int]
-    PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _refs_pb2.WorkspaceRef
-    days: int
-    page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., days: _Optional[int] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
-
-class ListApiCallsResponse(_message.Message):
-    __slots__ = ("api_calls", "page")
-    API_CALLS_FIELD_NUMBER: _ClassVar[int]
-    PAGE_FIELD_NUMBER: _ClassVar[int]
-    api_calls: _containers.RepeatedCompositeFieldContainer[_workspaces_pb2.ApiCall]
-    page: _common_pb2.PageInfo
-    def __init__(self, api_calls: _Optional[_Iterable[_Union[_workspaces_pb2.ApiCall, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
 
 class ListAuditEventsRequest(_message.Message):
     __slots__ = ("workspace", "page")

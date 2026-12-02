@@ -7,7 +7,6 @@ package pointman.v1;
 import "google/api/resource.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "google/type/date.proto";
 import "pointman/v1/refs.proto";
 
 // What kind of token made a call: what it was through.
@@ -77,19 +76,6 @@ message Profile {
     ChannelRef channel = 1;
     int32 posts = 2;
   }
-}
-
-// Calls to /api, the old API, by day, route and caller: /api goes once a day passes with none.
-message ApiCall {
-  option (google.api.resource) = { type: "pointman.ai/ApiCall" pattern: "workspaces/{workspace}/apiCalls/{api_call}" };
-  google.type.Date day = 1;
-  string method = 2;
-  string route = 3;
-  // The token's name: "none" for no token, "unknown" for one core doesn't have.
-  string caller = 4;
-  TokenKind kind = 5;
-  int32 count = 6;
-  google.protobuf.Timestamp last_at = 7;
 }
 
 // Who did what: edits and deletes, apps signed out, tokens, machines approved, secrets revoked, agents spawned.

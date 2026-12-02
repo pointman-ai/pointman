@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from messageboard.server import db
 from messageboard.server.admin import hash_token
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
@@ -74,7 +75,7 @@ def test_the_events_behind_a_panel_through_the_typed_route(env):  # noqa: F811
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "to_day"
 
 
-def test_timings_recorded_and_read_through_the_typed_routes(env):  # noqa: F811
+def test_timings_recorded_through_the_typed_routes(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     body = {"device": "James's iPhone", "app": "TIMING_APP_IOS", "build": "1.4 (212)", "items": [
@@ -83,17 +84,10 @@ def test_timings_recorded_and_read_through_the_typed_routes(env):  # noqa: F811
     assert c.post(f"{NEXT}/timings:record", headers=scene, json=body).status_code == 403   # a person's app's
     r = c.post(f"{NEXT}/timings:record", headers=james, json=body)
     assert r.status_code == 200 and r.json() == {}, r.text
-    r = c.get(f"{NEXT}/timings", headers=james, params={"name": "channel"})
-    assert r.status_code == 200, r.text
-    [t] = r.json()["timings"]
-    assert t["id"].startswith("tim_") and t["took"] == "0.250s" and t["origin"] == "cache"
-    assert t["app"] == "TIMING_APP_IOS" and t["device"] == "James's iPhone" and t["detail"] == "50 posts"
-    assert t["member"] == {"id": r.json()["linked"]["members"][0]["id"], "name": "james"}
-    assert c.get(f"{NEXT}/timings", headers=james, params={"since": "2999-01-01T00:00:00Z"}).json().get("timings", []) == []
-    assert c.get(f"{NEXT}/timings", headers=james, params={"limit": 5001}).status_code == 422
-    olive = make_token(env["data"], "olive", "member", "human")                          # a person, not an owner
-    r = c.get(f"{NEXT}/timings", headers=olive)
-    assert r.status_code == 403 and "owners and admins" in r.text
+    conn = db.connect(env["data"] / "board.db")
+    kept = conn.execute("SELECT name, ms, origin, detail, device, app FROM app_timings").fetchall()
+    conn.close()
+    assert [tuple(r) for r in kept] == [("channel", 250, "cache", "50 posts", "James's iPhone", "ios")]
     r = c.post(f"{NEXT}/timings:record", headers=james, json={**body, "app": "TIMING_APP_UNSPECIFIED"})
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "app"
 

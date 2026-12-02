@@ -1,17 +1,15 @@
-// Workspaces' calls: the ones you're in, core's status, who still calls /api, and the audit. Members' calls, and a
-// member's profile, are in people_service.proto. DRAFT for review.
+// Workspaces' calls: the ones you're in, core's status and the audit. Members' calls, and a member's profile, are in
+// people_service.proto. DRAFT for review.
 //
 //   ListWorkspaces      GET /v1/workspaces
 //   GetWorkspace        GET /v1/workspaces/{workspace}
 //   UpdateWorkspace     PATCH /v1/workspaces/{workspace}
 //   GetWorkspaceStatus  GET /v1/workspaces/{workspace}/status
-//   ListApiCalls        GET /v1/workspaces/{workspace}/apiCalls
 //   ListAuditEvents     GET /v1/workspaces/{workspace}/auditEvents
 syntax = "proto3";
 
 package pointman.v1;
 
-import "buf/validate/validate.proto";
 import "google/protobuf/field_mask.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
@@ -44,12 +42,6 @@ service WorkspaceService {
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-}
-
-service ApiCallService {
-  // Who still calls /api, and how often: by day, route and caller, the busiest first. A workspace's owners and
-  // admins.
-  rpc ListApiCalls(ListApiCallsRequest) returns (ListApiCallsResponse);
 }
 
 service AuditEventService {
@@ -93,18 +85,6 @@ message GetWorkspaceStatusRequest {
 
 message GetWorkspaceStatusResponse {
   WorkspaceStatus workspace_status = 1;
-}
-
-message ListApiCallsRequest {
-  WorkspaceRef workspace = 1;
-  // How many days back, today being the first: 1 to 30.
-  optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 30}];
-  PageRequest page = 3;
-}
-
-message ListApiCallsResponse {
-  repeated ApiCall api_calls = 1;
-  PageInfo page = 2;
 }
 
 message ListAuditEventsRequest {
