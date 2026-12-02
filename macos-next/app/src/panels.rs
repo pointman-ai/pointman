@@ -88,6 +88,8 @@ pub const TOP_BAND: f32 = 42.;
 pub const HOVER_INSTRUCTIONS: f32 = 30.;
 /// with a hover bar over a thread panel, what covers the thread's own header under it
 pub const P_COVER: u64 = 36;
+/// with no bar (`app.panes.bar` Hidden): the height of the invisible strip at the panel's top that drags it (VEL-219)
+pub const GRIP: f32 = 6.;
 /// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
 pub const A_DIVIDER0: u64 = 40_010;
 /// the saved layouts' line under several panels: each layout's button (A_LAYOUT0 + its index), Save Layout's +, its name
@@ -2231,6 +2233,8 @@ impl Root {
             Some(Panel::Terminal(v, _)) if mode == PaneBar::Hidden => terminals::panel_keys(v, cx).map(|k| (v.clone(), k)),
             _ => None,
         };
+        // no bar: an invisible strip at its top still drags it (VEL-219)
+        let grip = (mode == PaneBar::Hidden).then(|| self.grip(id, title.clone(), key.as_ref().and_then(|k| self.panels.held.get(k)), cx));
         let bar = (stripped || hovering).then(|| self.strip(t, title, about, cx));
         let (on_top, hover_bar) = if stripped { (bar, None) } else { (None, bar) };
         // over a thread's own header, the hover bar covers all of it, to its divider, so none of its lines shows cut
@@ -2264,6 +2268,7 @@ impl Root {
             .child(div().relative().flex_1().min_h_0().flex().child(body).children(instructions))
             .children(corner)
             .children(band)
+            .children(grip)
             .child(edge(&p, marked))
             .children(self.drop_highlight(id, cx))
             // a panel dragged by its bar lands beside this one, on the side the pointer is nearest
@@ -2464,20 +2469,59 @@ impl Root {
     /// its number (on the accent while it has the focus), what it shows, two lines at most, and under that a thread's
     /// where-line, loading word and Archived (else a terminal's path); then an agent's session's Take Over, Split Right,
     /// Split Down, the ⋯ menu and Close. Bars side by side share the tallest one's height. It picks the panel up to move it.
-    fn strip(&self, t: &Tile, title: String, about: Option<About>, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx).clone();
-        let id = t.id;
-        let focused = self.panels.tiles.focused == id;
-        let number = self.panels.tiles.leaves().iter().position(|l| l.id == id).map_or(0, |i| i + 1);
-        let held = t.content.key().and_then(|k| self.panels.held.get(&k));
-        // a DM isn't a channel: it keeps the bubble
+    /// A panel's symbol in its bar and as it's dragged: a DM isn't a channel, it keeps the bubble.
+    fn bar_symbol(&self, held: Option<&Panel>) -> &'static str {
         let shown = match held {
             Some(Panel::Thread(None)) => self.shown_thread(),
             Some(Panel::Thread(Some(s))) => s.thread.clone(),
             _ => None,
         };
         let dm = shown.and_then(|t| self.board.borrow().channel(&t)).is_some_and(|c| next_board::is_dm(&c));
-        let symbol = if dm { "bubble.left" } else { panel_symbol(held) };
+        if dm { "bubble.left" } else { panel_symbol(held) }
+    }
+
+    /// What a drag by a panel's bar (or its grip, with no bar) starts: the panel lifted, and its name following the pointer.
+    fn lift(
+        &self,
+        id: TileId,
+        title: String,
+        symbol: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&PanelDrag, gpui::Point<gpui::Pixels>, &mut Window, &mut App) -> Entity<PanelDragView> + 'static {
+        let me = cx.entity().downgrade();
+        move |_, _, _, cx| {
+            let lifted = title.clone();
+            let _ = me.update(cx, |r, cx| {
+                r.panels.lifted = Some((id, lifted, symbol));
+                cx.notify();
+            });
+            cx.new(|_| PanelDragView(title.clone(), symbol))
+        }
+    }
+
+    /// With no bar (`app.panes.bar` Hidden, VEL-219): an invisible strip along the panel's top, pressed and dragged to
+    /// move the panel as its bar would; nothing drawn, the open hand over it, what's under it keeping its size.
+    fn grip(&self, id: TileId, title: String, held: Option<&Panel>, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id(("panel-grip", id as usize))
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(pt(GRIP))
+            .occlude()
+            .cursor_grab()
+            .on_drag(PanelDrag(id), self.lift(id, title, self.bar_symbol(held), cx))
+            .into_any_element()
+    }
+
+    fn strip(&self, t: &Tile, title: String, about: Option<About>, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let id = t.id;
+        let focused = self.panels.tiles.focused == id;
+        let number = self.panels.tiles.leaves().iter().position(|l| l.id == id).map_or(0, |i| i + 1);
+        let held = t.content.key().and_then(|k| self.panels.held.get(&k));
+        let symbol = self.bar_symbol(held);
         // what it names besides itself (PanelTitles.subtitle), when there's no where-line: a thread's channel, a
         // terminal's path and keys
         let subtitle = match held {
@@ -2597,18 +2641,7 @@ impl Root {
             })));
         div()
             .id(("panel-bar", id as usize))
-            .on_drag(PanelDrag(id), {
-                let title = title.clone();
-                let me = cx.entity().downgrade();
-                move |_, _, _, cx| {
-                    let lifted = title.clone();
-                    let _ = me.update(cx, |r, cx| {
-                        r.panels.lifted = Some((id, lifted, symbol));
-                        cx.notify();
-                    });
-                    cx.new(|_| PanelDragView(title.clone(), symbol))
-                }
-            })
+            .on_drag(PanelDrag(id), self.lift(id, title.clone(), symbol, cx))
             .when_some(tip, |d, tip| d.tooltip(next_ui::tip(tip)))
             .relative()
             .flex()
@@ -4940,6 +4973,76 @@ mod tests {
         cx.simulate_event(gpui::MouseUpEvent { button: MouseButton::Left, position: c, modifiers: none, click_count: 2 });
         draw(cx);
         assert!((ratio(cx, &[]) - 1. / 3.).abs() < 1e-6 && (ratio(cx, &[true]) - 0.5).abs() < 1e-6, "even: {} {}", ratio(cx, &[]), ratio(cx, &[true]));
+    }
+
+    /// A panel drags onto another (VEL-219): pressed on its bar (or, with no bar, the invisible strip at its top) and
+    /// moved, it's lifted; over the other panel's right half that half shows where it lands; let go there, the two swap.
+    #[gpui::test]
+    fn a_panel_drags_by_its_bar_onto_another_with_the_bar_always_there(cx: &mut TestAppContext) {
+        drag_by_bar(cx, PaneBar::Always);
+    }
+
+    #[gpui::test]
+    fn a_panel_drags_by_its_bar_onto_another_with_the_bar_on_hover(cx: &mut TestAppContext) {
+        drag_by_bar(cx, PaneBar::Hover);
+    }
+
+    #[gpui::test]
+    fn a_panel_drags_by_the_strip_at_its_top_with_no_bar(cx: &mut TestAppContext) {
+        drag_by_bar(cx, PaneBar::Hidden);
+    }
+
+    fn drag_by_bar(cx: &mut TestAppContext, bar: PaneBar) {
+        use gpui::{Modifiers, MouseButton, point, px};
+        let (root, cx) = open_on(cx, next_board::fixture_with(|f| f.look_config.bar = bar));
+        cx.simulate_resize(gpui::size(px(1600.), px(900.)));
+        root.update(cx, |r, _| r.open_item(0));
+        draw(cx);
+        act(&root, cx, "panels.split_right");
+        let order = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.panels.tiles.leaves().iter().map(|t| t.id).collect::<Vec<_>>());
+        let [one, two] = order(cx)[..] else { panic!("two panels") };
+        let drawn = |cx: &mut VisualTestContext, id: TileId, part: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&panel_node(id, part)).copied());
+        let lifted = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.panels.lifted.as_ref().map(|(t, _, _)| *t));
+        let none = Modifiers::none();
+        let panel = drawn(cx, one, P_PANEL).expect("panel 1");
+        let at = if bar == PaneBar::Hidden {
+            // no bar, and none shows with the pointer at the top; a press under the strip is the panel's own, no drag
+            cx.simulate_mouse_move(point(panel.center().x, panel.top() + px(2.)), None, none);
+            draw(cx);
+            assert_eq!(drawn(cx, one, P_BAR), None, "no bar drawn");
+            let under = point(panel.center().x, panel.top() + px(16.));
+            cx.simulate_mouse_down(under, MouseButton::Left, none);
+            cx.simulate_mouse_move(point(under.x + px(8.), under.y + px(8.)), Some(MouseButton::Left), none);
+            draw(cx);
+            assert_eq!(lifted(cx), None, "a press 10 pt under the strip doesn't lift it");
+            cx.simulate_mouse_up(point(under.x + px(8.), under.y + px(8.)), MouseButton::Left, none);
+            draw(cx);
+            point(panel.left() + panel.size.width * 0.4, panel.top() + px(3.))
+        } else {
+            if bar == PaneBar::Hover {
+                let band = drawn(cx, one, P_TOP).expect("its band");
+                cx.simulate_mouse_move(point(band.center().x, band.top() + px(6.)), None, none);
+                draw(cx);
+            }
+            let grip = drawn(cx, one, P_BAR).expect("panel 1's bar");
+            point(grip.left() + grip.size.width * 0.4, grip.center().y)
+        };
+        cx.simulate_mouse_down(at, MouseButton::Left, none);
+        cx.simulate_mouse_move(point(at.x + px(8.), at.y + px(8.)), Some(MouseButton::Left), none);
+        draw(cx);
+        assert_eq!(lifted(cx), Some(one), "{bar:?}: lifted");
+        let target = drawn(cx, two, P_PANEL).expect("panel 2");
+        let to = point(target.right() - px(20.), target.center().y);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.panels.drop_at), Some((two, Zone::Right)), "{bar:?}: over panel 2's right half");
+        if bar == PaneBar::Hidden {
+            assert_eq!(drawn(cx, one, P_BAR), None, "no bar drawn mid-drag");
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        draw(cx);
+        assert_eq!(order(cx), vec![two, one], "{bar:?}: panel 1 lands right of panel 2");
+        assert!(root.read_with(cx, |r, _| r.panels.lifted.is_none() && r.panels.drop_at.is_none()), "{bar:?}: nothing held after");
     }
 
     fn temp(name: &str) -> std::path::PathBuf {
