@@ -380,3 +380,26 @@ def test_machines_vital_signs_are_gauges(sent, monkeypatch):
         "pointman.host.load": ("1", {"studio": 4.2, "nixos": 1.5}),
         "pointman.host.disk": ("%", {"studio": 61.5}),                 # nixos sent none
     }
+
+
+def test_a_batch_that_wasnt_taken_says_what_it_held(caplog):
+    """MB-1035: the exporter's own line has only the status, so core names the spans, never their values."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
+
+    class Refuses(SpanExporter):
+        def export(self, spans):
+            return SpanExportResult.FAILURE
+
+    kept = InMemorySpanExporter()
+    for exporter in (otel.telling(Refuses()), otel.telling(kept)):
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        with (caplog.at_level("WARNING", logger=otel.__name__),
+              provider.get_tracer("t").start_as_current_span("GET /v1/me", attributes={"secret": "hunter2" * 9})):
+            pass
+    lines = [r.getMessage() for r in caplog.records if "wasn't taken" in r.getMessage()]
+    assert len(lines) == 1 and len(kept.get_finished_spans()) == 1          # a batch that's taken says nothing
+    assert "1 spans" in lines[0] and "GET /v1/me ×1" in lines[0]
+    assert "longest attribute secret of GET /v1/me, 63 characters" in lines[0] and "hunter2" not in lines[0]
+

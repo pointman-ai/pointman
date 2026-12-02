@@ -134,7 +134,7 @@ def start(*, span_exporter=None, metric_reader=None, log_exporter=None) -> bool:
                                                    {"sampler": quiet_sampler()}))
     if span_exporter is None:
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        tracer.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+        tracer.add_span_processor(BatchSpanProcessor(telling(OTLPSpanExporter())))
     else:
         tracer.add_span_processor(SimpleSpanProcessor(span_exporter))
     trace.set_tracer_provider(tracer)
@@ -149,6 +149,44 @@ def start(*, span_exporter=None, metric_reader=None, log_exporter=None) -> bool:
     _on = True
     log.info("otel: on, sending to %s", os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or "the tests")
     return True
+
+
+def telling(exporter):
+    """Core's span exporter, saying what a batch that wasn't taken held: the exporter's own line has only the status
+    (MB-1035: Grafana's 422s, with no word on which spans). Names, counts, sizes and ages, never an attribute's
+    value."""
+    from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+
+    class Telling(SpanExporter):
+        def export(self, spans):
+            result = exporter.export(spans)
+            if result is not SpanExportResult.SUCCESS:
+                log.warning("otel: a batch of %d spans wasn't taken: %s", len(spans), _batch(spans))
+            return result
+
+        def shutdown(self):
+            exporter.shutdown()
+
+        def force_flush(self, timeout_millis: int = 30000) -> bool:
+            return exporter.force_flush(timeout_millis)
+
+    return Telling()
+
+
+def _batch(spans) -> str:
+    """A batch of spans in a line: its commonest names, its longest attribute, and its oldest and longest spans."""
+    import time
+    from collections import Counter
+
+    names = ", ".join(f"{n} ×{c}" for n, c in Counter(s.name for s in spans).most_common(6))
+    size, key, name = max(((len(str(v)), k, s.name) for s in spans for k, v in (s.attributes or {}).items()),
+                          default=(0, "", ""))
+    old = max(spans, key=lambda s: time.time_ns() - (s.start_time or 0))
+    long = max(spans, key=lambda s: (s.end_time or 0) - (s.start_time or 0))
+    return (f"{names}; longest attribute {key} of {name}, {size} characters; "
+            f"oldest {old.name}, started {(time.time_ns() - (old.start_time or 0)) / 1e9:.0f} s ago; "
+            f"longest {long.name}, {((long.end_time or 0) - (long.start_time or 0)) / 1e9:.0f} s, "
+            f"{max(len(s.events) for s in spans)} events at most")
 
 
 def send_logs(resource, exporter=None) -> None:
