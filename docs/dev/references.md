@@ -138,9 +138,8 @@ A post has them as `refs`, a task's body as `body_refs`: each `{at: [start, end]
 - **Stored** in `text_refs` (Postgres): the owner (`post`, `item` or `move` and its id), the span, the kind, the
   object's stable id and the text as written. An index by object gives **backlinks**: where anything is referenced.
 - **Renames** still rewrite `@old` in text; the ref keeps the member's id either way.
-- **Backfill:** a janitor loop (`text_refs.backfill`) finds the refs in older posts and task bodies, 200 at a time
-  every few seconds, newest first, until none are left (`text_refs_done` marks each).
-  A post without stored refs is sent with none until it's done; the apps keep linking those as they do now.
+- **Older texts:** a post or task body written before refs were found has none stored (`text_refs_done` marks
+  those that were read), and is sent with none; the apps keep linking those as they do now.
 
 ## Agents and the CLI
 

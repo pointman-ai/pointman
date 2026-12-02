@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, unquote
 
-from . import board, board_links, db, projects, refkinds
+from . import board, board_links, projects, refkinds
 
 FENCE = re.compile(r"```[\s\S]*?(?:```|$)|(`+)[^`\n][\s\S]*?\1")
 MDLINK = re.compile(r"\[([^\]\n]{1,300})\]\(((?:pointman|messageboard|dailies)://[^)\s]+|https://[^)\s]+)\)")
@@ -198,22 +198,3 @@ def load(conn, owner: str, ids: list[int], field: str = "body") -> dict[int, lis
                           (owner, field, *ids)):
         out.setdefault(r["owner_id"], []).append(dict(r))
     return out
-
-
-def backfill(conn, limit: int = 200) -> int:
-    """Finds the references in up to `limit` posts and task bodies written before references were found, newest
-    first: the janitor's, a batch at a time, until none are left. How many it did."""
-    posts = conn.execute("""SELECT m.id, m.body, c.workspace_id FROM messages m JOIN channels c ON c.id = m.channel_id
-                            WHERE m.deleted = 0 AND NOT EXISTS (SELECT 1 FROM text_refs_done d
-                                                                WHERE d.owner = 'post' AND d.owner_id = m.id)
-                            ORDER BY m.id DESC LIMIT ?""", (limit,)).fetchall()
-    items = conn.execute("""SELECT i.id, i.body, i.workspace_id FROM items i
-                            WHERE COALESCE(i.body, '') <> '' AND NOT EXISTS (SELECT 1 FROM text_refs_done d
-                                                                             WHERE d.owner = 'item' AND d.owner_id = i.id)
-                            ORDER BY i.id DESC LIMIT ?""", (limit,)).fetchall()
-    with db.transaction(conn):
-        for r in posts:
-            store(conn, r["workspace_id"], "post", r["id"], r["body"] or "")
-        for r in items:
-            store(conn, r["workspace_id"], "item", r["id"], r["body"] or "")
-    return len(posts) + len(items)

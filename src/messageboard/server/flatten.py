@@ -493,8 +493,8 @@ LINKY = r"(pointman|messageboard)://(thread|channel)/|\mthr_[0-9]"
 def _links(x, moved: dict) -> None:
     """Old links in what core stores, rewritten once: pointman://thread/N is channel N (a merged DM thread's, its
     DM's with the thread open), &side=1 the post's thread, a link to an old channel its name as plain text (#name),
-    to an old DM the DM, and a bare thr_N ch_N. The texts' references are found again afterwards (text_refs'
-    backfill)."""
+    to an old DM the DM, and a bare thr_N ch_N. The texts' stored references are dropped with them, and found
+    again when one is edited."""
     from .board_links import rewrite_board_links
 
     maps = {"merged": dict(x("SELECT thread, dm FROM flat_merged").fetchall()),
@@ -515,7 +515,7 @@ def _links(x, moved: dict) -> None:
             if tbl in ("messages", "items"):
                 owner = "post" if tbl == "messages" else "item"
                 x("DELETE FROM text_refs_done WHERE owner = %s AND owner_id = %s", (owner, rid))
-    # references to threads and old channels are found again, as the new kinds, by text_refs' backfill
+    # references to threads and old channels go: a text edited later has them found again, as the new kinds
     x("""DELETE FROM text_refs_done d USING text_refs t WHERE t.owner = d.owner AND t.owner_id = d.owner_id
          AND t.kind IN ('thread', 'channel') AND d.owner IN ('post', 'item')""")
     x("DELETE FROM text_refs WHERE kind IN ('thread', 'channel')")
