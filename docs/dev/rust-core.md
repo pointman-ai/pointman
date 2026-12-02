@@ -124,6 +124,8 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   Python keeps a whole number's digits where Rust reads a float.
 - A theme that isn't TOML gets the same line, in toml_edit's words rather than tomllib's.
 - A settings change's keys are kept in the order sent; Python's come out of a protobuf map in its own order.
+- A time Python writes from a float (a run event's `at`) can carry float noise in its nanoseconds (`.798000128Z`),
+  where Rust writes the milliseconds (`.798Z`): the same instant.
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.
 - MCP tools, slash commands and calls over the node's websocket run Python's code inside its process: they stay
   Python's until the tool server moves.
