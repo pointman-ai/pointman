@@ -403,3 +403,50 @@ def test_a_batch_that_wasnt_taken_says_what_it_held(caplog):
     assert "1 spans" in lines[0] and "GET /v1/me ×1" in lines[0]
     assert "longest attribute secret of GET /v1/me, 63 characters" in lines[0] and "hunter2" not in lines[0]
 
+
+
+def test_a_refused_batch_says_the_collectors_own_words(caplog):
+    """MB-1035: the exporter's line has the status and never the answer, so core logs the answer's text itself."""
+    class Result:
+        def __init__(self, status, text):
+            self.status_code, self._text = status, text
+
+        def text(self):
+            return self._text
+
+    class Transport:
+        def request(self, method, url, **kwargs):
+            return Result(*answers.pop(0))
+
+    class Exporter:
+        class _client:  # noqa: N801  (the OTLP exporter's own name for it)
+            _transport = Transport()
+
+    answers = [(200, "ok"), (422, "span x: attribute too long " + "y" * 400)]
+    otel.telling(Exporter())
+    with caplog.at_level("WARNING", logger=otel.__name__):
+        assert Exporter._client._transport.request("POST", "http://collector").status_code == 200
+        assert Exporter._client._transport.request("POST", "http://collector").status_code == 422
+    lines = [r.getMessage() for r in caplog.records if "the collector answered" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].startswith("otel: the collector answered 422: span x: attribute too long")
+    assert len(lines[0]) < 340                                               # its first 300 characters
+    # the real exporter still has what _hear reaches for: a library update that renames it fails here, not silently
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    real = OTLPSpanExporter(endpoint="http://collector:4318/v1/traces")
+    before = real._client._transport.request
+    otel.telling(real)
+    assert real._client._transport.request is not before
+    real.shutdown()
+
+
+def test_a_nodes_usage_report_is_one_span_not_one_a_row(traced):
+    """MB-1035: a node's report after a restart was thousands of INSERT spans, more than the exporter could send."""
+    import time
+    c, mac, spans = traced["client"], traced["mac"], traced["spans"]
+    hour = time.time() // 900 * 900
+    rows = [{"session_id": f"S{i}", "hour": hour, "model": "claude-opus-5-5", "output": i} for i in range(5)]
+    spans.clear()
+    assert c.post("/api/agent/usage", headers=mac, json={"machine": "studio", "rows": rows}).json()["recorded"] == 5
+    got = spans.get_finished_spans()
+    assert [s for s in got if s.kind.name == "SERVER"]                       # the request is still traced
+    assert not [s for s in got if "INTO usage" in str(s.attributes.get("db.statement", ""))], [s.name for s in got]
