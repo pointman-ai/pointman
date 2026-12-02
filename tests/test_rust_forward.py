@@ -49,6 +49,9 @@ def test_a_reads_query_is_an_apps():
     assert rust.query(door, jobs.ListJobsRequest(workspace={"id": "ws_1"})) == ""   # (the path holds the workspace)
     get = jobs.GetJobRequest(workspace={"id": "ws_1"}, job={"id": "job_7"})
     assert rust.query({"path": "/v1/workspaces/{workspace.id}/jobs/{job.id}"}, get) == ""
+    from pointman.v1 import today_service_pb2 as today
+    days = today.ListTodosRequest(tz="Asia/Singapore", day={"year": 2026, "month": 12, "day": 2})
+    assert rust.query({"path": "/v1/me/todos"}, days) == "tz=Asia%2FSingapore&day=2026-12-02"
 
 
 def placed(env) -> dict:  # noqa: F811

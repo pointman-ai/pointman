@@ -73,8 +73,8 @@ def target(door: dict, req) -> str | None:
 
 def query(door: dict, req) -> str | None:
     """A GET's request as the query an app would send (routes.py `from_query` reads it): the fields the path doesn't
-    hold, a list's page as `after` and `limit`, a reference as its id or name. None when a value can't be said that
-    way, or wouldn't read back as the same request: this core answers it then."""
+    hold, a list's page as `after` and `limit`, a reference as its id or name, a date as YYYY-MM-DD. None when a value
+    can't be said that way, or wouldn't read back as the same request: this core answers it then."""
     from .routes import from_query
     in_path = {v.split(".")[0] for v in VAR.findall(door["path"])}
     pairs = []
@@ -91,11 +91,14 @@ def query(door: dict, req) -> str | None:
                 text = named.name
             elif f.message_type is None:
                 text = str(v).lower() if isinstance(v, bool) else str(v)
-            elif len(set_ := v.ListFields()) == 1 and set_[0][0].message_type is None and \
-                    f.message_type.full_name != "google.type.Date":
-                text = str(set_[0][1])                      # a Ref's id or name
+            elif f.message_type.full_name == "google.type.Date":
+                text = f"{v.year:04d}-{v.month:02d}-{v.day:02d}"
+            elif len(set_ := v.ListFields()) == 1 and set_[0][0].message_type is None:
+                text = str(set_[0][1])                      # a Ref's id or name, or a oneof's text (ObjectRef's url)
+            elif len(set_) == 1 and len(inner := set_[0][1].ListFields()) == 1 and inner[0][0].name == "id":
+                text = str(inner[0][1])                     # a oneof's Ref, by its id (ObjectRef's task)
             else:
-                return None                                 # (a date or a oneof's ref: the Rust core can't read them yet)
+                return None
             pairs.append((f.name, text))
     text = urlencode(pairs)
     back = type(req)()
