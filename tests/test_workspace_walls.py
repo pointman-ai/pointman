@@ -896,6 +896,19 @@ def test_b_cant_reach_as_things_through_its_own_workspace(walls, a_things, metho
     assert r.status_code in (403, 404), (r.status_code, r.text[:300])
 
 
+@pytest.mark.parametrize("verb", ["approve", "reject"])
+def test_b_cant_approve_or_reject_as_machine_key(walls, a_machine, verb):
+    from messageboard.server import vault
+    from tests import sealing
+
+    key = "SELECT k.* FROM machine_keys k JOIN machines m ON m.id = k.machine_id WHERE m.name = 'alpha-mac'"
+    before = sql(walls, key)
+    body = {"fingerprint": vault.fingerprint(sealing.public_key(a_machine["key"]))} if verb == "approve" else {}
+    r = walls["c"].post(f"/v1/workspaces/ws_2/machines/alpha-mac:{verb}", headers=walls["bea"], json=body)
+    assert r.status_code == 404, (r.status_code, r.text[:300])
+    assert before and sql(walls, key) == before
+
+
 def v1_routes(walls) -> list[tuple[str, str]]:
     """Every typed /v1 call under a workspace: (method, path), from the spec."""
     spec = made(walls["c"].get("/v1/openapi.json"))
