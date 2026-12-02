@@ -73,7 +73,7 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
         c.get("/v1/workspaces/ws_1/jobs", headers=james)    # (starts the Rust core)
         (core,) = both_cores.LIVE.values()
         calls = tmp_path / "rust-calls"
-        calls.write_text('"~^POST /v1/workspaces/[^/]+/jobs$" yes\n')
+        calls.write_text('"~^POST /v1/workspaces/[^/]+/jobs$" yes\n"~^POST /v1/workspaces/[^/]+/jobs/[^/]+:cancel$" yes\n')
         monkeypatch.setenv("MB_RUST_URL", core.base)
         monkeypatch.setenv("MB_RUST_CALLS", str(calls))
         monkeypatch.setattr(rust, "_client", None)
@@ -87,12 +87,14 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
     text, err = call(c, run, "create_job", kind="resolve_render", params={"extension": {"timeline": "Cut 2"}})
     assert not err, text
     assert "scene-cut" in line(text, "requested_by"), text
+    text, err = call(c, run, "cancel_job", job=line(text, "id"))          # its own job: the run's agent cancels it
+    assert not err and line(text, "state") == "cancelled", text
     text, err = call(c, run, "create_job", kind="node_ping", params={"node_ping": {"delay_ms": "1.500s"}},
                      machine="studio")
     assert not err, text
     assert "scene-cut" in line(text, "requested_by"), text
     if both_cores.CORE == "rust":
-        assert len(sent) == 2 and sent[0] is not None and sent[1] is None, sent   # (Rust's, then handed back)
+        assert len(sent) == 3 and None not in sent[:2] and sent[2] is None, sent   # (Rust's twice, then handed back)
 
 
 @pytest.mark.parametrize("fails, made", [
