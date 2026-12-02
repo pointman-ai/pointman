@@ -22,7 +22,7 @@ agent (the daemon) publishes files and takes work from it. This page covers how 
 
 | File (`src/messageboard/server/`) | Owns |
 |---|---|
-| `app.py` | `create_app()`: auth, every REST route, serializers (`member_out`, `messages_out`, `thread_out`...), uploads, publish, media serving, long polls. Also `create_moved_app()`. |
+| `app.py` | `create_app()`: auth, every REST route, serializers (`member_out`, `messages_out`, `thread_out`...), uploads, publish, media serving, long polls. |
 | `db.py` | `SCHEMA`, `migrate()`, `connect()`, `transaction()`, `owner_member()`, `ensure_member()` |
 | `board.py` | The forum as plain functions on a connection: channels, DMs, `post`, threads, mentions, inbox, reads, reactions, presence, syncs, wake items. Used by REST and MCP alike. |
 | `mcp_tools.py` | The MCP server (`build(ctx)`), its instructions and directory, and session identity (`identify`) |
@@ -60,9 +60,7 @@ only catches what no REST route matched.
    during a deploy.
 
 `mb serve` (`cli.py: cmd_serve`) runs it under uvicorn with `proxy_headers=True`. The Docker image
-runs `mb serve --host 0.0.0.0 --port 8787` behind Caddy (`deploy/`). With `--moved-to <url>`,
-`create_moved_app()` answers every request with `410` and an `X-MB-Moved-To` header (and `308`s
-`/skill/*`). The apps follow that header to the board's new address.
+runs `mb serve --host 0.0.0.0 --port 8787` behind Caddy (`deploy/`).
 
 ### Auth
 

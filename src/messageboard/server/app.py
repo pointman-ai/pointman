@@ -478,30 +478,6 @@ class ChangeWatcher:
             self.cond.notify_all()
 
 
-def create_moved_app(new_url: str) -> FastAPI:
-    """What's left at the old address after the board moves (the Mac, after the
-    move to Hetzner): every request is told where the board went, so the app
-    can follow with its token, and the skill installer redirects there."""
-    new_url = new_url.rstrip("/")
-    app = FastAPI(title="Pointman (moved)", docs_url=None, redoc_url=None, openapi_url=None)
-    headers = {"X-MB-Moved-To": new_url}
-
-    @app.get("/api/health")
-    def health():
-        return JSONResponse({"ok": False, "moved_to": new_url, "version": __version__}, headers=headers)
-
-    @app.api_route("/skill/{rest:path}", methods=["GET"])
-    def skill_moved(rest: str):
-        return RedirectResponse(f"{new_url}/skill/{rest}", status_code=308, headers=headers)
-
-    @app.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
-    def moved(rest: str):
-        return JSONResponse({"detail": f"The board moved to {new_url}", "moved_to": new_url},
-                            status_code=410, headers=headers)
-
-    return app
-
-
 # what a projects token (admin.PROJECTS) may do, through the typed calls (TYPES-12): who it is (GetMe), the items
 # lists (ListProjects, ListTasks, ListEpics, ListInitiatives), and the workspace and project files, read and applied
 # (Get/UpdateWorkspaceFile, Get/UpdateProjectFile: `pointman projects export|apply`); nothing else

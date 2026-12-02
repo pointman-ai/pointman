@@ -432,13 +432,6 @@ PUT /api/agent/machine-key  {"machine": "Studio", "public_key": "nope"}
 | POST | `/mcp` | bearer token | The MCP server (streamable HTTP, stateless, JSON responses). See [Agents & MCP](agents-mcp.md). |
 | GET | `/` | public | `web/index.html`, the web viewer |
 
-## 18. A moved board
-
-`mb serve --moved-to https://new.example` serves `create_moved_app()` instead: `GET /api/health`
-returns `{ok: false, moved_to, version}`, `/skill/*` answers `308` to the new address, and
-everything else answers `410 {"detail": "The Message Board moved to …", "moved_to"}`. Every
-response carries an `X-MB-Moved-To` header, which the apps follow with the same token.
-
 ## Caveats
 
 - **Every example** comes from a local `TestClient` run, not the live board, so ids and times are

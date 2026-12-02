@@ -114,9 +114,7 @@ def test_launchd_has_one_name_and_only_the_servers_job(monkeypatch):
     monkeypatch.setattr(cli, "cmd_launchd", got.append)
     cli.main(["launchd", "install"])
     cli.main(["launchd", "uninstall", "--port", "8788"])
-    cli.main(["launchd", "install", "--moved-to", "https://core.example"])
-    assert [(a.action, a.port, a.moved_to) for a in got] == [
-        ("install", 8787, None), ("uninstall", 8788, None), ("install", 8787, "https://core.example")]
+    assert [(a.action, a.port) for a in got] == [("install", 8787), ("uninstall", 8788)]
     for old in (["node", "service", "install", "--server"], ["launchd", "install", "--server"],
                 ["launchd", "install", "--agent"]):
         with pytest.raises(SystemExit) as e:
@@ -133,7 +131,7 @@ def test_launchd_is_the_servers_job_on_a_mac(monkeypatch):
     monkeypatch.setattr(cli.sys, "platform", "darwin")
     cli.main(["launchd", "install", "--port", "9000"])
     cli.main(["launchd", "uninstall"])
-    assert got == [("install", {"port": 9000, "moved_to": None}), ("uninstall", {})]
+    assert got == [("install", {"port": 9000}), ("uninstall", {})]
     monkeypatch.setattr(cli.sys, "platform", "linux")
     with pytest.raises(SystemExit, match="launchd is the Mac's: elsewhere core runs in Docker"):
         cli.main(["launchd", "install"])
