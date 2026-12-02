@@ -28,7 +28,9 @@ pointman-core-rs --database-url "$MB_DATABASE_URL" --listen 127.0.0.1:8788 --the
 
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
-full method names; it stops on SIGTERM.
+full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
+agent's call the board forwarded, else `call: <METHOD> <path> <status> <ms> ms from <address> <core>`, the address it
+came from (Caddy's, or the board's for a stream call it relayed) and `rust`, or `python` when it passed the call on.
 
 ## Adding a call
 

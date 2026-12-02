@@ -992,7 +992,8 @@ pub fn router(core: Arc<Core>) -> Router {
                     }
                 }
                 let started = std::time::Instant::now();
-                let signed = headers.contains_key("x-mb-as").then(|| (uri.path().to_string(), started));
+                let signed = headers.contains_key("x-mb-as");
+                let (path, from) = (uri.path().to_string(), peer.ip());
                 let (member, spent) = (OnceLock::new(), Arc::default());
                 let mut r = endpoint(core, route.clone(), headers, vars, peer, uri, body, &member, &spent)
                     .await
@@ -1001,11 +1002,14 @@ pub fn router(core: Arc<Core>) -> Router {
                 if let Ok(v) = HeaderValue::from_str(&spent.header(started.elapsed())) {
                     r.headers_mut().entry("server-timing").or_insert(v);
                 }
-                if let Some((path, started)) = signed {
-                    eprintln!(
-                        "{}",
-                        signed_line(&route.http, &path, r.status().as_u16(), started.elapsed(), member.get())
-                    );
+                // one line a call: a signed one as an agent's, any other with where it came from (Caddy, or the
+                // board relaying a stream call) and which core answered, so every path's calls are counted here
+                let (status, took) = (r.status().as_u16(), started.elapsed());
+                if signed {
+                    eprintln!("{}", signed_line(&route.http, &path, status, took, member.get()));
+                } else {
+                    let core = r.headers().get("x-pointman-core").and_then(|v| v.to_str().ok()).unwrap_or("rust");
+                    eprintln!("call: {} {path} {status} {} ms from {from} {core}", route.http, took.as_millis());
                 }
                 r
             }
