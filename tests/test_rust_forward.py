@@ -40,6 +40,17 @@ def test_the_calls_it_sends_are_rust_calls_own(tmp_path, monkeypatch):
     assert not rust.routed("POST", "/v1/workspaces/ws_1/jobs")
 
 
+def test_a_reads_query_is_an_apps():
+    from pointman.v1 import jobs_service_pb2 as jobs
+    door = {"path": "/v1/workspaces/{workspace.id}/jobs"}
+    req = jobs.ListJobsRequest(workspace={"id": "ws_1"}, open=True, state="STATE_CANCELLED", kind="resolve_render",
+                               page={"after": "c2", "limit": 5})
+    assert rust.query(door, req) == "open=true&state=STATE_CANCELLED&kind=resolve_render&after=c2&limit=5"
+    assert rust.query(door, jobs.ListJobsRequest(workspace={"id": "ws_1"})) == ""   # (the path holds the workspace)
+    get = jobs.GetJobRequest(workspace={"id": "ws_1"}, job={"id": "job_7"})
+    assert rust.query({"path": "/v1/workspaces/{workspace.id}/jobs/{job.id}"}, get) == ""
+
+
 def placed(env) -> dict:  # noqa: F811
     """A run's session (@scene-cut) on its parent's token, @scene's: the headers its tool calls come with."""
     c, james = env["client"], env["james"]
@@ -74,7 +85,8 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
         (core,) = both_cores.LIVE.values()
         calls = tmp_path / "rust-calls"
         calls.write_text('"~^POST /v1/workspaces/[^/]+/jobs$" yes\n"~^POST /v1/workspaces/[^/]+/jobs/[^/]+:cancel$" yes\n'
-                         '"~^POST /v1/workspaces/[^/]+/health:(fix|check)$" yes\n')
+                         '"~^POST /v1/workspaces/[^/]+/health:(fix|check)$" yes\n'
+                         '"~^GET /v1/workspaces/[^/]+/jobs(/[^/:]+)?$" yes\n')
         monkeypatch.setenv("MB_RUST_URL", core.base)
         monkeypatch.setenv("MB_RUST_CALLS", str(calls))
         monkeypatch.setattr(rust, "_client", None)
@@ -92,12 +104,16 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
     assert not err and line(text, "state") == "cancelled", text
     text, err = call(c, run, "check_health", machine="studio")             # a health.check job, the run's agent's
     assert not err and "studio" in text, text
+    text, err = call(c, run, "list_jobs", kind="resolve_render", state="cancelled", limit=5)   # a read: its query signed
+    assert not err and "Cut 2" in text, text
+    text, err = call(c, run, "get_job", job=line(text, "id"))
+    assert not err and line(text, "state") == "cancelled", text
     text, err = call(c, run, "create_job", kind="node_ping", params={"node_ping": {"delay_ms": "1.500s"}},
                      machine="studio")
     assert not err, text
     assert "scene-cut" in line(text, "requested_by"), text
     if both_cores.CORE == "rust":
-        assert len(sent) == 4 and None not in sent[:3] and sent[3] is None, sent   # (Rust's 3 times, then handed back)
+        assert len(sent) == 6 and None not in sent[:5] and sent[5] is None, sent   # (Rust's 5 times, then handed back)
 
 
 @pytest.mark.parametrize("fails, made", [

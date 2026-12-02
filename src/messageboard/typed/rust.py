@@ -6,7 +6,8 @@ and time; the Rust core checks it (auth.rs `claimed`). Never logged: it would ho
 
 This core runs the call itself only when the Rust core never got it (a refused connection) or says it did nothing
 (409 `to_python`). Anything else (an error, no answer in time, a connection cut mid-answer) is the tool's error,
-since a create can't safely be sent twice. Only calls whose request goes in a body (POST, PATCH) are sent for now."""
+since a create can't safely be sent twice. A read (GET) writes nothing, so it runs here whenever the Rust core didn't
+answer it. A GET's request goes in its query, as an app sends it (`query`), signed with the path; DELETE isn't sent yet."""
 
 from __future__ import annotations
 
@@ -18,11 +19,12 @@ import os
 import re
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from google.protobuf import json_format
 from mcp.server.mcpserver.exceptions import ToolError
+from starlette.datastructures import QueryParams
 
 from ..env import env
 
@@ -69,32 +71,79 @@ def target(door: dict, req) -> str | None:
     return VAR.sub(lambda _: next(values), door["path"])
 
 
+def query(door: dict, req) -> str | None:
+    """A GET's request as the query an app would send (routes.py `from_query` reads it): the fields the path doesn't
+    hold, a list's page as `after` and `limit`, a reference as its id or name, a date as YYYY-MM-DD. None when a value
+    can't be said that way, or wouldn't read back as the same request: this core answers it then."""
+    from .routes import from_query
+    in_path = {v.split(".")[0] for v in VAR.findall(door["path"])}
+    pairs = []
+    for f, value in req.ListFields():
+        if f.name in in_path:
+            continue
+        if f.name == "page" and f.message_type is not None:
+            pairs += [(k, str(v)) for k, v in (("after", value.after), ("limit", value.limit)) if v]
+            continue
+        for v in (value if f.is_repeated else [value]):
+            if f.message_type is None:
+                text = f.enum_type.values_by_number[v].name if f.enum_type else str(v).lower() if \
+                    isinstance(v, bool) else str(v)
+            elif f.message_type.full_name == "google.type.Date":
+                text = f"{v.year:04d}-{v.month:02d}-{v.day:02d}"
+            elif len(set_ := v.ListFields()) == 1 and set_[0][0].message_type is None:
+                text = str(set_[0][1])                      # a Ref's id or name
+            elif len(set_) == 1 and len(inner := set_[0][1].ListFields()) == 1 and inner[0][0].name == "id":
+                text = str(inner[0][1])                     # a oneof's Ref, by its id (MachineRef in a TargetRef)
+            else:
+                return None
+            pairs.append((f.name, text))
+    text = urlencode(pairs)
+    back = type(req)()
+    back.CopyFrom(req)
+    for f, _ in req.ListFields():
+        if f.name not in in_path:
+            back.ClearField(f.name)
+    try:
+        json_format.ParseDict(from_query({f.name: f for f in req.DESCRIPTOR.fields}, QueryParams(text)), back,
+                              ignore_unknown_fields=False)
+    except (json_format.ParseError, TypeError, ValueError):
+        return None
+    return text if back == req else None
+
+
 async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
     """The Rust core's answer to this call, as `out_cls`; None when this core should run it itself."""
     global _client
     url = env("RUST_URL")
-    if not url or door["http"] not in ("POST", "PATCH") or (path := target(door, req)) is None \
-            or not routed(door["http"], path):
+    reads = door["http"] == "GET"
+    if not url or door["http"] not in ("POST", "PATCH", "GET") or (path := target(door, req)) is None \
+            or not routed(door["http"], path) or (reads and (q := query(door, req)) is None):
         return None
     auth = headers.get("authorization") or headers.get("Authorization") or ""
     if not auth.lower().startswith("bearer "):
         return None
     token = auth.split(" ", 1)[1].strip()
-    body = json_format.MessageToJson(req, indent=None).encode()
-    at = int(time.time())
-    sent = {"authorization": auth, "content-type": "application/json",
-            "x-mb-as": signature(core.derive("x-mb-as/v1"), token, member_id, door["http"], path, body, at)}
+    body = b"" if reads else json_format.MessageToJson(req, indent=None).encode()
+    sent = {"authorization": auth} | ({} if reads else {"content-type": "application/json"})
     if client := headers.get("x-forwarded-for"):
         sent["x-forwarded-for"] = client
     if _client is None:
         _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
+    call = _client.build_request(door["http"], f"{path}?{q}" if reads and q else path, content=body or None,
+                                 headers=sent)
+    call.headers["x-mb-as"] = signature(core.derive("x-mb-as/v1"), token, member_id, door["http"],
+                                        call.url.raw_path.decode(), body, int(time.time()))   # path and query, as sent
     try:
-        r = await _client.request(door["http"], path, content=body, headers=sent)
+        r = await _client.send(call)
     except (httpx.ConnectError, httpx.ConnectTimeout) as e:
         # it never got the call (refused, or frozen before taking it): counted, so a Rust core that's down shows
         log.warning("rust core: %s %s member %d ran in Python: %s", door["http"], path, member_id, type(e).__name__)
         return None
     except httpx.HTTPError as e:
+        if reads:                         # a read wrote nothing: this core answers it
+            log.warning("rust core: %s %s member %d ran in Python: %s", door["http"], path, member_id,
+                        type(e).__name__)
+            return None
         log.warning("rust core: %s %s member %d tool error: %s", door["http"], path, member_id, type(e).__name__)
         raise ToolError(f"{door['mcp']}: the Rust core didn't finish answering ({type(e).__name__}), and may have done "
                         "it: look before trying again.") from None
