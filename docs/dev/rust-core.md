@@ -122,5 +122,7 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
 - A settings change's keys are kept in the order sent; Python's come out of a protobuf map in its own order.
 - Its answers carry no `Server-Timing` header (Python's database time and total, MB-198).
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.
-- MCP tools, slash commands and calls over the node's websocket run Python's code inside its process: they stay
-  Python's until the tool server moves.
+- An app's or node's /v1 call over the stream follows rust-calls too (`typed/rust.py` `relay`, MB-1027): it goes to
+  the Rust core as Caddy would send it over HTTPS, with its own token and no X-MB-As, and the stream's log line names
+  the core that answered. MCP tools and slash commands run Python's code, beside the forward above, until the tool
+  server moves.

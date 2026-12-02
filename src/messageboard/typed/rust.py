@@ -168,3 +168,30 @@ async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
     raise ToolError(said(v1_common.ApiError(r.status_code, error.get("code") or "", error.get("message") or
                                             f"the Rust core answered {r.status_code}",
                                             more={k: v for k, v in error.items() if k not in ("code", "message")})))
+
+
+async def relay(method: str, path: str, query: dict | None, headers: dict, content: bytes | None):
+    """A call that came over the stream (an app's, or a node's own), sent to the Rust core when rust-calls names it, as
+    Caddy would send it over HTTPS (MB-1027): the caller's own token, no X-MB-As. The Rust core's answer, or None when
+    this core should run it: off, not named, never sent (a refused connection), or a read that failed on the way.
+    A write cut off on the way is a 502, never run twice."""
+    global _client
+    url = env("RUST_URL")
+    if not url or not routed(method, path):
+        return None
+    if _client is None:
+        _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
+    sent = {k: v for k, v in headers.items() if k != "x-mb-as"}
+    try:
+        r = await _client.request(method, path, params=query or None, headers=sent, content=content)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+        log.warning("rust core: %s %s stream ran in Python: %s", method, path, type(e).__name__)
+        return None
+    except httpx.HTTPError as e:
+        if method == "GET":
+            log.warning("rust core: %s %s stream ran in Python: %s", method, path, type(e).__name__)
+            return None
+        log.warning("rust core: %s %s stream tool error: %s", method, path, type(e).__name__)
+        return httpx.Response(502, json={"error": {"code": "unavailable", "message": "the Rust core didn't finish "
+                                                   "answering, and may have done it: look before trying again"}})
+    return r                      # (what only Python answers, the Rust core passes to it itself: an unsigned call)
