@@ -46,13 +46,6 @@ def projects_mirrored(conn, tool: str, *, key: str, value: str) -> list[dict]:
     return out
 
 
-def team_spec(conn, workspace_id: int, team: str | None) -> dict:
-    if not team:
-        return {}
-    row = conn.execute("SELECT spec FROM teams WHERE workspace_id = ? AND slug = ?", (workspace_id, team)).fetchone()
-    return (db.loads(row["spec"], {}) or {}) if row else {}
-
-
 def cursor(conn, tool: str) -> int | None:
     row = conn.execute("SELECT event_id FROM mirror_cursors WHERE tool = ?", (tool,)).fetchone()
     return row["event_id"] if row else None
