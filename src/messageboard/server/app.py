@@ -1016,7 +1016,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         note_writer = asyncio.create_task(notes_writing())
         releases = asyncio.create_task(public_releases())
         relay_watching = asyncio.create_task(relay_watch())
-        asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
         asyncio.get_running_loop().run_in_executor(None, own_deploy)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
@@ -1614,29 +1613,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except Exception:  # noqa: BLE001 - evidence mustn't stop a start
             log.exception("recording this core's deploy failed")
 
-    def adopt_plain_images() -> None:
-        """Images published as plain files before publishing knew better (share_file as_is): made
-        images like any other, with their size and screen version. At start, once each."""
-        marks = ",".join("?" * len(RESIZABLE))
-        conn = db.connect(db_path)
-        try:
-            rows = conn.execute(f"""SELECT f.id, f.sha256, f.version_id, v.asset_id FROM files f
-                                    JOIN versions v ON v.id = f.version_id JOIN assets a ON a.id = v.asset_id
-                                    WHERE a.kind = 'other' AND f.role = 'file' AND f.mime IN ({marks})
-                                      AND (SELECT COUNT(*) FROM files g WHERE g.version_id = f.version_id) = 1""",
-                                tuple(RESIZABLE)).fetchall()
-            with db.transaction(conn):
-                for r in rows:
-                    conn.execute("UPDATE files SET role = 'image' WHERE id = ?", (r["id"],))
-                    conn.execute("UPDATE assets SET kind = 'image' WHERE id = ? AND latest_version_id = ?",
-                                 (r["asset_id"], r["version_id"]))
-        finally:
-            conn.close()
-        if rows:
-            log.info("%d images published as plain files are images now", len(rows))
-            warm_renditions(list(dict.fromkeys(r["sha256"] for r in rows)))
-
-    app.state.adopt_plain_images = adopt_plain_images
     app.state.warm_renditions = warm_renditions
 
     # Published HTML is untrusted: it runs in a sandbox with an opaque origin, so it

@@ -405,27 +405,3 @@ def test_an_image_sent_as_it_is_is_an_image(env, tmp_path):
     out = publish(client, agent, "loft-looks/exrs.zip",
                   [{"role": "file", "sha256": zipped, "name": "exrs.zip", "mime": "application/zip"}], kind="other")
     assert client.get(f"/api/assets/{out['asset_id']}", headers=viewer).json()["kind"] == "other"
-
-
-def test_images_published_as_plain_files_before_are_adopted(env, tmp_path):
-    import io
-
-    from PIL import Image
-
-    from messageboard.server import db
-
-    client, agent, viewer = env
-    buf = io.BytesIO()
-    Image.new("RGB", (300, 200)).save(buf, "PNG")
-    sha = upload(client, agent, buf.getvalue(), "image/png")
-    out = publish(client, agent, "loft-looks/old.png",
-                  [{"role": "file", "sha256": sha, "name": "old.png", "mime": "image/png"}], kind="other")
-    conn = db.connect(tmp_path / "board.db")          # as it was stored before publishing knew better
-    conn.execute("UPDATE assets SET kind = 'other' WHERE id = ?", (out["asset_id"],))
-    conn.execute("UPDATE files SET role = 'file', width = NULL, height = NULL WHERE sha256 = ?", (sha,))
-    conn.close()
-    client.app.state.adopt_plain_images()
-    client.app.state.warm_renditions([sha], wait=True)
-    asset = client.get(f"/api/assets/{out['asset_id']}", headers=viewer).json()
-    assert asset["kind"] == "image"
-    assert [(f["role"], f["width"], f["height"]) for f in asset["latest"]["files"]] == [("image", 300, 200)]
