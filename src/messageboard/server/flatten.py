@@ -493,9 +493,12 @@ LINKY = r"(pointman|messageboard)://(thread|channel)/|\mthr_[0-9]"
 def _links(x, moved: dict) -> None:
     """Old links in what core stores, rewritten once: pointman://thread/N is channel N (a merged DM thread's, its
     DM's with the thread open), &side=1 the post's thread, a link to an old channel its name as plain text (#name),
-    to an old DM the DM, and a bare thr_N ch_N. The texts' stored references are dropped with them, and found
-    again when one is edited."""
+    to an old DM the DM, and a bare thr_N ch_N. The posts and task bodies rewritten, or whose stored references
+    name threads and old channels, are kept in flat_refind: `refind` finds their references again once the new
+    shape is whole."""
     from .board_links import rewrite_board_links
+
+    x("CREATE TEMP TABLE flat_refind (owner text, owner_id bigint, PRIMARY KEY (owner, owner_id)) ON COMMIT DROP")
 
     maps = {"merged": dict(x("SELECT thread, dm FROM flat_merged").fetchall()),
             "thread_of": dict(x("SELECT id, in_thread FROM messages WHERE in_thread IS NOT NULL").fetchall()),
@@ -514,13 +517,28 @@ def _links(x, moved: dict) -> None:
             changed[f"{tbl}.{col}"] = changed.get(f"{tbl}.{col}", 0) + 1
             if tbl in ("messages", "items"):
                 owner = "post" if tbl == "messages" else "item"
-                x("DELETE FROM text_refs_done WHERE owner = %s AND owner_id = %s", (owner, rid))
-    # references to threads and old channels go: a text edited later has them found again, as the new kinds
-    x("""DELETE FROM text_refs_done d USING text_refs t WHERE t.owner = d.owner AND t.owner_id = d.owner_id
-         AND t.kind IN ('thread', 'channel') AND d.owner IN ('post', 'item')""")
+                x("INSERT INTO flat_refind VALUES (%s, %s) ON CONFLICT DO NOTHING", (owner, rid))
+    # references to threads and old channels go, and are found again as the new kinds
+    x("""INSERT INTO flat_refind SELECT DISTINCT owner, owner_id FROM text_refs
+         WHERE kind IN ('thread', 'channel') AND owner IN ('post', 'item') ON CONFLICT DO NOTHING""")
     x("DELETE FROM text_refs WHERE kind IN ('thread', 'channel')")
     moved["links_rewritten"] = changed
 
+
+def refind(conn) -> int:
+    """The references of the texts in flat_refind (`_links`), found again by text_refs.store: in the move's
+    transaction, once pg.SCHEMA has made the new shape (conn: a pg.Connection on it). How many texts."""
+    from . import text_refs
+
+    texts = conn.execute("""SELECT 'post' AS owner, m.id, c.workspace_id, m.body FROM flat_refind f
+                            JOIN messages m ON m.id = f.owner_id JOIN channels c ON c.id = m.channel_id
+                            WHERE f.owner = 'post'
+                            UNION ALL
+                            SELECT 'item', i.id, i.workspace_id, i.body FROM flat_refind f
+                            JOIN items i ON i.id = f.owner_id WHERE f.owner = 'item'""").fetchall()
+    for t in texts:
+        text_refs.store(conn, t["workspace_id"], t["owner"], t["id"], t["body"] or "")
+    return len(texts)
 
 def _settings(x, moved: dict) -> None:
     """What's stored under the old names: app.sidebar.groups goes (groups are rows now), a pane or timing named

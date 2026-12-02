@@ -286,6 +286,14 @@ def test_stored_names_links_and_settings_move_to_the_new_shape(moved):
     assert rows(c, "SELECT count(*) FROM workflows")[0][0] == 1
 
 
+def test_a_rewritten_post_keeps_its_references(moved):
+    """A post whose links the move rewrites has its references found again in the move, as the new kinds."""
+    c, _ = moved
+    assert rows(c, "SELECT kind, target FROM text_refs WHERE owner = 'post' AND owner_id = 103 ORDER BY start") == \
+        [("post", "141")]
+    assert rows(c, "SELECT count(*) FROM text_refs_done WHERE owner = 'post' AND owner_id = 103")[0][0] == 1
+
+
 def test_a_workflow_that_runs_is_read_after_the_move(tmp_path):
     """What's switched on, and a run going on (the release's own), run a kept revision: it's in the new shape too."""
     release = """name = "release"

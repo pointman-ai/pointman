@@ -4057,9 +4057,16 @@ def create_schema(conn: Connection) -> None:
         # one board's schema at a time (two servers starting together)
         raw.execute("BEGIN")
         raw.execute(f"SELECT pg_advisory_xact_lock({WRITER_LOCK})")
-        if flatten.needed(raw):
+        moving = flatten.needed(raw)
+        if moving:
             flatten.move(raw)
         raw.execute(SCHEMA.replace("EVENTS_LOCK", str(EVENTS_LOCK)))
+        if moving:                          # the moved texts' references, in the same transaction
+            conn._tx = raw
+            try:
+                flatten.refind(conn)
+            finally:
+                conn._tx = None
         raw.execute("COMMIT")
     finally:
         conn._pool.put(raw)
