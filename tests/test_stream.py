@@ -352,6 +352,26 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         assert gap["t"] == "gap" and gap["cursor"] == welcome["cursor"]
 
 
+def test_an_open_app_keeps_its_person_seen_and_a_closed_one_stops(core, monkeypatch):
+    # the table says they're here while an app is open, as streams.apps does (the Rust core reads only the table)
+    from messageboard.server import db
+
+    monkeypatch.setattr(stream, "SEEN_SECONDS", 0.05)
+    conn = db.connect(core["data"] / "board.db")
+    last_seen = lambda: conn.execute("SELECT last_seen FROM members WHERE handle = 'james'").fetchone()[0]  # noqa: E731
+    with connect(core["c"], core["james"], APP) as (ws, welcome):
+        assert welcome["t"] == "welcome"
+        conn.execute("UPDATE members SET last_seen = 1 WHERE handle = 'james'")
+        deadline = time.time() + 5
+        while last_seen() == 1 and time.time() < deadline:
+            time.sleep(0.02)
+        assert last_seen() > time.time() - 60
+    conn.execute("UPDATE members SET last_seen = 1 WHERE handle = 'james'")
+    time.sleep(0.3)
+    assert last_seen() == 1
+    conn.close()
+
+
 def test_an_app_hears_only_what_its_person_may_see(core):
     c, james = core["c"], core["james"]
     editor = make_token(core["data"], "editor", "member", "human")

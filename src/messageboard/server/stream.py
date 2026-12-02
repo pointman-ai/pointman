@@ -47,6 +47,7 @@ MAX_REPLY = 8 << 20                # an answer bigger than this comes back as 41
 MAX_IN_FLIGHT = 512                # calls one stream may have running at once, so one node can't exhaust core
 APP_IN_FLIGHT = 64                 # an app's: a person's screens, not a machine's sessions
 EVENT_BATCH = 200                  # events read at once for an app
+SEEN_SECONDS = 300                 # an open app keeps its person's last_seen at least this fresh (board.LIVE_SECONDS)
 WORKSPACES_RECHECK = 300           # a node's workspaces read again at least this often, for its `notes` frames (VEL-9)
 TRACES_HELD = 50                   # runs, and channels, an app's traces_held names at most (stream.proto)
 FILE_PATHS = ("/media/", "/p/", "/api/blobs/")   # files are fetched over HTTPS, never through the stream
@@ -1042,7 +1043,26 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 # looked at by the 25 s safety wake
                 await changes.until(lambda: changes.events_since(seen, spaces), 25)
 
+        def touch_seen() -> None:
+            conn = db.connect(db_path)
+            try:
+                with db.transaction(conn):
+                    board.touch(conn, p.member_id)
+            finally:
+                conn.close()
+
+        async def keep_seen() -> None:
+            """Its person is on the board while their app is open: their last_seen kept fresh, so a read of the table
+            (the Rust core's Member.online) sees them as streams.apps does here."""
+            while True:
+                try:
+                    await asyncio.to_thread(touch_seen)
+                except Exception:  # noqa: BLE001 - a missed touch: the next one is SEEN_SECONDS away
+                    log.exception("stream: app %s's last_seen wasn't kept", app_conn.name)
+                await asyncio.sleep(SEEN_SECONDS)
+
         pusher = asyncio.create_task(push_events())
+        seer = asyncio.create_task(keep_seen())
         try:
             while True:
                 message = await ws.receive()
@@ -1100,6 +1120,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         finally:
             gone.closed = True
             pusher.cancel()
+            seer.cancel()
             streams.apps.pop(conn_id, None)          # its calls in flight finish, as a node's do
             streams.terminals.app_left(p.token_id)   # its last stream gone: its terminals close soon
             streams.panes.app_left(p.member_id)      # the person's last app gone: their panes close soon
