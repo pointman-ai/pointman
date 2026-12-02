@@ -201,7 +201,6 @@ fn cores_own_commands_say_where_they_run() {
     for (args, cmd) in [
         (&["core", "serve", "--port", "8787"][..], "core serve"),
         (&["core", "backup", "--keep", "60"], "core backup"),
-        (&["core", "db", "migrate-to-postgres", "postgresql://x/y"], "core db"),
         (&["core", "storage", "stats"], "core storage"),
         (&["core", "setup-local", "--root", "/x"], "core setup-local"),
         (&["core", "token", "create", "iphone"], "core token"),

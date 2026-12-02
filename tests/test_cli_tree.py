@@ -18,8 +18,8 @@ SRC = Path(cli.__file__).resolve().parents[1]
 
 # every verb that stays, as core's image runs it and the Rust `pointman` passes it on (node/src/cli/)
 KEPT = [[], ["pair"], ["projects"], ["launchd"],
-        ["core"], ["core", "serve"], ["core", "token"], ["core", "backup"], ["core", "db"],
-        ["core", "db", "migrate-to-postgres"], ["core", "storage"], ["core", "setup-local"], ["core", "ext"],
+        ["core"], ["core", "serve"], ["core", "token"], ["core", "backup"],
+        ["core", "storage"], ["core", "setup-local"], ["core", "ext"],
         ["core", "ext", "list"], ["core", "ext", "remove"]]
 
 
@@ -77,7 +77,7 @@ GONE = [["push", "x"], ["post", "#general", "hi"], ["add", "rota"], ["upgrade"],
         ["ext", "add", "."], ["node", "add", "rota"], ["node", "run"], ["node", "restart"], ["node", "setup"],
         ["projects", "export", "MB"], ["projects", "apply", "MB.toml"], ["projects", "list"],
         # core's own by their one name, `pointman core …` (James, thread 868 [5730])
-        ["serve"], ["token", "list"], ["backup"], ["db", "migrate-to-postgres", "x"], ["storage", "stats"],
+        ["serve"], ["token", "list"], ["backup"], ["storage", "stats"],
         ["setup-local"], ["core", "ext", "add", "o/r"]]
 
 

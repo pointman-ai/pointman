@@ -1038,7 +1038,6 @@ For whoever runs the server. These run where core is: inside its container on th
 | `pointman core serve [--port 8787] [--data D] [--keep-awake]` | Runs core |
 | `pointman core backup [--keep 60]` | Copies core's database dumps into the bucket (cron, every 6 hours; 60 is 15 days) |
 | `pointman core storage stats\|verify\|push-s3 [--jobs 8]` | Blob storage: totals, a check that every blob is there, or a copy of local blobs to S3 |
-| `pointman core db migrate-to-postgres URL [--replace]` | Copies a SQLite board into an empty Postgres database and checks every row ([Postgres](postgres.md)) |
 | `pointman core setup-local [--root DIR] [--port 8787]` | One-time setup for a board on this Mac: a token, agent.toml and the next steps |
 | `pointman core token create [NAME] [--role R] [--member HANDLE] [--url U]`, `list`, `revoke NAME`, `device NAME` | Tokens (below) |
 | `pointman pair [--url U] [--name iphone]` | An app token as a QR code and a `pointman://pair?…` link, for the iPhone's camera or the Mac app (Settings › Pair) |

@@ -1,6 +1,5 @@
 """The database: Postgres (pg.py, docs/dev/postgres.md), at MB_DATABASE_URL, or one core starts in
-its data folder when that isn't set (a laptop: pgserver, the `local` extra). SQLite is read only to
-move an old board across (pgcopy.py). One connection per request.
+its data folder when that isn't set (a laptop: pgserver, the `local` extra). One connection per request.
 
 Two halves: the board (members, channels, messages, mentions, reactions) and
 the dailies (projects, assets, versions, files, notes) that messages attach.
@@ -104,13 +103,14 @@ def connect(path: Path):
     return pg.connect(postgres_url(path))
 
 
-def connect_sqlite(path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=30000")
-    return conn
+def has_board(path: Path) -> bool:
+    """Postgres holds a board: its members table, with someone in it."""
+    conn = connect(path)
+    try:
+        return (conn.execute("SELECT to_regclass('members')").fetchone()[0] is not None
+                and conn.execute("SELECT 1 FROM members LIMIT 1").fetchone() is not None)
+    finally:
+        conn.close()
 
 
 def init(path: Path) -> None:
@@ -123,7 +123,7 @@ def init(path: Path) -> None:
 
 
 def is_postgres(conn) -> bool:
-    """Every core connection is (a sqlite3 one is an old board's file being read: pgcopy.py)."""
+    """Every core connection is."""
     return not isinstance(conn, sqlite3.Connection)
 
 

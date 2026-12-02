@@ -327,22 +327,6 @@ def cmd_backup(args) -> None:
           + (f"; removed {len(old)} older" if old else ""))
 
 
-def cmd_db(args) -> None:
-    """pointman core db migrate-to-postgres URL: the board's SQLite file into Postgres (docs/dev/postgres.md).
-    It reads a snapshot of the file and never writes to it; the server can keep running, but posts
-    made after the snapshot aren't copied, so stop it first for the real move."""
-    from .server import pgcopy
-
-    path = _data_dir(args) / "board.db"
-    if not path.exists():
-        sys.exit(f"no board at {path}")
-    try:
-        pgcopy.copy_board(path, args.url, replace=args.replace)
-    except RuntimeError as e:
-        sys.exit(f"stopped: {e}")
-    print("Done. Run the server with MB_DATABASE_URL set to that URL to use it.")
-
-
 def cmd_storage(args) -> None:
     """Copy local blobs into the S3 bucket set in the environment (after moving
     the data folder to the server and switching MB_STORAGE to s3), or
@@ -572,15 +556,6 @@ def main(argv: list[str] | None = None) -> None:
     bk.add_argument("--dumps", default="/backups", help="where pg-backup writes them (default /backups)")
     bk.add_argument("--keep", type=int, default=60, help="how many dumps the bucket keeps (60: 15 days)")
     bk.set_defaults(func=cmd_backup)
-
-    dbp = cosub.add_parser("db", help="the database: copy a SQLite board into Postgres")
-    dsub = dbp.add_subparsers(dest="action", required=True)
-    dm = dsub.add_parser("migrate-to-postgres", help="copy this board (its SQLite file) into an empty Postgres "
-                                                     "database, ids and all, and check every row")
-    dm.add_argument("url", help="postgresql://user:password@host/dbname")
-    dm.add_argument("--data", help="the data folder with board.db (default: the server's)")
-    dm.add_argument("--replace", action="store_true", help="empty the Postgres database first")
-    dbp.set_defaults(func=cmd_db)
 
     so = cosub.add_parser("storage", help="blob storage: stats, or copy local blobs to S3")
     so.add_argument("action", choices=["stats", "push-s3", "verify"])

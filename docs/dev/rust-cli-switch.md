@@ -11,7 +11,7 @@ node, the Python node retired) is shipwright's MB-283. This is the command line'
 - The Rust binary (`node/`, clap) already does `post`, `health`, `nodes`, `machine`, `member`,
   `secrets run`, `list --all` (`integrations`), `mcp` (to the node's socket), `node run|allow|status|restart`.
   Every other verb passes through to the Python CLI (`cli::python`, `Cmd::Other`).
-- Core's own verbs (`core serve|token|backup|db|storage|setup-local`, `serve`) run inside core's image,
+- Core's own verbs (`core serve|token|backup|storage|setup-local`, `serve`) run inside core's image,
   which is Python. They stay Python and never move.
 
 ## The order

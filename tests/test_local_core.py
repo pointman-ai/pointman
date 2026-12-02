@@ -99,3 +99,10 @@ def test_a_core_on_its_database_url_stops_nothing_and_needs_no_pgserver(monkeypa
     monkeypatch.setitem(sys.modules, "psutil", None)            # as in hosted core's image: importing it fails
     monkeypatch.setitem(sys.modules, "pgserver", None)
     db.stop_embedded()
+
+
+def test_core_refuses_to_start_beside_a_sqlite_board_postgres_lacks(tmp_path):
+    """An old board still in board.db, with no board in Postgres, stops core rather than starting it empty."""
+    (tmp_path / "board.db").write_bytes(b"SQLite format 3\x00")
+    with pytest.raises(SystemExit, match="is a SQLite board and Postgres has none: start core c06e7fb7"):
+        create_app(tmp_path)
