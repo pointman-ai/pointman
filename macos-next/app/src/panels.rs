@@ -2487,7 +2487,7 @@ impl Root {
         title: String,
         symbol: &'static str,
         cx: &mut Context<Self>,
-    ) -> impl Fn(&PanelDrag, gpui::Point<gpui::Pixels>, &mut Window, &mut App) -> Entity<PanelDragView> + 'static {
+    ) -> impl Fn(&PanelDrag, gpui::Point<gpui::Pixels>, &mut Window, &mut gpui::App) -> Entity<PanelDragView> + 'static {
         let me = cx.entity().downgrade();
         move |_, _, _, cx| {
             let lifted = title.clone();
