@@ -46,6 +46,7 @@ MB_OWNER = "the Rust core's: the board's owner's handle, as Python's core's, for
 POINTMAN_APNS_KEY = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the APNs key file, read for CreatePushToken's `enabled`"
 POINTMAN_APNS_KEY_ID = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the APNs key's id, for CreatePushToken's `enabled`"
 POINTMAN_APNS_TEAM_ID = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the Apple team id, for CreatePushToken's `enabled`"
+MB_DOCS_REPO = "the Rust core's: the repo whose docs PublishDocs publishes, as Python's core's (pointman-ai/pointman)"
 
 # ------------------------------------------------------------------------------------------- agent.toml
 
