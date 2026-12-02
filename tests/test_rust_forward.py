@@ -101,6 +101,7 @@ def test_an_agents_job_is_its_own_on_either_core(env, tmp_path, monkeypatch):  #
     (httpx.ReadTimeout("slow"), 0),                        # it may have made it: the tool's error, never a second
     (httpx.RemoteProtocolError("cut"), 0),
     (httpx.Response(500, json={"error": {"code": "internal", "message": "it broke"}}), 0),
+    (httpx.Response(409, json={"error": {"code": "to_python", "message": "not here"}}), 1),  # it did nothing, says so
 ])
 def test_a_create_is_never_made_twice(env, tmp_path, monkeypatch, caplog, fails, made):  # noqa: F811
     """Only a call the Rust core never got (or says it did nothing with: 409) runs here too (rule 5). Either way the
