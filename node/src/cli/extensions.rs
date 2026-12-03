@@ -1428,7 +1428,9 @@ pub(crate) fn installed_ids() -> Vec<String> {
 /// every kind with a process the same way, Resolve's and MCP servers too (there's no built-in bridge since
 /// the Python node went, MB-283).
 pub(crate) fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
-    if got.guidance_only() {
+    if got.configuration() {
+        "its page is in Settings now"
+    } else if got.guidance_only() {
         "every agent on this node gets it from its next wake"
     } else if got.agent.is_some() {
         "agents spawned from it here get its persona: /spawn <name> --profile <profile> in a channel"
@@ -2424,7 +2426,9 @@ fn installed_list(here: &Here) -> Vec<Row> {
             });
             continue;
         };
-        let kind = if m.guidance_only() {
+        let kind = if m.configuration() {
+            "configuration"
+        } else if m.guidance_only() {
             "behavior"
         } else if m.agent.is_some() {
             "agent"

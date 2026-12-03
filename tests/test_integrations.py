@@ -126,6 +126,28 @@ def test_behaviours_run_on_nodes_for_the_agents_they_are_on_for(env):  # noqa: F
     assert terse()["state"] == "STATE_READY" and terse()["agents"] == ["scene"]
 
 
+def test_a_configuration_is_ready_once_a_node_has_it(env):  # noqa: F811
+    """EXT-211: only settings and a Settings page (Ambient); a [behavior] beside them still adds its guidance."""
+    c, mac = env["client"], env["mac"]
+    james = app_token(env["data"], "james", "iPhone")
+    page = ('\n[settings]\ntype = "object"\n[settings.properties.movie]\ntype = "string"\n\n'
+            '[settings_page]\nkeys = ["movie"]\n')
+    for ext, extra in {"ambient": '\n[behavior]\n', "plain": ""}.items():
+        put_in_catalogue(env["data"] / "board.db", {"SKILL.md": "Hi.\n", "extension.toml": (
+            f'[extension]\nid = "{ext}"\nname = "{ext}"\nversion = "0.1.0"\npublisher = "aurelio"\n'
+            f'summary = "A movie."\n{extra}{page}')})
+    before = listed(c, james)
+    assert [before[e].get("adds") for e in ("ambient", "plain")] == [["ADDS_GUIDANCE"], None]
+    for e in ("ambient", "plain"):
+        assert (before[e]["kind"], before[e]["runsIn"], before[e]["state"]) == (
+            "KIND_CONFIGURATION", "RUNS_IN_NODE", "STATE_AVAILABLE")
+    info = {"hostname": "studio", "extensions": [{"id": e, "version": "0.1.0", "state": "installed"}
+                                                 for e in ("ambient", "plain")]}
+    c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
+    now = listed(c, james)
+    assert [now[e]["state"] for e in ("ambient", "plain")] == ["STATE_READY"] * 2     # no agent has it on
+
+
 def test_an_extension_without_a_sign_in_of_its_own(env, monkeypatch):  # noqa: F811
     from messageboard.server import ext_scope
     from messageboard.server.v1 import extensions as routes

@@ -55,7 +55,7 @@ def test_the_catalogue_and_the_workspaces_list(catalogue):
     assert c.get("/v1/packages/Not_An_Id/versions", headers=james).status_code == 422
 
     listed = extensions(c, scene)
-    assert listed["terse"]["kind"] == "KIND_BEHAVIOUR" and listed["terse"]["state"] == "STATE_AVAILABLE"
+    assert listed["terse"]["kind"] == "KIND_CONFIGURATION" and listed["terse"]["state"] == "STATE_AVAILABLE"
     assert listed["terse"]["adds"] == ["ADDS_GUIDANCE"] and listed["terse"]["runsIn"] == "RUNS_IN_NODE"
     assert listed["terse"]["settingsPage"] == {"title": "Terse", "keys": ["app.panes.opacity", "style"]}  # EXT-190
     assert "settingsPage" not in listed["sheep"]

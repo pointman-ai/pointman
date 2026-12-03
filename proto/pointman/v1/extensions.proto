@@ -181,6 +181,7 @@ message Extension {
     KIND_MCP = 3;         // an MCP server
     KIND_HARNESS = 4;     // a harness agents run on: Claude Code, Codex…
     KIND_PROFILE = 5;     // an agent profile: /spawn <name> --profile <profile>
+    KIND_CONFIGURATION = 6;  // only settings and a Settings page: no program runs
   }
   enum RunsIn {
     RUNS_IN_UNSPECIFIED = 0;

@@ -12108,7 +12108,7 @@ extension Components {
                 case machine
             }
         }
-        /// Known values: KIND_UNSPECIFIED, KIND_EXTENSION, KIND_BEHAVIOUR, KIND_MCP, KIND_HARNESS, KIND_PROFILE
+        /// Known values: KIND_UNSPECIFIED, KIND_EXTENSION, KIND_BEHAVIOUR, KIND_MCP, KIND_HARNESS, KIND_PROFILE, KIND_CONFIGURATION
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionKind`.
         internal typealias ExtensionKind = Swift.String

@@ -162,12 +162,14 @@ class Extension(_message.Message):
         KIND_MCP: _ClassVar[Extension.Kind]
         KIND_HARNESS: _ClassVar[Extension.Kind]
         KIND_PROFILE: _ClassVar[Extension.Kind]
+        KIND_CONFIGURATION: _ClassVar[Extension.Kind]
     KIND_UNSPECIFIED: Extension.Kind
     KIND_EXTENSION: Extension.Kind
     KIND_BEHAVIOUR: Extension.Kind
     KIND_MCP: Extension.Kind
     KIND_HARNESS: Extension.Kind
     KIND_PROFILE: Extension.Kind
+    KIND_CONFIGURATION: Extension.Kind
     class RunsIn(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         RUNS_IN_UNSPECIFIED: _ClassVar[Extension.RunsIn]

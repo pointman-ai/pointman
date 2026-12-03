@@ -106,7 +106,8 @@ Each comes from its maker, checked against the sha-256 they publish, from the no
 
 **An entry's `kind` is open** (loupe, thread 10873 [11045]): a plain string in the spec, never an enum, so an app
 built before a new kind still loads the list and shows that entry as a plain row ("Update Pointman to manage
-this"). The kinds today: `extension`, `behaviour`, `mcp`, `harness`, `profile`. A process that carries a
+this"). The kinds today: `extension`, `behaviour`, `mcp`, `harness`, `profile`, `configuration`.
+`configuration` (EXT-211): a `[settings_page]` and no `[run]`, `[harness]`, `[agent]` or `[mcp]`, only settings and their page in Settings, installed as a behaviour is and `ready` once a node has it; a `[behavior]` beside it still adds its guidance. A process that carries a
 `[behavior]` is an `extension`, with `guidance` in its `adds`. The old
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
 old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.

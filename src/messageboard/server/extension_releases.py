@@ -363,8 +363,8 @@ def fetch(installation: int | None, repo: str, tag: str | None = None) -> Releas
         raise ReleaseError(f"{repo}'s release {tag} has version {got.extension.version} in its extension.toml: "
                            "the tag and the version must match")
     if got.service:
-        raise ReleaseError(f"{ext} has no [run], [behavior], [harness] or [agent], so there's nothing for a node "
-                           "to run")
+        raise ReleaseError(f"{ext} has no [run], [behavior], [harness], [agent] or [settings_page], so there's "
+                           "nothing for a node to run")
     packages = _builds(installation, repo, tag, assets, got, files) if got.binary else {"": pack(files)}
     rel = Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages,
                   avatar=_avatar(repo, tag, got, files))
