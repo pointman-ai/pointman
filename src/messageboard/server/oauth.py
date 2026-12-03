@@ -33,7 +33,7 @@ import threading
 from urllib.parse import urlsplit
 
 from ..typed import jobparams
-from . import audit, board, db, ext_scope, finishes, mcp_servers, names, vault
+from . import audit, board, db, ext_scope, finishes, mcp_servers, names, text_refs, vault
 
 log = logging.getLogger("messageboard.oauth")
 
@@ -161,10 +161,20 @@ def came_back(conn, state: str, code: str, iss: str | None = None) -> dict:
     if not code:
         raise OAuthError("the sign-in came back without a code")
     conn.execute("UPDATE oauth_states SET used_at = ? WHERE state_hash = ?", (db.now(), row["state_hash"]))
+    text_refs.touch(conn, "sign_in", str(row["id"]))       # finishing, on the posts that name it (MB-1056)
     person = board.member(conn, row["person_id"])["handle"]
     return {"extension": row["extension"], "machine": row["machine"], "person": person,
             "token": finishes.hold(finishes.MCP, state, code, iss, extension=row["extension"], label=None,
                                    person=person)}
+
+
+def refused(conn, state: str, why: str) -> None:
+    """The provider sent the browser back with an error (the person cancelled, say): the sign-in is over, saying why
+    (MB-1056: its card says so). Nothing for a state that isn't one, or is used."""
+    got = conn.execute("""UPDATE oauth_states SET used_at = ?, error = ? WHERE state_hash = ? AND used_at IS NULL
+                          RETURNING id""", (db.now(), (why or "")[:300], _hash(state or ""))).fetchone()
+    if got is not None:
+        text_refs.touch(conn, "sign_in", str(got[0]))
 
 
 def finish(conn, state: str, code: str, iss: str | None, member_id: int) -> dict:
@@ -184,6 +194,7 @@ def finish(conn, state: str, code: str, iss: str | None, member_id: int) -> dict
                         person["handle"], person["id"], names.known_machine(conn, row["machine"]),
                         audit.workspace_of(conn, person["id"]), t, t)).fetchone()[0]
     conn.execute("UPDATE oauth_states SET request_id = ? WHERE state_hash = ?", (rid, row["state_hash"]))
+    text_refs.touch(conn, "sign_in", str(row["id"]))
     with _lock:
         for k, v in list(_codes.items()):
             if v[2] < t:
@@ -258,7 +269,9 @@ def new_tokens(conn, *, extension: str, person_id: int, machine: str, state: str
     if had != machine:            # (after the store: a first sign-in's item has its number from it)
         _hand_to(conn, name, machine, had)
     if signing is not None:
-        conn.execute("UPDATE oauth_states SET secret_id = ? WHERE state_hash = ?", (sid, signing))
+        got = conn.execute("UPDATE oauth_states SET secret_id = ? WHERE state_hash = ? RETURNING id",
+                           (sid, signing)).fetchone()
+        text_refs.touch(conn, "sign_in", str(got[0]))      # done (MB-1056)
     return sid
 
 

@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from ...extensions import manifest
 from ...typed import jobparams
-from .. import (agent_extensions, audit, dependencies, ext_scope, extension_releases, github, github_app,
+from .. import (agent_extensions, audit, board, dependencies, ext_scope, extension_releases, github, github_app,
                mcp_servers, names, node_binding, oauth, robots, sessions, sign_ins, upgrades, vault)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
@@ -705,10 +705,14 @@ def _account_sign_in(c, w: Workspace, p, ext: str, body: ExtensionSignInStart) -
     if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
         raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines) so the value "
                                         "has somewhere to be sealed")
+    if body.channel is not None:
+        ch = c.execute("SELECT * FROM channels WHERE id = ? AND workspace_id = ?", (body.channel, w.id)).fetchone()
+        if ch is None or not board.may_post_in(c, ch, p.member_id):
+            raise ApiError(404, "not_found", "channel: one of this workspace's that you can post in")
     try:
         with core_db.transaction(c):
             sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(machines[0]),
-                                 body.start)
+                                 body.start, body.channel)
     except sign_ins.SignInError as e:
         raise sign_in_error(e) from None
     return sign_in_out(c, sign_ins.row(c, sid))

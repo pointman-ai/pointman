@@ -1513,6 +1513,8 @@ class ExtensionSignInStart(BaseModel):
     start: str | None = Field(None, max_length=2048, pattern=r"^https://",
                               description="where its sign-in starts (EXT-156): the https page the person typed in "
                                           "the form's Sign-in page row, which the extension opens")
+    channel: int | None = Field(None, ge=1, description="with `form`: the channel it was started in, where a post, "
+                                                        "as you, names it once it's done (MB-1056)")
 
 
 class ExtensionSignInOut(BaseModel):

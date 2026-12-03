@@ -25,7 +25,8 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import (approvals, audit, board, devices, ext_commands, ext_vault, extension_releases, finishes, names,
-                node_binding, oauth, person_config, secret_access, secret_requests, sessions, sign_ins, terminals, vault)
+                node_binding, oauth, person_config, secret_access, secret_requests, sessions, sign_in_cards, sign_ins,
+                terminals, vault)
 from .. import db as core_db
 from ..names import JOBS
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
@@ -568,7 +569,16 @@ def sign_in_error(e: sign_ins.SignInError) -> ApiError:
 @router.get("/workspaces/{ws}/sign-ins/{sign_in}", response_model=ExtensionSignInOut, tags=["secrets"])
 def get_sign_in(sign_in: str, w: Workspace = Depends(workspace), p=Depends(actor),
                 c: sqlite3.Connection = Depends(conn)):
-    """Where a sign-in you started is: starting, code (open `url`), storing, done or failed."""
+    """Where a sign-in you started is: starting, code (open `url`), storing, done or failed. An MCP server's (MB-1056:
+    sgn_N names either kind) is waiting, storing, done or failed."""
+    n = decode("sign_in", sign_in)
+    if sign_ins.row(c, n) is None and (got := sign_in_cards.load(c, w.id, [n]).get(str(n))) is not None \
+            and got["person"] == p.member_id:
+        job = c.execute("SELECT request_id FROM oauth_states WHERE id = ?", (n,)).fetchone()[0]
+        return ExtensionSignInOut(id=encode("sign_in", n), job=encode("job", job) if job else None,
+                                  state={"finishing": "storing", "expired": "failed"}.get(got["state"], got["state"]),
+                                  waits=got["state"] == "waiting",
+                                  error=got["error"] or ("It expired." if got["state"] == "expired" else None))
     return sign_in_out(c, _my_sign_in(c, w, p, sign_in))
 
 
