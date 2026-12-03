@@ -5,6 +5,7 @@
 // an error is the rare path, and its body is built once: not worth a box on every Result
 #![allow(clippy::result_large_err)]
 
+pub mod agents;
 pub mod at_work;
 pub mod auditlog;
 pub mod auth;
@@ -17,12 +18,15 @@ pub mod extensions;
 pub mod files;
 pub mod groups;
 pub mod health;
+pub mod items;
 pub mod jobs;
 pub mod launch;
 pub mod linked;
 pub mod machines;
 pub mod me;
 pub mod members;
+pub mod panes;
+pub mod projects;
 pub mod py;
 mod python;
 pub mod refs;
@@ -120,6 +124,10 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("TelemetryLayoutService", "UpdateTelemetryLayout", |c, r| Box::pin(usage::update_telemetry_layout(c, r))),
     ("TelemetryEventService", "ListTelemetryEvents", |c, r| Box::pin(usage::list_telemetry_events(c, r))),
     ("AuditEventService", "ListAuditEvents", |c, r| Box::pin(auditlog::list_audit_events(c, r))),
+    // batch 3: reads
+    ("AgentService", "ListAgents", |c, r| Box::pin(agents::list_agents(c, r))),
+    ("PaneLayoutService", "GetPaneLayout", |c, r| Box::pin(panes::get_pane_layout(c, r))),
+    ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
     ("LaunchService", "GetLaunch", launch::get_launch),
 ];
@@ -335,6 +343,26 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &["workspace_id", "member_id", "device", "app", "build", "name", "ms", "origin", "detail", "at", "received_at"],
     ),
     ("telemetry_layouts", &["id", "panels", "updated_at", "updated_by"]),
+    // batch 3: reads (agents.rs, panes.rs)
+    ("members", &["description", "wake", "session_id"]),
+    ("agent_settings", &["folder", "model", "mcp", "resident", "limits", "mcp_servers", "permissions", "notes"]),
+    ("agent_settings", &["voice", "voice_speed", "source", "updated_at", "updated_by"]),
+    ("layouts", &["member_id", "workspace_id", "version", "layout", "updated_at", "updated_by", "device_id"]),
+    ("layouts", &["unclaimed"]),
+    ("devices", &["share_panes"]),
+    // ProjectService.ListProjects (projects.rs)
+    ("items", &["kind", "body", "outcome", "held", "owner_id", "lead_id", "parent_id", "project_id", "channel_id"]),
+    ("items", &["team", "goal", "priority", "start", "target", "deadline", "why", "appetite", "hill", "labels"]),
+    ("items", &["done_when", "extra", "rank", "auto", "revision", "created_at", "updated_at", "closed_at"]),
+    ("project_sources", &["item_id", "extension", "open", "target"]),
+    ("item_people", &["item_id", "role", "member_id"]),
+    ("item_links", &["id", "item_id", "kind", "target_id", "url"]),
+    ("item_moves", &["id", "from_category", "to_category", "undone_at", "undo_of", "to_ref"]),
+    ("post_tasks", &["post_id", "item_id"]),
+    ("text_refs", &["owner", "owner_id", "field", "start", "stop", "kind", "target", "written"]),
+    ("kinds", &["workspace_id", "name", "spec"]),
+    ("messages", &["item_id"]),
+    ("channels", &["archived_at"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
 ];

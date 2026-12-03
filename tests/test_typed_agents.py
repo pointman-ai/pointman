@@ -49,6 +49,28 @@ def test_an_agent_through_the_typed_routes(env):  # noqa: F811
     assert r.json()["agent"]["permissions"] == ["Bash(pwd)"]
 
 
+@pytest.mark.both_cores     # ListAgents: the Rust core answers it too; GetAgent is Python's
+def test_the_agents_list_pages_each_agent_as_get_agent_has_it(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    names.machine_number(db.connect(env["data"] / "board.db"), "studio")
+    ok(c.post(f"{NEXT}/agents/scene:register", headers=james,
+              json={"machine": {"name": "studio"}, "folder": "/work/scene", "harness": {"id": "codex"}}))
+    ok(c.patch(f"{NEXT}/agents/scene", headers=james, json={"changes": {
+        "notes": "Brief.", "voiceSpeed": 1.5, "limits": {"maxDuration": "90.5s", "maxBudgetUsd": 2.5, "maxRunsPerHour": 3}}}))
+    for who in (james, env["scene"], env["mac"]):       # a person's token, an agent's and a node's
+        listed, after = [], None
+        while True:
+            got = ok(c.get(f"{NEXT}/agents", params={"limit": 1, **({"after": after} if after else {})}, headers=who))
+            for a in got["agents"]:
+                one = ok(c.get(f"{NEXT}/agents/{a['id']}", headers=who))
+                assert (a, got["linked"]) == (one["agent"], one["linked"])
+            listed += [a["handle"] for a in got["agents"]]
+            if not (after := got.get("page", {}).get("next")):
+                break
+        assert listed == ["editor", "mac", "scene"]
+    assert c.get(f"{NEXT}/agents", params={"after": "nobody"}, headers=james).status_code == 400
+
+
 def test_what_an_agent_update_refuses(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     r = c.patch(f"{NEXT}/agents/scene", headers=scene, json={"changes": {"notes": "Mine now"}})
