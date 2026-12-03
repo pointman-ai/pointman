@@ -58,6 +58,13 @@ impl PostCtx {
         }
     }
 
+    /// A member's picture on this Mac, for their face; None: they have none (their initials), or it's on its way (the
+    /// board fetches it the first time it's asked, then the posts are drawn again).
+    pub fn member_picture(&self, id: &str) -> Option<PathBuf> {
+        let m = self.linked.members.iter().find(|m| m.id == id)?;
+        next_board::files::member_picture(&*self.board.borrow(), m.avatar_url.as_deref())
+    }
+
     /// Its picture's width and height in pixels, as its rendition says (for a tile's shape before it's drawn).
     pub fn picture_size(&self, file: &str, version: Option<&str>) -> Option<(u32, u32)> {
         let r = self.picture_rendition(file, version)?;
@@ -124,6 +131,25 @@ mod tests {
         }
         // the fixture's own pictures still come from its bytes, as before (stills don't change)
         assert!(matches!(ctx.picture("file_3711", None, TILE_PX), Picture::Image(_)));
+    }
+
+    /// A member with a picture (`avatar_url`) has it fetched for their face, by the sha in its link; one without has
+    /// none, and nothing is asked (their initials).
+    #[test]
+    fn a_members_face_asks_for_their_picture() {
+        let fixture = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        let log = fixture.borrow_mut().log_media();
+        let mut ctx = PostCtx::new(fixture, "ch_30003");
+        let mut m: next_board::pb::MemberSummary = Default::default();
+        m.id = "mem_9901".into();
+        ctx.linked.members.push(m.clone());
+        assert_eq!(ctx.member_picture("mem_9901"), None);
+        assert!(log.lock().unwrap().is_empty(), "no picture: nothing asked");
+        m.id = "mem_9902".into();
+        m.avatar_url = Some("/media/ab12/avatar.webp?v=3".into());
+        ctx.linked.members.push(m);
+        ctx.member_picture("mem_9902");
+        assert_eq!(*log.lock().unwrap(), vec![("ab12".to_string(), None)], "its original, by the sha in its link");
     }
 
     /// The version a post attached is the one whose picture it draws; a file with no picture has none to draw.

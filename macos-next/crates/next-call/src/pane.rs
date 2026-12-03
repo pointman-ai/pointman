@@ -171,6 +171,8 @@ pub struct Face {
     /// your own mic off (only yours shows)
     pub muted: bool,
     pub busy: Option<Busy>,
+    /// their picture on this Mac; None: their initials
+    pub picture: Option<std::path::PathBuf>,
 }
 
 /// What the panel looks at, read once a draw.
@@ -183,6 +185,8 @@ pub struct Look {
     /// your handle
     pub me: String,
     pub members: Vec<pb::Member>,
+    /// the pictures of those the call names and yours, by handle (calls::pictures)
+    pub pictures: HashMap<String, std::path::PathBuf>,
 }
 
 impl Look {
@@ -191,7 +195,9 @@ impl Look {
         let b = board.borrow();
         let store = b.calls().unwrap_or_default();
         let feed = b.call_feed(call);
-        let look = Look { call: store.call(call).cloned(), feed: feed.as_ref().map(|f| f.now()), me: b.me(), members: b.members(), store };
+        let (me, members) = (b.me(), b.members());
+        let pictures = store.call(call).map(|c| calls::pictures(&*b, c, &members, &me)).unwrap_or_default();
+        let look = Look { call: store.call(call).cloned(), feed: feed.as_ref().map(|f| f.now()), me, members, pictures, store };
         (look, feed)
     }
 
@@ -233,7 +239,7 @@ impl Look {
         let (muted, hand) = self.feed.as_ref().map(|f| (f.muted, f.hand)).unwrap_or_default();
         let mut out: Vec<Face> = vec![];
         if !ended && !room.iter().any(|m| m.handle == self.me) && !self.me.is_empty() {
-            out.push(Face { handle: self.me.clone(), name: "You".into(), me: true, agent: false, speaking: false, hand, muted, busy: None });
+            out.push(Face { handle: self.me.clone(), name: "You".into(), me: true, agent: false, speaking: false, hand, muted, busy: None, picture: self.pictures.get(&self.me).cloned() });
         }
         for m in room {
             let me = m.handle == self.me;
@@ -246,6 +252,7 @@ impl Look {
                 hand: if me { hand } else { m.hand },
                 muted: me && muted,
                 busy: None,
+                picture: self.pictures.get(&m.handle).cloned(),
             });
         }
         if let Some(c) = &self.call {
@@ -258,7 +265,7 @@ impl Look {
                 let stopping = self.store.forced().contains(&agent);
                 let forceable = w.run.as_option().is_some() && !stopping;
                 let words = calls::busy_words(w, stopping, None);
-                out.push(Face { name: self.name(&handle), handle, me: false, agent: true, speaking: false, hand: false, muted: false, busy: Some(Busy { agent, words, forceable }) });
+                out.push(Face { name: self.name(&handle), picture: self.pictures.get(&handle).cloned(), handle, me: false, agent: true, speaking: false, hand: false, muted: false, busy: Some(Busy { agent, words, forceable }) });
             }
         }
         out
@@ -1085,7 +1092,10 @@ impl CallView {
             .justify_center()
             .bg(alpha(p.accent, Fill::CHIP))
             .typed(TypeStyle::Title3, p)
-            .child(initials(&f.name));
+            .child(match &f.picture {
+                Some(path) => gpui::img(path.clone()).size_full().rounded_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                None => initials(&f.name).into_any_element(),
+            });
         if let Some((c, w)) = ring {
             disc = disc.border(pt(w)).border_color(c);
         }

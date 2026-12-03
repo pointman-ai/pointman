@@ -932,6 +932,9 @@ impl ReplyBox {
         let picked = alpha(p.highlight, 0.18);
         let caption = |text: String| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text);
         let mut list = div().flex().flex_col().when(!commands, |d| d.p(pt(4.)));
+        let board = self.board.borrow();
+        let members = if people { board.members() } else { vec![] };
+        let picture = |h: &str| members.iter().find(|m| m.handle == h).and_then(|m| next_board::files::member_picture(&*board, m.avatar_url.as_deref()));
         for (ix, s) in self.shown.iter().enumerate() {
             // "Robots", over the first of them (MessageViews.swift:1682)
             if Some(ix) == first_robot {
@@ -970,7 +973,7 @@ impl ReplyBox {
                     .min_h(pt(32.))
                     .rounded(pt(Radius::CHIP))
                     .when(!s.active && s.kind != Kind::Person && ix != hi, |d| d.opacity(0.55))
-                    .child(next_posts::post::face(&s.insert, &s.name, s.kind == Kind::Agent, 22., p))
+                    .child(next_posts::post::face_with(&s.insert, &s.name, s.kind == Kind::Agent, picture(&s.insert), 22., p))
                     .child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::SEMIBOLD).child(s.label()))
                     .when(s.active, |d| {
                         d.child(

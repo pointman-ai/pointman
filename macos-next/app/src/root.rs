@@ -342,6 +342,8 @@ pub struct Root {
     footer: (bool, bool),
     /// you, for the footer's avatar: your name on the board (else your handle) and your handle
     me: Option<(String, String)>,
+    /// each DM's face (its picture on this Mac, and whether it's an agent's) by its channel, and yours under "" (sidebar::pictures)
+    pictures: std::collections::HashMap<String, (Option<std::path::PathBuf>, bool)>,
     /// the page Settings was last asked for from here (your avatar asks for the Account), kept before its window opens:
     /// a unit test's window can't open Settings (no platform window for its accessibility), so the tests read this
     pub(crate) settings_asked: Option<next_settings::pages::Page>,
@@ -539,6 +541,7 @@ impl Root {
             banner_problem: None,
             footer: (false, true),
             me: None,
+            pictures: Default::default(),
             settings_asked: None,
             refs: None,
             refs_deferred: None,
@@ -625,6 +628,7 @@ impl Root {
             let name = if m.name.is_empty() { m.handle.clone() } else { m.name.clone() };
             (name, m.handle)
         });
+        self.pictures = sidebar::pictures(&*b);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
         drop(b);
     }
@@ -2175,9 +2179,9 @@ impl Root {
     }
 
     /// A row's mark in its 18 pt column: a project's key in its tile (ProjectBoard.swift ProjectKey), a DM's avatar
-    /// (AvatarFace: the highlight's circle with their initials in the sky's colour; Next has no pictures yet), else its SF
+    /// (AvatarFace: their picture, else the highlight's circle with their initials in the sky's colour), else its SF
     /// Symbol, a channel's quiet (`.secondary`), the rest in the text's colour as a sidebar Label's.
-    fn side_mark(p: &next_theme::Palette, icon: &str, title: &str, project: bool) -> AnyElement {
+    fn side_mark(p: &next_theme::Palette, icon: &str, title: &str, project: bool, face: Option<&(Option<std::path::PathBuf>, bool)>) -> AnyElement {
         let size = Shell::SIDEBAR_ICON;
         if project {
             // its hue from its key, so it's the same everywhere (ProjectKey.tint: HSB 0.55, 0.75, as HSL here)
@@ -2201,21 +2205,8 @@ impl Root {
                 .into_any_element();
         }
         if icon == "@" {
-            let initials: String = title.split_whitespace().take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
-            let initials = if initials.is_empty() { "?".to_string() } else { initials };
-            return div()
-                .size(pt(size))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(p.highlight)
-                .text_color(p.top)
-                .font_family(next_theme::tokens::SANS)
-                .text_size(pt(size * 0.38))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(initials)
-                .into_any_element();
+            let (picture, agent) = face.cloned().unwrap_or_default();
+            return next_posts::post::face_with(title, title, agent, picture, size, p).into_any_element();
         }
         let color = if icon == sidebar::CHANNEL_ICON { p.dim } else { p.text };
         next_theme::icon(icon.to_string()).size(TypeStyle::Body.size()).color(color).into_any_element()
@@ -2328,7 +2319,8 @@ impl Root {
                 .child(chevron(*folded))
                 .into_any_element(),
             Row::Item { place, title, badge, tone, icon, indent, new, mentions } => {
-                let mark = Self::side_mark(&p, icon, title, matches!(place, Place::Project(_)));
+                let face = if let Place::Channel(c) = place { self.pictures.get(c) } else { None };
+                let mark = Self::side_mark(&p, icon, title, matches!(place, Place::Project(_)), face);
                 // a channel's or DM's row starts further left than a `Label`'s (SidebarChannelRow)
                 let lead = if matches!(place, Place::Channel(_)) { Shell::CHANNEL_LEAD } else { Shell::LABEL_LEAD };
                 let count = badge.map(|n| Self::side_badge(&p, n, *tone, *mentions));
@@ -2360,7 +2352,7 @@ impl Root {
             }
             Row::Panel { title, badge, tone, icon, .. } => {
                 let count = badge.map(|n| Self::side_badge(&p, n, *tone, 0).into_any_element());
-                Self::side_item(base, &p, title, count, Self::side_mark(&p, icon, title, false), Shell::LABEL_LEAD, 0, None)
+                Self::side_item(base, &p, title, count, Self::side_mark(&p, icon, title, false, None), Shell::LABEL_LEAD, 0, None)
             }
         }
     }
@@ -2407,7 +2399,7 @@ impl Root {
                         .flex_none()
                         .cursor_pointer()
                         .child(track(&self.rects, A_SIDE_ME))
-                        .child(Self::side_mark(&p, "@", name, false))
+                        .child(Self::side_mark(&p, "@", name, false, self.pictures.get("")))
                         .on_click(cx.listener(|r, _, _, cx| r.open_account(cx))),
                 )
             })

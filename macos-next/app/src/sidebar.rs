@@ -3,7 +3,7 @@
 //! Machines, Telemetry, Projects (each project, folding) and Board (MB-821: your groups, folding, with their channels,
 //! Channels for those in none, Direct messages, and Browse channels). A pure model: the view draws it, the keys and the accessibility tree read it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use next_board::sidebar_groups as sg;
 use next_board::{Board, Channel, ListLoad, is_dm, title};
@@ -282,11 +282,24 @@ fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
 /// the other member by the board's name for them ("James Briggs", so the face reads JB), found by handle, else by id;
 /// the channel's own title while the board doesn't know them.
 fn dm_title(c: &Channel, me: &str, people: &[next_board::Member]) -> String {
-    let other = c.members.iter().find(|m| m.name != me && m.id != me).or(c.members.first());
-    let known = other.and_then(|r| {
-        people.iter().find(|m| !r.name.is_empty() && m.handle == r.name).or_else(|| people.iter().find(|m| !r.id.is_empty() && m.id == r.id))
-    });
-    known.map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| title(c))
+    dm_member(c, me, people).map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| title(c))
+}
+
+/// a DM's other member, as the board knows them
+fn dm_member<'a>(c: &Channel, me: &str, people: &'a [next_board::Member]) -> Option<&'a next_board::Member> {
+    let r = c.members.iter().find(|m| m.name != me && m.id != me).or(c.members.first())?;
+    people.iter().find(|m| !r.name.is_empty() && m.handle == r.name).or_else(|| people.iter().find(|m| !r.id.is_empty() && m.id == r.id))
+}
+
+/// Each DM's face by its channel's id: its other member's picture on this Mac (None: their initials, or it's on its
+/// way: the board fetches it the first time it's asked) and whether they're an agent (a rounded square, as in posts).
+/// Last, under "", yours. Read with the rows (`Root::refresh_rows`), never in a draw.
+pub fn pictures(board: &dyn Board) -> HashMap<String, (Option<std::path::PathBuf>, bool)> {
+    let (me, people) = (board.me(), board.members());
+    let mine = people.iter().find(|m| !me.is_empty() && m.handle == me).map(|m| (String::new(), m));
+    let dms = board.channels().into_iter().filter(|c| is_dm(c)).filter_map(|c| Some((c.id.clone(), dm_member(&c, &me, &people)?)));
+    let agent = |m: &next_board::Member| matches!(m.kind.as_known(), Some(next_board::pb::member::Kind::KIND_AGENT | next_board::pb::member::Kind::KIND_ROBOT));
+    dms.chain(mine).map(|(id, m)| (id, (next_board::files::member_picture(board, m.avatar_url.as_deref()), agent(m)))).collect()
 }
 
 /// This Mac's name among your machines once its node is set up here: agent.toml's top-level `name` (the Mac app's
@@ -596,6 +609,14 @@ mod tests {
         let airlane = b.channels().into_iter().find(|c| c.id == "ch_36001").unwrap();
         assert_eq!(dm_title(&airlane, &b.me(), &b.members()), "Airlane");
         assert_eq!(dm_title(&airlane, &b.me(), &[]), "airlane", "not on the board: the channel's own title");
+    }
+
+    /// A DM with an agent has the agent's rounded square, one with a person their circle (VEL-223).
+    #[test]
+    fn an_agents_dm_has_an_agents_face() {
+        let p = pictures(&FixtureBoard::new());
+        assert_eq!(p.get("ch_36001").map(|f| f.1), Some(true), "airlane");
+        assert_eq!(p.get("ch_35001").map(|f| f.1), Some(false), "james");
     }
 
     #[test]

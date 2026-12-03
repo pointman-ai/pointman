@@ -704,6 +704,16 @@ pub mod show {
     }
 }
 
+
+/// The pictures on this Mac of those a call names (in it, asked in, ever in, who started it) and of `me` (a handle), by
+/// handle, for their faces: only theirs are asked for, not the whole board's.
+pub fn pictures(board: &(impl crate::Board + ?Sized), c: &Call, members: &[pb::Member], me: &str) -> HashMap<String, std::path::PathBuf> {
+    let refs = c.members.iter().filter_map(|m| m.member.as_option()).chain(&c.agents).chain(&c.joined).chain(c.started_by.as_option());
+    let ids: HashSet<&str> = refs.map(|r| r.id.as_str()).collect();
+    let named = members.iter().filter(|m| ids.contains(m.id.as_str()) || (!me.is_empty() && m.handle == me));
+    named.filter_map(|m| Some((m.handle.clone(), crate::files::member_picture(board, m.avatar_url.as_deref())?))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,6 +737,21 @@ mod tests {
         v["endedAt"] = json!("2026-11-12T10:14:10Z");
         v["members"] = json!([]);
         from(v)
+    }
+
+    /// A call's faces ask for the pictures of those it names and yours, never the rest of the board's.
+    #[test]
+    fn a_call_asks_only_for_its_peoples_pictures() {
+        let mut board = crate::FixtureBoard::new();
+        let log = board.log_media();
+        let people: Vec<pb::Member> = ["ana", "bo", "di"]
+            .iter()
+            .enumerate()
+            .map(|(i, h)| from(json!({"id": format!("mem_{i}"), "handle": h, "avatarUrl": format!("/media/{h}/avatar.webp")})))
+            .collect();
+        let got = pictures(&board, &live("call_1", "ch_1", &[("mem_0", false)]), &people, "di");
+        assert!(got.is_empty(), "none on this Mac yet");
+        assert_eq!(log.lock().unwrap().iter().map(|a| a.0.as_str()).collect::<Vec<_>>(), ["ana", "di"]);
     }
 
     /// 2026-11-12T10:06:12Z: 6:12 after the calls here started
