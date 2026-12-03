@@ -204,6 +204,11 @@ pub fn is_profile(e: &Extension) -> bool {
     e.kind.as_known() == Some(pb::extension::Kind::KIND_PROFILE)
 }
 
+/// A configuration with no guidance: only settings, for whole machines, so nothing to give an agent.
+fn is_settings_only(e: &Extension) -> bool {
+    e.kind == pb::extension::Kind::KIND_CONFIGURATION && !e.adds.iter().any(|a| a.as_known() == Some(pb::extension::Adds::ADDS_GUIDANCE))
+}
+
 fn has(e: &Extension, handle: &str) -> bool {
     e.agents.iter().any(|m| m.name.eq_ignore_ascii_case(handle))
 }
@@ -224,12 +229,12 @@ pub fn granted(handle: &str, all: &[Extension]) -> Vec<Extension> {
     sorted(all.iter().filter(|e| has(e, handle) && !is_profile(e)).cloned().collect())
 }
 
-/// Those it could be given: not given yet, not in core (GitHub is everyone's), not a harness or a profile, and a kind
-/// this app knows.
+/// Those it could be given: not given yet, not in core (GitHub is everyone's), not a harness, a profile or a configuration
+/// with no guidance, and a kind this app knows.
 pub fn offered(handle: &str, all: &[Extension]) -> Vec<Extension> {
     sorted(
         all.iter()
-            .filter(|e| !has(e, handle) && !crate::agents_writes::runs_in_core(e) && e.kind.as_known().is_some() && !is_harness(e) && !is_profile(e))
+            .filter(|e| !has(e, handle) && !crate::agents_writes::runs_in_core(e) && e.kind.as_known().is_some() && !is_harness(e) && !is_profile(e) && !is_settings_only(e))
             .cloned()
             .collect(),
     )
@@ -683,6 +688,18 @@ mod tests {
         assert_eq!(limits(after.limits.as_option()), "Stops after 90 min · 12 runs an hour");
         assert_eq!(after.updated_by.as_option().map(|m| m.name.clone()).as_deref(), Some("james"));
         assert_eq!(changes_of(&after, &edit, &harnesses), Ok(None), "the form now matches it");
+    }
+
+    /// A configuration is offered only when it has guidance for agents (Ambient's note); one that's only settings isn't.
+    #[test]
+    fn a_configuration_is_offered_only_with_guidance() {
+        let e = |id: &str, adds: &[&str]| -> Extension {
+            serde_json::from_value(serde_json::json!({"id": id, "kind": "KIND_CONFIGURATION", "adds": adds})).unwrap()
+        };
+        let all = [e("ambient", &["ADDS_GUIDANCE"]), e("theme", &[])];
+        let ids: Vec<String> = offered("velocity", &all).into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["ambient"]);
+        assert_eq!(kind_words(&all[0]), "Configuration");
     }
 
     /// Extensions: what it's been given (not its profile), MCP servers first; what it could be given (not in core, not a

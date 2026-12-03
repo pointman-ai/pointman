@@ -830,6 +830,16 @@ final class ExtensionKindsTests: XCTestCase {
         XCTAssertEqual(Marketplace.path(of: list[0]), "pointman-ai/ambient")
     }
 
+    /// A configuration is offered to an agent only when it has guidance (Ambient's note); one that's only settings isn't.
+    func testAConfigurationIsOfferedOnlyWithGuidance() throws {
+        let list = try extensions("""
+        {"extensions": [
+          {"id": "ambient", "name": "Ambient", "version": "0.2.0", "kind": "KIND_CONFIGURATION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_READY"},
+          {"id": "theme", "name": "Theme", "version": "0.1.0", "kind": "KIND_CONFIGURATION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY"}]}
+        """)
+        XCTAssertEqual(AgentExtensions.offered(to: "loupe", in: list).map(\.id), ["ambient"])
+    }
+
     func testAKindThisAppDoesntKnowDecodesAndTheRestShow() throws {
         let list = try extensions()
         XCTAssertEqual(list.map(\.id), ["linear", "warp", "codex", "gemini", "karpathy"], "every entry decodes")
