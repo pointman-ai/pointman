@@ -10,7 +10,7 @@
 //! GetPaneLayout isn't one of the client's reads: core gives the first device to read it the layout from before
 //! panes went per device (`claim`), so it's held as a write is (guard.rs). With writes held to a thread or none,
 //! there's no layout read: the first `layout.updated` is all there is, and every pane someone opened in it counts as
-//! new (the app doesn't open one it shows already).
+//! new (the app doesn't open one it shows already). Only the front tab is followed, the one Next saves (MB-1065).
 
 use std::sync::Arc;
 
@@ -401,6 +401,20 @@ mod tests {
         assert_eq!(b.take_arranged(), vec![]);
         hear(&b, event(&layout(5, "mem_20805", &[json!({"kind": "channel", "channel": "ch_28818"})])));
         assert_eq!(b.take_arranged(), vec![Arranged::Close { spec: pr.as_object().cloned().unwrap() }]);
+    }
+
+    /// MB-1065: at launch, what an agent added while Next was closed opens, from the front tab only: a back tab's
+    /// agent pages (James's stale tab 0) never come back.
+    #[test]
+    fn a_launch_opens_an_agents_panes_from_the_front_tab_only() {
+        let (stale, fresh) = (page("https://a.test", "spark-pm"), page("https://b.test", "boardsmith"));
+        let l = json!({"version": 9, "updatedBy": {"id": "mem_20805"}, "windows": [{"tab": 1, "tabs": [
+            {"title": "Panes", "root": {"pane": stale}},
+            {"title": "Rust plan", "root": {"pane": fresh.clone()}}]}]});
+        let (_core, url, _) = core(l);
+        let mut b = board(&url, Writes::All);
+        until("the layout read", || held(&b) == Some(9));
+        assert_eq!(b.take_arranged(), vec![Arranged::Open { spec: fresh.as_object().cloned().unwrap(), by: "boardsmith".into() }]);
     }
 
     #[test]

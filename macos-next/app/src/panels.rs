@@ -4486,6 +4486,7 @@ impl Root {
         self.panels.current = saved.current;
         self.panels.sides = saved.sides.clone();
         self.show_tree(&saved.tree, &saved.focused, None, window, cx);
+        self.adopt_kept(&saved.tree, cx);
         if let Some(sides) = &saved.sides {
             self.open_kept_sides(sides, window, cx);
         }
