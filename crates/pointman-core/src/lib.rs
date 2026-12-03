@@ -18,12 +18,14 @@ pub mod extensions;
 pub mod files;
 pub mod groups;
 pub mod health;
+pub mod items;
 pub mod jobs;
 pub mod linked;
 pub mod machines;
 pub mod me;
 pub mod members;
 pub mod panes;
+pub mod projects;
 pub mod py;
 mod python;
 pub mod refs;
@@ -124,6 +126,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 3: reads
     ("AgentService", "ListAgents", |c, r| Box::pin(agents::list_agents(c, r))),
     ("PaneLayoutService", "GetPaneLayout", |c, r| Box::pin(panes::get_pane_layout(c, r))),
+    ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -344,6 +347,19 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("layouts", &["member_id", "workspace_id", "version", "layout", "updated_at", "updated_by", "device_id"]),
     ("layouts", &["unclaimed"]),
     ("devices", &["share_panes"]),
+    // ProjectService.ListProjects (projects.rs)
+    ("items", &["kind", "body", "outcome", "held", "owner_id", "lead_id", "parent_id", "project_id", "channel_id"]),
+    ("items", &["team", "goal", "priority", "start", "target", "deadline", "why", "appetite", "hill", "labels"]),
+    ("items", &["done_when", "extra", "rank", "auto", "revision", "created_at", "updated_at", "closed_at"]),
+    ("project_sources", &["item_id", "extension", "open", "target"]),
+    ("item_people", &["item_id", "role", "member_id"]),
+    ("item_links", &["id", "item_id", "kind", "target_id", "url"]),
+    ("item_moves", &["id", "from_category", "to_category", "undone_at", "undo_of", "to_ref"]),
+    ("post_tasks", &["post_id", "item_id"]),
+    ("text_refs", &["owner", "owner_id", "field", "start", "stop", "kind", "target", "written"]),
+    ("kinds", &["workspace_id", "name", "spec"]),
+    ("messages", &["item_id"]),
+    ("channels", &["archived_at"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).

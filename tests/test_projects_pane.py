@@ -2,10 +2,14 @@
 core's own or one an extension serves, kept only as {extension, open, target}."""
 
 import json
+import re
+
+import httpx
 import pytest
 
 from messageboard.server import db
-from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests import both_cores
+from tests.test_board import env, new_channel, say  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_events import cursor, since
 from tests.test_typed_projects import ok
@@ -132,3 +136,76 @@ def test_layouts_take_project_panes_and_old_board_panes_move_over(env):  # noqa:
     conn.execute(move[:move.index(";") + 1])
     got = ok(c.get(f"{BASE}/layout", headers=james))["layout"]
     assert got["windows"][0]["tabs"][0]["root"]["pane"] == {"kind": "project"}
+
+
+def both(c, who, path: str, handed=False) -> dict:
+    """The answer of the core under test; on Rust, Python's own answer to the same request too, which it must equal
+    but for a time's digits past the millisecond (Rust's cards write milliseconds, Python's the float's own)."""
+    r = c.get(path, headers=who)
+    assert r.status_code == 200 and r.headers["x-pointman-core"] == ("python" if handed else both_cores.CORE), r.text
+    if both_cores.CORE == "rust":
+        (core,) = both_cores.LIVE.values()
+        def ms(v): return re.sub(r"(\.\d{3})\d*Z", r"\1Z", json.dumps(v, sort_keys=True))
+        assert ms(httpx.get(core.python.url + path, headers=who).json()) == ms(r.json())
+    return r.json()
+
+
+@pytest.mark.both_cores
+def test_projects_are_listed_alike_by_either_core(env):  # noqa: F811
+    """ListProjects, field for field on either core (MB-1048): attention, progress, who's at work, posts about each,
+    what a body names as each reader may see it, sources and archived ones, for a person, an agent and a node."""
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    conn = db.connect(env["data"] / "board.db")
+    mem = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
+    connect(c, james, "ALA", "Alai Studios", LINEAR)
+    ok(c.post(f"{BASE}/projects", headers=james, json={"project": {
+        "key": "MB", "work": {"title": "Message Board"}, "goal": "Typed", "team": "core", "priority": "PRIORITY_HIGH",
+        "lead": {"id": f"mem_{mem['james']}"}}}), 201)
+    tasks = [ok(c.post(f"{BASE}/tasks", headers=scene, json={"project": {"name": "MB"}, "task": {"work": {
+        "title": t}}}), 201)["task"] for t in ("One", "Two")]
+    ok(c.post(f"{BASE}/tasks/MB-2:transition", headers=scene, json={"to": "active"}))
+    hub = new_channel(c, james, "hub", "first")
+    about = say(c, james, hub["id"], "about the board")
+    dm = c.post("/api/dms", json={"handle": "editor"}, headers=james).json()
+    secret = c.post(f"/api/channels/{dm['id']}/messages", json={"body": "private"}, headers=james).json()["id"]
+    body = (f"@scene on MB-1, in [the hub](pointman://channel/{hub['id'][3:]}), "
+            f"pointman://channel/{dm['id']}?post={secret}, https://github.com/pointman-ai/pointman/pull/42 "
+            "and https://example.com/a/?q=1")
+    ok(c.patch(f"{BASE}/projects/MB", headers=scene, json={"changes": {"work": {
+        "body": body, "held": "on core", "labels": ["core"], "links": ["https://example.com/doc"],
+        "needs": [{"id": tasks[0]["id"]}]}}}))
+    channel = ok(c.post(f"{BASE}/projects/MB:discuss", headers=scene))["project"]["work"]["channel"]["id"]
+    connect(c, james, "OLD", "Old one")
+    ok(c.post(f"{BASE}/projects/OLD:archive", headers=james))
+    # the workspace's own project kind, stale after a day; MB active and untouched for three, ALA in review
+    states = [{"name": n, "category": k} for n, k in (("Proposed", "triage"), ("Active", "active"), ("Review", "review"))]
+    conn.execute("INSERT INTO kinds (workspace_id, name, spec) VALUES (1, 'project', ?)",
+                 (json.dumps({"level": "project", "states": states, "stale_after": "1d"}),))
+    conn.execute("UPDATE items SET category = 'active', updated_at = updated_at - 3 * 86400 WHERE ref = 'MB'")
+    conn.execute("UPDATE items SET category = 'review' WHERE ref = 'ALA'")
+    conn.execute("INSERT INTO agent_runs (member_id, channel_id, status, started_at) VALUES (?, ?, 'running', 1)",
+                 (mem["scene"], int(channel[3:])))
+    conn.execute("UPDATE messages SET item_id = (SELECT id FROM items WHERE ref = 'MB') WHERE id = ?",
+                 (int(about["id"][5:]),))
+    conn.commit()
+    conn.close()
+    for who in (james, scene, mac):
+        live = both(c, who, f"{BASE}/projects")["projects"]
+        assert [p["key"] for p in both(c, who, f"{BASE}/projects?archived=true")["projects"]] == ["OLD"]
+        ala, mb = live
+        assert ala["work"]["attention"] == ["ATTENTION_WAITING"] and ala["source"] == LINEAR
+        assert mb["work"]["attention"] == ["ATTENTION_HELD", "ATTENTION_BLOCKED", "ATTENTION_STALE", "ATTENTION_WORKING"]
+        assert (mb["progress"], mb["work"]["postCount"], mb["work"]["working"]) == (
+            {"backlog": 1, "active": 1}, 1, [{"id": f"mem_{mem['scene']}", "name": "scene"}])
+        refs = [(r["written"][:12], r["state"], r.get("label")) for r in mb["work"]["bodyRefs"]]
+        assert refs == [("@scene", "STATE_OPEN", None), ("MB-1", "STATE_OPEN", None),
+                        ("[the hub](po", "STATE_OPEN", None),
+                        ("pointman://c", "STATE_OPEN" if who == james else "STATE_NO_ACCESS", None),
+                        ("https://gith", "STATE_OPEN", "pointman-ai/pointman#42"),
+                        ("https://exam", "STATE_OPEN", "example.com/a")], who
+    # what Rust can't read as Python does is Python's: a stale_after in other digits (re's \d, float())
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("UPDATE kinds SET spec = replace(spec, '1d', '\u0661d')")
+    conn.commit()
+    conn.close()
+    assert "ATTENTION_STALE" in both(c, james, f"{BASE}/projects", handed=True)["projects"][1]["work"]["attention"]

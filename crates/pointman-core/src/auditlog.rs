@@ -76,7 +76,7 @@ fn target(action: &str, target: &str) -> Result<Option<Value>, ApiError> {
 }
 
 /// A detail's numbers as a Struct keeps them: within ±2^53, else Python's float writes them otherwise.
-fn struct_safe(v: &Value) -> bool {
+pub(crate) fn struct_safe(v: &Value) -> bool {
     match v {
         Value::Number(n) => n.as_f64().is_some_and(|f| f.abs() <= 9_007_199_254_740_992.0),
         Value::Array(a) => a.iter().all(struct_safe),
