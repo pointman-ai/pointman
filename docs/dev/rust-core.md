@@ -111,6 +111,12 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
 - A node's stream counts for an extension card's state only while its heartbeat is fresh (120 s), and its machine's
   newest `node_streams` row is read. A node on the stream beats every 30 s, so this lags Python only when a stream
   stops beating.
+- Today's extension sections and its Nodes ring read a node on the stream the same way: while its heartbeat is fresh,
+  its `node_streams` row (with the `kinds` it takes, so a node without `pane.open` shows no section).
+- Today's day comes from jiff's own copy of the tz database (jiff-tzdb, built into the binary); Python's from the
+  machine's zoneinfo or the `tzdata` package. When the two copies are of different IANA releases, a zone whose rules
+  changed between them can start its day at another moment. A zone jiff's copy hasn't got, or has under another case
+  (`europe/london`), goes to Python's core, so a zone that isn't one is Python's 422 on both.
 - Node health's `latest` is each extension's newest approved release in `extension_releases`, by version then by when
   it came. Python's catalogue also leaves out the names of services core runs (`ctx.registry`; none today: github is a
   node half) and skips a release whose manifest its checks refuse, for the next older one; Rust counts every release.

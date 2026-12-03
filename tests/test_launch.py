@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from messageboard.server import db
 from messageboard.server.v1 import people
+from tests import both_cores
 from tests.fake_waker import open_run
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_panes import statements
@@ -214,3 +215,6 @@ def test_it_stays_quick_as_the_board_grows(env):
     # parts that answer more than /v1's did (projects as whole items: their people, links, progress, past refs; the
     # closed tasks' typed ids), and 1 for its runs' summaries (MB-659: one statement for all of them)
     assert big <= 127, big
+    # on the Rust core Today too (with tz): Needs you, Asked and Today read what's waiting on you once (Python's: 155)
+    if both_cores.CORE == "rust":
+        assert (n := statements(c.get(f"{BASE}/launch", params={**since, "tz": "Europe/London"}, headers=james))) <= 127, n

@@ -111,7 +111,7 @@ async fn launch(call: Call, given: Value) -> Result<Value, ApiError> {
     let w = call.workspace(&req.workspace).await?;
     let cursor: i64 = call.db.query_one("SELECT last FROM events_head", &[]).await?.get(0);
     // each part on a connection of its own, this one back in the pool first: never two held at once
-    let Call { db, p, core, w: checked, themes, wrote, headers, address } = call;
+    let Call { db, p, core, w: checked, waiting, themes, wrote, headers, address } = call;
     let spent = db.spent.clone();
     drop(db);
     let (mut out, mut failed, mut to_python) = (Map::new(), HashMap::new(), vec![]);
@@ -144,9 +144,9 @@ async fn launch(call: Call, given: Value) -> Result<Value, ApiError> {
                 Ok(c) => {
                     let (p, core, w, themes, wrote) =
                         (p.clone(), core.clone(), checked.clone(), themes.clone(), wrote.clone());
-                    let (headers, address) = (headers.clone(), address.clone());
+                    let (headers, address, waiting) = (headers.clone(), address.clone(), waiting.clone());
                     let db = Timed { c, spent: spent.clone() };
-                    handler(Call { db, p, core, w, themes, wrote, headers, address }, sub).await
+                    handler(Call { db, p, core, w, waiting, themes, wrote, headers, address }, sub).await
                 }
                 Err(e) => Err(e.into()),
             }

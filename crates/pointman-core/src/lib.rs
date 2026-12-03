@@ -38,6 +38,7 @@ mod schema;
 pub mod tasks;
 pub mod themes;
 pub mod timing;
+pub mod today;
 pub mod traces;
 pub mod usage;
 pub mod workspace;
@@ -137,6 +138,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
     ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
     ("TaskService", "ListTasks", |c, r| Box::pin(tasks::list_tasks(c, r))),
+    ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
     ("NeedsYouService", "ListNeedsYou", |c, r| Box::pin(attention::list_needs_you(c, r))),
@@ -391,6 +393,13 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("item_refs", &["until"]),
     ("sprints", &["id", "workspace_id", "name"]),
     ("milestones", &["id", "workspace_id", "slug"]),
+    // TodayService.GetToday (today.rs): pg.py adds node_streams.kinds before the Rust core starts (compose waits on it)
+    ("node_streams", &["bound", "workspace_id", "kinds"]),
+    ("todos", &["id", "member_id", "text", "link", "position", "created_at", "done_at"]),
+    ("post_pins", &["id", "member_id", "post_id", "workspace_id", "with_thread", "pinned_at"]),
+    ("events", &["id", "workspace_id", "kind", "member_id", "channel_id"]),
+    ("node_health", &["machine_id", "workspace_id"]),
+    ("items", &["level", "ref", "title", "category", "owner_id", "closed_at"]),
     // batch 3: attention
     (
         "messages",
@@ -439,12 +448,20 @@ pub struct Core {
 }
 
 /// One call's database connection and caller, with what every implementation does to its request and answer.
+/// [Needs you, Asked of you], each item (post, its channel, kind) (attention.rs `waiting_in`).
+pub type WaitingLists = Vec<Vec<(i64, i64, &'static str)>>;
+/// The workspace and its WaitingLists, kept for one request.
+pub type Waiting = Arc<OnceLock<(i64, WaitingLists)>>;
+
 pub struct Call {
     pub db: Db,
     pub p: Principal,
     pub core: Arc<Core>,
     /// The workspace the call checked (workspace.rs), for its answer's names.
     pub w: Arc<OnceLock<Workspace>>,
+    /// Needs you and Asked of you as the caller's first read of them made them (attention.rs `waiting_in`), with
+    /// their workspace: GetLaunch's parts that list them (Needs you, Asked, Today) read them once.
+    pub waiting: Waiting,
     pub themes: Arc<themes::Files>,
     /// Set once the call opens a write (`write`): after that, nothing it returns may go to Python (`handed`).
     pub wrote: Arc<AtomicBool>,
@@ -964,6 +981,7 @@ async fn endpoint(
         p,
         core: core.clone(),
         w: w.clone(),
+        waiting: Default::default(),
         themes: core.themes.clone(),
         wrote: wrote.clone(),
         headers: headers.clone(),
