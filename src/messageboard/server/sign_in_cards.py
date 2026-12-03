@@ -4,8 +4,8 @@ it as a ref of kind `sign_in` (text_refs.py). Its summary (SignInSummary, in an 
 
 - **Two kinds, one number:** an extension's account (sign_ins.py) or an MCP server's tokens (oauth.py's
   oauth_states), numbered from one sequence, so `sgn_N` is never two things.
-- **Only this workspace's:** a go link or an id names one of the workspace's sign-ins (an MCP server's: its person is
-  in the workspace), else nothing. A summary never carries the hash, the link or its key.
+- **Only this workspace's:** a go link or an id names one of the workspace's sign-ins (an MCP server's: its node's
+  machine's workspace, kept as it's registered), else nothing. A summary never carries the hash, the link or its key.
 - **States:** waiting (its link waits for its person), finishing (it came back: storing), done, failed (with why, in a
   person's words), expired (nobody signed in in time). Expiry is a time, so the apps turn waiting into expired at
   `expires_at` themselves; every other change sets `updated_at` on the posts that name it (text_refs.touch), whose
@@ -27,17 +27,15 @@ def of_hash(conn, ws: int, h: str) -> int | None:
     """The sign-in a go link's hash names, if it's this workspace's."""
     row = conn.execute("SELECT id FROM sign_ins WHERE state_hash = ? AND workspace_id = ?", (h, ws)).fetchone()
     if row is None:
-        row = conn.execute("""SELECT o.id FROM oauth_states o JOIN workspace_members wm ON wm.member_id = o.person_id
-                              WHERE o.state_hash = ? AND wm.workspace_id = ?""", (h, ws)).fetchone()
+        row = conn.execute("SELECT id FROM oauth_states WHERE state_hash = ? AND workspace_id = ?", (h, ws)).fetchone()
     return row[0] if row else None
 
 
 def here(conn, ws: int, n: int) -> bool:
     """Whether sgn_N is one of this workspace's."""
     return conn.execute("""SELECT 1 FROM sign_ins WHERE id = ? AND workspace_id = ?
-                           UNION ALL SELECT 1 FROM oauth_states o
-                           JOIN workspace_members wm ON wm.member_id = o.person_id
-                           WHERE o.id = ? AND wm.workspace_id = ?""", (n, ws, n, ws)).fetchone() is not None
+                           UNION ALL SELECT 1 FROM oauth_states WHERE id = ? AND workspace_id = ?""",
+                        (n, ws, n, ws)).fetchone() is not None
 
 
 def _names(conn, ws: int) -> dict[str, str]:
@@ -46,11 +44,11 @@ def _names(conn, ws: int) -> dict[str, str]:
 
 
 def _sentence(why: str | None, service: str) -> str | None:
-    """A failure's words as one sentence a person reads: a provider's refusal is the person cancelling."""
+    """A failure's words as one sentence a person reads: OAuth's refusal codes are the person cancelling."""
     why = (why or "").strip()
     if not why:
         return None
-    if why in ("access_denied", "user_cancelled") or re.search(r"\b(denied|cancell?ed)\b", why, re.I):
+    if why in ("access_denied", "user_cancelled"):
         return f"You cancelled on {service}'s page."
     why = why[0].upper() + why[1:]
     return why if why.endswith((".", "!", "?")) else why + "."
@@ -73,9 +71,8 @@ def load(conn, ws: int, numbers: list[int]) -> dict[str, dict]:
                                          r.updated_at AS job_at
                                   FROM oauth_states o JOIN machines mc ON mc.id = o.machine_id
                                   LEFT JOIN requests r ON r.id = o.request_id
-                                  WHERE o.id IN ({",".join("?" * len(rest))}) AND EXISTS (SELECT 1
-                                      FROM workspace_members wm WHERE wm.member_id = o.person_id
-                                      AND wm.workspace_id = ?)""", (*rest, ws)).fetchall():
+                                  WHERE o.id IN ({",".join("?" * len(rest))}) AND o.workspace_id = ?""",
+                              (*rest, ws)).fetchall():
             names = names if names is not None else _names(conn, ws)
             out[str(o["id"])] = _mcp(o, ws, names.get(o["extension"], o["extension"]))
     return out

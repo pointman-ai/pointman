@@ -1847,6 +1847,11 @@ UPDATE oauth_states SET id = DEFAULT WHERE id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS oauth_states_id ON oauth_states(id);
 -- the provider's refusal, when it sent the browser back with one: the sign-in is over
 ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS error text;
+-- its workspace: its node's machine's, as it's registered (node_binding.workspace_of_machine); older ones, their
+-- person's first
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS workspace_id bigint;
+UPDATE oauth_states o SET workspace_id = COALESCE((SELECT MIN(workspace_id) FROM workspace_members
+                                                   WHERE member_id = o.person_id), 1) WHERE workspace_id IS NULL;
 ALTER TABLE sign_ins ADD COLUMN IF NOT EXISTS state_hash text;
 CREATE INDEX IF NOT EXISTS sign_ins_state_hash ON sign_ins(state_hash) WHERE state_hash IS NOT NULL;
 -- a form's sign-in started in a channel (CreateSignIn's channel): once done, a post there names it

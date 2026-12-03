@@ -5,7 +5,10 @@ a change to the sign-in changes the posts that name it (`updated_at`, never `edi
 import hashlib
 import json
 
+import pytest
+
 from messageboard.server import db, names, oauth, text_refs
+from tests import both_cores
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_oauth import callback, finish_token
 from tests.test_server import make_token
@@ -109,6 +112,11 @@ def test_an_mcp_servers_sign_in_has_a_number_of_the_same_sequence(env):  # noqa:
     assert (card(got, paypal)["state"], card(got, paypal)["error"]) == ("STATE_FAILED",
                                                                         "You cancelled on paypal's page.")
     assert card(got, mercury)["state"] == "STATE_EXPIRED" and "error" not in card(got, mercury)
+    # only OAuth's refusal codes read as the person cancelling; other words are said as they are
+    conn.execute("UPDATE oauth_states SET expires_at = 9e9, used_at = NULL, error = NULL WHERE extension = 'mercury'")
+    conn.commit()
+    callback(c, state="m" * 32, error="invalid_scope", error_description="scope denied by policy")
+    assert card(read(c, app, post), mercury)["error"] == "Scope denied by policy."
 
     # GetSignIn takes either kind: its person's, the same 404 for anyone else
     assert sign_in(c, app, paypal)["state"] == "STATE_FAILED"
@@ -117,6 +125,13 @@ def test_an_mcp_servers_sign_in_has_a_number_of_the_same_sequence(env):  # noqa:
     assert c.get(f"{BASE}/signIns/{paypal}", headers=ana).status_code == 404
     assert c.get(f"{BASE}/signIns/{paypal}", headers=ana).json() == c.get(f"{BASE}/signIns/sgn_999999",
                                                                           headers=ana).json()
+
+    # one registered for another workspace's machine is that workspace's: this one's post names nothing now
+    conn.execute("UPDATE oauth_states SET workspace_id = 2 WHERE extension = 'paypal'")
+    conn.commit()
+    with db.transaction(conn):
+        text_refs.store(conn, 1, "post", int(post.split("_")[1]), go("p" * 32)[1])
+    assert paypal not in json.dumps(read(c, app, post)["linked"])
 
 
 def test_only_this_workspaces_sign_ins_are_named(env):  # noqa: F811
@@ -155,3 +170,24 @@ def test_a_forms_sign_in_started_in_a_channel_is_posted_there_once_done(env):  #
     # a channel that isn't one you can post in is refused
     assert start(c, app, "rota", ["studio"], form="account", label="home",
                  channel={"id": "ch_999999"}).status_code == 404
+
+
+@pytest.mark.both_cores
+def test_the_rust_core_hands_a_post_naming_a_sign_in_to_python(env):  # noqa: F811
+    """The Rust core resolves no sign-ins: an inbox whose posts name one is Python's answer, with the card."""
+    c, scene = env["client"], env["scene"]
+    conn, app = setup(env)
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    names.machine_number(conn, "studio", make=True)
+    with db.transaction(conn):
+        oauth.register(conn, state="r" * 32, extension="paypal", machine="studio", person_id=james, started_by=None,
+                       url="https://paypal.example/authorize")
+    sid = f"sgn_{conn.execute('SELECT id FROM oauth_states').fetchone()[0]}"
+    ch = channel(c, app)
+    create(c, scene, ch, f"@james sign in to PayPal: {go('r' * 32)[1]}")
+    r = c.get(f"{BASE}/inbox", headers=env["james"])
+    assert r.status_code == 200, r.text
+    if both_cores.CORE == "rust":
+        (core,) = both_cores.LIVE.values()          # Rust takes the inbox, and hands this one to Python
+        assert any(call.endswith(".ListInbox") for call in core.calls) and r.headers["x-pointman-core"] == "python"
+    assert card(r.json(), sid)["state"] == "STATE_WAITING"

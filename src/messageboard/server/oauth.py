@@ -112,15 +112,16 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
                     _pages.pop(k, None)
             _pages[_hash(state)] = (url, t + STATE_SECONDS)
     conn.execute("DELETE FROM oauth_states WHERE expires_at < ?", (t - 86400,))
+    from .node_binding import workspace_of_machine
     conn.execute("""INSERT INTO oauth_states (state_hash, extension, machine_id, person_id, started_by, created_at,
-                                             expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                                             expires_at, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (state_hash) DO UPDATE SET extension = excluded.extension,
-                        machine_id = excluded.machine_id,
+                        machine_id = excluded.machine_id, workspace_id = excluded.workspace_id,
                         person_id = excluded.person_id, started_by = excluded.started_by,
                         created_at = excluded.created_at, expires_at = excluded.expires_at, request_id = NULL,
                         used_at = NULL""",
                  (_hash(state), check_extension(extension), names.machine_number(conn, machine, make=True), person_id,
-                  started_by, t, t + STATE_SECONDS))
+                  started_by, t, t + STATE_SECONDS, workspace_of_machine(conn, machine)))
 
 
 def provider_link(url: str | None) -> bool:
