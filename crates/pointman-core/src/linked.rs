@@ -94,7 +94,7 @@ impl Found {
     }
     /// The card kinds this core can't make as Python does, that these messages need (none: it can answer).
     pub fn python_only(&self) -> Option<&'static str> {
-        ["workflow", "workflow_run", "milestone", "sprint", "pane", "need_record", "terminal"]
+        ["workflow", "workflow_run", "pane", "need_record", "terminal"]
             .into_iter()
             .find(|k| !self.wanted(k).is_empty())
             .or_else(|| self.names.get("extension").is_some_and(|e| e.contains("github")).then_some("extension github"))
@@ -305,12 +305,13 @@ pub async fn linked(call: &Call, w: &Workspace, messages: &[(&Value, &str)]) -> 
     for card in items(call, w, &found.wanted("item")).await? {
         push(card.0, card.1);
     }
-    for kind in ["machine", "run", "extension", "call", "job", "approval", "secret"] {
+    for kind in ["milestone", "sprint", "machine", "run", "extension", "call", "job", "approval", "secret"] {
         let keys = found.wanted(kind);
         if keys.is_empty() {
             continue;
         }
         for card in match kind {
+            "milestone" | "sprint" => planned(call, w, kind, &keys).await?,
             "machine" => machines(call, w, &keys).await?,
             "run" => runs(call, w, &keys).await?,
             "extension" => extensions::cards(call, w, &keys).await?,
@@ -323,6 +324,36 @@ pub async fn linked(call: &Call, w: &Workspace, messages: &[(&Value, &str)]) -> 
         }
     }
     Ok(Value::Object(out))
+}
+
+/// Milestones and sprints of the workspace (refkinds.py `load`, convert.py `_milestone` and `_sprint`), with their
+/// days.
+async fn planned(call: &Call, w: &Workspace, kind: &str, keys: &[String]) -> Result<Vec<Value>, ApiError> {
+    let sql = if kind == "milestone" {
+        "SELECT id, title, project_id, target, deadline FROM milestones WHERE id = ANY($1) AND workspace_id = $2 \
+         ORDER BY id::text"
+    } else {
+        "SELECT id, name, NULL::bigint, start, finish FROM sprints WHERE id = ANY($1) AND workspace_id = $2 \
+         ORDER BY id::text"
+    };
+    let mut out = vec![];
+    for r in call.db.query(sql, &[&numbers(keys), &w.id]).await? {
+        let (id, title, project): (i64, String, Option<i64>) = (r.get(0), r.get(1), r.get(2));
+        let mut s = match project {
+            Some(p) => json!({"id": format!("ms_{id}"), "title": title, "project": {"id": format!("project_{p}")}}),
+            None => json!({"id": format!("sprint_{id}"), "name": title}),
+        };
+        let fields = if kind == "milestone" { ["target", "deadline"] } else { ["start", "finish"] };
+        for (i, f) in fields.into_iter().enumerate() {
+            let Some(text) = r.get::<_, Option<String>>(3 + i).filter(|t| !t.is_empty()) else { continue };
+            let Some((y, m, d)) = crate::day(&text) else {
+                return Err(ApiError::to_python("a day fromisoformat reads"));
+            };
+            s[f] = json!({"year": y, "month": m, "day": d});
+        }
+        out.push(s);
+    }
+    Ok(out)
 }
 
 /// Machines of the workspace by name (refkinds.py `load` "machine", convert.py `_machine`): online when its node was

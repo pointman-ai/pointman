@@ -28,12 +28,12 @@ def ms(answer: dict) -> dict:
     return json.loads(re.sub(r'"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z"', at, json.dumps(answer)))
 
 
-def same(c, who, path: str, **params) -> dict:
-    """The answer, and under rust the same as Python's (status and JSON) for the same request."""
+def same(c, who, path: str, core: str = "rust", **params) -> dict:
+    """The answer, and under rust the same as Python's (status and JSON) for the same request, from `core`."""
     got = c.get(f"{BASE}/{path}", params=params, headers=who)
-    for core in both_cores.LIVE.values():
-        assert got.headers["x-pointman-core"] == "rust", path
-        py = httpx.get(f"{core.python.url}{BASE}/{path}", params=params, headers=who)
+    for live in both_cores.LIVE.values():
+        assert got.headers["x-pointman-core"] == core, (path, params)
+        py = httpx.get(f"{live.python.url}{BASE}/{path}", params=params, headers=who)
         mine, theirs = [json.dumps([r.status_code, ms(r.json())], indent=1, sort_keys=True).splitlines()
                         for r in (got, py)]
         assert mine == theirs, "\n".join(difflib.unified_diff(theirs, mine, "python", "rust", lineterm=""))
@@ -120,4 +120,65 @@ def test_channels_as_each_caller_sees_them(env):  # noqa: F811
     mine = same(c, james, "channels")["channels"]
     assert [ch["id"] for ch in mine] == [f"ch_{work}"]
     assert mine[0]["sync"] == {"id": mine[0]["sync"]["id"], "path": "renders", "paused": True}
+    conn.close()
+
+
+def test_tasks_as_each_caller_sees_them(env):  # noqa: F811
+    c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
+    setup(env)                                     # MB, epic MB-1, task MB-2 under it
+    new = lambda project, task: c.post(f"{BASE}/tasks", json={"project": {"name": project}, "task": task},  # noqa: E731
+                                       headers=james).json()["task"]["id"]
+    ok = c.post(f"{BASE}/projects", json={"project": {"key": "OPS", "work": {"title": "Ops"}}}, headers=james)
+    assert ok.status_code == 201, ok.text
+    sub = new("MB", {"parentTask": {"name": "MB-2"}, "work": {"title": "A subtask", "body": "See MB-2 and @scene"}})
+    done = new("MB", {"work": {"title": "Shipped at work", "labels": ["ship"]}, "priority": "PRIORITY_HIGH",
+                      "estimate": 2.5})
+    new("OPS", {"work": {"title": "Ops at work"}})
+    conn = db.connect(env["data"] / "board.db")
+    n = lambda tid: int(tid.split("_")[1])  # noqa: E731
+    scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    sprint = conn.execute("INSERT INTO sprints (workspace_id, team, name, start, finish, created_at) VALUES "
+                          "(1, 'core', 'S1', '2026-12-01', '2026-12-14', 0) RETURNING id").fetchone()[0]
+    project = conn.execute("SELECT id FROM items WHERE ref = 'MB'").fetchone()[0]
+    ms = conn.execute("INSERT INTO milestones (workspace_id, project_id, slug, title, created_at) VALUES "
+                      "(1, ?, 'beta', 'Beta', 0) RETURNING id", (project,)).fetchone()[0]
+    conn.execute("UPDATE items SET sprint_id = ?, milestone_id = ?, kind = 'bug' WHERE id = ?", (sprint, ms, n(sub)))
+    conn.execute("UPDATE items SET category = 'done', state = 'Done', closed_at = ? WHERE id = ?",
+                 (time.time() - 60, n(done)))
+    conn.execute("INSERT INTO item_people (item_id, member_id, role) VALUES (?, ?, 'doer')", (n(sub), scene_id))
+    conn.execute("INSERT INTO item_links (item_id, kind, target_id, created_at) VALUES (?, 'duplicates', ?, 0), "
+                 "(?, 'needs', ?, 0)", (n(done), n(sub), n(sub), n(done)))
+    conn.execute("INSERT INTO item_refs (workspace_id, ref, item_id, until) VALUES (1, 'OLD-7', ?, 0)", (n(sub),))
+    hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+    epic = conn.execute("SELECT id FROM items WHERE ref = 'MB-1'").fetchone()[0]
+    for who in (james, scene, editor, mac):
+        same(c, who, "tasks")
+        same(c, who, "tasks", closed="true")
+        same(c, who, "tasks", category="CATEGORY_DONE", closed_since=hour_ago, limit=500)
+        page = same(c, who, "tasks", closed="true", limit=2)
+        same(c, who, "tasks", closed="true", limit=2, after=page["page"]["next"])
+        for after in ("item_999999", "OLD-7", "MB-2"):
+            same(c, who, "tasks", after=after)
+        for project in ("MB", f"project_{project}", "OPS", "NOPE", "MB-2"):
+            same(c, who, "tasks", project=project)
+        for e in ("MB-1", f"epic_{epic}", "MB-2", "MB-77"):
+            same(c, who, "tasks", epic=e)
+        same(c, who, "tasks", parent_task="MB-2")
+        same(c, who, "tasks", parent_task="MB-1")
+        for member in ("scene", "james", f"mem_{scene_id}", "nobody", "mem_999999"):
+            same(c, who, "tasks", member=member, closed="true")
+        for s in (f"sprint_{sprint}", "sprint_999"):
+            same(c, who, "tasks", sprint=s)
+        for m in (f"ms_{ms}", "ms_999"):
+            same(c, who, "tasks", milestone=m)
+        same(c, who, "tasks", kind="bug")
+        same(c, who, "tasks", ready="true")
+        for q in ("MB-2", "2", "at work", "", "old-7", "50%_"):
+            same(c, who, "tasks", query=q, closed="true")
+        same(c, who, "tasks", query="at work", member="scene")
+        same(c, who, "tasks", "python", query="Ünïcode")
+        same(c, who, "tasks", limit=0)
+    got = same(c, james, "tasks", closed="true", query="subtask")["tasks"]
+    assert [(t["parentTask"], t["pastRefs"], t["sprint"]) for t in got] == [
+        ({"id": f"task_{n(sub) - 2}", "name": "MB-2"}, ["OLD-7"], {"id": f"sprint_{sprint}"})]
     conn.close()

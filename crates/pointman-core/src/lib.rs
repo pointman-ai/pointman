@@ -32,6 +32,7 @@ mod python;
 pub mod refs;
 pub mod runs;
 mod schema;
+pub mod tasks;
 pub mod themes;
 pub mod timing;
 pub mod traces;
@@ -132,6 +133,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 3: work
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
     ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
+    ("TaskService", "ListTasks", |c, r| Box::pin(tasks::list_tasks(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -376,6 +378,10 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("items", &["parent_id", "project_id"]),
     ("post_tasks", &["item_id", "post_id"]),
     ("text_refs", &["owner", "owner_id", "field", "kind", "target"]),
+    ("items", &["sprint_id", "milestone_id", "estimate", "labels", "body"]),
+    ("item_refs", &["until"]),
+    ("sprints", &["id", "workspace_id", "name"]),
+    ("milestones", &["id", "workspace_id", "slug"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -652,7 +658,7 @@ fn from_text(f: &FieldDescriptor, text: &str) -> Value {
 }
 
 /// YYYY-MM-DD as a real day's year, month and day (Python's date.fromisoformat after its pattern).
-fn day(text: &str) -> Option<(i64, i64, i64)> {
+pub(crate) fn day(text: &str) -> Option<(i64, i64, i64)> {
     let b = text.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return None;
