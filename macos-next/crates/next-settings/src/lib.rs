@@ -188,6 +188,8 @@ pub struct SettingsView {
     ext_focus: bool,
     /// EXT-182: a pane of one extension's page (`pane`), by the extension's id: no sidebar, search or title of its own
     pane: Option<String>,
+    /// whether the keys are in this view: a pane's row the keys are on is tinted only while they are (VEL-227)
+    keyed: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -384,6 +386,7 @@ impl SettingsView {
             ext_focus: false,
             opens_then,
             pane,
+            keyed: true,
             _subs: subs,
         };
         v.rebuild(true);
@@ -2029,7 +2032,7 @@ impl SettingsView {
     /// (SettingStop.swift:129-134), with no edge of its own.
     fn card(&self, ix: usize, p: &Palette) -> gpui::Stateful<gpui::Div> {
         let on = self.stop == Some(ix);
-        let keyed = on && self.side == Side::Page;
+        let keyed = on && self.side == Side::Page && self.keyed;
         let first = ix == 0 || self.rows.get(ix - 1).is_none_or(|r| !grouped(&r.kind));
         let last = self.rows.get(ix + 1).is_none_or(|r| !grouped(&r.kind));
         let round = pt(Radius::CARD);
@@ -2375,14 +2378,15 @@ impl SettingsView {
                     .items_center()
                     .gap(pt(Space::M))
                     // its title, and a caption under it in the secondary (VignetteRow's LabeledContent label)
-                    .child(div().flex_1().flex().flex_col().gap(pt(2.)).child(title).when_some(caption, |d, c| {
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(pt(2.)).child(title).when_some(caption, |d, c| {
                         d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(c))
                     }))
-                    .child(
+                    // VEL-227: the slider and its value in one right column, the same on every row, at most half a narrow pane's
+                    .child(div().flex().flex_none().items_center().gap(pt(Space::M)).w(rems(13.)).max_w(relative(0.5)).child(
                         div()
                             .relative()
-                            .flex_none()
-                            .w(rems(10.))
+                            .flex_1()
+                            .min_w_0()
                             .h(pt(20.))
                             .flex()
                             .items_center()
@@ -2441,7 +2445,7 @@ impl SettingsView {
                             .font_weight(FontWeight::NORMAL)
                             .text_color(p.dim)
                             .child(rows::percent(value)),
-                    )
+                    ))
                     .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
                     .into_any_element()
             }
@@ -2653,6 +2657,7 @@ impl Render for SettingsView {
         if !pane && window.focused(cx).is_none() {
             window.focus(&self.focus);
         }
+        self.keyed = !pane || self.focus.contains_focused(window, cx);
         if self.side == Side::Search && !self.search.focus_handle(cx).is_focused(window) && self.query(cx).is_empty() {
             self.side = Side::Pages;
         }

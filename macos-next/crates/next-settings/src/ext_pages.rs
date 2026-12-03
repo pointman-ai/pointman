@@ -321,7 +321,8 @@ pub fn rows(data: &Data, i: usize, out: &mut Vec<Row>) {
 
 /// A doc's first clause, for a slider's line or a field's placeholder: "How much a movie behind the window blurs".
 fn first_clause(doc: &str) -> Option<String> {
-    let end = doc.find([':', '.', ';']).unwrap_or(doc.len());
+    // a stop followed by a space or the end: "from 0.1 to 1" keeps its 0.1
+    let end = doc.match_indices([':', '.', ';']).find(|(i, _)| doc[i + 1..].chars().next().is_none_or(char::is_whitespace)).map_or(doc.len(), |(i, _)| i);
     let c = doc[..end].trim();
     (!c.is_empty()).then(|| c.to_string())
 }
@@ -452,6 +453,13 @@ mod tests {
         assert!(matches!(&out[3].kind, Kind::Field { value, placeholder, .. } if value.is_empty() && placeholder == "The movie behind the window"));
         assert!(matches!(out.last().map(|r| &r.kind), Some(Kind::Note(n)) if n.starts_with("Ambient's settings")));
         assert_eq!(keys(&d.ext_pages), ["app.panes.blur", "app.ext.ambient.scene", "app.ext.ambient.sound", "app.ext.ambient.movie"]);
+    }
+
+    #[test]
+    fn a_sliders_line_keeps_a_number_with_a_point() {
+        let opacity = app_setting("x".into(), "app.panes.opacity").unwrap();
+        assert_eq!(first_clause(&opacity.doc).as_deref(), Some("How solid every pane's background is, from 0.1 to 1"), "not cut at \"from 0\"");
+        assert_eq!(first_clause("Ends here. Not this").as_deref(), Some("Ends here"));
     }
 
     #[test]
