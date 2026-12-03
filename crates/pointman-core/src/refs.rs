@@ -136,6 +136,16 @@ pub async fn fill(
                 .iter()
                 .filter_map(|r| r.get::<_, Option<String>>(1).filter(|n| !n.is_empty()).map(|n| (r.get(0), n)))
                 .collect(),
+            // a workflow by its name, only in the call's workspace (refs.py _names)
+            "workflow" => db
+                .query(
+                    "SELECT id, name FROM workflows WHERE id = ANY($1) AND ($2::bigint IS NULL OR workspace_id = $2)",
+                    &[&numbers, &w.map(|w| w.id)],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get(0), r.get(1)))
+                .collect(),
             // only the call's own workspace, by its slug (refs.py _names)
             "workspace" => w.filter(|w| numbers.contains(&w.id)).map(|w| (w.id, w.slug.clone())).into_iter().collect(),
             "device" => {

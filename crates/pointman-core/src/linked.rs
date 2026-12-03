@@ -1,8 +1,8 @@
 //! The summaries an answer carries beside its messages (common.proto's Linked), as typed/convert.py `linked` makes
 //! them: every Ref the messages hold gets its card, once, unless the answer holds that resource whole, and only what
 //! the reader may see. Members, channels, posts, files, items and the kinds refkinds.py loads (calls, jobs, approvals,
-//! secrets, machines, extensions, runs) are here. A card this core can't make as Python does (`Python`: a workflow's,
-//! the github extension's, a file's bucket link) is never made differently: the call hands the request to
+//! secrets, machines, extensions, runs) are here. A card this core can't make as Python does (`Python`: a pane's,
+//! the github extension's) is never made differently: the call hands the request to
 //! Python's core instead (lib.rs `to_python`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,7 +94,7 @@ impl Found {
     }
     /// The card kinds this core can't make as Python does, that these messages need (none: it can answer).
     pub fn python_only(&self) -> Option<&'static str> {
-        ["workflow", "workflow_run", "pane", "need_record", "terminal"]
+        ["pane", "need_record", "terminal"]
             .into_iter()
             .find(|k| !self.wanted(k).is_empty())
             .or_else(|| self.names.get("extension").is_some_and(|e| e.contains("github")).then_some("extension github"))
@@ -323,7 +323,108 @@ pub async fn linked(call: &Call, w: &Workspace, messages: &[(&Value, &str)]) -> 
             push(&format!("{kind}s"), card);
         }
     }
+    for card in workflows(call, w, &found.wanted("workflow")).await? {
+        push("workflows", card);
+    }
+    for card in workflow_runs(call, w, &found.wanted("workflow_run")).await? {
+        push("workflowRuns", card);
+    }
     Ok(Value::Object(out))
+}
+
+/// A workflow's title (workflows.py `title`): its file's `name`, or its own name where the file doesn't parse. Of
+/// what makes a file not parse (workflow_graph.py `read`), this checks its size, its TOML, a step list kept as one
+/// and its top-level fields; a file whose nodes or edges have errors but whose top is right still shows its `name`,
+/// where Python shows the workflow's own name (none of the 23 live files, 3 Dec).
+fn workflow_title(name: &str, text: &str) -> String {
+    const MAX_BYTES: usize = 64 * 1024;
+    let parsed = (text.len() <= MAX_BYTES).then(|| text.parse::<toml::Table>().ok()).flatten();
+    let title = parsed.and_then(|d| {
+        let graph =
+            d.contains_key("node") || d.contains_key("edge") || !(d.contains_key("step") || d.contains_key("trigger"));
+        let known = |k: &String| ["name", "on", "node", "edge", "run_as"].contains(&k.as_str());
+        let run_as_ok = d.get("run_as").is_none_or(|r| {
+            r.as_str().is_some_and(|r| {
+                let r = r.strip_prefix('@').unwrap_or(r);
+                let mut c = r.chars();
+                c.next().is_some_and(|f| f.is_ascii_alphanumeric())
+                    && r.len() <= 64
+                    && c.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            })
+        });
+        let on_ok = d.get("on").is_none_or(|o| o.is_bool());
+        let name = d.get("name")?.as_str()?.trim();
+        (graph && d.keys().all(known) && run_as_ok && on_ok && (1..=80).contains(&name.chars().count()))
+            .then(|| name.to_string())
+    });
+    title.unwrap_or_else(|| name.to_string())
+}
+
+/// The workspace's workflows (convert.py `workflow_summaries`): title, on, an agent's draft waiting (on, and its
+/// newest revision is neither the live one nor one turned down), and its last run.
+async fn workflows(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Value>, ApiError> {
+    if keys.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows = call
+        .db
+        .query(
+            "SELECT w.id, w.name, w.text, w.enabled, w.revision, w.live_revision, w.rejected_revision, l.state, \
+             l.started_at FROM workflows w LEFT JOIN LATERAL (SELECT state, started_at FROM workflow_runs \
+             WHERE workflow_id = w.id ORDER BY id DESC LIMIT 1) l ON true WHERE w.id = ANY($1) AND w.workspace_id = $2 ORDER BY w.id",
+            &[&numbers(keys), &w.id],
+        )
+        .await?;
+    let mut out = vec![];
+    for r in rows {
+        let (id, name, text, enabled): (i64, String, String, i32) = (r.get(0), r.get(1), r.get(2), r.get(3));
+        let (revision, live, rejected): (i64, Option<i64>, Option<i64>) = (r.get(4), r.get(5), r.get(6));
+        let (last, last_at): (Option<String>, Option<f64>) = (r.get(7), r.get(8));
+        let mut s = json!({"id": format!("flow_{id}"), "name": name, "title": workflow_title(&name, &text)});
+        if enabled != 0 {
+            s["on"] = true.into();
+        }
+        if enabled != 0 && live.is_some() && Some(revision) != live && Some(revision) != rejected {
+            s["draft"] = true.into();
+        }
+        if let Some(state) = last.filter(|l| !l.is_empty()) {
+            s["lastRun"] = enum_word("pointman.v1.WorkflowRun.State", "STATE_", Some(&state))
+                .unwrap_or_else(|| "STATE_UNSPECIFIED".into())
+                .into();
+            if let Some(t) = last_at {
+                s["lastRunAt"] = stamp_ns(t).into();
+            }
+        }
+        out.push(s);
+    }
+    Ok(out)
+}
+
+/// The workspace's workflow runs (convert.py `workflow_summaries`): their workflow, its title, state and last move.
+async fn workflow_runs(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Value>, ApiError> {
+    if keys.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows = call
+        .db
+        .query(
+            "SELECT r.id, r.workflow_id, r.state, r.updated_at, w.name, w.text FROM workflow_runs r \
+             JOIN workflows w ON w.id = r.workflow_id WHERE r.id = ANY($1) AND w.workspace_id = $2 ORDER BY r.id",
+            &[&numbers(keys), &w.id],
+        )
+        .await?;
+    let mut out = vec![];
+    for r in rows {
+        let (id, flow, state, at, name, text): (i64, i64, String, f64, String, String) =
+            (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5));
+        let mut s = json!({"id": format!("flowrun_{id}"), "workflow": {"id": format!("flow_{flow}")},
+                           "title": workflow_title(&name, &text), "at": stamp_ns(at)});
+        if let Some(st) = enum_word("pointman.v1.WorkflowRun.State", "STATE_", Some(&state)) {
+            s["state"] = st.into();
+        }
+        out.push(s);
+    }
+    Ok(out)
 }
 
 /// Milestones and sprints of the workspace (refkinds.py `load`, convert.py `_milestone` and `_sprint`), with their

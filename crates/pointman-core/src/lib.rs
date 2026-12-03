@@ -426,6 +426,9 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("members", &["wake_machine_id", "spawned_machine_id"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
+    // workflow cards (linked.rs)
+    ("workflows", &["id", "workspace_id", "name", "text", "enabled", "revision", "live_revision", "rejected_revision"]),
+    ("workflow_runs", &["id", "workflow_id", "state", "started_at", "updated_at"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).

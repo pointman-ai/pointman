@@ -885,7 +885,8 @@ struct Found {
 }
 
 /// The kinds refs.py resolves that this core does too, beside people, items, posts and channels.
-const OTHERS: [&str; 7] = ["call", "run", "job", "approval", "machine", "secret", "extension"];
+const OTHERS: [&str; 9] =
+    ["call", "run", "job", "approval", "machine", "secret", "extension", "workflow", "workflow_run"];
 
 /// What the posts' words name, resolved for the reader: each one's state (open, done, no_access; missing when absent).
 #[derive(Default)]
@@ -1047,6 +1048,23 @@ impl Refs {
                     .iter()
                     .map(|r| (r.get(0), r.get(1), r.get(2)))
                     .collect(),
+                // refs.py `_workflows`: a workspace's own, a run open until it's done or failed
+                "workflow" => db
+                    .query("SELECT id, workspace_id = $2, true FROM workflows WHERE id = ANY($1)", &[&numbers, &ws])
+                    .await?
+                    .iter()
+                    .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
+                    .collect(),
+                "workflow_run" => db
+                    .query(
+                        "SELECT r.id, w.workspace_id = $2, r.state NOT IN ('done', 'failed') FROM workflow_runs r \
+                         JOIN workflows w ON w.id = r.workflow_id WHERE r.id = ANY($1)",
+                        &[&numbers, &ws],
+                    )
+                    .await?
+                    .iter()
+                    .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
+                    .collect(),
                 "secret" => db
                     .query(
                         "SELECT name, revoked_at IS NULL, true FROM vault_items WHERE workspace_id = $1 AND name = ANY($2)",
@@ -1114,8 +1132,14 @@ impl Refs {
                     _ => "",
                 };
                 let object = if field.is_empty() {
-                    let prefix = if kind == "approval" { "apr" } else { kind };
-                    json!({kind: {"id": format!("{prefix}_{}", f.target)}})
+                    // its id's prefix, and its ObjectRef field's JSON name
+                    let (prefix, key) = match kind {
+                        "approval" => ("apr", kind),
+                        "workflow" => ("flow", kind),
+                        "workflow_run" => ("flowrun", "workflowRun"),
+                        k => (k, k),
+                    };
+                    json!({key: {"id": format!("{prefix}_{}", f.target)}})
                 } else {
                     json!({kind: {field: f.target}})
                 };
