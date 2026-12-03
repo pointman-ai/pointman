@@ -1,9 +1,9 @@
 //! MB-1056: a post whose words name sign-ins (a go link, or a bare `sgn_N`) draws one card under them, the Checklist: a
 //! headline ("2 sign-ins wait for you", "1 of 3 signed in", "PayPal is signed in"), a row each with its state, and a
 //! fold, "For @cfo on mac-m4". The headline is in the text's own colour; only a row's state has one. Only the person a
-//! sign-in is for gets its buttons: Sign in, Sign in again and Open the page again open its go link in your browser
-//! through OpenSignIn (as the link in the words does, MB-1052), and Ask for a new link replies in the post's thread to
-//! the agent that asked. Anyone else sees the states, and whom they wait for. h/l ring the buttons and the fold.
+//! sign-in is for gets its buttons: Sign in and Open the page again open its go link in your browser through OpenSignIn
+//! (as the link in the words does, MB-1052); a failed or expired one's link can't be used again, so Ask for a new link
+//! replies in the post's thread to the agent that asked. Anyone else sees the states, and whom they wait for. h/l ring the buttons and the fold.
 //!
 //! What it draws is core's `Linked.sign_ins` (`Board::sign_in_summary`), so it moves on as core reads the post again.
 
@@ -210,11 +210,11 @@ impl Card {
         let open = |words| r.hash.as_ref().map(|h| (words, PostEvent::Open(format!("{}/oauth/go/{h}", board.trim_end_matches('/')))));
         match r.state {
             State::STATE_WAITING => open(SIGN_IN),
-            State::STATE_FAILED => open(SIGN_IN_AGAIN),
             State::STATE_FINISHING => open(OPEN_AGAIN),
-            State::STATE_EXPIRED => {
+            State::STATE_FAILED | State::STATE_EXPIRED => {
                 let agent = self.agent.as_ref()?;
-                let text = format!("@{agent} {}'s sign-in link expired. Could you post a new one?", r.name);
+                let what = if r.state == State::STATE_FAILED { "didn't finish" } else { "expired" };
+                let text = format!("@{agent} {}'s sign-in {what}. Could you post a new link?", r.name);
                 Some((ASK_AGAIN, PostEvent::AskNewLink { post: self.post.clone(), text }))
             }
             _ => None,
@@ -228,7 +228,6 @@ impl Card {
 }
 
 pub const SIGN_IN: &str = "Sign in";
-pub const SIGN_IN_AGAIN: &str = "Sign in again";
 pub const OPEN_AGAIN: &str = "Open the page again";
 pub const ASK_AGAIN: &str = "Ask for a new link";
 
@@ -459,12 +458,14 @@ mod tests {
         let c = cards("ch_30005");
         let b = |card: &Card, i: usize| card.button(&card.rows[i], "https://pointman.ai/").map(|(w, _)| w);
         assert_eq!([b(&c[0], 0), b(&c[1], 0), b(&c[1], 1), b(&c[1], 2), b(&c[3], 0), b(&c[4], 0)],
-                   [Some(SIGN_IN), Some(SIGN_IN_AGAIN), Some(OPEN_AGAIN), None, Some(ASK_AGAIN), None]);
+                   [Some(SIGN_IN), Some(ASK_AGAIN), Some(OPEN_AGAIN), None, Some(ASK_AGAIN), None]);
         let Some((_, PostEvent::Open(link))) = c[0].button(&c[0].rows[0], "https://pointman.ai/") else { panic!() };
         assert_eq!(go_hash(&link), c[0].rows[0].hash);
         assert!(link.starts_with("https://pointman.ai/oauth/go/"));
         let Some((_, PostEvent::AskNewLink { post, text })) = c[3].button(&c[3].rows[0], "") else { panic!() };
-        assert_eq!((post.as_str(), text.as_str()), ("post_71004", "@cfo Mercury's sign-in link expired. Could you post a new one?"));
+        assert_eq!((post.as_str(), text.as_str()), ("post_71004", "@cfo Mercury's sign-in expired. Could you post a new link?"));
+        let Some((_, PostEvent::AskNewLink { text, .. })) = c[1].button(&c[1].rows[0], "") else { panic!() };
+        assert_eq!(text, "@cfo Mercury's sign-in didn't finish. Could you post a new link?");
 
         let other = cards("ch_30006");
         let now = next_board::unix_now();
