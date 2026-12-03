@@ -598,14 +598,15 @@
     },
     {
       "name": "sign-ins",
-      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <sign in id> · /sign-ins answer --sign-in <sign in id> --code <text> · /sign-ins finish --token <text> · /sign-ins check [flags]",
-      "summary": "sign-ins: create, get, answer, finish, check",
+      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <sign in id> · /sign-ins answer --sign-in <sign in id> --code <text> · /sign-ins finish --token <text> · /sign-ins check [flags] · /sign-ins open [flags]",
+      "summary": "sign-ins: create, get, answer, finish, check, open",
       "verbs": [
         "create",
         "get",
         "answer",
         "finish",
-        "check"
+        "check",
+        "open"
       ],
       "channel": false,
       "typed": true
