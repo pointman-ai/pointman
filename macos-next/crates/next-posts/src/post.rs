@@ -64,17 +64,16 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let handle = author.map(|a| ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
     // the header says the member's name, as MessageViews.swift:251 does ("Someone" when there's no author)
     let name = author.map(|a| ctx.member_name(&a.id, &handle)).unwrap_or_else(|| "Someone".into());
-    let robot = author.is_some_and(|a| ctx.member_is_robot(&a.id));
-    let agent = author.is_some_and(|a| ctx.member_is_agent(&a.id)) || robot || handle == "mac";
+    let agent = author.is_some_and(|a| ctx.member_is_agent(&a.id) || ctx.member_is_robot(&a.id)) || handle == "mac";
     let id = SharedString::from(post.id.clone());
 
-    // header: name, BOT, time, edited: the name medium in the text, the rest dim (the Extensions pane's card)
+    // header: name, time, edited: the name medium in the text, the rest dim (the Extensions pane's card); no mark says
+    // what kind of member wrote it (VEL-228)
     let header = div()
         .flex()
         .items_baseline()
         .gap(pt(Space::S))
         .child(div().typed(TypeStyle::Headline, p).font_weight(FontWeight::MEDIUM).child(name.clone()))
-        .when(robot, |d| d.child(next_ui::tag("BOT", None, p)))
         .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(fmt::clock(at)))
         .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("edited")))
         .when(item.in_side && post.also_in_channel, |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("also in channel")));

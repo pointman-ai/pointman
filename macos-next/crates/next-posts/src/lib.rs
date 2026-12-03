@@ -1876,6 +1876,28 @@ mod tests {
         });
     }
 
+    /// VEL-228: nothing beside a member's name says what they are (James, 25 Nov: "we don't need to mark what agents
+    /// are"), so no bot or agent tag is written anywhere in Next's code, as a post's header and a profile once did.
+    #[test]
+    fn no_mark_says_a_member_is_a_bot_or_an_agent() {
+        let top = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let marks = [concat!("\"B", "OT\""), concat!("\"AG", "ENT\"")];
+        let mut dirs = vec![top.join("app/src")];
+        dirs.extend(std::fs::read_dir(top.join("crates")).unwrap().flatten().map(|c| c.path().join("src")));
+        let mut found = vec![];
+        while let Some(d) = dirs.pop() {
+            for p in std::fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    found.extend(text.lines().enumerate().filter(|(_, l)| marks.iter().any(|m| l.contains(m))).map(|(n, _)| format!("{}:{}", p.display(), n + 1)));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a mark beside a member's name: {found:?}");
+    }
+
     #[test]
     fn a_quote_is_the_servers_preview() {
         let md = "## What shipped\nMoved the thread list to **GPUI** and kept _every_ post block. See `next-posts`.\n> quoted";

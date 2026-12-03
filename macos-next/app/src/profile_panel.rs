@@ -195,14 +195,7 @@ impl Render for ProfileView {
                         .gap(pt(3.))
                         .flex_1()
                         .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap(pt(6.))
-                                .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child(name.clone()))
-                                .when(robot, |d| d.child(div().typed(TypeStyle::Label, &p).text_color(p.dim).child("BOT"))),
-                        )
+                        .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child(name.clone()))
                         .child(div().text_color(p.dim).child(format!("@{}", self.handle)))
                         .when(!kind.is_empty(), |d| d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(kind.clone()))),
                 ),
