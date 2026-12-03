@@ -1510,12 +1510,18 @@ impl Extensions {
     fn note_behaviour(&self, id: &str, manifest: &anyhow::Result<Manifest>) -> Option<String> {
         let mut behaviours = self.behaviours.lock().unwrap();
         match manifest {
-            Ok(m) if m.id() == id && (m.guidance_only() || m.agent.is_some()) => {
+            Ok(m) if m.id() == id && (m.guidance_only() || m.configuration() || m.agent.is_some()) => {
                 let e =
                     Extension { id: id.into(), version: m.version().into(), state: "installed".into(), today: vec![] };
                 let new = behaviours.get(id).is_none_or(|was| was.version != e.version);
                 behaviours.insert(id.into(), e);
-                let what = if m.agent.is_some() { "an agent profile" } else { "a behaviour" };
+                let what = if m.agent.is_some() {
+                    "an agent profile"
+                } else if m.configuration() {
+                    "a configuration"
+                } else {
+                    "a behaviour"
+                };
                 new.then(|| format!("{id} {} installed ({what})", m.version()))
             }
             _ => behaviours.remove(id).map(|_| format!("{id} isn't a behaviour or an agent profile any more")),

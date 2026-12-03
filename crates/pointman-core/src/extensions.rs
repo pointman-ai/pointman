@@ -28,6 +28,7 @@ pub struct Manifest {
     behavior: bool,
     run: bool,
     mcp: bool,
+    settings_page: bool,
     /// Its commands' kinds and their params' JSON Schemas (manifest.py Command).
     pub commands: Vec<(String, Value)>,
 }
@@ -46,6 +47,7 @@ impl Manifest {
             behavior: t.contains_key("behavior"),
             run: t.contains_key("run"),
             mcp: t.contains_key("mcp"),
+            settings_page: t.contains_key("settings_page"),
             commands: t
                 .get("commands")
                 .and_then(|c| c.as_array())
@@ -57,7 +59,11 @@ impl Manifest {
     }
     /// Runs in core, not on a node (manifest.py `service`).
     fn service(&self) -> bool {
-        !self.run && !self.behavior && !self.harness && !self.agent
+        !self.run && !self.behavior && !self.harness && !self.agent && !self.settings_page
+    }
+    /// Only settings and a Settings page (manifest.py `configuration`): ready once a node has it.
+    fn configuration(&self) -> bool {
+        self.settings_page && !self.run && !self.harness && !self.agent && !self.mcp
     }
     /// A behaviour: guidance and no process (manifest.py `guidance_only`).
     fn guidance_only(&self) -> bool {
@@ -320,7 +326,13 @@ pub async fn cards(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Va
                 let nodes = on.get(k.as_str()).map_or(&[][..], |n| n.as_slice());
                 let running: BTreeSet<&Option<String>> =
                     nodes.iter().filter(|(_, state, _)| state == "running").map(|(m, _, _)| m).collect();
-                let state = if m.guidance_only() || m.agent {
+                let state = if m.configuration() {
+                    if nodes.is_empty() {
+                        "available"
+                    } else {
+                        "ready"
+                    }
+                } else if m.guidance_only() || m.agent {
                     if with_agents.is_none() {
                         with_agents = Some(agents_with(call, w.id).await?);
                     }
@@ -403,6 +415,10 @@ mod tests {
         )
         .unwrap();
         assert!(m.harness && !m.service() && !m.guidance_only());
+        let ambient =
+            "[extension]\nid = \"ambient\"\nname = \"Ambient\"\nversion = \"0.1.3\"\n[behavior]\nskill = \"S.md\"\n";
+        let m = Manifest::parse(&format!("{ambient}[settings_page]\nkeys = [\"app.panes.opacity\"]\n")).unwrap();
+        assert!(m.configuration() && !m.service() && !Manifest::parse(ambient).unwrap().configuration());
         assert!(Manifest::parse("[extension]\nid = \"github\"\nname = \"GitHub\"\nversion = \"1.0.0\"\n")
             .unwrap()
             .service());

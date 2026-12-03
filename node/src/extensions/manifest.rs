@@ -112,6 +112,9 @@ pub struct Manifest {
     /// (settings.rs, MB-383)
     #[serde(default)]
     pub settings: Option<toml::Value>,
+    /// Its page in Settings (EXT-190): with no program beside it, a `configuration` (EXT-211).
+    #[serde(default)]
+    settings_page: Option<toml::Value>,
     /// Other extensions it needs, by id (AP4, MB-402): core checks them at spawn and at `pointman add`
     /// (dependencies.py); the node only reads them. One it can't read is left out, as an unknown field is.
     #[serde(default, deserialize_with = "dependencies")]
@@ -397,6 +400,16 @@ impl Manifest {
     /// A behaviour: a `[behavior]` and no process.
     pub fn guidance_only(&self) -> bool {
         self.behavior.is_some() && self.run.is_none()
+    }
+
+    /// A configuration (EXT-211): only settings and a Settings page, no program; installed as a behaviour is, and a
+    /// `[behavior]` beside it still adds its guidance.
+    pub fn configuration(&self) -> bool {
+        self.settings_page.is_some()
+            && self.run.is_none()
+            && self.harness.is_none()
+            && self.agent.is_none()
+            && self.mcp.is_none()
     }
 
     /// `[settings]` as JSON Schema; none is an object with no properties.
@@ -845,6 +858,11 @@ mod tests {
     fn behaviours_and_profiles_dont_run_here_and_mcp_servers_do() {
         assert!(!manifest("[behavior]\nskill = \"SKILL.md\"\n").runs_here());
         assert!(manifest("[behavior]\nskill = \"SKILL.md\"\n").guidance_only());
+        // only settings and their page (EXT-211), its guidance beside them or not
+        let page = "[settings_page]\nkeys = [\"app.panes.opacity\"]\n";
+        assert!(manifest(page).configuration() && !manifest(page).runs_here());
+        assert!(manifest(&format!("[behavior]\nskill = \"SKILL.md\"\n{page}")).configuration());
+        assert!(!manifest("[behavior]\nskill = \"SKILL.md\"\n").configuration());
         // a process that carries guidance is a process (pointman-resolve's editing rules, thread 10399 [14550])
         let m = manifest(
             "[run]\ncommand = [\"python\", \"-m\", \"x\"]\nruntime = \"python3.12\"\n\

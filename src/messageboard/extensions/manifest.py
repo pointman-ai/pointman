@@ -977,13 +977,21 @@ class Manifest(_Strict):
     def service(self) -> bool:
         """Runs in core, not on a node (GitHub): nothing to install or start. A behaviour, a harness or a profile
         has no process either, but it's installed on nodes."""
-        return self.run is None and self.behavior is None and self.harness is None and self.agent is None
+        return self.run is None and self.behavior is None and self.harness is None and self.agent is None \
+            and self.settings_page is None
 
     @property
     def guidance_only(self) -> bool:
         """A behaviour (the `behaviour` kind): a [behavior] and no process. One with [run] is a process that carries
         guidance as well."""
         return self.behavior is not None and self.run is None
+
+    @property
+    def configuration(self) -> bool:
+        """Only settings and a Settings page, no program (the `configuration` kind, EXT-211): installed on nodes as a
+        behaviour is, and a [behavior] beside it still adds its guidance."""
+        return self.settings_page is not None and self.run is None and self.harness is None and self.agent is None \
+            and self.mcp is None
 
     @property
     def binary(self) -> bool:

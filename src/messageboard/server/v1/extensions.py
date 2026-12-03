@@ -209,7 +209,9 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         if m.mcp:                           # yours, on each machine that signed in
             on_machines = oauth.signed_in_on(c, i, you())
             sign_in = ExtensionSignInStateOut(per="person", signed_in=bool(on_machines), machines=on_machines)
-        if m.guidance_only or m.agent is not None:
+        if m.configuration:                  # ready once a node has it, whether or not an agent has it on
+            state = "ready" if nodes else "available"
+        elif m.guidance_only or m.agent is not None:
             # on once it's on for an agent (a profile: an agent's from it); its node adds it to their runs. A process
             # with a [behavior] is a process: its state is its nodes', and `adds` says it has guidance
             state = "ready" if agents().get(i) else "available"
@@ -228,7 +230,7 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         if m.harness is not None:
             base["version"] = ""            # npm's, on each node (`nodes`): the entry's own isn't one anybody runs
         out.append(WorkspaceExtensionOut(
-            **base, kind="behaviour" if m.guidance_only else "harness" if m.harness is not None
+            **base, kind="configuration" if m.configuration else "behaviour" if m.guidance_only else "harness" if m.harness is not None
             else "profile" if m.agent is not None else "extension",
             scope=scopes()(i), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
             nodes=nodes,
