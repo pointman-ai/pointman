@@ -2081,6 +2081,26 @@ fn its_pane_and_settings_show_one_value_each_following_the_other(cx: &mut TestAp
     pane.read_with(cx, |v, _| assert_eq!(picked(v, "ext.ambient.scene"), 1, "the pane follows Settings"));
 }
 
+/// VEL-227: a pane's row with the keys is tinted only while the pane has them: a click in another pane (the focus
+/// going) draws it untinted, still on its row for when the keys come back.
+#[gpui::test]
+fn a_panes_row_is_tinted_only_while_the_pane_has_the_keys(cx: &mut TestAppContext) {
+    let (_, board) = with_ambient();
+    let file = scratch_file("ext-pane-keyed");
+    ensure(&file);
+    std::fs::write(&file, "").unwrap();
+    cx.update(|cx| next_theme::install(cx, "night"));
+    let (host, cx) = cx.add_window_view(|_, cx| Host(pane_with(board, file.clone(), "ambient", cx)));
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    let drawn = |cx: &mut VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    drawn(cx);
+    v.read_with(cx, |v, _| assert!(v.stop.is_some() && v.keyed, "with the keys: tinted"));
+    cx.update(|window, _| window.blur());
+    drawn(cx);
+    v.read_with(cx, |v, _| assert!(v.stop.is_some() && !v.keyed, "without: untinted, its row kept"));
+}
+
 #[gpui::test]
 fn a_pane_never_takes_the_page_a_new_settings_window_opens_on(cx: &mut TestAppContext) {
     let (_, board) = with_ambient();

@@ -315,7 +315,7 @@ pub fn rows(data: &Data, i: usize, out: &mut Vec<Row>) {
     }
     let name = data.extensions.iter().find(|e| e.id == page.ext).map_or(page.ext.as_str(), |e| e.name.as_str());
     out.push(Row::note(&format!(
-        "{name}'s settings. They follow you to each of your devices; the ones Appearance shows too change there as here."
+        "{name}'s settings. They follow you to each of your devices. The ones Appearance shows too change there as here."
     )));
 }
 
