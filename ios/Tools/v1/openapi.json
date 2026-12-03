@@ -5143,6 +5143,10 @@
    },
    "CreateSignInRequest": {
     "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef",
+      "description": "The channel it was started in (MB-1056): once it's done, a post there, as you, names it."
+     },
      "extension": {
       "$ref": "#/components/schemas/ExtensionRef",
       "description": "The extension to sign in to."
@@ -11259,6 +11263,13 @@
      "secrets": {
       "items": {
        "$ref": "#/components/schemas/SecretSummary"
+      },
+      "type": "array"
+     },
+     "signIns": {
+      "description": "MB-1056: the sign-ins posts name, each drawn as a card.",
+      "items": {
+       "$ref": "#/components/schemas/SignInSummary"
       },
       "type": "array"
      },
@@ -19494,6 +19505,59 @@
    },
    "SignInState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_STARTING, STATE_CODE, STATE_WAITING, STATE_OPEN, STATE_STORING, STATE_DONE, STATE_FAILED",
+    "type": "string"
+   },
+   "SignInSummary": {
+    "description": "A sign-in as a post's card draws it (MB-1056): an extension's account (SignIn) or an MCP server's tokens, one number sequence for both. A post names one by its go link (`<board>/oauth/go/<hash>`, this workspace's only) or its id; it never carries the go link's hash or key.",
+    "properties": {
+     "account": {
+      "description": "Done: the account it signed in as, its label (aurelio); unset for an MCP server's.",
+      "type": "string"
+     },
+     "agent": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "The agent that asked for it; unset for a person's own, from a form."
+     },
+     "doneAt": {
+      "description": "Done: when.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "error": {
+      "description": "Failed: why, one sentence in a person's words (\"You cancelled on PayPal's page.\").",
+      "type": "string"
+     },
+     "expiresAt": {
+      "description": "When its link stops working (waiting), or stopped (expired).",
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef"
+     },
+     "person": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "Whose it is: only they sign in (an agent's sign-in is its person's)."
+     },
+     "service": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "What it signs in to: an extension, or one of the workspace's MCP servers (its name is its id)."
+     },
+     "serviceName": {
+      "description": "Its name to show: the extension's (Google Drive), or the MCP server's.",
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/SignInSummaryState"
+     }
+    },
+    "type": "object"
+   },
+   "SignInSummaryState": {
+    "description": "Known values: STATE_UNSPECIFIED, STATE_WAITING, STATE_FINISHING, STATE_DONE, STATE_FAILED, STATE_EXPIRED",
     "type": "string"
    },
    "Signed": {
