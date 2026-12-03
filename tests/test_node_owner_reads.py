@@ -7,6 +7,8 @@ nothing is written but the audit's row for the hour (PT-16). Without the header 
 import json
 import time
 
+import pytest
+
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_needs import BUILD, bind, report, sql
@@ -53,6 +55,7 @@ def refused(r, words: str) -> None:
         and words in error["message"], error
 
 
+@pytest.mark.both_cores
 def test_a_node_reads_its_owners_needs_you_records_and_events(env, written, monkeypatch):  # noqa: F811
     c, mac = env["client"], env["mac"]
     bind(env)                                                # mac's token speaks for studio, whose owner is James
@@ -87,6 +90,7 @@ def test_a_node_reads_its_owners_needs_you_records_and_events(env, written, monk
     assert not [e for e in events if s["private"] in str(e)]
 
 
+@pytest.mark.both_cores
 def test_reading_as_the_owner_is_refused_anywhere_else(env):  # noqa: F811
     c, mac = env["client"], env["mac"]
     bind(env)
@@ -94,6 +98,7 @@ def test_reading_as_the_owner_is_refused_anywhere_else(env):  # noqa: F811
     # another GET, and a write (one of the three's own included)
     refused(c.get(f"{W}/channels", headers=as_owner(mac)), "only its owner's Needs you, records and events")
     refused(c.get(f"{W}/threads/{s['private']}", headers=as_owner(mac)), "only its owner's")
+    refused(c.get(f"{W}/launch", params={"only": "needs_you"}, headers=as_owner(mac)), "only its owner's")
     refused(c.post(f"{W}/needsYou:clear", json={"post": {"id": s["asked"]}}, headers=as_owner(mac)), "only reads")
     refused(c.post(f"{W}/posts", json={"thread": {"id": s["private"]}, "blocks": [{"text": {"markdown": "hi"}}]},
                    headers=as_owner(mac)), "only reads")

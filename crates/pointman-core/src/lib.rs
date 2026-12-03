@@ -132,6 +132,8 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
+    ("NeedsYouService", "ListNeedsYou", |c, r| Box::pin(attention::list_needs_you(c, r))),
+    ("NeedsYouService", "ListAsked", |c, r| Box::pin(attention::list_asked(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
     ("LaunchService", "GetLaunch", launch::get_launch),
 ];
@@ -387,6 +389,9 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("permission_requests", &["id", "message_id", "asked_by", "machine_id", "rule", "list", "file", "why", "state"]),
     ("permission_requests", &["decided_by", "device", "result"]),
     ("requests", &["id", "workspace_id", "kind", "status", "created_by"]),
+    ("needs_you_done", &["member_id", "message_id"]),
+    ("agent_runs", &["trigger_message_id", "started_at"]),
+    ("members", &["wake_machine_id", "spawned_machine_id"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
 ];
@@ -835,6 +840,10 @@ async fn endpoint(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
+    // a node reading its owner's Needs you (`Pointman-Reads-As: owner`) is Python's: its read is kept in the audit
+    if headers.contains_key("pointman-reads-as") && route.input == "pointman.v1.ListNeedsYouRequest" && !signed {
+        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+    }
     // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
     let json = headers
         .get("content-type")

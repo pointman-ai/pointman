@@ -1,6 +1,6 @@
-"""ListInbox answers the same on both cores (MB-1048): with MB_TEST_CORE=rust, each read here is the Rust core's and
-is checked against Python's for the same request on the same database (its posts, their blocks and what's around them,
-the pages, and Linked), for a person and an agent."""
+"""ListInbox, ListNeedsYou and ListAsked answer the same on both cores (MB-1048): with MB_TEST_CORE=rust, each read
+here is the Rust core's and is checked against Python's for the same request on the same database (its posts, their
+blocks and what's around them, the pages, and Linked), for a person and an agent."""
 
 import json
 import re
@@ -13,6 +13,7 @@ from tests import both_cores
 from tests.fake_waker import open_run
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
+from tests.test_needs import sql
 from tests.test_permissions import RULE
 from tests.test_terminals import OPTIONS
 from tests.test_text_refs import project, task
@@ -211,3 +212,39 @@ def test_the_cards_each_post_draws_from_its_record_on_both_cores(tally):  # noqa
                       f"call_{call}": "STATE_OPEN", f"apr_{approvals[0]}": "STATE_OPEN",
                       f"apr_{approvals[1]}": "STATE_DONE", f"apr_{approvals[2]}": "STATE_NO_ACCESS",
                       "pointman://extension/tally": "STATE_OPEN"}, states
+
+
+@pytest.mark.both_cores
+def test_needs_you_and_asked_on_both_cores(env):  # noqa: F811
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    made = board(env)
+    ch = made["channel"]
+    # an ask answered in the channel, one cleared, one a post of scene's own that mentions james with its handle
+    old = post(c, scene, ch, "@james would you look at the lights?")
+    post(c, james, ch, "done, @scene")
+    later = post(c, scene, ch, "@james `please` is in code, and so is ```could you``` here")
+    cleared = post(c, scene, ch, "@james please merge it")
+    ok(c.post(f"{W}/needsYou:clear", headers=james, json={"post": {"id": cleared}}))
+    # runs james's posts woke: one stuck, one whose machine went quiet
+    stuck, offline = post(c, james, ch, "@scene go"), post(c, james, ch, "@editor go")
+    # asked after james's last post here, so still open
+    choice = post(c, scene, ch, "@james which lens?", {"ask": {"choice": {"options": ["35", "50"]}}})
+    spend = post(c, scene, ch, "Approve the spend, please", needs=[{"name": "james"}])
+    sql(env, "INSERT INTO machines (name, created_at) VALUES ('quiet', 0)")
+    sql(env, "INSERT INTO agents (name, last_seen) VALUES ('quiet', 1)")
+    sql(env, "UPDATE members SET wake_machine_id = (SELECT id FROM machines WHERE name = 'quiet') "
+             "WHERE handle = 'editor'")
+    for who, at, trigger in (("scene", 1, stuck), ("editor", 2_000_000_000, offline)):
+        sql(env, f"INSERT INTO agent_runs (member_id, channel_id, trigger_message_id, status, started_at) "
+                 f"SELECT id, {ch.split('_')[1]}, {trigger.split('_')[1]}, 'running', {at} FROM members "
+                 f"WHERE handle = '{who}'")
+    for who in (james, scene, editor, env["mac"]):
+        needs, asked = same(c, who, f"{W}/needsYou"), same(c, who, f"{W}/asked")
+        assert len(needs.get("activity", [])) == len(needs.get("items", []))
+        assert len(asked.get("activity", [])) == len(asked.get("items", []))
+    needs, asked = same(c, james, f"{W}/needsYou"), same(c, james, f"{W}/asked")
+    kinds = {i["post"]["id"]: i["kind"] for i in needs["items"]}
+    assert kinds[stuck] == "KIND_STUCK" and kinds[offline] == "KIND_OFFLINE" and kinds[choice] == "KIND_DECISION", kinds
+    waiting = [i["post"]["id"] for i in asked["items"]]
+    assert spend in waiting and not {old, cleared, later} & set(waiting)
+    assert waiting == sorted(waiting, key=lambda p: int(p.split("_")[1]))
