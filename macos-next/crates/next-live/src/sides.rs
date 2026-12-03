@@ -22,7 +22,7 @@ pub(crate) struct Side {
 
 /// A thread's posts, oldest first, every page (a thread of a thousand posts is five calls), and what's around them;
 /// with `in_thread`, that post's side thread in place of the main stream.
-pub(crate) fn list(client: &Client, thread: &str, in_thread: Option<&str>) -> Result<(Vec<Post>, Vec<PostActivity>), String> {
+pub(crate) fn list(shared: &Shared, client: &Client, thread: &str, in_thread: Option<&str>) -> Result<(Vec<Post>, Vec<PostActivity>), String> {
     let (mut posts, mut activity) = (vec![], vec![]);
     let mut after: Option<String> = None;
     for _ in 0..50 {
@@ -37,6 +37,7 @@ pub(crate) fn list(client: &Client, thread: &str, in_thread: Option<&str>) -> Re
             None => req["channel"] = ws(thread),
         }
         let got: pb::ListPostsResponse = call(client, "ListPosts", req)?;
+        crate::keep_linked(shared, got.linked.as_option());
         posts.extend(got.posts);
         activity.extend(got.activity);
         match got.page.next.clone() {
@@ -50,7 +51,7 @@ pub(crate) fn list(client: &Client, thread: &str, in_thread: Option<&str>) -> Re
 /// Loads `root`'s side thread in `thread` (Want::Side).
 pub(crate) fn in_thread(shared: &Shared, client: &Client, thread: &str, root: &str) -> Result<(), String> {
     let started = std::time::Instant::now();
-    let (posts, activity) = list(client, thread, Some(root))?;
+    let (posts, activity) = list(shared, client, thread, Some(root))?;
     crate::sign_in_cards::read_again(shared, &activity);
     let count = posts.len();
     let side = Side { thread: thread.to_string(), posts: Arc::new(posts), activity };

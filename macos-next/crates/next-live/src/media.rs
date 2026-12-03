@@ -276,6 +276,8 @@ fn start(shared: &Arc<Shared>, mut st: std::sync::MutexGuard<'_, Fetches>, name:
                     st.no_copy.insert(name);
                 }
                 Err(Fail::Words(why)) => {
+                    // VEL-226: said in next.log (its name, never the signed link), so a picture that won't come shows
+                    eprintln!("pointman-next: {name} not fetched: {why}");
                     st.failed.insert(name, (why, Instant::now()));
                 }
             }
