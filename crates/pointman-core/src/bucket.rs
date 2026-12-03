@@ -34,18 +34,18 @@ impl Bucket {
     /// The bucket from MB_S3_BUCKET, MB_S3_ENDPOINT, MB_S3_REGION, MB_S3_ACCESS_KEY, MB_S3_SECRET_KEY and
     /// MB_S3_PATH_STYLE, when MB_STORAGE is s3 and the bucket and both keys are set (else Python signs).
     pub fn from_env() -> Option<Bucket> {
-        let set = |n: &str| env(n).filter(|v| !v.is_empty());
-        if set("STORAGE").as_deref() != Some("s3") {
+        let set = |v: Option<String>| v.filter(|v| !v.is_empty());
+        if set(env("STORAGE")).as_deref() != Some("s3") {
             return None;
         }
         let path_style =
-            set("S3_PATH_STYLE").is_some_and(|v| ["1", "true", "yes", "on"].contains(&v.to_lowercase().as_str()));
+            set(env("S3_PATH_STYLE")).is_some_and(|v| ["1", "true", "yes", "on"].contains(&v.to_lowercase().as_str()));
         Bucket::new(
-            &set("S3_BUCKET")?,
-            set("S3_ENDPOINT").as_deref(),
-            set("S3_REGION").as_deref(),
-            &set("S3_ACCESS_KEY")?,
-            &set("S3_SECRET_KEY")?,
+            &set(env("S3_BUCKET"))?,
+            set(env("S3_ENDPOINT")).as_deref(),
+            set(env("S3_REGION")).as_deref(),
+            &set(env("S3_ACCESS_KEY"))?,
+            &set(env("S3_SECRET_KEY"))?,
             path_style,
         )
     }
