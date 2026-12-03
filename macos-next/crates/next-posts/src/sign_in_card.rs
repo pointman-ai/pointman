@@ -529,7 +529,8 @@ mod tests {
                 crate::blocks::shown_words(&ctx, &p.id, &p.blocks[0].id, &t.markdown).0
             })
             .collect();
-        assert_eq!(shown[0], "Two sign-ins for the finance review, read only.\nPayPal:\nMercury:");
+        assert_eq!(shown[0], "Two sign-ins for the finance review, read only.");
+        assert_eq!(shown[1], "Three sign-ins for the finance review, read only.");
         assert_eq!(shown[2], "Sign in to PayPal so I can read balances for the finance review:");
         assert_eq!(shown[4], "Signed in to Google Drive as aurelio on mac-m4.");
         // the edit's words are the post's own

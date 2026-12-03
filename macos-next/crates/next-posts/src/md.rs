@@ -146,6 +146,17 @@ pub fn hide(src: &str, cuts: &[Ref], refs: Vec<Ref>) -> (String, Vec<Ref>) {
     if gone.is_empty() {
         return (src.to_string(), refs);
     }
+    // a line left as only a label ("Mercury:", "- **PayPal:**") goes too, with its line break (the last line: the one before)
+    let lines: Vec<Range<usize>> = gone.iter().map(|g| {
+        let ls = c[..g.start].iter().rposition(|x| *x == '\n').map_or(0, |i| i + 1);
+        ls..c[g.start..].iter().position(|x| *x == '\n').map_or(c.len(), |i| g.start + i)
+    }).collect();
+    for l in lines {
+        let left: String = l.clone().filter(|i| !gone.iter().any(|g| g.contains(i))).map(|i| c[i]).collect();
+        if only_label(left.trim()) {
+            gone.push(if l.end == c.len() { l.start.saturating_sub(1)..l.end } else { l.start..l.end + 1 });
+        }
+    }
     let cut = |i: usize| gone.iter().any(|g| g.contains(&i));
     let before = |i: usize| (0..i).filter(|j| cut(*j)).count();
     let mut out: String = c.iter().enumerate().filter(|(i, _)| !cut(*i)).map(|(_, x)| x).collect();
@@ -156,6 +167,20 @@ pub fn hide(src: &str, cuts: &[Ref], refs: Vec<Ref>) -> (String, Vec<Ref>) {
         .map(|r| Ref { start: r.start - before(r.start), end: r.end - before(r.end), ..r })
         .collect();
     (out, refs)
+}
+
+/// A line that's only a label, as iOS reads one: an optional list marker (`- `, `* `, `• `, `+ `, `1. `, `1) `), 1 to 40
+/// characters with no colon, then `:` (a closing `**` allowed): `^(?:[-*•+]\s+|\d+[.)]\s+)?[^:\n]{1,40}:\**$`
+fn only_label(line: &str) -> bool {
+    let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let after = |c: char| &line[c.len_utf8()..];
+    let rest = match line.chars().next() {
+        Some(c @ ('-' | '*' | '•' | '+')) if after(c).starts_with(char::is_whitespace) => after(c).trim_start(),
+        _ if digits.len() < line.len() && (digits.starts_with(". ") || digits.starts_with(") ")) => digits[1..].trim_start(),
+        _ => line,
+    };
+    let Some(label) = rest.trim_end_matches('*').strip_suffix(':') else { return false };
+    (1..=40).contains(&label.chars().count()) && !label.contains(':')
 }
 
 /// VEL-121: the boards' file links, as the Mac app's MessageText.linkify writes them (MessageViews.swift:121): a bare
@@ -675,6 +700,11 @@ mod tests {
         assert_eq!(link_refs("x VEL-29", &none), "x VEL-29");
     }
 
+    fn at_in(src: &str, w: &str) -> Ref {
+        let s = src[..src.find(w).unwrap()].chars().count();
+        Ref { start: s, end: s + w.chars().count(), written: w.into(), target: "sign_in:sgn_1".into() }
+    }
+
     /// MB-1056: what a sign-in card draws goes from the words: a bare go link and the space before it, a markdown link's
     /// brackets and link (its words stay), a bare sgn_N; a task named after them is still marked where it now is.
     #[test]
@@ -691,6 +721,14 @@ mod tests {
         assert_eq!(shown, "Sign in to PayPal and please, MB-5.");
         assert_eq!(link_refs(&shown, &refs), "Sign in to PayPal and please, [MB-5](pm:task:task_5).");
         assert_eq!(refs[0].start, shown.find("MB-5").unwrap(), "moved to where it is now, not searched for");
+        // a line left as only a short label goes, line break and all; a longer one, or one with more on it, stays
+        let src = format!("Two, read only.\nPayPal: {}\nSign in so I can read the balances for the review: {}\nMercury: {} today\n- **Drive:** {}", go(1), go(2), go(3), go(4));
+        let cuts: Vec<Ref> = [1, 2, 3, 4].map(|n| at_in(&src, &go(n))).into();
+        assert_eq!(hide(&src, &cuts, vec![]).0, "Two, read only.\nSign in so I can read the balances for the review:\nMercury: today");
+        // only a line something was cut from: the author's own "Notes:" stays
+        let src = format!("Notes:\nPayPal: {}", go(1));
+        assert_eq!(hide(&src, &[at_in(&src, &go(1))], vec![]).0, "Notes:");
+        assert!(only_label("1) Google Drive:") && only_label("• PayPal:") && !only_label("a: b:") && !only_label(":") && !only_label(&format!("{}:", "x".repeat(41))));
         // a stale cut (the words aren't where it says) leaves them
         let stale = Ref { start: 0, end: 5, ..cuts[2].clone() };
         assert_eq!(hide("x sgn_9", &[stale], vec![]).0, "x sgn_9");
