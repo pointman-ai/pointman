@@ -31,7 +31,8 @@ def ms(answer: dict) -> dict:
 def same(c, who, path: str, core: str = "rust", **params) -> dict:
     """The answer, and under rust the same as Python's (status and JSON) for the same request, from `core`."""
     got = c.get(f"{BASE}/{path}", params=params, headers=who)
-    for live in both_cores.LIVE.values():
+    if both_cores.CORE == "rust":                # (LIVE may keep another test's cores: test_both_cores.py)
+        live = both_cores.LIVE[db.postgres_url(c.app.state.data_dir / "board.db")]
         assert got.headers["x-pointman-core"] == core, (path, params)
         py = httpx.get(f"{live.python.url}{BASE}/{path}", params=params, headers=who)
         mine, theirs = [json.dumps([r.status_code, ms(r.json())], indent=1, sort_keys=True).splitlines()
