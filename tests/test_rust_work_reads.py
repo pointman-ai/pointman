@@ -147,6 +147,7 @@ def test_tasks_as_each_caller_sees_them(env):  # noqa: F811
     conn.execute("UPDATE items SET category = 'done', state = 'Done', closed_at = ? WHERE id = ?",
                  (time.time() - 60, n(done)))
     conn.execute("INSERT INTO item_people (item_id, member_id, role) VALUES (?, ?, 'doer')", (n(sub), scene_id))
+    conn.execute("UPDATE items SET owner_id = ? WHERE id = ?", (scene_id, n(done)))  # owner of one, doer of another
     conn.execute("INSERT INTO item_links (item_id, kind, target_id, created_at) VALUES (?, 'duplicates', ?, 0), "
                  "(?, 'needs', ?, 0)", (n(done), n(sub), n(sub), n(done)))
     conn.execute("INSERT INTO item_refs (workspace_id, ref, item_id, until) VALUES (1, 'OLD-7', ?, 0)", (n(sub),))
@@ -168,6 +169,9 @@ def test_tasks_as_each_caller_sees_them(env):  # noqa: F811
         same(c, who, "tasks", parent_task="MB-1")
         for member in ("scene", "james", f"mem_{scene_id}", "nobody", "mem_999999"):
             same(c, who, "tasks", member=member, closed="true")
+        page = same(c, who, "tasks", member="scene", closed="true", limit=1)  # owner and doer runs, merged, paged
+        if "page" in page:
+            same(c, who, "tasks", member="scene", closed="true", limit=1, after=page["page"]["next"])
         for s in (f"sprint_{sprint}", "sprint_999"):
             same(c, who, "tasks", sprint=s)
         for m in (f"ms_{ms}", "ms_999"):
