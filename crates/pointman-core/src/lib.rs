@@ -21,6 +21,7 @@ pub mod groups;
 pub mod health;
 pub mod items;
 pub mod jobs;
+pub mod launch;
 pub mod linked;
 pub mod machines;
 pub mod me;
@@ -134,6 +135,8 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
     ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
     ("TaskService", "ListTasks", |c, r| Box::pin(tasks::list_tasks(c, r))),
+    // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
+    ("LaunchService", "GetLaunch", launch::get_launch),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -382,6 +385,8 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("item_refs", &["until"]),
     ("sprints", &["id", "workspace_id", "name"]),
     ("milestones", &["id", "workspace_id", "slug"]),
+    // LaunchService (launch.rs)
+    ("events_head", &["last"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -416,6 +421,8 @@ pub struct Call {
     pub wrote: Arc<AtomicBool>,
     /// The request's headers, as Python's `request.headers` (a link naming this core: CreatePairing).
     pub headers: HeaderMap,
+    /// The client's address, as a request handed to Python's core carries it (GetLaunch's parts).
+    pub address: String,
 }
 
 impl Call {
@@ -919,6 +926,7 @@ async fn endpoint(
         themes: core.themes.clone(),
         wrote: wrote.clone(),
         headers: headers.clone(),
+        address: address.clone(),
     };
     let mut out = match (route.handler)(call, given).await {
         Err(e) if e.code == "to_python" => {
