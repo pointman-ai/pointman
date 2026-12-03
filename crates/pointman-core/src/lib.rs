@@ -7,6 +7,7 @@
 
 pub mod agents;
 pub mod at_work;
+pub mod attention;
 pub mod auditlog;
 pub mod auth;
 pub mod config;
@@ -26,6 +27,7 @@ pub mod machines;
 pub mod me;
 pub mod members;
 pub mod panes;
+pub mod posts;
 pub mod projects;
 pub mod py;
 mod python;
@@ -128,6 +130,8 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("AgentService", "ListAgents", |c, r| Box::pin(agents::list_agents(c, r))),
     ("PaneLayoutService", "GetPaneLayout", |c, r| Box::pin(panes::get_pane_layout(c, r))),
     ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
+    // batch 3: attention (attention.rs, posts.rs)
+    ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
     ("LaunchService", "GetLaunch", launch::get_launch),
 ];
@@ -363,6 +367,26 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("kinds", &["workspace_id", "name", "spec"]),
     ("messages", &["item_id"]),
     ("channels", &["archived_at"]),
+    // batch 3: attention
+    (
+        "messages",
+        &["kind", "edited_at", "item_id", "machine_id", "in_thread", "reply_to", "also_in_channel", "reply_count"],
+    ),
+    ("messages", &["last_reply_at", "last_reply_id"]),
+    ("members", &["inbox_cursor"]),
+    ("post_blocks", &["id", "message_id", "parent_id", "slot", "position", "body"]),
+    ("reactions", &["message_id", "member_id", "emoji", "created_at"]),
+    ("mentions", &["message_id", "member_id"]),
+    ("thread_follows", &["member_id", "post_id", "last_read_id", "done_at", "followed_at"]),
+    ("post_pins", &["member_id", "post_id", "with_thread"]),
+    ("post_tasks", &["post_id", "item_id", "at"]),
+    ("post_links", &["post_id", "url", "at"]),
+    ("call_posts", &["post_id", "call_id"]),
+    ("questions", &["id", "message_id", "machine_id", "pane", "kind", "text", "options", "state", "answer"]),
+    ("questions", &["answered_by", "answered_at"]),
+    ("permission_requests", &["id", "message_id", "asked_by", "machine_id", "rule", "list", "file", "why", "state"]),
+    ("permission_requests", &["decided_by", "device", "result"]),
+    ("requests", &["id", "workspace_id", "kind", "status", "created_by"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
 ];
