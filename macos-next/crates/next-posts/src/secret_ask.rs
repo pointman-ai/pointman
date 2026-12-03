@@ -111,7 +111,7 @@ fn filled_by(a: &pb::Ask, ctx: &PostCtx) -> Option<String> {
 
 /// Whether you're an agent here.
 fn me_is_agent(ctx: &PostCtx) -> bool {
-    ctx.linked.members.iter().find(|m| m.handle == ctx.me || m.name == ctx.me).is_some_and(|m| ctx.member_is_agent(&m.id))
+    ctx.linked().members.iter().find(|m| m.handle == ctx.me || m.name == ctx.me).is_some_and(|m| ctx.member_is_agent(&m.id))
 }
 
 /// The card.

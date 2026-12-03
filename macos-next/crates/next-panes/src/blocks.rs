@@ -338,7 +338,7 @@ fn cards(l: &pb::List, name: &str, d: &Draw, key: &SharedString, lit: bool) -> A
 /// workspace's, by id or handle, since Today's cards come with an id and a handle only and Today has no thread's
 /// members (so velocity drew as a person's circle saying "velocity", not an agent's square saying "Velocity").
 fn card_who(ctx: &PostCtx, members: &[pb::Member], w: &pb::MemberRef) -> (String, String, bool) {
-    if ctx.linked.members.iter().any(|m| !w.id.is_empty() && m.id == w.id) {
+    if ctx.linked().members.iter().any(|m| !w.id.is_empty() && m.id == w.id) {
         return (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id));
     }
     match members.iter().find(|m| (!w.id.is_empty() && m.id == w.id) || (!w.name.is_empty() && m.handle == w.name)) {

@@ -253,7 +253,8 @@ impl PostCtx {
     /// What `file`'s tile draws at `version` (none: its newest): from the thread's linked summary of that version, else
     /// from the file as the board has it (no such summary, or one with no renditions: the fixture's).
     pub fn shown(&self, file: &str, version: Option<&str>) -> Shown {
-        let mut of = self.linked.files.iter().filter(|f| f.id == file);
+        let linked = self.linked();
+        let mut of = linked.files.iter().filter(|f| f.id == file);
         let summary = match version {
             Some(v) => of.find(|f| f.version.as_option().is_some_and(|x| x.id == v)),
             None => of.max_by_key(|f| f.number.unwrap_or(0)),
