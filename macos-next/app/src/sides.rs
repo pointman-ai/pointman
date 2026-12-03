@@ -90,6 +90,11 @@ impl Root {
                     let thread = side_thread.clone();
                     let _ = me.update(cx, |r, cx| r.want_form(form, Some(thread), cx));
                 }
+                // MB-1056: a sign-in card's Ask for a new link (writes.rs)
+                next_posts::ctx::PostEvent::AskNewLink { post, text } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.ask_new_link(Some(thread), &post, &text, cx));
+                }
                 next_posts::ctx::PostEvent::React { post, emoji } => {
                     let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));
                 }

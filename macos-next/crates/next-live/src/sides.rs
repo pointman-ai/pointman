@@ -51,6 +51,7 @@ pub(crate) fn list(client: &Client, thread: &str, in_thread: Option<&str>) -> Re
 pub(crate) fn in_thread(shared: &Shared, client: &Client, thread: &str, root: &str) -> Result<(), String> {
     let started = std::time::Instant::now();
     let (posts, activity) = list(client, thread, Some(root))?;
+    crate::sign_in_cards::read_again(shared, &activity);
     let count = posts.len();
     let side = Side { thread: thread.to_string(), posts: Arc::new(posts), activity };
     shared.state.lock().unwrap().sides.insert(root.to_string(), side);

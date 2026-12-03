@@ -150,7 +150,8 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
         out.iter().filter_map(|i| if let PostEvent::Open(l) = &i.opens { Some(l.clone()) } else { None }).collect();
     for b in &post.blocks {
         let Some(Family::Text(t)) = &b.family else { continue };
-        let src = crate::text::words_source(&t.markdown, &crate::blocks::block_refs(ctx, &post.id, &b.id), ctx);
+        let (words, refs) = crate::blocks::shown_words(ctx, &post.id, &b.id, &t.markdown);
+        let src = crate::text::words_source(&words, &refs, ctx);
         for block in md::blocks(&src) {
             let inl = match block {
                 md::Block::Heading(_, i) | md::Block::Para(i) | md::Block::Quote(i) | md::Block::Item { text: i, .. } => i,
@@ -169,6 +170,7 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
         }
     }
     out.extend(buttons(post, ctx));
+    out.extend(crate::sign_in_card::items(post, ctx));
     out
 }
 

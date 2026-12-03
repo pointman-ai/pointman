@@ -61,6 +61,8 @@ pub enum PostEvent {
     /// where you're in it; else its card's post)
     JoinCall { call: String },
     OpenCall { call: String },
+    /// MB-1056: a sign-in card's Ask for a new link: `text` replied in `post`'s thread, @mentioning the agent that asked
+    AskNewLink { post: String, text: String },
     /// VEL-145: a run's Stop above the reply box (status.rs): StopRun on that run, in that thread
     StopRun { thread: String, run: String },
     /// VEL-145: a run row's terminal button (status.rs): that agent's session, in a terminal panel

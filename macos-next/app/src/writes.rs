@@ -129,6 +129,23 @@ impl Root {
         cx.notify();
     }
 
+    /// MB-1056: a sign-in card's Ask for a new link: `text` (it @mentions the agent that asked) as a reply in `post`'s
+    /// thread, in `thread`.
+    pub(crate) fn ask_new_link(&mut self, thread: Option<String>, post: &str, text: &str, cx: &mut Context<Self>) {
+        let Some(thread) = thread else { return };
+        let root = self.board.borrow().post_in_thread(post).unwrap_or_else(|| post.to_string());
+        let out = next_board::Outgoing { text: text.into(), in_thread: Some(root), ..Default::default() };
+        let sent = self.board.borrow_mut().send(&thread, out);
+        match sent {
+            Ok(_) => {
+                self.posts_stale = true;
+                self.status = "Asked for a new link".into();
+            }
+            Err(why) => self.status = why.0,
+        }
+        cx.notify();
+    }
+
     /// The Pinned panels read the board again, and the posts draw their pins again.
     fn reload_pinned(&mut self, cx: &mut Context<Self>) {
         for p in self.panels.held.values() {

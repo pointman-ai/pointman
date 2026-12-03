@@ -37,6 +37,8 @@ pub mod secret;
 /// dd-files: an agent's ask for a secret, its card and Add it
 pub mod secret_ask;
 pub mod select;
+// MB-1056: a post's sign-ins, the Checklist card
+pub mod sign_in_card;
 pub mod status;
 pub mod table;
 pub mod text;

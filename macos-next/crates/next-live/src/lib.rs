@@ -44,6 +44,7 @@ pub mod secret_reveal;
 mod settings;
 mod sidebar_writes;
 mod sides;
+mod sign_in_cards;
 mod profiles;
 mod task_close;
 mod task_writes;
@@ -166,6 +167,8 @@ enum Want {
     PostThread(String),
     /// a post's side thread (thread, root): ListPosts with `in_thread` (sides.rs)
     Side(String, String),
+    /// MB-1056: a post's sign-ins as core has them now (GetPost; sign_in_cards.rs)
+    SignIns(String),
     /// the side threads you follow (ListFollows; writes.rs)
     Follows,
     /// everyone in the workspace (ListMembers), when first asked for (create.rs)
@@ -237,6 +240,8 @@ struct State {
     at_work: HashMap<String, at_work::Kept>,
     /// root post id -> its side thread, once loaded (sides.rs)
     sides: HashMap<String, sides::Side>,
+    /// MB-1056: the sign-ins posts name, by id, for their cards (sign_in_cards.rs)
+    sign_ins: HashMap<String, pb::SignInSummary>,
     /// the side replies already counted on their root's line, so one that comes twice (sent here, then its event) counts once
     side_counted: HashSet<String>,
     tasks: HashMap<String, Vec<Task>>,
@@ -1135,6 +1140,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Posts(t) => posts_of(shared, client, t),
         Want::AtWork(t) => at_work::load(shared, client, t),
         Want::Side(t, root) => sides::in_thread(shared, client, t, root),
+        Want::SignIns(post) => sign_in_cards::read(shared, client, post),
         Want::Members => create::members_of(shared, client),
         Want::Extensions => mcp_writes::extensions_of(shared, client),
         Want::Workflows => workflow_writes::kept(shared, want, workflow_writes::workflows_of(shared, client)),
@@ -1303,6 +1309,9 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
         older.append(&mut posts);
         posts = older;
         activity.extend(got.activity);
+        if let Some(l) = got.linked.as_option() {
+            sign_in_cards::keep(&mut shared.state.lock().unwrap(), l);
+        }
         let next = got.page.next.clone().filter(|n| !n.is_empty());
         if showing && next.is_some() {
             let mut st = shared.state.lock().unwrap();
@@ -1590,6 +1599,7 @@ fn apply(shared: &Shared, event: pb::Event) {
             if let Some(post) = p.post.into_option() {
                 // its thread's files, and the files it shows, again (files.rs)
                 files::post_moved(shared, &thread, Some(&post));
+                sign_in_cards::read_again(shared, p.activity.as_option());
                 sides::keep(shared, post, p.activity.into_option());
             }
             shared.changed();
@@ -1601,6 +1611,7 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::PostEdited(p)) => {
             let p = *p;
             files::post_moved(shared, &thread, p.post.as_option());
+            sign_in_cards::read_again(shared, p.activity.as_option());
             sides::changed(shared, p.post.into_option(), p.activity.into_option());
             shared.changed();
         }
@@ -3760,6 +3771,10 @@ impl Board for LiveBoard {
 
     fn opening_sign_in(&self) -> Option<(String, next_board::agents_writes::Opening)> {
         self.shared.state.lock().unwrap().approvals.opening.clone()
+    }
+
+    fn sign_in_summary(&self, id: &str) -> Option<pb::SignInSummary> {
+        self.shared.state.lock().unwrap().sign_ins.get(id).cloned()
     }
 
     // you as GetMe last had you (Settings › Account's card), read with your devices
