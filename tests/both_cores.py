@@ -80,7 +80,7 @@ class RustCore:
 
     def send(self, request: httpx.Request) -> httpx.Response:
         r = self.http.request(request.method, request.url.raw_path.decode("ascii"), content=request.read(),
-                              headers=[(k, v) for k, v in request.headers.multi_items() if k.lower() != "host"])
+                              headers=request.headers.multi_items())   # its Host too, as Caddy passes it on
         # the TestClient's own httpx (starlette's is httpx2): its client checks the response is one of its
         return testclient.httpx.Response(r.status_code, content=r.content, request=request,
                                          headers=[(k, v) for k, v in r.headers.multi_items() if k.lower() not in HOP])

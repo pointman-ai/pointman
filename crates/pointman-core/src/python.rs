@@ -62,7 +62,12 @@ async fn send(
     if !headers.contains_key("x-forwarded-for") {
         req = req.header("x-forwarded-for", address);
     }
-    req = req.header("host", HeaderValue::from_str(authority.as_str())?);
+    // the client's Host, as Caddy passes it on: Python names itself by it (request.base_url: a hook's URL)
+    let host = match headers.get("host") {
+        Some(h) => h.clone(),
+        None => HeaderValue::from_str(authority.as_str())?,
+    };
+    req = req.header("host", host);
     let answer = sender.send_request(req.body(http_body_util::Full::new(body))?).await?;
     let (mut parts, got) = answer.into_parts();
     for h in HOP {
