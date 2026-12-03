@@ -363,7 +363,7 @@ pub async fn get_my_progress(call: Call, given: Value) -> Result<Value, ApiError
 }
 
 /// A setting as Python's env() reads it: POINTMAN_, MB_, then DAILIES_.
-fn env(name: &str) -> Option<String> {
+pub(crate) fn env(name: &str) -> Option<String> {
     ["POINTMAN_", "MB_", "DAILIES_"].iter().find_map(|p| std::env::var(format!("{p}{name}")).ok())
 }
 

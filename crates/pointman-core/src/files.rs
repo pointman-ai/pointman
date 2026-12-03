@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
+use crate::bucket::STREAM_TTL;
 use crate::error::ApiError;
 use crate::linked::duration;
 use crate::workspace::Workspace;
@@ -14,18 +15,14 @@ use crate::Call;
 const THUMB_ROLES: [&str; 2] = ["thumb", "poster"];
 const RESIZABLE: [&str; 6] = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff", "image/bmp"];
 /// Big media a bucket serves straight to players (app.py STREAM_ROLES): with s3 storage Python signs the bucket's own
-/// link for those over its blob cache's limit (`max_blob`), which this core can't.
+/// link for those over its blob cache's limit (`max_blob`).
 const STREAM_ROLES: [&str; 5] = ["video", "audio", "usdz", "document", "file"];
 const UPLOADS: &str = "board/uploads/";
 
 /// app.py's blob cache with s3 storage: files up to CACHE_MAX_BLOB_MB (16 MiB unless set) are served by the core
 /// itself, so only bigger ones get a stream link.
 fn max_blob() -> i64 {
-    let mb = ["POINTMAN_", "MB_", "DAILIES_"]
-        .iter()
-        .find_map(|p| std::env::var(format!("{p}CACHE_MAX_BLOB_MB")).ok())
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .unwrap_or(16.0);
+    let mb = crate::me::env("CACHE_MAX_BLOB_MB").and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(16.0);
     (mb * (1 << 20) as f64) as i64
 }
 
@@ -101,9 +98,16 @@ pub async fn summaries(
             if role == "page_file" {
                 continue;
             }
-            if s3 && STREAM_ROLES.contains(&role.as_str()) && size.is_some_and(|s| s > max_blob) {
-                return Err(ApiError::to_python("file (a bucket's stream link)"));
-            }
+            // app.py `file_out`: the bucket's own link for a big file a player streams, or Python's when this core
+            // hasn't the bucket's keys
+            let stream = if s3 && STREAM_ROLES.contains(&role.as_str()) && size.is_some_and(|s| s > max_blob) {
+                let Some(bucket) = &call.core.bucket else {
+                    return Err(ApiError::to_python("file (a bucket's stream link)"));
+                };
+                Some(bucket.presigned_get(&sha, mime.as_deref(), STREAM_TTL, jiff::Timestamp::now()))
+            } else {
+                None
+            };
             let mut out = json!({"role": role, "name": name, "mime": mime.clone().unwrap_or_default(),
                                  "size": size.unwrap_or(0), "sha256": sha, "url": call.core.media_url(&sha, &name)});
             if let Some(x) = width {
@@ -114,6 +118,9 @@ pub async fn summaries(
             }
             if let Some(d) = dur {
                 out["duration"] = duration(d).into();
+            }
+            if let Some(url) = stream {
+                out["streamUrl"] = url.into();
             }
             renditions.entry(vid).or_default().push(out);
         }

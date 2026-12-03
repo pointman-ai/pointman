@@ -10,6 +10,7 @@ pub mod at_work;
 pub mod attention;
 pub mod auditlog;
 pub mod auth;
+pub mod bucket;
 pub mod channels;
 pub mod config;
 pub mod devices;
@@ -445,6 +446,8 @@ pub struct Core {
     /// Python's core, for what only it answers (`to_python`): MB_PYTHON_URL, else http://127.0.0.1:8787.
     python: String,
     themes: Arc<themes::Files>,
+    /// The bucket MB_STORAGE=s3 names, when its keys are set too: big files' stream links are signed here.
+    pub bucket: Option<bucket::Bucket>,
 }
 
 /// One call's database connection and caller, with what every implementation does to its request and answer.
@@ -1194,6 +1197,7 @@ impl Core {
             secret,
             python,
             themes,
+            bucket: bucket::Bucket::from_env(),
         }))
     }
 
