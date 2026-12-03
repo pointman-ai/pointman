@@ -18,6 +18,8 @@ from tests.test_permissions import RULE
 from tests.test_terminals import OPTIONS
 from tests.test_text_refs import project, task
 from tests.test_typed_secrets import machines
+from tests.test_typed_workflows import CI
+from tests.test_workflows import made_channels
 
 W = "/v1/workspaces/ws_1"
 
@@ -248,6 +250,43 @@ def test_needs_you_and_asked_on_both_cores(env):  # noqa: F811
     waiting = [i["post"]["id"] for i in asked["items"]]
     assert spend in waiting and not {old, cleared, later} & set(waiting)
     assert waiting == sorted(waiting, key=lambda p: int(p.split("_")[1]))
+
+
+@pytest.mark.both_cores
+def test_workflow_and_run_cards_on_both_cores(env):  # noqa: F811
+    """A post naming workflows and their runs: Rust makes their cards as Python does (MB-1063), titles from files that
+    parse and from those that don't (the workflow's own name), an agent's draft waiting, the last run."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    ch = board(env)["channel"]
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            made_channels(conn, conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0])
+        ok(c.post(f"{W}/workflows/ci:save", headers=james, json={"text": CI}))
+        ci, graph = conn.execute("SELECT id, text FROM workflows WHERE name = 'ci'").fetchone()
+        flows, runs = [ci], []
+        with db.transaction(conn):
+            for name, text, on, rev, live, rejected in (
+                    ("draft", graph.replace('name = "CI"', 'name = "  CI draft "'), 1, 3, 1, None),
+                    ("turned-down", graph, 1, 2, 1, 2), ("not-toml", "name = [", 0, 1, None, None),
+                    ("steps", CI, 1, 1, 1, None), ("extra", "foo = 1\n" + graph, 0, 1, None, None)):
+                flows.append(conn.execute(
+                    "INSERT INTO workflows (workspace_id, name, text, enabled, revision, live_revision, rejected_revision, "
+                    "created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, 1, 1) RETURNING id",
+                    (name, text, on, rev, live, rejected)).fetchone()[0])
+            for flow, state in ((ci, "done"), (ci, "running"), (flows[1], "nope")):
+                runs.append(conn.execute(
+                    "INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, updated_at) "
+                    "VALUES (?, 1, '{}', ?, 1796274413.909, 1796274413.7559998) RETURNING id", (flow, state)).fetchone()[0])
+    finally:
+        conn.close()
+    post(c, scene, ch, "@james " + " ".join(f"flow_{f}" for f in flows) + " flow_99 "
+                       + " ".join(f"flowrun_{r}" for r in runs) + " flowrun_99")
+    got = same(c, james, f"{W}/inbox")
+    assert {f["id"] for f in got["linked"]["workflows"]} == {f"flow_{f}" for f in flows}
+    assert sorted(f["title"] for f in got["linked"]["workflows"]) == ["CI", "CI", "CI draft", "extra", "not-toml", "steps"]
+    assert [f["id"] for f in got["linked"]["workflows"] if f.get("draft")] == [f"flow_{flows[1]}"]
+    assert len(got["linked"]["workflowRuns"]) == len(runs)
 
 
 @pytest.fixture
