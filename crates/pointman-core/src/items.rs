@@ -2,10 +2,11 @@
 //! typed/projects.py `Typed.work`, in a fixed number of statements however many items. Attention, readiness, who's at
 //! work, posts about each, when work began, and progress (epics: their tasks however deep; projects: their tasks;
 //! initiatives: their projects). What a body names (text_refs) is resolved for the reader as refs.py `Refs` does:
-//! people, items, posts, channels, files, labels and links. A body naming anything else, or a row Python's types would
-//! refuse, goes to Python (lib.rs `to_python`).
+//! people, items, posts, channels, files, labels and links; calls, runs, jobs, approvals, machines, secrets, workflows
+//! and their runs by their words only (refkinds.py). A body naming anything else (an extension, terminal…), or a row
+//! Python's types would refuse, goes to Python (lib.rs `to_python`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 use tokio_postgres::Row;
@@ -13,6 +14,7 @@ use tokio_postgres::Row;
 use crate::auditlog::struct_safe;
 use crate::error::ApiError;
 use crate::linked::enum_word;
+use crate::posts::{other_states, OTHERS};
 use crate::workspace::{channel_seen, Workspace};
 use crate::{now, stamp, Call};
 
@@ -188,6 +190,64 @@ fn level_ref(level: &str, n: i64) -> Result<(&'static str, String), ApiError> {
     })
 }
 
+/// The kinds a body names by their words only (refkinds.py): a post's others, and a terminal; not an extension, whose
+/// name is core's registry's, not a row's.
+fn other_kind(k: &str) -> Option<&'static str> {
+    OTHERS.into_iter().chain(["terminal"]).find(|o| *o == k && k != "extension")
+}
+
+/// refkinds.py `ref_of`'s labels (refs.py's for workflows) of the ones a body names, by (kind, key): what a task
+/// body says for them, as projects.py `text_ref` gives these no card.
+async fn labels(
+    call: &Call,
+    others: &BTreeMap<&'static str, BTreeSet<String>>,
+) -> Result<HashMap<(&'static str, String), String>, ApiError> {
+    let mut out = HashMap::new();
+    for (kind, keys) in others {
+        let numbers: Vec<i64> = keys.iter().filter_map(|k| k.parse().ok()).collect();
+        // (id, the words) by kind; a secret's and a machine's label is its key
+        let (sql, words): (&str, fn(&Row) -> String) = match *kind {
+            "call" => (
+                "SELECT k.id, ch.name FROM calls k JOIN channels ch ON ch.id = k.channel_id WHERE k.id = ANY($1)",
+                |r| {
+                    format!(
+                        "Call in {}",
+                        r.get::<_, Option<String>>(1).filter(|n| !n.is_empty()).as_deref().unwrap_or("a DM")
+                    )
+                },
+            ),
+            "run" => (
+                "SELECT r.id, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE r.id = ANY($1)",
+                |r| format!("@{}'s run", r.get::<_, String>(1)),
+            ),
+            "job" => ("SELECT id, kind FROM requests WHERE id = ANY($1)", |r| format!("{} job", r.get::<_, String>(1))),
+            "approval" => ("SELECT id, summary FROM approvals WHERE id = ANY($1)", |r| r.get(1)),
+            "workflow" => ("SELECT id, name, text FROM workflows WHERE id = ANY($1)", |r| {
+                crate::linked::workflow_title(r.get(1), r.get(2))
+            }),
+            "workflow_run" => (
+                "SELECT r.id, w.name, w.text FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id \
+                 WHERE r.id = ANY($1)",
+                |r| format!("{} · run {}", crate::linked::workflow_title(r.get(1), r.get(2)), r.get::<_, i64>(0)),
+            ),
+            "terminal" => (
+                "SELECT t.id, COALESCE(NULLIF(a.handle, ''), NULLIF(t.folder, ''), 'a terminal') || ' on ' || mc.name \
+                 FROM terminals t JOIN machines mc ON mc.id = t.machine_id LEFT JOIN members a ON a.id = t.agent_id \
+                 WHERE t.id = ANY($1)",
+                |r| r.get(1),
+            ),
+            _ => {
+                out.extend(keys.iter().map(|k| ((*kind, k.clone()), k.clone())));
+                continue;
+            }
+        };
+        for r in call.db.query(sql, &[&numbers]).await? {
+            out.insert((*kind, r.get::<_, i64>(0).to_string()), words(&r));
+        }
+    }
+    Ok(out)
+}
+
 /// The rows' Work (each row has `COLUMNS`), progress and levels, for the reader `call.p` in workspace `w`.
 pub async fn typed(call: &Call, w: &Workspace, rows: &[Row]) -> Result<Typed, ApiError> {
     let db = &call.db;
@@ -288,15 +348,24 @@ pub async fn typed(call: &Call, w: &Workspace, rows: &[Row]) -> Result<Typed, Ap
                WHERE owner = 'item' AND field = 'body' AND owner_id = ANY($1) ORDER BY owner_id, start";
     let named = db.query(sql, &[&ids]).await?;
     let mut want: HashMap<&str, Vec<i64>> = HashMap::new();
+    let mut others: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
     for r in &named {
         let kind: &str = r.get(3);
         match kind {
             "person" | "agent" => want.entry("member").or_default().push(target_number(r.get(4))?),
             "item" | "post" | "channel" => want.entry(kind).or_default().push(target_number(r.get(4))?),
             "file" | "label" | "link" => {}
-            _ => return Err(to_python("a body naming a kind refs.py looks up otherwise")),
+            // jobs, runs, workflows, calls, machines, terminals… as a post's words resolve them
+            k => match other_kind(k) {
+                Some(o) => {
+                    others.entry(o).or_default().insert(r.get::<_, String>(4));
+                }
+                None => return Err(to_python("a body naming a kind refs.py looks up otherwise")),
+            },
         }
     }
+    let named_others = other_states(call, w.id, &others).await?;
+    let other_labels = labels(call, &others).await?;
     let members: HashMap<i64, bool> = db
         .query(
             "SELECT id, despawned_at IS NOT NULL FROM members WHERE id = ANY($1)",
@@ -374,6 +443,13 @@ pub async fn typed(call: &Call, w: &Workspace, rows: &[Row]) -> Result<Typed, Ap
                 (got, Some(json!({kind: {"id": id}})), None)
             }
             "file" => ("open", Some(json!({"file": {"id": format!("file_{target}")}})), None),
+            k if other_kind(k).is_some() => {
+                let k = other_kind(k).unwrap_or_default();
+                // projects.py `text_ref`: no object for these, only refkinds.py's label (the words when it's gone)
+                let st = *named_others.get(&(k, target.to_string())).unwrap_or(&"missing");
+                let label = (st != "missing").then(|| other_labels.get(&(k, target.to_string())).cloned()).flatten();
+                (st, None, label)
+            }
             "label" => ("open", None, Some(target.split_once('/').map_or("", |(_, name)| name).to_string())),
             _ => ("open", Some(json!({"url": target})), Some(link_label(target)?)),
         };

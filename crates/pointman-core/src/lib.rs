@@ -319,7 +319,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
         "layouts",
         &["member_id", "workspace_id", "device_id", "version", "layout", "updated_at", "updated_by", "unclaimed"],
     ),
-    ("terminals", &["token_id", "closed_at"]),
+    ("terminals", &["id", "workspace_id", "member_id", "token_id", "machine_id", "agent_id", "folder", "closed_at"]),
     // TraceService's run events (traces.rs), TimingService, TelemetryLayoutService and TelemetryEventService
     // (usage.rs), AuditEventService (auditlog.rs)
     ("agent_runs", &["id", "member_id", "channel_id", "status", "machine_id", "activity", "steps", "activity_at"]),

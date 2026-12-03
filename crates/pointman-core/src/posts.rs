@@ -885,7 +885,7 @@ struct Found {
 }
 
 /// The kinds refs.py resolves that this core does too, beside people, items, posts and channels.
-const OTHERS: [&str; 9] =
+pub(crate) const OTHERS: [&str; 9] =
     ["call", "run", "job", "approval", "machine", "secret", "extension", "workflow", "workflow_run"];
 
 /// What the posts' words name, resolved for the reader: each one's state (open, done, no_access; missing when absent).
@@ -972,128 +972,8 @@ impl Refs {
                 put("channel", r.get::<_, i64>(0).to_string(), st);
             }
         }
-        let others = std::mem::take(&mut self.others);
-        for (kind, keys) in &others {
-            let keys: Vec<String> = keys.iter().cloned().collect();
-            let numbers: Vec<i64> = keys.iter().filter_map(|k| digits(k)).collect();
-            // (key, workspace matches and the reader sees it, open)
-            let rows: Vec<(String, bool, bool)> = match *kind {
-                "call" => db
-                    .query(
-                        "SELECT k.id, k.workspace_id = $2 AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM \
-                         channel_members cm WHERE cm.channel_id = ch.id AND cm.member_id = $3)), k.state <> 'ended' \
-                         FROM calls k JOIN channels ch ON ch.id = k.channel_id WHERE k.id = ANY($1)",
-                        &[&numbers, &ws, &me],
-                    )
-                    .await?
-                    .iter()
-                    .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
-                    .collect(),
-                "run" => db
-                    .query(
-                        "SELECT r.id, ch.workspace_id = $2 AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM \
-                         channel_members cm WHERE cm.channel_id = ch.id AND cm.member_id = $3)), \
-                         r.status NOT IN ('done', 'failed', 'cancelled') FROM agent_runs r \
-                         JOIN channels ch ON ch.id = r.channel_id JOIN members m ON m.id = r.member_id WHERE r.id = ANY($1)",
-                        &[&numbers, &ws, &me],
-                    )
-                    .await?
-                    .iter()
-                    .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
-                    .collect(),
-                "job" => db
-                    .query(
-                        &format!(
-                            "SELECT id, workspace_id = $2 AND {}, status NOT IN ('done', 'failed', 'cancelled') \
-                             FROM requests WHERE id = ANY($1)",
-                            crate::jobs::SHOWN
-                        ),
-                        &[&numbers, &ws],
-                    )
-                    .await?
-                    .iter()
-                    .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
-                    .collect(),
-                "approval" => {
-                    let now = crate::now();
-                    db.query(
-                        "SELECT id, workspace_id = $2 AND person_id = $3, state, expires_at FROM approvals \
-                         WHERE id = ANY($1)",
-                        &[&numbers, &ws, &me],
-                    )
-                    .await?
-                    .iter()
-                    .map(|r| {
-                        let (st, expires): (String, Option<f64>) = (r.get(2), r.get(3));
-                        // refkinds.approval_state: open while pending and not past its expiry
-                        let pending = st == "pending" && !expires.is_some_and(|e| e != 0.0 && e < now);
-                        (r.get::<_, i64>(0).to_string(), r.get(1), pending)
-                    })
-                    .collect()
-                }
-                "machine" => db
-                    .query(
-                        "SELECT m.name, COALESCE(\
-                           (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id \
-                            JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine_id = m.id \
-                            ORDER BY n.bound_at, w.workspace_id LIMIT 1), \
-                           (SELECT w.workspace_id FROM machine_keys k2 JOIN tokens t ON t.name = k2.token_name \
-                            JOIN workspace_members w ON w.member_id = t.member_id WHERE k2.machine_id = m.id \
-                            ORDER BY w.workspace_id LIMIT 1), 1) = $2, true \
-                         FROM machines m LEFT JOIN machine_keys k ON k.machine_id = m.id WHERE m.name = ANY($1) \
-                         AND (k.machine_id IS NOT NULL OR EXISTS (SELECT 1 FROM node_machines n WHERE n.machine_id = m.id))",
-                        &[&keys, &ws],
-                    )
-                    .await?
-                    .iter()
-                    .map(|r| (r.get(0), r.get(1), r.get(2)))
-                    .collect(),
-                // refs.py `_workflows`: a workspace's own, a run open until it's done or failed
-                "workflow" => db
-                    .query("SELECT id, workspace_id = $2, true FROM workflows WHERE id = ANY($1)", &[&numbers, &ws])
-                    .await?
-                    .iter()
-                    .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
-                    .collect(),
-                "workflow_run" => db
-                    .query(
-                        "SELECT r.id, w.workspace_id = $2, r.state NOT IN ('done', 'failed') FROM workflow_runs r \
-                         JOIN workflows w ON w.id = r.workflow_id WHERE r.id = ANY($1)",
-                        &[&numbers, &ws],
-                    )
-                    .await?
-                    .iter()
-                    .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
-                    .collect(),
-                "secret" => db
-                    .query(
-                        "SELECT name, revoked_at IS NULL, true FROM vault_items WHERE workspace_id = $1 AND name = ANY($2)",
-                        &[&ws, &keys],
-                    )
-                    .await?
-                    .iter()
-                    .map(|r| (r.get(0), r.get(1), r.get(2)))
-                    .collect(),
-                _ => {
-                    let known = crate::extensions::known(call, ws).await?;
-                    keys.iter().filter(|k| known.contains(*k)).map(|k| (k.clone(), true, true)).collect()
-                }
-            };
-            for (key, sees, open) in rows {
-                put(
-                    kind,
-                    key,
-                    if !sees {
-                        "no_access"
-                    } else if open {
-                        "open"
-                    } else {
-                        "done"
-                    },
-                );
-            }
-        }
-        self.others = others;
+        let got = other_states(call, ws, &self.others).await?;
+        self.states.extend(got);
         Ok(())
     }
 
@@ -1125,25 +1005,7 @@ impl Refs {
                     .find(|o| **o == kind)
                     .copied()
                     .ok_or_else(|| ApiError::to_python("an unknown ref"))?;
-                static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z]+_[0-9]+$").unwrap());
-                let field = match kind {
-                    "machine" | "secret" if !ID.is_match(&f.target) => "name",
-                    "machine" | "secret" | "extension" => "id",
-                    _ => "",
-                };
-                let object = if field.is_empty() {
-                    // its id's prefix, and its ObjectRef field's JSON name
-                    let (prefix, key) = match kind {
-                        "approval" => ("apr", kind),
-                        "workflow" => ("flow", kind),
-                        "workflow_run" => ("flowrun", "workflowRun"),
-                        k => (k, k),
-                    };
-                    json!({key: {"id": format!("{prefix}_{}", f.target)}})
-                } else {
-                    json!({kind: {field: f.target}})
-                };
-                (state(kind, &f.target), Some(object), None)
+                (state(kind, &f.target), Some(other_object(kind, &f.target)), None)
             }
         };
         let mut out = json!({"start": f.start, "end": f.stop, "written": f.written,
@@ -1159,6 +1021,174 @@ impl Refs {
             out["label"] = l.into();
         }
         Ok(out)
+    }
+}
+
+/// The reader's view of the other kinds' refs (refs.py `Refs`): (kind, key) to open, done or no_access; one that isn't
+/// there is missing. Shared by posts' words and items' bodies.
+pub(crate) async fn other_states(
+    call: &Call,
+    ws: i64,
+    others: &BTreeMap<&'static str, BTreeSet<String>>,
+) -> Result<HashMap<(&'static str, String), &'static str>, ApiError> {
+    let (db, me) = (&call.db, call.p.member_id);
+    let mut states = HashMap::new();
+    let mut put = |kind: &'static str, key: String, st: &'static str| {
+        states.insert((kind, key), st);
+    };
+    for (kind, keys) in others {
+        let keys: Vec<String> = keys.iter().cloned().collect();
+        let numbers: Vec<i64> = keys.iter().filter_map(|k| digits(k)).collect();
+        // (key, workspace matches and the reader sees it, open)
+        let rows: Vec<(String, bool, bool)> = match *kind {
+            "call" => db
+                .query(
+                    "SELECT k.id, k.workspace_id = $2 AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM \
+                     channel_members cm WHERE cm.channel_id = ch.id AND cm.member_id = $3)), k.state <> 'ended' \
+                     FROM calls k JOIN channels ch ON ch.id = k.channel_id WHERE k.id = ANY($1)",
+                    &[&numbers, &ws, &me],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
+                .collect(),
+            "run" => db
+                .query(
+                    "SELECT r.id, ch.workspace_id = $2 AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM \
+                     channel_members cm WHERE cm.channel_id = ch.id AND cm.member_id = $3)), \
+                     r.status NOT IN ('done', 'failed', 'cancelled') FROM agent_runs r \
+                     JOIN channels ch ON ch.id = r.channel_id JOIN members m ON m.id = r.member_id WHERE r.id = ANY($1)",
+                    &[&numbers, &ws, &me],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
+                .collect(),
+            "job" => db
+                .query(
+                    &format!(
+                        "SELECT id, workspace_id = $2 AND {}, status NOT IN ('done', 'failed', 'cancelled') \
+                         FROM requests WHERE id = ANY($1)",
+                        crate::jobs::SHOWN
+                    ),
+                    &[&numbers, &ws],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
+                .collect(),
+            "approval" => {
+                let now = crate::now();
+                db.query(
+                    "SELECT id, workspace_id = $2 AND person_id = $3, state, expires_at FROM approvals \
+                     WHERE id = ANY($1)",
+                    &[&numbers, &ws, &me],
+                )
+                .await?
+                .iter()
+                .map(|r| {
+                    let (st, expires): (String, Option<f64>) = (r.get(2), r.get(3));
+                    // refkinds.approval_state: open while pending and not past its expiry
+                    let pending = st == "pending" && !expires.is_some_and(|e| e != 0.0 && e < now);
+                    (r.get::<_, i64>(0).to_string(), r.get(1), pending)
+                })
+                .collect()
+            }
+            "machine" => db
+                .query(
+                    "SELECT m.name, COALESCE(\
+                       (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id \
+                        JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine_id = m.id \
+                        ORDER BY n.bound_at, w.workspace_id LIMIT 1), \
+                       (SELECT w.workspace_id FROM machine_keys k2 JOIN tokens t ON t.name = k2.token_name \
+                        JOIN workspace_members w ON w.member_id = t.member_id WHERE k2.machine_id = m.id \
+                        ORDER BY w.workspace_id LIMIT 1), 1) = $2, true \
+                     FROM machines m LEFT JOIN machine_keys k ON k.machine_id = m.id WHERE m.name = ANY($1) \
+                     AND (k.machine_id IS NOT NULL OR EXISTS (SELECT 1 FROM node_machines n WHERE n.machine_id = m.id))",
+                    &[&keys, &ws],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get(0), r.get(1), r.get(2)))
+                .collect(),
+            // refs.py `_workflows`: a workspace's own, a run open until it's done or failed
+            "workflow" => db
+                .query("SELECT id, workspace_id = $2, true FROM workflows WHERE id = ANY($1)", &[&numbers, &ws])
+                .await?
+                .iter()
+                .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
+                .collect(),
+            "workflow_run" => db
+                .query(
+                    "SELECT r.id, w.workspace_id = $2, r.state NOT IN ('done', 'failed') FROM workflow_runs r \
+                     JOIN workflows w ON w.id = r.workflow_id WHERE r.id = ANY($1)",
+                    &[&numbers, &ws],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
+                .collect(),
+            // refkinds.py `sees`: the reader's own (a task body's; a post's words leave these to Python)
+            "terminal" => db
+                .query(
+                    "SELECT id, workspace_id = $2 AND member_id = $3, closed_at IS NULL FROM terminals \
+                     WHERE id = ANY($1)",
+                    &[&numbers, &ws, &me],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get::<_, i64>(0).to_string(), r.get(1), r.get(2)))
+                .collect(),
+            "secret" => db
+                .query(
+                    "SELECT name, revoked_at IS NULL, true FROM vault_items WHERE workspace_id = $1 AND name = ANY($2)",
+                    &[&ws, &keys],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get(0), r.get(1), r.get(2)))
+                .collect(),
+            _ => {
+                let known = crate::extensions::known(call, ws).await?;
+                keys.iter().filter(|k| known.contains(*k)).map(|k| (k.clone(), true, true)).collect()
+            }
+        };
+        for (key, sees, open) in rows {
+            put(
+                kind,
+                key,
+                if !sees {
+                    "no_access"
+                } else if open {
+                    "open"
+                } else {
+                    "done"
+                },
+            );
+        }
+    }
+    Ok(states)
+}
+
+/// An ObjectRef for another kind's ref (convert.py `OBJECTS`): by id, or a machine's or a vault item's name.
+fn other_object(kind: &'static str, target: &str) -> Value {
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z]+_[0-9]+$").unwrap());
+    let field = match kind {
+        "machine" | "secret" if !ID.is_match(target) => "name",
+        "machine" | "secret" | "extension" => "id",
+        _ => "",
+    };
+    if field.is_empty() {
+        // its id's prefix, and its ObjectRef field's JSON name
+        let (prefix, key) = match kind {
+            "approval" => ("apr", kind),
+            "workflow" => ("flow", kind),
+            "workflow_run" => ("flowrun", "workflowRun"),
+            k => (k, k),
+        };
+        json!({key: {"id": format!("{prefix}_{}", target)}})
+    } else {
+        json!({kind: {field: target}})
     }
 }
 

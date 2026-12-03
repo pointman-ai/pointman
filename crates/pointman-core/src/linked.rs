@@ -336,7 +336,7 @@ pub async fn linked(call: &Call, w: &Workspace, messages: &[(&Value, &str)]) -> 
 /// what makes a file not parse (workflow_graph.py `read`), this checks its size, its TOML, a step list kept as one
 /// and its top-level fields; a file whose nodes or edges have errors but whose top is right still shows its `name`,
 /// where Python shows the workflow's own name (none of the 23 live files, 3 Dec).
-fn workflow_title(name: &str, text: &str) -> String {
+pub(crate) fn workflow_title(name: &str, text: &str) -> String {
     const MAX_BYTES: usize = 64 * 1024;
     let parsed = (text.len() <= MAX_BYTES).then(|| text.parse::<toml::Table>().ok()).flatten();
     let title = parsed.and_then(|d| {
@@ -353,8 +353,12 @@ fn workflow_title(name: &str, text: &str) -> String {
             })
         });
         let on_ok = d.get("on").is_none_or(|o| o.is_bool());
+        // parse() reads its trigger node: a graph with none doesn't parse
+        let triggered = d.get("node").and_then(|n| n.as_array()).is_some_and(|ns| {
+            ns.iter().any(|n| n.get("kind").and_then(|k| k.as_str()).is_some_and(|k| k.starts_with("trigger.")))
+        });
         let name = d.get("name")?.as_str()?.trim();
-        (graph && d.keys().all(known) && run_as_ok && on_ok && (1..=80).contains(&name.chars().count()))
+        (graph && triggered && d.keys().all(known) && run_as_ok && on_ok && (1..=80).contains(&name.chars().count()))
             .then(|| name.to_string())
     });
     title.unwrap_or_else(|| name.to_string())
