@@ -45,6 +45,14 @@ pub fn main(v: &FileVersion) -> Option<&Rendition> {
     v.renditions.iter().find(|r| !matches!(r.role.as_str(), "thumb" | "thumbnail" | "poster" | "waveform"))
 }
 
+/// A member's picture (their `avatar_url`: `/media/<sha>/avatar.webp…` on the board's address, a 512 px square) as a
+/// rendition `Board::media` fetches and keeps by its sha; None without one (their initials, then).
+pub fn avatar(avatar_url: Option<&str>) -> Option<Rendition> {
+    let url = avatar_url.filter(|u| !u.is_empty())?;
+    let sha = url.split("/media/").nth(1).and_then(|s| s.split('/').next()).unwrap_or_default();
+    Some(Rendition { url: url.into(), sha256: sha.into(), name: "avatar.webp".into(), mime: "image/webp".into(), ..Default::default() })
+}
+
 /// The widths the server makes copies of an image at (`/media/…?w=`): server/renditions.py's `WIDTHS`, MediaCache.swift's
 /// `Rendition.widths`.
 pub const WIDTHS: [u32; 6] = [160, 320, 640, 1280, 1920, 2560];

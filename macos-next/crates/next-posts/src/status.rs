@@ -19,7 +19,7 @@ use next_ui::track;
 
 use crate::ctx::{PostCtx, PostEvent};
 use crate::fmt;
-use crate::post::{A_PILL, A_STATUS0, face};
+use crate::post::{A_PILL, A_STATUS0, face_with};
 
 pub use next_board::at_work::{Kind, Set};
 
@@ -126,7 +126,7 @@ pub const INSET: f32 = 16.;
 /// agent's: status lines and runs come from agents.
 pub(crate) fn member_face(ctx: &PostCtx, id: &str, handle: &str, size: f32, p: &Palette) -> gpui::Div {
     let agent = ctx.member_is_agent(id) || ctx.member_handle(id, "").is_empty();
-    face(&ctx.member_handle(id, handle), &ctx.member_name(id, handle), agent, size, p)
+    face_with(&ctx.member_handle(id, handle), &ctx.member_name(id, handle), agent, ctx.member_picture(id), size, p)
 }
 
 /// Where each name is in `text`: its first place at or after its `from`, unless that's empty or overlaps one already

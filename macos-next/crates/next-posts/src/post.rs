@@ -231,7 +231,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     // keeps its time, shown on hover (hover.rs draws it)
     let gutter = if item.show_header {
         let ringed = ring::is_ringed(ctx, &post.id, "author");
-        face(&handle, &name, agent, FACE, p).when(ringed, |d| d.child(ring::mark(ctx, p, !agent, if agent { 1. } else { 0. }))).into_any_element()
+        face_with(&handle, &name, agent, author.and_then(|a| ctx.member_picture(&a.id)), FACE, p).when(ringed, |d| d.child(ring::mark(ctx, p, !agent, if agent { 1. } else { 0. }))).into_any_element()
     } else {
         div()
             .flex_none()
@@ -383,21 +383,25 @@ pub fn pin_words(side: bool) -> &'static str {
 /// highlight, their initials in the sky's colour; an agent (a robot, the Mac) a rounded square on a 10% grey with a
 /// hairline edge, its handle's first two letters in mono. The shape says person or agent: no colour of its own.
 pub fn face(handle: &str, name: &str, agent: bool, size: f32, p: &Palette) -> gpui::Div {
+    face_with(handle, name, agent, None, size, p)
+}
+
+/// `face`, with their picture on this Mac filling the shape where they have one (AvatarFace's RemoteImage).
+pub fn face_with(handle: &str, name: &str, agent: bool, picture: Option<std::path::PathBuf>, size: f32, p: &Palette) -> gpui::Div {
     let d = div().relative().flex_none().size(pt(size)).flex().items_center().justify_center();
+    let d = if agent { d.rounded(pt(size * 0.24)).bg(alpha(p.text, 0.1)).border_1().border_color(p.edge) } else { d.rounded_full().bg(p.highlight) };
+    if let Some(path) = picture {
+        let i = gpui::img(path).size_full().object_fit(gpui::ObjectFit::Cover);
+        return d.child(if agent { i.rounded(pt(size * 0.24)) } else { i.rounded_full() });
+    }
     if agent {
-        d.rounded(pt(size * 0.24))
-            .bg(alpha(p.text, 0.1))
-            .border_1()
-            .border_color(p.edge)
-            .font_family(next_theme::tokens::MONO)
+        d.font_family(next_theme::tokens::MONO)
             .text_size(pt(size * 0.36))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.text)
             .child(letters(handle))
     } else {
-        d.rounded_full()
-            .bg(p.highlight)
-            .font_family(next_theme::tokens::SANS)
+        d.font_family(next_theme::tokens::SANS)
             .text_size(pt(size * 0.38))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.top)
