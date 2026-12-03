@@ -305,12 +305,13 @@ impl Bridge {
                 let text = match got.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
                     None => "Already signed in: the tools are listed now.".to_string(),
                     Some(url) => format!(
-                        "Post this link to @{} (only they should open it) to sign in to {} on {}; it works for {} \
-                         minutes:\n{url}",
-                        self.info("person").unwrap_or_default(),
+                        "Post this link to @{person} (only they should open it) to sign in to {} on {}; it works for {} \
+                         minutes, so post it with needs=[\"{person}\"] (it waits in their Needs You) and, in a thread, \
+                         also_in_channel=true:\n{url}",
                         self.name(),
                         self.info("machine").unwrap_or_default(),
-                        got.get("expires_in").and_then(Value::as_u64).unwrap_or(900) / 60
+                        got.get("expires_in").and_then(Value::as_u64).unwrap_or(900) / 60,
+                        person = self.info("person").unwrap_or_default(),
                     ),
                 };
                 json!({"content": [{"type": "text", "text": text}]})

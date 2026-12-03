@@ -535,7 +535,7 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     let text = tool_text(&link["result"]);
     assert_eq!(
         text,
-        format!("Post this link to @mia (only they should open it) to sign in to Sheep on studio; it works for 15 minutes:\n{server}/oauth/go/f4417650458ba4c1518462c3355baed4213bcdffe73fe1daeb7c221437b5131e")
+        format!("Post this link to @mia (only they should open it) to sign in to Sheep on studio; it works for 15 minutes, so post it with needs=[\"mia\"] (it waits in their Needs You) and, in a thread, also_in_channel=true:\n{server}/oauth/go/f4417650458ba4c1518462c3355baed4213bcdffe73fe1daeb7c221437b5131e")
     );
     oauth.lock().unwrap().codes.insert("st-mia".into(), ("another-code".into(), None));
     let done =
