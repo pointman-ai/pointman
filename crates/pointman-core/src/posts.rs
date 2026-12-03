@@ -378,7 +378,7 @@ fn with_kids(b: &mut Value, f: &mut Kids) -> Result<(), ApiError> {
 }
 
 /// Python's truthiness of a JSON value: null, false, 0, "", [] and {} are false.
-fn truthy(v: &Value) -> bool {
+pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
