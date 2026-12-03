@@ -429,6 +429,9 @@ impl Root {
         };
         if let Ok(done) = &said {
             self.status = done.clone();
+        }
+        // what was typed goes; a form that signs in by itself had only its label, which stays beside Signed in
+        if said.is_ok() && form.form.open {
             let fields = self.sheet.as_ref().map(|s| s.fields.clone()).unwrap_or_default();
             for f in fields {
                 f.update(cx, |f, cx| f.set_text("", cx));

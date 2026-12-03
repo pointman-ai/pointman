@@ -616,7 +616,8 @@ impl Root {
             Kind::Browse => self.sheet_picked_channel(cx).is_some(),
             Kind::SignIn => s.sign_in.as_ref().is_some_and(|i| !i.busy && !i.done) && !v[0].trim().is_empty(),
             Kind::Rename => !v[0].trim().is_empty(),
-            Kind::Credential => self.credential_ready(&v),
+            // a credential in the vault: Done
+            Kind::Credential => s.saved.is_some() || self.credential_ready(&v),
             Kind::Words => self.words_ready(&v),
             Kind::Agent => self.agent_ready(&v),
             Kind::Machine => self.pick_ready(&v),
@@ -760,6 +761,8 @@ impl Root {
         let page = s.secret.as_ref().and_then(|a| a.page()).filter(|_| s.saved.is_none());
         // MB-1052: a form that signs in by itself: Return is Sign in, wherever the keys are
         let browser = s.secret.as_ref().is_some_and(super::secret_form::Asked::browser) && s.saved.is_none();
+        // MB-1052: a credential that's in the vault has only Done: Return is Done from any field
+        let saved = kind == Kind::Credential && s.saved.is_some();
         let row = s.secret.as_ref().and_then(|a| a.row_of(at).map(|(r, value)| (value, a.rows.as_ref().is_some_and(|rs| rs.rows[r].fixed))));
         // EXT-197: ⌘1 Sign in yourself, ⌘2 Enter values; Tab and Return go through the fields shown, in their order
         let shown = s.secret.as_ref().map(|a| a.shown()).filter(|v| !v.is_empty());
@@ -773,7 +776,7 @@ impl Root {
                 "tab" if plain => Some(order[(here + 1) % order.len()]),
                 "tab" if shift => Some(order[(here + order.len() - 1) % order.len()]),
                 // Return in the label goes on to what's after it
-                "enter" if plain && label_first && at == 0 => order.get(1).copied(),
+                "enter" if plain && label_first && at == 0 && !saved => order.get(1).copied(),
                 _ => None,
             };
             if let Some(to) = to {
@@ -821,6 +824,7 @@ impl Root {
             "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words | Kind::Agent | Kind::Machine) => self.sheet_go(window, cx),
             "enter" if plain => match (kind, at) {
                 (Kind::Thread, 0) => self.sheet_field(1, window, cx),
+                (Kind::Credential, _) if saved => self.sheet_go(window, cx),
                 (Kind::Credential, _) if browser => self.sign_in_browser(cx),
                 (Kind::Credential, 0) if label_first => self.sheet_field(1, window, cx),
                 (Kind::Credential, _) if matches!(row, Some((false, _))) => self.sheet_field(at + 1, window, cx),
