@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 use crate::error::ApiError;
 use crate::extensions;
 use crate::workspace::{channel_seen, member_seen, Workspace};
-use crate::{stamp, Call};
+use crate::{stamp_ns, Call};
 
 /// The kind a Ref names, for its card (convert.py ID_KINDS): an item's of any level.
 fn ref_kind(full: &str) -> Option<&'static str> {
@@ -242,7 +242,7 @@ pub async fn linked(call: &Call, w: &Workspace, messages: &[(&Value, &str)]) -> 
             push(
                 "posts",
                 json!({"id": format!("post_{id}"), "channel": {"id": format!("ch_{ch}")},
-                       "author": {"id": format!("mem_{author}")}, "preview": preview(&body), "createdAt": stamp(at)}),
+                       "author": {"id": format!("mem_{author}")}, "preview": preview(&body), "createdAt": stamp_ns(at)}),
             );
             found.add("member", &format!("mem_{author}"));
             found.add("channel", &format!("ch_{ch}"));
@@ -412,7 +412,7 @@ async fn machines(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Val
             }
         }
         if let Some(t) = last_seen {
-            s["lastSeenAt"] = stamp(t).into();
+            s["lastSeenAt"] = stamp_ns(t).into();
         }
         out.push(s);
     }
@@ -486,12 +486,12 @@ async fn runs(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Value>,
             (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5));
         let mut s = json!({"id": format!("run_{id}"), "agent": {"id": format!("mem_{member}")},
                            "state": enum_word("pointman.v1.Run.State", "STATE_", Some(&status)),
-                           "startedAt": stamp(started)});
+                           "startedAt": stamp_ns(started)});
         if let Some(a) = activity.filter(|a| !a.is_empty()) {
             s["activity"] = a.into();
         }
         if let Some(t) = finished {
-            s["finishedAt"] = stamp(t).into();
+            s["finishedAt"] = stamp_ns(t).into();
         }
         out.push(s);
     }
@@ -527,13 +527,13 @@ async fn calls(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Value>
             .iter()
             .map(|m| json!({"id": format!("mem_{}", m.get::<_, i64>(0))}))
             .collect();
-        let mut s = json!({"id": format!("call_{id}"), "members": members, "startedAt": stamp(started),
+        let mut s = json!({"id": format!("call_{id}"), "members": members, "startedAt": stamp_ns(started),
                            "state": enum_word("pointman.v1.Call.State", "STATE_", Some(&state))});
         if let Some(why) = reason.filter(|r| !r.is_empty()) {
             s["endReason"] = enum_word("pointman.v1.Call.EndReason", "END_REASON_", Some(&why)).into();
         }
         if let Some(t) = ended {
-            s["endedAt"] = stamp(t).into();
+            s["endedAt"] = stamp_ns(t).into();
         }
         out.push(s);
     }
@@ -559,7 +559,7 @@ async fn jobs(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Value>,
             Option<String>,
             f64,
         ) = (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5), r.get(6));
-        let mut s = json!({"id": format!("job_{id}"), "kind": kind, "updatedAt": stamp(at),
+        let mut s = json!({"id": format!("job_{id}"), "kind": kind, "updatedAt": stamp_ns(at),
                            "state": enum_word("pointman.v1.Job.State", "STATE_", Some(&status))});
         if let Some(p) = progress {
             s["progress"] = p.into();
@@ -606,7 +606,7 @@ async fn approvals(call: &Call, w: &Workspace, keys: &[String]) -> Result<Vec<Va
             };
             json!({"id": format!("apr_{id}"), "kind": enum_word("pointman.v1.Approval.Kind", "KIND_", Some(&kind)),
                    "state": enum_word("pointman.v1.Approval.State", "STATE_", Some(&state)), "summary": summary,
-                   "person": {"id": format!("mem_{person}")}, "expiresAt": stamp(expires)})
+                   "person": {"id": format!("mem_{person}")}, "expiresAt": stamp_ns(expires)})
         })
         .collect())
 }

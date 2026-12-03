@@ -598,7 +598,18 @@ pub fn stamp(t: f64) -> String {
     } else if us < 0 {
         (secs, us) = (secs - 1, us + 1_000_000);
     }
-    let ms = secs * 1000 + us.div_euclid(1000);
+    stamp_ms(secs * 1000 + us.div_euclid(1000))
+}
+
+/// A time core keeps as seconds, as Python's convert.py `stamp` writes it in a Linked card: the float's nanoseconds
+/// (`FromNanoseconds(int(t * 1e9))`), which a client reads to the millisecond, so cut down, not rounded: 1 ms under
+/// `stamp`'s now and then (`…53.1149998` is .114 here, .115 there).
+pub fn stamp_ns(t: f64) -> String {
+    stamp_ms(((t * 1e9) as i64).div_euclid(1_000_000))
+}
+
+/// Milliseconds since the epoch as a Timestamp's JSON.
+fn stamp_ms(ms: i64) -> String {
     let (secs, ms) = (ms.div_euclid(1000), ms.rem_euclid(1000));
     let (days, day) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // the civil date of a day count (Howard Hinnant's days_from_civil, backwards)
@@ -1289,6 +1300,16 @@ mod tests {
         assert_eq!(stamp(1_796_333_815.934_999_5), "2026-12-03T21:36:55.934Z");
         assert_eq!(stamp(1_796_997_874.063_999_4), "2026-12-11T14:04:34.063Z");
         assert_eq!(stamp(-0.25), "1969-12-31T23:59:59.750Z");
+    }
+
+    #[test]
+    fn linked_cards_cut_nanoseconds_as_python_does() {
+        // convert.py stamp: int(t * 1e9) nanoseconds, read to the millisecond; common.py iso rounds microseconds
+        assert_eq!(stamp_ns(1_796_274_413.909), "2026-12-03T05:06:53.908Z");
+        assert_eq!(stamp(1_796_274_413.909), "2026-12-03T05:06:53.909Z");
+        assert_eq!(stamp_ns(1_796_274_413.755_999_8), "2026-12-03T05:06:53.755Z");
+        assert_eq!(stamp_ns(1_796_274_413.0), "2026-12-03T05:06:53Z");
+        assert_eq!(stamp_ns(-1.5), "1969-12-31T23:59:58.500Z");
     }
 
     #[test]
