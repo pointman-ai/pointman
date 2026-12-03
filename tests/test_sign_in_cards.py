@@ -80,6 +80,12 @@ def test_an_accounts_go_link_is_its_card_from_waiting_to_done(env, monkeypatch):
     assert ref_to(read(c, app, post), sid)["state"] == "STATE_DONE"
     assert times(conn, post)[1] is None
 
+    # a guest gets the card, but not which account it is
+    conn.execute("UPDATE workspace_members SET role = 'guest' WHERE member_id = "
+                 "(SELECT id FROM members WHERE handle = 'scene')")
+    s = card(read(c, scene, post), sid)
+    assert s["state"] == "STATE_DONE" and "account" not in s and card(read(c, app, post), sid)["account"] == "work"
+
 
 def test_an_mcp_servers_sign_in_has_a_number_of_the_same_sequence(env):  # noqa: F811
     c, scene = env["client"], env["scene"]
