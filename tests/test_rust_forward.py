@@ -223,3 +223,32 @@ def test_a_stream_call_goes_to_the_rust_core_as_over_https(tmp_path, monkeypatch
     calls.write_text("")                                    # not named: never sent
     os.utime(calls, (1, 1))
     assert anyio.run(rust.relay, method, "/v1/me", None, {}, None) is None and len(seen) == 1
+
+
+def test_a_signed_launch_with_a_part_only_python_answers_runs_no_part_here(env, tmp_path, monkeypatch):  # noqa: F811
+    """An agent's launch (signed, X-MB-As) asking for any part the Rust core doesn't answer is handed back (409) before
+    any part runs: as few statements with three of the Rust core's own parts asked too as without them."""
+    if both_cores.CORE != "rust":
+        pytest.skip("the Rust core's hand-back")
+    from messageboard.typed import launch
+    from pointman.v1.launch_pb2 import Launch
+    from pointman.v1.launch_service_pb2 import GetLaunchRequest
+    c, run = env["client"], placed(env)
+    c.get("/v1/workspaces/ws_1/launch", headers=env["james"])     # (starts the Rust core)
+    (core,) = both_cores.LIVE.values()
+    parts = {Launch.Part.Name(p)[5:].lower(): name for p, (name, _) in launch.calls(GetLaunchRequest()).items()}
+    if not (python := [p for p, name in parts.items() if p != "themes" and f"pointman.v1.{name}" not in core.calls]):
+        pytest.skip("every part is the Rust core's")
+    calls = tmp_path / "rust-calls"
+    calls.write_text('"~^GET /v1/workspaces/[^/]+/launch$" yes\n')
+    monkeypatch.setenv("MB_RUST_URL", core.base)
+    monkeypatch.setenv("MB_RUST_CALLS", str(calls))
+    answers = []
+
+    async def heard(r: httpx.Response):
+        answers.append((r.status_code, r.headers["server-timing"].split('desc="')[1].split(" ")[0]))
+    monkeypatch.setattr(rust, "_client", httpx.AsyncClient(base_url=core.base, event_hooks={"response": [heard]}))
+    for only in ([python[0]], [python[0]], ["me", "members", "channels", python[0]]):   # (the first signs the token in)
+        text, err = call(c, run, "get_launch", only=only)
+        assert not err, text
+    assert [s for s, _ in answers] == [409] * 3 and answers[1][1] == answers[2][1], answers

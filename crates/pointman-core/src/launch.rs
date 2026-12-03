@@ -90,12 +90,6 @@ async fn launch(call: Call, given: Value) -> Result<Value, ApiError> {
         _ => {}
     }
     invalid(found)?;
-    let w = call.workspace(&req.workspace).await?;
-    let cursor: i64 = call.db.query_one("SELECT last FROM events_head", &[]).await?.get(0);
-    // each part on a connection of its own, this one back in the pool first: never two held at once
-    let Call { db, p, core, w: checked, themes, wrote, headers, address } = call;
-    let spent = db.spent.clone();
-    drop(db);
     let all: Vec<usize> = match req.only.is_empty() {
         true => (1..=19).collect(),
         false => req.only.iter().map(|n| n.to_i32() as usize).collect(),
@@ -106,6 +100,20 @@ async fn launch(call: Call, given: Value) -> Result<Value, ApiError> {
             asked.push(n)
         }
     });
+    // a call the board signed (X-MB-As) can't send parts on to Python over HTTP: it's handed back before any part runs
+    let here = |&n: &usize| {
+        let (name, _, service, method) = PARTS[n - 1];
+        name == "THEMES" || CALLS.iter().any(|(s, m, _)| *s == service && *m == method)
+    };
+    if call.headers.contains_key("x-mb-as") && !asked.iter().all(here) {
+        return Err(ApiError::to_python("a launch's parts only Python's core answers"));
+    }
+    let w = call.workspace(&req.workspace).await?;
+    let cursor: i64 = call.db.query_one("SELECT last FROM events_head", &[]).await?.get(0);
+    // each part on a connection of its own, this one back in the pool first: never two held at once
+    let Call { db, p, core, w: checked, themes, wrote, headers, address } = call;
+    let spent = db.spent.clone();
+    drop(db);
     let (mut out, mut failed, mut to_python) = (Map::new(), HashMap::new(), vec![]);
     for &n in &asked {
         let (name, field, service, method) = PARTS[n - 1];
