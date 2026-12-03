@@ -404,11 +404,12 @@ enum AgentExtensions {
     }
 
     /// Those it could be given: not granted yet, and not in core (GitHub is everyone's). Not a harness, which is for
-    /// whole machines (`pm add codex`), nor a profile (an agent is spawned from one), nor a kind this app doesn't know.
+    /// whole machines (`pm add codex`), nor a profile (an agent is spawned from one), nor a configuration that's only
+    /// settings (no guidance to give), nor a kind this app doesn't know.
     static func offered(to handle: String, in all: [BoardV1.Extension]) -> [BoardV1.Extension] {
         sorted(all.filter {
             !has($0, handle) && !ExtensionList.runsInCore($0) && ExtensionList.isKnown($0) && !ExtensionList.isHarness($0)
-                && !ExtensionList.isProfile($0)
+                && !ExtensionList.isProfile($0) && !($0.kind == "configuration" && !ExtensionList.isBehaviour($0))
         })
     }
 
@@ -417,6 +418,7 @@ enum AgentExtensions {
         switch e.kind {
         case "mcp": "MCP server"
         case "behaviour": "Behaviour"
+        case "configuration": "Configuration"
         default: "Extension"
         }
     }
@@ -426,7 +428,7 @@ enum AgentExtensions {
     }
 
     private static func sorted(_ list: [BoardV1.Extension]) -> [BoardV1.Extension] {
-        func rank(_ e: BoardV1.Extension) -> Int { e.kind == "mcp" ? 0 : e.kind == "behaviour" ? 1 : 2 }
+        func rank(_ e: BoardV1.Extension) -> Int { e.kind == "mcp" ? 0 : e.kind == "behaviour" || e.kind == "configuration" ? 1 : 2 }
         return list.sorted { (rank($0), $0.name.lowercased()) < (rank($1), $1.name.lowercased()) }
     }
 }

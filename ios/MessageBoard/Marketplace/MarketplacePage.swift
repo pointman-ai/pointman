@@ -430,6 +430,7 @@ enum TrustWords {
         switch card.kind {
         case "process": "Runs on your machines' nodes"
         case "behavior", "behaviour": "Guidance for agents: no program runs"
+        case "configuration": "Settings for your apps: no program runs"
         case "mcp": "An MCP server for agents"
         case "harness": "A harness agents run on"
         case "core": "Runs in core, so it works with every machine off"
