@@ -36,9 +36,9 @@ pub async fn list_runs(call: Call, given: Value) -> Result<Value, ApiError> {
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
     let limit = i64::from(req.page.limit.unwrap_or(30).clamp(1, 100));
-    // the handle, as typed/agents.py `handle_of` gives it
+    // the handle: a name resolved before the call (refs.py `resolve`), else the id's (typed/agents.py `handle_of`)
     let agent = match req.agent.as_option() {
-        Some(a) if !a.name.is_empty() => Some(a.name.to_lowercase()),
+        Some(a) if !a.name.is_empty() => crate::members::resolve(&call, "agent", a).await?,
         Some(a) => {
             let n = decode("mem", "member", &a.id)?;
             let row = call.db.query_opt("SELECT handle FROM members WHERE id = $1", &[&n]).await?;

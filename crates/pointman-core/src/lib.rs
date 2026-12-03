@@ -9,6 +9,7 @@ pub mod agents;
 pub mod at_work;
 pub mod auditlog;
 pub mod auth;
+pub mod channels;
 pub mod config;
 pub mod devices;
 pub mod docs;
@@ -130,6 +131,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
     // batch 3: work
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
+    ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -365,6 +367,15 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("channels", &["archived_at"]),
     // batch 3: work
     ("agent_runs", &["trigger_message_id", "started_at", "finished_at", "steps", "summary", "error", "cost_usd"]),
+    ("channels", &["topic", "created_by", "created_at", "last_post_at", "post_count", "archived_at", "archived_by"]),
+    ("channel_members", &["left_at"]),
+    ("messages", &["in_thread", "also_in_channel", "item_id"]),
+    ("mentions", &["message_id", "member_id"]),
+    ("thread_follows", &["member_id", "post_id", "last_read_id"]),
+    ("syncs", &["id", "channel_id", "in_thread", "path", "paused"]),
+    ("items", &["parent_id", "project_id"]),
+    ("post_tasks", &["item_id", "post_id"]),
+    ("text_refs", &["owner", "owner_id", "field", "kind", "target"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
