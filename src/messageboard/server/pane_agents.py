@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import re
 import secrets
+from urllib.parse import urlsplit
 
 from . import audit, db, panes
 
@@ -356,23 +357,33 @@ def _save(conn, person: int, workspace_id: int, version: int, layout: dict, agen
     layout["windows"] = [w for w in layout["windows"] if any(t.get("root") for t in w["tabs"])]
     new, _ = panes.save_layout(conn, member_id=person, workspace_id=workspace_id, version=version, layout=layout,
                                by=agent.member_id, device=device)
+    _audit(conn, person, workspace_id, agent, what, detail, device)
+    return new
+
+
+def _audit(conn, person: int, workspace_id: int, agent, what: str, detail: dict, device: dict | None) -> None:
     audit.record(conn, agent.member_id, f"layout.{what}", f"mem_{person}",
                  {**detail, **({"device": device["slug"]} if device else {})},
                  token_id=getattr(agent, "token_id", None), token_kind=getattr(agent, "token_kind", None),
                  workspace_id=workspace_id)
-    return new
+
+
+def _front_panes(layout: dict):
+    """(window, tab, path, pane) for each pane in each window's front tab: the apps show only those, so a
+    pane beside one in a back tab would never be seen (MB-1065)."""
+    for wi, win in enumerate(layout["windows"]):
+        ti = min(win.get("tab", 0), len(win["tabs"]) - 1)
+        for path, pane in tree_panes(win["tabs"][ti].get("root")):
+            yield wi, ti, path, pane
 
 
 def _channel_place(layout: dict, channel: str | None) -> tuple[int, int, str] | None:
     if not channel:
         return None
-    for wi, win in enumerate(layout["windows"]):
-        for ti, tab in enumerate(win["tabs"]):
-            for path, pane in tree_panes(tab.get("root")):
-                # (a channel panel with a thread open has its `thread`: the channel itself is the one without)
-                if pane.get("kind") == "channel" and _channel_ref(pane.get("channel")) == channel \
-                        and "thread" not in pane:
-                    return wi, ti, path
+    for wi, ti, path, pane in _front_panes(layout):
+        # (a channel panel with a thread open has its `thread`: the channel itself is the one without)
+        if pane.get("kind") == "channel" and _channel_ref(pane.get("channel")) == channel and "thread" not in pane:
+            return wi, ti, path
     return None
 
 
@@ -381,12 +392,30 @@ def _channel_ref(value) -> str | None:
     return f"ch_{value}" if type(value) is int else value if isinstance(value, str) else None
 
 
+def _page_key(url) -> tuple | None:
+    """A page's link less its query, fragment and a trailing /: an agent's page opened again, say after it
+    changed, with ?v=2 or #part is the same page (MB-1065)."""
+    if not isinstance(url, str):
+        return None
+    s = urlsplit(url.strip())
+    return s.scheme.lower(), s.netloc.lower(), s.path.rstrip("/")
+
+
+def _page_place(layout: dict, url) -> tuple[int, int, str] | None:
+    """Where a page pane with this page is open in a front tab (the first in reading order), if one is."""
+    if (key := _page_key(url)) is None:
+        return None
+    return next(((wi, ti, path) for wi, ti, path, pane in _front_panes(layout)
+                 if pane.get("kind") == "page" and _page_key(pane.get("url")) == key), None)
+
+
 def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: str | None = None,
               channel: str | None = None, split: str = "h", tab: str | None = None,
               device: dict | None = None) -> tuple[int, str]:
     """Puts a pane in the person's layout on `device`: in a new tab called `tab`; else beside `at` (a pane,
     or into a whole tab); else beside `channel` (ch_N), the one the agent is working in; else beside everything in
-    the front tab. (new version, its address)."""
+    the front tab. (new version, its address). A page that's open already in a front tab is that pane, left as
+    it is: (the version, its address), nothing saved (MB-1065: the same pages opened again piled up)."""
     pane = {**pane, "opened_by": agent.handle}
     if pane.get("kind") == "terminal" and (pane.get("terminal") or {}).get("kind") == "shell":
         # the app opens it at once, signed by its device, with the agent let type in it (agent-terminals.md;
@@ -394,6 +423,9 @@ def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: st
         pane["terminal"] = {**pane["terminal"], "driver": agent.handle}
         pane["ref"] = secrets.token_urlsafe(12)
     version, layout = current(conn, person, workspace_id, device)
+    if pane.get("kind") == "page" and (found := _page_place(layout, pane.get("url"))) is not None:
+        _audit(conn, person, workspace_id, agent, "reused", {"pane": "page"}, device)
+        return version, address_of(layout, *found, device)
     layout = copy.deepcopy(layout)
     if tab is not None:
         win = layout["windows"][0]

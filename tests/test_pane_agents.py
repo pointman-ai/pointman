@@ -196,6 +196,68 @@ def test_an_agent_opens_a_web_page_by_its_link(woken):
     assert not err, text
 
 
+def test_a_page_opened_again_is_the_pane_it_has_already(woken):
+    """MB-1065: an agent opening its page again (after updating it) piled up a pane each time on James's Mac."""
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    ch = f"ch_{woken['general']}"
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(ch))["windows"]})
+    text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer")
+    assert not err and line(text, "address") == "w1:t1:p2", text
+    version, windows = saved(woken)
+    for again in ("https://spacesheep.dev/@james/explainer", "https://spacesheep.dev/@james/explainer/",
+                  "https://Spacesheep.dev/@james/explainer#costs"):
+        text, err = call(c, scene, "open_pane", page=again, at="w1:t1:p1", split="v")
+        assert not err and line(text, "address") == "w1:t1:p2", text
+        assert saved(woken) == (version, windows)                       # nothing saved, the pane as it was
+    audit = [r[0] for r in woken["conn"].execute("SELECT action FROM audit WHERE action LIKE 'layout.%' ORDER BY id")]
+    assert audit == ["layout.opened"] + ["layout.reused"] * 3
+
+
+def test_a_page_with_another_query_is_the_same_page_and_another_page_is_new(woken):
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    ch = f"ch_{woken['general']}"
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(ch))["windows"]})
+    text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer?v=1", new_tab="Pages")
+    assert not err and line(text, "address") == "w1:t2:p1", text
+    version, windows = saved(woken)
+    text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer?v=2")
+    assert not err and line(text, "address") == "w1:t2:p1", text      # in its own tab, wherever that is
+    assert saved(woken) == (version, windows)
+    assert windows[0]["tabs"][1]["root"]["pane"]["url"] == "https://spacesheep.dev/@james/explainer?v=1"
+    text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/other?v=1")
+    assert not err and saved(woken)[0] == version + 1, text           # another page: a pane of its own
+
+
+def stale_first_tab(woken) -> str:
+    """James's shape (MB-1065): the front tab t2, and a t1 behind it with the channel and a page in it."""
+    ch = f"ch_{woken['general']}"
+    stale = {"split": {"axis": "AXIS_H", "children": [
+        T(ch), {"pane": {"kind": "page", "url": "https://spacesheep.dev/@james/explainer"}}]}}
+    r = woken["client"].patch("/v1/workspaces/ws_1/layout", headers=woken["james"],
+                              json={"version": 0, "windows": layout(stale, T("ch_9"), front=1)["windows"]})
+    assert r.status_code == 200, r.text
+    return ch
+
+
+def test_a_pane_goes_beside_its_channel_only_in_a_front_tab(woken):
+    """The apps show only a window's front tab: a pane beside the channel in a tab behind it was never seen."""
+    stale_first_tab(woken)
+    text, err = call(woken["client"], woken["scene"], "open_pane", project="MB")
+    assert not err and line(text, "address") == "w1:t2:p2", text           # the front tab, as with no channel
+    _, windows = saved(woken)
+    assert len(pane_agents.tree_panes(kept(windows)["windows"][0]["tabs"][0]["root"])) == 2   # t1 as it was
+
+
+def test_a_page_in_a_tab_behind_is_opened_again_in_front(woken):
+    c, scene = woken["client"], woken["scene"]
+    stale_first_tab(woken)
+    text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer")
+    assert not err and line(text, "address") == "w1:t2:p2", text
+    version, _ = saved(woken)
+    text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer")
+    assert not err and line(text, "address") == "w1:t2:p2" and saved(woken)[0] == version, text   # now the front one
+
+
 def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
     c, james, scene = woken["client"], woken["james"], woken["scene"]
     text, err = call(c, scene, "open_pane", extension="github", target={"item": "MB-344"})
