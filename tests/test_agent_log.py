@@ -2,6 +2,7 @@
 arrives, is logged, charted by day, and the events behind a day can be listed."""
 
 import time
+from datetime import datetime
 
 import pytest
 
@@ -64,7 +65,8 @@ def test_agents_arriving_are_logged_and_charted(env):  # noqa: F811
     assert spawned["by"] == "james" and spawned["channel"] == {"id": f"ch_{ch}"} and spawned["how"] == "/spawn"
     renamed = next(e for e in got if e["what"] == "WHAT_RENAMED")
     assert renamed["old"] == "message-board-ab"
-    assert got == sorted(got, key=lambda e: e["at"], reverse=True)
+    # by time, not text: a whole second prints without its fraction (…34Z sorts above …34.004Z as text)
+    assert got == sorted(got, key=lambda e: datetime.fromisoformat(e["at"]), reverse=True)
 
     # the panel: new agents and agents at work, by day, and it says what's behind a point
     panel = agents_panel(c, james, 7)
