@@ -174,13 +174,15 @@ fn done_lines(l: &pb::List, name: &str, d: &Draw, key: &SharedString) -> AnyElem
     let all = ctx.state.borrow().expanded.contains(&id);
     let limit = l.limit.filter(|n| *n > 0).map(|n| n as usize);
     let shown = if all { l.items.len() } else { limit.map_or(l.items.len(), |n| n.min(l.items.len())) };
+    let members = ctx.board.borrow().members();
     let mut col = div().flex().flex_col().gap(pt(Space::S));
     for (i, it) in l.items.iter().take(shown).enumerate() {
         // the member's face at the row's size (Avatar(member:), and HandleAvatar's member for a closed task's owner)
         let who = it.who.as_option().map(|w| (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id)));
         let face = |size: f32| {
             let (handle, name, agent) = who.clone().unwrap_or_default();
-            next_posts::post::face(&handle, &name, agent, size, p)
+            let picture = next_board::files::handle_face(&*ctx.board.borrow(), &members, &handle).0;
+            next_posts::post::face_with(&handle, &name, agent, picture, size, p)
         };
         let (lead, title, owner) = match it.icon.as_deref() {
             Some(name) => {
@@ -317,7 +319,7 @@ fn cards(l: &pb::List, name: &str, d: &Draw, key: &SharedString, lit: bool) -> A
             .bg(fill)
             .when(lit, |d| d.border_1().border_color(edge))
             .when(link.is_some(), |d| d.cursor_pointer())
-            .child(div().pt(px(4.)).child(next_posts::post::face(&handle, &who, agent, CARD_FACE, p)))
+            .child(div().pt(px(4.)).child(next_posts::post::face_with(&handle, &who, agent, next_board::files::handle_face(&*ctx.board.borrow(), &members, &handle).0, CARD_FACE, p)))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(pt(Space::XS)).py(px(4.)).child(what).child(title).child(said).children(note))
             .on_click(move |_, _, cx| {
                 if let Some(l) = &link {

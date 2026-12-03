@@ -141,7 +141,7 @@ pub enum Hit {
     /// `category`: its state's column (core's StateCategory: 1 triage … 7 dropped; 0 not known), for its chip's dot
     Task { task_ref: String, title: String, state: String, category: i32 },
     /// a thread that matched, with its best post (BoardSearch.hits): who wrote it, its words, when; how many matched
-    Thread { thread: String, title: String, channel: String, post: Option<String>, handle: String, name: String, agent: bool, body: String, at: i64, matches: usize },
+    Thread { thread: String, title: String, channel: String, post: Option<String>, handle: String, name: String, agent: bool, avatar: Option<String>, body: String, at: i64, matches: usize },
     /// a file whose name or path has the words
     File { id: String, name: String, path: String, kind: String },
 }
@@ -1286,10 +1286,11 @@ impl Root {
         let pick = alpha(if self.search_pick_lit() { p.accent } else { p.highlight }, Fill::CHIP);
         let inner = match hit {
             Hit::Task { task_ref, title, state, category } => task_row(task_ref, title, state, *category, &words, p),
-            Hit::Thread { thread, title, channel, handle, name, agent, body, at, matches, .. } => {
+            Hit::Thread { thread, title, channel, handle, name, agent, avatar, body, at, matches, .. } => {
                 let channel = self.search_channel(channel);
                 let who = if !handle.is_empty() && self.me.as_ref().is_some_and(|(_, me)| me == handle) { "You".to_string() } else { name.clone() };
-                thread_row(thread, title, &channel, handle, name, *agent, &who, body, *at, *matches, &words, p)
+                let picture = next_board::files::member_picture(&*self.board.borrow(), avatar.as_deref());
+                thread_row(thread, title, &channel, handle, name, *agent, picture, &who, body, *at, *matches, &words, p)
             }
             Hit::File { name, path, kind, .. } => file_row(name, path, kind, p),
         };
@@ -1425,12 +1426,12 @@ fn task_row(task_ref: &str, title: &str, state: &str, category: i32, words: &[St
 /// SearchHitRow: the best post's face, the thread's title with its matches bold and when, "Who: what was said" with the
 /// matches bold, then its channel, its number and how many posts matched.
 #[allow(clippy::too_many_arguments)]
-fn thread_row(thread: &str, title: &str, channel: &str, handle: &str, name: &str, agent: bool, who: &str, body: &str, at: i64, matches: usize, words: &[String], p: &Palette) -> AnyElement {
+fn thread_row(thread: &str, title: &str, channel: &str, handle: &str, name: &str, agent: bool, picture: Option<std::path::PathBuf>, who: &str, body: &str, at: i64, matches: usize, words: &[String], p: &Palette) -> AnyElement {
     let number = grouped(thread.rsplit('_').next().unwrap_or(thread));
     let face = if handle.is_empty() {
         div().flex_none().size(pt(FACE)).rounded_full().bg(alpha(p.text, Fill::CHIP))
     } else {
-        next_posts::post::face(handle, name, agent, FACE, p)
+        next_posts::post::face_with(handle, name, agent, picture, FACE, p)
     };
     let (snippet, ranges) = snippet(body, words, 220);
     let line = format!("{who}: ");
@@ -1944,6 +1945,7 @@ pub fn found(b: &dyn Board, query: &str) -> (Option<Vec<Hit>>, ListLoad) {
     };
     let mut out: Vec<Hit> =
         r.tasks.iter().map(|t| Hit::Task { task_ref: t.task_ref.clone(), title: t.title.clone(), state: t.state.clone(), category: category(&t.id) }).collect();
+    let people = b.members();
     for t in &r.threads {
         let best = t.post_ids.first().and_then(|id| r.posts.iter().find(|p| &p.id == id));
         out.push(Hit::Thread {
@@ -1954,6 +1956,7 @@ pub fn found(b: &dyn Board, query: &str) -> (Option<Vec<Hit>>, ListLoad) {
             handle: best.map(|p| p.author.clone()).unwrap_or_default(),
             name: best.map(|p| p.author_name.clone()).unwrap_or_default(),
             agent: best.is_some_and(|p| p.agent),
+            avatar: best.and_then(|p| people.iter().find(|m| m.handle == p.author)).and_then(|m| m.avatar_url.clone()),
             body: best.map(|p| p.text.clone()).unwrap_or_default(),
             at: best.map_or(0, |p| p.at),
             matches: t.post_ids.len(),

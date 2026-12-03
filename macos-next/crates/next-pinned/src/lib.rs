@@ -320,8 +320,10 @@ impl PinnedView {
     /// pinned colour, the author and when it was pinned; the post's words (three lines at most); its thread and channel.
     /// Picked, the theme's tint behind it as a list's picked row (PaneBackdrop.swift:103): the accent while the list has
     /// the keys, else the highlight, at a chip's opacity, no edge.
-    fn row(&self, ix: usize, pin: &Pin, keys_here: bool, separator: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn row(&self, ix: usize, pin: &Pin, people: &[next_board::Member], keys_here: bool, separator: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = palette(cx).clone();
+        let author = pin.author.as_deref().unwrap_or_default();
+        let (picture, agent) = next_board::files::handle_face(&*self.board.borrow(), people, author);
         let on = self.selected.as_deref() == Some(pin.post.as_str());
         let post = pin.post.clone();
         let menu_post = pin.post.clone();
@@ -357,11 +359,12 @@ impl PinnedView {
                         .bg(tokens::alpha(p.text, SEPARATOR)),
                 )
             })
-            // the face a post draws (brand v2), 30 pt; a pin doesn't carry its author's kind, so a person's round
-            .child(next_posts::post::face(
-                pin.author.as_deref().unwrap_or_default(),
+            // the face a post draws (brand v2), 30 pt, with their picture; an agent (as the workspace's members say) square
+            .child(next_posts::post::face_with(
+                author,
                 pin.author_name.trim_start_matches('@'),
-                false,
+                agent,
+                picture,
                 FACE,
                 &p,
             ))
@@ -418,10 +421,11 @@ impl Render for PinnedView {
         } else {
             let pins: Vec<Pin> = self.pins().iter().take(ROWS).cloned().collect();
             let on = |i: usize| pins.get(i).is_some_and(|pin| self.selected.as_deref() == Some(pin.post.as_str()));
+            let people = self.board.borrow().members();
             let rows: Vec<gpui::AnyElement> = pins
                 .iter()
                 .enumerate()
-                .map(|(i, pin)| self.row(i, pin, keys_here, i + 1 < pins.len() && !on(i) && !on(i + 1), cx))
+                .map(|(i, pin)| self.row(i, pin, &people, keys_here, i + 1 < pins.len() && !on(i) && !on(i + 1), cx))
                 .collect();
             div()
                 .id("pinned-list")
