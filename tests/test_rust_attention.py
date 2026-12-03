@@ -8,8 +8,13 @@ import re
 import httpx
 import pytest
 
+from messageboard.server import db
 from tests import both_cores
+from tests.fake_waker import open_run
 from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
+from tests.test_permissions import RULE
+from tests.test_terminals import OPTIONS
 from tests.test_text_refs import project, task
 from tests.test_typed_secrets import machines
 
@@ -123,3 +128,86 @@ def test_the_inbox_on_both_cores(env):  # noqa: F811
     same(c, james, f"{W}/inbox?since=2020-01-01T00:00:00Z")
     assert "items" not in same(c, james, f"{W}/inbox?since=2999-01-01T00:00:00.123456789Z")
     same(c, james, f"{W}/inbox?after=post_1")
+
+
+def one(env, statement: str):
+    """A statement's first column of its first row (an id it made)."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return conn.execute(statement).fetchone()[0]
+    finally:
+        conn.close()
+
+
+@pytest.mark.both_cores
+def test_the_cards_each_post_draws_from_its_record_on_both_cores(tally):  # noqa: F811
+    """Each card the renderer draws from its own record (an extension's answer, a sign-in, a secret's form with its
+    fields, a permission card, a terminal's question, a /spawn card), and refs to a call, a run, a job, an approval
+    and an extension, as both cores draw them in the inbox."""
+    env, c, james, scene = tally, tally["client"], tally["james"], tally["scene"]
+    ch = board(env)["channel"]
+    n = ch.split("_")[1]
+    studio = one(env, "SELECT id FROM machines WHERE name = 'studio'")
+    # a sign-in to an extension put to james, as mcp_access._extension keeps it
+    signin = post(c, scene, ch, "@james Add **Tally** to count the takes?",
+                  {"ask": {"choice": {"options": ["Add Tally", "Not now"]}}})
+    one(env, f"UPDATE messages SET meta = CAST(CAST(meta AS jsonb) || jsonb_build_object('access', jsonb_build_object("
+             f"'agent', author_id, 'server', 'tally', 'extension', true, 'machine', 'studio')) AS text) "
+             f"WHERE id = {signin.split('_')[1]} RETURNING id")
+    # an extension's answers: one done, one running
+    installed(env)
+    answers = [post(c, env["iphone"], ch, f"/tally bump {count}") for count in (3, 4)]
+    job = claim_and_finish(env, "tally.bump", status="done", result={"text": "Counted 3."})["id"]
+    # a form of several values with a title, then stored by james
+    ok(c.post(f"{W}/secrets/browser.studio:ask", headers=scene, json={
+        "why": "the studio's sign-in", "title": "Studio sign-in", "channel": {"id": ch},
+        "fields": [{"name": "URL", "plain": True}, {"name": "PASSWORD", "title": "Password"},
+                   {"name": "CODE", "optional": True}]}))
+    one(env, "UPDATE messages SET meta = CAST(jsonb_set(jsonb_set(CAST(meta AS jsonb), '{secret_request,status}', "
+             "'\"stored\"'), '{secret_request,stored_by}', '\"james\"') AS text) "
+             "WHERE CAST(meta AS jsonb) #>> '{secret_request,name}' = 'browser.studio' RETURNING id")
+    # a permission card and a terminal's question, both scene's on studio, and a /spawn card
+    one(env, f"UPDATE members SET wake_machine_id = {studio} WHERE handle = 'scene' RETURNING id")
+    ok(c.post(f"{W}/permissions", headers=scene, json={"rule": RULE, "list": "PERMISSION_LIST_ALLOW",
+                                                       "why": "the key stops asking", "channel": {"id": ch}}), 201)
+    open_run(env["data"], "scene", int(signin.split("_")[1]))
+    for route, session in (("resident", {"handle": "scene", "state": "blocked"}),
+                           ("sessions", {"session_id": "S1", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1})):
+        ok(c.post(f"/api/agent/{route}", headers=env["mac"], json={"machine": "studio", "sessions": [session]}))
+    ok(c.post("/v1/node/questions", headers=env["mac"], json={
+        "handle": "scene", "pane": "w1:p2", "kind": "permission", "options": OPTIONS,
+        "text": "Bash command\n  rm -rf build\nDo you want to proceed?"}))
+    spawned = post(c, james, ch, "/spawn helper claude studio\nCount the takes, then tell @scene.")
+    # refs to records of each kind: open, done or not the reader's (one that isn't there isn't a ref)
+    run = one(env, f"INSERT INTO agent_runs (member_id, channel_id, status, started_at) SELECT id, {n}, 'done', 1 "
+                   f"FROM members WHERE handle = 'scene' RETURNING id")
+    call = one(env, f"INSERT INTO calls (workspace_id, channel_id, machine_id, state, started_by, started_at, "
+                    f"updated_at) SELECT 1, {n}, {studio}, 'live', id, 1, 1 FROM members WHERE handle = 'james' "
+                    f"RETURNING id")
+    approvals = [one(env, f"INSERT INTO approvals (workspace_id, person_id, asked_by, command, summary, routes, lim, "
+                          f"state, created_at, expires_at) SELECT 1, id, 'scene', 'x', 'x', '[]', 1, '{state}', 1, "
+                          f"{expires} FROM members WHERE handle = '{who}' RETURNING id")
+                 for who, state, expires in (("james", "pending", 4e9), ("james", "pending", 2), ("editor", "used", 0))]
+    refs = post(c, scene, ch, f"@james job_{job} job_99 run_{run} run_99 call_{call} call_99 "
+                              + " ".join(f"apr_{a}" for a in approvals)
+                              + " pointman://extension/tally pointman://extension/nope")
+    # each card mentions its reader, so it's in their inbox: james's own posts scene, scene's question james
+    question = one(env, "SELECT MAX(id) FROM messages WHERE kind = 'question'")
+    for post_id, who in [(p, "scene") for p in (*answers, spawned)] + [(f"post_{question}", "james")]:
+        one(env, f"INSERT INTO mentions (message_id, member_id) SELECT {post_id.split('_')[1]}, id FROM members "
+                 f"WHERE handle = '{who}' RETURNING message_id")
+    got, theirs = same(c, james, f"{W}/inbox"), same(c, scene, f"{W}/inbox")
+    blocks = [b for x in got["items"] + theirs["items"] for b in x["post"]["blocks"]]
+    asks = [b["ask"] for b in blocks if "ask" in b]
+    assert {b["extensionAnswer"].get("state") for b in blocks if "extensionAnswer" in b} == {
+        "STATE_DONE", "STATE_RUNNING"}
+    assert [b["spawn"]["state"] for b in blocks if "spawn" in b] == ["STATE_SPAWNING"]
+    assert any(a.get("choice", {}).get("signIn") for a in asks)
+    assert any(a.get("secret", {}).get("title") == "Studio sign-in" and a.get("answer") for a in asks)
+    assert any("permission" in a for a in asks) and any("question" in a for a in asks), asks
+    at = next(i for i, x in enumerate(got["items"]) if x["post"]["id"] == refs)
+    states = {r["written"]: r["state"] for r in got["activity"][at]["refs"]}
+    assert states == {"@james": "STATE_OPEN", f"job_{job}": "STATE_DONE", f"run_{run}": "STATE_DONE",
+                      f"call_{call}": "STATE_OPEN", f"apr_{approvals[0]}": "STATE_OPEN",
+                      f"apr_{approvals[1]}": "STATE_DONE", f"apr_{approvals[2]}": "STATE_NO_ACCESS",
+                      "pointman://extension/tally": "STATE_OPEN"}, states
