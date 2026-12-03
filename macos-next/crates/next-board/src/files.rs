@@ -53,6 +53,12 @@ pub fn avatar(avatar_url: Option<&str>) -> Option<Rendition> {
     Some(Rendition { url: url.into(), sha256: sha.into(), name: "avatar.webp".into(), mime: "image/webp".into(), ..Default::default() })
 }
 
+/// A member's picture on this Mac, for their face (`avatar` of their `avatar_url`); None: they have none (their
+/// initials), or it's on its way (the board fetches it the first time it's asked, then the screens draw again).
+pub fn member_picture(board: &(impl crate::Board + ?Sized), avatar_url: Option<&str>) -> Option<PathBuf> {
+    board.media(&avatar(avatar_url)?)
+}
+
 /// The widths the server makes copies of an image at (`/media/…?w=`): server/renditions.py's `WIDTHS`, MediaCache.swift's
 /// `Rendition.widths`.
 pub const WIDTHS: [u32; 6] = [160, 320, 640, 1280, 1920, 2560];

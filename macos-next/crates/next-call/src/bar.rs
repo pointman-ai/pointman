@@ -122,7 +122,7 @@ impl Bar {
             .map(|m| {
                 let r = m.member.as_option();
                 let handle = r.map(|r| self.handle_of(&r.id, &r.name)).unwrap_or_default();
-                Face { name: self.look.name(&handle), me: handle == self.look.me, handle, agent: m.agent, speaking: false, hand: m.hand, muted: m.muted, busy: None }
+                Face { name: self.look.name(&handle), me: handle == self.look.me, picture: self.look.pictures.get(&handle).cloned(), handle, agent: m.agent, speaking: false, hand: m.hand, muted: m.muted, busy: None }
             })
             .collect();
         out.extend(faces.into_iter().filter(|f| f.busy.is_some()));
@@ -218,7 +218,7 @@ pub fn act(board: &SharedBoard, bar: &Bar, a: BarAct) {
 pub fn faces(list: &[Face], size: f32, most: usize, p: &Palette) -> gpui::Div {
     let dots: Vec<CardFace> = list
         .iter()
-        .map(|f| CardFace { handle: f.handle.clone(), name: f.name.clone(), agent: f.agent, waiting: f.busy.is_some(), busy: f.busy.is_some(), speaking: f.speaking, hand: f.hand, muted: f.muted })
+        .map(|f| CardFace { handle: f.handle.clone(), name: f.name.clone(), agent: f.agent, waiting: f.busy.is_some(), busy: f.busy.is_some(), speaking: f.speaking, hand: f.hand, muted: f.muted, picture: f.picture.clone() })
         .collect();
     face_row(&dots, size, most, p)
 }

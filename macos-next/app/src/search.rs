@@ -866,6 +866,7 @@ impl Root {
             let b = self.board.borrow();
             (b.channels(), b.me(), b.members())
         };
+        let picture = |m: &next_board::Member| next_board::files::member_picture(&*self.board.borrow(), m.avatar_url.as_deref());
         let rows = s.go.iter().enumerate().map(|(pos, item)| {
             let keys_here = s.go_at == Some(pos);
             let next = keys_here || (s.go_at.is_none() && s.picked.is_none() && pos == 0);
@@ -893,7 +894,7 @@ impl Root {
                 .when(next && !keys_here, |d| d.bg(next_tint))
                 .when(!next, |d| d.hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET))))
                 .child(track(&self.rects, A_SEARCH_GO + 1 + pos as u64))
-                .child(super::jump::mark(item, GO_MARK, if keys_here { p.ink } else { p.dim }, (&channels, &me, &people), p))
+                .child(super::jump::mark(item, GO_MARK, if keys_here { p.ink } else { p.dim }, (&channels, &me, &people), &picture, p))
                 .child(
                     div()
                         .flex_1()

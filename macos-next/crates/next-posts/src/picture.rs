@@ -62,7 +62,7 @@ impl PostCtx {
     /// board fetches it the first time it's asked, then the posts are drawn again).
     pub fn member_picture(&self, id: &str) -> Option<PathBuf> {
         let m = self.linked.members.iter().find(|m| m.id == id)?;
-        self.board.borrow().media(&next_board::files::avatar(m.avatar_url.as_deref())?)
+        next_board::files::member_picture(&*self.board.borrow(), m.avatar_url.as_deref())
     }
 
     /// Its picture's width and height in pixels, as its rendition says (for a tile's shape before it's drawn).

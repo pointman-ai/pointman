@@ -159,6 +159,8 @@ pub struct CardLook {
     /// you (`mem_N`)
     me: String,
     members: Vec<pb::Member>,
+    /// the pictures of those it names, by handle (calls::pictures)
+    pictures: std::collections::HashMap<String, std::path::PathBuf>,
     /// who's talking now (handles), from this device's call pane: only for your own call
     speaking: Vec<String>,
 }
@@ -174,6 +176,8 @@ pub struct CardFace {
     pub speaking: bool,
     pub hand: bool,
     pub muted: bool,
+    /// their picture on this Mac; None: their initials
+    pub picture: Option<std::path::PathBuf>,
 }
 
 impl CardLook {
@@ -188,7 +192,9 @@ impl CardLook {
         };
         let mine = s.mine().is_some_and(|m| m.id == c.id);
         let speaking = if mine { b.call_feed(&c.id).map(|f| f.now().room.speaking().into_iter().map(str::to_string).collect::<Vec<String>>()).unwrap_or_default() } else { vec![] };
-        Some(CardLook { phase: calls::phase(&c), mine, me: s.me().to_string(), members: b.members(), speaking, call: c })
+        let members = b.members();
+        let pictures = calls::pictures(&*b, &c, &members, "");
+        Some(CardLook { phase: calls::phase(&c), mine, me: s.me().to_string(), members, pictures, speaking, call: c })
     }
 
     pub fn live(&self) -> bool {
@@ -248,7 +254,11 @@ impl CardLook {
     /// The faces: who's in it, then those asked in and not in yet (dimmed; a busy one with a clock). Ended: who was
     /// ever in it.
     pub fn faces(&self) -> Vec<CardFace> {
-        let face = |r: &pb::MemberRef, agent: bool| CardFace { handle: self.handle(r), name: self.name(r), agent, waiting: false, busy: false, speaking: false, hand: false, muted: false };
+        let face = |r: &pb::MemberRef, agent: bool| {
+            let handle = self.handle(r);
+            let picture = self.pictures.get(&handle).cloned();
+            CardFace { handle, name: self.name(r), agent, waiting: false, busy: false, speaking: false, hand: false, muted: false, picture }
+        };
         if !self.live() {
             return self.call.joined.iter().map(|r| face(r, self.is_agent(r))).collect();
         }
@@ -382,7 +392,7 @@ pub fn face_row(faces: &[CardFace], size: f32, most: usize, p: &Palette) -> gpui
             .size(pt(dot))
             .p(pt(DOT_PAD))
             .when(f.waiting, |d| d.opacity(0.45))
-            .child(crate::post::face(&f.handle, &f.name, f.agent, size, p))
+            .child(crate::post::face_with(&f.handle, &f.name, f.agent, f.picture.clone(), size, p))
             .when(f.speaking, |d| d.child(div().absolute().inset_0().rounded_full().border_2().border_color(p.done)))
             .when_some(badge, |d, (symbol, tint)| {
                 d.child(div().absolute().right_0().bottom_0().p(pt(2.)).rounded_full().bg(p.surface).child(icon(symbol).size(size * 0.32).weight(FontWeight::BOLD).color(tint)))

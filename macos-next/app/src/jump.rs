@@ -287,11 +287,12 @@ pub fn mark(
     size: f32,
     color: gpui::Rgba,
     (channels, me, people): (&[next_board::Channel], &str, &[next_board::Member]),
+    picture: &dyn Fn(&next_board::Member) -> Option<std::path::PathBuf>,
     p: &next_theme::Palette,
 ) -> AnyElement {
     match (&item.target, item.detail.ends_with(DM)) {
         (Target::Profile(_), _) | (Target::Channel(_), true) => match face_of(&item.target, channels, me, people) {
-            Some(m) => next_posts::post::face(&m.handle, &m.name, m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_AGENT), size, p).into_any_element(),
+            Some(m) => next_posts::post::face_with(&m.handle, &m.name, m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_AGENT), picture(m), size, p).into_any_element(),
             None => next_posts::post::face(&item.title, &item.title, false, size, p).into_any_element(),
         },
         (t, _) => div()

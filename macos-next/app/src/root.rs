@@ -342,8 +342,8 @@ pub struct Root {
     footer: (bool, bool),
     /// you, for the footer's avatar: your name on the board (else your handle) and your handle
     me: Option<(String, String)>,
-    /// each DM's picture on this Mac by its channel, and yours under "" (sidebar::pictures)
-    pictures: std::collections::HashMap<String, std::path::PathBuf>,
+    /// each DM's face (its picture on this Mac, and whether it's an agent's) by its channel, and yours under "" (sidebar::pictures)
+    pictures: std::collections::HashMap<String, (Option<std::path::PathBuf>, bool)>,
     /// the page Settings was last asked for from here (your avatar asks for the Account), kept before its window opens:
     /// a unit test's window can't open Settings (no platform window for its accessibility), so the tests read this
     pub(crate) settings_asked: Option<next_settings::pages::Page>,
@@ -2181,7 +2181,7 @@ impl Root {
     /// A row's mark in its 18 pt column: a project's key in its tile (ProjectBoard.swift ProjectKey), a DM's avatar
     /// (AvatarFace: their picture, else the highlight's circle with their initials in the sky's colour), else its SF
     /// Symbol, a channel's quiet (`.secondary`), the rest in the text's colour as a sidebar Label's.
-    fn side_mark(p: &next_theme::Palette, icon: &str, title: &str, project: bool, picture: Option<&std::path::PathBuf>) -> AnyElement {
+    fn side_mark(p: &next_theme::Palette, icon: &str, title: &str, project: bool, face: Option<&(Option<std::path::PathBuf>, bool)>) -> AnyElement {
         let size = Shell::SIDEBAR_ICON;
         if project {
             // its hue from its key, so it's the same everywhere (ProjectKey.tint: HSB 0.55, 0.75, as HSL here)
@@ -2205,7 +2205,8 @@ impl Root {
                 .into_any_element();
         }
         if icon == "@" {
-            return next_posts::post::face_with(title, title, false, picture.cloned(), size, p).into_any_element();
+            let (picture, agent) = face.cloned().unwrap_or_default();
+            return next_posts::post::face_with(title, title, agent, picture, size, p).into_any_element();
         }
         let color = if icon == sidebar::CHANNEL_ICON { p.dim } else { p.text };
         next_theme::icon(icon.to_string()).size(TypeStyle::Body.size()).color(color).into_any_element()
@@ -2318,8 +2319,8 @@ impl Root {
                 .child(chevron(*folded))
                 .into_any_element(),
             Row::Item { place, title, badge, tone, icon, indent, new, mentions } => {
-                let picture = if let Place::Channel(c) = place { self.pictures.get(c) } else { None };
-                let mark = Self::side_mark(&p, icon, title, matches!(place, Place::Project(_)), picture);
+                let face = if let Place::Channel(c) = place { self.pictures.get(c) } else { None };
+                let mark = Self::side_mark(&p, icon, title, matches!(place, Place::Project(_)), face);
                 // a channel's or DM's row starts further left than a `Label`'s (SidebarChannelRow)
                 let lead = if matches!(place, Place::Channel(_)) { Shell::CHANNEL_LEAD } else { Shell::LABEL_LEAD };
                 let count = badge.map(|n| Self::side_badge(&p, n, *tone, *mentions));

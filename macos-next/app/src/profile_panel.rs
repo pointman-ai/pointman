@@ -174,6 +174,7 @@ impl Render for ProfileView {
             }
             None => (format!("@{}", self.handle), false, false, String::new(), None),
         };
+        let picture = member.as_ref().and_then(|m| next_board::files::member_picture(&*self.board.borrow(), m.avatar_url.as_deref()));
         self.spoken = (
             [name.clone(), format!("@{}", self.handle), kind.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
             about.clone().unwrap_or_else(|| pr::NO_DESCRIPTION.into()),
@@ -184,7 +185,7 @@ impl Render for ProfileView {
                 .flex()
                 .items_center()
                 .gap(pt(14.))
-                .child(next_posts::post::face(&self.handle, &name, agent || robot, 64., &p))
+                .child(next_posts::post::face_with(&self.handle, &name, agent || robot, picture, 64., &p))
                 .child(
                     div()
                         .relative()
