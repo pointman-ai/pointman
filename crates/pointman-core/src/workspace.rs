@@ -72,6 +72,10 @@ pub fn not_found(what: &str) -> ApiError {
 impl Call {
     /// The workspace the request names, with the caller a member of it, kept for the answer's names (refs.rs).
     pub async fn workspace(&self, r: &pointman_types::pb::WorkspaceRef) -> Result<Workspace, ApiError> {
+        // checked already in this request, for this caller (GetLaunch's parts): not looked up again
+        if let Some(w) = self.w.get().filter(|w| r.name.is_empty() && r.id == format!("ws_{}", w.id)) {
+            return Ok(w.clone());
+        }
         let mut id = r.id.clone();
         if !r.name.is_empty() {
             let row = self.db.query_opt("SELECT id FROM workspaces WHERE slug = $1", &[&r.name.to_lowercase()]).await?;
