@@ -121,7 +121,7 @@ impl Row {
 }
 
 /// Those of these channels the reader may see, in the workspace (board.visible_sql).
-async fn seen(call: &Call, ws: i64, ids: impl IntoIterator<Item = i64>) -> Result<HashSet<i64>, ApiError> {
+pub(crate) async fn seen(call: &Call, ws: i64, ids: impl IntoIterator<Item = i64>) -> Result<HashSet<i64>, ApiError> {
     let mut ids: Vec<i64> = ids.into_iter().filter(|i| *i != 0).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -159,20 +159,20 @@ async fn items_out(
         .collect())
 }
 
-struct Run {
-    id: i64,
-    member: i64,
-    channel: i64,
-    activity: Option<String>,
-    started_at: f64,
-    activity_at: Option<f64>,
-    trigger: Option<i64>,
-    workspace: i64,
+pub(crate) struct Run {
+    pub(crate) id: i64,
+    pub(crate) member: i64,
+    pub(crate) channel: i64,
+    pub(crate) activity: Option<String>,
+    pub(crate) started_at: f64,
+    pub(crate) activity_at: Option<f64>,
+    pub(crate) trigger: Option<i64>,
+    pub(crate) workspace: i64,
 }
 
 /// The item each run is working on (v1/agents.py `run_items`): its channel's item, else the one it last changed,
 /// else the first the post that woke it names.
-async fn run_items(call: &Call, runs: &[Run]) -> Result<HashMap<i64, (String, &'static str)>, ApiError> {
+pub(crate) async fn run_items(call: &Call, runs: &[Run]) -> Result<HashMap<i64, (String, &'static str)>, ApiError> {
     static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([A-Z][A-Z0-9]{0,9}-\d{1,6})\b").unwrap());
     let mut found: HashMap<i64, (i64, &'static str)> = HashMap::new();
     let mut by_channel: HashMap<i64, Vec<i64>> = HashMap::new();
@@ -584,7 +584,7 @@ pub async fn list_at_work(call: Call, given: Value) -> Result<Value, ApiError> {
 }
 
 /// refs.proto's MemberRef rules, at `at`: given, an id or a name, each of its shape, a name never shaped like an id.
-fn member_rules(found: &mut Vec<(String, String)>, at: &str, r: Option<&pointman_types::pb::MemberRef>) {
+pub(crate) fn member_rules(found: &mut Vec<(String, String)>, at: &str, r: Option<&pointman_types::pb::MemberRef>) {
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^mem_[1-9][0-9]*$").unwrap());
     static NAME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.()\[\]-]*( [A-Za-z0-9_.()\[\]-]+)*$").unwrap());

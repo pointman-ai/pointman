@@ -136,6 +136,8 @@ pub async fn fill(
                 .iter()
                 .filter_map(|r| r.get::<_, Option<String>>(1).filter(|n| !n.is_empty()).map(|n| (r.get(0), n)))
                 .collect(),
+            // only the call's own workspace, by its slug (refs.py _names)
+            "workspace" => w.filter(|w| numbers.contains(&w.id)).map(|w| (w.id, w.slug.clone())).into_iter().collect(),
             "device" => {
                 let owners = db.query("SELECT DISTINCT member_id FROM devices WHERE id = ANY($1)", &[&numbers]).await?;
                 let mut out = HashMap::new();

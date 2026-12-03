@@ -181,7 +181,11 @@ fn member_rules(found: &mut Vec<(String, String)>, at: &str, r: Option<&pointman
 
 /// A request's MemberRef by name as its handle (refs.py `resolve`), before the call runs: a name, or a handle as
 /// shown, looked up (404 when nobody has it), an id beside it checked (422). None for an id alone.
-async fn resolve(call: &Call, at: &str, r: &pointman_types::pb::MemberRef) -> Result<Option<String>, ApiError> {
+pub(crate) async fn resolve(
+    call: &Call,
+    at: &str,
+    r: &pointman_types::pb::MemberRef,
+) -> Result<Option<String>, ApiError> {
     if r.name.is_empty() {
         return Ok(None);
     }

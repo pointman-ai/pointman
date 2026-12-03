@@ -10,6 +10,7 @@ pub mod at_work;
 pub mod attention;
 pub mod auditlog;
 pub mod auth;
+pub mod channels;
 pub mod config;
 pub mod devices;
 pub mod docs;
@@ -32,7 +33,9 @@ pub mod projects;
 pub mod py;
 mod python;
 pub mod refs;
+pub mod runs;
 mod schema;
+pub mod tasks;
 pub mod themes;
 pub mod timing;
 pub mod traces;
@@ -130,6 +133,10 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("AgentService", "ListAgents", |c, r| Box::pin(agents::list_agents(c, r))),
     ("PaneLayoutService", "GetPaneLayout", |c, r| Box::pin(panes::get_pane_layout(c, r))),
     ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
+    // batch 3: work
+    ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
+    ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
+    ("TaskService", "ListTasks", |c, r| Box::pin(tasks::list_tasks(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
     ("NeedsYouService", "ListNeedsYou", |c, r| Box::pin(attention::list_needs_you(c, r))),
@@ -369,6 +376,21 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("kinds", &["workspace_id", "name", "spec"]),
     ("messages", &["item_id"]),
     ("channels", &["archived_at"]),
+    // batch 3: work
+    ("agent_runs", &["trigger_message_id", "started_at", "finished_at", "steps", "summary", "error", "cost_usd"]),
+    ("channels", &["topic", "created_by", "created_at", "last_post_at", "post_count", "archived_at", "archived_by"]),
+    ("channel_members", &["left_at"]),
+    ("messages", &["in_thread", "also_in_channel", "item_id"]),
+    ("mentions", &["message_id", "member_id"]),
+    ("thread_follows", &["member_id", "post_id", "last_read_id"]),
+    ("syncs", &["id", "channel_id", "in_thread", "path", "paused"]),
+    ("items", &["parent_id", "project_id"]),
+    ("post_tasks", &["item_id", "post_id"]),
+    ("text_refs", &["owner", "owner_id", "field", "kind", "target"]),
+    ("items", &["sprint_id", "milestone_id", "estimate", "labels", "body"]),
+    ("item_refs", &["until"]),
+    ("sprints", &["id", "workspace_id", "name"]),
+    ("milestones", &["id", "workspace_id", "slug"]),
     // batch 3: attention
     (
         "messages",
@@ -680,7 +702,7 @@ fn from_text(f: &FieldDescriptor, text: &str) -> Value {
 }
 
 /// YYYY-MM-DD as a real day's year, month and day (Python's date.fromisoformat after its pattern).
-fn day(text: &str) -> Option<(i64, i64, i64)> {
+pub(crate) fn day(text: &str) -> Option<(i64, i64, i64)> {
     let b = text.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return None;

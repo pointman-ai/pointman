@@ -1,0 +1,189 @@
+"""ListRuns, ListChannels and ListTasks on both cores: with MB_TEST_CORE=rust each answer the Rust core gives is
+checked against Python's for the same request (the test's app, served for the Rust core), byte for byte as JSON."""
+
+import difflib
+import json
+import re
+import time
+from datetime import datetime
+
+import httpx
+import pytest
+
+from messageboard.server import db
+from tests import both_cores
+from tests.test_at_work import channel_in, setup
+from tests.test_board import env  # noqa: F401  (env is a fixture)
+
+BASE = "/v1/workspaces/ws_1"
+pytestmark = pytest.mark.both_cores
+
+
+def ms(answer: dict) -> dict:
+    """Times as whole milliseconds, as lib.rs `stamp` cuts them: Python writes a time kept as a float with its float
+    noise (rust-core.md)."""
+    def at(m) -> str:
+        whole = datetime.fromisoformat(m[1] + "+00:00").timestamp()
+        return f'"{round((whole + float("0" + (m[2] or ""))) * 1e6) // 1000} ms"'
+    return json.loads(re.sub(r'"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z"', at, json.dumps(answer)))
+
+
+def same(c, who, path: str, core: str = "rust", **params) -> dict:
+    """The answer, and under rust the same as Python's (status and JSON) for the same request, from `core`."""
+    got = c.get(f"{BASE}/{path}", params=params, headers=who)
+    if both_cores.CORE == "rust":                # (LIVE may keep another test's cores: test_both_cores.py)
+        live = both_cores.LIVE[db.postgres_url(c.app.state.data_dir / "board.db")]
+        assert got.headers["x-pointman-core"] == core, (path, params)
+        py = httpx.get(f"{live.python.url}{BASE}/{path}", params=params, headers=who)
+        mine, theirs = [json.dumps([r.status_code, ms(r.json())], indent=1, sort_keys=True).splitlines()
+                        for r in (got, py)]
+        assert mine == theirs, "\n".join(difflib.unified_diff(theirs, mine, "python", "rust", lineterm=""))
+    return got.json()
+
+
+def test_runs_as_each_caller_sees_them(env):  # noqa: F811
+    c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
+    work, first = setup(env)
+    other, _ = channel_in(c, james, "Other", "hello")
+    private = c.post("/api/dms", json={"handle": "editor"}, headers=scene).json()["id"]
+    c.post(f"/api/channels/{private}/messages", json={"body": "@editor MB-2 between us"}, headers=scene)
+    conn = db.connect(env["data"] / "board.db")
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("scene", "editor")}
+    now = time.time()
+    for member, ch, status, started, finished, more in (
+            ("scene", work, "running", now - 60, None, {"trigger_message_id": first, "activity": "Reading"}),
+            ("scene", other, "done", now - 7200, now - 5400, {"summary": "Did it", "steps": 12, "cost_usd": 0.25}),
+            ("editor", private, "cancelling", now - 30, None, {"activity": "Something private", "error": "x"}),
+            ("editor", other, "failed", now - 600, now - 300, {"error": "boom"}),
+            ("scene", work, "cancelled", now - 100, now - 90, {})):
+        cols = ", ".join(["member_id", "channel_id", "status", "started_at", "finished_at", *more])
+        conn.execute(f"INSERT INTO agent_runs ({cols}) VALUES ({', '.join('?' * (5 + len(more)))})",
+                     (ids[member], ch, status, started, finished, *more.values()))
+    hour_ago = time.strftime("%Y-%m-%dT%H:%M:%S.123456789Z", time.gmtime(now - 3600))
+    for who in (james, scene, editor, mac):
+        assert len(same(c, who, "runs")["runs"]) in (4, 5)
+        same(c, who, "runs", active="true")
+        same(c, who, "runs", since=hour_ago)
+        page = same(c, who, "runs", limit=2)
+        same(c, who, "runs", limit=2, after=page["page"]["next"], since=hour_ago)
+        same(c, who, "runs", channel=f"ch_{work}", agent="scene")
+        same(c, who, "runs", channel=f"ch_{private}")
+        same(c, who, "runs", agent=f"mem_{ids['editor']}", limit=0)
+        same(c, who, "runs", agent="mem_999999", after="run_x")
+        same(c, who, "runs", after="job_1", limit=500)
+        same(c, who, "runs", agent="nobody")
+        same(c, who, "runs", channel="chan_1")
+    hidden = same(c, james, "runs", agent="editor")["runs"]
+    assert [("channel" in r, "activity" in r) for r in hidden] == [(True, False), (False, False)]
+    conn.close()
+
+
+def test_channels_as_each_caller_sees_them(env):  # noqa: F811
+    c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
+    work, _ = setup(env)                           # MB-2 named in its first post
+    other, _ = channel_in(c, james, "Other", "hello @scene")
+    quiet, _ = channel_in(c, james, "Quiet", "nothing here")
+    c.post(f"/api/channels/{other}/messages", json={"body": "and again @scene"}, headers=james)
+    c.post(f"/api/channels/{work}/messages", json={"body": "on it"}, headers=scene)
+    dm = c.post("/api/dms", json={"handle": "editor"}, headers=scene).json()["id"]
+    c.post(f"/api/channels/{dm}/messages", json={"body": "@editor between us"}, headers=scene)
+    c.post("/api/dms", json={"handle": "james"}, headers=scene)     # a DM with no posts isn't listed
+    conn = db.connect(env["data"] / "board.db")
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
+    task = conn.execute("SELECT id FROM items WHERE ref = 'MB-2'").fetchone()[0]
+    conn.execute("UPDATE channels SET item_id = ?, topic = 'the work' WHERE id = ?", (task, quiet))
+    conn.execute("UPDATE channels SET archived_at = ?, archived_by = ? WHERE id = ?",
+                 (time.time(), ids["james"], other))
+    conn.execute("UPDATE channel_members SET left_at = ? WHERE channel_id = ? AND member_id = ?",
+                 (time.time(), quiet, ids["james"]))
+    grp = conn.execute("INSERT INTO groups (workspace_id, member_id, name, rank) VALUES (1, ?, 'Mine', 'a') "
+                       "RETURNING id", (ids["james"],)).fetchone()[0]
+    conn.execute("INSERT INTO group_channels (member_id, channel_id, group_id, rank) VALUES (?, ?, ?, 'a')",
+                 (ids["james"], work, grp))
+    for path, paused in (("old", 0), ("renders", 1)):
+        conn.execute("INSERT INTO syncs (path, channel_id, created_at, paused) VALUES (?, ?, ?, ?)",
+                     (path, work, time.time(), paused))
+    for who in (james, scene, editor, mac):
+        same(c, who, "channels")
+        same(c, who, "channels", kind="KIND_DM")
+        same(c, who, "channels", kind="KIND_CHANNEL", archived="true")
+        page = same(c, who, "channels", limit=1)
+        if "page" in page:
+            same(c, who, "channels", limit=1, after=page["page"]["next"])
+        for item in ("MB-2", f"task_{task}", "MB", "MB-1", "MB-99", "task_999999"):
+            same(c, who, "channels", item=item)
+        same(c, who, "channels", item="MB-2", archived="true")
+        same(c, who, "channels", group=f"grp_{grp}")
+        same(c, who, "channels", group="grp_9999999999999999999")
+        same(c, who, "channels", limit=0)
+        same(c, who, "channels", after="cur_x")
+        same(c, who, "channels", after="9")
+    mine = same(c, james, "channels")["channels"]
+    assert [ch["id"] for ch in mine] == [f"ch_{work}"]
+    assert mine[0]["sync"] == {"id": mine[0]["sync"]["id"], "path": "renders", "paused": True}
+    conn.close()
+
+
+def test_tasks_as_each_caller_sees_them(env):  # noqa: F811
+    c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
+    setup(env)                                     # MB, epic MB-1, task MB-2 under it
+    new = lambda project, task: c.post(f"{BASE}/tasks", json={"project": {"name": project}, "task": task},  # noqa: E731
+                                       headers=james).json()["task"]["id"]
+    ok = c.post(f"{BASE}/projects", json={"project": {"key": "OPS", "work": {"title": "Ops"}}}, headers=james)
+    assert ok.status_code == 201, ok.text
+    sub = new("MB", {"parentTask": {"name": "MB-2"}, "work": {"title": "A subtask", "body": "See MB-2 and @scene"}})
+    done = new("MB", {"work": {"title": "Shipped at work", "labels": ["ship"]}, "priority": "PRIORITY_HIGH",
+                      "estimate": 2.5})
+    new("OPS", {"work": {"title": "Ops at work"}})
+    conn = db.connect(env["data"] / "board.db")
+    n = lambda tid: int(tid.split("_")[1])  # noqa: E731
+    scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    sprint = conn.execute("INSERT INTO sprints (workspace_id, team, name, start, finish, created_at) VALUES "
+                          "(1, 'core', 'S1', '2026-12-01', '2026-12-14', 0) RETURNING id").fetchone()[0]
+    project = conn.execute("SELECT id FROM items WHERE ref = 'MB'").fetchone()[0]
+    ms = conn.execute("INSERT INTO milestones (workspace_id, project_id, slug, title, created_at) VALUES "
+                      "(1, ?, 'beta', 'Beta', 0) RETURNING id", (project,)).fetchone()[0]
+    conn.execute("UPDATE items SET sprint_id = ?, milestone_id = ?, kind = 'bug' WHERE id = ?", (sprint, ms, n(sub)))
+    conn.execute("UPDATE items SET category = 'done', state = 'Done', closed_at = ? WHERE id = ?",
+                 (time.time() - 60, n(done)))
+    conn.execute("INSERT INTO item_people (item_id, member_id, role) VALUES (?, ?, 'doer')", (n(sub), scene_id))
+    conn.execute("UPDATE items SET owner_id = ? WHERE id = ?", (scene_id, n(done)))  # owner of one, doer of another
+    conn.execute("INSERT INTO item_links (item_id, kind, target_id, created_at) VALUES (?, 'duplicates', ?, 0), "
+                 "(?, 'needs', ?, 0)", (n(done), n(sub), n(sub), n(done)))
+    conn.execute("INSERT INTO item_refs (workspace_id, ref, item_id, until) VALUES (1, 'OLD-7', ?, 0)", (n(sub),))
+    hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+    epic = conn.execute("SELECT id FROM items WHERE ref = 'MB-1'").fetchone()[0]
+    for who in (james, scene, editor, mac):
+        same(c, who, "tasks")
+        same(c, who, "tasks", closed="true")
+        same(c, who, "tasks", category="CATEGORY_DONE", closed_since=hour_ago, limit=500)
+        page = same(c, who, "tasks", closed="true", limit=2)
+        same(c, who, "tasks", closed="true", limit=2, after=page["page"]["next"])
+        for after in ("item_999999", "OLD-7", "MB-2"):
+            same(c, who, "tasks", after=after)
+        for project in ("MB", f"project_{project}", "OPS", "NOPE", "MB-2"):
+            same(c, who, "tasks", project=project)
+        for e in ("MB-1", f"epic_{epic}", "MB-2", "MB-77"):
+            same(c, who, "tasks", epic=e)
+        same(c, who, "tasks", parent_task="MB-2")
+        same(c, who, "tasks", parent_task="MB-1")
+        for member in ("scene", "james", f"mem_{scene_id}", "nobody", "mem_999999"):
+            same(c, who, "tasks", member=member, closed="true")
+        page = same(c, who, "tasks", member="scene", closed="true", limit=1)  # owner and doer runs, merged, paged
+        if "page" in page:
+            same(c, who, "tasks", member="scene", closed="true", limit=1, after=page["page"]["next"])
+        for s in (f"sprint_{sprint}", "sprint_999"):
+            same(c, who, "tasks", sprint=s)
+        for m in (f"ms_{ms}", "ms_999"):
+            same(c, who, "tasks", milestone=m)
+        same(c, who, "tasks", kind="bug")
+        same(c, who, "tasks", ready="true")
+        for q in ("MB-2", "2", "at work", "", "old-7", "50%_"):
+            same(c, who, "tasks", query=q, closed="true")
+        same(c, who, "tasks", query="at work", member="scene")
+        same(c, who, "tasks", "python", query="Ünïcode")
+        same(c, who, "tasks", limit=0)
+    got = same(c, james, "tasks", closed="true", query="subtask")["tasks"]
+    assert [(t["parentTask"], t["pastRefs"], t["sprint"]) for t in got] == [
+        ({"id": f"task_{n(sub) - 2}", "name": "MB-2"}, ["OLD-7"], {"id": f"sprint_{sprint}"})]
+    conn.close()
