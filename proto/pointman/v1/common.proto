@@ -81,4 +81,6 @@ message Linked {
   repeated NeedRecordSummary need_records = 21;
   repeated TerminalSummary terminals = 22;
   repeated SecretSummary secrets = 23;
+  // MB-1056: the sign-ins posts name, each drawn as a card.
+  repeated SignInSummary sign_ins = 24;
 }

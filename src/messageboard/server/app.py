@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_in_cards, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .v1 import secrets as v1_secrets
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
@@ -2080,6 +2080,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if r["kind"] == sign_ins.START and body.status == "done" and r["status"] != "done":
             with db.transaction(conn):
                 sign_ins.started(conn, rid)       # one that waits for its page: its node waits for it now (EXT-69)
+        if r["kind"] in sign_in_cards.JOBS and body.status in ENDED_JOB and r["status"] != body.status:
+            with db.transaction(conn):
+                sign_in_cards.job_ended(conn, rid)    # its posts' cards change; a form's, done, is posted (MB-1056)
         if r["kind"] == docs.KIND and body.status == "done" and r["status"] != "done":
             with db.transaction(conn):
                 docs.on_done(conn, conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone())
@@ -2419,6 +2422,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             try:
                 with db.transaction(c):
                     back = sign_ins.came_back(c, state, code, said)
+                    if back is None and said:
+                        oauth.refused(c, state, said)     # an MCP server's, refused: its card says why (MB-1056)
                     if back is not None or said:
                         return back
                     return oauth.came_back(c, state, code, iss)
@@ -2468,6 +2473,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             try:
                 with db.transaction(c):
                     back = sign_ins.came_back(c, state, code, said)
+                    if back is None and said:
+                        oauth.refused(c, state, said)
                     if back is None and not said:
                         back = oauth.came_back(c, state, code, iss)
                     if back is None or back.get("error"):

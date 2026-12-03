@@ -1836,6 +1836,26 @@ CREATE TABLE IF NOT EXISTS oauth_states (
 -- the state, soon after, makes that machine the one that refreshes them (oauth_refreshers)
 ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS taken_at double precision;
 ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS secret_id bigint;
+-- a sign-in's number (MB-1056): an MCP server's comes from sign_ins' sequence, so sgn_N names either kind; and an
+-- account sign-in's redirect state, hashed as its go link shows it (`/oauth/go/<hash>`), so a post's go link finds it
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS id bigint;
+DO $$ BEGIN
+    EXECUTE format('ALTER TABLE oauth_states ALTER COLUMN id SET DEFAULT nextval(%L::regclass)',
+                   pg_get_serial_sequence('sign_ins', 'id'));
+END $$;
+UPDATE oauth_states SET id = DEFAULT WHERE id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS oauth_states_id ON oauth_states(id);
+-- the provider's refusal, when it sent the browser back with one: the sign-in is over
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS error text;
+-- its workspace: its node's machine's, as it's registered (node_binding.workspace_of_machine); older ones, their
+-- person's first
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS workspace_id bigint;
+UPDATE oauth_states o SET workspace_id = COALESCE((SELECT MIN(workspace_id) FROM workspace_members
+                                                   WHERE member_id = o.person_id), 1) WHERE workspace_id IS NULL;
+ALTER TABLE sign_ins ADD COLUMN IF NOT EXISTS state_hash text;
+CREATE INDEX IF NOT EXISTS sign_ins_state_hash ON sign_ins(state_hash) WHERE state_hash IS NOT NULL;
+-- a form's sign-in started in a channel (CreateSignIn's channel): once done, a post there names it
+ALTER TABLE sign_ins ADD COLUMN IF NOT EXISTS channel_id bigint;
 
 -- core waking agents (waking.py): what each node says its agents' resident sessions are doing, each
 -- agent's one Claude session (James, thread 1018 [5655]: one agent = one session), how far core has
@@ -4088,6 +4108,10 @@ def columns(conn, table: str) -> list[str]:
 def reset_id_sequence(conn, table: str) -> None:
     """After rows went in with their own ids (a copied board, workspace 1): the next new row's id
     follows the largest there is. Posts' ids also number channels (channels.id's default), so theirs follow both."""
+    if table in ("sign_ins", "oauth_states"):     # an MCP server's sign-in is numbered from sign_ins' (MB-1056)
+        conn.execute("SELECT setval(pg_get_serial_sequence('sign_ins', 'id'), GREATEST("
+                     "(SELECT COALESCE(MAX(id), 0) FROM sign_ins), (SELECT COALESCE(MAX(id), 0) FROM oauth_states)) + 1, false)")
+        return
     if table == "messages":
         conn.execute("SELECT setval(pg_get_serial_sequence('messages', 'id'), GREATEST("
                      "(SELECT COALESCE(MAX(id), 0) FROM messages), (SELECT COALESCE(MAX(id), 0) FROM channels)) + 1, false)")

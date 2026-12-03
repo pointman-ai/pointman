@@ -216,3 +216,43 @@ class SignIn(_message.Message):
     pane: SignIn.Pane
     note: str
     def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[SignIn.State, str]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., url: _Optional[str] = ..., prompt: _Optional[str] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ..., error: _Optional[str] = ..., pane: _Optional[_Union[SignIn.Pane, _Mapping]] = ..., note: _Optional[str] = ...) -> None: ...
+
+class SignInSummary(_message.Message):
+    __slots__ = ("id", "service", "service_name", "person", "agent", "machine", "state", "expires_at", "done_at", "account", "error")
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[SignInSummary.State]
+        STATE_WAITING: _ClassVar[SignInSummary.State]
+        STATE_FINISHING: _ClassVar[SignInSummary.State]
+        STATE_DONE: _ClassVar[SignInSummary.State]
+        STATE_FAILED: _ClassVar[SignInSummary.State]
+        STATE_EXPIRED: _ClassVar[SignInSummary.State]
+    STATE_UNSPECIFIED: SignInSummary.State
+    STATE_WAITING: SignInSummary.State
+    STATE_FINISHING: SignInSummary.State
+    STATE_DONE: SignInSummary.State
+    STATE_FAILED: SignInSummary.State
+    STATE_EXPIRED: SignInSummary.State
+    ID_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_NAME_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    DONE_AT_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    service: _refs_pb2.ExtensionRef
+    service_name: str
+    person: _refs_pb2.MemberRef
+    agent: _refs_pb2.MemberRef
+    machine: _refs_pb2.MachineRef
+    state: SignInSummary.State
+    expires_at: _timestamp_pb2.Timestamp
+    done_at: _timestamp_pb2.Timestamp
+    account: str
+    error: str
+    def __init__(self, id: _Optional[str] = ..., service: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., service_name: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., state: _Optional[_Union[SignInSummary.State, str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., done_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., account: _Optional[str] = ..., error: _Optional[str] = ...) -> None: ...

@@ -368,6 +368,8 @@ message CreateSignInRequest {
   // Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the
   // extension opens.
   optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
+  // The channel it was started in (MB-1056): once it's done, a post there, as you, names it.
+  optional ChannelRef channel = 7;
 }
 message CreateSignInResponse {
   SignIn sign_in = 1;

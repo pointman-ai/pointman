@@ -22,7 +22,7 @@ from . import names
 
 # a bare id's prefix: its kind as stored (node_N, a node's token, names its machine)
 PREFIXED = {"call": "call", "run": "run", "job": "job", "pane": "pane", "apr": "approval", "term": "terminal",
-            "node": "machine", "ms": "milestone", "sprint": "sprint"}
+            "node": "machine", "ms": "milestone", "sprint": "sprint", "sgn": "sign_in"}
 # an address's host whose path is a prefixed id: pointman://call/call_5
 HOSTS = {"call": "call", "run": "run", "job": "job", "pane": "pane", "approval": "apr", "terminal": "term"}
 # an address's host whose path is a name or a path: pointman://machine/mac-m4
@@ -69,6 +69,10 @@ def here(conn, ws: int, kind: str, key: str) -> tuple[str, str] | None:
     if kind == "extension":
         from .extension_releases import catalogue
         return ("extension", key) if key in services() or key in catalogue(conn, workspace_id=ws) else None
+    if kind == "sign_in":                 # an extension's account or an MCP server's (sign_in_cards.py, MB-1056)
+        from . import sign_in_cards
+        return ("sign_in", key) if key.isdigit() and len(key) <= 18 and sign_in_cards.here(conn, ws, int(key)) \
+            else None
     if kind not in HERE:
         return None
     if kind in ("secret", "need_record"):
@@ -164,6 +168,9 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
             """, keys)]
         _known("machine", None, got)
         return {r["name"]: r for r in got if r["listed"]}
+    if kind == "sign_in":
+        from . import sign_in_cards
+        return sign_in_cards.load(conn, ws, numbers(keys))
     if kind == "extension":
         from .extension_releases import catalogue
         found = catalogue(conn, workspace_id=ws)
@@ -251,12 +258,15 @@ def ref_of(kind: str, key: str, row: dict) -> dict:
                    f"pointman://project/{row['key']}?milestone={key}" if row["key"] else "")
     if kind == "sprint":
         return ref("sprint", f"sprint_{key}", row["name"], "")
+    if kind == "sign_in":
+        return ref("sign_in", f"sgn_{key}", f"{row['service_name']} sign-in", "",
+                   "open" if row["state"] in ("waiting", "finishing") else "done")
     raise KeyError(kind)
 
 
 ID = {"call": "call_{}", "run": "run_{}", "job": "job_{}", "approval": "apr_{}", "pane": "pane_{}",
       "terminal": "term_{}", "milestone": "milestone_{}", "sprint": "sprint_{}", "need_record": "{}", "secret": "{}",
-      "machine": "{}", "extension": "{}"}
+      "machine": "{}", "extension": "{}", "sign_in": "sgn_{}"}
 
 
 def unseen(kind: str, key: str, written: str, state: str) -> dict:

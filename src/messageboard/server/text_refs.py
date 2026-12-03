@@ -7,6 +7,9 @@ people write it, and core finds what it names when it's written or edited, store
   is one span over the whole `[…](…)`, labelled with the text written (loupe, 2141 [18837]). Nothing inside `code` or
   a fenced block is a reference, and neither is a name that matches nothing here. A `#name` is only words: channels'
   names repeat (docs/dev/flatter-board.md), so a channel is named by its link.
+- **A sign-in's go link** (`https://<board>/oauth/go/<hash>`, any host; MB-1056) names its sign-in, `sgn_N`, when it's
+  this workspace's (sign_in_cards.py), as does a bare `sgn_N`; another's is a plain link. A sign-in that changes
+  `touch`es the posts that name it.
 - **A channel's link** (board_links.py) names the channel, or the post it's at (`?post=`), or the post whose thread
   it opens (`?thread=`). There's no `thread/` address: an old one names nothing.
 - **Offsets** are UTF-16 code units, as Swift's NSRange and JavaScript count them.
@@ -18,7 +21,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, unquote
 
-from . import board, board_links, projects, refkinds
+from . import board, board_links, db, projects, refkinds
 
 FENCE = re.compile(r"```[\s\S]*?(?:```|$)|(`+)[^`\n][\s\S]*?\1")
 MDLINK = re.compile(r"\[([^\]\n]{1,300})\]\(((?:pointman|messageboard|dailies)://[^)\s]+|https://[^)\s]+)\)")
@@ -119,6 +122,14 @@ def _message(conn, ws: int, mid: int) -> bool:
                            WHERE m.id = ? AND c.workspace_id = ? AND m.deleted = 0""", (mid, ws)).fetchone() is not None
 
 
+def _https(conn, ws: int, url: str) -> tuple[str, str]:
+    """An https link: a sign-in's go link names its sign-in (MB-1056), anything else is a link."""
+    from . import sign_in_cards
+    if (m := sign_in_cards.GO.fullmatch(url)) and (n := sign_in_cards.of_hash(conn, ws, m[1])) is not None:
+        return ("sign_in", str(n))
+    return ("link", url)
+
+
 def find(conn, workspace_id: int, text: str) -> list[dict]:
     """The references in `text`, in order: each {start, stop (UTF-16), kind, target, written}."""
     text = text or ""
@@ -136,13 +147,13 @@ def find(conn, workspace_id: int, text: str) -> list[dict]:
     for m in MDLINK.finditer(text):
         if free(*m.span()):
             url = m[2]
-            got = _address(conn, ws, url) if not url.startswith("https://") else ("link", url)
+            got = _address(conn, ws, url) if not url.startswith("https://") else _https(conn, ws, url)
             if got:
                 add(m.start(), m.end(), *got)
     for m in URL.finditer(text):
         if free(*m.span()):
             url = m[0].rstrip(".,;:!?")
-            got = ("link", url) if url.startswith("https://") else _address(conn, ws, url)
+            got = _https(conn, ws, url) if url.startswith("https://") else _address(conn, ws, url)
             if got:
                 add(m.start(), m.start() + len(url), *got)
     names = board.shown_names(conn, ws)
@@ -198,3 +209,10 @@ def load(conn, owner: str, ids: list[int], field: str = "body") -> dict[int, lis
                           (owner, field, *ids)):
         out.setdefault(r["owner_id"], []).append(dict(r))
     return out
+
+
+def touch(conn, kind: str, target: str) -> None:
+    """What `kind` `target` names changed (a sign-in's state, MB-1056): the posts that name it get a new `updated_at`,
+    so they're `post.edited` and the apps refetch them, never their `edited_at` (it isn't an edit)."""
+    conn.execute("""UPDATE messages SET updated_at = ? WHERE deleted = 0 AND id IN (SELECT owner_id FROM text_refs
+                    WHERE owner = 'post' AND kind = ? AND target = ?)""", (db.now(), kind, target))

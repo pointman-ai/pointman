@@ -31,7 +31,8 @@ ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channe
             "pointman.v1.MachineRef": "machine", "pointman.v1.RunRef": "run", "pointman.v1.ExtensionRef": "extension",
             "pointman.v1.PaneRef": "pane", "pointman.v1.CallRef": "call", "pointman.v1.JobRef": "job",
             "pointman.v1.ApprovalRef": "approval", "pointman.v1.NeedRecordRef": "need_record",
-            "pointman.v1.TerminalRef": "terminal", "pointman.v1.SecretRef": "secret"}
+            "pointman.v1.TerminalRef": "terminal", "pointman.v1.SecretRef": "secret",
+            "pointman.v1.SignInRef": "sign_in"}
 # summarised by name, as core keeps them today (TYPES-19 moves them to ids)
 BY_NAME = {"machine", "secret"}
 WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Channel": "channel",
@@ -222,7 +223,7 @@ OBJECTS = {"person": ("member", refs_pb2.MemberRef), "agent": ("member", refs_pb
            "call": ("call", refs_pb2.CallRef), "job": ("job", refs_pb2.JobRef), "approval": ("approval", refs_pb2.ApprovalRef),
            "pane": ("pane", refs_pb2.PaneRef), "terminal": ("terminal", refs_pb2.TerminalRef),
            "need_record": ("need_record", refs_pb2.NeedRecordRef), "extension": ("extension", refs_pb2.ExtensionRef),
-           "secret": ("secret", refs_pb2.SecretRef)}
+           "secret": ("secret", refs_pb2.SecretRef), "sign_in": ("sign_in", refs_pb2.SignInRef)}
 STATES = {"open": text_pb2.TextRef.STATE_OPEN, "done": text_pb2.TextRef.STATE_DONE,
           "missing": text_pb2.TextRef.STATE_MISSING, "no_access": text_pb2.TextRef.STATE_NO_ACCESS}
 
@@ -421,6 +422,7 @@ def linked(x, *messages) -> common_pb2.Linked:
                              else conversations_pb2.Channel.KIND_CHANNEL)
         if r["name"]:
             s.name = r["name"]
+    signs = sign_in_rows(x, found, present)     # (first: whose they are and their machines get summaries too)
     # a member of the workspace, or one who wrote something here the reader can see (someone taken out of it since:
     # their old posts still say who wrote them), never anyone else a stray id names
     people = sorted({number(m) for m in found["member"] - present["member"]} - {None})
@@ -475,6 +477,8 @@ def linked(x, *messages) -> common_pb2.Linked:
         elif r["level"] == "initiative":
             out.initiatives.add(id=f"init_{r['id']}", ref=r["ref"] or "", title=r["title"],
                                 state=state)
+    for k, r in signs.items():
+        _sign_in(x, out, k, r, stamp)
     kind_summaries(x, out, found, present)
     workflow_summaries(c, w.id, out, sorted({number(f) for f in found["workflow"] - present["workflow"]} - {None}),
                        sorted({number(r) for r in found["workflow_run"] - present["workflow_run"]} - {None}))
@@ -509,6 +513,36 @@ def workflow_summaries(c, ws: int, out: common_pb2.Linked, flows: list[int], run
         out.workflow_runs.add(id=f"flowrun_{r['id']}",
                          workflow=refs_pb2.WorkflowRef(id=f"flow_{r['workflow_id']}"), title=title(r),
                          state=state_of(Run.State, r["state"]), at=stamp(r["updated_at"]))
+
+
+def sign_in_rows(x, found: dict, present: dict) -> dict[str, dict]:
+    """The sign-ins the answer names that the reader may see (MB-1056), by number; their people and machines are added
+    to what the answer names, so those get summaries too."""
+    from ..server import refkinds
+
+    keys = {str(number(v)) for v in found.get("sign_in", set()) - present.get("sign_in", set()) if number(v)}
+    rows = {k: r for k, r in sorted(refkinds.load(x.c, x.w.id, "sign_in", keys, x.p.member_id).items())
+            if refkinds.sees(x.c, "sign_in", r, x.w.id, x.p.member_id, None)}
+    for r in rows.values():
+        found["member"].update(encode("member", m) for m in (r["person"], r["agent"]) if m)
+        found["machine"].add(r["machine"])
+        found["extension"].add(r["service"])
+    return rows
+
+
+def _sign_in(x, out, k, r, at):
+    """A sign-in's card (SignInSummary): never its go link's hash or key."""
+    s = out.sign_ins.add(id=f"sgn_{k}", service=refs_pb2.ExtensionRef(id=r["service"]), service_name=r["service_name"],
+                         person=member(r["person"]), machine=refs_pb2.MachineRef(name=r["machine"]),
+                         state=state_of(secrets_pb2.SignInSummary.State, r["state"]), expires_at=at(r["expires_at"]))
+    if r["agent"]:
+        s.agent.CopyFrom(member(r["agent"]))
+    if r["done_at"] is not None:
+        s.done_at.CopyFrom(at(r["done_at"]))
+    if r["account"]:
+        s.account = r["account"]
+    if r["error"]:
+        s.error = r["error"]
 
 
 KEY = {"call": "call", "run": "run", "job": "job", "approval": "apr", "pane": "pane", "terminal": "term",

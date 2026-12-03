@@ -43,7 +43,7 @@ import time
 from urllib.parse import urlsplit
 
 from ..typed import jobparams
-from . import audit, board, db, finishes, names, oauth, oauth_shared, vault
+from . import audit, board, db, finishes, names, oauth, oauth_shared, text_refs, vault
 
 CODE_SECONDS = 300
 GIVE_UP = 600
@@ -102,9 +102,10 @@ def pane_of(got) -> dict | None:
 
 
 def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machine: str,
-          page: str | None = None) -> int:
+          page: str | None = None, channel: int | None = None) -> int:
     """A sign-in, and its first job for the machine's node (inside the caller's transaction). `page`: where it
-    starts, the https page the person typed (EXT-156)."""
+    starts, the https page the person typed (EXT-156). `channel`: where it was started, which a post names it in once
+    it's done (MB-1056, sign_in_cards.py)."""
     if not EXT.fullmatch(ext or ""):
         raise SignInError(400, "an extension's id, like rota")
     if not FORM.fullmatch(form or ""):
@@ -118,9 +119,11 @@ def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machin
     if page is not None and not start_page(page):
         raise SignInError(400, "start: the sign-in page's https link")
     who = board.member(conn, member_id)
-    sid = conn.execute("""INSERT INTO sign_ins (workspace_id, member_id, machine_id, ext, form, label, created_at)
-                          VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (ws, member_id, names.known_machine(conn, machine), ext, form, label, db.now())).fetchone()[0]
+    sid = conn.execute("""INSERT INTO sign_ins (workspace_id, member_id, machine_id, ext, form, label, created_at,
+                                                channel_id)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (ws, member_id, names.known_machine(conn, machine), ext, form, label, db.now(),
+                        channel)).fetchone()[0]
     rid = _queue(conn, START, {"ext": ext, "form": form, "label": label, "person": who["handle"],
                                "sign_in": f"sgn_{sid}", **({"start": page} if page else {})},
                  machine, member_id, who["handle"], ws)
@@ -162,6 +165,12 @@ def _awaited(sid: int) -> bool:
         return any(v[0] == sid for v in _states.values())
 
 
+def came_back_for(sid: int) -> bool:
+    """Whether its redirect came back, its code held for its person's app to finish (finishes.py)."""
+    with _lock:
+        return any(v[0] == sid and v[2] for v in _states.values())
+
+
 def state(conn, s) -> dict:
     """{state, url, prompt, code, waits, item, version, error, pane, note} from its jobs."""
     out = {"state": "starting", "url": None, "prompt": None, "code": None, "waits": False, "item": None,
@@ -188,7 +197,8 @@ def state(conn, s) -> dict:
             out["state"] = "storing"
     give_up = GIVE_UP_WAITING if out["waits"] or out["pane"] else GIVE_UP     # a pane's person signs in there
     if out["state"] != "done" and db.now() - s["created_at"] > give_up:
-        return {**out, "state": "failed", "error": f"it took more than {give_up // 60} minutes: start again"}
+        return {**out, "state": "failed", "error": f"it took more than {give_up // 60} minutes: start again",
+                "expired": True}
     if back and second is None and not _awaited(s["id"]):
         return {**out, "state": "failed", "error": "the board restarted before the sign-in came back: start again"}
     return out
@@ -221,6 +231,8 @@ def took_state(conn, request_id: int, result: dict | None, done: bool) -> None:
             if v[1] < t:
                 _states.pop(k, None)
         _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False, page)
+    # its go link's hash (public: the link shows it), so a post naming the link names this sign-in (MB-1056)
+    conn.execute("UPDATE sign_ins SET state_hash = ? WHERE id = ?", (_hash(said), s["id"]))
     result["redirects"] = True
 
 
@@ -273,6 +285,7 @@ def came_back(conn, state_: str, code: str, error: str | None = None) -> dict | 
     else:
         token = finishes.hold(finishes.ACCOUNT, s["id"], code, extension=s["ext"], label=s["label"] or None,
                               person=board.member(conn, s["member_id"])["handle"])
+        text_refs.touch(conn, "sign_in", str(s["id"]))     # finishing, on the posts that name it (MB-1056)
     return {"extension": s["ext"], "machine": s["machine"], "item": _started(conn, s).get("item"), "token": token,
             "error": why}
 
@@ -332,6 +345,7 @@ def _code_job(conn, s) -> int:
                                            "sign_in": f"sgn_{s['id']}"},
                  s["machine"], s["member_id"], who["handle"], s["workspace_id"])
     conn.execute("UPDATE sign_ins SET code_request = ?, code_at = ? WHERE id = ?", (rid, db.now(), s["id"]))
+    text_refs.touch(conn, "sign_in", str(s["id"]))
     return rid
 
 

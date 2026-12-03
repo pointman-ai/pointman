@@ -411,7 +411,8 @@ def sign_in_pb(s) -> secrets_pb2.SignIn:
 async def CreateSignIn(req: svc.CreateSignInRequest, x: Call) -> svc.CreateSignInResponse:
     given = {"form": req.form if req.HasField("form") else None, "label": req.label if req.HasField("label") else "",
              **({"nodes": nodes_of(req)} if req.nodes else {}),
-             **({"start": req.start} if req.HasField("start") else {})}
+             **({"start": req.start} if req.HasField("start") else {}),
+             **({"channel": decode("channel", req.channel.id)} if req.HasField("channel") else {})}
     s = await v1_ext.start_sign_in(req.extension.id, body(ExtensionSignInStart, **given), x.request, w=x.w, p=x.p)
     return svc.CreateSignInResponse(sign_in=sign_in_pb(s))
 
