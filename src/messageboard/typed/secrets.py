@@ -229,8 +229,9 @@ def CheckSignIn(req: secrets_service_pb2.CheckSignInRequest, x: Call):
 
 
 def OpenSignIn(req: secrets_service_pb2.OpenSignInRequest, x: Call):
-    key = v1_sec.open_sign_in(req.hash, w=x.w, p=x.p, c=x.c)
-    return secrets_service_pb2.OpenSignInResponse(url=f"{x.ctx.base_url(x.request)}/oauth/go/{req.hash}?k={key}")
+    key, base = v1_sec.open_sign_in(req.hash, w=x.w, p=x.p, c=x.c)
+    base = base or x.ctx.base_url(x.request)
+    return secrets_service_pb2.OpenSignInResponse(url=f"{base}/oauth/go/{req.hash}?k={key}")
 
 
 async def FinishSignIn(req: secrets_service_pb2.FinishSignInRequest, x: Call):

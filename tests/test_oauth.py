@@ -499,8 +499,10 @@ def test_an_mcp_sign_in_opened_in_your_own_browser_finishes_there(node):
     # says it's done, once the node has the tokens; no app finishes it
     c, up, studio = node["c"], node["up"], node["studio"]
     app = app_token(node["data"], "james", "iPhone")
-    h = urlparse(studio.mcp.start(studio, "james", started_by="scene")).path.rsplit("/", 1)[1]
+    link = urlparse(studio.mcp.start(studio, "james", started_by="scene"))
+    h = link.path.rsplit("/", 1)[1]
     url = urlparse(c.post(f"{WS}/signIns:open", json={"hash": h}, headers=app).json()["url"])
+    assert url.netloc == link.netloc        # the node's go link's address: the callback's, where the cookie must be
     to = c.get(f"{url.path}?{url.query}", follow_redirects=False)
     assert to.status_code == 302 and to.headers["location"].startswith(f"{up.base}/oauth/authorize?")
     cookie = to.headers["set-cookie"].split(";", 1)[0]

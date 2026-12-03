@@ -20,6 +20,7 @@ import binascii
 import re
 import sqlite3
 import time
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -630,11 +631,15 @@ def check_sign_in(h: str, w: Workspace, p, c: sqlite3.Connection) -> None:
                                          "expired. Start your own sign-in from Pointman.")
 
 
-def open_sign_in(h: str, w: Workspace, p, c: sqlite3.Connection) -> str:
+def open_sign_in(h: str, w: Workspace, p, c: sqlite3.Connection) -> tuple[str, str | None]:
     """A one-time key for one of the caller's own waiting sign-ins (MB-1051), for its go link opened in their own
-    browser: the same 404 as CheckSignIn for any other."""
+    browser: the same 404 as CheckSignIn for any other. And the address its callback comes to (the provider page's
+    redirect_uri), so go's cookie is set where the callback reads it; None through Pointman's shared client, whose
+    callback sends the browser on to this core's own address."""
     check_sign_in(h, w, p, c)
-    return finishes.open_key(h)
+    back = parse_qs(urlsplit(sign_ins.page(c, h) or oauth.page(c, h) or "").query).get("redirect_uri", [""])[0]
+    ours = back.endswith("/oauth/callback") and urlsplit(back).scheme in ("https", "http")
+    return finishes.open_key(h), back.removesuffix("/oauth/callback") if ours else None
 
 
 def finish_in_browser(c: sqlite3.Connection, held: finishes.Held) -> dict:

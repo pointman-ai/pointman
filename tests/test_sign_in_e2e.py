@@ -389,11 +389,12 @@ def test_a_sign_in_opened_in_your_own_browser_finishes_there(env, monkeypatch, c
     make_token(env["data"], "ana", "member", "human")
     ana = app_token(env["data"], "ana", "ana-iphone")
 
-    def started(label: str, state: str) -> str:
+    def started(label: str, state: str, back: str | None = "https://board.example/oauth/callback") -> str:
         sid = start(c, app, "google", ["studio"], form="account", label=label).json()["signIn"]["id"]
         finish(c, mac, claim(c, mac, "credential.sign_in"),
                {"url": "https://board.example/oauth/go/x", "item": f"google.{label}", "state": state,
-                "provider_url": "https://accounts.google.com/o/oauth2/v2/auth?state=" + state})
+                "provider_url": "https://accounts.google.com/o/oauth2/v2/auth?state=" + state +
+                (f"&redirect_uri={back}" if back else "")})
         return sid
 
     state = "g" * 32
@@ -404,7 +405,8 @@ def test_a_sign_in_opened_in_your_own_browser_finishes_there(env, monkeypatch, c
     assert theirs.status_code == unknown.status_code == 404 and theirs.json() == unknown.json()
     assert open_in_browser(c, env["scene"], h).status_code in (401, 403)
     url = open_in_browser(c, app, h).json()["url"]
-    assert re.fullmatch(rf"https?://[^/]+/oauth/go/{h}\?k=[A-Za-z0-9_-]{{32}}", url), url
+    # on the address the callback comes to (the provider page's redirect_uri), where go's cookie must be set
+    assert re.fullmatch(rf"https://board\.example/oauth/go/{h}\?k=[A-Za-z0-9_-]{{32}}", url), url
     key = url.rsplit("=", 1)[1]
 
     # a made-up key is refused, and sets none
@@ -476,11 +478,13 @@ def test_a_sign_in_opened_in_your_own_browser_finishes_there(env, monkeypatch, c
     # go without a key is as it was (the app's own window, no cookie), but then a key is refused: one browser only
     state3 = "p" * 32
     h3 = hashlib.sha256(state3.encode()).hexdigest()
-    started("play", state3)
+    started("play", state3, back=None)
     plain = c.get(f"/oauth/go/{h3}", follow_redirects=False)
     assert plain.status_code == 302 and "set-cookie" not in plain.headers
     assert c.get(f"/oauth/go/{h3}", follow_redirects=False).status_code == 302           # again, as before
-    late = go(c, open_in_browser(c, app, h3).json()["url"])
+    late = open_in_browser(c, app, h3).json()["url"]
+    assert late.startswith(f"http://testserver/oauth/go/{h3}?k="), late     # no redirect_uri: this core's address
+    late = go(c, late)
     assert late.status_code == 200 and "used or has expired" in late.text and "set-cookie" not in late.headers
 
     # neither the key, the cookie, the code nor the state is in the database or a log line
