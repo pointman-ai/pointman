@@ -41,19 +41,22 @@ def test_a_node_on_the_stream_is_copied_while_it_is_there(core, monkeypatch):  #
         [row] = rows(data)
         assert (row["core"], row["token_name"], row["machine"]) == (node_streams.CORE, "mac", "studio")
         assert row["harnesses"] == '[{"id": "claude", "version": "2.1.0", "how": "pointman"}]'
-        assert row["extensions"] == "[]" and len(writes) == 1
-        # what it takes changes alone: nothing to copy; its harnesses change: copied
+        assert row["extensions"] == "[]" and row["kinds"] == '["node_ping"]' and len(writes) == 1
+        # what it takes changes: copied (its pane.open decides Today's sections); its harnesses change: copied
         ws.send_json({"t": "update", "kinds": ["node_ping", "rescan"], "harnesses": HARNESSES})
+        assert until(lambda: rows(data)[0]["kinds"] == '["node_ping", "rescan"]')
+        ws.send_json({"t": "update", "kinds": ["node_ping", "rescan"], "harnesses": HARNESSES})   # nothing changed
         ws.send_json({"t": "update", "kinds": ["node_ping"], "harnesses": [],
                       "extensions": [{"id": "resolve", "version": "1", "state": "running"}]})
         assert until(lambda: rows(data)[0]["harnesses"] == "[]")
         assert rows(data)[0]["extensions"] == '[{"id": "resolve", "version": "1", "state": "running"}]'
-        assert len(writes) == 2
+        assert rows(data)[0]["kinds"] == '["node_ping"]' and len(writes) == 3
     assert until(lambda: rows(data) == [])                     # closed: gone
     # an update whose thread finishes after the close (its stream cancelled meanwhile) never brings it back
     conn = db.connect(data / "board.db")
     try:
-        node_streams.changed(conn, SimpleNamespace(conn_id=row["conn_id"], extensions=[], harnesses=HARNESSES))
+        gone = SimpleNamespace(conn_id=row["conn_id"], extensions=[], harnesses=HARNESSES, kinds=[])
+        node_streams.changed(conn, gone)
     finally:
         conn.close()
     assert rows(data) == []

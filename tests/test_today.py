@@ -19,6 +19,7 @@ from tests.test_typed_conversations import ok
 
 BASE = "/v1/workspaces/ws_1"
 TZ = {"tz": "Europe/London"}
+pytestmark = pytest.mark.both_cores
 
 
 def new_task(c, headers, title: str, project: str = "MB") -> dict:
@@ -51,6 +52,13 @@ def ymd(d) -> dict:
 
 def today(c, headers, **params):
     return ok(c.get(f"{BASE}/today", headers=headers, params={**TZ, **params}))
+
+
+def heartbeat(c, *nodes):
+    """Each node heard over HTTP too, as a real one is every 30 s: the Rust core counts a node on the stream only while
+    its heartbeat is fresh (rust-core.md)."""
+    for node in nodes:
+        assert c.post("/api/agent/heartbeat", json={"info": {"hostname": NODE["machine"]}}, headers=node).status_code == 200
 
 
 def blocks(out, sid):
@@ -236,6 +244,7 @@ def test_the_nodes_ring_counts_nodes_not_machines(core):  # noqa: F811
     c, james = core["c"], core["james"]
     second = make_token(core["data"], "mac-two", "agent")          # a second node on the same machine
     with stream(c, core["mac"], NODE), stream(c, second, {**NODE, "node": "studio-two"}):
+        heartbeat(c, core["mac"], second)
         nodes = ok(c.get(f"{BASE}/nodes", headers=james))["nodes"]
         ring = blocks(today(c, james), "rings")[0]["layout"]["stack"]["children"][3]
         assert {n["machine"]["name"] for n in nodes if n.get("online")} == {NODE["machine"]}, "both on one machine"
@@ -362,6 +371,7 @@ def test_an_extensions_sections_come_from_its_nodes_report(core):  # noqa: F811
               "today": [reviews, {"id": "BAD", "title": "x", "pane": "view"}, {**reviews, "title": "Twice"},
                         {"id": "long", "title": "x" * 61, "pane": "view"}]}
     with stream(c, core["mac"], {**NODE, "extensions": [report]}):
+        heartbeat(c, core["mac"])
         c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {
             "app.today.sections": ["ext:github/reviews", "todos"]}})
         out = today(c, james, available="true")

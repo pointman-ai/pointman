@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::error::ApiError;
 use crate::linked::linked;
 use crate::posts::{render, truthy};
-use crate::workspace::{decode, invalid, rules};
+use crate::workspace::{decode, invalid, rules, Workspace};
 use crate::Call;
 
 /// What's for a member (board.INBOX_RULES), by rank, with `$1` the member and `{c}` the cursor: the first rule that
@@ -51,7 +51,7 @@ const INBOX_RULES: [(&str, &str); 6] = [
 const ALERTS: [&str; 3] = ["needs", "mention", "dm"];
 
 /// board.py `_inbox_sql`: `what` over the inbox's posts past `cursor` (SQL), `more` its own conditions.
-fn inbox_sql(what: &str, cursor: &str, more: &str) -> String {
+pub(crate) fn inbox_sql(what: &str, cursor: &str, more: &str) -> String {
     let hits: Vec<String> = INBOX_RULES
         .iter()
         .enumerate()
@@ -145,21 +145,7 @@ async fn waiting_list(
     rules(&mut found, "workspace", workspace);
     invalid(found)?;
     let w = call.workspace(workspace).await?;
-    let me = call.p.member_id;
-    let found = waiting(&call, me).await?;
-    let chans: std::collections::HashSet<i64> = call
-        .db
-        .query(
-            "SELECT c.id FROM channels c WHERE c.workspace_id = $1 AND c.workspace_id IN \
-             (SELECT workspace_id FROM workspace_members WHERE member_id = $2) AND (c.kind = 'channel' OR c.id IN \
-             (SELECT channel_id FROM channel_members WHERE member_id = $2))",
-            &[&w.id, &me],
-        )
-        .await?
-        .iter()
-        .map(|r| r.get(0))
-        .collect();
-    let kept: Vec<&(i64, i64, &str)> = found[part].iter().filter(|(_, ch, _)| chans.contains(ch)).collect();
+    let kept = waiting_in(&call, &w).await?.swap_remove(part);
     let ids: Vec<i64> = kept.iter().map(|(id, _, _)| *id).collect();
     let (posts, activity) = render(&call, &w, &ids).await?;
     let items: Vec<Value> = kept
@@ -174,6 +160,33 @@ async fn waiting_list(
     } else {
         call.answer::<pointman_types::pb::ListAskedResponse>(out)
     }
+}
+
+/// (Needs you, Asked of you) in the workspace, each (post, its channel, kind), only those in channels the caller reads
+/// there (conversations.py waiting_items): ListNeedsYou's, ListAsked's and Today's.
+pub(crate) async fn waiting_in(call: &Call, w: &Workspace) -> Result<crate::WaitingLists, ApiError> {
+    // read already in this request, for this caller and workspace (GetLaunch's parts): not read again
+    if let Some((_, got)) = call.waiting.get().filter(|(ws, _)| *ws == w.id) {
+        return Ok(got.clone());
+    }
+    let me = call.p.member_id;
+    let found = waiting(call, me).await?;
+    let chans: std::collections::HashSet<i64> = call
+        .db
+        .query(
+            "SELECT c.id FROM channels c WHERE c.workspace_id = $1 AND c.workspace_id IN \
+             (SELECT workspace_id FROM workspace_members WHERE member_id = $2) AND (c.kind = 'channel' OR c.id IN \
+             (SELECT channel_id FROM channel_members WHERE member_id = $2))",
+            &[&w.id, &me],
+        )
+        .await?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    let got: crate::WaitingLists =
+        found.into_iter().map(|part| part.into_iter().filter(|(_, ch, _)| chans.contains(ch)).collect()).collect();
+    let _ = call.waiting.set((w.id, got.clone()));
+    Ok(got)
 }
 
 const QUESTION_DAYS: f64 = 14.0;

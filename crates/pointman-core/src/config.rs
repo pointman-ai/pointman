@@ -423,6 +423,19 @@ fn check_on(on: &str, groups: &[Value], known: &[Device]) -> Result<String, ApiE
     Err(ApiError::bad(format!("on: there's no group or device called {on} (yours: {theirs})")))
 }
 
+/// One setting as the caller's device ends up with it (person_config.get's `values` for person_config.device_of), or
+/// None when no layer sets it.
+pub async fn value_of(call: &Call, key: &str) -> Result<Option<Value>, ApiError> {
+    let known = devices_of(&call.db, call.p.member_id).await?;
+    let device = device_of(&known, call.p.token_id);
+    let Kept { layers, groups, .. } = kept(&call.db, call.p.member_id, false).await?;
+    Ok(chain(device.as_deref(), &groups, &known)
+        .into_iter()
+        .rev()
+        .find_map(|layer| layers.iter().find(|(on, _)| *on == layer).and_then(|(_, kept)| kept.get(key)))
+        .cloned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::slug;

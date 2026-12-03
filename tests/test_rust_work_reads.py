@@ -187,3 +187,38 @@ def test_tasks_as_each_caller_sees_them(env):  # noqa: F811
     assert [(t["parentTask"], t["pastRefs"], t["sprint"]) for t in got] == [
         ({"id": f"task_{n(sub) - 2}", "name": "MB-2"}, ["OLD-7"], {"id": f"sprint_{sprint}"})]
     conn.close()
+
+
+def test_milestone_and_sprint_cards_in_each_case(env):  # noqa: F811
+    """A task's milestone and sprint cards in Linked, in more than one case each: a milestone with no days, one due
+    today with its deadline ahead, one long past; a sprint that ended, one going on, one not started."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    setup(env)
+    conn = db.connect(env["data"] / "board.db")
+    project = conn.execute("SELECT id FROM items WHERE ref = 'MB'").fetchone()[0]
+    def day(days: int) -> str:
+        return time.strftime("%Y-%m-%d", time.gmtime(time.time() + days * 86400))
+
+    milestones = [conn.execute("INSERT INTO milestones (workspace_id, project_id, slug, title, target, deadline, "
+                               "created_at) VALUES (1, ?, ?, ?, ?, ?, 0) RETURNING id",
+                               (project, slug, slug.title(), target, deadline)).fetchone()[0]
+                  for slug, target, deadline in (("empty", None, None), ("due", day(0), day(7)),
+                                                 ("past", "2025-01-06", ""))]
+    sprints = [conn.execute("INSERT INTO sprints (workspace_id, team, name, start, finish, created_at) VALUES "
+                            "(1, 'core', ?, ?, ?, 0) RETURNING id", (name, start, finish)).fetchone()[0]
+               for name, start, finish in (("Ended", "2025-01-06", "2025-01-19"), ("Now", day(-3), day(10)),
+                                           ("Next", day(30), day(44)))]
+    for i, (m, s) in enumerate(zip(milestones, sprints)):
+        tid = c.post(f"{BASE}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": f"Planned {i}"}}},
+                     headers=james).json()["task"]["id"]
+        conn.execute("UPDATE items SET milestone_id = ?, sprint_id = ? WHERE id = ?", (m, s, int(tid.split("_")[1])))
+    for who in (james, scene):
+        linked = same(c, who, "tasks")["linked"]
+        for m in milestones:
+            same(c, who, "tasks", milestone=f"ms_{m}")
+        for s in sprints:
+            same(c, who, "tasks", sprint=f"sprint_{s}")
+    assert {m["title"]: ("target" in m, "deadline" in m) for m in linked["milestones"]} == {
+        "Empty": (False, False), "Due": (True, True), "Past": (True, False)}
+    assert [s["name"] for s in linked["sprints"]] == ["Ended", "Now", "Next"]
+    conn.close()
