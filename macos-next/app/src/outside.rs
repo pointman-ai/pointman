@@ -49,6 +49,13 @@ impl Root {
     /// in; anything else is logged and dropped.
     pub fn open_outside(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
         for url in urls {
+            // MB-820: a sign-in's finish is never followed (nor its token logged); it says where sign-ins start
+            if links::finish_sign_in(&url) {
+                eprintln!("outside link: a sign-in's finish, not followed");
+                self.status = next_board::agents_writes::START_HERE.into();
+                cx.notify();
+                continue;
+            }
             if followed(&url) {
                 eprintln!("outside link: {}", shown(&url));
                 self.outside.push((url, None));
@@ -212,6 +219,16 @@ mod tests {
         assert_eq!((thread(&root, cx), root.read_with(cx, |r, _| r.panels.count())), before, "the window as it was");
         assert_eq!(cx.opened_url(), None, "a web link from outside isn't handed to the browser");
         assert!(root.read_with(cx, |r, _| r.outside.is_empty() && r.pending_link.is_none()), "nothing left waiting");
+    }
+
+    /// MB-820/MB-1052: a sign-in's finish from a browser stays refused, now saying where sign-ins start.
+    #[gpui::test]
+    fn a_sign_ins_finish_from_outside_says_to_start_from_pointman(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx);
+        from_outside(&root, cx, &["pointman://finish-sign-in#abcdefghijklmnopqrstuvwxyz"]);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Start sign-ins from Pointman");
+        assert!(root.read_with(cx, |r, _| r.outside.is_empty()), "never followed");
+        assert_eq!(cx.opened_url(), None);
     }
 
     #[gpui::test]

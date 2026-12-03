@@ -54,6 +54,8 @@ pub(crate) struct Approvals {
     pub sign_in: Option<(String, Result<next_board::agents_writes::SignIn, String>)>,
     /// EXT-197: a form's last sign-in, and where it's got to
     pub form_sign_in: Option<Result<next_board::agents_writes::FormSignIn, String>>,
+    /// MB-1052: the last sign-in opened in your browser (OpenSignIn), by its hash, and where it got to
+    pub opening: Option<(String, next_board::agents_writes::Opening)>,
     /// VEL-189: each extension's last change from here, and where it's got to
     pub changing: std::collections::HashMap<String, next_board::extensions::Changing>,
 }
@@ -514,6 +516,27 @@ pub(crate) fn form_sign_in_call(shared: &Arc<Shared>, client: &Client, method: &
             None
         }),
         took: Box::new(|st, v| st.approvals.form_sign_in = Some(Ok(FormSignIn::of(&v["signIn"])))),
+    });
+}
+
+/// MB-1052: a sign-in's go link opened in your browser (OpenSignIn, by its hash): core's link with a one-time key comes
+/// as `opening`; its 404 (not your own waiting sign-in) says so in its own words.
+pub(crate) fn open_sign_in(shared: &Arc<Shared>, client: &Client, hash: &str) {
+    use next_board::agents_writes::Opening;
+    shared.state.lock().unwrap().approvals.opening = Some((hash.to_string(), Opening::Asking));
+    let (h1, h2) = (hash.to_string(), hash.to_string());
+    send(shared, client, Job {
+        method: "OpenSignIn",
+        req: json!({"hash": hash}),
+        late: None,
+        back: Box::new(move |st, e| {
+            st.approvals.opening = Some((h1, if crate::writes::not_found(e) { Opening::NotYours } else { Opening::Failed(words(e)) }));
+            None
+        }),
+        took: Box::new(move |st, v| {
+            let got = v["url"].as_str().filter(|u| !u.is_empty()).map_or_else(|| Opening::Failed("core gave no link".into()), |u| Opening::Open(u.into()));
+            st.approvals.opening = Some((h2, got));
+        }),
     });
 }
 

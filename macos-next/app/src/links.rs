@@ -72,6 +72,14 @@ pub fn parse(link: &str) -> Link {
     }
 }
 
+/// MB-820: a sign-in's finish handed back by a browser (`pointman://finish-sign-in#<token>`), which Next never follows:
+/// sign-ins finish in your browser now (MB-1052).
+pub fn finish_sign_in(link: &str) -> bool {
+    let Some((scheme, rest)) = link.trim().split_once("://") else { return false };
+    let scheme = scheme.to_ascii_lowercase();
+    SCHEMES.contains(&scheme.strip_suffix("-dev").unwrap_or(&scheme)) && rest.split(['/', '?', '#']).next().is_some_and(|h| h.eq_ignore_ascii_case("finish-sign-in"))
+}
+
 /// The link to a channel (RefLink.channel), at a post in it, with a post's thread open beside it, or at a reply there.
 pub fn channel(channel: &str, thread: Option<&str>, post: Option<&str>) -> String {
     let n = |id: &str| id.rsplit('_').next().unwrap_or(id).to_string();
@@ -223,6 +231,14 @@ mod tests {
         assert_eq!(parse(&post("ch_40", "post_1170", Some("post_1166"))), channel("ch_40", Some("post_1166"), Some("post_1170")));
         assert_eq!(words("pointman://channel/40?post=1170"), "channel 40");
         assert_eq!(words("pointman://channel/40?thread=1166"), "thread 1166");
+    }
+
+    #[test]
+    fn a_sign_ins_finish_is_known_by_its_host() {
+        assert!(finish_sign_in("pointman://finish-sign-in#abc"));
+        assert!(finish_sign_in("pointman-dev://finish-sign-in?x=1"));
+        assert!(!finish_sign_in("pointman://channel/40"));
+        assert!(!finish_sign_in("https://finish-sign-in/x"));
     }
 
     #[test]

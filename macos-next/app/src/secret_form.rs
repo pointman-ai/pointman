@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use gpui::{AppContext, Context, Entity, Focusable, WeakEntity, Window};
-use next_board::agents_writes::{FormSignIn, SAVE, start_page};
+use next_board::agents_writes::{self as aw, FormSignIn, SAVE, start_page};
 use next_board::ext_forms::{ExtensionForm, OpenRows};
 use next_board::vault::handles;
 use next_ui::text_input::TextInput;
@@ -43,6 +43,23 @@ pub struct Signing {
     pub thread: Option<String>,
     pub tile: Option<next_panes::tiles::TileId>,
     pub opened: bool,
+    /// MB-1052: a form that signs in by itself (gdrive's): the page its sign-in opened in your browser
+    pub link: Option<String>,
+}
+
+/// MB-1052: a form's own sign-in that core says has ended (or isn't yours): Sign in again makes a new one
+pub const ENDED: &str = "This sign-in ended. Sign in again.";
+
+/// MB-1052: what a form that signs in by itself says under its label, as Swift's SignInSection: where it's got to, or
+/// what Return does. `site`: the extension's own name.
+pub fn browser_line(f: &ExtensionForm, site: &str, now: Option<&FormSignIn>) -> String {
+    match now.map(|s| (s.state.as_str(), s.code.as_deref())) {
+        Some(("starting" | "", _)) => format!("Asking {} for a sign-in link\u{2026}", f.machine),
+        Some(("waiting", Some(code))) => format!("Enter {code} on {site}'s page. {}", aw::IN_BROWSER),
+        Some(("code" | "waiting", _)) => aw::IN_BROWSER.into(),
+        Some(("storing" | "done", _)) => format!("{} is storing it in the vault\u{2026}", f.machine),
+        _ => format!("Sign in opens {site}'s page in your browser. The key goes straight into the vault: nobody sees it, you included."),
+    }
 }
 
 /// What Sign in yourself says under its button, as Swift's SignInSection: where it's got to, or what it does.
@@ -60,11 +77,20 @@ impl Asked {
     /// open form's rows, a name then its value), then who else may use it.
     pub fn shown(&self) -> Vec<usize> {
         let Some((label, first, who)) = self.fields() else { return vec![] };
+        // MB-1052: one that signs in by itself has only its label
+        if self.browser() {
+            return label.into_iter().collect();
+        }
         let middle: Vec<usize> = match self.page() {
             Some(page) if self.yourself => vec![page],
             _ => (first..who).collect(),
         };
         label.into_iter().chain(middle).chain([who]).collect()
+    }
+
+    /// MB-1052: a form that signs in by itself and isn't open (gdrive's): Sign in, in your browser, and no value to paste.
+    pub fn browser(&self) -> bool {
+        self.form.as_ref().is_some_and(|f| f.form.sign_in && !f.form.open)
     }
 
     /// Sign in yourself's page field (EXT-156), after who else may use it: an open form that signs in has one.
@@ -191,12 +217,35 @@ impl Root {
         if a.busy || going {
             return;
         }
-        let label = a.label(&v);
         let start = start_page(v.get(page).map(String::as_str).unwrap_or_default());
+        // (a label that won't do is said first)
+        if start.is_none() && f.form.label_ok(&a.label(&v)) {
+            if let Some(s) = self.sheet.as_mut() {
+                s.error = Some("The sign-in page is an https:// link.".into());
+            }
+            return cx.notify();
+        }
+        self.start_signing(a, f, start, cx);
+    }
+
+    /// MB-1052: Sign in on a form that signs in by itself (gdrive's), as Swift's SignInSection: core's start for the
+    /// form, its go link opened in your browser with OpenSignIn's key (`follow_signing`), then GetSignIn each second
+    /// until it's done or failed. Return again after a failure starts again.
+    pub(crate) fn sign_in_browser(&mut self, cx: &mut Context<Self>) {
+        let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.clone()).filter(Asked::browser) else { return };
+        let Some(f) = a.form.clone() else { return };
+        let going = self.signing.is_some() && self.board.borrow().form_sign_in().is_some_and(|s| s.is_ok_and(|s| !s.finished()));
+        if a.busy || going || self.sheet.as_ref().is_some_and(|s| s.saved.is_some()) {
+            return;
+        }
+        self.start_signing(a, f, None, cx);
+    }
+
+    /// Either way's start: the label checked, then CreateSignIn, followed each second.
+    fn start_signing(&mut self, a: Asked, f: ExtensionForm, start: Option<String>, cx: &mut Context<Self>) {
+        let label = a.label(&self.sheet_values(cx));
         let started = if !f.form.label_ok(&label) {
             Err(if label.is_empty() { "It needs a label, like work.".to_string() } else { f.form.label_rule().into() })
-        } else if start.is_none() {
-            Err("The sign-in page is an https:// link.".into())
         } else {
             self.board.borrow_mut().start_form_sign_in(&f.ext, &f.machine, &f.form.id, &label, start.as_deref())
         };
@@ -205,7 +254,7 @@ impl Root {
                 if let Some(s) = self.sheet.as_mut() {
                     s.error = None;
                 }
-                self.signing = Some(Signing { form: f, label, thread: a.thread, tile: None, opened: false });
+                self.signing = Some(Signing { form: f, label, thread: a.thread, tile: None, opened: false, link: None });
                 self.poll_signing(cx);
             }
             Err(why) => {
@@ -319,7 +368,7 @@ impl Root {
     fn follow_signing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sg) = self.signing.as_ref() else { return };
         let Some(now) = self.board.borrow().form_sign_in() else { return };
-        let (form, thread, item) = (sg.form.clone(), sg.thread.clone(), sg.form.form.name(&sg.label));
+        let (form, thread, item, label, linked) = (sg.form.clone(), sg.thread.clone(), sg.form.form.name(&sg.label), sg.label.clone(), sg.link.clone());
         let now = match now {
             Ok(now) => now,
             Err(why) => {
@@ -346,6 +395,13 @@ impl Root {
                 cx.notify();
             }
         }
+        // MB-1052: a form that signs in by itself: its page, once, in your browser (a go link with OpenSignIn's key)
+        if let Some(url) = now.url.clone().filter(|u| now.pane.is_none() && matches!(now.state.as_str(), "code" | "waiting") && linked.as_ref() != Some(u)) {
+            if let Some(sg) = self.signing.as_mut() {
+                sg.link = Some(url.clone());
+            }
+            self.open_sign_in_page(&url, true, cx);
+        }
         if let Some(why) = now.problem.clone().filter(|p| *p != self.status) {
             self.status = why;
             cx.notify();
@@ -359,14 +415,23 @@ impl Root {
         }
         // the form comes back: saved (its typed values go, the session's kept in their place), or saying why not
         let said = if now.state == "done" {
-            let v = now.version.map(|v| format!(" v{v}")).unwrap_or_default();
-            let note = now.note.map(|n| format!(". {n}")).unwrap_or_default();
-            Ok(format!("Signed in: {}{v} is in the vault{note}", now.item.unwrap_or(item)))
+            // MB-1052: one that signs in by itself says it in the person's words, not the vault's item name
+            if form.form.open {
+                let v = now.version.map(|v| format!(" v{v}")).unwrap_or_default();
+                let note = now.note.map(|n| format!(". {n}")).unwrap_or_default();
+                Ok(format!("Signed in: {}{v} is in the vault{note}", now.item.unwrap_or(item)))
+            } else {
+                let note = now.note.map(|n| format!(" {n}")).unwrap_or_default();
+                Ok(format!("Signed in to {} as {label}.{note}", self.ext_name(&form.ext)))
+            }
         } else {
             Err(now.error.unwrap_or_else(|| "The sign-in didn't finish.".into()))
         };
         if let Ok(done) = &said {
             self.status = done.clone();
+        }
+        // what was typed goes; a form that signs in by itself had only its label, which stays beside Signed in
+        if said.is_ok() && form.form.open {
             let fields = self.sheet.as_ref().map(|s| s.fields.clone()).unwrap_or_default();
             for f in fields {
                 f.update(cx, |f, cx| f.set_text("", cx));
@@ -389,6 +454,61 @@ impl Root {
             }
         }
         cx.notify();
+    }
+
+    /// MB-1052: a sign-in's page opened in your browser: this board's go link through OpenSignIn, whose one-time key lets
+    /// core finish it there (never the bare go link, which would come back to `pointman://finish-sign-in`), any other
+    /// as it is. `form`: a form's, whose sheet says how it went; else a post link's, on the status line.
+    pub(crate) fn open_sign_in_page(&mut self, url: &str, form: bool, cx: &mut Context<Self>) {
+        let board = self.board.borrow().connection().board;
+        match aw::go_hash(url, &board) {
+            Some(hash) => {
+                self.board.borrow_mut().open_sign_in(&hash);
+                self.sign_in_opening = Some((hash, form));
+                if !form {
+                    self.status = "Opening the sign-in in your browser\u{2026}".into();
+                }
+            }
+            None => cx.open_url(url),
+        }
+        cx.notify();
+    }
+
+    /// Each frame: OpenSignIn's answer for the sign-in being opened: its link in your browser, once, or why not (a
+    /// form's sign-in is followed no more then: Return starts again).
+    fn follow_opening(&mut self, cx: &mut Context<Self>) {
+        let Some((hash, form)) = self.sign_in_opening.clone() else { return };
+        let Some((h, got)) = self.board.borrow().opening_sign_in() else { return };
+        if h != hash || got == aw::Opening::Asking {
+            return;
+        }
+        self.sign_in_opening = None;
+        let why = match got {
+            aw::Opening::Open(url) => {
+                cx.open_url(&url);
+                if !form {
+                    self.status = aw::IN_BROWSER.into();
+                }
+                return cx.notify();
+            }
+            // a form's: Return makes a new link, so there's none to ask for
+            aw::Opening::NotYours if form => ENDED.to_string(),
+            aw::Opening::NotYours => aw::NOT_YOURS.to_string(),
+            other => other.refused().map(|w| if form { w } else { format!("{w}. Open its link again to retry.") }).unwrap_or_default(),
+        };
+        match self.sheet.as_mut().filter(|_| form) {
+            Some(s) => {
+                s.error = Some(why);
+                self.signing = None;
+            }
+            None => self.status = why,
+        }
+        cx.notify();
+    }
+
+    /// An extension by its own name ("Google Drive"), as its manifest has it, else its id.
+    pub(crate) fn ext_name(&self, ext: &str) -> String {
+        self.board.borrow().extensions().into_iter().find(|e| e.id == ext).map(|e| e.name).filter(|n| !n.is_empty()).unwrap_or_else(|| ext.to_string())
     }
 
     /// VEL-103: an extension's credential form (a pane's credential block's Add, or Machines' Fix): the sheet opens in
@@ -449,7 +569,7 @@ impl Root {
             // a required first row's name is set: on to its value; signing in yourself, on to its page
             let named = asked.rows.as_ref().and_then(|r| r.rows.first()).is_some_and(|r| r.fixed);
             let at = match asked.page().filter(|_| asked.yourself) {
-                _ if f.form.asks_label() && asked.label.is_none() => 0,
+                _ if f.form.asks_label() && (asked.label.is_none() || asked.browser()) => 0,
                 Some(page) => page,
                 None => first + usize::from(named),
             };
@@ -474,6 +594,11 @@ impl Root {
             return true;
         }
         let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.as_ref()) else { return false };
+        // MB-1052: Sign in: a label it takes, and no sign-in under way
+        if a.browser() {
+            let going = self.signing.is_some() && self.board.borrow().form_sign_in().is_some_and(|s| s.is_ok_and(|s| !s.finished()));
+            return !going && a.form.as_ref().is_some_and(|f| f.form.label_ok(&a.label(v)));
+        }
         // Sign in yourself's side: a label it takes and an https page, and no sign-in under way
         if let Some(page) = a.page().filter(|_| a.yourself) {
             let going = self.signing.is_some() && self.board.borrow().form_sign_in().is_some_and(|s| s.is_ok_and(|s| !s.finished()));
@@ -496,6 +621,9 @@ impl Root {
         }
         if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.yourself && a.page().is_some()) {
             return self.sign_in_yourself(cx);
+        }
+        if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(Asked::browser) {
+            return self.sign_in_browser(cx);
         }
         let v = self.sheet_values(cx);
         let Some(a) = self.sheet.as_ref().and_then(|s| s.secret.clone()) else { return };
@@ -573,6 +701,7 @@ impl Root {
         }
         self.follow_forms(window, cx);
         self.follow_signing(window, cx);
+        self.follow_opening(cx);
         self.follow_picks(window, cx);
         // VEL-105: only the answers to this window's own stores (a secret's and a credential's); Settings' New Secret…
         // takes its own (mcp_form.rs)
@@ -700,6 +829,97 @@ mod tests {
         assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "the sheet goes");
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Stored rota.work v1 in the vault");
         assert!(root.read_with(cx, |r, _| r.credential_for.is_none()), "the pane that asked was told");
+    }
+
+    /// gdrive's account form: it signs in by itself, and isn't open.
+    fn gdrive() -> ExtensionForm {
+        ExtensionForm {
+            ext: "gdrive".into(),
+            machine: "mac-m4".into(),
+            form: next_board::ext_forms::CredentialForm {
+                id: "account".into(),
+                title: "Google account".into(),
+                item: "gdrive.{label}".into(),
+                value: Some("(shared:)?1//[A-Za-z0-9_-]{20,512}".into()),
+                placeholder: Some("1//0g\u{2026}".into()),
+                sign_in: true,
+                needed: 1,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// MB-1052: `/gdrive add aurelio`: no value to paste, Sign in (Return) starts the form's sign-in, its go link opens in
+    /// the browser with OpenSignIn's key (never bare), the sheet says to finish there, and once core says done it says
+    /// so; Return then closes it.
+    #[gpui::test]
+    fn a_form_that_signs_in_by_itself_opens_your_browser_and_says_when_its_done(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        root.update(cx, |r, cx| r.want_credential_form(gdrive(), Some("aurelio".into()), None, cx));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).map(Asked::shown)), Some(vec![0]), "its label alone");
+        assert!(root.read_with(cx, |r, cx| r.credential_ready(&r.sheet_values(cx))));
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        let hash = next_board::agents_writes::FIXTURE_HASH;
+        let acts = fixture.borrow().agents.form_acts.clone();
+        assert_eq!(acts, [format!("CreateSignIn gdrive/account aurelio on mac-m4"), format!("OpenSignIn {hash}")]);
+        assert_eq!(cx.opened_url(), Some(format!("https://pointman.ai/oauth/go/{hash}?k=key1")), "the keyed link, not the bare one");
+        let now = fixture.borrow().agents.form_sign_in.clone().and_then(Result::ok);
+        assert_eq!(browser_line(&gdrive(), "Google Drive", now.as_ref()), "Finish in your browser\u{2026}");
+        // core finished it in the browser: GetSignIn says done
+        if let Some(Ok(s)) = fixture.borrow_mut().agents.form_sign_in.as_mut() {
+            (s.state, s.version) = ("done".into(), Some(1));
+        }
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.saved.clone())).as_deref(), Some("Signed in to gdrive as aurelio."));
+        assert!(root.read_with(cx, |r, _| r.signing.is_none()));
+        assert_eq!(root.read_with(cx, |r, _| (r.sheet_go_label(), r.sheet_cancel_label())), (Some("Done  \u{21a9}"), None), "Done alone");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "Done");
+        assert_eq!(fixture.borrow().agents.form_acts.len(), 2, "nothing more sent");
+    }
+
+    /// MB-1052: core's 404 (not your own waiting sign-in) says so in the sheet and opens nothing; Return starts again.
+    #[gpui::test]
+    fn a_sign_in_that_isnt_yours_says_so_and_return_starts_again(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        root.update(cx, |r, cx| r.want_credential_form(gdrive(), Some("aurelio".into()), None, cx));
+        draw(cx);
+        fixture.borrow_mut().agents.open_as = Some(next_board::agents_writes::Opening::NotYours);
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(cx.opened_url(), None);
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.error.clone())).as_deref(), Some(ENDED));
+        assert!(root.read_with(cx, |r, _| r.signing.is_none()));
+        assert_eq!(root.read_with(cx, |r, _| r.sheet_go_label()), Some("Sign in again  \u{21a9}"));
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(fixture.borrow().agents.form_acts.iter().filter(|a| a.starts_with("CreateSignIn")).count(), 2, "Sign in again");
+        assert!(cx.opened_url().is_some_and(|u| u.ends_with("?k=key1")));
+    }
+
+    /// MB-1052: a sign-in's go link in a post opens your browser with OpenSignIn's key; another board's opens as any web
+    /// link; a refusal is said on the status line.
+    #[gpui::test]
+    fn a_go_link_in_a_post_opens_with_its_key(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let hash = next_board::agents_writes::FIXTURE_HASH;
+        let go = format!("https://pointman.ai/oauth/go/{hash}");
+        root.update(cx, |r, cx| r.open_link(&go, cx));
+        draw(cx);
+        assert_eq!(fixture.borrow().agents.form_acts, [format!("OpenSignIn {hash}")]);
+        assert_eq!(cx.opened_url(), Some(format!("{go}?k=key1")));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Finish in your browser\u{2026}");
+        fixture.borrow_mut().agents.open_as = Some(next_board::agents_writes::Opening::Failed("offline".into()));
+        root.update(cx, |r, cx| r.open_link(&go, cx));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the sign-in: offline. Open its link again to retry.");
+        let other = format!("https://other.example/oauth/go/{hash}");
+        root.update(cx, |r, cx| r.open_link(&other, cx));
+        draw(cx);
+        assert_eq!(fixture.borrow().agents.form_acts.len(), 2, "another board's asks nothing");
     }
 
     /// A fixed item's form (grok's key) asks no label: the value, then who else may use it.

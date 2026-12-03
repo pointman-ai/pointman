@@ -227,6 +227,46 @@ pub fn start_page(typed: &str) -> Option<String> {
     (t.len() <= 2048 && !host.is_empty() && !t.contains(char::is_whitespace)).then(|| t.to_string())
 }
 
+/// MB-1052: a sign-in's go link on this board (`<board>/oauth/go/<64 hex>`, nothing after it), as Swift's
+/// `SignInWindow.isSignIn`: its hash, which OpenSignIn turns into a link with a one-time key for your browser. Another
+/// board's, or one with a query or a fragment, is none.
+pub fn go_hash(link: &str, board: &str) -> Option<String> {
+    let head = format!("{}/oauth/go/", board.trim().trim_end_matches('/'));
+    let link = link.trim();
+    let rest = link.get(..head.len()).filter(|h| head.len() > 11 && h.eq_ignore_ascii_case(&head)).map(|_| &link[head.len()..])?;
+    (rest.len() == 64 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then(|| rest.to_string())
+}
+
+/// MB-1052: where opening a sign-in in your browser got to (OpenSignIn): asking core, its link to open, or why not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opening {
+    Asking,
+    Open(String),
+    /// core's 404: not your own waiting sign-in (unknown, ended, or someone else's, which it never names)
+    NotYours,
+    Failed(String),
+}
+
+impl Opening {
+    /// What to say when it didn't open.
+    pub fn refused(&self) -> Option<String> {
+        match self {
+            Opening::NotYours => Some(NOT_YOURS.into()),
+            Opening::Failed(why) => Some(format!("{OPEN_REFUSED}: {why}")),
+            _ => None,
+        }
+    }
+}
+
+/// The fixture's go link's hash.
+pub const FIXTURE_HASH: &str = "253b1730802f809c8d93cd9477b0625a22ffbe393496e00b5cae62a2429a4776";
+
+pub const NOT_YOURS: &str = "This sign-in has ended or isn't yours. Ask for a new link.";
+pub const OPEN_REFUSED: &str = "Couldn't open the sign-in";
+pub const IN_BROWSER: &str = "Finish in your browser\u{2026}";
+/// MB-820: a `pointman://finish-sign-in` link from outside is never followed
+pub const START_HERE: &str = "Start sign-ins from Pointman";
+
 pub const WAITING: &str = "Still waiting for the machine's sign-in link: try again in a moment.";
 pub const NO_LINK: &str = "The machine didn't make a sign-in link. Is its node running?";
 pub const SIGN_IN_REFUSED: &str = "Couldn't start signing in";
@@ -265,6 +305,9 @@ pub struct FixtureAgents {
     /// EXT-197: a form's sign-ins and their Saves, as acts, and where the last got to
     pub form_acts: Vec<String>,
     pub form_sign_in: Option<Result<FormSignIn, String>>,
+    /// MB-1052: the last sign-in opened in your browser, by its hash; `open_as`: what the next OpenSignIn answers
+    pub opening: Option<(String, Opening)>,
+    pub open_as: Option<Opening>,
 }
 
 impl FixtureAgents {
@@ -288,16 +331,28 @@ impl FixtureAgents {
         Ok(())
     }
 
-    /// A form's Sign in yourself: browser's `signin` pane at once, waiting for Save.
+    /// A form's Sign in yourself: browser's `signin` pane at once, waiting for Save; a form without `start` (gdrive's),
+    /// the go link to open in your browser.
     pub fn start_form_sign_in(&mut self, ext: &str, machine: &str, form: &str, label: &str, start: Option<&str>) -> Result<(), String> {
         if let Some(why) = self.refuse.take() {
             return Err(format!("{SIGN_IN_REFUSED}: {why}"));
         }
         self.form_acts.push(format!("CreateSignIn {ext}/{form} {label} on {machine}{}", start.map(|s| format!(" at {s}")).unwrap_or_default()));
         let item = format!("{ext}.{label}");
-        let made = serde_json::json!({"id": "sgn_1", "state": "STATE_CODE", "secret": {"name": item}, "pane": {"open": "signin", "target": {"session": "sgn_1"}}});
+        let made = match start {
+            Some(_) => serde_json::json!({"id": "sgn_1", "state": "STATE_CODE", "secret": {"name": item}, "pane": {"open": "signin", "target": {"session": "sgn_1"}}}),
+            // MB-1052: a form that signs in by itself (gdrive's): core's go link to open
+            None => serde_json::json!({"id": "sgn_1", "state": "STATE_CODE", "secret": {"name": item}, "url": format!("https://pointman.ai/oauth/go/{}", FIXTURE_HASH)}),
+        };
         self.form_sign_in = Some(Ok(FormSignIn::of(&made)));
         Ok(())
+    }
+
+    /// OpenSignIn: its link with a one-time key, unless `open_as` says otherwise.
+    pub fn open_sign_in(&mut self, hash: &str) {
+        self.form_acts.push(format!("OpenSignIn {hash}"));
+        let got = self.open_as.take().unwrap_or_else(|| Opening::Open(format!("https://pointman.ai/oauth/go/{hash}?k=key1")));
+        self.opening = Some((hash.to_string(), got));
     }
 
     /// Save: it's stored, v1.
@@ -365,6 +420,25 @@ mod tests {
         assert_eq!(SignIn::of(&json!({"state": "STATE_PENDING"})).words().as_deref(), Some(WAITING));
         assert_eq!(SignIn::of(&json!({"state": "STATE_FAILED"})).words().as_deref(), Some(NO_LINK));
         assert_eq!(SignIn::of(&json!({"state": "STATE_FAILED", "error": "no browser"})).words().as_deref(), Some("no browser"));
+    }
+
+    /// MB-1052: only this board's go link, its 64 hex and nothing after, is a sign-in to open with OpenSignIn.
+    #[test]
+    fn a_go_link_is_this_boards_with_its_hash_alone() {
+        let h = "253b1730802f809c8d93cd9477b0625a22ffbe393496e00b5cae62a2429a4776";
+        let board = "https://pointman.ai/";
+        assert_eq!(go_hash(&format!("https://pointman.ai/oauth/go/{h}"), board).as_deref(), Some(h));
+        assert_eq!(go_hash(&format!(" HTTPS://Pointman.ai/oauth/go/{h} "), board).as_deref(), Some(h), "scheme and host in any case");
+        assert_eq!(go_hash(&format!("https://other.ai/oauth/go/{h}"), board), None, "another board's");
+        assert_eq!(go_hash(&format!("https://pointman.ai:8443/oauth/go/{h}"), board), None, "another port");
+        assert_eq!(go_hash(&format!("https://pointman.ai/oauth/go/{h}?k=x"), board), None, "a key already");
+        assert_eq!(go_hash(&format!("https://pointman.ai/oauth/go/{h}#x"), board), None);
+        assert_eq!(go_hash(&format!("https://pointman.ai/oauth/go/{}", h.to_uppercase()), board), None, "lowercase hex");
+        assert_eq!(go_hash(&format!("https://pointman.ai/oauth/go/{}", &h[1..]), board), None);
+        assert_eq!(go_hash(&format!("/oauth/go/{h}"), ""), None, "no board, nothing");
+        assert_eq!(Opening::NotYours.refused().as_deref(), Some(NOT_YOURS));
+        assert_eq!(Opening::Failed("offline".into()).refused().as_deref(), Some("Couldn't open the sign-in: offline"));
+        assert_eq!(Opening::Open("u".into()).refused(), None);
     }
 
     /// The held-back handles as core reads them: trimmed, no "@", once each.
