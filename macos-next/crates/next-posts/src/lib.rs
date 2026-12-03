@@ -492,6 +492,10 @@ impl ThreadView {
         };
         self.loading = self.in_thread.is_none() && b.posts_loading(thread);
         drop(s1);
+        // VEL-226: its members as they are now, not as they were at the open: a live board's first page (and the
+        // workspace's members) land about a second after it, and a face read then had no picture to show
+        let _s = gpui::frame_stats::span("load: linked");
+        self.ctx.relink(b.linked(thread));
     }
 
     /// What the thread says while its posts are coming: "Loading posts…" with none here yet, else None (VEL-64).
@@ -897,7 +901,7 @@ impl ThreadView {
         let root = post.in_thread.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty())?;
         let words = match self.posts.iter().find(|p| p.id == root) {
             Some(p) => quote_preview(&words_of(p)),
-            None => self.ctx.linked.posts.iter().find(|p| p.id == root).map(|p| p.preview.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default(),
+            None => self.ctx.linked().posts.iter().find(|p| p.id == root).map(|p| p.preview.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default(),
         };
         Some((root, words))
     }
@@ -919,7 +923,8 @@ impl ThreadView {
             let (author, words) = match self.posts.iter().find(|p| p.id == r.id) {
                 Some(q) => (q.author.as_option().cloned(), quote_preview(&words_of(q))),
                 None => {
-                    let q = self.ctx.linked.posts.iter().find(|p| p.id == r.id)?;
+                    let linked = self.ctx.linked();
+                    let q = linked.posts.iter().find(|p| p.id == r.id)?;
                     (q.author.as_option().cloned(), q.preview.split_whitespace().collect::<Vec<_>>().join(" "))
                 }
             };
@@ -2190,6 +2195,49 @@ mod tests {
             let unnamed = vcx.debug_bounds("question-unsigned post_q2-b0").is_some();
             assert_eq!((named, unnamed), (false, signs), "unsigned said only for the one with no machine, on a Mac that signs");
         }
+    }
+
+    /// VEL-226: a thread opened before its members came (a live board's first page and ListMembers land about a second
+    /// after the open) shows their names and faces once they're in, without opening it again; the view's ctx (its
+    /// pictures, selection, seen) is the same one. A ctx that kept the members it read at the open said "J" for james.
+    #[gpui::test]
+    fn members_that_land_after_the_open_are_used(cx: &mut TestAppContext) {
+        use next_board::pb::Channel;
+        use next_board::{Board, Counts, FixtureBoard, Group, Linked, Pane, Project, Task};
+        /// the fixture, its members not in until `landed`
+        struct Late(FixtureBoard, Rc<std::cell::Cell<bool>>);
+        impl Board for Late {
+            fn me(&self) -> String { self.0.me() }
+            fn counts(&self) -> Counts { self.0.counts() }
+            fn projects(&self) -> Vec<Project> { self.0.projects() }
+            fn channels(&self) -> Vec<Channel> { self.0.channels() }
+            fn groups(&self) -> Vec<Group> { self.0.groups() }
+            fn inbox(&self) -> Vec<Thread> { self.0.inbox() }
+            fn needs_you(&self) -> Vec<Thread> { self.0.needs_you() }
+            fn tasks(&self, project: &str) -> Vec<Task> { self.0.tasks(project) }
+            fn panes(&self) -> Vec<Pane> { self.0.panes() }
+            fn posts(&self, thread: &str) -> Vec<Post> { self.0.posts(thread) }
+            fn reply(&mut self, thread: &str, text: &str) -> Option<Post> { self.0.reply(thread, text) }
+            fn read(&mut self, thread: &str) { self.0.read(thread) }
+            fn linked(&self, thread: &str) -> Linked { if self.1.get() { self.0.linked(thread) } else { Linked::default() } }
+        }
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let landed = Rc::new(std::cell::Cell::new(false));
+        let board: SharedBoard = Rc::new(std::cell::RefCell::new(Late(FixtureBoard::new(), landed.clone())));
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30003", cx));
+        vcx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        let ctx = view.read_with(vcx, |v, _| v.ctx().clone());
+        assert_eq!(ctx.member_handle("mem_20805", "mem_20805"), "mem_20805", "not in yet: no handle for the face");
+        view.update(vcx, |v, cx| v.select(Some(1), cx));
+        landed.set(true);
+        view.update(vcx, |v, cx| v.reload_quiet(cx));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        let after = view.read_with(vcx, |v, _| v.ctx().clone());
+        assert!(Rc::ptr_eq(&ctx, &after), "the same ctx: its pictures and the rest kept");
+        assert_eq!(after.member_handle("mem_20805", "mem_20805"), "velocity", "in now: the face is theirs");
+        assert!(after.member_is_agent("mem_20805"), "an agent's square, not a person's circle");
+        assert_eq!(view.read_with(vcx, |v, _| v.selected()), Some(1), "the selection kept");
     }
 
     /// VEL-97 (James, thread 1018 [52270]: "cards show up as very long"): a permission's rule wraps inside its card, at

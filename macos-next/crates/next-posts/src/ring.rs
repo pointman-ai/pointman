@@ -107,7 +107,7 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
     if face && let Some(a) = post.author.as_option() {
         let handle = ctx.member_handle(&a.id, &a.name);
         if !handle.is_empty() {
-            let name = ctx.linked.members.iter().find(|m| m.id == a.id).map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| a.name.clone());
+            let name = ctx.linked().members.iter().find(|m| m.id == a.id).map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| a.name.clone());
             out.push(Item {
                 id: "author".into(),
                 kind: Kind::Author,

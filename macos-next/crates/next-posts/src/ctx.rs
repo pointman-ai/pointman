@@ -126,7 +126,9 @@ pub struct PostCtx {
     /// who you are, as posts say it (your own @mentions are marked)
     pub me: String,
     pub thread: String,
-    pub linked: Linked,
+    /// the thread's linked members, files, tasks and posts: read at open, then again as its posts come (`relink`), so a
+    /// face whose page landed after the open shows (VEL-226)
+    pub(crate) linked: RefCell<Linked>,
     pub rects: Rects,
     pub text_map: TextMap,
     /// post node base id -> its index, for the posts drawn this frame (the accessibility tree reads it)
@@ -166,7 +168,7 @@ impl PostCtx {
             board,
             me,
             thread: thread.to_string(),
-            linked,
+            linked: RefCell::new(linked),
             rects: Rects::default(),
             text_map: TextMap::default(),
             seen: Rc::default(),
@@ -208,14 +210,24 @@ impl PostCtx {
         Some(image)
     }
 
+    /// the thread's linked summaries, as last read
+    pub fn linked(&self) -> std::cell::Ref<'_, Linked> {
+        self.linked.borrow()
+    }
+
+    /// the linked summaries read again (`ThreadView::read`, as its posts come); the rest (pictures, selection, seen) stays
+    pub fn relink(&self, linked: Linked) {
+        *self.linked.borrow_mut() = linked;
+    }
+
     pub fn member_handle(&self, id: &str, name: &str) -> String {
-        self.linked.members.iter().find(|m| m.id == id).map(|m| m.handle.clone()).unwrap_or_else(|| name.to_string())
+        self.linked().members.iter().find(|m| m.id == id).map(|m| m.handle.clone()).unwrap_or_else(|| name.to_string())
     }
 
     /// a member's name as a post's header says it ("James Briggs"), else `fallback` (MessageViews.swift's
     /// `author.name`)
     pub fn member_name(&self, id: &str, fallback: &str) -> String {
-        self.linked.members.iter().find(|m| m.id == id && !m.name.is_empty()).map(|m| m.name.clone()).unwrap_or_else(|| fallback.to_string())
+        self.linked().members.iter().find(|m| m.id == id && !m.name.is_empty()).map(|m| m.name.clone()).unwrap_or_else(|| fallback.to_string())
     }
 
     pub fn member_is_agent(&self, id: &str) -> bool {
@@ -227,21 +239,21 @@ impl PostCtx {
     }
 
     fn member_is(&self, id: &str, kind: next_board::pb::member::Kind) -> bool {
-        self.linked.members.iter().any(|m| m.id == id && m.kind.as_known() == Some(kind))
+        self.linked().members.iter().any(|m| m.id == id && m.kind.as_known() == Some(kind))
     }
 
     /// a file's name: the thread's linked summary of it, else the file as the board has it
     pub fn file_name(&self, id: &str) -> Option<String> {
-        self.linked.files.iter().find(|f| f.id == id).map(|f| f.name.clone()).or_else(|| self.board.borrow().file(id).map(|f| f.name))
+        self.linked().files.iter().find(|f| f.id == id).map(|f| f.name.clone()).or_else(|| self.board.borrow().file(id).map(|f| f.name))
     }
 
     pub fn file_kind(&self, id: &str) -> Option<String> {
-        self.linked.files.iter().find(|f| f.id == id).map(|f| f.kind.clone())
+        self.linked().files.iter().find(|f| f.id == id).map(|f| f.kind.clone())
     }
 
     /// the task a ref names, with its title and state
-    pub fn task(&self, name_or_id: &str) -> Option<&next_board::pb::TaskSummary> {
-        self.linked.tasks.iter().find(|t| t.id == name_or_id || t.r#ref == name_or_id)
+    pub fn task(&self, name_or_id: &str) -> Option<next_board::pb::TaskSummary> {
+        self.linked().tasks.iter().find(|t| t.id == name_or_id || t.r#ref == name_or_id).cloned()
     }
 }
 
