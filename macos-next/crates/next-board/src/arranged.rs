@@ -27,21 +27,31 @@ pub enum Arranged {
     Close { spec: Map<String, Value> },
 }
 
+fn walk(node: &Value, out: &mut Vec<Map<String, Value>>) {
+    if let Some(p) = node.get("pane").and_then(Value::as_object) {
+        out.push(p.clone());
+    }
+    for c in node.pointer("/split/children").and_then(Value::as_array).into_iter().flatten() {
+        walk(c, out);
+    }
+}
+
 /// Each pane's spec in the layout, in reading order: window by window, tab by tab, depth first.
 pub fn panes(layout: &Value) -> Vec<Map<String, Value>> {
-    fn walk(node: &Value, out: &mut Vec<Map<String, Value>>) {
-        if let Some(p) = node.get("pane").and_then(Value::as_object) {
-            out.push(p.clone());
-        }
-        for c in node.pointer("/split/children").and_then(Value::as_array).into_iter().flatten() {
-            walk(c, out);
-        }
-    }
     let mut out = vec![];
     for w in layout.get("windows").and_then(Value::as_array).into_iter().flatten() {
         for t in w.get("tabs").and_then(Value::as_array).into_iter().flatten() {
             walk(&t["root"], &mut out);
         }
+    }
+    out
+}
+
+/// MB-1065: the panes of the tab Next shows and saves (`front_root`), in reading order.
+pub fn front_panes(layout: &Value) -> Vec<Map<String, Value>> {
+    let mut out = vec![];
+    if let Some(root) = front_root(layout) {
+        walk(root, &mut out);
     }
     out
 }
@@ -83,13 +93,16 @@ pub fn version(layout: &Value) -> i64 {
     }
 }
 
-/// What changed from `before` to `after`, as this Mac follows it: a pane `after` has more of than `before` (by `key`)
-/// that says who opened it opens; one it has fewer of closes. With no `before` (this launch couldn't read the layout)
-/// every pane someone opened counts as new: the app doesn't open one it already shows. Opens first in reading order,
-/// then closes.
+/// What changed from `before` to `after`, as this Mac follows it. Next shows and saves only the front tab
+/// (`front_root`), so only that tab is followed (MB-1065: other tabs' panes came back on every launch): a pane `after`'s
+/// front tab has more of than `before`'s (by `key`) that says who opened it opens; one it has fewer of closes, if the
+/// whole layout has fewer too (an agent's new tab in front closes nothing here). With no `before` (Next's launch) every
+/// pane someone opened in the front tab counts as new: the app takes a panel it shows already for it. Opens first in
+/// reading order, then closes.
 pub fn changes(before: Option<&Value>, after: &Value) -> Vec<Arranged> {
-    let was = before.map(panes).unwrap_or_default();
-    let now = panes(after);
+    let was = before.map(front_panes).unwrap_or_default();
+    let now = front_panes(after);
+    let (was_all, now_all) = (before.map(panes).unwrap_or_default(), panes(after));
     let count = |list: &[Map<String, Value>], k: &str| list.iter().filter(|s| key(s) == k).count();
     let mut out = vec![];
     let mut seen: Vec<String> = vec![];
@@ -112,7 +125,8 @@ pub fn changes(before: Option<&Value>, after: &Value) -> Vec<Arranged> {
             continue;
         }
         seen.push(k.clone());
-        for _ in 0..count(&was, &k).saturating_sub(count(&now, &k)) {
+        let fewer = count(&was, &k).saturating_sub(count(&now, &k));
+        for _ in 0..fewer.min(count(&was_all, &k).saturating_sub(count(&now_all, &k))) {
             out.push(Arranged::Close { spec: s.clone() });
         }
     }
@@ -135,7 +149,8 @@ pub fn allowed(values: &Map<String, Value>, by: &str) -> bool {
 }
 
 /// `layout` with the first pane that is `spec` (by `key`) taken out, as core's close_pane takes one (pane_agents.py
-/// `remove`): a split left with one child becomes that child. A tab that was only that pane goes, or, the window's
+/// `remove`), looking in each window's front tab first (MB-1065: the one Next shows): a split left with one child
+/// becomes that child. A tab that was only that pane goes, or, the window's
 /// only tab, is left empty (`{}`, as core makes one with nothing in it). None: no such pane.
 pub fn without(layout: &Value, spec: &Map<String, Value>) -> Option<Value> {
     let k = key(spec);
@@ -168,19 +183,18 @@ pub fn without(layout: &Value, spec: &Map<String, Value>) -> Option<Value> {
     for w in windows.iter_mut() {
         let front = w.get("tab").and_then(Value::as_u64).unwrap_or(0) as usize;
         let Some(tabs) = w.get_mut("tabs").and_then(Value::as_array_mut) else { continue };
-        for ti in 0..tabs.len() {
-            let Some(left) = take(&tabs[ti]["root"], &k) else { continue };
-            match left {
-                Some(n) => tabs[ti]["root"] = n,
-                None if tabs.len() > 1 => {
-                    tabs.remove(ti);
-                    let front = if front > ti { front - 1 } else { front.min(tabs.len() - 1) };
-                    w["tab"] = Value::from(front as u64);
-                }
-                None => tabs[ti]["root"] = Value::Object(Map::new()),
+        let order = std::iter::once(front).chain((0..tabs.len()).filter(|&t| t != front));
+        let Some((ti, left)) = order.filter(|&t| t < tabs.len()).find_map(|t| Some((t, take(&tabs[t]["root"], &k)?))) else { continue };
+        match left {
+            Some(n) => tabs[ti]["root"] = n,
+            None if tabs.len() > 1 => {
+                tabs.remove(ti);
+                let front = if front > ti { front - 1 } else { front.min(tabs.len() - 1) };
+                w["tab"] = Value::from(front as u64);
             }
-            return Some(out);
+            None => tabs[ti]["root"] = Value::Object(Map::new()),
         }
+        return Some(out);
     }
     None
 }
@@ -341,27 +355,63 @@ mod tests {
     fn an_agents_new_pane_opens_and_one_gone_closes() {
         let before = layout(3);
         let mut after = layout(4);
-        // velocity opens a second page beside the first, cairn's board goes
-        after["windows"][0]["tabs"][0]["root"]["split"]["children"][1]["split"]["children"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"pane": page("https://spacesheep.dev/@james/x")}));
-        after["windows"][0]["tabs"].as_array_mut().unwrap().pop();
+        // velocity opens a second page beside the first and closes its shell
+        let split = after["windows"][0]["tabs"][0]["root"]["split"]["children"][1]["split"]["children"].as_array_mut().unwrap();
+        split[1] = json!({"pane": page("https://spacesheep.dev/@james/x")});
         let got = changes(Some(&before), &after);
         assert_eq!(got, vec![
             Arranged::Open { spec: spec(page("https://spacesheep.dev/@james/x")), by: "velocity".into() },
-            Arranged::Close { spec: spec(json!({"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}, "opened_by": "cairn"})) },
+            Arranged::Close { spec: spec(json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/vel29", "driver": "velocity"}, "ref": "r1", "opened_by": "velocity"})) },
         ]);
+    }
+
+    /// MB-1065: Next shows and saves only the front tab, so a back tab's panes neither open nor close here.
+    #[test]
+    fn only_the_front_tab_is_followed() {
+        let before = layout(3);
+        let mut after = layout(4);
+        // cairn's board in the back tab goes, and a page joins it there
+        after["windows"][0]["tabs"][1]["root"] = json!({"pane": page("https://a.test")});
+        assert_eq!(changes(Some(&before), &after), vec![], "a back tab's changes aren't Next's");
+        // an agent moves the back tab's board into the front one: it shows now
+        let mut moved = layout(5);
+        let board = moved["windows"][0]["tabs"].as_array_mut().unwrap().pop().unwrap();
+        moved["windows"][0]["tabs"][0]["root"]["split"]["children"].as_array_mut().unwrap().push(board["root"].clone());
+        let got = changes(Some(&before), &moved);
+        assert!(matches!(got.as_slice(), [Arranged::Open { by, .. }] if by == "cairn"), "{got:?}");
+    }
+
+    /// MB-1065: an agent's new tab comes to the front (open_pane's `tab`): its page opens, and the panels of the tab that
+    /// was in front stay (they're still in the layout, and Next saves them into the new front tab).
+    #[test]
+    fn an_agents_new_tab_in_front_opens_its_page_and_closes_nothing() {
+        let before = layout(3);
+        let mut after = layout(4);
+        after["windows"][0]["tabs"].as_array_mut().unwrap().push(json!({"title": "Rust plan", "root": {"pane": page("https://b.test")}}));
+        after["windows"][0]["tab"] = json!(2);
+        assert_eq!(changes(Some(&before), &after), vec![Arranged::Open { spec: spec(page("https://b.test")), by: "velocity".into() }]);
+    }
+
+    /// MB-1065: the same page in a back tab and the front one; an agent closes the back tab's: Next's stays.
+    #[test]
+    fn a_close_in_a_back_tab_leaves_the_front_tabs_twin() {
+        let pr = page("https://github.com/pointman-ai/pointman/pull/42");
+        let mut before = layout(3);
+        before["windows"][0]["tabs"][1]["root"] = json!({"pane": pr.clone()});
+        let mut after = layout(4);
+        after["windows"][0]["tabs"][1]["root"] = json!({});
+        assert_eq!(changes(Some(&before), &after), vec![]);
     }
 
     #[test]
     fn nothing_changes_for_the_same_layout_or_a_pane_only_moved_or_scrolled() {
         assert_eq!(changes(Some(&layout(3)), &layout(4)), vec![]);
-        // set_pane: the page's anchor moves; move_pane: the board goes into the first tab
+        // set_pane: the page's anchor moves; move_pane: the shell goes beside the thread
         let mut after = layout(5);
-        after["windows"][0]["tabs"][0]["root"]["split"]["children"][1]["split"]["children"][0]["pane"]["state"] = json!({"anchor": "files"});
-        let board = after["windows"][0]["tabs"].as_array_mut().unwrap().pop().unwrap();
-        after["windows"][0]["tabs"][0]["root"]["split"]["children"].as_array_mut().unwrap().push(board["root"].clone());
+        let inner = &mut after["windows"][0]["tabs"][0]["root"]["split"]["children"];
+        inner[1]["split"]["children"][0]["pane"]["state"] = json!({"anchor": "files"});
+        let shell = inner[1]["split"]["children"].as_array_mut().unwrap().pop().unwrap();
+        inner.as_array_mut().unwrap().insert(0, shell);
         assert_eq!(changes(Some(&layout(3)), &after), vec![]);
     }
 
@@ -383,11 +433,20 @@ mod tests {
         assert_eq!(changes(Some(&two), &one), vec![Arranged::Close { spec: spec(page("https://a.test")) }]);
     }
 
+    /// At Next's launch (no layout before): what an agent added while Next was closed opens, in the front tab only
+    /// (MB-1065: cairn's board in the back tab came back on every launch).
     #[test]
-    fn with_no_layout_read_before_every_pane_someone_opened_counts_as_new() {
+    fn with_no_layout_read_before_every_pane_someone_opened_in_the_front_tab_counts_as_new() {
         let got = changes(None, &layout(3));
         let by: Vec<&str> = got.iter().map(|a| match a { Arranged::Open { by, .. } => by.as_str(), Arranged::Close { .. } => "close" }).collect();
-        assert_eq!(by, ["velocity", "velocity", "cairn"], "the thread pane says no one: not followed");
+        assert_eq!(by, ["velocity", "velocity"], "the thread pane says no one, cairn's board is in the back tab: not followed");
+        let mut back = layout(3);
+        back["windows"][0]["tab"] = json!(1);
+        assert_eq!(changes(None, &back), vec![Arranged::Open {
+            spec: spec(json!({"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}, "opened_by": "cairn"})),
+            by: "cairn".into(),
+        }], "the back tab in front: only it");
+        assert_eq!(front_panes(&json!({"version": 0})), vec![], "no layout: nothing");
     }
 
     #[test]
@@ -413,6 +472,19 @@ mod tests {
         assert_eq!(panes(&got).len(), 3);
         assert_eq!(got["version"], json!(3), "saved at the version it was read at");
         assert!(without(&got, &shell).is_none(), "not there now");
+    }
+
+    /// MB-1065: the same pane in a back tab and the front one: closing it here takes the front tab's, the one Next shows.
+    #[test]
+    fn without_takes_the_front_tabs_pane_first() {
+        let pr = page("https://github.com/pointman-ai/pointman/pull/42");
+        let mut l = layout(3);
+        l["windows"][0]["tabs"][0]["root"] = json!({"pane": pr.clone()});
+        l["windows"][0]["tabs"][1]["root"] = json!({"split": {"axis": "AXIS_H", "children": [{"pane": pr.clone()}, {"pane": {"kind": "inbox"}}]}});
+        l["windows"][0]["tab"] = json!(1);
+        let got = without(&l, &spec(pr.clone())).unwrap();
+        assert_eq!(got["windows"][0]["tabs"][1]["root"], json!({"pane": {"kind": "inbox"}}), "the front tab's");
+        assert_eq!(got["windows"][0]["tabs"][0]["root"], json!({"pane": pr}), "the back tab's stays");
     }
 
     #[test]

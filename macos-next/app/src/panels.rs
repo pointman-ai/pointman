@@ -4368,11 +4368,13 @@ impl Root {
             c.insert("pane".into(), Value::Object(spec.clone()));
         }
         // VEL-103: a panel opened for an agent's pane keeps its spec, so saving the layout to core keeps the agent's pane
-        // (layout_bridge's spec says it again while the panel still shows the same); only while saving to core is on
+        // (layout_bridge's spec says it again while the panel still shows the same); only while saving to core is on, and
+        // only while it does show the same (MB-1065: a kept agent's thread panel moved to another thread isn't theirs)
         if crate::layout_bridge::save_on()
             && !c.contains_key("pane")
             && c.get("kind").and_then(Value::as_str) != Some("pane")
             && let Some(spec) = self.arranged_spec(&key, cx)
+            && crate::layout_bridge::covers(&spec, &crate::layout_bridge::spec(Some(&c)))
         {
             c.insert("pane".into(), Value::Object(spec));
         }
@@ -4486,6 +4488,7 @@ impl Root {
         self.panels.current = saved.current;
         self.panels.sides = saved.sides.clone();
         self.show_tree(&saved.tree, &saved.focused, None, window, cx);
+        self.adopt_kept(&saved.tree, cx);
         if let Some(sides) = &saved.sides {
             self.open_kept_sides(sides, window, cx);
         }

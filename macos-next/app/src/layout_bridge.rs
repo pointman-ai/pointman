@@ -295,7 +295,7 @@ pub fn left_out(tree: &SNode) -> Vec<String> {
 }
 
 /// The panels of `tree`, in reading order.
-fn leaves(tree: &SNode, out: &mut Vec<SPanel>) {
+pub(crate) fn leaves(tree: &SNode, out: &mut Vec<SPanel>) {
     match tree {
         SNode::Leaf { panel } => out.push(panel.clone()),
         SNode::Split { first, second, .. } => {

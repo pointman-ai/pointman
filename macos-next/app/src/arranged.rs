@@ -7,7 +7,8 @@
 //! holds back what they don't allow).
 //!
 //! Which panel was opened for which pane is this window's, kept beside it (`Opened`), not saved: after a relaunch the
-//! layout core read at launch is what's there already, and nothing opens again.
+//! kept panels whose spec says an agent opened them are taken as this window's again (`adopt_kept`, MB-1065), so the
+//! launch's layout read doesn't open them twice and closing one takes it from core's layout.
 
 use std::collections::{HashMap, HashSet};
 
@@ -137,6 +138,32 @@ impl Root {
     /// device's saves keep it and core doesn't read the agent's pane as gone.
     pub(super) fn arranged_spec(&self, panel: &str, cx: &gpui::App) -> Option<Map<String, Value>> {
         cx.try_global::<Opened>()?.0.get(&self.window_id)?.iter().find(|e| e.panel == panel).map(|e| e.spec.clone())
+    }
+
+    /// MB-1065: the panels kept from before a relaunch (`tree`, as kept) that an agent opened, by their kept spec: this
+    /// window's, as if opened now. The launch's first layout read takes the one already on a pane rather than opening it
+    /// again (`open_arranged`), and closing one takes it from core's layout (`sync_arranged`), as for one opened now.
+    pub(super) fn adopt_kept(&mut self, tree: &SNode, cx: &mut gpui::App) {
+        let mut kept = vec![];
+        crate::layout_bridge::leaves(tree, &mut kept);
+        let found: Vec<Entry> = self
+            .panels
+            .tiles
+            .leaves()
+            .iter()
+            .filter_map(|t| {
+                let id = self.panels.ids.get(&t.id)?;
+                let spec = crate::layout_bridge::spec(Some(kept.iter().find(|p| &p.id == id)?.content.as_ref()?));
+                layout::opened_by(&spec)?;
+                Some(Entry { key: layout::key(&spec), panel: t.content.key()?, spec })
+            })
+            .collect();
+        let list = self.opened(cx);
+        for e in found {
+            if !list.iter().any(|o| o.panel == e.panel) {
+                list.push(e);
+            }
+        }
     }
 
     /// Every poll, with the window (main.rs): a panel an agent opened that you closed since goes from core's layout;
@@ -745,6 +772,49 @@ mod tests {
         layout::fixture_arrange(Arranged::Close { spec: second });
         sync(&root, cx);
         assert_eq!(pages(&root, cx), Vec::<String>::new());
+    }
+
+    /// MB-1065: a page panel an agent opened, kept from before a relaunch, is that agent's pane still: the launch's
+    /// layout read (every agent's pane in the front tab, as new) opens no second, and closing it takes it from core's
+    /// layout. A thread panel kept with its agent's spec is taken the same way, by its spec.
+    #[gpui::test]
+    fn panels_an_agent_opened_kept_from_before_a_relaunch_open_no_second_and_their_close_reaches_core(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
+        let (root, cx) = open(cx);
+        let other = root.read_with(cx, |r, _| {
+            let now = r.current_thread();
+            r.board.borrow().channels().into_iter().map(|c| c.id).find(|t| Some(t) != now.as_ref()).expect("another thread")
+        });
+        let page = m(json!({"kind": "page", "url": "https://spacesheep.dev/@james/plan", "opened_by": "boardsmith"}));
+        let thread = m(json!({"kind": "channel", "channel": other, "opened_by": "cairn"}));
+        let n: i64 = other.trim_start_matches("ch_").parse().unwrap();
+        let (a, b) = ("44444444-4444-4444-8444-444444444444".to_string(), "55555555-5555-4555-8555-555555555555".to_string());
+        let saved = kept::Saved {
+            tree: SNode::Split {
+                axis: kept::SAxis::H,
+                ratio: 0.5,
+                first: Box::new(SNode::Leaf { panel: SPanel { id: a.clone(), content: Some(m(json!({"kind": "thread", "thread": n, "pane": thread.clone()}))) } }),
+                second: Box::new(SNode::Leaf { panel: SPanel { id: b, content: Some(m(json!({"kind": "page", "url": "https://spacesheep.dev/@james/plan", "pane": page.clone()}))) } }),
+            },
+            focused: a,
+            layouts: vec![kept::chat()],
+            current: Some(0),
+            sides: None,
+        };
+        let file = std::env::temp_dir().join(format!("next-arranged-kept-{}.json", std::process::id()));
+        std::fs::write(&file, saved.bytes()).unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(file), window, cx)));
+        draw(cx);
+        let count = root.read_with(cx, |r, _| r.panels.count());
+        layout::fixture_arrange(Arranged::Open { spec: thread.clone(), by: "cairn".into() });
+        layout::fixture_arrange(Arranged::Open { spec: page.clone(), by: "boardsmith".into() });
+        sync(&root, cx);
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count, "nothing opens twice");
+        assert_eq!(pages(&root, cx), ["https://spacesheep.dev/@james/plan"]);
+        let tile = root.read_with(cx, |r, cx| r.page_tile(&page, cx)).map(|(t, _)| t).expect("the kept page");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.close_panel(Some(tile), window, cx)));
+        sync(&root, cx);
+        assert_eq!(layout::fixture_closed(), vec![page], "core's layout is told");
     }
 
     #[gpui::test]
