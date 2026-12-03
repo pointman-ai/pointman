@@ -97,7 +97,7 @@ def board(env) -> dict:
         ok(c.post(f"{W}/posts/{rich}/reactions", headers=who, json={"emoji": emoji}), 201)
     ok(c.post(f"{W}/posts/{first}:pin", headers=james, json={"withThread": True}))
     ok(c.post(f"{W}/follows:complete", headers=james, json={"post": {"id": first}}))
-    return {"channel": ch, "rich": rich, "asked": asked, "needs": needs, "reply": reply}
+    return {"channel": ch, "rich": rich, "asked": asked, "needs": needs, "reply": reply, "dm": secret_dm}
 
 
 @pytest.mark.both_cores
@@ -111,6 +111,11 @@ def test_the_inbox_on_both_cores(env):  # noqa: F811
     rich = next(i for i, x in enumerate(got["items"]) if x["post"]["id"] == made["rich"])
     states = {r["written"]: r["state"] for r in got["activity"][rich]["refs"]}
     assert "STATE_NO_ACCESS" in states.values(), states
+    # a mention in a DM scene isn't in: its post is in scene's inbox, its channel's card isn't in Linked
+    hidden = post(c, james, made["dm"], "@scene see this")
+    got = same(c, scene, f"{W}/inbox")
+    assert hidden in [i["post"]["id"] for i in got["items"]]
+    assert made["dm"] not in [x["id"] for x in got["linked"]["channels"]]
     # a page at a time, and since a time
     first = same(c, james, f"{W}/inbox?limit=2")
     assert len(first["items"]) == 2 and first["page"]["next"]
