@@ -189,7 +189,7 @@ class Remote:
 
     def _metadata(self, redirect_uri: str) -> OAuthClientMetadata:
         return OAuthClientMetadata(
-            client_name=f"Message Board ({self.ext.node.get('machine') or 'node'})", redirect_uris=[redirect_uri],
+            client_name=f"Pointman ({self.ext.node.get('machine') or 'node'})", redirect_uris=[redirect_uri],
             grant_types=["authorization_code", "refresh_token"], response_types=["code"],
             token_endpoint_auth_method="none", application_type="web",
             scope=" ".join(self.scopes) or None, software_id="message-board", software_version=self.version)
