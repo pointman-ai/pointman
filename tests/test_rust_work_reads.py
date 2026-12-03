@@ -222,3 +222,45 @@ def test_milestone_and_sprint_cards_in_each_case(env):  # noqa: F811
         "Empty": (False, False), "Due": (True, True), "Past": (True, False)}
     assert [s["name"] for s in linked["sprints"]] == ["Ended", "Now", "Next"]
     conn.close()
+
+
+def test_task_bodies_naming_runs_jobs_calls_and_workflows(env):  # noqa: F811
+    """A task's body naming a run, a call, a workflow, a workflow run, a job or a machine: Rust resolves each as a
+    post's words do (MB-1064), present or missing, open or done, rather than handing the list to Python."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    setup(env)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            ch = conn.execute("SELECT id FROM channels WHERE kind = 'channel' AND workspace_id = 1 ORDER BY id").fetchone()[0]
+            scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+            runs = [conn.execute("INSERT INTO agent_runs (member_id, channel_id, status, started_at) VALUES (?, ?, ?, 1) "
+                                 "RETURNING id", (scene_id, ch, st)).fetchone()[0] for st in ("running", "done")]
+            flow = conn.execute("INSERT INTO workflows (workspace_id, name, text, enabled, revision, created_at, "
+                                "updated_at) VALUES (1, 'ci', 'name = \"CI\"', 0, 1, 1, 1) RETURNING id").fetchone()[0]
+            flowruns = [conn.execute("INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, "
+                                     "updated_at) VALUES (?, 1, '{}', ?, 1, 1) RETURNING id", (flow, st)).fetchone()[0]
+                        for st in ("running", "failed")]
+            james_id = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+            mc = conn.execute("INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO "
+                              "UPDATE SET name = excluded.name RETURNING id").fetchone()[0]
+            term = conn.execute("INSERT INTO terminals (workspace_id, member_id, machine_id, kind, folder, opened_at) "
+                                "VALUES (1, ?, ?, 'shell', '~/web', 1) RETURNING id", (james_id, mc)).fetchone()[0]
+    finally:
+        conn.close()
+    body = (f"run_{runs[0]} run_{runs[1]} run_99 call_99 flow_{flow} flow_99 "
+            + " ".join(f"flowrun_{r}" for r in flowruns) + f" flowrun_99 job_99 pointman://machine/nope term_{term}")
+    got = c.post(f"{BASE}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Refs", "body": body}}},
+                 headers=james)
+    assert got.status_code == 201, got.text
+    for who in (scene, james):     # a terminal: its owner's, no one else's
+        tasks = same(c, who, "tasks", query="Refs")["tasks"]
+    refs = {r["written"]: r["state"] for t in tasks for r in t["work"].get("bodyRefs", [])}
+    assert refs[f"run_{runs[0]}"] == "STATE_OPEN" and refs[f"run_{runs[1]}"] == "STATE_DONE", refs
+    assert refs[f"flowrun_{flowruns[1]}"] == "STATE_DONE" and "flowrun_99" not in refs, refs
+    labels = {r["written"]: r.get("label") for t in tasks for r in t["work"].get("bodyRefs", [])}
+    assert refs[f"term_{term}"] == "STATE_OPEN" and labels[f"term_{term}"] == "~/web on studio", refs
+    # no card for these, only refkinds' words; a file with no trigger node doesn't parse: its row's name
+    assert labels[f"run_{runs[0]}"] == "@scene's run" and labels[f"flowrun_{flowruns[0]}"] == f"ci · run {flowruns[0]}"
+    assert labels.get("run_99") is None and not any("object" in r for t in tasks for r in t["work"].get("bodyRefs", [])
+                                                if r["written"].startswith(("run_", "flow")))
