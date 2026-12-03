@@ -4451,6 +4451,10 @@ impl Root {
         match self.panels.core_due.take() {
             Some((due, at)) if due == node && at.elapsed() >= CORE_SETTLE => {
                 if self.board.borrow_mut().save_layout(node.clone()) {
+                    let out = crate::layout_bridge::left_out(&saved.tree);
+                    if !out.is_empty() {
+                        eprintln!("pointman-next: panels saved to core without {out:?}: core's layout can't hold them (they stay here)");
+                    }
                     self.panels.core_sent = Some(node);
                 } else {
                     self.panels.core_due = Some((due, at));
