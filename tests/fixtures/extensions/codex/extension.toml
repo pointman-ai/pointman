@@ -25,6 +25,7 @@ asset = "codex-{triple}.tar.gz"
 [harness.sign_in]
 how = "codex login"
 check = ["login", "status"]
+args = ["login"]
 
 [harness.mcp]
 via = "config-file"                         # its servers in config.toml, in each agent's home

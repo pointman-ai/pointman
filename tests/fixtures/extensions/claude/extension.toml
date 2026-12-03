@@ -23,6 +23,7 @@ from = "native"                             # its own installer (claude install 
 [harness.sign_in]
 how = "claude auth login"
 check = ["auth", "status", "--json"]
+args = ["auth", "login"]
 
 [harness.mcp]
 via = "flag"
