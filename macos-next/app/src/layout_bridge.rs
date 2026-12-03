@@ -131,8 +131,13 @@ fn computed(c: &Map<String, Value>) -> Map<String, Value> {
         "profile" => return obj(json!({"kind": "profile", "handle": text(c, "handle").unwrap_or("")})),
         "item" => return obj(json!({"kind": "item", "item": text(c, "item").unwrap_or("")})),
         "attachments" => return obj(json!({"kind": "attachments", "message": format!("post_{}", int(c, "message").unwrap_or(0))})),
-        // a pane (an extension's, Next's own trace panels), or a kind for later: its spec as it is
-        _ => return c.get("pane").and_then(Value::as_object).cloned().unwrap_or_else(|| obj(json!({"kind": "channel"}))),
+        // a pane (an extension's, Next's own trace panels), or a kind for later: its spec as it is, without the pane's id
+        // (core's layout says how to open a pane, never which: VEL-229)
+        _ => {
+            let mut s = c.get("pane").and_then(Value::as_object).cloned().unwrap_or_else(|| obj(json!({"kind": "channel"})));
+            s.remove("id");
+            return s;
+        }
     }
     r
 }
@@ -249,18 +254,44 @@ fn mapped(s: &Map<String, Value>) -> Option<Map<String, Value>> {
     Some(c)
 }
 
-/// The panels' tree as core's: a leaf is a pane, a split's two halves are its children.
+/// Core's own pane kinds (panes.py's `NATIVE`). Core refuses a whole layout with any other pane (VEL-229).
+pub const CORE_KINDS: [&str; 9] = ["channel", "project", "terminal", "inbox", "asset", "page", "extensions", "traces", "trace"];
+
+/// Whether core's layout can hold this pane (panes.py's `check_tree`): one of its own kinds, or an extension's
+/// (`extension` and `open` named), and never with its id.
+pub fn core_holds(s: &Map<String, Value>) -> bool {
+    let named = |k: &str| text(s, k).is_some_and(|n| !n.is_empty() && n.len() <= 64 && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') && !n.starts_with(['_', '-']));
+    !s.contains_key("id") && (text(s, "kind").is_some_and(|k| CORE_KINDS.contains(&k)) || (named("extension") && named("open")))
+}
+
+/// The panels' tree as core's: a leaf is a pane, a split's two halves are its children. Panels core can't hold (Today,
+/// an extension's settings, the Mac app's profile, task and files panels) stay in Next's own layout, not core's; with
+/// none it can, an empty panel.
 pub fn node(tree: &SNode) -> Value {
+    held(tree).unwrap_or_else(|| json!({"pane": spec(None)}))
+}
+
+fn held(tree: &SNode) -> Option<Value> {
     match tree {
-        SNode::Leaf { panel } => json!({"pane": spec(panel.content.as_ref())}),
+        SNode::Leaf { panel } => Some(spec(panel.content.as_ref())).filter(core_holds).map(|s| json!({"pane": s})),
         SNode::Split { axis, ratio, first, second } => {
             let axis = match axis {
                 SAxis::H => "AXIS_H",
                 SAxis::V => "AXIS_V",
             };
-            json!({"split": {"axis": axis, "ratio": ratio, "children": [node(first), node(second)]}})
+            match (held(first), held(second)) {
+                (Some(a), Some(b)) => Some(json!({"split": {"axis": axis, "ratio": ratio, "children": [a, b]}})),
+                (a, b) => a.or(b),
+            }
         }
     }
+}
+
+/// The kinds of the panels `node` leaves out of core's layout, for the log (never what's in them).
+pub fn left_out(tree: &SNode) -> Vec<String> {
+    let mut all = vec![];
+    leaves(tree, &mut all);
+    all.iter().map(|p| spec(p.content.as_ref())).filter(|s| !core_holds(s)).map(|s| kind_of(&s).to_string()).collect()
 }
 
 /// The panels of `tree`, in reading order.
@@ -379,6 +410,61 @@ mod tests {
         }
         assert_eq!(Value::Object(spec(None)), json!({"kind": "channel"}), "an empty panel asks what goes here");
         assert_eq!(content(&m(json!({"kind": "channel"}))), None);
+    }
+
+    /// VEL-229: a window with every panel Next keeps goes to core as a layout core's check takes (core's kinds, as
+    /// panes.py has them; an extension's pane without its id), the rest staying here. Today beside a channel was
+    /// refused whole, so nothing saved from 1 Dec.
+    #[test]
+    fn every_panel_kind_goes_to_core_as_a_layout_it_takes() {
+        use crate::kept::What;
+        let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/messageboard/server/panes.py")).unwrap();
+        let native = py.lines().find_map(|l| l.strip_prefix("NATIVE = (")).expect("panes.py's NATIVE");
+        let native: Vec<&str> = native.trim_end_matches(')').split(',').map(|k| k.trim().trim_matches('"')).collect();
+        assert_eq!(native, CORE_KINDS, "core's own kinds, as panes.py says them");
+
+        let pane = m(json!({"extension": "linear", "open": "board", "target": {}, "id": "pane_2"}));
+        let whats = [
+            What::Thread(Some("ch_40".into())), What::Side("ch_40".into(), "post_7".into()), What::Project(Some("VEL".into())), What::Project(None),
+            What::Roadmap, What::Workflows, What::Today, What::Pinned, What::Machines, What::Telemetry, What::Rota(None), What::Inbox,
+            What::NeedsYou, What::Extensions(None), What::Traces, What::Trace("ch_40".into()), What::Terminal(None),
+            What::Page(m(json!({"kind": "page", "url": "https://a.test/"}))), What::Pane(pane, Some(40)), What::Settings("ambient".into()),
+        ];
+        let mut contents: Vec<Option<Map<String, Value>>> = whats.iter().map(crate::kept::content).collect();
+        // the Mac app's own panels, kept as it wrote them
+        contents.extend([json!({"kind": "profile", "handle": "velocity"}), json!({"kind": "item", "item": "VEL-229"}), json!({"kind": "attachments", "message": 7})].map(|c| Some(m(c))));
+        let tree = contents.into_iter().enumerate().fold(None, |t: Option<SNode>, (i, content)| {
+            let l = SNode::Leaf { panel: SPanel { id: format!("p{i}"), content } };
+            Some(match t {
+                None => l,
+                Some(t) => SNode::Split { axis: SAxis::H, ratio: 0.5, first: Box::new(t), second: Box::new(l) },
+            })
+        });
+        let tree = tree.unwrap();
+        let core = node(&tree);
+        let mut panes = vec![];
+        fn walk(n: &Value, out: &mut Vec<Map<String, Value>>) {
+            match n.get("pane").and_then(Value::as_object) {
+                Some(p) => out.push(p.clone()),
+                None => n["split"]["children"].as_array().unwrap().iter().for_each(|c| walk(c, out)),
+            }
+        }
+        walk(&core, &mut panes);
+        for p in &panes {
+            assert!(core_holds(p), "core takes {p:?}");
+        }
+        assert!(panes.iter().any(|p| p.get("extension") == Some(&json!("linear")) && !p.contains_key("id")), "an extension's pane goes, without its id");
+        assert_eq!(left_out(&tree), ["next.today", "next.settings", "profile", "item", "attachments"], "Next's own panels and the Mac app's stay here");
+
+        // James's window: a channel beside Today
+        let window = SNode::Split {
+            axis: SAxis::H,
+            ratio: 0.7743,
+            first: Box::new(leaf("A", json!({"kind": "thread", "thread": 2604}))),
+            second: Box::new(leaf("B", json!({"kind": "pane", "pane": {"kind": "next.today"}}))),
+        };
+        assert_eq!(node(&window), json!({"pane": {"kind": "channel", "channel": "ch_2604"}}));
+        assert_eq!(node(&leaf("B", json!({"kind": "pane", "pane": {"kind": "next.today"}}))), json!({"pane": {"kind": "channel"}}), "nothing core holds: an empty panel");
     }
 
     #[test]
