@@ -548,7 +548,15 @@ pub fn now() -> f64 {
 /// Seconds since the epoch as a Timestamp's JSON, cut to milliseconds as Python's /v1 cuts them (common.py iso):
 /// `2026-12-01T01:58:27.424Z`, or no fraction when it's a whole second.
 pub fn stamp(t: f64) -> String {
-    let ms = ((t * 1e6).round() as i64).div_euclid(1000);
+    // as Python's datetime.fromtimestamp: whole seconds and the fraction apart, the fraction's microseconds rounded
+    // half to even, then cut to milliseconds (`(t * 1e6).round()` rounded the product, 1 ms off now and then)
+    let (mut secs, mut us) = (t.trunc() as i64, (t.fract() * 1e6).round_ties_even() as i64);
+    if us >= 1_000_000 {
+        (secs, us) = (secs + 1, us - 1_000_000);
+    } else if us < 0 {
+        (secs, us) = (secs - 1, us + 1_000_000);
+    }
+    let ms = secs * 1000 + us.div_euclid(1000);
     let (secs, ms) = (ms.div_euclid(1000), ms.rem_euclid(1000));
     let (days, day) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // the civil date of a day count (Howard Hinnant's days_from_civil, backwards)
@@ -1233,6 +1241,10 @@ mod tests {
         assert_eq!(stamp(0.0), "1970-01-01T00:00:00Z");
         assert_eq!(stamp(1_764_554_307.424_9), "2025-12-01T01:58:27.424Z");
         assert_eq!(stamp(951_782_400.5), "2000-02-29T00:00:00.500Z");
+        // a fraction a hair under the next millisecond: Python's microseconds are 934_999, so .934
+        assert_eq!(stamp(1_796_333_815.934_999_5), "2026-12-03T21:36:55.934Z");
+        assert_eq!(stamp(1_796_997_874.063_999_4), "2026-12-11T14:04:34.063Z");
+        assert_eq!(stamp(-0.25), "1969-12-31T23:59:59.750Z");
     }
 
     #[test]
