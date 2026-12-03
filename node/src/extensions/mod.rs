@@ -176,6 +176,19 @@ fn bare_result(kind: &str, result: Value) -> Value {
     result
 }
 
+/// A job's result once its main output is posted: the extension's own answer (a PDF's text, its counts), with
+/// core's answer to the post on top (`asset_id`, `version_id`, `number`, `deduped`, `message_id`). Core's alone
+/// when the extension's isn't an object.
+fn with_published(result: Value, published: Value) -> Value {
+    match (result, published) {
+        (Value::Object(mut own), Value::Object(post)) => {
+            own.extend(post);
+            Value::Object(own)
+        }
+        (_, published) => published,
+    }
+}
+
 /// The apps' kinds from the Python node's Resolve thread (it took both spellings), each taken by the
 /// command it names.
 const OLD_KINDS: &[(&str, &str)] = &[("resolve_render", "resolve.render"), ("resolve_still", "resolve.still")];
@@ -2119,7 +2132,7 @@ impl Extensions {
                 let mains: Vec<&host::Output> = done.outputs.iter().filter(|o| o.is_main()).collect();
                 if !mains.is_empty() {
                     match self.publish_outputs(&host, cmd, &done).await {
-                        Ok(Some(published)) => result = published,
+                        Ok(Some(published)) => result = with_published(result, published),
                         Ok(None) => {}
                         Err(e) => {
                             return Outcome {
@@ -4908,6 +4921,13 @@ for line in sys.stdin:
         assert_eq!(bare_result("publish", echo.clone()), echo);
         assert_eq!(bare_result("publish", json!({"number": "two"})), json!({"number": "two"}));
         assert_eq!(bare_result("rota.status", json!({"week": 43})), json!({"week": 43}));
+        // a command that posts a file keeps its own answer, core's post on top
+        let post = json!({"asset_id": 8661, "number": 1, "message_id": null});
+        assert_eq!(
+            with_published(json!({"text": "Posted 1", "files": [{"content": "Invoice"}], "number": 3}), post.clone()),
+            json!({"text": "Posted 1", "files": [{"content": "Invoice"}], "asset_id": 8661, "number": 1, "message_id": null})
+        );
+        assert_eq!(with_published(Value::Null, post.clone()), post);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
