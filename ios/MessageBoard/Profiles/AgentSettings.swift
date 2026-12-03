@@ -417,6 +417,7 @@ enum AgentExtensions {
         switch e.kind {
         case "mcp": "MCP server"
         case "behaviour": "Behaviour"
+        case "configuration": "Configuration"
         default: "Extension"
         }
     }
@@ -426,7 +427,7 @@ enum AgentExtensions {
     }
 
     private static func sorted(_ list: [BoardV1.Extension]) -> [BoardV1.Extension] {
-        func rank(_ e: BoardV1.Extension) -> Int { e.kind == "mcp" ? 0 : e.kind == "behaviour" ? 1 : 2 }
+        func rank(_ e: BoardV1.Extension) -> Int { e.kind == "mcp" ? 0 : e.kind == "behaviour" || e.kind == "configuration" ? 1 : 2 }
         return list.sorted { (rank($0), $0.name.lowercased()) < (rank($1), $1.name.lowercased()) }
     }
 }

@@ -1043,7 +1043,7 @@ extension Marketplace {
     /// An installed one's marketplace page: its repo's owner and its id (one from core's own, pointman-ai's); none for
     /// an MCP server made here or a harness.
     static func path(of e: BoardV1.Extension) -> String? {
-        guard e.kind == nil || e.kind == "extension" || e.kind == "behaviour" || e.kind == "profile" else { return nil }
+        guard e.kind == nil || e.kind == "extension" || e.kind == "behaviour" || e.kind == "configuration" || e.kind == "profile" else { return nil }
         let repo = e.source?.repo
         let owner = repo?.split(separator: "/").first.map(String.init) ?? "pointman-ai"
         return "\(owner)/\(e.id)"
@@ -1052,7 +1052,7 @@ extension Marketplace {
     /// The publisher whose cards would have an installed one's: its repo's owner (pointman-ai for core's own and the
     /// harnesses); none for an MCP server made here, which the index can't have.
     static func publisher(of e: BoardV1.Extension) -> String? {
-        guard ["extension", "behaviour", "profile", "harness"].contains(e.kind ?? "extension") else { return nil }
+        guard ["extension", "behaviour", "configuration", "profile", "harness"].contains(e.kind ?? "extension") else { return nil }
         return e.source?.repo?.split(separator: "/").first.map(String.init) ?? "pointman-ai"
     }
 

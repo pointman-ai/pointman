@@ -255,7 +255,7 @@ enum ExtensionList {
 
     /// The kinds this app knows how to show and change. `kind` is open (loupe, channel 10873 [11045]): a newer core
     /// may send another, which shows as a plain row, its name and that a newer app manages it.
-    static let knownKinds: Set<String> = ["extension", "behaviour", "mcp", "harness", "profile"]
+    static let knownKinds: Set<String> = ["extension", "behaviour", "configuration", "mcp", "harness", "profile"]
     static func isKnown(_ e: BoardV1.Extension) -> Bool { knownKinds.contains(e.kind ?? "extension") }
 
     /// A harness agents run on (Claude Code, Codex CLI, Gemini CLI: James, channel 10399 [10869]).

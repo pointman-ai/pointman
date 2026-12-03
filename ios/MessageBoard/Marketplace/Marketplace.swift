@@ -37,7 +37,7 @@ enum Marketplace {
     /// The kinds Browse's chips filter by, with their words: what an extension is (`kind`), then what it offers
     /// (`kinds`). The `kind` filter matches either.
     static let kinds: [(id: String, label: String)] = [
-        ("pane", "Panes"), ("mcp", "MCP servers"), ("behavior", "Behaviours"), ("harness", "Harnesses"),
+        ("pane", "Panes"), ("mcp", "MCP servers"), ("behavior", "Behaviours"), ("configuration", "Configuration"), ("harness", "Harnesses"),
         ("commands", "Commands"), ("video", "Video"), ("board", "Boards"), ("today", "Today"), ("links", "Links"),
         ("process", "Processes"), ("core", "In core"), ("profile", "Profiles"),
     ]
@@ -422,7 +422,7 @@ enum Marketplace {
         (list ?? []).first { e in
             guard e.id == card.id else { return false }
             switch e.kind ?? "extension" {
-            case "extension", "behaviour", "profile": return true
+            case "extension", "behaviour", "configuration", "profile": return true
             case "harness": return card.kind == "harness"
             default: return false
             }

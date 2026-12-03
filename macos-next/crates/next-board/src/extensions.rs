@@ -16,6 +16,7 @@ pub fn kind_word(e: &Extension) -> &'static str {
         Some(KIND_HARNESS) => HARNESS.0,
         Some(KIND_BEHAVIOUR) => "Behaviour",
         Some(KIND_PROFILE) => "Agent profile",
+        Some(KIND_CONFIGURATION) => "Configuration",
         _ => "Extension",
     }
 }
@@ -117,10 +118,11 @@ pub fn installed(e: &Extension) -> bool {
 }
 
 /// The kinds the manager filters by, with their words (Marketplace.kinds): what an extension is, then what it offers.
-pub const KINDS: [(&str, &str); 9] = [
+pub const KINDS: [(&str, &str); 10] = [
     ("pane", "Panes"),
     ("mcp", "MCP servers"),
     ("behavior", "Behaviours"),
+    ("configuration", "Configuration"),
     ("harness", HARNESS.1),
     ("commands", "Commands"),
     ("video", "Video"),
@@ -138,6 +140,7 @@ pub fn is_kind(e: &Extension, kind: &str) -> bool {
         "pane" => !e.panes.is_empty(),
         "mcp" => e.kind == KIND_MCP || e.mcp_server.is_set(),
         "behavior" => e.kind == KIND_BEHAVIOUR,
+        "configuration" => e.kind == KIND_CONFIGURATION,
         "harness" => e.kind == KIND_HARNESS,
         "commands" => !e.commands.is_empty(),
         "video" => format(FORMAT_VIDEO),
@@ -537,5 +540,15 @@ mod tests {
     fn the_word_for_a_harness_is_said_once() {
         let e = ext(json!({"id": "demo", "kind": "KIND_HARNESS"}));
         assert_eq!(kind_word(&e), HARNESS.0);
+    }
+
+    #[test]
+    fn a_configuration_is_its_own_kind_and_keeps_its_settings_page() {
+        let e = ext(json!({"id": "ambient", "name": "Ambient", "kind": "KIND_CONFIGURATION", "state": "STATE_READY",
+                           "nodes": [on("mac-m4", "installed", "0.2.0")], "settingsPage": {"keys": ["movie"]}}));
+        assert_eq!((kind_word(&e), place(&e).as_str()), ("Configuration", "On mac-m4"), "where it's installed, not which agents have it");
+        assert!(is_kind(&e, "configuration") && !is_kind(&e, "behavior") && KINDS.iter().any(|k| k.0 == "configuration"));
+        let got: Vec<(String, bool)> = menu_panes(std::slice::from_ref(&e)).into_iter().map(|p| (p.title, p.settings)).collect();
+        assert_eq!(got, [("Ambient".to_string(), true)]);
     }
 }

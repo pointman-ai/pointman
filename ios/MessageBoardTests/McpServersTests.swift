@@ -819,6 +819,17 @@ final class ExtensionKindsTests: XCTestCase {
 
     private func extensions(_ json: String = list) throws -> [BoardV1.Extension] { try AgentProfilesTests.extensions(json) }
 
+    /// A configuration (Ambient): only settings and a Settings page. A known kind, ranked and named beside behaviours.
+    func testAConfigurationIsAKnownKind() throws {
+        let list = try extensions("""
+        {"extensions": [{"id": "ambient", "name": "Ambient", "version": "0.2.0", "kind": "KIND_CONFIGURATION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY"}]}
+        """)
+        XCTAssertEqual(list[0].kind, "configuration")
+        XCTAssertTrue(ExtensionList.isKnown(list[0]))
+        XCTAssertEqual(AgentExtensions.kind(list[0]), "Configuration")
+        XCTAssertEqual(Marketplace.path(of: list[0]), "pointman-ai/ambient")
+    }
+
     func testAKindThisAppDoesntKnowDecodesAndTheRestShow() throws {
         let list = try extensions()
         XCTAssertEqual(list.map(\.id), ["linear", "warp", "codex", "gemini", "karpathy"], "every entry decodes")

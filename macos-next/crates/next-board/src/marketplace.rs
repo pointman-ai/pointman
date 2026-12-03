@@ -69,6 +69,7 @@ impl Card {
             "harness" => HARNESS.0,
             "behavior" | "behaviour" => "Behaviour",
             "profile" => "Agent profile",
+            "configuration" => "Configuration",
             _ => "Extension",
         }
     }
@@ -90,6 +91,7 @@ impl Card {
             "harness" => "KIND_HARNESS",
             "behavior" | "behaviour" => "KIND_BEHAVIOUR",
             "profile" => "KIND_PROFILE",
+            "configuration" => "KIND_CONFIGURATION",
             // an MCP server here is one made in this workspace (mcp_writes::is_server)
             _ => "KIND_EXTENSION",
         };
@@ -280,6 +282,7 @@ pub fn can(d: &Detail) -> Vec<Can> {
     let runs = match c.kind.as_str() {
         "process" => "Runs on your machines' nodes".to_string(),
         "behavior" | "behaviour" => "Guidance for agents: no program runs".into(),
+        "configuration" => "Settings for your apps: no program runs".into(),
         "mcp" => "An MCP server for agents".into(),
         "harness" => format!("A {} agents run on", HARNESS.0.to_lowercase()),
         "core" => "Runs in core, so it works with every machine off".into(),
@@ -510,5 +513,15 @@ mod tests {
         let e = |kind: &str| -> Vec<Extension> { vec![serde_json::from_value(json!({"id": "deck", "kind": kind})).unwrap()] };
         assert!(record(&c, &e("KIND_MCP")).is_none() && record(&c, &e("KIND_HARNESS")).is_none());
         assert!(record(&c, &e("KIND_EXTENSION")).is_some() && record(&c, &e("KIND_PROFILE")).is_some());
+        assert!(record(&c, &e("KIND_CONFIGURATION")).is_some());
+    }
+
+    #[test]
+    fn a_configuration_card_says_no_program_runs() {
+        let c = card(json!({"id": "ambient", "publisher": "pointman-ai", "kind": "configuration", "tier": "official"}));
+        assert_eq!(c.kind_word(), "Configuration");
+        assert_eq!(c.extension().kind.as_known(), Some(pb::extension::Kind::KIND_CONFIGURATION));
+        let d = Detail { card: c, ..Default::default() };
+        assert_eq!(can(&d)[1].title, "Settings for your apps: no program runs");
     }
 }

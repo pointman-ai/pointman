@@ -137,6 +137,7 @@ impl Filter {
                 "pane" => "square.on.square",
                 "mcp" => "point.3.connected.trianglepath.dotted",
                 "behavior" => "text.book.closed",
+                "configuration" => "slider.horizontal.3",
                 "harness" => "apple.terminal",
                 "commands" => "command",
                 "video" => "play.rectangle",

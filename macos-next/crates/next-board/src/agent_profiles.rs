@@ -212,7 +212,7 @@ fn sorted(mut list: Vec<Extension>) -> Vec<Extension> {
     use pb::extension::Kind::*;
     let rank = |e: &Extension| match e.kind.as_known() {
         Some(KIND_MCP) => 0,
-        Some(KIND_BEHAVIOUR) => 1,
+        Some(KIND_BEHAVIOUR | KIND_CONFIGURATION) => 1,
         _ => 2,
     };
     list.sort_by_key(|e| (rank(e), e.name.to_lowercase()));
@@ -241,6 +241,7 @@ pub fn kind_words(e: &Extension) -> &'static str {
     match e.kind.as_known() {
         Some(KIND_MCP) => "MCP server",
         Some(KIND_BEHAVIOUR) => "Behaviour",
+        Some(KIND_CONFIGURATION) => "Configuration",
         _ => "Extension",
     }
 }
