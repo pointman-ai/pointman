@@ -1,6 +1,8 @@
 """An app's first screen in one answer (v1/launch.py; thread 7376, spec 4): each part as its own route
 answers it, `only` and `since`, a part that fails, and that it stays quick as the board grows."""
 
+import pytest
+
 import time
 from datetime import datetime, timezone
 
@@ -64,6 +66,7 @@ def without(d: dict, *keys) -> dict:
     return {k: v for k, v in d.items() if k not in keys}
 
 
+@pytest.mark.both_cores
 def test_each_part_is_its_own_routes_answer(env):
     c, james = env["client"], env["james"]
     s = seeded(env)
@@ -101,6 +104,7 @@ def test_each_part_is_its_own_routes_answer(env):
     assert out["projects"]["projects"][0]["key"] == "MB"
 
 
+@pytest.mark.both_cores
 def test_only_some_parts(env):
     c, james = env["client"], env["james"]
     seeded(env)
@@ -112,6 +116,7 @@ def test_only_some_parts(env):
     assert c.get(f"{BASE}/launch", params={"since": "yesterday"}, headers=james).status_code == 400
 
 
+@pytest.mark.both_cores
 def test_since_sets_runs_inbox_and_closed(env):
     """iolaunch, [7500]: Today keeps runs and results since the app's midnight, and the tasks closed since."""
     c, james, scene = env["client"], env["james"], env["scene"]
@@ -170,6 +175,7 @@ def test_a_part_that_fails_is_null_and_named(env, monkeypatch):
     assert node["me"]["me"]["handle"] == "mac" and not node.get("channels", {}).get("channels")  # (it's in none)
 
 
+@pytest.mark.both_cores
 def test_it_stays_quick_as_the_board_grows(env):
     """The whole first screen in a few dozen statements, and no more for a bigger board: no part reads
     a row at a time."""
