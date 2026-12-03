@@ -921,7 +921,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     continue
                 if isinstance(msg, dict) and msg.get("t") == "update":
                     # what it takes changed (an extension started or stopped), without reconnecting
-                    had = (node.extensions, node.harnesses)
+                    had = (node.extensions, node.harnesses, node.kinds)
                     if "kinds" in msg:
                         node.kinds = _kinds(msg.get("kinds"))
                     if "extensions" in msg:
@@ -930,7 +930,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                         node.harnesses = _harnesses(msg.get("harnesses"))
                     if _settings(node, msg):                 # its node.toml or keep-awake changed (MB-782)
                         await settings_said(node)
-                    if (node.extensions, node.harnesses) != had:
+                    if (node.extensions, node.harnesses, node.kinds) != had:
                         await copied(node_streams.changed, node)
                     nodes_changed(node.workspace_id)
                     poke.set()

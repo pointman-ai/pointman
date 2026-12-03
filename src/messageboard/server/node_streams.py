@@ -21,17 +21,17 @@ CORE = env("CORE_ID") or socket.gethostname()
 def said(conn, node) -> None:
     """A node's hello."""
     conn.execute("""INSERT INTO node_streams (core, conn_id, token_name, machine, bound, workspace_id, extensions,
-                                              harnesses, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                              harnesses, since, kinds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (core, conn_id) DO NOTHING""",
                  (CORE, node.conn_id, node.token_name, node.machine, int(node.bound), node.workspace_id,
-                  json.dumps(node.extensions), json.dumps(node.harnesses), node.since))
+                  json.dumps(node.extensions), json.dumps(node.harnesses), node.since, json.dumps(node.kinds)))
 
 
 def changed(conn, node) -> None:
-    """An update that changed what it runs or has: its row only, so one that lands after its close (the stream
-    cancelled while its thread ran) never brings the row back."""
-    conn.execute("UPDATE node_streams SET extensions = ?, harnesses = ? WHERE core = ? AND conn_id = ?",
-                 (json.dumps(node.extensions), json.dumps(node.harnesses), CORE, node.conn_id))
+    """An update that changed what it runs, has or takes: its row only, so one that lands after its close (the
+    stream cancelled while its thread ran) never brings the row back."""
+    conn.execute("UPDATE node_streams SET extensions = ?, harnesses = ?, kinds = ? WHERE core = ? AND conn_id = ?",
+                 (json.dumps(node.extensions), json.dumps(node.harnesses), json.dumps(node.kinds), CORE, node.conn_id))
 
 
 def gone(conn, conn_id: str) -> None:

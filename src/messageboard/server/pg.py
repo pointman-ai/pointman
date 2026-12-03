@@ -3795,6 +3795,8 @@ CREATE TABLE IF NOT EXISTS node_streams (
     since double precision NOT NULL,
     PRIMARY KEY (core, conn_id)
 );
+-- the request kinds it takes (its pane.open decides Today's extension sections): a row from before it reads as none
+ALTER TABLE node_streams ADD COLUMN IF NOT EXISTS kinds text NOT NULL DEFAULT '[]';
 
 -- the change feed (db.changes): a commit that changed any table wakes the long polls (NOTIFY is sent
 -- at commit, once per transaction); SQLite's PRAGMA data_version does this there
