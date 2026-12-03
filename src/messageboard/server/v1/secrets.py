@@ -20,6 +20,7 @@ import binascii
 import re
 import sqlite3
 import time
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -628,6 +629,31 @@ def check_sign_in(h: str, w: Workspace, p, c: sqlite3.Connection) -> None:
     if not (sign_ins.waiting_for(c, h, p.member_id, w.id) or oauth.waiting_for(c, h, p.member_id)):
         raise ApiError(404, "not_found", "You can't open this sign-in link. It may be someone else's, or used, or "
                                          "expired. Start your own sign-in from Pointman.")
+
+
+def open_sign_in(h: str, w: Workspace, p, c: sqlite3.Connection) -> tuple[str, str | None]:
+    """A one-time key for one of the caller's own waiting sign-ins (MB-1051), for its go link opened in their own
+    browser: the same 404 as CheckSignIn for any other. And the address its callback comes to (the provider page's
+    redirect_uri), so go's cookie is set where the callback reads it; None through Pointman's shared client, whose
+    callback sends the browser on to this core's own address."""
+    check_sign_in(h, w, p, c)
+    back = parse_qs(urlsplit(sign_ins.page(c, h) or oauth.page(c, h) or "").query).get("redirect_uri", [""])[0]
+    ours = back.endswith("/oauth/callback") and urlsplit(back).scheme in ("https", "http")
+    return finishes.open_key(h), back.removesuffix("/oauth/callback") if ours else None
+
+
+def finish_in_browser(c: sqlite3.Connection, held: finishes.Held) -> dict:
+    """A sign-in that came back to the browser its go key was used in (MB-1051), finished as its own person, inside the
+    caller's transaction: what FinishSignIn does, with no one else to refuse. {job, extension, label, machine, agent}"""
+    if held.kind == finishes.ACCOUNT:
+        s = sign_ins.row(c, held.key)
+        rid, refused = sign_ins.finish(c, s, held.code, s["member_id"])
+        if refused:
+            raise sign_ins.SignInError(409, refused)
+        return {"job": rid, "extension": s["ext"], "label": s["label"] or None, "machine": s["machine"], "agent": None}
+    got = oauth.finish(c, held.key, held.code, held.iss, oauth.person_id(c, held.key))
+    return {"job": got["request_id"], "extension": got["extension"], "label": None, "machine": got["machine"],
+            "agent": got.get("agent")}
 
 
 def finished_sign_in(c: sqlite3.Connection, rid: int, sid: int | None) -> ExtensionSignInOut:

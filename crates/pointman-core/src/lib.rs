@@ -7,6 +7,7 @@
 
 pub mod agents;
 pub mod at_work;
+pub mod attention;
 pub mod auditlog;
 pub mod auth;
 pub mod channels;
@@ -27,6 +28,7 @@ pub mod machines;
 pub mod me;
 pub mod members;
 pub mod panes;
+pub mod posts;
 pub mod projects;
 pub mod py;
 mod python;
@@ -135,6 +137,10 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
     ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
     ("TaskService", "ListTasks", |c, r| Box::pin(tasks::list_tasks(c, r))),
+    // batch 3: attention (attention.rs, posts.rs)
+    ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
+    ("NeedsYouService", "ListNeedsYou", |c, r| Box::pin(attention::list_needs_you(c, r))),
+    ("NeedsYouService", "ListAsked", |c, r| Box::pin(attention::list_asked(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
     ("LaunchService", "GetLaunch", launch::get_launch),
 ];
@@ -385,6 +391,29 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("item_refs", &["until"]),
     ("sprints", &["id", "workspace_id", "name"]),
     ("milestones", &["id", "workspace_id", "slug"]),
+    // batch 3: attention
+    (
+        "messages",
+        &["kind", "edited_at", "item_id", "machine_id", "in_thread", "reply_to", "also_in_channel", "reply_count"],
+    ),
+    ("messages", &["last_reply_at", "last_reply_id"]),
+    ("members", &["inbox_cursor"]),
+    ("post_blocks", &["id", "message_id", "parent_id", "slot", "position", "body"]),
+    ("reactions", &["message_id", "member_id", "emoji", "created_at"]),
+    ("mentions", &["message_id", "member_id"]),
+    ("thread_follows", &["member_id", "post_id", "last_read_id", "done_at", "followed_at"]),
+    ("post_pins", &["member_id", "post_id", "with_thread"]),
+    ("post_tasks", &["post_id", "item_id", "at"]),
+    ("post_links", &["post_id", "url", "at"]),
+    ("call_posts", &["post_id", "call_id"]),
+    ("questions", &["id", "message_id", "machine_id", "pane", "kind", "text", "options", "state", "answer"]),
+    ("questions", &["answered_by", "answered_at"]),
+    ("permission_requests", &["id", "message_id", "asked_by", "machine_id", "rule", "list", "file", "why", "state"]),
+    ("permission_requests", &["decided_by", "device", "result"]),
+    ("requests", &["id", "workspace_id", "kind", "status", "created_by"]),
+    ("needs_you_done", &["member_id", "message_id"]),
+    ("agent_runs", &["trigger_message_id", "started_at"]),
+    ("members", &["wake_machine_id", "spawned_machine_id"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
 ];
@@ -833,6 +862,10 @@ async fn endpoint(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
+    // a node reading its owner's Needs you (`Pointman-Reads-As: owner`) is Python's: its read is kept in the audit
+    if headers.contains_key("pointman-reads-as") && route.input == "pointman.v1.ListNeedsYouRequest" && !signed {
+        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+    }
     // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
     let json = headers
         .get("content-type")

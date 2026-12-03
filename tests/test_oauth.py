@@ -492,3 +492,24 @@ def test_a_sign_in_starts_on_one_of_its_nodes(two, conn, monkeypatch):
     r = c.patch(f"{WS}/mcp-servers/notion", headers=app, json={"updateMask": "scope", "changes": {"scope": {}}})
     assert r.status_code == 200 and r.json()["mcpServer"]["scope"] == {}, r.text
     assert on() == (409, "notion is on no machine: give it nodes first")
+
+
+def test_an_mcp_sign_in_opened_in_your_own_browser_finishes_there(node):
+    # MB-1051: an MCP server's sign-in opened in James's own browser with OpenSignIn's key comes back to a page that
+    # says it's done, once the node has the tokens; no app finishes it
+    c, up, studio = node["c"], node["up"], node["studio"]
+    app = app_token(node["data"], "james", "iPhone")
+    link = urlparse(studio.mcp.start(studio, "james", started_by="scene"))
+    h = link.path.rsplit("/", 1)[1]
+    url = urlparse(c.post(f"{WS}/signIns:open", json={"hash": h}, headers=app).json()["url"])
+    assert url.netloc == link.netloc        # the node's go link's address: the callback's, where the cookie must be
+    to = c.get(f"{url.path}?{url.query}", follow_redirects=False)
+    assert to.status_code == 302 and to.headers["location"].startswith(f"{up.base}/oauth/authorize?")
+    cookie = to.headers["set-cookie"].split(";", 1)[0]
+    back = urlparse(httpx.get(to.headers["location"], follow_redirects=False).headers["location"])
+    page = c.get("/oauth/callback", params=parse_qs(back.query), headers={"Cookie": cookie}, follow_redirects=False)
+    assert page.status_code == 200 and "Pointman is signed in to" in page.text, page.text
+    assert "scene can use" in page.text and "@scene" not in page.text and "on studio" in page.text
+    assert studio.mcp.load(studio, "james")["access_token"] in up.access
+    stored = everything_stored(node["data"])
+    assert cookie.split("=", 1)[1] not in stored and url.query[2:] not in stored

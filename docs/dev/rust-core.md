@@ -87,6 +87,12 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
+- **A node reading its owner's Needs you** (`Pointman-Reads-As: owner`) goes to Python, as its records and events do:
+  Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou for everyone else.
+- A call whose posts Rust draws (posts.rs) goes to Python when one has what Rust doesn't draw: a ref to a workflow, a
+  workflow run, a pane, a terminal, a milestone, a sprint or a Needs-you record; a board address kept as a link, or a
+  link that isn't https; a meta, block row or question's options that aren't what Python writes; a drawn record's
+  value that isn't text. Needs you goes there too for a run whose machine's node was never seen.
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
@@ -130,8 +136,8 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   Python keeps a whole number's digits where Rust reads a float.
 - A theme that isn't TOML gets the same line, in toml_edit's words rather than tomllib's.
 - A settings change's keys are kept in the order sent; Python's come out of a protobuf map in its own order.
-- A time Python writes from a float (a run event's `at`) can carry float noise in its nanoseconds (`.798000128Z`),
-  where Rust writes the milliseconds (`.798Z`): the same instant.
+- A time Python writes from a float (a run event's `at`, a Linked post's `createdAt`) can carry float noise in its
+  nanoseconds (`.798000128Z`), where Rust writes the milliseconds (`.798Z`): the same instant.
 - Each core keeps its own rate limits, so a call Rust answers gets its own bucket beside Python's.
 - An app's or node's /v1 call over the stream follows rust-calls too (`typed/rust.py` `relay`, MB-1027): it goes to
   the Rust core as Caddy would send it over HTTPS, with its own token and no X-MB-As, and the stream's log line names

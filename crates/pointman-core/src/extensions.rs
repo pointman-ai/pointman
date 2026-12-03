@@ -130,6 +130,12 @@ pub async fn manifests(call: &Call, ws: i64) -> Result<BTreeMap<String, Manifest
     Ok(found)
 }
 
+/// The extensions a reference names that are there (refkinds.py `load` "extension"): the workspace's catalogue
+/// and the services core runs.
+pub async fn known(call: &Call, ws: i64) -> Result<BTreeSet<String>, ApiError> {
+    Ok(catalogue(call, ws).await?.into_keys().chain(services().keys().cloned()).collect())
+}
+
 /// The machines whose node says this extension is running now (ext_commands.py `machines_running` over `states`):
 /// its heartbeat in the last two minutes, then its stream, which hears first. Running on either is running.
 pub async fn machines_running(call: &Call, ext: &str) -> Result<Vec<String>, ApiError> {

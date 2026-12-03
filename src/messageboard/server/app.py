@@ -27,7 +27,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.routing import APIRoute
-from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, RedirectResponse,
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
                                StreamingResponse)
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.routing import Mount
@@ -36,8 +36,9 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, audit, avatars, board, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, finishes, github_app, github_evidence, github_links, github_mirror, github_watch, idle, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
+from .v1 import secrets as v1_secrets
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -2398,15 +2399,20 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"secret_id": sid, "keys": vault.machine_keys(conn, [body.machine], formats=True)}
 
     @app.get("/oauth/callback", include_in_schema=False)
-    async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
-                             error_description: str | None = None):
+    async def oauth_callback(request: Request, state: str = "", code: str = "", iss: str | None = None,
+                             error: str | None = None, error_description: str | None = None):
         """Where a provider sends the person back after they sign in: to an extension's account's sign-in that comes
         back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py).
         Whose browser this is isn't known, so it finishes nothing (MB-820, login CSRF): the code is held in memory under
         a one-time token, and this answers a redirect to `pointman://finish-sign-in#<token>`, which the app's own
         sign-in window (ASWebAuthenticationSession) catches and finishes as its signed-in person (FinishSignIn), only
-        if they're the sign-in's. Anything else goes back as `pointman://finish-sign-in?error=<words>`."""
+        if they're the sign-in's. Anything else goes back as `pointman://finish-sign-in?error=<words>`.
+        A browser with the cookie go gave it for this sign-in (MB-1051: opened with OpenSignIn's key, so it's the
+        person's own) is finished here instead, and answered with a page saying how it went."""
         said = error_description or error
+        h = hashlib.sha256(state.encode()).hexdigest()
+        if (cookie := request.cookies.get(finishes.cookie_name(h))) is not None:
+            return await _finish_in_browser(h, cookie, state, code, iss, said)
 
         def hand_over():
             c = db.connect(db_path)
@@ -2428,16 +2434,94 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return _back_to_app(token=out["token"])
 
     @app.get("/oauth/go/{h}", include_in_schema=False)
-    def oauth_go(h: str, conn=Depends(get_db)):
+    def oauth_go(h: str, k: str | None = None, conn=Depends(get_db)):
         """A sign-in's go link (MB-820): `<board>/oauth/go/<sha256 of its state>`, the only link the apps open in their
         sign-in window. It 302s to the provider's page, which core holds in memory only, while the sign-in waits; else
-        back to the app with why not."""
+        back to the app with why not. With OpenSignIn's one-time key `k` (MB-1051: the person's own browser), the key
+        is used up and that browser gets a fresh cookie for this sign-in, which its callback finishes it with."""
         page = sign_ins.page(conn, h) or oauth.page(conn, h)
-        if page is None:
+        cookie = finishes.use_key(h, k) if page is not None and k is not None else None
+        if k is not None and cookie is None:
+            return _browser_page(False, "This sign-in link has been used or has expired",
+                                 ["Start the sign-in again from Pointman."])
+        if page is None or (k is None and not finishes.may_go(h, keyed=False)):
             return _back_to_app(error="This sign-in link has been used or has expired. Start the sign-in again "
                                       "from Pointman.")
-        return RedirectResponse(page, status_code=302, headers={"Cache-Control": "no-store",
-                                                                "Referrer-Policy": "no-referrer"})
+        r = RedirectResponse(page, status_code=302, headers={"Cache-Control": "no-store",
+                                                             "Referrer-Policy": "no-referrer"})
+        if cookie is not None:
+            r.set_cookie(finishes.cookie_name(h), cookie, max_age=finishes.OPEN_SECONDS, path="/oauth", secure=True,
+                         httponly=True, samesite="lax")
+        return r
+
+    async def _finish_in_browser(h: str, cookie: str, state: str, code: str, iss: str | None,
+                                 said: str | None) -> HTMLResponse:
+        """The callback in the person's own browser (MB-1051): its cookie must be the one go gave, once. Then the
+        sign-in is finished as its own person (what FinishSignIn does), and the page waits for its node's job as
+        FinishSignIn does, so "signed in" is never said early."""
+        if not finishes.is_browser(h, cookie):
+            return _browser_page(False, "This sign-in didn't start in this browser",
+                                 ["Nothing was saved. Start the sign-in again from Pointman."], h)
+
+        def finish():
+            c = db.connect(db_path)
+            try:
+                with db.transaction(c):
+                    back = sign_ins.came_back(c, state, code, said)
+                    if back is None and not said:
+                        back = oauth.came_back(c, state, code, iss)
+                    if back is None or back.get("error"):
+                        return {"error": back["error"] if back else said or "the sign-in didn't finish"}
+                    got = v1_secrets.finish_in_browser(c, finishes.take(back["token"]))
+                    ws = c.execute("SELECT workspace_id FROM requests WHERE id = ?", (got["job"],)).fetchone()[0]
+                    m = ext_commands.manifests(ctx.registry, c, ws).get(got["extension"])
+                    got["name"] = (m.extension.name if m is not None else got["extension"]) + \
+                        (f" ({got['label']})" if got["label"] else "")
+                    return got
+            finally:
+                c.close()
+
+        try:
+            got = await asyncio.to_thread(finish)
+        except (oauth.OAuthError, sign_ins.SignInError) as e:
+            got = {"error": str(e)}
+        if got.get("error"):
+            return _browser_page(False, "The sign-in didn't finish",
+                                 [got["error"][:300], "Start the sign-in again from Pointman."], h)
+        job = await _job_after(got["job"], oauth.CALLBACK_WAIT)
+        if job["status"] == "failed":
+            return _browser_page(False, f"Pointman couldn't sign in to {got['name']}",
+                                 [(job["message"] or "the sign-in failed")[:300],
+                                  "Start the sign-in again from Pointman."], h)
+        if job["status"] != "done":
+            return _browser_page(None, f"Pointman is signing in to {got['name']}",
+                                 [f"{got['machine']} is still saving it. Pointman says when it's done.",
+                                  "You can close this tab."], h)
+        who = f"{got['agent']} can" if got["agent"] else "Your agents can"
+        return _browser_page(True, f"Pointman is signed in to {got['name']}",
+                             [f"{who} use {got['name']} now, on {got['machine']}.", "You can close this tab."], h)
+
+    async def _job_after(rid: int, wait: float) -> dict:
+        """A job once its node has finished it, or as it stands after `wait` seconds."""
+        def read():
+            c = db.connect(db_path)
+            try:
+                return c.execute("SELECT status, message FROM requests WHERE id = ?", (rid,)).fetchone()
+            finally:
+                c.close()
+        until = time.monotonic() + wait
+        while (r := await asyncio.to_thread(read))["status"] not in ("done", "failed", "cancelled") and \
+                time.monotonic() < until:
+            await asyncio.sleep(0.5)
+        return {"status": "failed" if r["status"] == "cancelled" else r["status"], "message": r["message"]}
+
+    def _browser_page(ok: bool | None, title: str, lines: list[str], h: str | None = None) -> HTMLResponse:
+        """A page for the person's own browser (finishes.page), clearing its sign-in's cookie."""
+        r = HTMLResponse(finishes.page(ok, title, lines), headers={"Cache-Control": "no-store",
+                                                                    "Referrer-Policy": "no-referrer"})
+        if h is not None:
+            r.delete_cookie(finishes.cookie_name(h), path="/oauth", secure=True, httponly=True, samesite="lax")
+        return r
 
     def _back_to_app(token: str | None = None, error: str | None = None) -> RedirectResponse:
         """The callback's answer: back to the app's sign-in window, with the finish token in the fragment (never a log

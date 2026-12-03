@@ -232,6 +232,20 @@ class CheckSignInResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class OpenSignInRequest(_message.Message):
+    __slots__ = ("workspace", "hash")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    HASH_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    hash: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., hash: _Optional[str] = ...) -> None: ...
+
+class OpenSignInResponse(_message.Message):
+    __slots__ = ("url",)
+    URL_FIELD_NUMBER: _ClassVar[int]
+    url: str
+    def __init__(self, url: _Optional[str] = ...) -> None: ...
+
 class ShareSecretRequest(_message.Message):
     __slots__ = ("workspace", "path", "to", "keys", "channel", "text", "expires_in", "wait", "in_thread")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
