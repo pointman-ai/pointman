@@ -97,10 +97,10 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
     let key = SharedString::from(format!("{}-b{}", bx.post, block_ix));
     match &b.family {
         Some(Family::Text(t)) => {
-            let refs = refs_in(&b.id, bx);
+            let (words, refs) = shown_words(ctx, bx.post, &b.id, &t.markdown);
             let heading = t.heading.as_option().map(|h| h.level.clamp(1, 3) as u8);
             // dd-chips (VEL-102): its secrets' chips take nodes from the post's
-            let el = crate::text::markdown_at(&t.markdown, &refs, p, ctx, bx.post, block_ix, heading, Some(bx.base));
+            let el = crate::text::markdown_at(&words, &refs, p, ctx, bx.post, block_ix, heading, Some(bx.base));
             // PaneHeading's subtitle: subheadline, secondary, 2 pt under it (PaneBlocksView.swift:456)
             match t.heading.as_option().and_then(|h| h.subtitle.clone()) {
                 Some(sub) => div()
@@ -134,9 +134,14 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
     }
 }
 
-/// core's references for one text block, as links
-fn refs_in(block: &str, bx: &Bx) -> Vec<md::Ref> {
-    block_refs(bx.ctx, bx.post, block)
+/// A text block's words as they're shown, with core's references: without the go links and `sgn_N` its post's sign-in
+/// card draws (MB-1056, `md::hide`). An edit starts from the stored words (`posts::editable_text`), links and all.
+pub(crate) fn shown_words(ctx: &PostCtx, post: &str, block: &str, words: &str) -> (String, Vec<md::Ref>) {
+    let refs = block_refs(ctx, post, block);
+    match crate::sign_in_card::drawn(ctx, post, block, words) {
+        cuts if cuts.is_empty() => (words.to_string(), refs),
+        cuts => md::hide(words, &cuts, refs),
+    }
 }
 
 /// core's references for one text block of a post, as links (h/l ring them too)

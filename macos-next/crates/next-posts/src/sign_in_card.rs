@@ -92,6 +92,29 @@ fn of_with(post: &Post, activity: Option<&PostActivity>, ctx: &PostCtx) -> Optio
     })
 }
 
+/// Where `block`'s words name a sign-in the card draws (core has it summed up), so they're left out of what's shown.
+pub(crate) fn drawn(ctx: &PostCtx, post: &str, block: &str, words: &str) -> Vec<crate::md::Ref> {
+    use pb::__buffa::oneof::object_ref::Kind as K;
+    if !words.contains("/oauth/go/") && !words.contains("sgn_") {
+        return vec![];
+    }
+    let board = ctx.board.borrow();
+    let Some(a) = board.activity(&ctx.thread).into_iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post)) else { return vec![] };
+    a.refs
+        .iter()
+        .filter(|r| r.block.as_option().is_some_and(|b| b.id == block))
+        .filter_map(|r| match r.object.as_option()?.kind.as_ref()? {
+            K::SignIn(s) if board.sign_in_summary(&s.id).is_some() => Some(crate::md::Ref {
+                start: r.start.max(0) as usize,
+                end: r.end.max(0) as usize,
+                written: r.written.clone(),
+                target: format!("sign_in:{}", s.id),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 /// "in 15 min", "in 1 h 5 min"; nothing once it's past
 fn left(until: i64, now: i64) -> String {
     let m = (until - now + 59) / 60;
@@ -410,6 +433,7 @@ pub fn card(post: &Post, activity: Option<&PostActivity>, ctx: &Rc<PostCtx>, p: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use next_board::pb::__buffa::oneof::block::Family;
     use next_board::{FixtureBoard, SharedBoard};
 
     fn board() -> SharedBoard {
@@ -476,7 +500,7 @@ mod tests {
         assert_eq!(other[1].status(&other[1].rows[1]).0, "Finishing\u{2026}");
     }
 
-    /// h/l ring the buttons, then the fold; its words' go links stay links, not a reference of their own.
+    /// h/l ring the buttons, then the fold; the go links the card draws aren't in the words, so they aren't ringed.
     #[test]
     fn keys_ring_the_buttons_and_the_fold() {
         let b = board();
@@ -487,8 +511,35 @@ mod tests {
         let block = posts[1].blocks[0].id.clone();
         assert!(crate::blocks::block_refs(&ctx, &posts[1].id, &block).is_empty());
         let ring: Vec<String> = ring::items(&posts[1], false, &ctx).into_iter().map(|i| i.id).collect();
-        assert_eq!(ring.iter().filter(|i| i.starts_with("words https://pointman.ai/oauth/go/")).count(), 3, "{ring:?}");
+        assert!(!ring.iter().any(|i| i.contains("/oauth/go/")), "{ring:?}");
         assert!(ring.ends_with(&ids), "{ring:?}");
+    }
+
+    /// The words show without the go links and `sgn_N` the card draws (iOS's), and an edit starts from the stored words,
+    /// so saving it keeps the sign-in in the post.
+    #[test]
+    fn the_words_go_without_what_the_card_draws_and_an_edit_keeps_it() {
+        let b = board();
+        let ctx = PostCtx::new(b.clone(), "ch_30005");
+        let posts = b.borrow().posts("ch_30005");
+        let shown: Vec<String> = posts
+            .iter()
+            .map(|p| {
+                let Some(Family::Text(t)) = &p.blocks[0].family else { unreachable!() };
+                crate::blocks::shown_words(&ctx, &p.id, &p.blocks[0].id, &t.markdown).0
+            })
+            .collect();
+        assert_eq!(shown[0], "Two sign-ins for the finance review, read only.\nPayPal:\nMercury:");
+        assert_eq!(shown[2], "Sign in to PayPal so I can read balances for the finance review:");
+        assert_eq!(shown[4], "Signed in to Google Drive as aurelio on mac-m4.");
+        // the edit's words are the post's own
+        let edit = next_board::posts::editable_text(&posts[4]);
+        assert_eq!(edit, "Signed in to Google Drive as aurelio on mac-m4. sgn_9108");
+        let link = next_board::posts::editable_text(&posts[2]);
+        assert!(link.ends_with(": https://pointman.ai/oauth/go/e76e1b9074c1a918f74cc3686e7f5009aa07ad7f44ed61db4def91f1e22c8b9b"), "{link}");
+        // a board that hasn't summed the sign-in up draws no card, so its link stays
+        let bare = PostCtx::new(Rc::new(std::cell::RefCell::new(FixtureBoard::new())), "ch_30005");
+        assert!(drawn(&bare, &posts[2].id, &posts[2].blocks[0].id, &link).is_empty());
     }
 
     #[test]

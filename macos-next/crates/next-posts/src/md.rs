@@ -113,6 +113,51 @@ pub fn link_refs(src: &str, refs: &[Ref]) -> String {
     out
 }
 
+/// MB-1056: `src` without the words at `cuts` (a sign-in's go link or `sgn_N`, which its card draws), as iOS shows them: a
+/// markdown link around one keeps its own words; else the spaces before it go too (at the start, those after it). The
+/// end's whitespace goes. `refs` move to match; one inside a cut goes. Only what's shown: an edit starts from the stored words.
+pub fn hide(src: &str, cuts: &[Ref], refs: Vec<Ref>) -> (String, Vec<Ref>) {
+    let c: Vec<char> = src.chars().collect();
+    let mut gone: Vec<Range<usize>> = vec![];
+    for r in cuts {
+        let (a, b) = (r.start, r.end);
+        if b > c.len() || a >= b || c[a..b].iter().collect::<String>() != r.written {
+            continue;
+        }
+        // `[PayPal](<go link>)`: its words stay, the brackets and the link go
+        let in_link = a >= 2 && c[a - 2..a] == [']', '('] && c.get(b) == Some(&')');
+        let open = in_link.then(|| c[..a - 2].iter().rposition(|x| *x == '[' || *x == '\n').filter(|i| c[*i] == '[')).flatten();
+        if let Some(o) = open {
+            gone.extend([o..o + 1, a - 2..b + 1]);
+            continue;
+        }
+        let mut lo = a;
+        while lo > 0 && c[lo - 1] == ' ' {
+            lo -= 1;
+        }
+        let mut hi = b;
+        if lo == 0 {
+            while hi < c.len() && c[hi] == ' ' {
+                hi += 1;
+            }
+        }
+        gone.push(lo..hi);
+    }
+    if gone.is_empty() {
+        return (src.to_string(), refs);
+    }
+    let cut = |i: usize| gone.iter().any(|g| g.contains(&i));
+    let before = |i: usize| (0..i).filter(|j| cut(*j)).count();
+    let mut out: String = c.iter().enumerate().filter(|(i, _)| !cut(*i)).map(|(_, x)| x).collect();
+    out.truncate(out.trim_end().len());
+    let refs = refs
+        .into_iter()
+        .filter(|r| !(r.start..r.end).any(cut))
+        .map(|r| Ref { start: r.start - before(r.start), end: r.end - before(r.end), ..r })
+        .collect();
+    (out, refs)
+}
+
 /// VEL-121: the boards' file links, as the Mac app's MessageText.linkify writes them (MessageViews.swift:121): a bare
 /// `pointman://asset/5711?v=9199&t=81.5` (or an older post's `messageboard://`) becomes `[↗ name at 1:21](link)`, its
 /// name the file's (`name`, given `file_5711`), else "file 5711", and "at" its moment when it has one. Only the number
@@ -628,6 +673,27 @@ mod tests {
         assert_eq!(link_refs("x VEL-29", &refs), "x [VEL-29](pm:task:t)");
         let none = vec![Ref { start: 0, end: 3, written: "GONE-1".into(), target: "task:t".into() }];
         assert_eq!(link_refs("x VEL-29", &none), "x VEL-29");
+    }
+
+    /// MB-1056: what a sign-in card draws goes from the words: a bare go link and the space before it, a markdown link's
+    /// brackets and link (its words stay), a bare sgn_N; a task named after them is still marked where it now is.
+    #[test]
+    fn hide_takes_out_what_the_card_draws() {
+        let go = |n: u8| format!("https://pointman.ai/oauth/go/{}", format!("{n:x}").repeat(64));
+        let src = format!("Sign in to [PayPal]({}) and {} please, MB-5. sgn_9", go(1), go(2));
+        let at = |w: &str, target: &str| {
+            let b = src.find(w).unwrap();
+            let s = src[..b].chars().count();
+            Ref { start: s, end: s + w.chars().count(), written: w.into(), target: target.into() }
+        };
+        let cuts = [at(&go(1), "sign_in:sgn_1"), at(&go(2), "sign_in:sgn_2"), at("sgn_9", "sign_in:sgn_9")];
+        let (shown, refs) = hide(&src, &cuts, vec![at("MB-5", "task:task_5")]);
+        assert_eq!(shown, "Sign in to PayPal and please, MB-5.");
+        assert_eq!(link_refs(&shown, &refs), "Sign in to PayPal and please, [MB-5](pm:task:task_5).");
+        assert_eq!(refs[0].start, shown.find("MB-5").unwrap(), "moved to where it is now, not searched for");
+        // a stale cut (the words aren't where it says) leaves them
+        let stale = Ref { start: 0, end: 5, ..cuts[2].clone() };
+        assert_eq!(hide("x sgn_9", &[stale], vec![]).0, "x sgn_9");
     }
 
     #[test]
