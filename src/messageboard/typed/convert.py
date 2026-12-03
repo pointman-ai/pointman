@@ -539,7 +539,7 @@ def _sign_in(x, out, k, r, at):
         s.agent.CopyFrom(member(r["agent"]))
     if r["done_at"] is not None:
         s.done_at.CopyFrom(at(r["done_at"]))
-    if r["account"]:
+    if r["account"] and x.w.role != "guest":         # which account: the workspace's members, never its guests
         s.account = r["account"]
     if r["error"]:
         s.error = r["error"]
