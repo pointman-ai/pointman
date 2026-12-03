@@ -3750,6 +3750,18 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().approvals.form_sign_in.clone()
     }
 
+    fn open_sign_in(&mut self, hash: &str) {
+        if let Some(why) = self.withheld("signing in", None) {
+            self.shared.state.lock().unwrap().approvals.opening = Some((hash.to_string(), next_board::agents_writes::Opening::Failed(why)));
+            return;
+        }
+        approvals::open_sign_in(&self.shared, &self.client, hash);
+    }
+
+    fn opening_sign_in(&self) -> Option<(String, next_board::agents_writes::Opening)> {
+        self.shared.state.lock().unwrap().approvals.opening.clone()
+    }
+
     // you as GetMe last had you (Settings › Account's card), read with your devices
     fn profile(&self) -> Option<next_board::Member> {
         self.shared.state.lock().unwrap().approvals.profile.clone()

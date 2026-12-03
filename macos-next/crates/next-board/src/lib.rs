@@ -2063,6 +2063,13 @@ pub trait Board {
     fn form_sign_in(&self) -> Option<Result<agents_writes::FormSignIn, String>> {
         None
     }
+    /// MB-1052: a sign-in's go link, by its hash, to open in your browser (OpenSignIn): its link with a one-time key comes
+    /// as `opening_sign_in`
+    fn open_sign_in(&mut self, _hash: &str) {}
+    /// The last one asked for, by its hash, and where it got to
+    fn opening_sign_in(&self) -> Option<(String, agents_writes::Opening)> {
+        None
+    }
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -4766,6 +4773,15 @@ impl Board for FixtureBoard {
 
     fn form_sign_in(&self) -> Option<Result<agents_writes::FormSignIn, String>> {
         self.agents.form_sign_in.clone()
+    }
+
+    fn open_sign_in(&mut self, hash: &str) {
+        self.changes += 1;
+        self.agents.open_sign_in(hash);
+    }
+
+    fn opening_sign_in(&self) -> Option<(String, agents_writes::Opening)> {
+        self.agents.opening.clone()
     }
     // ---- end of step 1
     //

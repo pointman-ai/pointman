@@ -758,6 +758,8 @@ impl Root {
         // EXT-197: an open form's values (keys.toml's form.*): add one, show or hide it, remove it; a required row's
         // name takes nothing typed, and Return in a row's name goes on to its value
         let page = s.secret.as_ref().and_then(|a| a.page()).filter(|_| s.saved.is_none());
+        // MB-1052: a form that signs in by itself: Return is Sign in, wherever the keys are
+        let browser = s.secret.as_ref().is_some_and(super::secret_form::Asked::browser) && s.saved.is_none();
         let row = s.secret.as_ref().and_then(|a| a.row_of(at).map(|(r, value)| (value, a.rows.as_ref().is_some_and(|rs| rs.rows[r].fixed))));
         // EXT-197: ⌘1 Sign in yourself, ⌘2 Enter values; Tab and Return go through the fields shown, in their order
         let shown = s.secret.as_ref().map(|a| a.shown()).filter(|v| !v.is_empty());
@@ -819,6 +821,7 @@ impl Root {
             "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words | Kind::Agent | Kind::Machine) => self.sheet_go(window, cx),
             "enter" if plain => match (kind, at) {
                 (Kind::Thread, 0) => self.sheet_field(1, window, cx),
+                (Kind::Credential, _) if browser => self.sign_in_browser(cx),
                 (Kind::Credential, 0) if label_first => self.sheet_field(1, window, cx),
                 (Kind::Credential, _) if matches!(row, Some((false, _))) => self.sheet_field(at + 1, window, cx),
                 (Kind::Credential, _) if page == Some(at) => self.sign_in_yourself(cx),
@@ -875,6 +878,15 @@ impl Root {
             Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.yourself && a.page().is_some()) => {
                 Some(if self.signing.is_some() { "Signing in\u{2026}" } else { "Sign in  \u{21a9}" })
             }
+            Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(super::secret_form::Asked::browser) => Some(
+                if self.signing.is_some() {
+                    "Signing in\u{2026}"
+                } else if self.sheet.as_ref().is_some_and(|s| s.error.is_some()) {
+                    "Retry  \u{21a9}"
+                } else {
+                    "Sign in  \u{21a9}"
+                },
+            ),
             Kind::Credential => Some("Add  \u{21a9}"),
             Kind::Words => Some("Save"),
             Kind::Agent => Some("Save"),
@@ -1310,6 +1322,11 @@ impl Root {
                                 }
                                 body = body.child(caption("Shown values agents may see; hidden ones they use but never see. \u{21e7}\u{2318}. shows or hides one.".into()));
                             }
+                            // MB-1052: one that signs in by itself (gdrive's): Sign in, and where it's got to, in place of a value
+                            None if a.browser() => {
+                                let now = self.signing.as_ref().and_then(|_| self.board.borrow().form_sign_in()).and_then(Result::ok);
+                                body = body.child(caption(super::secret_form::browser_line(&f, &self.ext_name(&f.ext), now.as_ref())));
+                            }
                             None => {
                                 body = body.child(boxed(field_node(value_ix), &s.fields[value_ix], s.at == value_ix));
                                 if let Some(why) = f.form.value_problem(&value) {
@@ -1322,11 +1339,13 @@ impl Root {
                     if label_ix.is_none() && !label.is_empty() && !f.form.label_ok(&label) {
                         body = body.child(warn(f.form.label_rule().to_string()));
                     }
-                    body = body.child(caption("Who else may use it".into())).child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix));
-                    body = body.child(caption(match page {
-                        Some(_) => "Sealed in the vault; nobody sees it, you included.".into(),
-                        None => super::secret_form::credential_footnote(&f, &label),
-                    }));
+                    if !a.browser() {
+                        body = body.child(caption("Who else may use it".into())).child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix));
+                        body = body.child(caption(match page {
+                            Some(_) => "Sealed in the vault; nobody sees it, you included.".into(),
+                            None => super::secret_form::credential_footnote(&f, &label),
+                        }));
+                    }
                 }
             }
             // EXT-197: each value it needs under its name, the other words, then the machines when one needs choosing

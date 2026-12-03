@@ -210,6 +210,8 @@ pub struct Root {
     credential_for: Option<(gpui::WeakEntity<next_panes::PanesView>, String, String)>,
     /// EXT-197: a form's Sign in yourself under way (secret_form.rs), through its pane beside the thread to its Save
     pub signing: Option<secret_form::Signing>,
+    /// MB-1052: a sign-in being opened in your browser (OpenSignIn), by its hash, and whether a form's sheet asked
+    sign_in_opening: Option<(String, bool)>,
     /// VEL-105 step 6: a profile's Edit description, its sheet waiting for the frame (profile_sheets.rs)
     words_wanted: Option<profile_sheets::Wanted>,
     window_id: WindowId,
@@ -467,6 +469,7 @@ impl Root {
             secrets_storing: vec![],
             credential_for: None,
             signing: None,
+            sign_in_opening: None,
             words_wanted: None,
             window_id: window.window_handle().window_id(),
             traces: None,
@@ -1088,6 +1091,10 @@ impl Root {
         self.pending_link = None;
         self.status.clear();
         match links::parse(link) {
+            // MB-1052: a sign-in's go link on this board opens in your browser with OpenSignIn's key, never as it is
+            Link::Web(url) if next_board::agents_writes::go_hash(&url, &self.board.borrow().connection().board).is_some() => {
+                self.open_sign_in_page(&url, false, cx);
+            }
             Link::Web(url) => {
                 let pane = self.board.borrow().links_open() == next_board::LinksOpen::Pane;
                 match crate::page::panel_link(&url) {
