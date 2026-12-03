@@ -14724,6 +14724,27 @@
     },
     "type": "object"
    },
+   "OpenSignInRequest": {
+    "properties": {
+     "hash": {
+      "description": "The go link's last part: the sign-in's state, hashed (SHA-256, lowercase hex).",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "OpenSignInResponse": {
+    "properties": {
+     "url": {
+      "description": "`<board>/oauth/go/<hash>?k=<key>`: open it in the browser. The key works once, while the sign-in waits.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "Outcome": {
     "description": "Known values: OUTCOME_UNSPECIFIED, OUTCOME_COMPLETED, OUTCOME_NOT_PLANNED, OUTCOME_DUPLICATE",
     "type": "string"
@@ -38916,6 +38937,47 @@
      }
     },
     "summary": "Finish a sign-in that came back by redirect (MB-820): the provider's page sent the browser to core's /oauth/callback, which held the code and gave that browser a one-time token (pointman://finish-sign-in#<token>). Only the sign-in's own person finishes it; anyone else is refused, and the code is dropped.",
+    "tags": [
+     "SignInService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/signIns:open": {
+   "post": {
+    "operationId": "openSignIn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OpenSignInRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OpenSignInResponse"
+        }
+       }
+      },
+      "description": "OpenSignInResponse"
+     }
+    },
+    "summary": "The link to open one of your own waiting sign-ins in your own browser (MB-1051): its go link with a one-time key, which gives that browser a cookie, so core finishes the sign-in itself when the provider sends it back, and the page says so. The same 404 as CheckSignIn for any other.",
     "tags": [
      "SignInService"
     ]

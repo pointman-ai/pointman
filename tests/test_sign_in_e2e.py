@@ -9,6 +9,7 @@ import logging
 import re
 import threading
 import time
+from urllib.parse import urlparse
 
 from fastapi.testclient import TestClient
 
@@ -366,3 +367,132 @@ def test_the_app_opens_only_its_own_waiting_go_links(env):  # noqa: F811
     # once it has come back it isn't waiting any more, for James either
     finish_token(callback(c, state=state, code="c0de"))
     assert check_go_link(c, app, h).status_code == 404
+
+
+def open_in_browser(c, who, h: str):
+    return c.post(f"{BASE}/signIns:open", json={"hash": h}, headers=who)          # OpenSignIn
+
+
+def go(c, url: str):
+    u = urlparse(url)
+    return c.get(f"{u.path}?{u.query}", follow_redirects=False)
+
+
+def test_a_sign_in_opened_in_your_own_browser_finishes_there(env, monkeypatch, caplog):  # noqa: F811
+    # MB-1051 (boardsmith's design, thread 87076 [87091]): the Mac opens a sign-in in the person's own browser. Core
+    # gives only them a one-time key for its go link, go gives that browser a fresh cookie, and the callback, seeing
+    # it, finishes the sign-in itself and says so on a page. Nothing from outside the app can do it.
+    caplog.set_level(logging.DEBUG)
+    c, mac = env["client"], env["mac"]
+    _, app = setup(env)
+    monkeypatch.setattr(oauth, "CALLBACK_WAIT", 10)
+    make_token(env["data"], "ana", "member", "human")
+    ana = app_token(env["data"], "ana", "ana-iphone")
+
+    def started(label: str, state: str) -> str:
+        sid = start(c, app, "google", ["studio"], form="account", label=label).json()["signIn"]["id"]
+        finish(c, mac, claim(c, mac, "credential.sign_in"),
+               {"url": "https://board.example/oauth/go/x", "item": f"google.{label}", "state": state,
+                "provider_url": "https://accounts.google.com/o/oauth2/v2/auth?state=" + state})
+        return sid
+
+    state = "g" * 32
+    h = hashlib.sha256(state.encode()).hexdigest()
+    sid = started("work", state)
+    # a key only for the sign-in's own person, with CheckSignIn's one 404 for anyone else
+    theirs, unknown = open_in_browser(c, ana, h), open_in_browser(c, app, "0" * 64)
+    assert theirs.status_code == unknown.status_code == 404 and theirs.json() == unknown.json()
+    assert open_in_browser(c, env["scene"], h).status_code in (401, 403)
+    url = open_in_browser(c, app, h).json()["url"]
+    assert re.fullmatch(rf"https?://[^/]+/oauth/go/{h}\?k=[A-Za-z0-9_-]{{32}}", url), url
+    key = url.rsplit("=", 1)[1]
+
+    # go without a key is as it was (no cookie); a made-up key is refused, and sets none
+    plain = c.get(f"/oauth/go/{h}", follow_redirects=False)
+    assert plain.status_code == 302 and "set-cookie" not in plain.headers
+    bad = c.get(f"/oauth/go/{h}?k=" + "x" * 32, follow_redirects=False)
+    assert bad.status_code == 200 and "used or has expired" in bad.text and "set-cookie" not in bad.headers
+    # the key: a fresh random cookie for this sign-in, then on to the provider; the key is used up
+    to = go(c, url)
+    assert to.status_code == 302 and to.headers["location"].startswith("https://accounts.google.com/")
+    set_cookie = to.headers["set-cookie"]
+    cookie = set_cookie.split(";", 1)[0]
+    name, value = cookie.split("=", 1)
+    assert name == "pm_sign_in_" + h[:16] and re.fullmatch(r"[A-Za-z0-9_-]{32}", value)
+    assert value not in (key, state, h) and h[:32] not in value
+    flags = set_cookie.lower()
+    assert "httponly" in flags and "secure" in flags and "samesite=lax" in flags and "path=/oauth" in flags
+    again = go(c, url)
+    assert again.status_code == 200 and "used or has expired" in again.text
+
+    # the provider sends that browser back: core finishes it as James, the node saves it, and the page says so
+    problems = []
+
+    def the_node():
+        try:
+            deadline = time.time() + 10
+            while (job := c.post("/v1/node/requests/claim", json={"kinds": ["credential.code"], "machine": "studio"},
+                                 headers=mac).json()) is None:
+                assert time.time() < deadline, "no credential.code job"
+                time.sleep(0.1)
+            assert job["params"]["sign_in"] == sid
+            assert c.get(f"/v1/node/sign-ins/{sid}/code", params={"machine": "studio"},
+                         headers=mac).json() == {"code": "c0de-work"}
+            finish(c, mac, job, {"item": "google.work", "version": 1}, message="google.work is in the vault")
+        except Exception as e:      # noqa: BLE001 (said below, in the test's thread)
+            problems.append(e)
+
+    t = threading.Thread(target=the_node, daemon=True)
+    t.start()
+    page = c.get("/oauth/callback", params={"state": state, "code": "c0de-work"}, headers={"Cookie": cookie},
+                 follow_redirects=False)
+    t.join(15)
+    assert not problems, problems
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html"), page.text
+    assert "Pointman is signed in to" in page.text and "(work)" in page.text and "on studio" in page.text
+    assert "You can close this tab" in page.text and "<script" not in page.text
+    assert name in page.headers["set-cookie"] and "max-age=0" in page.headers["set-cookie"].lower()   # cleared
+    assert sign_in(c, app, sid)["state"] in ("STATE_DONE", "STATE_STORING")
+    # its cookie works once: back again, it's refused
+    assert "didn't start in this browser" in c.get("/oauth/callback", params={"state": state, "code": "x"},
+                                                   headers={"Cookie": cookie}).text
+
+    # the right cookie's name with a made-up value: refused, and nothing goes to the node
+    state2 = "m" * 32
+    h2 = hashlib.sha256(state2.encode()).hexdigest()
+    sid2 = started("home", state2)
+    assert go(c, open_in_browser(c, app, h2).json()["url"]).status_code == 302
+    forged = c.get("/oauth/callback", params={"state": state2, "code": "c0de-home"},
+                   headers={"Cookie": f"pm_sign_in_{h2[:16]}={'f' * 32}"}, follow_redirects=False)
+    assert forged.status_code == 200 and "didn't start in this browser" in forged.text
+    assert "Nothing was saved" in forged.text
+    assert c.post("/v1/node/requests/claim", json={"kinds": ["credential.code"], "machine": "studio"},
+                  headers=mac).json() is None
+    assert sign_in(c, app, sid2)["state"] == "STATE_WAITING"
+    # without a cookie the callback is as it was: back to the app's sign-in window with a finish token
+    token = finish_token(callback(c, state=state2, code="c0de-home"))
+
+    # neither the key, the cookie, the code nor the state is in the database or a log line
+    stored = everything_stored(env["data"])
+    logged = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith(("httpx", "httpcore")))
+    for secret in (key, value, "c0de-work", "c0de-home", state, state2, token):
+        assert secret not in stored and secret not in logged, secret
+
+
+def test_a_go_key_is_single_use_and_bound_to_its_sign_in(monkeypatch):
+    from types import SimpleNamespace
+
+    from messageboard.server import finishes
+
+    h, other = "a" * 64, "b" * 64
+    key = finishes.open_key(h)
+    assert finishes.use_key(other, key) is None and finishes.use_key(h, key) is None     # used up by a wrong try
+    key = finishes.open_key(h)
+    cookie = finishes.use_key(h, key)
+    assert cookie and finishes.use_key(h, key) is None
+    assert not finishes.is_browser(other, cookie) and finishes.is_browser(h, cookie)
+    assert not finishes.is_browser(h, cookie)                                            # once
+    late = finishes.use_key(h, finishes.open_key(h))
+    now = time.time()
+    monkeypatch.setattr(finishes, "time", SimpleNamespace(time=lambda: now + finishes.OPEN_SECONDS + 1))
+    assert not finishes.is_browser(h, late)

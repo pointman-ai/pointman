@@ -189,7 +189,15 @@ def finish(conn, state: str, code: str, iss: str | None, member_id: int) -> dict
             if v[2] < t:
                 _codes.pop(k, None)
         _codes[row["state_hash"]] = (code, iss, t + CODE_SECONDS)
-    return {"extension": row["extension"], "machine": row["machine"], "person": person["handle"], "request_id": rid}
+    agent = row["started_by"] if row["started_by"] not in (None, row["person_id"]) else None
+    return {"extension": row["extension"], "machine": row["machine"], "person": person["handle"], "request_id": rid,
+            "agent": board.member(conn, agent)["handle"] if agent else None}
+
+
+def person_id(conn, state: str) -> int | None:
+    """Whose sign-in a state is: its person's member id."""
+    row = _row(conn, state)
+    return row["person_id"] if row is not None else None
 
 
 def _row(conn, state: str):

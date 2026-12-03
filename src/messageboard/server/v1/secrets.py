@@ -630,6 +630,27 @@ def check_sign_in(h: str, w: Workspace, p, c: sqlite3.Connection) -> None:
                                          "expired. Start your own sign-in from Pointman.")
 
 
+def open_sign_in(h: str, w: Workspace, p, c: sqlite3.Connection) -> str:
+    """A one-time key for one of the caller's own waiting sign-ins (MB-1051), for its go link opened in their own
+    browser: the same 404 as CheckSignIn for any other."""
+    check_sign_in(h, w, p, c)
+    return finishes.open_key(h)
+
+
+def finish_in_browser(c: sqlite3.Connection, held: finishes.Held) -> dict:
+    """A sign-in that came back to the browser its go key was used in (MB-1051), finished as its own person, inside the
+    caller's transaction: what FinishSignIn does, with no one else to refuse. {job, extension, label, machine, agent}"""
+    if held.kind == finishes.ACCOUNT:
+        s = sign_ins.row(c, held.key)
+        rid, refused = sign_ins.finish(c, s, held.code, s["member_id"])
+        if refused:
+            raise sign_ins.SignInError(409, refused)
+        return {"job": rid, "extension": s["ext"], "label": s["label"] or None, "machine": s["machine"], "agent": None}
+    got = oauth.finish(c, held.key, held.code, held.iss, oauth.person_id(c, held.key))
+    return {"job": got["request_id"], "extension": got["extension"], "label": None, "machine": got["machine"],
+            "agent": got.get("agent")}
+
+
 def finished_sign_in(c: sqlite3.Connection, rid: int, sid: int | None) -> ExtensionSignInOut:
     """Where a finished sign-in is: an account's from its jobs; an MCP server's from its node's job alone."""
     if sid is not None:
