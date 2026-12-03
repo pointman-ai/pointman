@@ -425,8 +425,9 @@ mod tests {
     /// Each of the fixture's posts draws its card: the headline and its line as the design has them, yours.
     #[test]
     fn every_state_has_its_headline() {
-        let now = next_board::unix_now();
         let c = cards("ch_30005");
+        // after the fixture is made: its links expire 15 minutes from then
+        let now = next_board::unix_now();
         let said: Vec<String> = c.iter().map(|c| c.headline(now).0).collect();
         assert_eq!(said, ["2 sign-ins wait for you", "1 of 3 signed in", "PayPal is signed in", "Mercury's link expired", "Google Drive is signed in"]);
         assert!(c[0].headline(now).1.starts_with("Links expire ") && c[0].headline(now).1.ends_with(", in 15 min"), "{:?}", c[0].headline(now));
