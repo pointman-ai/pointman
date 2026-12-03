@@ -330,6 +330,9 @@ struct State {
     secrets_stored: Vec<next_board::vault::SecretStored>,
     /// everyone in the workspace (ListMembers); None until it's asked for and core has said
     members: Option<Vec<pb::Member>>,
+    /// the members ListPosts' pages linked (posts' authors, despawned agents too), by id: one set for every thread, so
+    /// it's no bigger than the workspace (`linked`)
+    linked_members: HashMap<String, pb::MemberSummary>,
     /// task id -> the move core answered its last move from here with, for Undo (UndoMove; task_writes.rs)
     moves: HashMap<String, String>,
     /// project (as asked) -> its epics (ListEpics)
@@ -877,6 +880,13 @@ fn failed(e: &pointman_client::Error) -> ListLoad {
 
 /// A channel's newest post for its row: `linked.posts[channel.last_post]`, its
 /// author in `linked.members` (none without them), the first line of its preview.
+/// VEL-226: the members a ListPosts page linked, added to those kept (a page's never drops an earlier one's).
+pub(crate) fn keep_linked(shared: &Shared, linked: Option<&pb::Linked>) {
+    let Some(l) = linked.filter(|l| !l.members.is_empty()) else { return };
+    let mut st = shared.state.lock().unwrap();
+    st.linked_members.extend(l.members.iter().map(|m| (m.id.clone(), m.clone())));
+}
+
 fn last_post_of(t: &Thread, linked: &pb::Linked) -> Option<LastPost> {
     let id = &t.last_post.as_option()?.id;
     let p = linked.posts.iter().find(|p| !id.is_empty() && p.id == *id)?;
@@ -1312,6 +1322,7 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
         if let Some(l) = got.linked.as_option() {
             sign_in_cards::keep(&mut shared.state.lock().unwrap(), l);
         }
+        keep_linked(shared, got.linked.as_option());
         let next = got.page.next.clone().filter(|n| !n.is_empty());
         if showing && next.is_some() {
             let mut st = shared.state.lock().unwrap();
@@ -2310,6 +2321,20 @@ impl Board for LiveBoard {
         if may {
             self.shared.want(Want::ReadThread(channel.to_string(), root.to_string()));
         }
+    }
+
+    /// VEL-226: the members a thread's faces and names come from: those posts' pages linked, then the workspace's
+    /// (ListMembers, as `members` has it) for one no page linked (an agent watching that hasn't posted).
+    fn linked(&self, _thread: &str) -> pb::Linked {
+        let all = self.members();
+        let st = self.shared.state.lock().unwrap();
+        let mut members: Vec<pb::MemberSummary> = all
+            .into_iter()
+            .filter(|m| !st.linked_members.contains_key(&m.id))
+            .map(|m| pb::MemberSummary { id: m.id, kind: m.kind, handle: m.handle, name: m.name, avatar_url: m.avatar_url, harness: m.harness, ..Default::default() })
+            .collect();
+        members.extend(st.linked_members.values().cloned());
+        pb::Linked { members, ..Default::default() }
     }
 
     /// Read when first asked for (the New Direct Message sheet), then kept.
@@ -4543,6 +4568,41 @@ mod tests {
         assert_eq!(b.channel("task:task_4"), None);
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(gets("task"), 0);
+    }
+
+    /// VEL-226: a thread's faces and names come from the members its posts' pages link, every page's and its side
+    /// threads' kept (page 2 never drops page 1's), then the workspace's for one no page linked, each member once and
+    /// a linked one as core linked it. Before, the live board kept none: every face was initials.
+    #[test]
+    fn a_threads_linked_members_are_every_pages_and_side_threads_then_the_workspaces() {
+        let face = |id: &str, handle: &str, sha: &str| json!({"id": id, "kind": "KIND_PERSON", "handle": handle, "avatarUrl": format!("/media/{sha}/avatar.webp?e=1&s=x")});
+        let (url, _seen) = next_device::stand_in::core(move |method, path, _| match (method, path.split_once('?').unwrap_or((path, ""))) {
+            ("GET", ("/v1/workspaces/ws_1/posts", q)) if q.contains("in_thread=") => (200, json!({"posts": [], "linked": {"members": [face("mem_8", "side", "c3")]}})),
+            ("GET", ("/v1/workspaces/ws_1/posts", q)) if q.contains("p2") => (200, json!({
+                "posts": [{"id": "post_1", "channel": {"id": "ch_1"}, "author": {"id": "mem_6"}}],
+                "linked": {"members": [face("mem_6", "older", "b2")]}})),
+            ("GET", ("/v1/workspaces/ws_1/posts", _)) => (200, json!({
+                "posts": [{"id": "post_2", "channel": {"id": "ch_1"}, "author": {"id": "mem_5"}}],
+                "linked": {"members": [face("mem_5", "james", "a1")]}, "page": {"next": "p2"}})),
+            ("GET", ("/v1/workspaces/ws_1/members", _)) => (200, json!({"members": [
+                {"id": "mem_5", "kind": "KIND_PERSON", "handle": "james"}, face("mem_9", "watching", "d4")]})),
+            ("GET", ("/v1/me", _)) => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            _ => (200, json!({})),
+        });
+        let b = LiveBoard::open(&url, "tok");
+        wait_for("the first load", || b.loaded());
+        wait_for("both pages", || b.posts("ch_1").len() == 2);
+        b.side_posts("ch_1", "post_2");
+        let pictures = || {
+            let mut got: Vec<(String, String)> =
+                b.linked("ch_1").members.iter().map(|m| (m.id.clone(), m.avatar_url.clone().unwrap_or_default())).collect();
+            got.sort();
+            got
+        };
+        wait_for("the side thread's and the workspace's", || pictures().len() == 4);
+        let sha = |p: &str| p.split('/').nth(2).unwrap_or_default().to_string();
+        let got: Vec<(String, String)> = pictures().into_iter().map(|(id, p)| (id, sha(&p))).collect();
+        assert_eq!(got, [("mem_5", "a1"), ("mem_6", "b2"), ("mem_8", "c3"), ("mem_9", "d4")].map(|(a, b)| (a.to_string(), b.to_string())));
     }
 
     /// A channel's row says its newest post: ListChannels' `linked.posts` by the channel's `last_post`, its author's
