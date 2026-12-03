@@ -867,7 +867,7 @@ impl Root {
 
     /// The sheet's go button: Post, Create, Sign in (Signing in… while it waits); None: New DM's rows go, and a
     /// sign-in that's done has nothing more to do.
-    fn sheet_go_label(&self) -> Option<&'static str> {
+    pub(crate) fn sheet_go_label(&self) -> Option<&'static str> {
         match self.sheet.as_ref()?.kind {
             Kind::Thread => Some("Create"),
             Kind::Channel => Some("Create"),
@@ -882,7 +882,7 @@ impl Root {
                 if self.signing.is_some() {
                     "Signing in\u{2026}"
                 } else if self.sheet.as_ref().is_some_and(|s| s.error.is_some()) {
-                    "Retry  \u{21a9}"
+                    "Sign in again  \u{21a9}"
                 } else {
                     "Sign in  \u{21a9}"
                 },
@@ -902,12 +902,16 @@ impl Root {
         }
     }
 
-    /// Cancel, or Close once a sign-in is done.
-    fn sheet_cancel_label(&self) -> &'static str {
-        if self.sheet.as_ref().is_some_and(|s| matches!(s.kind, Kind::Machine | Kind::Credential)) {
-            return "Cancel  esc";
+    /// Cancel, or Close once a sign-in is done; None: a credential that's in the vault has only Done (MB-1052).
+    pub(crate) fn sheet_cancel_label(&self) -> Option<&'static str> {
+        let s = self.sheet.as_ref()?;
+        if s.kind == Kind::Credential && s.saved.is_some() {
+            return None;
         }
-        if self.sign_in_note() == Some(SIGNED_IN) { "Close" } else { "Cancel" }
+        if matches!(s.kind, Kind::Machine | Kind::Credential) {
+            return Some("Cancel  esc");
+        }
+        Some(if self.sign_in_note() == Some(SIGNED_IN) { "Close" } else { "Cancel" })
     }
 
     /// The sheet over the window, while it's up, as Sheets.swift draws New Thread, New Channel and New DM: a title3
@@ -1436,7 +1440,7 @@ impl Root {
             .items_center()
             .gap(pt(Space::S))
             .child(caption(hint.into()).flex_1())
-            .child(button("sheet-cancel", A_SHEET_CANCEL, cancel, false, true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx))))
+            .when_some(cancel, |d, cancel| d.child(button("sheet-cancel", A_SHEET_CANCEL, cancel, false, true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx)))))
             .when_some(go, |d, go| d.child(button("sheet-go", A_SHEET_GO, go, true, can).on_click(cx.listener(|r, _, window, cx| r.sheet_go(window, cx)))));
         let sheet = sheet_card(&p)
             .w(match s.kind {
@@ -1631,10 +1635,12 @@ impl Root {
             n.set_label(e.clone());
             add(A_SHEET_ERROR, n, nodes);
         }
-        let mut cancel = Node::new(Role::Button);
-        cancel.set_label(self.sheet_cancel_label());
-        cancel.add_action(A11yAction::Click);
-        add(A_SHEET_CANCEL, cancel, nodes);
+        if let Some(label) = self.sheet_cancel_label() {
+            let mut cancel = Node::new(Role::Button);
+            cancel.set_label(label);
+            cancel.add_action(A11yAction::Click);
+            add(A_SHEET_CANCEL, cancel, nodes);
+        }
         if let Some(label) = self.sheet_go_label() {
             let mut go = Node::new(Role::Button);
             go.set_label(label);

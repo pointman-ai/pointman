@@ -47,6 +47,9 @@ pub struct Signing {
     pub link: Option<String>,
 }
 
+/// MB-1052: a form's own sign-in that core says has ended (or isn't yours): Sign in again makes a new one
+pub const ENDED: &str = "This sign-in ended. Sign in again.";
+
 /// MB-1052: what a form that signs in by itself says under its label, as Swift's SignInSection: where it's got to, or
 /// what Return does. `site`: the extension's own name.
 pub fn browser_line(f: &ExtensionForm, site: &str, now: Option<&FormSignIn>) -> String {
@@ -55,7 +58,7 @@ pub fn browser_line(f: &ExtensionForm, site: &str, now: Option<&FormSignIn>) -> 
         Some(("waiting", Some(code))) => format!("Enter {code} on {site}'s page. {}", aw::IN_BROWSER),
         Some(("code" | "waiting", _)) => aw::IN_BROWSER.into(),
         Some(("storing" | "done", _)) => format!("{} is storing it in the vault\u{2026}", f.machine),
-        _ => format!("Sign in opens {site}'s page in your browser. It goes into the vault without anyone seeing it, you included."),
+        _ => format!("Sign in opens {site}'s page in your browser. The key goes straight into the vault: nobody sees it, you included."),
     }
 }
 
@@ -365,7 +368,7 @@ impl Root {
     fn follow_signing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sg) = self.signing.as_ref() else { return };
         let Some(now) = self.board.borrow().form_sign_in() else { return };
-        let (form, thread, item, linked) = (sg.form.clone(), sg.thread.clone(), sg.form.form.name(&sg.label), sg.link.clone());
+        let (form, thread, item, label, linked) = (sg.form.clone(), sg.thread.clone(), sg.form.form.name(&sg.label), sg.label.clone(), sg.link.clone());
         let now = match now {
             Ok(now) => now,
             Err(why) => {
@@ -412,10 +415,15 @@ impl Root {
         }
         // the form comes back: saved (its typed values go, the session's kept in their place), or saying why not
         let said = if now.state == "done" {
-            let v = now.version.map(|v| format!(" v{v}")).unwrap_or_default();
-            let note = now.note.map(|n| format!(". {n}")).unwrap_or_default();
-            let to = if form.form.open { String::new() } else { format!(" to {}", self.ext_name(&form.ext)) };
-            Ok(format!("Signed in{to}: {}{v} is in the vault{note}", now.item.unwrap_or(item)))
+            // MB-1052: one that signs in by itself says it in the person's words, not the vault's item name
+            if form.form.open {
+                let v = now.version.map(|v| format!(" v{v}")).unwrap_or_default();
+                let note = now.note.map(|n| format!(". {n}")).unwrap_or_default();
+                Ok(format!("Signed in: {}{v} is in the vault{note}", now.item.unwrap_or(item)))
+            } else {
+                let note = now.note.map(|n| format!(" {n}")).unwrap_or_default();
+                Ok(format!("Signed in to {} as {label}.{note}", self.ext_name(&form.ext)))
+            }
         } else {
             Err(now.error.unwrap_or_else(|| "The sign-in didn't finish.".into()))
         };
@@ -480,6 +488,8 @@ impl Root {
                 }
                 return cx.notify();
             }
+            // a form's: Return makes a new link, so there's none to ask for
+            aw::Opening::NotYours if form => ENDED.to_string(),
             aw::Opening::NotYours => aw::NOT_YOURS.to_string(),
             other => other.refused().map(|w| if form { w } else { format!("{w}. Open its link again to retry.") }).unwrap_or_default(),
         };
@@ -859,8 +869,9 @@ mod tests {
             (s.state, s.version) = ("done".into(), Some(1));
         }
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.saved.clone())).as_deref(), Some("Signed in to gdrive: gdrive.aurelio v1 is in the vault"));
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.saved.clone())).as_deref(), Some("Signed in to gdrive as aurelio."));
         assert!(root.read_with(cx, |r, _| r.signing.is_none()));
+        assert_eq!(root.read_with(cx, |r, _| (r.sheet_go_label(), r.sheet_cancel_label())), (Some("Done  \u{21a9}"), None), "Done alone");
         cx.simulate_keystrokes("enter");
         draw(cx);
         assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "Done");
@@ -877,11 +888,12 @@ mod tests {
         cx.simulate_keystrokes("enter");
         draw(cx);
         assert_eq!(cx.opened_url(), None);
-        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.error.clone())).as_deref(), Some(next_board::agents_writes::NOT_YOURS));
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.error.clone())).as_deref(), Some(ENDED));
         assert!(root.read_with(cx, |r, _| r.signing.is_none()));
+        assert_eq!(root.read_with(cx, |r, _| r.sheet_go_label()), Some("Sign in again  \u{21a9}"));
         cx.simulate_keystrokes("enter");
         draw(cx);
-        assert_eq!(fixture.borrow().agents.form_acts.iter().filter(|a| a.starts_with("CreateSignIn")).count(), 2, "Retry");
+        assert_eq!(fixture.borrow().agents.form_acts.iter().filter(|a| a.starts_with("CreateSignIn")).count(), 2, "Sign in again");
         assert!(cx.opened_url().is_some_and(|u| u.ends_with("?k=key1")));
     }
 
