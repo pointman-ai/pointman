@@ -5,6 +5,7 @@
 // an error is the rare path, and its body is built once: not worth a box on every Result
 #![allow(clippy::result_large_err)]
 
+pub mod agents;
 pub mod at_work;
 pub mod auditlog;
 pub mod auth;
@@ -22,6 +23,7 @@ pub mod linked;
 pub mod machines;
 pub mod me;
 pub mod members;
+pub mod panes;
 pub mod py;
 mod python;
 pub mod refs;
@@ -119,6 +121,9 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("TelemetryLayoutService", "UpdateTelemetryLayout", |c, r| Box::pin(usage::update_telemetry_layout(c, r))),
     ("TelemetryEventService", "ListTelemetryEvents", |c, r| Box::pin(usage::list_telemetry_events(c, r))),
     ("AuditEventService", "ListAuditEvents", |c, r| Box::pin(auditlog::list_audit_events(c, r))),
+    // batch 3: reads
+    ("AgentService", "ListAgents", |c, r| Box::pin(agents::list_agents(c, r))),
+    ("PaneLayoutService", "GetPaneLayout", |c, r| Box::pin(panes::get_pane_layout(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -332,6 +337,13 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &["workspace_id", "member_id", "device", "app", "build", "name", "ms", "origin", "detail", "at", "received_at"],
     ),
     ("telemetry_layouts", &["id", "panels", "updated_at", "updated_by"]),
+    // batch 3: reads (agents.rs, panes.rs)
+    ("members", &["description", "wake", "session_id"]),
+    ("agent_settings", &["folder", "model", "mcp", "resident", "limits", "mcp_servers", "permissions", "notes"]),
+    ("agent_settings", &["voice", "voice_speed", "source", "updated_at", "updated_by"]),
+    ("layouts", &["member_id", "workspace_id", "version", "layout", "updated_at", "updated_by", "device_id"]),
+    ("layouts", &["unclaimed"]),
+    ("devices", &["share_panes"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).

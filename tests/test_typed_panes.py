@@ -4,6 +4,8 @@ are typed, each pane in it how to open it."""
 
 import time
 
+import pytest
+
 from messageboard.server import db, names
 from tests.test_panes import APP, BLOCKS, NODE, PR, core, stream  # noqa: F401  (core: a fixture)
 from tests.test_terminals import next_of
@@ -97,6 +99,7 @@ def windows():
         {"root": {"pane": {"kind": "project", "project": "MB"}}}]}]
 
 
+@pytest.mark.both_cores     # GetPaneLayout: the Rust core answers it too; UpdatePaneLayout is Python's
 def test_a_layout_through_the_typed_routes(core):  # noqa: F811
     c, james = core["c"], core["james"]
     first = c.get(f"{NEXT}/layout", headers=james)
@@ -106,7 +109,7 @@ def test_a_layout_through_the_typed_routes(core):  # noqa: F811
     layout = r.json()["layout"]
     assert layout["version"] == 1 and layout["windows"] == windows()
     assert layout["updatedBy"] == {"id": r.json()["linked"]["members"][0]["id"], "name": "james"}
-    assert c.get(f"{NEXT}/layout", headers=james).json()["layout"]["windows"] == windows()
+    assert c.get(f"{NEXT}/layout", headers=james).json() == r.json()       # read back as it was saved, cards too
     # another device's save from version 0: refused, with the newer one as the type says it
     stale = c.patch(f"{NEXT}/layout", headers=james, json={"version": 0, "windows": windows()})
     assert stale.status_code == 409 and stale.json()["error"]["current"]["version"] == 1

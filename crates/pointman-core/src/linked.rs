@@ -192,7 +192,11 @@ pub fn preview(text: &str) -> String {
 
 /// Seconds as a Duration's JSON (`1.500s`), as protobuf writes it: 0, 3, 6 or 9 decimals.
 pub fn duration(seconds: f64) -> String {
-    let nanos = (seconds * 1e9) as i64;
+    duration_nanos((seconds * 1e9) as i64)
+}
+
+/// Nanoseconds as a Duration's JSON (Python's FromNanoseconds).
+pub fn duration_nanos(nanos: i64) -> String {
     let (s, n) = (nanos.div_euclid(1_000_000_000), nanos.rem_euclid(1_000_000_000));
     let frac = if n == 0 {
         String::new()
