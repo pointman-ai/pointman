@@ -1323,6 +1323,7 @@ impl Root {
                                 body = body.child(caption("Shown values agents may see; hidden ones they use but never see. \u{21e7}\u{2318}. shows or hides one.".into()));
                             }
                             // MB-1052: one that signs in by itself (gdrive's): Sign in, and where it's got to, in place of a value
+                            None if a.browser() && s.saved.is_some() => {}
                             None if a.browser() => {
                                 let now = self.signing.as_ref().and_then(|_| self.board.borrow().form_sign_in()).and_then(Result::ok);
                                 body = body.child(caption(super::secret_form::browser_line(&f, &self.ext_name(&f.ext), now.as_ref())));
