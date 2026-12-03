@@ -59,6 +59,14 @@ pub fn member_picture(board: &(impl crate::Board + ?Sized), avatar_url: Option<&
     board.media(&avatar(avatar_url)?)
 }
 
+/// The face of the one with this handle among `members`, for a face that knows only a handle (a pin's author, a
+/// project's lead, a card's owner): their picture (`member_picture`) and whether they're an agent (a rounded square).
+pub fn handle_face(board: &(impl crate::Board + ?Sized), members: &[crate::Member], handle: &str) -> (Option<PathBuf>, bool) {
+    let Some(m) = members.iter().find(|m| !handle.is_empty() && m.handle == handle) else { return (None, false) };
+    let agent = matches!(m.kind.as_known(), Some(crate::pb::member::Kind::KIND_AGENT | crate::pb::member::Kind::KIND_ROBOT));
+    (member_picture(board, m.avatar_url.as_deref()), agent)
+}
+
 /// The widths the server makes copies of an image at (`/media/…?w=`): server/renditions.py's `WIDTHS`, MediaCache.swift's
 /// `Rendition.widths`.
 pub const WIDTHS: [u32; 6] = [160, 320, 640, 1280, 1920, 2560];
@@ -483,6 +491,25 @@ mod tests {
         assert_eq!(updates.channel_files.len(), 3);
         assert_eq!(updates.linked.as_option().unwrap().files[0].kind, "image");
         assert!(b.thread_files("ch_nope").channel_files.is_empty());
+    }
+
+    /// A face known only by a handle (a pin's author, a project's lead, a card's owner) has their picture, and an
+    /// agent's is a rounded square (VEL-224): these drew a person's initials.
+    #[test]
+    fn a_handles_face_has_its_picture_and_kind() {
+        let dir = std::env::temp_dir().join(format!("next-board-face-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("loupe.png");
+        std::fs::write(&path, b"png").unwrap();
+        let mut b = FixtureBoard::new();
+        b.post_images("ch_thumbs", std::slice::from_ref(&path));
+        let members: Vec<crate::Member> = vec![
+            from(json!({"id": "mem_1", "handle": "loupe", "kind": "KIND_AGENT", "avatarUrl": format!("/media/{:064x}/avatar.webp", 70_000)})),
+            from(json!({"id": "mem_2", "handle": "james", "kind": "KIND_PERSON"})),
+        ];
+        assert_eq!(handle_face(&b, &members, "loupe"), (Some(path), true));
+        assert_eq!(handle_face(&b, &members, "james"), (None, false), "no picture: their initials, in a circle");
+        assert_eq!(handle_face(&b, &members, ""), (None, false), "no one");
     }
 
     #[test]

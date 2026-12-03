@@ -1086,6 +1086,7 @@ impl ProjectsView {
     /// behind it as a list's picked row (PaneBackdrop.swift:103): the accent while it has the keys, else the highlight.
     fn list(&mut self, p: &Palette, keys: bool, cx: &mut Context<Self>) -> AnyElement {
         let mut col = div().id("projects-list").flex().flex_col().px(pt(Shell::ROW_INSET)).py(pt(Space::S)).size_full().overflow_y_scroll();
+        let people = self.board.borrow().members();
         for (ix, pr) in self.projects.clone().iter().enumerate() {
             let line = model::project_line(pr);
             let share = pr.progress.as_option().map(model::done_share);
@@ -1118,7 +1119,7 @@ impl ProjectsView {
                             .child(div().truncate().typed(TypeStyle::Body, p).font_weight(gpui::FontWeight::SEMIBOLD).child(title_of(pr)))
                             .child(div().truncate().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(line)),
                     )
-                    .when_some(lead, |d, l| d.child(next_posts::post::face(&l, &l, false, 24., p)))
+                    .when_some(lead, |d, l| d.child(face(&*self.board.borrow(), &people, &l, 24., p)))
                     .when_some(share, |d, s| d.child(progress_ring(s, 28., p)))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.picked = ix;
@@ -1221,6 +1222,7 @@ impl ProjectsView {
     fn board(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut cols = div().flex().flex_none().items_start().gap(pt(Space::M)).px(pt(Space::L)).pb(pt(Space::XL)).pt(pt(Space::S));
         let mut card_ix = 0usize;
+        let people = self.board.borrow().members();
         for (ci, cat) in Cat::COLUMNS.into_iter().enumerate() {
             let mine: Vec<Task> = self.tasks.iter().filter(|t| model::task_cat(t) == cat).cloned().collect();
             let ctag = self.node(A_COL0 + ci as u64, Role::Group, format!("{}, {} tasks", cat.title(), mine.len()), false, false);
@@ -1228,7 +1230,7 @@ impl ProjectsView {
             for t in &mine {
                 let ix = card_ix;
                 card_ix += 1;
-                stack = stack.child(self.card(t, ix, p, cx));
+                stack = stack.child(self.card(t, ix, &people, p, cx));
             }
             if mine.is_empty() {
                 stack = stack.child(
@@ -1285,7 +1287,7 @@ impl ProjectsView {
     /// on the surface, a card's corners, its edge (2 pt in the accent when it's the keys' card). Swift's one thing to know
     /// (CardStatus: waiting on you, at work, held, waiting) needs what core says of a task's people and holds, which
     /// Next's tasks don't carry yet; its dates are the Timeline's, not the card's.
-    fn card(&mut self, t: &Task, ix: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn card(&mut self, t: &Task, ix: usize, people: &[next_board::Member], p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let item = model::task_item(t);
         let on = self.card.as_deref() == Some(t.id.as_str());
         let owner = item.owner.clone();
@@ -1329,7 +1331,7 @@ impl ProjectsView {
                             .child(kind),
                     )
                     .child(div().flex_1())
-                    .when_some(owner, |d, o| d.child(next_posts::post::face(&o, &o, false, 20., p))),
+                    .when_some(owner, |d, o| d.child(face(&*self.board.borrow(), people, &o, 20., p))),
             )
             .child(div().typed(TypeStyle::Subheadline, p).font_weight(gpui::FontWeight::SEMIBOLD).child(task_title(t)))
             .on_drag(drag, |d, _, _, cx| cx.new(|_| DragGhost(d.label.clone())))
@@ -1875,6 +1877,12 @@ fn column_dot(cat: Cat, size: f32, p: &Palette) -> AnyElement {
         Cat::Dropped => ("xmark.circle", p.dim),
     };
     icon(name).size(size).weight(gpui::FontWeight::SEMIBOLD).color(color).into_any_element()
+}
+
+/// A lead's or owner's face, from only their handle: their picture, an agent's rounded square (files::handle_face).
+fn face(board: &dyn next_board::Board, people: &[next_board::Member], handle: &str, size: f32, p: &Palette) -> gpui::Div {
+    let (picture, agent) = next_board::files::handle_face(board, people, handle);
+    next_posts::post::face_with(handle, handle, agent, picture, size, p)
 }
 
 fn title_of(p: &Project) -> String {

@@ -67,6 +67,8 @@ pub struct Row {
     pub machine: Option<String>,
     /// it posted in this thread: when, last (seconds)
     pub here: Option<i64>,
+    /// its picture's link (`avatar_url`), for its face
+    pub avatar: Option<String>,
 }
 
 impl Row {
@@ -90,7 +92,7 @@ fn is_agent(m: &Member) -> bool {
 
 fn row_of(m: &Member, here: Option<i64>) -> Row {
     let machine = m.machine.as_option().and_then(machine_name).or_else(|| m.session.as_option().and_then(|s| s.machine.as_option()).and_then(machine_name));
-    Row { member: m.id.clone(), handle: m.handle.clone(), name: if m.name.is_empty() { m.handle.clone() } else { m.name.clone() }, machine, here }
+    Row { member: m.id.clone(), handle: m.handle.clone(), name: if m.name.is_empty() { m.handle.clone() } else { m.name.clone() }, machine, here, avatar: m.avatar_url.clone() }
 }
 
 /// CallStartList.rows: the thread's own agents first (who posted in it, newest first), then the other agents by name.
@@ -252,7 +254,7 @@ impl Picker {
 
 /// The picker's card (the app puts it under the Call button, or over the window): its rows, buttons and words. A click
 /// goes to `on` with the window.
-pub fn element(k: &Picker, p: &Palette, rects: &Rects, now: i64, on: OnClick) -> AnyElement {
+pub fn element(k: &Picker, p: &Palette, rects: &Rects, now: i64, picture: &dyn Fn(&Row) -> Option<std::path::PathBuf>, on: OnClick) -> AnyElement {
     let picked = k.picked();
     let rows = k.rows.iter().enumerate().map(|(i, r)| {
         let (on, ticked, here) = (on.clone(), picked.contains(&r.member), i == k.cursor);
@@ -270,7 +272,7 @@ pub fn element(k: &Picker, p: &Palette, rects: &Rects, now: i64, on: OnClick) ->
             .when(here, |d| d.bg(alpha(p.highlight, 0.18)))
             .when(i < ROWS, |d| d.child(track(rects, A_START_ROW0 + i as u64)))
             .child(icon(if ticked { "checkmark.square.fill" } else { "square" }).size(TypeStyle::Body.size()).color(if ticked { p.accent } else { p.dim }))
-            .child(next_posts::post::face(&r.handle, &r.name, true, 22., p))
+            .child(next_posts::post::face_with(&r.handle, &r.name, true, picture(r), 22., p))
             .child(
                 div()
                     .flex()
@@ -474,7 +476,7 @@ mod tests {
         assert_eq!(toggle("mem_9", &picks), None);
         assert_eq!(toggle("mem_3", &picks).unwrap().len(), 7);
         assert_eq!(toggle("mem_9", &picks[..2]), Some(vec!["mem_1".into(), "mem_2".into(), "mem_9".into()]));
-        let rows: Vec<Row> = (1..=9).map(|i| Row { member: format!("mem_{i}"), handle: format!("a{i}"), name: format!("A{i}"), machine: None, here: None }).collect();
+        let rows: Vec<Row> = (1..=9).map(|i| Row { member: format!("mem_{i}"), handle: format!("a{i}"), name: format!("A{i}"), machine: None, here: None, avatar: None }).collect();
         let mut k = Picker::new("ch_1", Some("Ideas"), rows, None);
         assert_eq!(k.title, "Start a call in \u{201c}Ideas\u{201d}");
         for i in 0..8 {

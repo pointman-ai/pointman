@@ -424,7 +424,10 @@ impl Root {
         let on: start::OnClick = Rc::new(move |c, _, cx| {
             let _ = me.update(cx, |r, cx| r.call_start_click(c, cx));
         });
-        let card = start::element(k, &p, &self.rects, next_board::unix_now(), on);
+        let b = self.board.borrow();
+        let picture = |r: &start::Row| next_board::files::member_picture(&*b, r.avatar.as_deref());
+        let card = start::element(k, &p, &self.rects, next_board::unix_now(), &picture, on);
+        drop(b);
         Some(match k.at {
             Some(at) => anchored()
                 .anchor(Corner::TopRight)
