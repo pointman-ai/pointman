@@ -27,8 +27,8 @@ def ok(r, status=200) -> dict:
     return r.json() if r.content else {}
 
 
-def same(c, who, path: str) -> dict:
-    """GET `path`'s answer; on the Rust core, the same as Python's core gives."""
+def same(c, who, path: str, cut=lambda a: a) -> dict:
+    """GET `path`'s answer; on the Rust core, the same as Python's core gives (both through `cut`)."""
     r = c.get(path, headers=who)
     got = ok(r)
     if both_cores.LIVE:
@@ -36,7 +36,7 @@ def same(c, who, path: str) -> dict:
         assert r.headers["x-pointman-core"] == "rust", path
         python = httpx.get(core.python.url + path, headers=who)
         assert python.headers["x-pointman-core"] == "python"
-        assert ms(got) == ms(python.json()), path
+        assert cut(ms(got)) == cut(ms(python.json())), path
     return got
 
 
@@ -276,9 +276,9 @@ def bucket(tmp_path, monkeypatch):
 
 
 @pytest.mark.both_cores
-def test_files_the_core_keeps_itself_stay_on_rust(bucket):
-    """A posted video up to the cache's limit has no stream link, so the inbox showing it is Rust's; one a byte over
-    the limit has one, which only Python signs."""
+def test_files_the_core_keeps_itself_and_the_bucket_streams_on_rust(bucket):
+    """A posted video up to the cache's limit has no stream link; one a byte over has the bucket's own signed link,
+    which the Rust core signs as boto3 does (bucket.rs's tests check its signatures against boto3's)."""
     from tests.test_server import publish, upload
 
     c, mac, james, scene = bucket["client"], bucket["mac"], bucket["james"], bucket["scene"]
@@ -300,8 +300,14 @@ def test_files_the_core_keeps_itself_stay_on_rust(bucket):
     assert {f["name"] for f in got["linked"]["files"]} == {"one.mp4", "limit.mp4"}
     assert not [r for f in got["linked"]["files"] for r in f["renditions"] if "streamUrl" in r]
     posted("over.mp4", 1049)
-    r = c.get(f"{W}/inbox", headers=scene)
-    over = next(f for f in ok(r)["linked"]["files"] if f["name"] == "over.mp4")
-    assert "X-Amz-Signature" in over["renditions"][0]["streamUrl"]
-    if both_cores.LIVE:
-        assert r.headers["x-pointman-core"] == "python"
+    got = unsigned(same(c, scene, f"{W}/inbox", unsigned))
+    over = next(f for f in got["linked"]["files"] if f["name"] == "over.mp4")
+    link = over["renditions"][0]["streamUrl"]
+    assert link.startswith("https://dailies-test.s3.amazonaws.com/blobs/") and "response-content-type=video%2Fmp4" in link
+    assert "X-Amz-Expires=43200&" in link and "X-Amz-Signature=" in link
+
+
+def unsigned(answer: dict) -> dict:
+    """An answer with its bucket links' times and signatures cut: each core signs at its own second."""
+    return json.loads(re.sub(r"X-Amz-Date=\d{8}T\d{6}Z", "X-Amz-Date=…",
+                             re.sub(r"X-Amz-Signature=[0-9a-f]{64}", "X-Amz-Signature=…", json.dumps(answer))))

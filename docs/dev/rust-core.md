@@ -68,7 +68,7 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   Each is one line in Rust's log, `to python: <Method> <path>: <case>`. The cases: a card only Python makes (the
   github extension's; a workflow's, pane's, Needs-you record's or terminal's, which no job
   names; a file's with a bucket stream link: a video, audio, usdz, document or file over `CACHE_MAX_BLOB_MB`, 16 MiB
-  unless set, when `MB_STORAGE` is s3), at work: two sessions last seen in one item's
+  unless set, when `MB_STORAGE` is s3 and Rust hasn't the bucket's `MB_S3_*` keys to sign it, bucket.rs), at work: two sessions last seen in one item's
   channel (Python gives the item to one of them, by an order Postgres doesn't promise) or a page's `after` in digits
   past ASCII, an item card whose category Python's enum hasn't, cancelling job 2 of an agent's
   move (agent_moves.ended makes job 3 with the workspace's MCP servers sealed to its machine), cancelling a

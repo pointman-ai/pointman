@@ -47,6 +47,14 @@ POINTMAN_APNS_KEY = "the Rust core's, as Python's core's (also MB_ or DAILIES_):
 POINTMAN_APNS_KEY_ID = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the APNs key's id, for CreatePushToken's `enabled`"
 POINTMAN_APNS_TEAM_ID = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the Apple team id, for CreatePushToken's `enabled`"
 MB_DOCS_REPO = "the Rust core's: the repo whose docs PublishDocs publishes, as Python's core's (pointman-ai/pointman)"
+POINTMAN_CACHE_MAX_BLOB_MB = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the blob cache's limit in MiB (16): with s3 storage, bigger files get a bucket stream link"
+POINTMAN_STORAGE = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the storage kind: `s3` with the keys below, and the Rust core signs big files' bucket links itself"
+POINTMAN_S3_BUCKET = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the bucket big files' stream links point at"
+POINTMAN_S3_ENDPOINT = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the bucket's endpoint URL (else AWS's own for the region)"
+POINTMAN_S3_REGION = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the bucket's region, which its links are signed for (us-east-1)"
+POINTMAN_S3_ACCESS_KEY = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the bucket's access key id, for signing its links"
+POINTMAN_S3_SECRET_KEY = "the Rust core's, as Python's core's (also MB_ or DAILIES_): the bucket's secret key, for signing its links"
+POINTMAN_S3_PATH_STYLE = "the Rust core's, as Python's core's (also MB_ or DAILIES_): `1`/`true`: the bucket goes in the link's path, not its host"
 
 # ------------------------------------------------------------------------------------------- agent.toml
 
