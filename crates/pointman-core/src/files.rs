@@ -14,9 +14,20 @@ use crate::Call;
 const THUMB_ROLES: [&str; 2] = ["thumb", "poster"];
 const RESIZABLE: [&str; 6] = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff", "image/bmp"];
 /// Big media a bucket serves straight to players (app.py STREAM_ROLES): with s3 storage Python signs the bucket's own
-/// link for them, which this core can't.
+/// link for those over its blob cache's limit (`max_blob`), which this core can't.
 const STREAM_ROLES: [&str; 5] = ["video", "audio", "usdz", "document", "file"];
 const UPLOADS: &str = "board/uploads/";
+
+/// app.py's blob cache with s3 storage: files up to CACHE_MAX_BLOB_MB (16 MiB unless set) are served by the core
+/// itself, so only bigger ones get a stream link.
+fn max_blob() -> i64 {
+    let mb = ["POINTMAN_", "MB_", "DAILIES_"]
+        .iter()
+        .find_map(|p| std::env::var(format!("{p}CACHE_MAX_BLOB_MB")).ok())
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .unwrap_or(16.0);
+    (mb * (1 << 20) as f64) as i64
+}
 
 fn number(id: &str) -> Option<i64> {
     id.rsplit_once('_').and_then(|(_, n)| n.parse().ok())
@@ -78,6 +89,7 @@ pub async fn summaries(
             )
             .await?;
         let s3 = std::env::var("MB_STORAGE").ok().as_deref() == Some("s3");
+        let max_blob = max_blob();
         for r in rows {
             let (vid, role, name, path, mime): (i64, String, String, Option<String>, Option<String>) =
                 (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4));
@@ -89,7 +101,7 @@ pub async fn summaries(
             if role == "page_file" {
                 continue;
             }
-            if s3 && STREAM_ROLES.contains(&role.as_str()) && size.is_some_and(|s| s > 0) {
+            if s3 && STREAM_ROLES.contains(&role.as_str()) && size.is_some_and(|s| s > max_blob) {
                 return Err(ApiError::to_python("file (a bucket's stream link)"));
             }
             let mut out = json!({"role": role, "name": name, "mime": mime.clone().unwrap_or_default(),

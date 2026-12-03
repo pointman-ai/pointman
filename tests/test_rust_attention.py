@@ -248,3 +248,60 @@ def test_needs_you_and_asked_on_both_cores(env):  # noqa: F811
     waiting = [i["post"]["id"] for i in asked["items"]]
     assert spend in waiting and not {old, cleared, later} & set(waiting)
     assert waiting == sorted(waiting, key=lambda p: int(p.split("_")[1]))
+
+
+@pytest.fixture
+def bucket(tmp_path, monkeypatch):
+    """test_board's env with the board's files in a bucket (moto's), and a blob cache that keeps files up to 1048
+    bytes (CACHE_MAX_BLOB_MB 0.001): bigger videos, audio, documents and files get a bucket stream link."""
+    moto = pytest.importorskip("moto")
+    import boto3
+    from fastapi.testclient import TestClient
+
+    from messageboard.server.app import create_app
+    from tests.test_server import make_token
+
+    for name, value in {"STORAGE": "s3", "S3_BUCKET": "dailies-test", "S3_REGION": "us-east-1",
+                        "S3_ACCESS_KEY": "test", "S3_SECRET_KEY": "test", "CACHE_MAX_BLOB_MB": "0.001",
+                        "AGENT_REST": "1"}.items():
+        monkeypatch.setenv(f"MB_{name}", value)
+    with moto.mock_aws():
+        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="dailies-test")
+        app = create_app(tmp_path)
+        with TestClient(app) as client:
+            yield {"client": client, "app": app, "data": tmp_path,
+                   "mac": make_token(tmp_path, "mac", "daemon", "agent"),
+                   "james": make_token(tmp_path, "james", "member", "human"),
+                   "scene": make_token(tmp_path, "scene", "member", "agent")}
+
+
+@pytest.mark.both_cores
+def test_files_the_core_keeps_itself_stay_on_rust(bucket):
+    """A posted video up to the cache's limit has no stream link, so the inbox showing it is Rust's; one a byte over
+    the limit has one, which only Python signs."""
+    from tests.test_server import publish, upload
+
+    c, mac, james, scene = bucket["client"], bucket["mac"], bucket["james"], bucket["scene"]
+    assert bucket["app"].state.blob_cache.max_blob == 1048
+    ch = ok(c.post(f"{W}/channels", headers=james, json={"name": "Cuts", "blocks": [{"text": {"markdown": "Root"}}]}),
+            201)["channel"]["id"]
+    ok(c.post(f"{W}/channels/{ch}:join", json={}, headers=scene))
+
+    def posted(name: str, size: int) -> str:
+        data = name.encode().ljust(size, b".")
+        sha = upload(c, mac, data, "video/mp4")
+        made = publish(c, mac, f"cuts/{name}", [{"role": "video", "sha256": sha, "name": name, "mime": "video/mp4",
+                                                 "size": size}], kind="video")
+        return post(c, james, ch, f"@scene {name}", {"files": {"files": [{"file": {"id": f"file_{made['asset_id']}"}}]}})
+
+    posted("one.mp4", 1)
+    posted("limit.mp4", 1048)
+    got = same(c, scene, f"{W}/inbox")
+    assert {f["name"] for f in got["linked"]["files"]} == {"one.mp4", "limit.mp4"}
+    assert not [r for f in got["linked"]["files"] for r in f["renditions"] if "streamUrl" in r]
+    posted("over.mp4", 1049)
+    r = c.get(f"{W}/inbox", headers=scene)
+    over = next(f for f in ok(r)["linked"]["files"] if f["name"] == "over.mp4")
+    assert "X-Amz-Signature" in over["renditions"][0]["streamUrl"]
+    if both_cores.LIVE:
+        assert r.headers["x-pointman-core"] == "python"
