@@ -30,6 +30,11 @@ codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalo
 (https://github.com/pointman-ai/pointman-claude, `pointman-codex`, `pointman-gemini`). There's no allow list: a node
 runs agents on any harness it has installed, and says which in its hello (`harnesses`, [stream.md](stream.md#hello-and-welcome)).
 
+**One way to sign in, for every extension** (James [80742]): `/<extension> add` signs it in, harnesses included
+(`/oura add`, `/gmail add`, `/claude add`, `/antigravity add`), and `/add <extension>` only installs it.
+An extension with a form signs in through it (`[[credentials]]`); a harness through a terminal on its machine running
+`pointman <harness> add`, as its `[harness.sign_in] args` say.
+
 **A harness's `[harness]` is data (v2, AGC-17, thread 16150):** its programs, how its runs talk, how a node installs
 and signs it in, its command line, how MCP servers and the node's guidance reach it, and its words for a usage limit
 ([the table](#fields)). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it.
@@ -58,6 +63,7 @@ asset = "codex-{triple}.tar.gz"
 [harness.sign_in]
 how = "codex login"
 check = ["login", "status"]
+args = ["login"]                            # `pointman codex add` / `/codex add` runs `codex login`
 
 [harness.mcp]
 via = "config-file"

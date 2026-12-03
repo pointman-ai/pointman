@@ -2102,6 +2102,10 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
             let s = spec.sign_in();
             let table = m.sign_in.as_ref().unwrap_or_else(|| panic!("{}: [harness.sign_in]", c.name));
             assert_eq!(table.how, s.how, "{}", c.name);
+            // `pointman <harness> add` runs the same, so `/<harness> add` is offered for each (AGC-99)
+            let args: Option<Vec<&str>> = table.args.as_ref().map(|a| a.iter().map(String::as_str).collect());
+            assert_eq!(args.as_deref(), s.args, "{}: args", c.name);
+            assert_eq!(table.again.as_deref(), s.again, "{}: again", c.name);
             let check: Option<Vec<&str>> = table.check.as_ref().map(|c| c.iter().map(String::as_str).collect());
             match s.check {
                 Check::ClaudeAuth => assert_eq!(check, Some(vec!["auth", "status", "--json"])),

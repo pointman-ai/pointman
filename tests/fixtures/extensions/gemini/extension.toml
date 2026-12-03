@@ -22,3 +22,5 @@ package = "@google/gemini-cli"
 
 [harness.sign_in]
 how = "gemini"
+# `pointman gemini add` runs gemini alone: it asks how to sign in at its own prompt.
+args = []
