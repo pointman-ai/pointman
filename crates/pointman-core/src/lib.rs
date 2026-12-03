@@ -29,6 +29,7 @@ pub mod projects;
 pub mod py;
 mod python;
 pub mod refs;
+pub mod runs;
 mod schema;
 pub mod themes;
 pub mod timing;
@@ -127,6 +128,8 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("AgentService", "ListAgents", |c, r| Box::pin(agents::list_agents(c, r))),
     ("PaneLayoutService", "GetPaneLayout", |c, r| Box::pin(panes::get_pane_layout(c, r))),
     ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
+    // batch 3: work
+    ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -360,6 +363,8 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("kinds", &["workspace_id", "name", "spec"]),
     ("messages", &["item_id"]),
     ("channels", &["archived_at"]),
+    // batch 3: work
+    ("agent_runs", &["trigger_message_id", "started_at", "finished_at", "steps", "summary", "error", "cost_usd"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
