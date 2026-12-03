@@ -180,7 +180,9 @@ pub fn bench_fixture(n: usize) -> SharedBoard {
 pub fn fixture() -> SharedBoard {
     let mode = FixtureMode::from_env(std::env::var("POINTMAN_NEXT_FIXTURE").ok().as_deref());
     let terminals = TerminalsLook::from_env(std::env::var("POINTMAN_NEXT_TERMINALS").ok().as_deref());
-    std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new().with_mode(mode).with_terminals(terminals)))
+    let b = FixtureBoard::new().with_mode(mode).with_terminals(terminals);
+    let b = if std::env::var("POINTMAN_NEXT_SIGN_INS").is_ok_and(|v| v == "1") { b.with_sign_ins() } else { b };
+    std::rc::Rc::new(std::cell::RefCell::new(b))
 }
 
 /// What `POINTMAN_NEXT_TERMINALS` makes of the fixture, for stills of Open a terminal: `shells`: no terminal open, so only
@@ -2070,6 +2072,10 @@ pub trait Board {
     fn opening_sign_in(&self) -> Option<(String, agents_writes::Opening)> {
         None
     }
+    /// MB-1056: a sign-in a post names, as core last summed it up (`Linked.sign_ins`), for its card
+    fn sign_in_summary(&self, _id: &str) -> Option<pb::SignInSummary> {
+        None
+    }
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -2468,6 +2474,25 @@ pub const STATES: [(&str, &str); 6] = [
 /// one of every block a post can hold (made up, in the API's own JSON)
 const BLOCKS: &str = include_str!("../fixtures/blocks.json");
 
+/// MB-1056: posts naming sign-ins in every state, for james (made up, in the API's own JSON)
+const SIGN_INS: &str = include_str!("../fixtures/sign_ins.json");
+
+/// The same posts, their sign-ins james-briggs's: what someone else's cards look like to you
+fn sign_ins_for_another() -> String {
+    SIGN_INS.replace(r#""person": {"id": "mem_2", "name": "james"}"#, r#""person": {"id": "mem_3", "name": "james-briggs"}"#)
+        .replace("post_710", "post_711").replace("block_810", "block_811").replace("sgn_91", "sgn_92").replace("ch_30005", "ch_30006")
+}
+
+/// Their links still open: those not ended expire 15 minutes from now
+fn sign_ins_now(text: &str) -> ListPostsResponse {
+    let mut r = response_of(text);
+    let soon = buffa_types::google::protobuf::Timestamp { seconds: unix_now() + 15 * 60, ..Default::default() };
+    for s in r.linked.get_or_insert_default().sign_ins.iter_mut().filter(|s| s.state.to_i32() <= 2) {
+        s.expires_at = soon.clone().into();
+    }
+    r
+}
+
 /// the pictures the two threads' image posts name, by file id
 const IMAGES: &[(&str, &[u8])] = &[
     ("file_2610", include_bytes!("../fixtures/img/file_2610.png")),
@@ -2496,6 +2521,23 @@ fn posts_of(text: &str) -> Vec<Post> {
 }
 
 impl FixtureBoard {
+    /// MB-1056: two channels more, of posts naming sign-ins in every state: yours (Finance) and someone else's
+    /// (Finance for James B). Not in the fixture unless asked for (POINTMAN_NEXT_SIGN_INS=1 for stills), so other
+    /// tests' counts stay as they are.
+    pub fn with_sign_ins(mut self) -> FixtureBoard {
+        for (id, name, text) in [("ch_30005", "Finance", SIGN_INS.to_string()), ("ch_30006", "Finance for James B", sign_ins_for_another())] {
+            let got = sign_ins_now(&text);
+            self.channels.push(from(json!({"id": id, "kind": "KIND_CHANNEL", "name": name, "group": {"id": "grp_5"}, "joined": true,
+                "createdBy": {"id": "mem_2", "name": "james"}, "postCount": got.posts.len(), "lastPostAt": "2026-12-03T02:25:00Z"})));
+            if let Some(g) = self.groups.iter_mut().find(|g| g.id == "grp_5") {
+                g.channels.push(from(json!({"id": id})));
+            }
+            self.posts.push((id.to_string(), std::sync::Arc::new(got.posts.clone())));
+            self.context.push((id.to_string(), got));
+        }
+        self
+    }
+
     /// The fixture as `mode` has it (POINTMAN_NEXT_FIXTURE, read by `fixture()`): its data only.
     pub fn with_mode(mut self, mode: FixtureMode) -> FixtureBoard {
         match mode {
@@ -4782,6 +4824,10 @@ impl Board for FixtureBoard {
 
     fn opening_sign_in(&self) -> Option<(String, agents_writes::Opening)> {
         self.agents.opening.clone()
+    }
+
+    fn sign_in_summary(&self, id: &str) -> Option<pb::SignInSummary> {
+        self.context.iter().filter_map(|(_, r)| r.linked.as_option()).flat_map(|l| &l.sign_ins).find(|s| s.id == id).cloned()
     }
     // ---- end of step 1
     //

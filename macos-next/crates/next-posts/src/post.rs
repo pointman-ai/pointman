@@ -194,6 +194,10 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             shown = shown.child(fold_button(cx));
         }
     }
+    // MB-1056: its sign-ins' card, under its words (sign_in_card.rs)
+    if let Some(card) = crate::sign_in_card::card(post, item.activity.as_ref(), ctx, p, item.index, fmt::now()) {
+        shown = shown.child(card);
+    }
     if !post.blocks.is_empty() {
         body = body.child(shown);
     }

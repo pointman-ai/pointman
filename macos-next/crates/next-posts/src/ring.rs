@@ -169,6 +169,7 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
         }
     }
     out.extend(buttons(post, ctx));
+    out.extend(crate::sign_in_card::items(post, ctx));
     out
 }
 

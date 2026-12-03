@@ -3475,6 +3475,10 @@ impl Root {
                         next_posts::ctx::PostEvent::Form(form) => {
                             let _ = root.update(cx, |r, cx| r.want_form(form, r.thread_of_view(view), cx));
                         }
+                        // MB-1056: a sign-in card's Ask for a new link (writes.rs)
+                        next_posts::ctx::PostEvent::AskNewLink { post, text } => {
+                            let _ = root.update(cx, |r, cx| r.ask_new_link(r.thread_of_view(view), &post, &text, cx));
+                        }
                         next_posts::ctx::PostEvent::Pressed => {
                             let _ = root.update(cx, |r, cx| {
                                 r.press_wanted = Some(view);
