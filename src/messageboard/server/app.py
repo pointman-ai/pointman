@@ -2497,7 +2497,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return _browser_page(None, f"Pointman is signing in to {got['name']}",
                                  [f"{got['machine']} is still saving it. Pointman says when it's done.",
                                   "You can close this tab."], h)
-        who = f"@{got['agent']} can" if got["agent"] else "Your agents can"
+        who = f"{got['agent']} can" if got["agent"] else "Your agents can"
         return _browser_page(True, f"Pointman is signed in to {got['name']}",
                              [f"{who} use {got['name']} now, on {got['machine']}.", "You can close this tab."], h)
 

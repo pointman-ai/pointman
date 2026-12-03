@@ -507,7 +507,7 @@ def test_an_mcp_sign_in_opened_in_your_own_browser_finishes_there(node):
     back = urlparse(httpx.get(to.headers["location"], follow_redirects=False).headers["location"])
     page = c.get("/oauth/callback", params=parse_qs(back.query), headers={"Cookie": cookie}, follow_redirects=False)
     assert page.status_code == 200 and "Pointman is signed in to" in page.text, page.text
-    assert "@scene can use" in page.text and "on studio" in page.text
+    assert "scene can use" in page.text and "@scene" not in page.text and "on studio" in page.text
     assert studio.mcp.load(studio, "james")["access_token"] in up.access
     stored = everything_stored(node["data"])
     assert cookie.split("=", 1)[1] not in stored and url.query[2:] not in stored
