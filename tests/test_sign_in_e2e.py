@@ -407,9 +407,7 @@ def test_a_sign_in_opened_in_your_own_browser_finishes_there(env, monkeypatch, c
     assert re.fullmatch(rf"https?://[^/]+/oauth/go/{h}\?k=[A-Za-z0-9_-]{{32}}", url), url
     key = url.rsplit("=", 1)[1]
 
-    # go without a key is as it was (no cookie); a made-up key is refused, and sets none
-    plain = c.get(f"/oauth/go/{h}", follow_redirects=False)
-    assert plain.status_code == 302 and "set-cookie" not in plain.headers
+    # a made-up key is refused, and sets none
     bad = c.get(f"/oauth/go/{h}?k=" + "x" * 32, follow_redirects=False)
     assert bad.status_code == 200 and "used or has expired" in bad.text and "set-cookie" not in bad.headers
     # the key: a fresh random cookie for this sign-in, then on to the provider; the key is used up
@@ -424,6 +422,9 @@ def test_a_sign_in_opened_in_your_own_browser_finishes_there(env, monkeypatch, c
     assert "httponly" in flags and "secure" in flags and "samesite=lax" in flags and "path=/oauth" in flags
     again = go(c, url)
     assert again.status_code == 200 and "used or has expired" in again.text
+    # once a key is used the provider's page goes to that browser only: not to someone with the plain go link, who
+    # could sign in as themselves and get James to click the callback (login CSRF)
+    assert "used or has expired" in came_back_with(c.get(f"/oauth/go/{h}", follow_redirects=False))
 
     # the provider sends that browser back: core finishes it as James, the node saves it, and the page says so
     problems = []
@@ -472,6 +473,16 @@ def test_a_sign_in_opened_in_your_own_browser_finishes_there(env, monkeypatch, c
     # without a cookie the callback is as it was: back to the app's sign-in window with a finish token
     token = finish_token(callback(c, state=state2, code="c0de-home"))
 
+    # go without a key is as it was (the app's own window, no cookie), but then a key is refused: one browser only
+    state3 = "p" * 32
+    h3 = hashlib.sha256(state3.encode()).hexdigest()
+    started("play", state3)
+    plain = c.get(f"/oauth/go/{h3}", follow_redirects=False)
+    assert plain.status_code == 302 and "set-cookie" not in plain.headers
+    assert c.get(f"/oauth/go/{h3}", follow_redirects=False).status_code == 302           # again, as before
+    late = go(c, open_in_browser(c, app, h3).json()["url"])
+    assert late.status_code == 200 and "used or has expired" in late.text and "set-cookie" not in late.headers
+
     # neither the key, the cookie, the code nor the state is in the database or a log line
     stored = everything_stored(env["data"])
     logged = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith(("httpx", "httpcore")))
@@ -492,7 +503,13 @@ def test_a_go_key_is_single_use_and_bound_to_its_sign_in(monkeypatch):
     assert cookie and finishes.use_key(h, key) is None
     assert not finishes.is_browser(other, cookie) and finishes.is_browser(h, cookie)
     assert not finishes.is_browser(h, cookie)                                            # once
-    late = finishes.use_key(h, finishes.open_key(h))
+    assert finishes.use_key(h, finishes.open_key(h)) is None                             # one browser per sign-in
+    assert not finishes.may_go(h, keyed=False)                                           # a plain go after a key's
+    assert finishes.may_go(other, keyed=False) and finishes.may_go(other, keyed=False)   # plain gos as before
+    assert finishes.use_key(other, finishes.open_key(other)) is None                     # but no key after one
+    h4 = "c" * 64
+    late = finishes.use_key(h4, finishes.open_key(h4))
     now = time.time()
     monkeypatch.setattr(finishes, "time", SimpleNamespace(time=lambda: now + finishes.OPEN_SECONDS + 1))
-    assert not finishes.is_browser(h, late)
+    assert not finishes.is_browser(h4, late)
+    assert finishes.may_go(h4, keyed=False)                                              # forgotten once it's over

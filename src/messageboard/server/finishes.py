@@ -75,6 +75,7 @@ COOKIE = "pm_sign_in_"          # + the go hash's first 16: one per sign-in, pat
 
 _keys: dict[str, tuple[str, float]] = {}        # a key's hash -> (its go hash, until)
 _browsers: dict[str, tuple[str, float]] = {}    # a go hash -> (its cookie's hash, until)
+_went: dict[str, tuple[bool, float]] = {}       # a go hash -> (whether its provider's page went out with a key, until)
 
 
 def _put(d: dict, k: str, v: tuple) -> None:
@@ -97,11 +98,27 @@ def use_key(h: str, key: str) -> str | None:
     """go's `k`, used up: a fresh cookie value for this browser, or None for a key that's wrong, used or old."""
     with _lock:
         got = _keys.pop(_hash(key or ""), None)
-    if got is None or got[1] < time.time() or not hmac.compare_digest(got[0], h):
+    if got is None or got[1] < time.time() or not hmac.compare_digest(got[0], h) or not may_go(h, keyed=True):
         return None
     cookie = secrets.token_urlsafe(24)
     _put(_browsers, h, (_hash(cookie), time.time() + OPEN_SECONDS))
     return cookie
+
+
+def may_go(h: str, keyed: bool) -> bool:
+    """Whether go may hand sign-in `h`'s provider's page out, and notes that it did. Once a key is used, the page goes
+    to that one browser only: a key after any go is refused, and a plain go after a key's. Else someone with a leaked
+    go link could sign in as themselves with the state and get the person to click the callback (login CSRF). Plain
+    gos (the app's own sign-in window) go on as before."""
+    t = time.time()
+    with _lock:
+        for x, y in list(_went.items()):
+            if y[1] < t:
+                _went.pop(x, None)
+        if (was := _went.get(h)) is not None and (keyed or was[0]):
+            return False
+        _went[h] = (keyed, t + OPEN_SECONDS)
+    return True
 
 
 def cookie_name(h: str) -> str:

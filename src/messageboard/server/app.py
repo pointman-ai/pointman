@@ -2444,7 +2444,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if k is not None and cookie is None:
             return _browser_page(False, "This sign-in link has been used or has expired",
                                  ["Start the sign-in again from Pointman."])
-        if page is None:
+        if page is None or (k is None and not finishes.may_go(h, keyed=False)):
             return _back_to_app(error="This sign-in link has been used or has expired. Start the sign-in again "
                                       "from Pointman.")
         r = RedirectResponse(page, status_code=302, headers={"Cache-Control": "no-store",
