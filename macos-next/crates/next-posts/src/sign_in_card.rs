@@ -271,6 +271,7 @@ pub fn card(post: &Post, activity: Option<&PostActivity>, ctx: &Rc<PostCtx>, p: 
         .id(SharedString::from(format!("{}-sign-ins", post.id)))
         .flex()
         .flex_col()
+        .w_full()
         .max_w(pt(520.))
         .rounded(pt(Radius::CARD))
         .bg(p.surface)
@@ -335,7 +336,7 @@ pub fn card(post: &Post, activity: Option<&PostActivity>, ctx: &Rc<PostCtx>, p: 
                     .typed(TypeStyle::Footnote, p)
                     .text_color(colour)
                     .when_some(mark, |d, (m, c)| d.child(icon(m).size(TypeStyle::Caption.size()).color(c)))
-                    .child(div().min_w_0().child(words)),
+                    .child(div().flex_1().min_w_0().child(words)),
             );
         if let Some((w, e)) = card.button(r, &board) {
             let ringed = ring::is_ringed(ctx, &post.id, &item_id(&r.id));
