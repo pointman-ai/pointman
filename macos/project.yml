@@ -284,6 +284,7 @@ targets:
         group: Shared
       # a permission rule asked for in a machine's settings.json, and its lists (MB-336, MB-337)
       - path: ../ios/MessageBoard/Support/PermissionCard.swift
+      - path: ../ios/MessageBoard/Support/SignInCard.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/PermissionLists.swift
         group: Shared

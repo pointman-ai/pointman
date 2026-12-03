@@ -18,11 +18,15 @@ enum V1Models {
     static func message(_ p: TypedPost, activity a: Activity?, linked: Linked) -> Message? {
         guard let id = BoardV1.number(p.id), let channel = p.channel?.number, let at = BoardV1.seconds(p.createdAt) else { return nil }
         var blocks = p.blocks ?? []
-        var body = ""
+        var body = "", source: String?
+        let signIns = SignInCard.rows(a?.refs, linked: linked)
         if let t = blocks.first?.text, t.heading == nil {
-            body = t.markdown ?? ""
+            // without the links its sign-ins' card draws (MB-1056)
+            let shown = SignInCard.hidingNamed(t.markdown ?? "", refs: a?.refs, block: blocks.first?.id, rows: signIns)
+            body = shown.text
+            if body != t.markdown { source = t.markdown }
             // core's references in it, drawn as links wherever its text shows (MB-660)
-            let refs = PostRefs.of(a?.refs, block: blocks.first?.id, linked: linked)
+            let refs = PostRefs.of(shown.refs, block: blocks.first?.id, linked: linked)
             PostRefs.note(refs, for: body)
             PostRefs.noteLooks(refs)
             blocks.removeFirst()
@@ -54,6 +58,8 @@ enum V1Models {
                         mentions: (a?.refs ?? []).compactMap { linked.member($0.object?.member)?.handle })
         m.machine = MachineNames.shared.key(p.machine)
         m.named = (a?.refs ?? []).compactMap { r in r.object?.task.flatMap { t in linked.task(t)?.ref ?? t.id } }
+        m.signIns = signIns
+        m.source = source
         for ask in asks {
             if ask.choice != nil { m.decision = decision(ask, linked: linked) }
             else if let q = ask.question { m.question = question(q, ask, linked: linked) }

@@ -171,7 +171,7 @@ struct Linked {
                                             initiatives: all(\.initiatives), jobs: all(\.jobs), machines: all(\.machines),
                                             members: all(\.members), milestones: all(\.milestones), needRecords: all(\.needRecords),
                                             panes: all(\.panes), posts: all(\.posts), projects: all(\.projects), runs: all(\.runs),
-                                            secrets: all(\.secrets), sprints: all(\.sprints), tasks: all(\.tasks),
+                                            secrets: all(\.secrets), signIns: all(\.signIns), sprints: all(\.sprints), tasks: all(\.tasks),
                                             terminals: all(\.terminals), workflowRuns: all(\.workflowRuns),
                                             workflows: all(\.workflows)))
     }
@@ -190,7 +190,7 @@ struct Linked {
             files: fileVersions.values.flatMap { $0 }, initiatives: refs?.initiatives, jobs: refs?.jobs, machines: refs?.machines,
             members: Array(members.values), milestones: refs?.milestones, needRecords: refs?.needRecords, panes: refs?.panes,
             posts: Array(posts.values) + held.map { .init(author: $0.author, channel: $0.channel, createdAt: $0.createdAt, id: $0.id, preview: preview($0)) },
-            projects: Array(projects.values), runs: refs?.runs, secrets: refs?.secrets, sprints: refs?.sprints, tasks: Array(tasks.values),
+            projects: Array(projects.values), runs: refs?.runs, secrets: refs?.secrets, signIns: refs?.signIns, sprints: refs?.sprints, tasks: Array(tasks.values),
             terminals: refs?.terminals,
             workflowRuns: Array(workflowRuns.values), workflows: Array(workflows.values)))
     }

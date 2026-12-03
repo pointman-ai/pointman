@@ -7948,6 +7948,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateSignInRequest`.
         internal struct CreateSignInRequest: Codable, Hashable, Sendable {
+            /// The channel it was started in (MB-1056): once it's done, a post there, as you, names it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// The extension to sign in to.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/extension`.
@@ -7973,6 +7977,7 @@ extension Components {
             /// Creates a new `CreateSignInRequest`.
             ///
             /// - Parameters:
+            ///   - channel: The channel it was started in (MB-1056): once it's done, a post there, as you, names it.
             ///   - _extension: The extension to sign in to.
             ///   - form: One of its accounts: the credential form's id.
             ///   - label: For a form whose item has {label}: which account.
@@ -7980,6 +7985,7 @@ extension Components {
             ///   - start: Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.
             ///   - workspace:
             internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
                 _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
@@ -7987,6 +7993,7 @@ extension Components {
                 start: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
+                self.channel = channel
                 self._extension = _extension
                 self.form = form
                 self.label = label
@@ -7995,6 +8002,7 @@ extension Components {
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case channel
                 case _extension = "extension"
                 case form
                 case label
@@ -18203,6 +18211,10 @@ extension Components {
             internal var runs: [Components.Schemas.RunSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/secrets`.
             internal var secrets: [Components.Schemas.SecretSummary]?
+            /// MB-1056: the sign-ins posts name, each drawn as a card.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Linked/signIns`.
+            internal var signIns: [Components.Schemas.SignInSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/sprints`.
             internal var sprints: [Components.Schemas.SprintSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/tasks`.
@@ -18233,6 +18245,7 @@ extension Components {
             ///   - projects:
             ///   - runs:
             ///   - secrets:
+            ///   - signIns: MB-1056: the sign-ins posts name, each drawn as a card.
             ///   - sprints:
             ///   - tasks:
             ///   - terminals:
@@ -18256,6 +18269,7 @@ extension Components {
                 projects: [Components.Schemas.ProjectSummary]? = nil,
                 runs: [Components.Schemas.RunSummary]? = nil,
                 secrets: [Components.Schemas.SecretSummary]? = nil,
+                signIns: [Components.Schemas.SignInSummary]? = nil,
                 sprints: [Components.Schemas.SprintSummary]? = nil,
                 tasks: [Components.Schemas.TaskSummary]? = nil,
                 terminals: [Components.Schemas.TerminalSummary]? = nil,
@@ -18279,6 +18293,7 @@ extension Components {
                 self.projects = projects
                 self.runs = runs
                 self.secrets = secrets
+                self.signIns = signIns
                 self.sprints = sprints
                 self.tasks = tasks
                 self.terminals = terminals
@@ -18303,6 +18318,7 @@ extension Components {
                 case projects
                 case runs
                 case secrets
+                case signIns
                 case sprints
                 case tasks
                 case terminals
@@ -30261,6 +30277,105 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SignInState`.
         internal typealias SignInState = Swift.String
+        /// A sign-in as a post's card draws it (MB-1056): an extension's account (SignIn) or an MCP server's tokens, one number sequence for both. A post names one by its go link (`<board>/oauth/go/<hash>`, this workspace's only) or its id; it never carries the go link's hash or key.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SignInSummary`.
+        internal struct SignInSummary: Codable, Hashable, Sendable {
+            /// Done: the account it signed in as, its label (aurelio); unset for an MCP server's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/account`.
+            internal var account: Swift.String?
+            /// The agent that asked for it; unset for a person's own, from a form.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/agent`.
+            internal var agent: Components.Schemas.MemberRef?
+            /// Done: when.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/doneAt`.
+            internal var doneAt: Foundation.Date?
+            /// Failed: why, one sentence in a person's words ("You cancelled on PayPal's page.").
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/error`.
+            internal var error: Swift.String?
+            /// When its link stops working (waiting), or stopped (expired).
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/expiresAt`.
+            internal var expiresAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/machine`.
+            internal var machine: Components.Schemas.MachineRef?
+            /// Whose it is: only they sign in (an agent's sign-in is its person's).
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/person`.
+            internal var person: Components.Schemas.MemberRef?
+            /// What it signs in to: an extension, or one of the workspace's MCP servers (its name is its id).
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/service`.
+            internal var service: Components.Schemas.ExtensionRef?
+            /// Its name to show: the extension's (Google Drive), or the MCP server's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/serviceName`.
+            internal var serviceName: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SignInSummary/state`.
+            internal var state: Components.Schemas.SignInSummaryState?
+            /// Creates a new `SignInSummary`.
+            ///
+            /// - Parameters:
+            ///   - account: Done: the account it signed in as, its label (aurelio); unset for an MCP server's.
+            ///   - agent: The agent that asked for it; unset for a person's own, from a form.
+            ///   - doneAt: Done: when.
+            ///   - error: Failed: why, one sentence in a person's words ("You cancelled on PayPal's page.").
+            ///   - expiresAt: When its link stops working (waiting), or stopped (expired).
+            ///   - id:
+            ///   - machine:
+            ///   - person: Whose it is: only they sign in (an agent's sign-in is its person's).
+            ///   - service: What it signs in to: an extension, or one of the workspace's MCP servers (its name is its id).
+            ///   - serviceName: Its name to show: the extension's (Google Drive), or the MCP server's.
+            ///   - state:
+            internal init(
+                account: Swift.String? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
+                doneAt: Foundation.Date? = nil,
+                error: Swift.String? = nil,
+                expiresAt: Foundation.Date? = nil,
+                id: Swift.String? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                person: Components.Schemas.MemberRef? = nil,
+                service: Components.Schemas.ExtensionRef? = nil,
+                serviceName: Swift.String? = nil,
+                state: Components.Schemas.SignInSummaryState? = nil
+            ) {
+                self.account = account
+                self.agent = agent
+                self.doneAt = doneAt
+                self.error = error
+                self.expiresAt = expiresAt
+                self.id = id
+                self.machine = machine
+                self.person = person
+                self.service = service
+                self.serviceName = serviceName
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case account
+                case agent
+                case doneAt
+                case error
+                case expiresAt
+                case id
+                case machine
+                case person
+                case service
+                case serviceName
+                case state
+            }
+        }
+        /// Known values: STATE_UNSPECIFIED, STATE_WAITING, STATE_FINISHING, STATE_DONE, STATE_FAILED, STATE_EXPIRED
+        ///
+        /// - Remark: Generated from `#/components/schemas/SignInSummaryState`.
+        internal typealias SignInSummaryState = Swift.String
         /// - Remark: Generated from `#/components/schemas/Signed`.
         internal struct Signed: Codable, Hashable, Sendable {
             /// The signing device's fingerprint, like 1A2B-3C4D-5E6F-7A8B.

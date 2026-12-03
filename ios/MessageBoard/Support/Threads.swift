@@ -456,11 +456,11 @@ struct ThreadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .background { SkyBackground() }
         .sheet(item: $editing) { m in
-            EditPostSheet(text: $editText, original: m.body, place: "edit-\(m.id)") { Task { await save(m, editText) } }
+            EditPostSheet(text: $editText, original: m.editable, place: "edit-\(m.id)") { Task { await save(m, editText) } }
         }
         #else
         .sheet(item: $editing) { m in
-            EditPostSheet(original: m.body, place: "edit-\(m.id)") { body in Task { await save(m, body) } }
+            EditPostSheet(original: m.editable, place: "edit-\(m.id)") { body in Task { await save(m, body) } }
         }
         #endif
         .alert("Delete this post?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
@@ -634,7 +634,7 @@ struct ThreadView: View {
             #else
             MessageRow(message: m, inChannel: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
                        onReply: { answerPost(m) }, onReact: { e in Task { await react(m, e) } },
-                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m }, channelTask: task,
+                       onEdit: { editText = m.editable; editing = m }, onDelete: { deleting = m }, channelTask: task,
                        threadRoot: m.id == root)
                 .landedMark(on, pulse: pulse && on)
             #endif

@@ -536,7 +536,7 @@ struct ChannelView: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $editing) { m in                 // the whole post, every line of it
-            EditPostSheet(text: $editText, original: m.body, place: "edit-\(m.id)") { Task { await save(m) } }
+            EditPostSheet(text: $editText, original: m.editable, place: "edit-\(m.id)") { Task { await save(m) } }
         }
         .confirmationDialog("Delete this post?", isPresented: Binding(get: { deleting != nil },
                                                                      set: { if !$0 { deleting = nil } }),
@@ -708,7 +708,7 @@ struct ChannelView: View {
                              onReply: { openThread(m, typing: true) },
                              onQuoteInChannel: { quoteInChannel(m) },
                              onReact: { e in Task { await react(m, e) } },
-                             onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },
+                             onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.editable : Drafts.text("edit-\(m.id)") },
                              onDelete: { deleting = m })
         .equatable()
         .id(m.id)

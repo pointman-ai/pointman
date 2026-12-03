@@ -308,6 +308,9 @@ struct MessageRow: View {
                     PostComponentsView(components: components, post: message.id)
                         .environment(\.postedAt, message.date)   // its tables' UTC times in yours (MB-690)
                 }
+                if let signIns = message.signIns, !message.deleted {     // the sign-ins its text names (MB-1056)
+                    SignInCardView(message: message, rows: signIns)
+                }
                 if let decision = message.decision, decision.options.count >= 2, !message.deleted {
                     DecisionCard(message: message, decision: decision)
                 }

@@ -459,9 +459,15 @@ struct Message: Codable, Hashable, Identifiable {
     var pinned: PinKind? = nil
     /// the call it's about (VOICE-16, Support/CallCard.swift), `call_N`: the call's card, or something shown in the call
     var call: String? = nil
+    /// the sign-ins its text names, drawn as one card under its words (MB-1056, Support/SignInCard.swift)
+    var signIns: [SignInRow]? = nil
+    /// its words as stored, when `body` leaves out what a card draws (the sign-ins' go links and sgn_N): what an edit starts from
+    var source: String? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
+    /// What an edit starts from: its stored words, so saving keeps the links its cards draw
+    var editable: String { source ?? body }
 
     /// This post with your reaction put on or taken off (core answers a reaction with no post).
     func reacting(_ emoji: String, on: Bool, as handle: String) -> Message {
