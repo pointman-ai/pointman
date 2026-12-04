@@ -273,6 +273,13 @@ enum HandleList {
         let word = text.split(whereSeparator: { separators.contains($0) }).last ?? ""
         return word.hasPrefix("@") ? String(word.dropFirst()) : nil
     }
+
+    /// Handles typed in full as the ids core takes (`mem_12`, VEL-231): each matched to a member's handle, any case;
+    /// those nobody here has apart.
+    static func ids(for handles: [String], in members: [Member]) -> (ids: [String], nobody: [String]) {
+        let by = Dictionary(members.map { ($0.handle.lowercased(), $0.id) }, uniquingKeysWith: { a, _ in a })
+        return (handles.compactMap { by[$0].map { "mem_\($0)" } }, handles.filter { by[$0] == nil })
+    }
 }
 
 /// An open form's field with the cursor (MB-926): a row's name or its value.
@@ -299,7 +306,14 @@ struct SecretSheet: View {
     var onPointer: ((String) -> Void)? = nil
     /// a reply box's form kept outside it (KeptSecretForm, the Mac): what's typed goes there too, to come back as it was
     var kept: KeptSecretForm? = nil
-    @State private var others = ""
+    @State var others = ""
+    /// who else may use it, picked from the list (chips on the phone); typed handles join them on Store
+    @State var picked: [MentionCandidate] = []
+    /// typed handles nobody here has, as Store found them: nothing's sent
+    @State var noOne: [String] = []
+    /// who's here couldn't be loaded (offline): typed handles weren't judged, nothing's sent
+    @State var unchecked = false
+    @FocusState private var othersFocused: Bool
     #if os(macOS)
     @State private var picker = MentionPicker()
     #endif
@@ -373,7 +387,6 @@ struct SecretSheet: View {
         .onChange(of: draft.vars) { _, _ in kept?.typed = draft }
         .onChange(of: draft.rows) { _, _ in kept?.typed = draft }
         .onAppear {
-            others = draft.access.map { "@" + $0 + " " }.joined()
             if problem == nil { problem = draft.problem }     // storing it at once didn't work
             if pane == nil { pane = kept?.pane }               // made again beside its sign-in's pane (the Mac)
             guard kept?.signIn == nil else { return }         // back as its sign-in's page opened: the keys stay there
@@ -785,7 +798,11 @@ struct SecretSheet: View {
             Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
         }
         Section {
-            TextField("@handles, e.g. @boardsmith", text: $others)
+            #if os(iOS)
+            if !picked.isEmpty { FlowRow { ForEach(picked) { accessChip($0) } } }
+            #endif
+            TextField("Type a name", text: $others)
+                .focused($othersFocused)
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
@@ -796,37 +813,63 @@ struct SecretSheet: View {
                 .onChange(of: others) { _, now in
                     let tidy = HandleList.formatted(now)
                     if tidy != now { others = tidy }
+                    noOne = []
+                    unchecked = false
                 }
                 .accessibilityIdentifier("secret-access")
+            #if os(macOS)
             if HandleList.typing(others) != nil {       // who's on the board, as for an @ in a reply
-                #if os(macOS)
                 MentionSuggestions(picker: picker, text: $others)
-                #else
-                MentionSuggestions(text: $others)
-                #endif
             }
+            #else
+            if HandleList.typing(others) != nil || (othersFocused && others.isEmpty) {   // the list as soon as it's tapped
+                MentionSuggestions(text: .constant(others.isEmpty ? "@" : others), onPick: pick, picked: Set(picked.map(\.id)))
+            }
+            #endif
         } header: {
             Text("Who else may use it")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                if !unknown.isEmpty {
-                    Text("Not on this board: \(unknown.map { "@" + $0 }.joined(separator: ", "))").foregroundStyle(Tone.needsYou)
+                if !noOne.isEmpty {
+                    Text("No one here is \(noOne.map { "@" + $0 }.joined(separator: ", "))").foregroundStyle(Tone.needsYou)
+                        .accessibilityIdentifier("secret-access-no-one")
+                }
+                if unchecked {
+                    HStack {
+                        Text("Couldn't check who's here.").foregroundStyle(Tone.needsYou)
+                        Button("Retry") { Task { await store() } }.accessibilityIdentifier("secret-access-retry")
+                    }
                 }
                 Text("Agents use it by name: save_secret or use_secret.")
             }
         }
     }
 
-    /// Handles typed in full that nobody on the board has (core would refuse them).
-    private var unknown: [String] {
-        let known = Set(model.members.map { $0.handle.lowercased() })
-        guard !known.isEmpty else { return [] }
-        var typed = HandleList.handles(in: others)
-        if HandleList.typing(others) != nil || !(others.last.map(HandleList.separators.contains) ?? true) {
-            typed = Array(typed.dropLast())     // the one still being typed
+    #if os(iOS)
+    /// One picked: `@handle ×`, a tap anywhere on it (44 pt) takes it off.
+    private func accessChip(_ c: MentionCandidate) -> some View {
+        Button { picked.removeAll { $0.id == c.id } } label: {
+            HStack(spacing: 4) {
+                Text("@\(c.typed)")
+                Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.tint.opacity(0.14), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        return typed.filter { !known.contains($0) }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(c.typed), remove")
+        .accessibilityIdentifier("secret-access-\(c.handle)")
     }
+
+    /// A tap in the list: theirs, and what was typed to find them goes.
+    private func pick(_ c: MentionCandidate) {
+        picked.append(c)
+        others = others.split(separator: " ").dropLast().map { $0 + " " }.joined()
+    }
+    #endif
 
     private func store() async {
         guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
@@ -835,7 +878,18 @@ struct SecretSheet: View {
         defer { storing = false }
         var d = draft
         if let form = d.form?.form { d.name = form.name(label: d.label) }
-        d.access = HandleList.handles(in: others)
+        let handles = HandleList.handles(in: others)
+        var members = model.members
+        if !handles.isEmpty, members.isEmpty {          // not loaded yet: load them, never "No one here" on a guess
+            members = (try? await api.members()) ?? []
+        }
+        unchecked = !handles.isEmpty && members.isEmpty
+        guard !unchecked else { return }
+        let typed = HandleList.ids(for: handles, in: members)
+        noOne = typed.nobody
+        guard noOne.isEmpty else { return }
+        var seen = Set<String>()
+        d.access = (picked.map { "mem_\($0.id)" } + typed.ids).filter { seen.insert($0).inserted }
         do {
             let made = try await VaultWrite.store(d, api: api, ws: ws)
             draft.value = ""

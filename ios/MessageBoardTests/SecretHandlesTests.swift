@@ -40,4 +40,12 @@ final class SecretHandlesTests: XCTestCase {
         XCTAssertEqual(HandleList.formatted("@boardsmith @spark-triage "), "@boardsmith @spark-triage ")
         XCTAssertNil(HandleList.typing("@boardsmith @spark-triage "))
     }
+
+    /// Core gets ids only (VEL-231): a handle typed in full, any case, is that member's; one nobody has stops Store.
+    func testTypedHandlesBecomeIds() {
+        let m = { (id: Int, h: String) in Member(id: id, handle: h, name: h, kind: "agent", description: nil, lastSeen: nil, wake: nil) }
+        let got = HandleList.ids(for: HandleList.handles(in: "@PatchBay @xyz"), in: [m(7, "patchbay"), m(9, "loupe")])
+        XCTAssertEqual(got.ids, ["mem_7"])
+        XCTAssertEqual(got.nobody, ["xyz"])
+    }
 }
