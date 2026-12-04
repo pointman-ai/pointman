@@ -22,7 +22,9 @@ community extensions plug into the apps, all of it in the extension; the shape a
   (`machines`: one or any) and the params it can't run without (`required`), so the apps ask for what's missing
   (EXT-197). From an agent or the CLI, the error ends with the line to run.
 - **Commands as jobs:** an extension from its own repo is in the catalogue, not core's folder; its commands
-  are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated.
+  are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated. A
+  harness's command (`args`, AGC-99: `/claude update`) is a `harness.command` job: its node runs the harness's program
+  with those words, as a harness has no process of its own.
 - **An answer can open a pane** (EXT-16; docs/dev/review.md, "Opening one"): `pane: {open, target}` names one of
   the extension's own [[panes]] that a /command opens (`opens` has "command"). Core opens it beside the post's
   channel, for whoever ran the command, on the device whose app asked, its node the machine that answered
@@ -37,6 +39,7 @@ import shlex
 
 from jsonschema import Draft202012Validator
 
+from ..typed import jobparams
 from . import board, charts, db, extension_releases, names
 
 BLOCKS_VERSION = 1
@@ -49,6 +52,7 @@ COMMAND = re.compile(r"/([a-z][a-z0-9_]{1,31})(?:\s+(.*))?", re.S)
 # (extension_releases.NODE_HALVES)
 CORE_VERBS = {"github": ("get",)}
 SIGN_IN = "add"     # a harness's sign-in, beside its own verbs (AGC-65): `/antigravity add`
+HARNESS_COMMAND = "harness.command"     # a harness's own command (`args`): its program run by the node (AGC-99)
 TRACE = "trace"     # core's own `/trace` once the Trace extension is on no machine (MB-1007): `_trace`
 TRACE_USAGE = "/trace [channel [ch_N]] · /trace live"
 
@@ -68,6 +72,22 @@ def manifests(registry, conn, workspace_id: int) -> dict:
 def kinds(registry, conn, workspace_id: int) -> set[str]:
     """Every command an extension of the workspace's has: what a job may be."""
     return {c.kind for m in manifests(registry, conn, workspace_id).values() for c in m.commands}
+
+
+def job(m, cmd, params: dict) -> tuple[str, dict]:
+    """The job a command is, as its node takes it: a harness's command (`args`) is a `harness.command` job, its program
+    run with the manifest's words (a harness has no process: AGC-99); any other is its own kind with its params."""
+    if cmd.args is None:
+        return cmd.kind, params
+    return HARNESS_COMMAND, jobparams.params(HARNESS_COMMAND, {"harness": m.extension.id, "command": cmd.kind,
+                                                               "args": cmd.args})
+
+
+def command_of(registry, conn, workspace_id: int, kind: str):
+    """The extension and command of this kind in the workspace's catalogue, or (None, None): the last that has it, as
+    typed/jobs.py `checked` takes it."""
+    return {c.kind: (m, c) for m in manifests(registry, conn, workspace_id).values() for c in m.commands}.get(
+        kind, (None, None))
 
 
 def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
@@ -336,7 +356,7 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
         machines[0] if len(machines) == 1 else first_online(conn, machines) if cmd.machines == "any" else None
     if machine is None:
         raise board.BoardError(_which(conn, ext_id, words, machines))
-    params = _params(ext_id, cmd, rest)
+    kind, params = job(m, cmd, _params(ext_id, cmd, rest))
     device = _device_of(conn, p)
     meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
                           "asked_by": p.handle, "status": "running", "text": text.strip()[:300],
@@ -344,7 +364,7 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
     author = machine_member(conn, machine) or p.member_id
     mid = board.post(conn, channel_id, author, f"{m.extension.name} is working on `/{ext_id} {cmd.slash}` "
                      f"(asked by {p.handle}).", in_thread=in_thread, meta=meta, machine=machine)
-    meta["extension"]["job"] = _request(conn, cmd.kind, params, p, machine, workspace_id, mid)
+    meta["extension"]["job"] = _request(conn, kind, params, p, machine, workspace_id, mid)
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
     return mid
 

@@ -104,13 +104,15 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
     if body.kind.startswith(HIDDEN + terminals.CORE_KINDS) or (body.kind not in ctx.request_kinds
                                         and body.kind not in ext_commands.kinds(ctx.registry, c, w.id)):
         raise ApiError(400, "invalid_request", f"unknown kind {body.kind!r}: see GET /v1/extensions")
+    m, cmd = (None, None) if body.kind in ctx.request_kinds else ext_commands.command_of(ctx.registry, c, w.id, body.kind)
+    kind, params = ext_commands.job(m, cmd, body.params) if cmd is not None else (body.kind, body.params)
 
     def make():
         t = core_db.now()
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
-                        (body.kind, core_db.dumps(body.params), p.handle, p.member_id,
+                        (kind, core_db.dumps(params), p.handle, p.member_id,
                          node_binding.known_machine_in(c, w.id, body.machine), w.id, t,
                          t)).fetchone()[0]
         return job_out(c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()).model_dump()

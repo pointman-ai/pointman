@@ -214,11 +214,21 @@ class Command(_Strict):
     # runs on the first online by name (a command whose answer is the same from any of them, or opens an "all" pane)
     machines: Literal["one", "any"] = Field(default="one", description='with no machine named, on several: "one" '
                                                                        'asks which, "any" runs on the first online')
+    # a harness's own command (AGC-99): it has no process, so its node runs its program with these words
+    args: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(
+        default=None, max_length=8, description="a harness's command: what its program runs with on the machine, its "
+                                                "output the answer (`claude update`); it takes no params")
 
     @field_validator("params")
     @classmethod
     def _params(cls, v: dict) -> dict:
         return _schema_object(v, "params")
+
+    @model_validator(mode="after")
+    def _args(self) -> Command:
+        if self.args is not None and (self.form or (self.params.get("properties") or {})):
+            raise ValueError(f"commands {self.kind}: args runs its harness's program as it is: no form or params")
+        return self
 
 
 class Panel(_Strict):
@@ -1012,9 +1022,11 @@ class Manifest(_Strict):
     @model_validator(mode="after")
     def _names(self) -> Manifest:
         ext = self.extension.id
-        harness_forms = (self.harness is not None and self.harness.key is not None
-                        and all(c.form for c in self.commands)
-                        and all(not c.sign_in for c in self.credentials))
+        keyed = self.harness is not None and self.harness.key is not None
+        harness_forms = (self.harness is not None and all(c.args is not None or keyed and c.form for c in self.commands)
+                         and (keyed or not self.credentials) and all(not c.sign_in for c in self.credentials))
+        if self.harness is None and any(c.args is not None for c in self.commands):
+            raise ValueError("commands: args is a harness's command, which runs its program: a process has its own")
         process_commands = self.commands and not harness_forms
         process_credentials = self.credentials and not harness_forms
         if self.run is None and (process_commands or self.tools or self.events or self.mcp or self.sessions

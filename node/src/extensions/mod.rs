@@ -1595,6 +1595,7 @@ impl Extensions {
         if manages {
             kinds.extend(install::KINDS.iter().map(|k| k.to_string()));
         }
+        kinds.push(install::HARNESS_COMMAND.into());
         self.managing.store(manages, Ordering::Relaxed);
         let theirs = Self::kinds_of(&running);
         *self.last_offered.lock().unwrap() = (extensions.clone(), theirs.clone());
@@ -1681,6 +1682,7 @@ impl Extensions {
     pub fn takes(&self, kind: &str) -> bool {
         SIGN_IN_KINDS.contains(&kind)
             || install::KINDS.contains(&kind)
+            || kind == install::HARNESS_COMMAND
             || kind == panes::OPEN_KIND
             || (crate::calls::is_call_kind(kind) && self.calls.get().is_some())
             || mcp::KINDS.contains(&kind)
@@ -1962,6 +1964,9 @@ impl Extensions {
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
         if install::KINDS.contains(&cmd.kind.as_str()) {
             return self.manage(cmd).await;
+        }
+        if cmd.kind == install::HARNESS_COMMAND {
+            return self.harness_command(cmd).await;
         }
         if mcp::KINDS.contains(&cmd.kind.as_str()) {
             return self.perform_mcp(cmd).await;

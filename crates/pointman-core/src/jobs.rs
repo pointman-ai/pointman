@@ -409,6 +409,10 @@ pub async fn create_job(mut call: Call, given: Value) -> Result<Value, ApiError>
     }
     // typed/jobs.py `checked`: params its JSON Schema allows, for a machine running the extension
     let manifests = crate::extensions::manifests(&call, w.id).await?;
+    if manifests.values().any(|m| m.harness_commands.contains(&kind)) {
+        // a harness's command is a harness.command job (ext_commands.py `job`)
+        return Err(ApiError::to_python("a harness's command"));
+    }
     let commands: Vec<(&String, &Value, &crate::extensions::Manifest)> =
         manifests.values().flat_map(|m| m.commands.iter().map(move |(k, s)| (k, s, m))).collect();
     match commands.iter().rev().find(|(k, ..)| **k == kind) {

@@ -571,6 +571,46 @@ def test_a_harness_add_opens_a_terminal_on_its_machine_running_its_sign_in(tally
     assert len(terminals()) == 2
 
 
+AIDER_VERSION = """
+[[commands]]
+kind = "aider.version"
+title = "Version"
+params = { type = "object" }
+slash = "version"
+summary = "Which Aider this machine has"
+args = ["--version"]
+"""
+
+
+def test_a_harness_command_runs_its_program_on_its_machine(tally):
+    """AGC-99: a harness has no process, so its own command (`args`) is a harness.command job: its node runs the
+    harness's program with those words (`aider --version`), and the post shows what it printed."""
+    put_in_catalogue(tally["data"] / "board.db", {"extension.toml": AIDER + AIDER_VERSION})
+    r = tally["client"].post("/v1/node/health", headers=tally["mac"], json={"machine": "studio", "parts": [
+        {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    e = next(x for x in commands(tally["client"], tally["iphone"]) if x["name"] == "aider")
+    assert [v["name"] for v in e["verbs"]] == ["add", "version"]
+    p = ok(say(tally, counts(tally), "/aider version"), 201)["post"]
+    assert words(p) == "Aider is working on `/aider version` (asked by james)."
+    job = claim_and_finish(tally, "harness.command", status="done", result={"text": "aider 0.86.1"})
+    assert job["params"] == {"harness": "aider", "command": "aider.version", "args": ["--version"]}
+    assert words(got(tally, p["id"])["post"]) == "aider 0.86.1"
+    assert rows_of(tally, "SELECT kind FROM requests WHERE kind = 'aider.version'") == []
+
+
+def test_only_a_harness_command_has_args(tmp_path):
+    """`args` runs a harness's program, which has no process of its own: an extension's commands are its process's,
+    and a harness's command takes no params or form, so nothing typed reaches its program."""
+    assert load(AIDER + AIDER_VERSION, tmp_path).slash("version").args == ["--version"]
+    for bad, why in ((TALLY + AIDER_VERSION.replace("aider.", "tally."), "args is a harness's command"),
+                     (AIDER + AIDER_VERSION.replace('{ type = "object" }', '{ type = "object", properties = { x = '
+                                                                          '{ type = "string" } } }'), "no form or params"),
+                     (AIDER + AIDER_VERSION.replace('args = ["--version"]', ''), "need a process")):
+        with pytest.raises((manifest.ManifestError, ValueError), match=why):
+            load(bad, tmp_path)
+
+
 def test_trace_opens_cores_trace_panes_once_the_extension_is_gone(tally):
     """MB-1007: with Trace on no machine, `/trace [channel [ch_N]]` opens a channel's waterfall and `/trace live` the
     traces list, core's own panes, beside the channel on the asker's device; with Trace on one, its own /trace runs."""

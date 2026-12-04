@@ -6,9 +6,12 @@
 //! (the heartbeat's `detected`) is reports.rs's.
 //!
 //! A coding harness (kind `harness`: claude, codex, gemini) is installed and removed here too, from its maker (harnesses.rs),
-//! never from core's packages and with no allowlist; core hears at once.
+//! never from core's packages and with no allowlist; core hears at once. Its own `[[commands]]` (`/claude update`) run
+//! here too, as `harness.command` (AGC-99): it has no process of its own.
 
+use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
 use tracing::{info, warn};
@@ -19,10 +22,62 @@ use crate::cli::extensions::{install_for_node, turn_off, when_it_runs};
 use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
-use crate::types::pointman::v1::{ExtensionInstallParams, ExtensionRemoveParams};
+use crate::types::pointman::v1::{
+    ExtensionInstallParams, ExtensionRemoveParams, HarnessCommandParams, HarnessCommandResult,
+};
 
 /// The apps' kinds for adding an extension to this machine and taking it off.
 pub const KINDS: &[&str] = &["extension.install", "extension.remove"];
+
+/// One of a harness's own `[[commands]]`: its program run here with the command's `args` ([`harness_command`]).
+pub const HARNESS_COMMAND: &str = "harness.command";
+
+/// How long a harness's command may take (`claude update` downloads a build), and how much of what it printed the
+/// answer keeps: its end.
+const HARNESS_COMMAND_WAIT: Duration = Duration::from_secs(600);
+const HARNESS_OUTPUT: usize = 4000;
+
+/// A harness's command (AGC-99): its program here, as a wake finds it, run with the words its manifest gives (core's
+/// job carries them), never through a shell. What it printed is the answer; an exit with an error fails the job with
+/// it. Only a harness this node knows: any other name isn't a program to look for.
+pub async fn harness_command(search: &crate::harnesses::Search, params: &Value, machine: &str) -> Outcome {
+    let failed = |message: String| Outcome { status: "failed", message, result: None };
+    let p = match jobparams::params::<HarnessCommandParams>(params) {
+        Ok(p) => p,
+        Err(e) => return failed(e),
+    };
+    let id = p.harness.id.as_str();
+    let Some(program) = crate::harnesses::named(id).and_then(|_| search.find(id)) else {
+        return failed(format!(
+            "{} isn't installed on {machine}: {}",
+            crate::harnesses::label(id),
+            crate::harnesses::add_hint(id, machine)
+        ));
+    };
+    let line = format!("{id} {}", p.args.join(" "));
+    let run = tokio::process::Command::new(&program).args(&p.args).stdin(Stdio::null()).kill_on_drop(true).output();
+    let out = match tokio::time::timeout(HARNESS_COMMAND_WAIT, run).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return failed(format!("`{line}`: {e}")),
+        Err(_) => return failed(format!("`{line}` took over {} min: stopped", HARNESS_COMMAND_WAIT.as_secs() / 60)),
+    };
+    let printed: Vec<String> = [&out.stdout, &out.stderr]
+        .into_iter()
+        .map(|b| String::from_utf8_lossy(b).trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let printed = printed.join("\n");
+    let end: String = printed.chars().skip(printed.chars().count().saturating_sub(HARNESS_OUTPUT)).collect();
+    if !out.status.success() {
+        return failed(if end.is_empty() { format!("`{line}` ended with {}", out.status) } else { end });
+    }
+    let text = if end.is_empty() { format!("`{line}` printed nothing") } else { format!("```\n{end}\n```") };
+    Outcome {
+        status: "done",
+        message: format!("`{line}` done"),
+        result: Some(jobparams::value(&HarnessCommandResult { text, ..Default::default() })),
+    }
+}
 
 /// What one of [`KINDS`] is given, read through its message: the extension (or harness), and for an install the
 /// range to keep it to.
@@ -70,6 +125,11 @@ impl Extensions {
             self.changed.notify_one();
         }
         out
+    }
+
+    /// [`harness_command`] with where this node looks for harnesses.
+    pub(super) async fn harness_command(&self, cmd: &Command) -> Outcome {
+        harness_command(&self.harness_search(), &cmd.params, &self.opts.machine).await
     }
 
     /// Whether this node takes the apps' adds and removes: beside the Python node, only once agent.toml's
@@ -236,5 +296,37 @@ mod tests {
         assert_eq!(manage_params("extension.install", &rota).unwrap().1, None);
         let e = manage_params("extension.install", &json!({"extension": {"id": ["rota"]}})).unwrap_err();
         assert!(e.starts_with("ExtensionInstallParams: "), "{e}");
+    }
+
+    /// AGC-99: `/codex version` runs codex here with its manifest's args; what it printed is the answer, an error's
+    /// output the failure; a name that isn't a harness is never looked for as a program.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_harness_command_runs_its_program_with_its_args() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mbn-harness-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let codex = dir.join("codex");
+        std::fs::write(
+            &codex,
+            "#!/bin/sh\necho \"codex-cli 0.9.0 ($*)\"\n[ \"$1\" = bad ] && echo nope >&2 && exit 3\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::copy(&codex, dir.join("sh")).unwrap();
+        let search = crate::harnesses::Search::only(dir.clone(), None);
+        let job = |id: &str, args: &[&str]| {
+            crate::jobs::wire(HARNESS_COMMAND, &json!({"harness": id, "command": format!("{id}.x"), "args": args}))
+        };
+        let fixture = crate::jobs::fixture_params(HARNESS_COMMAND);
+        assert_eq!(jobparams::params::<HarnessCommandParams>(&fixture).unwrap().args, ["update"]);
+        let out = harness_command(&search, &job("codex", &["--version"]), "studio").await;
+        assert_eq!((out.status, out.result), ("done", Some(json!({"text": "```\ncodex-cli 0.9.0 (--version)\n```"}))));
+        let out = harness_command(&search, &job("codex", &["bad"]), "studio").await;
+        assert_eq!((out.status, out.message.as_str()), ("failed", "codex-cli 0.9.0 (bad)\nnope"));
+        let out = harness_command(&search, &job("sh", &["-c", "id"]), "studio").await;
+        assert_eq!(out.status, "failed", "sh isn't a harness: {}", out.message);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

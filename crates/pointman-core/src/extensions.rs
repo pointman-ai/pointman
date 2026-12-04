@@ -31,6 +31,8 @@ pub struct Manifest {
     settings_page: bool,
     /// Its commands' kinds and their params' JSON Schemas (manifest.py Command).
     pub commands: Vec<(String, Value)>,
+    /// Those that are a harness's own, run as `harness.command` (manifest.py Command.args, AGC-99).
+    pub harness_commands: Vec<String>,
 }
 
 impl Manifest {
@@ -54,6 +56,14 @@ impl Manifest {
                 .into_iter()
                 .flatten()
                 .filter_map(|c| Some((c.get("kind")?.as_str()?.into(), serde_json::to_value(c.get("params")?).ok()?)))
+                .collect(),
+            harness_commands: t
+                .get("commands")
+                .and_then(|c| c.as_array())
+                .into_iter()
+                .flatten()
+                .filter(|c| c.get("args").is_some())
+                .filter_map(|c| Some(c.get("kind")?.as_str()?.to_string()))
                 .collect(),
         })
     }

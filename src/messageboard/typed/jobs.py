@@ -97,7 +97,9 @@ def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
         raise ApiError(422, "invalid_request", f"job.params: {req.job.kind}: {problem.message}")
     if req.job.HasField("machine"):
         node_binding.known_machine_in(x.c, x.w.id, req.job.machine.name)     # another workspace's: no such (MB-1022)
-    where = mine(x, ext_commands.machines_running(x.c, m.extension.id))
+    # a harness never runs as a process: its command goes where health has it (AGC-99)
+    where = mine(x, ext_commands.machines_with(x.c, x.w.id, m.extension.id) if c.args is not None
+                 else ext_commands.machines_running(x.c, m.extension.id))
     if req.job.HasField("machine") and req.job.machine.name not in where:
         raise ApiError(422, "invalid_request", f"job.machine: {req.job.machine.name} isn't running "
                                                f"{m.extension.name} right now. Machines that are: "
