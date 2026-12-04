@@ -17,7 +17,7 @@ pub struct SecretVar {
 
 /// What a store sends: the item's name and value (or `vars`, several values in one record), when to use it (agents
 /// read it: it isn't sealed), the ask it answers (its post), the thread it was added in (core says there that it's in),
-/// who else may use it (handles), and who typed it (their member id): not stored once core says someone else is signed
+/// who else may use it (member ids, mem_N: VEL-231), and who typed it (their member id): not stored once core says someone else is signed
 /// in (empty: whoever is).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretDraft {

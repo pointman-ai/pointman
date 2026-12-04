@@ -15,6 +15,7 @@
 //! and its lists' (commands and their arguments, files, the vim mode, an error, a private command's answer)
 //! 190_000..200_000.
 
+pub mod access;
 pub mod drafts;
 pub mod editing;
 pub mod icons;
@@ -965,28 +966,7 @@ impl ReplyBox {
                     .py(pt(Space::XS))
                     .child(div().font_family(MONO).text_size(TypeStyle::Subheadline.rems()).font_weight(FontWeight::SEMIBOLD).child(s.label()))
                     .child(caption(s.name.clone()).line_clamp(2)),
-                // a face, @handle, whether it'd answer now, who it is (MessageViews.swift:1719)
-                Kind::Person | Kind::Agent | Kind::Robot => row
-                    .gap(pt(Space::S))
-                    .px(pt(Space::S))
-                    .py(pt(Space::XS))
-                    .min_h(pt(32.))
-                    .rounded(pt(Radius::CHIP))
-                    .when(!s.active && s.kind != Kind::Person && ix != hi, |d| d.opacity(0.55))
-                    .child(next_posts::post::face_with(&s.insert, &s.name, s.kind == Kind::Agent, picture(&s.insert), 22., p))
-                    .child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::SEMIBOLD).child(s.label()))
-                    .when(s.active, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(pt(3.))
-                                .child(div().size(pt(6.)).rounded_full().bg(p.done))
-                                .child(div().text_size(TypeStyle::Caption2.rems()).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child("online")),
-                        )
-                    })
-                    .child(caption(s.name.clone()).min_w_0().truncate()),
+                Kind::Person | Kind::Agent | Kind::Robot => access::member_row(row, s, ix == hi, picture(&s.insert), p),
                 // a task's ref and its title; a command's word and what it's for
                 Kind::Task | Kind::Arg => row
                     .gap(pt(8.))

@@ -3958,6 +3958,7 @@ dependencies = [
  "libc",
  "next-actions",
  "next-board",
+ "next-reply",
  "next-theme",
  "next-ui",
  "qrcodegen",

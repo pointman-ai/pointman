@@ -23,7 +23,7 @@
 use gpui::{AnyElement, App, Context, Entity, Focusable, FontWeight, IntoElement, Subscription, Window, div, prelude::*, rems};
 use next_actions::Stroke;
 use next_board::mcp_writes::{self, Auth, McpDraft, McpSecret, Transport, is_server};
-use next_board::vault::{SecretDraft, handles};
+use next_board::vault::SecretDraft;
 use next_board::{Extension, pb};
 use next_theme::Palette;
 use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
@@ -60,6 +60,8 @@ pub const NEW_VALUE: &str = "mcp.edit.new.value";
 pub const NEW_ACCESS: &str = "mcp.edit.new.access";
 pub const NEW_CANCEL: &str = "mcp.edit.new.cancel";
 pub const NEW_STORE: &str = "mcp.edit.new.store";
+/// VEL-231: who's here couldn't be read: read them again, and Store once they're in
+pub const NEW_RETRY: &str = "mcp.edit.new.retry";
 pub const NEW_SEALED: &str = "Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.";
 pub const NEW_BY_NAME: &str = "Agents use it by name: save_secret or use_secret.";
 
@@ -93,6 +95,10 @@ impl Mcp {
                     MenuKey::Up => -1,
                     MenuKey::Cancel => 0,
                 };
+                // VEL-231: who else's @ list has ↑↓ Tab Return and Esc first
+                if v.typing_in() == Some(NEW_ACCESS) && v.access_key(*k, cx) {
+                    return;
+                }
                 // Esc in New Secret…'s Name or its who else: its form goes, as SecretSheet's `onExitCommand`
                 if by == 0 && v.typing_in().is_some_and(|id| id.starts_with("mcp.edit.new.")) {
                     v.cancel_new_secret(cx);
@@ -145,6 +151,8 @@ pub struct NewSecret {
     pub row: usize,
     pub name: String,
     pub access: String,
+    /// VEL-231: who else, picked from the @ list
+    pub who: next_reply::access::Access,
     pub typed: usize,
     pub busy: bool,
     pub problem: Option<String>,
@@ -468,6 +476,12 @@ fn new_secret_rows(out: &mut Vec<Row>, n: &NewSecret) {
     out.push(note(NEW_SEALED));
     out.push(section("Who else may use it"));
     out.push(field(NEW_ACCESS, "Handles", &n.access, "@handles, e.g. @boardsmith", false));
+    if let Some(p) = &n.who.problem {
+        out.push(note(p));
+    }
+    if n.who.unchecked() {
+        out.push(button(NEW_RETRY, "Retry", ButtonRole::Plain, true));
+    }
     out.push(note(NEW_BY_NAME));
     out.push(section(""));
     out.push(button(NEW_CANCEL, "Cancel", ButtonRole::Plain, true));
@@ -763,6 +777,13 @@ impl SettingsView {
         let text = self.mcp.field.read(cx).value().to_string();
         let Some(form) = self.mcp.form.as_mut() else { return };
         let Some(id) = form.typing.clone() else { return };
+        // VEL-231: who else's typing narrows its list; ⌫ in it empty (it says it changed, still empty) takes a chip off
+        if let Some(n) = form.new_secret.as_mut().filter(|_| id == NEW_ACCESS) {
+            if text.is_empty() && n.access.is_empty() {
+                n.who.pop();
+            }
+            n.who.typed(&text);
+        }
         form.set(&id, &text);
         form.problem = None;
         self.rebuild(false);
@@ -894,6 +915,7 @@ impl SettingsView {
             "mcp.edit.secret.add" => self.add_secret(cx),
             NEW_CANCEL => self.cancel_new_secret(cx),
             NEW_STORE => self.store_new_secret(cx),
+            NEW_RETRY => self.retry_new_secret(cx),
             // VEL-105 step 5: Settings › Advanced › Storage (lib.rs)
             crate::rows::CLEAR_IMAGES => self.clear_media(false, cx),
             crate::rows::CLEAR_ALL => self.clear_media(true, cx),
@@ -923,11 +945,52 @@ impl SettingsView {
             return;
         }
         let name = suggested_secret(&form.draft.name, &s.key, form.draft.transport == Transport::Stdio);
-        form.new_secret = Some(NewSecret { row: i, name, ..Default::default() });
+        let mut n = NewSecret { row: i, name, ..Default::default() };
+        n.who.load(&*self.board.borrow());
+        form.new_secret = Some(n);
         self.clear_value(cx);
         self.rebuild(false);
         self.land(NEW_VALUE, cx);
         self.start_typing(NEW_VALUE, cx);
+    }
+
+    /// VEL-231: a key in who else while its list shows: ↑↓ highlight, Tab or Return picks (the field empties), Esc
+    /// closes the list. False: the form's as ever.
+    fn access_key(&mut self, k: MenuKey, cx: &mut Context<Self>) -> bool {
+        let text = self.mcp.field.read(cx).value().to_string();
+        let Some(n) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()) else { return false };
+        let done = match k {
+            MenuKey::Up => n.who.step(-1, &text),
+            MenuKey::Down => n.who.step(1, &text),
+            MenuKey::Accept => n.who.accept(&text),
+            MenuKey::Cancel => n.who.cancel(&text),
+        };
+        if done && k == MenuKey::Accept {
+            n.access.clear();
+            self.mcp.field.update(cx, |f, cx| f.set_text("", cx));
+        }
+        if done {
+            self.rebuild(false);
+            cx.notify();
+        }
+        done
+    }
+
+    /// VEL-231: a click on the list's row `ix` (picked, the field emptied), or a chip's × (`ix` off).
+    fn access_click(&mut self, ix: usize, pick: bool, cx: &mut Context<Self>) {
+        let text = self.mcp.field.read(cx).value().to_string();
+        let Some(n) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()) else { return };
+        match n.who.shown(&text).get(ix).cloned() {
+            Some(s) if pick => {
+                n.who.pick(&s);
+                n.access.clear();
+                self.mcp.field.update(cx, |f, cx| f.set_text("", cx));
+            }
+            _ if !pick && ix < n.who.picks.len() => _ = n.who.picks.remove(ix),
+            _ => return,
+        }
+        self.rebuild(false);
+        cx.notify();
     }
 
     /// Cancel, or Esc in its form: it goes, the value with it, the keys back on its row's secret.
@@ -978,8 +1041,16 @@ impl SettingsView {
         if self.typing_in().is_some() {
             self.leave_field(0, cx);
         }
+        // VEL-231: member ids only; a handle typed that's no one's is said under the field, and nothing goes
+        let Some(Ok(access)) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()).map(|n| n.who.ids(&n.access)) else {
+            self.rebuild(false);
+            if self.new_secret_unchecked() {
+                self.land(NEW_RETRY, cx);
+            }
+            return cx.notify();
+        };
         let value = self.mcp.value.read(cx).value().to_string();
-        let draft = SecretDraft { name: n.name.clone(), value, access: handles(&n.access), ..Default::default() };
+        let draft = SecretDraft { name: n.name.clone(), value, access, ..Default::default() };
         let r = self.board.borrow_mut().store_secret(draft);
         if r.is_ok() {
             self.mcp.storing = Some(n.name.clone());
@@ -997,10 +1068,29 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// VEL-231: New Secret… says "Couldn't check who's here." (Retry and ⌘R read them again).
+    pub(crate) fn new_secret_unchecked(&self) -> bool {
+        self.mcp.form.as_ref().and_then(|f| f.new_secret.as_ref()).is_some_and(|n| n.who.unchecked())
+    }
+
+    /// VEL-231: Retry (or ⌘R): who's here read again, and Store at once when they're in, else once they come (`follow`).
+    pub(crate) fn retry_new_secret(&mut self, cx: &mut Context<Self>) {
+        let board = self.board.clone();
+        let Some(n) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()) else { return };
+        if n.who.again(&*board.borrow()) {
+            self.store_new_secret(cx);
+        }
+    }
+
     /// Each half second (`follow`): what New Secret…'s store came to. In: the form goes, the value with it, and its row's
     /// secret is the new one, the keys back on it (Swift's `stored(for:)`), the line under the page saying so. Turned
     /// down: the form stays with core's words. The form gone by then: only the line.
     pub(crate) fn follow_new_secret(&mut self, cx: &mut Context<Self>) {
+        // VEL-231: who's here, once the board has them; a Retry that waited for them stores now
+        let board = self.board.clone();
+        if self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()).is_some_and(|n| n.who.board_moved(&*board.borrow())) {
+            self.store_new_secret(cx);
+        }
         let Some(name) = self.mcp.storing.clone() else { return };
         let Some(done) = self.board.borrow_mut().take_secret_stored_named(&name) else { return };
         self.mcp.storing = None;
@@ -1172,8 +1262,18 @@ impl SettingsView {
         } else {
             div().flex_1().min_w_0().truncate().when(mono, |d| d.mono(TypeStyle::Body).font_weight(FontWeight::NORMAL)).child(value).into_any_element()
         };
+        // VEL-231: who else's picks as chips before its words, and its @ list under the row while it's typed in
+        let who = self.mcp.form.as_ref().and_then(|f| f.new_secret.as_ref()).filter(|_| id == NEW_ACCESS).map(|n| n.who.clone());
+        let chips = who.as_ref().filter(|w| !w.picks.is_empty()).map(|w| {
+            next_reply::access::chips(&w.picks, p, |k| Box::new(cx.listener(move |v, _, _, cx| v.access_click(k, false, cx))))
+        });
+        let typed = self.mcp.field.read(cx).value().to_string();
+        let shown = who.as_ref().filter(|_| typing).map(|w| (w.shown(&typed), w)).filter(|(s, _)| !s.is_empty());
+        let list = shown.map(|(s, w)| {
+            next_reply::access::list(&*self.board.borrow(), &s, w.index(&s), p, |k| Box::new(cx.listener(move |v, _, _, cx| v.access_click(k, true, cx))))
+        });
         // a TextField in a grouped Form (McpServerForm.swift): its name on the left, a rounded field on the right
-        self.card(ix, p)
+        let row = self.card(ix, p)
             .items_center()
             .gap(pt(Space::M))
             .child(div().flex_none().w(rems(7.)).child(title))
@@ -1188,13 +1288,19 @@ impl SettingsView {
                     .bg(p.top)
                     .border_1()
                     .border_color(if typing { p.accent } else { p.edge })
+                    .items_center()
+                    .gap(pt(4.))
+                    .children(chips)
                     .child(words),
             )
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.select(ix, cx);
                 v.start_typing(&id, cx);
-            }))
-            .into_any_element()
+            }));
+        match list {
+            Some(list) => div().flex().flex_col().gap(pt(4.)).child(row).child(div().pl(rems(7.)).child(list)).into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 
     /// A button's row: Add MCP Server…, Add Header, Remove Server…, Cancel, Add (Save).
@@ -1844,6 +1950,69 @@ mod tests {
         press(cx, "enter");
         assert_eq!(at(&v, cx).as_deref(), Some(NEW_STORE), "Return out of Handles: Store too");
         assert!(new_secret(&v, cx).is_some(), "still open");
+    }
+
+    /// VEL-231: who else is the @ list's members: typing narrows it, Return or Tab picks one as a chip (the field
+    /// empties), ⌫ in the empty field takes it off; Store sends member ids only, a handle typed in full counting, and one
+    /// that's no one's stops it, said under the field.
+    #[gpui::test]
+    fn who_else_picks_members_and_stores_their_ids(cx: &mut TestAppContext) {
+        let (f, v, cx) = on_a_headers_secret(cx, "mcp-new-secret-who");
+        press(cx, "enter");
+        cx.simulate_input("lin_123");
+        press(cx, "down enter");
+        let who = |v: &Entity<SettingsView>, cx: &mut VisualTestContext| new_secret(v, cx).map(|n| n.who.picks.iter().map(|(id, h)| format!("{h}={id}")).collect::<Vec<_>>()).unwrap_or_default();
+        cx.simulate_input("vel29-r");
+        let shown = new_secret(&v, cx).map(|n| n.who.shown("vel29-r").into_iter().map(|s| s.insert).collect::<Vec<_>>());
+        assert_eq!(shown, Some(vec!["vel29-reply".to_string()]));
+        press(cx, "enter");
+        assert_eq!(who(&v, cx), ["vel29-reply=mem_21026"]);
+        assert_eq!(v.read_with(cx, |v, cx| v.mcp.field.read(cx).value().to_string()), "", "the field empties");
+        press(cx, "backspace");
+        assert!(who(&v, cx).is_empty(), "⌫ in the empty field: the chip comes off");
+        cx.simulate_input("vel29-r");
+        press(cx, "tab");
+        assert_eq!(who(&v, cx), ["vel29-reply=mem_21026"], "Tab picks too");
+        cx.simulate_input("zzz");
+        press(cx, "down");
+        assert_eq!(at(&v, cx).as_deref(), Some(NEW_STORE), "no list: ↓ goes on to Store");
+        press(cx, "enter");
+        assert!(!acts(&f).iter().any(|a| a.starts_with("StoreSecret")), "nothing sent");
+        let said = |v: &Entity<SettingsView>, cx: &mut VisualTestContext, t: &str| v.read_with(cx, |v, _| v.rows().iter().any(|r| matches!(&r.kind, Kind::Note(n) if n == t)));
+        assert!(said(&v, cx, "No one here is @zzz"));
+        press(cx, "up up enter");
+        assert_eq!(v.read_with(cx, |v, _| v.typing_in().map(str::to_string)).as_deref(), Some(NEW_ACCESS));
+        press(cx, "backspace backspace backspace");
+        assert!(!said(&v, cx, "No one here is @zzz"), "typing again clears it");
+        cx.simulate_input("Velocity");
+        press(cx, "escape");
+        assert!(new_secret(&v, cx).is_some(), "Esc closed the list, not the form");
+        press(cx, "down enter");
+        assert_eq!(acts(&f).last().map(String::as_str), Some("StoreSecret LINEAR_TOKEN access mem_21026,mem_20805"), "ids only, the typed handle's too");
+    }
+
+    /// VEL-231: who's here not read (core out of reach): Store says "Couldn't check who's here." with Retry on the keys,
+    /// never "No one here", and sends nothing; Retry with them still out waits; ⌘R with them in stores, once.
+    #[gpui::test]
+    fn who_else_unchecked_waits_for_members_then_stores(cx: &mut TestAppContext) {
+        let (f, v, cx) = on_a_headers_secret(cx, "mcp-new-secret-unchecked");
+        let kept = f.borrow_mut().swap_members(vec![]);
+        press(cx, "enter");
+        cx.simulate_input("lin_123");
+        press(cx, "down enter");
+        cx.simulate_input("velocity");
+        press(cx, "down enter");
+        let said = |v: &Entity<SettingsView>, cx: &mut VisualTestContext, t: &str| v.read_with(cx, |v, _| v.rows().iter().any(|r| matches!(&r.kind, Kind::Note(n) if n == t)));
+        assert!(said(&v, cx, next_reply::access::UNCHECKED) && !said(&v, cx, "No one here is @velocity"));
+        assert_eq!(at(&v, cx).as_deref(), Some(NEW_RETRY), "the keys on Retry");
+        press(cx, "enter");
+        assert!(!acts(&f).iter().any(|a| a.starts_with("StoreSecret")), "still out: nothing sent");
+        f.borrow_mut().swap_members(kept);
+        press(cx, "cmd-r");
+        assert!(acts(&f).iter().any(|a| a.starts_with("StoreSecret")), "⌘R: stored at once");
+        v.update(cx, |v, cx| v.follow_new_secret(cx));
+        let stores: Vec<_> = acts(&f).into_iter().filter(|a| a.starts_with("StoreSecret")).collect();
+        assert_eq!(stores, ["StoreSecret LINEAR_TOKEN access mem_20805"], "not again when the wait ends");
     }
 
     /// Core turning it down: the form stays with core's words, and Store can go again.
