@@ -1,0 +1,29 @@
+{
+  "kind": "harness.command",
+  "params": {
+    "harness": "claude",
+    "command": "claude.update",
+    "args": [
+      "update"
+    ]
+  },
+  "typed": {
+    "harnessCommand": {
+      "harness": {
+        "id": "claude"
+      },
+      "command": "claude.update",
+      "args": [
+        "update"
+      ]
+    }
+  },
+  "result": {
+    "text": "```\nClaude Code is up to date (2.1.0)\n```"
+  },
+  "typedResult": {
+    "harnessCommand": {
+      "text": "```\nClaude Code is up to date (2.1.0)\n```"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.6.3"    # The masker hides long dashed tokens and names with key in the middle, as Trace did (MB-1007)
+version = "0.6.4"    # A harness's own [[commands]] run its program: harness.command (`/claude update`, AGC-99)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

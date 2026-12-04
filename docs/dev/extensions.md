@@ -35,6 +35,10 @@ runs agents on any harness it has installed, and says which in its hello (`harne
 An extension with a form signs in through it (`[[credentials]]`); a harness through a terminal on its machine running
 `pointman <harness> add`, as its `[harness.sign_in] args` say.
 
+**One way to add commands, for every extension** (AGC-99): `[[commands]]` with a `slash` verb are `/<extension> <verb>`,
+harnesses included (`/rota usage`, `/claude update`). A harness has no process, so its command gives `args` instead:
+core sends a `harness.command` job and the machine's node runs the harness's own program with them, its output the answer.
+
 **A harness's `[harness]` is data (v2, AGC-17, thread 16150):** its programs, how its runs talk, how a node installs
 and signs it in, its command line, how MCP servers and the node's guidance reach it, and its words for a usage limit
 ([the table](#fields)). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it.
@@ -213,7 +217,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `cancellable`, `resumable` | no | `resumable`: the command saves checkpoints and continues after a node restart (hours-long renders) |
 | | `ready_when` | no | A field of the extension's status event (`<id>.status`, Resolve's `connected`): the node offers the command only while it's true, so core holds it otherwise. A job that arrives just as it turns false waits on the node ("waiting for DaVinci Resolve: …") for up to 30 minutes, then runs |
 | | `outputs` | no | The output kinds it may produce (below) |
-| | `slash`, `summary` | no | Its own slash command, `/<id> <slash>`, and what it does for the "/" menu: see [Slash commands and blocks](#slash-commands-and-blocks). `form`: the id of a `credentials` form its slash command opens in the apps (rota's `/rota add`); an `add` verb beside `credentials` must name one. The word after a form's verb is the label (`/grok add work`), and the "/" menu offers it as `name` |
+| | `slash`, `summary` | no | Its own slash command, `/<id> <slash>`, and what it does for the "/" menu: see [Slash commands and blocks](#slash-commands-and-blocks). `form`: the id of a `credentials` form its slash command opens in the apps (rota's `/rota add`); an `add` verb beside `credentials` must name one. The word after a form's verb is the label (`/grok add work`), and the "/" menu offers it as `name`. `args` (a harness's command only, up to 8 words, no params or `form`): what its program runs with on the machine (`["update"]` is `claude update`), never through a shell; what it prints is the answer, and an exit with an error fails it (AGC-99) |
 | | `machines` | no | Where it runs when nobody names a machine and the extension is on more than one (EXT-65): `one` (the default) asks "which machine?", `any` runs it on the first by name whose node is online now (the first by name when none is: a laptop asleep would hold it). For a command whose answer is the same from any of them, or opens a `machines = "all"` pane (Trace's `/trace live`). A machine named still wins. Any other value is refused |
 | `tools[]` | `name`, `command`, `description` | yes | An agent tool that makes a request of `command`. Its input schema is the command's `params`. The node serves it to every agent on a machine where the extension runs |
 | | `returns` | no | `accepted` (default) gives the request's id at once, for long jobs; `result` waits for the result, for quick ones (a still) |

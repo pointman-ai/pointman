@@ -127,6 +127,7 @@ message JobParams {
     CallUnshareParams call_unshare = 43;
     WorkflowRunParams workflow_run = 44;
     NodeSettingsUpdateParams node_settings_update = 45;
+    HarnessCommandParams harness_command = 46;
     // An extension's own command's (rota.status): what its manifest says it takes, free-form here.
     google.protobuf.Struct extension = 100;
   }
@@ -169,6 +170,7 @@ message JobResult {
     RenderJoinResult render_join = 36;
     WorkflowRunResult workflow_run = 44;
     NodeSettingsUpdateResult node_settings_update = 45;
+    HarnessCommandResult harness_command = 46;
     // An extension's own command's answer.
     google.protobuf.Struct extension = 100;
   }
@@ -785,6 +787,20 @@ message ExtensionInstallParams {
 // extension.remove: take an extension (or a harness) off the machine.
 message ExtensionRemoveParams {
   ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "id"];
+}
+
+// harness.command (AGC-99): one of a harness's own [[commands]] (/claude update). A harness has no process of its own,
+// so the node runs its program here with the command's `args` from its manifest, never through a shell.
+message HarnessCommandParams {
+  ExtensionRef harness = 1 [(buf.validate.field).required = true];
+  // The command's kind, as its manifest has it (claude.update).
+  string command = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // What follows the program: its manifest's `args`.
+  repeated string args = 3 [(buf.validate.field).repeated = {max_items: 8, items: {string: {max_len: 200}}}];
+}
+// What the program printed, its output and errors, as the answer's text.
+message HarnessCommandResult {
+  string text = 1;
 }
 
 // oauth_start: a person signs in to an MCP server's OAuth: the node starts it.

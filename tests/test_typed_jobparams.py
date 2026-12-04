@@ -19,7 +19,7 @@ KINDS = sorted(JOBS)
 
 def test_one_fixture_for_every_built_in_kind():
     members = {f.name for f in jobparams.PARAMS.fields} - {jobparams.EXTENSION}
-    assert len(members) == 45
+    assert len(members) == 46
     assert {jobparams.member(k) for k in KINDS} == members                       # one each, none left over
     assert all(JOBS[k]["kind"] == k for k in KINDS)
     results = {f.name for f in jobparams.RESULTS.fields} - {jobparams.EXTENSION}
