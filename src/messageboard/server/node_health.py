@@ -78,6 +78,14 @@ def report(conn, workspace_id: int, machine: str, parts: list[dict]) -> None:
                  (workspace_id, names.machine_number(conn, machine, make=True), json.dumps(clean(parts)), db.now()))
 
 
+def signed_in(conn, workspace_id: int) -> dict[tuple[str, str], bool]:
+    """(machine, harness): whether it's signed in there, as the node last reported it (no `auth` need), for /list."""
+    rows = conn.execute("""SELECT mc.name AS machine, h.parts FROM node_health h JOIN machines mc
+                           ON mc.id = h.machine_id WHERE h.workspace_id = ?""", (workspace_id,)).fetchall()
+    return {(r["machine"], p["name"]): "auth" not in p.get("needs", []) for r in rows for p in json.loads(r["parts"])
+            if p.get("kind") == "harness" and p.get("name")}
+
+
 def newer(latest: str, version: str) -> bool:
     """Whether `latest` is a newer version than `version` ("0.10.0" > "0.9.2"; a pre-release before
     its release). Versions that don't compare as numbers count as newer only when they differ."""

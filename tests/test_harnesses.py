@@ -332,6 +332,31 @@ def test_harnesses_are_in_the_catalogue_and_each_node_says_which_it_has(env):  #
     assert installs() == ["studio"]
 
 
+def test_list_says_whether_each_harness_is_signed_in_on_each_node(env):  # noqa: F811
+    """/list and `pointman list` (ListExtensions) give each harness's version and sign-in on each node (AGC-65 part 2),
+    as the node's health says it: an `auth` need is not signed in. One whose health can't say (gemini) says neither;
+    one its manifest adds is checked by its sign-in `files` (antigravity's token, here aider's)."""
+    c, mac = env["client"], env["mac"]
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": MINIMAL + '[harness.sign_in]\nhow = "aider"\n'
+                                                'files = [".aider/token"]\n'})
+    james = app_token(env["data"], "james", "iPhone")
+    db.connect(env["data"] / "board.db").execute("UPDATE tokens SET kind = 'node' WHERE name = 'mac'")
+    part = lambda name, *needs: {"id": f"harness/{name}", "kind": "harness", "name": name, "needs": list(needs)}  # noqa: E731
+    r = c.post("/v1/node/health", headers=mac, json={"machine": "studio", "parts": [
+        part("claude"), part("codex", "auth"), part("gemini"), part("aider", "auth")]})
+    assert r.status_code == 200, r.text
+    have = [{"id": n, "version": v, "how": "pointman"} for n, v in (("claude", "2.1.4"), ("codex", "0.154.0"),
+                                                                    ("gemini", "0.62.0"), ("aider", "0.1.0"))]
+    with stream_node(c, mac, node="studio", machine="studio", kinds=KINDS, harnesses=have):
+        signed = [entry(c, james, h["id"])["nodes"][0]["status"].get("signed_in") for h in have]
+        assert signed == [True, False, None, False]
+        r = c.post("/v1/workspaces/ws_1/commands/list:run", headers=james, json={"args": ""})
+        assert r.status_code == 200, r.text
+        listed = r.json()["reply"].splitlines()
+    assert {"  on studio: installed (2.1.4), signed in", "  on studio: installed (0.62.0)",
+            "  on studio: installed (0.154.0), **not signed in**: `/codex add studio`"} <= set(listed), listed
+
+
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
     """Core with studio known (a session reported from it) and a channel to /spawn in; its node joins in the test."""

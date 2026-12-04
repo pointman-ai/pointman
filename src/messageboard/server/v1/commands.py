@@ -455,8 +455,14 @@ def listing(x: Call, given: list[str]) -> str:
             rows.append(f"  {e.url or ' '.join([e.command or '', *(e.args or [])])}, on {where}, for "
                         f"{', '.join('@' + a for a in e.agents) or 'no agents yet'}")
         rows += [f"  on {n.machine}: {n.state or 'installed'}" + (f" ({n.version})" if n.version else "")
-                 for n in on]
+                 + signed_in(e.id, n) for n in on]
     return lines(rows, "Nothing yet: `/add <extension>`.")
+
+
+def signed_in(name: str, n) -> str:
+    """A harness's sign-in on a node, as its health said (AGC-65): nothing when it can't say (gemini's)."""
+    said = n.status.get("signed_in")
+    return "" if said is None else ", signed in" if said else f", **not signed in**: `/{name} add {n.machine}`"
 
 
 def sign_in(x: Call, given: list[str]) -> str:

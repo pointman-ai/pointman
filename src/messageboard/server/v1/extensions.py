@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from ...extensions import manifest
 from ...typed import jobparams
 from .. import (agent_extensions, audit, board, dependencies, ext_scope, extension_releases, github, github_app,
-               mcp_servers, names, node_binding, oauth, robots, sessions, sign_ins, upgrades, vault)
+               mcp_servers, names, node_binding, node_health, oauth, robots, sessions, sign_ins, upgrades, vault)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
@@ -195,6 +195,7 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
     you = functools.cache(lambda: oauth.person_of(c, p.member_id))
     detected = functools.cache(lambda: {pn["info"].get("hostname"): pn["info"].get("detected") or [] for pn in pns()})
     scopes = functools.cache(lambda: ext_scope.scopes(c, w.id))
+    signed = functools.cache(lambda: node_health.signed_in(c, w.id))
     out = []
     halves = {}
     for i, (m, source) in extension_releases.manifests(registry, c, workspace_id=w.id).items():
@@ -217,6 +218,10 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
             state = "ready" if agents().get(i) else "available"
         elif m.harness is not None:          # agents run on it on each node that has it
             state = "ready" if nodes else "available"
+            if (s := m.harness.sign_in) and (s.check or s.files):     # its health says whether it's signed in
+                for n in nodes:
+                    if (n.machine, i) in signed():
+                        n.status = {**n.status, "signed_in": signed()[(n.machine, i)]}
         else:
             state = "available" if not running else \
                 "needs_sign_in" if sign_in and not running & set(sign_in.machines) else "ready"
