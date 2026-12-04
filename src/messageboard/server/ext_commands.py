@@ -84,9 +84,10 @@ def job(m, cmd, params: dict) -> tuple[str, dict]:
 
 
 def command_of(registry, conn, workspace_id: int, kind: str):
-    """The extension and command of this kind in the workspace's catalogue, or (None, None)."""
-    return next(((m, c) for m in manifests(registry, conn, workspace_id).values() for c in m.commands
-                 if c.kind == kind), (None, None))
+    """The extension and command of this kind in the workspace's catalogue, or (None, None): the last that has it, as
+    typed/jobs.py `checked` takes it."""
+    return {c.kind: (m, c) for m in manifests(registry, conn, workspace_id).values() for c in m.commands}.get(
+        kind, (None, None))
 
 
 def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:

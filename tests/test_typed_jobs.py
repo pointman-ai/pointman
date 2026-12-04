@@ -257,7 +257,6 @@ def test_a_card_only_python_makes_is_pythons(env):  # noqa: F811
     assert r.json()["job"]["params"]["extensionInstall"]["extension"]["id"] == "github"
 
 
-
 def test_a_harness_command_asked_for_is_a_harness_command_job(env):  # noqa: F811
     """AGC-99: `create_job(kind="aider.version")` is the job `/aider version` makes, a harness.command its node runs
     (ext_commands.job), on a machine whose health has the harness: never a kind no node takes. The Rust core passes it
