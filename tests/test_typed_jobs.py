@@ -256,3 +256,22 @@ def test_a_card_only_python_makes_is_pythons(env):  # noqa: F811
     assert r.status_code == 200 and r.headers["x-pointman-core"] == "python"
     assert r.json()["job"]["params"]["extensionInstall"]["extension"]["id"] == "github"
 
+
+
+def test_a_harness_command_asked_for_is_a_harness_command_job(env):  # noqa: F811
+    """AGC-99: `create_job(kind="aider.version")` is the job `/aider version` makes, a harness.command its node runs
+    (ext_commands.job), on a machine whose health has the harness: never a kind no node takes. The Rust core passes it
+    to Python's."""
+    from tests.conftest import put_in_catalogue
+    from tests.test_ext_commands import AIDER, AIDER_VERSION
+    c, james = env["client"], env["james"]
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": AIDER + AIDER_VERSION})
+    r = c.post("/v1/node/health", headers=env["mac"], json={"machine": "studio", "parts": [
+        {"id": "harness/aider", "kind": "harness", "name": "Aider", "version": "0.1.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "aider.version", "machine": {"name": "studio"}}})
+    assert r.status_code == 201 and r.headers["x-pointman-core"] == "python", r.text
+    job = r.json()["job"]
+    assert job["kind"] == "harness.command" and job["machine"]["name"] == "studio"
+    assert job["params"] == {"harnessCommand": {"harness": {"id": "aider"}, "command": "aider.version",
+                                                "args": ["--version"]}}

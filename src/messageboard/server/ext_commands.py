@@ -74,6 +74,21 @@ def kinds(registry, conn, workspace_id: int) -> set[str]:
     return {c.kind for m in manifests(registry, conn, workspace_id).values() for c in m.commands}
 
 
+def job(m, cmd, params: dict) -> tuple[str, dict]:
+    """The job a command is, as its node takes it: a harness's command (`args`) is a `harness.command` job, its program
+    run with the manifest's words (a harness has no process: AGC-99); any other is its own kind with its params."""
+    if cmd.args is None:
+        return cmd.kind, params
+    return HARNESS_COMMAND, jobparams.params(HARNESS_COMMAND, {"harness": m.extension.id, "command": cmd.kind,
+                                                               "args": cmd.args})
+
+
+def command_of(registry, conn, workspace_id: int, kind: str):
+    """The extension and command of this kind in the workspace's catalogue, or (None, None)."""
+    return next(((m, c) for m in manifests(registry, conn, workspace_id).values() for c in m.commands
+                 if c.kind == kind), (None, None))
+
+
 def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
     """Where health reports this extension, or a catalogue-recognized harness, installed."""
     rows = conn.execute("""SELECT mc.name AS machine, h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
@@ -340,11 +355,7 @@ def run(conn, registry, p, text: str, *, channel_id: int, in_thread: int | None 
         machines[0] if len(machines) == 1 else first_online(conn, machines) if cmd.machines == "any" else None
     if machine is None:
         raise board.BoardError(_which(conn, ext_id, words, machines))
-    params = _params(ext_id, cmd, rest)
-    kind = cmd.kind
-    if cmd.args is not None:     # a harness has no process: its node runs its program with the manifest's words
-        kind, params = HARNESS_COMMAND, jobparams.params(HARNESS_COMMAND, {"harness": ext_id, "command": cmd.kind,
-                                                                           "args": cmd.args})
+    kind, params = job(m, cmd, _params(ext_id, cmd, rest))
     device = _device_of(conn, p)
     meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
                           "asked_by": p.handle, "status": "running", "text": text.strip()[:300],
