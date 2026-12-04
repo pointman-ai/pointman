@@ -972,7 +972,13 @@ struct MentionSuggestions: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
     var context = MentionContext()
+    /// a picker of members rather than a reply's @ (the secret form's who else may use it, VEL-231): a tap gives the
+    /// member, robots and those `picked` already left out
+    var onPick: ((MentionCandidate) -> Void)? = nil
+    var picked: Set<Int> = []
     @State private var candidates: [MentionCandidate]?
+    /// a row's height, grown with the text (the largest sizes clipped the list to a row and a half)
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 49
     @State private var loadedAt = Date.distantPast
 
     private var query: String? {
@@ -984,7 +990,8 @@ struct MentionSuggestions: View {
 
     private var suggestions: [MentionCandidate] {
         guard let q = query else { return [] }
-        let all = candidates ?? kept ?? model.members.filter { $0.id != model.me?.id }.map(MentionCandidate.init)
+        let all = (candidates ?? kept ?? model.members.filter { $0.id != model.me?.id }.map(MentionCandidate.init))
+            .filter { onPick == nil || !($0.isRobot || picked.contains($0.id)) }
         func matches(_ c: MentionCandidate) -> Bool {
             q.isEmpty || c.handle.hasPrefix(q) || c.name.lowercased().hasPrefix(q) || c.handle.contains("-" + q)
         }
@@ -1010,7 +1017,7 @@ struct MentionSuggestions: View {
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: min(CGFloat(shown.count) * 49 + (shown.contains(where: \.isRobot) ? 26 : 0), 5 * 49))
+                .frame(maxHeight: min(CGFloat(shown.count) * rowHeight + (shown.contains(where: \.isRobot) ? 26 : 0), 5 * rowHeight))
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityIdentifier("mention-suggestions")
             }
@@ -1026,12 +1033,12 @@ struct MentionSuggestions: View {
     }
 
     private func row(_ c: MentionCandidate) -> some View {
-        Button { insert(c) } label: {
+        Button { if let onPick { onPick(c) } else { insert(c) } } label: {
             HStack(spacing: 10) {
                 Avatar(member: c.member, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
-                        Text("@\(c.typed)").font(.subheadline.weight(.semibold))
+                        Text("@\(c.typed)").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
                         if c.isRobot { RobotMark(member: c.member) }
                         statusBadge(c)
                     }

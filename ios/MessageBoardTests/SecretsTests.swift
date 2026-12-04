@@ -1005,3 +1005,58 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertEqual(form.fields?[1].value, ".+")
     }
 }
+
+/// Who else may use it on the phone (VEL-231): the list as it's typed in, picks as chips, and a handle nobody here has,
+/// light and dark, and the largest text. PNGs in SIGNIN_RENDER_DIR.
+@MainActor
+final class SecretAccessRenderTests: XCTestCase {
+    func testRenderPicker() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SIGNIN_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SIGNIN_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = AppModel()
+        let m = { (id: Int, h: String, kind: String) in
+            Member(id: id, handle: h, name: h.capitalized, kind: kind, description: nil, lastSeen: Date().timeIntervalSince1970, wake: kind == "agent")
+        }
+        model.me = m(1, "james", "person")
+        model.members = [model.me!, m(4, "patchbay", "agent"), m(5, "loupe", "agent"), m(6, "shipwright", "agent"),
+                         m(7, "spacesheep", "robot"), m(8, "pagewright", "agent")]
+        let picks = [MentionCandidate(model.members[1]), MentionCandidate(model.members[2])]
+        let draft = SecretDraft(name: "STRIPE_KEY", value: "sk_live")
+        let cases: [(String, SecretSheet)] = [
+            ("list", SecretSheet(draft: draft, others: "@pa")),
+            ("chips", SecretSheet(draft: draft, picked: picks)),
+            ("error", SecretSheet(draft: draft, others: "@xyz ", picked: [picks[0]], noOne: ["xyz"])),
+        ]
+        for (name, sheet) in cases {
+            for (style, size) in [(UIUserInterfaceStyle.light, DynamicTypeSize.large), (.dark, .large), (.light, .accessibility5)] {
+                let window = UIWindow(windowScene: scene)
+                window.windowLevel = .alert + 1
+                window.overrideUserInterfaceStyle = style
+                window.rootViewController = UIHostingController(rootView: sheet.environment(model).dynamicTypeSize(size).lookScheme())
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .seconds(1.5))
+                if size == .accessibility5, let table = Self.all(window).compactMap({ $0 as? UICollectionView }).first {
+                    for _ in 0..<3 {                     // its rows are sized as they scroll in: down to the end, again
+                        table.layoutIfNeeded()
+                        let end = table.contentSize.height + table.adjustedContentInset.bottom - table.bounds.height
+                        table.setContentOffset(CGPoint(x: 0, y: max(end, 0)), animated: false)
+                        try await Task.sleep(for: .seconds(0.4))
+                    }
+                }
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.isHidden = true
+                let tail = size == .accessibility5 ? "xxxl" : (style == .dark ? "dark" : "light")
+                let url = dir.appendingPathComponent("secret-access-\(name)-\(tail).png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+    }
+
+    private static func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
+}
