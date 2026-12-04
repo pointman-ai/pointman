@@ -74,7 +74,7 @@ fn stored(client: &Client, d: &SecretDraft) -> Result<Stored, String> {
     let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).ok_or("You're in no workspace here.")?.to_string();
     let mut ask = json!({"workspace": {"id": ws}, "secret": secret_ref(&d.name)});
     if !d.access.is_empty() {
-        ask["access"] = d.access.iter().map(|h| json!({"id": h})).collect();
+        ask["access"] = d.access.iter().map(|h| json!({"name": h})).collect();
     }
     if let Some(n) = &d.note {
         ask["note"] = Value::from(n.as_str());
@@ -182,7 +182,7 @@ mod tests {
         // by its name alone: an id is core's secret_N, and a name there is turned down (James [80846])
         assert_eq!(made["secret"], json!({"name": "linear.work"}));
         assert_eq!((made["request"]["id"].as_str(), made["channel"]["id"].as_str()), (Some("post_70007"), Some("ch_30003")));
-        assert_eq!(made["access"], json!([{"id": "patchbay"}]));
+        assert_eq!(made["access"], json!([{"name": "patchbay"}]), "a handle is a member's name: its id is core's mem_N (James [89068])");
         assert_eq!(made["note"], "Filing issues only", "when to use: core keeps it, agents read it");
         assert!(seen.iter().all(|(_, _, r)| !r.to_string().contains(value)), "core never hears the value");
         let (path, seal) = body(":seal");
