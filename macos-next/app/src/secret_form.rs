@@ -692,6 +692,13 @@ impl Root {
         let label = a.label(&v);
         // VEL-231: member ids only; a handle typed that's no one's is said under the field, and nothing goes
         let typed = v.get(who_ix).cloned().unwrap_or_default();
+        // its Retry (Return, ⌘R): who's here read again; not in yet, the add waits for them (follow_secrets)
+        let board = self.board.clone();
+        if let Some(w) = self.sheet.as_mut().and_then(|s| s.secret.as_mut()).map(|a| &mut a.who).filter(|w| w.unchecked()) {
+            if !w.again(&*board.borrow()) {
+                return cx.notify();
+            }
+        }
         let Some(Ok(access)) = self.sheet.as_mut().and_then(|s| s.secret.as_mut()).map(|a| a.who.ids(&typed)) else { return cx.notify() };
         let draft = match a.typed(&v) {
             Some(rows) => f.open_draft(&label, &rows, access, a.thread.clone()),
@@ -729,6 +736,11 @@ impl Root {
 
     /// Each frame (asset_links.rs): the sheet or the agent's form (form_panel.rs) asked for, and what a store came to.
     pub(crate) fn follow_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // VEL-231: who's here, once the board has them; a Retry that waited for them adds now
+        let board = self.board.clone();
+        if self.sheet.as_mut().and_then(|s| s.secret.as_mut()).is_some_and(|a| a.who.board_moved(&*board.borrow())) {
+            self.credential_go(window, cx);
+        }
         // VEL-205: `/secrets add NAME [value]` in a reply box (the thread's, or a side thread's): the store form for NAME,
         // a value typed after it straight into its masked field, kept nowhere else
         // (every box: the thread's, a side thread's beside it or in its own panel, and another thread panel's)
@@ -1008,6 +1020,28 @@ mod tests {
         cx.simulate_keystrokes("enter");
         draw(cx);
         assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some("StoreSecret grok.key access mem_21026,mem_20805"));
+    }
+
+    /// VEL-231: who's here not read (core out of reach): Add says "Couldn't check who's here." with Retry, never "No one
+    /// here", and sends nothing; ⌘R with them in adds.
+    #[gpui::test]
+    fn who_else_unchecked_offline_then_cmd_r_adds(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        let kept = fixture.borrow_mut().swap_members(vec![]);
+        root.update(cx, |r, cx| r.want_credential_form(next_board::ext_forms::fixture().remove(1), None, None, cx));
+        draw(cx);
+        cx.simulate_input("xai-1");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("velocity");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        let problem = root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).and_then(|a| a.who.problem.clone()));
+        assert_eq!(problem.as_deref(), Some(next_reply::access::UNCHECKED));
+        assert!(!fixture.borrow().acts().iter().any(|a| a.starts_with("StoreSecret")), "nothing sent");
+        fixture.borrow_mut().swap_members(kept);
+        cx.simulate_keystrokes("cmd-r");
+        draw(cx);
+        assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some("StoreSecret grok.key access mem_20805"));
     }
 
     /// A fixed item's form (grok's key) asks no label: the value, then who else may use it.

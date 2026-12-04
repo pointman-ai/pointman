@@ -60,6 +60,8 @@ pub const NEW_VALUE: &str = "mcp.edit.new.value";
 pub const NEW_ACCESS: &str = "mcp.edit.new.access";
 pub const NEW_CANCEL: &str = "mcp.edit.new.cancel";
 pub const NEW_STORE: &str = "mcp.edit.new.store";
+/// VEL-231: who's here couldn't be read: read them again, and Store once they're in
+pub const NEW_RETRY: &str = "mcp.edit.new.retry";
 pub const NEW_SEALED: &str = "Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.";
 pub const NEW_BY_NAME: &str = "Agents use it by name: save_secret or use_secret.";
 
@@ -476,6 +478,9 @@ fn new_secret_rows(out: &mut Vec<Row>, n: &NewSecret) {
     out.push(field(NEW_ACCESS, "Handles", &n.access, "@handles, e.g. @boardsmith", false));
     if let Some(p) = &n.who.problem {
         out.push(note(p));
+    }
+    if n.who.unchecked() {
+        out.push(button(NEW_RETRY, "Retry", ButtonRole::Plain, true));
     }
     out.push(note(NEW_BY_NAME));
     out.push(section(""));
@@ -910,6 +915,7 @@ impl SettingsView {
             "mcp.edit.secret.add" => self.add_secret(cx),
             NEW_CANCEL => self.cancel_new_secret(cx),
             NEW_STORE => self.store_new_secret(cx),
+            NEW_RETRY => self.retry_new_secret(cx),
             // VEL-105 step 5: Settings › Advanced › Storage (lib.rs)
             crate::rows::CLEAR_IMAGES => self.clear_media(false, cx),
             crate::rows::CLEAR_ALL => self.clear_media(true, cx),
@@ -1038,6 +1044,9 @@ impl SettingsView {
         // VEL-231: member ids only; a handle typed that's no one's is said under the field, and nothing goes
         let Some(Ok(access)) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()).map(|n| n.who.ids(&n.access)) else {
             self.rebuild(false);
+            if self.new_secret_unchecked() {
+                self.land(NEW_RETRY, cx);
+            }
             return cx.notify();
         };
         let value = self.mcp.value.read(cx).value().to_string();
@@ -1059,10 +1068,29 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// VEL-231: New Secret… says "Couldn't check who's here." (Retry and ⌘R read them again).
+    pub(crate) fn new_secret_unchecked(&self) -> bool {
+        self.mcp.form.as_ref().and_then(|f| f.new_secret.as_ref()).is_some_and(|n| n.who.unchecked())
+    }
+
+    /// VEL-231: Retry (or ⌘R): who's here read again, and Store at once when they're in, else once they come (`follow`).
+    pub(crate) fn retry_new_secret(&mut self, cx: &mut Context<Self>) {
+        let board = self.board.clone();
+        let Some(n) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()) else { return };
+        if n.who.again(&*board.borrow()) {
+            self.store_new_secret(cx);
+        }
+    }
+
     /// Each half second (`follow`): what New Secret…'s store came to. In: the form goes, the value with it, and its row's
     /// secret is the new one, the keys back on it (Swift's `stored(for:)`), the line under the page saying so. Turned
     /// down: the form stays with core's words. The form gone by then: only the line.
     pub(crate) fn follow_new_secret(&mut self, cx: &mut Context<Self>) {
+        // VEL-231: who's here, once the board has them; a Retry that waited for them stores now
+        let board = self.board.clone();
+        if self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()).is_some_and(|n| n.who.board_moved(&*board.borrow())) {
+            self.store_new_secret(cx);
+        }
         let Some(name) = self.mcp.storing.clone() else { return };
         let Some(done) = self.board.borrow_mut().take_secret_stored_named(&name) else { return };
         self.mcp.storing = None;
@@ -1961,6 +1989,30 @@ mod tests {
         assert!(new_secret(&v, cx).is_some(), "Esc closed the list, not the form");
         press(cx, "down enter");
         assert_eq!(acts(&f).last().map(String::as_str), Some("StoreSecret LINEAR_TOKEN access mem_21026,mem_20805"), "ids only, the typed handle's too");
+    }
+
+    /// VEL-231: who's here not read (core out of reach): Store says "Couldn't check who's here." with Retry on the keys,
+    /// never "No one here", and sends nothing; Retry with them still out waits; ⌘R with them in stores, once.
+    #[gpui::test]
+    fn who_else_unchecked_waits_for_members_then_stores(cx: &mut TestAppContext) {
+        let (f, v, cx) = on_a_headers_secret(cx, "mcp-new-secret-unchecked");
+        let kept = f.borrow_mut().swap_members(vec![]);
+        press(cx, "enter");
+        cx.simulate_input("lin_123");
+        press(cx, "down enter");
+        cx.simulate_input("velocity");
+        press(cx, "down enter");
+        let said = |v: &Entity<SettingsView>, cx: &mut VisualTestContext, t: &str| v.read_with(cx, |v, _| v.rows().iter().any(|r| matches!(&r.kind, Kind::Note(n) if n == t)));
+        assert!(said(&v, cx, next_reply::access::UNCHECKED) && !said(&v, cx, "No one here is @velocity"));
+        assert_eq!(at(&v, cx).as_deref(), Some(NEW_RETRY), "the keys on Retry");
+        press(cx, "enter");
+        assert!(!acts(&f).iter().any(|a| a.starts_with("StoreSecret")), "still out: nothing sent");
+        f.borrow_mut().swap_members(kept);
+        press(cx, "cmd-r");
+        assert!(acts(&f).iter().any(|a| a.starts_with("StoreSecret")), "⌘R: stored at once");
+        v.update(cx, |v, cx| v.follow_new_secret(cx));
+        let stores: Vec<_> = acts(&f).into_iter().filter(|a| a.starts_with("StoreSecret")).collect();
+        assert_eq!(stores, ["StoreSecret LINEAR_TOKEN access mem_20805"], "not again when the wait ends");
     }
 
     /// Core turning it down: the form stays with core's words, and Store can go again.

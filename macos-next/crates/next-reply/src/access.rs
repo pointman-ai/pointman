@@ -1,7 +1,8 @@
 //! VEL-231: who else may use a secret (the secret form's, and Settings' New Secret…): members picked from the reply
 //! box's @ list (mention.rs: the board's members, agents first, those who'd answer now marked; robots left out), each a
 //! chip, and only their member ids sent. A handle typed and not picked counts when it's someone's exactly; else it's
-//! "No one here is @xyz" and nothing goes.
+//! "No one here is @xyz" and nothing goes. The board's members not read (offline): "Couldn't check who's here." and a
+//! Retry, which reads them again and adds once they're in (iOS's SecretSheet says the same).
 
 use gpui::{App, ClickEvent, Div, FontWeight, Stateful, Window, div, prelude::*, px};
 use next_board::Board;
@@ -10,6 +11,9 @@ use next_theme::Palette;
 use next_theme::tokens::{Radius, Space, TypeStyle, alpha, pt};
 
 use crate::mention::{Kind, Picker, Suggestion};
+
+/// Said when the board's members couldn't be read: typed handles aren't judged, and nothing goes.
+pub const UNCHECKED: &str = "Couldn't check who's here.";
 
 /// A click's handler, for the view drawing the list or the chips.
 pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -25,6 +29,10 @@ pub struct Access {
     pub picks: Vec<(String, String)>,
     /// typed, not picked, and no one's: said under the field until the typing changes
     pub problem: Option<String>,
+    /// the board had members to read (a live board reads them when first asked)
+    read: bool,
+    /// Retry with the members not in yet: add once they are
+    pub retry: bool,
 }
 
 /// The field's words as the picker's `@` query: nothing typed, no list.
@@ -37,9 +45,33 @@ impl Access {
     /// The board's members but you and the robots, as the @ list has them.
     pub fn load(&mut self, board: &dyn Board) {
         let me = board.me().to_lowercase();
-        let members: Vec<_> = board.members().into_iter().filter(|m| m.handle.to_lowercase() != me).collect();
+        let members = board.members();
+        self.read = !members.is_empty();
+        let members: Vec<_> = members.into_iter().filter(|m| m.handle.to_lowercase() != me).collect();
         self.picker.candidates = members.iter().map(|m| Suggestion::from_member(m, false)).filter(|s| !s.is_robot()).collect();
         self.ids = members.iter().filter(|m| self.picker.candidates.iter().any(|c| c.insert == m.handle)).map(|m| (m.handle.to_lowercase(), m.id.clone())).collect();
+    }
+
+    /// The board moved: its members read if they weren't yet. True when a Retry waited for them: add now.
+    pub fn board_moved(&mut self, board: &dyn Board) -> bool {
+        if !self.read {
+            self.load(board);
+        }
+        let go = self.retry && self.read;
+        self.retry &= !go;
+        go
+    }
+
+    /// "Couldn't check who's here." is said: Return, ⌘R or Retry read the members again.
+    pub fn unchecked(&self) -> bool {
+        self.problem.as_deref() == Some(UNCHECKED)
+    }
+
+    /// Retry: the members read again. True when they're in (add now); else the add waits for them (`board_moved`).
+    pub fn again(&mut self, board: &dyn Board) -> bool {
+        self.load(board);
+        self.retry = !self.read;
+        self.read
     }
 
     /// What's typed changed: the list starts over, and what was wrong with it goes.
@@ -49,6 +81,7 @@ impl Access {
             self.picker.text_changed(&q);
             self.seen = q;
             self.problem = None;
+            self.retry = false;
         }
     }
 
@@ -104,7 +137,12 @@ impl Access {
     /// Add: the ids picked, and those of handles typed in full. A handle that's no one's: why, and nothing to send.
     pub fn ids(&mut self, typed: &str) -> Result<Vec<String>, String> {
         let mut out: Vec<String> = self.picks.iter().map(|(id, _)| id.clone()).collect();
-        for h in handles(typed) {
+        let typed = handles(typed);
+        if !typed.is_empty() && !self.read {
+            self.problem = Some(UNCHECKED.into());
+            return Err(UNCHECKED.into());
+        }
+        for h in typed {
             let Some((_, id)) = self.ids.iter().find(|(m, _)| *m == h) else {
                 let why = format!("No one here is @{h}");
                 self.problem = Some(why.clone());
@@ -185,6 +223,14 @@ pub fn chips(picks: &[(String, String)], p: &Palette, remove: impl Fn(usize) -> 
     out.when(picks.is_empty(), |d| d.h(px(0.)))
 }
 
+/// "Couldn't check who's here." in the form's error colour, Retry beside it (a click; Return and ⌘R are the form's).
+pub fn unchecked_line(p: &Palette, retry: OnClick) -> Div {
+    let words = div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.alert).child(UNCHECKED);
+    let button = div().id("access-retry").flex().flex_none().items_center().min_h(pt(24.)).px(pt(Space::S)).rounded(pt(Radius::CHIP));
+    let button = button.bg(crate::looks::control_fill(p)).cursor_pointer().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::SEMIBOLD);
+    div().flex().items_center().gap(pt(Space::S)).child(words).child(button.child("Retry").on_click(retry))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +283,22 @@ mod tests {
         assert_eq!(a.problem.as_deref(), Some("No one here is @xyz"));
         a.typed("velocity");
         assert_eq!(a.problem, None, "typing again clears it");
+    }
+
+    /// Members not read (offline): typed handles aren't judged as no one's, nothing goes; Retry adds once they're in.
+    #[test]
+    fn members_not_read_is_couldnt_check_and_retry_waits_for_them() {
+        let (mut a, mut empty, board) = (Access::default(), next_board::FixtureBoard::new(), next_board::FixtureBoard::new());
+        assert_eq!(a.ids(""), Ok(vec![]), "nothing typed: nothing to check");
+        assert_eq!(a.ids("@patchbay"), Err(UNCHECKED.to_string()), "never \"No one here\" on a guess");
+        assert!(a.unchecked());
+        let kept = empty.swap_members(vec![]);
+        assert!(!a.again(&empty) && a.retry, "still not in: the add waits");
+        assert!(!a.board_moved(&empty), "still waiting");
+        empty.swap_members(kept);
+        assert!(a.board_moved(&empty) && !a.retry, "they came: add now, once");
+        assert!(a.ids("@velocity").is_ok_and(|ids| ids.len() == 1 && ids[0].starts_with("mem_")));
+        let mut b = Access::default();
+        assert!(b.again(&board), "in at once: add now");
     }
 }

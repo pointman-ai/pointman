@@ -2925,6 +2925,11 @@ impl FixtureBoard {
     }
 
     /// A thread's status lines from now on, as core's thread.status would bring them (an empty list: none).
+    /// Its members for these (none: core couldn't be read), the ones it had back (VEL-231)
+    pub fn swap_members(&mut self, members: Vec<Member>) -> Vec<Member> {
+        std::mem::replace(&mut self.members, members)
+    }
+
     pub fn set_status(&mut self, thread: &str, lines: Vec<StatusLine>) {
         self.status_lines.insert(thread.to_string(), lines);
         self.changes += 1;

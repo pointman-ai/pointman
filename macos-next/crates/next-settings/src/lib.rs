@@ -1590,6 +1590,11 @@ impl SettingsView {
             }
             return true;
         }
+        // VEL-231: ⌘R while New Secret… couldn't check who's here (mcp_form.rs)
+        if s.key == "r" && s.mods == next_actions::CMD && self.new_secret_unchecked() {
+            self.retry_new_secret(cx);
+            return true;
+        }
         // VEL-105 step 2: Account's question and Pair a Device's sheet (account.rs)
         if let Some(handled) = self.account_key(&s, cx) {
             return handled;

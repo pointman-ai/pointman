@@ -771,6 +771,11 @@ impl Root {
         let row = s.secret.as_ref().and_then(|a| a.row_of(at).map(|(r, value)| (value, a.rows.as_ref().is_some_and(|rs| rs.rows[r].fixed))));
         // EXT-197: ⌘1 Sign in yourself, ⌘2 Enter values; Tab and Return go through the fields shown, in their order
         let shown = s.secret.as_ref().map(|a| a.shown()).filter(|v| !v.is_empty());
+        // VEL-231: ⌘R while who's here couldn't be checked: read them again and add (Return does too)
+        if kind == Kind::Credential && cmd && ks.key == "r" && s.secret.as_ref().is_some_and(|a| a.who.unchecked()) {
+            self.credential_go(window, cx);
+            return Some(true);
+        }
         if kind == Kind::Credential && s.secret.as_ref().is_some_and(|a| a.page().is_some()) && cmd && matches!(ks.key.as_str(), "1" | "2") {
             self.credential_side(ks.key == "1", window, cx);
             return Some(true);
@@ -1362,7 +1367,9 @@ impl Root {
                             body = body.child(next_reply::access::chips(&a.who.picks, &p, |ix| Box::new(cx.listener(move |r, _, _, cx| r.remove_access(ix, cx)))));
                         }
                         body = body.child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix));
-                        if let Some(why) = a.who.problem.clone() {
+                        if a.who.unchecked() {
+                            body = body.child(next_reply::access::unchecked_line(&p, Box::new(cx.listener(|r, _, window, cx| r.credential_go(window, cx)))));
+                        } else if let Some(why) = a.who.problem.clone() {
                             body = body.child(warn(why));
                         }
                         if !shown.is_empty() {
