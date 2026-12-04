@@ -24,7 +24,7 @@ pub enum Kind {
 }
 
 /// One line of the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
     /// what goes in the text: a handle (after its @) or a task ref
     pub insert: String,
@@ -117,7 +117,7 @@ pub fn replacing(text: &str, insert: &str, kind: Kind, finished: bool) -> String
     format!("{head}{}{insert}{}", kind.prefix(), if finished { " " } else { "" })
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Picker {
     /// who can be mentioned (the board's members, with who's here marked)
     pub candidates: Vec<Suggestion>,

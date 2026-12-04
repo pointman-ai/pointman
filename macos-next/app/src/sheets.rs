@@ -743,6 +743,11 @@ impl Root {
     /// A key while a sheet is up: Some(true) it's the sheet's, Some(false) it goes on to the field with the keys (what
     /// you type, the editing keys, ⌘Q), and nothing under the sheet acts on it.
     pub(super) fn sheet_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+        // VEL-231: who else may use it's list and chips take their keys first
+        let credential = self.sheet.as_ref().is_some_and(|s| !s.aside && s.kind == Kind::Credential);
+        if credential && ks.modifiers.number_of_modifiers() == 0 && self.access_key(&ks.key, cx) {
+            return Some(true);
+        }
         let s = self.sheet.as_ref().filter(|s| !s.aside)?;
         let (kind, at, n) = (s.kind, s.at, s.fields.len());
         // VEL-103: a credential whose label comes first: Return there goes on to the value, as Swift's label field does
@@ -1349,7 +1354,22 @@ impl Root {
                         body = body.child(warn(f.form.label_rule().to_string()));
                     }
                     if !a.browser() {
-                        body = body.child(caption("Who else may use it".into())).child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix));
+                        // VEL-231: the picks as chips over the field, what's wrong under it, the @ list under that
+                        let typed = v.get(who_ix).cloned().unwrap_or_default();
+                        let shown = if s.at == who_ix { a.who.shown(&typed) } else { vec![] };
+                        body = body.child(caption("Who else may use it".into()));
+                        if !a.who.picks.is_empty() {
+                            body = body.child(next_reply::access::chips(&a.who.picks, &p, |ix| Box::new(cx.listener(move |r, _, _, cx| r.remove_access(ix, cx)))));
+                        }
+                        body = body.child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix));
+                        if let Some(why) = a.who.problem.clone() {
+                            body = body.child(warn(why));
+                        }
+                        if !shown.is_empty() {
+                            let board = self.board.borrow();
+                            let list = next_reply::access::list(&*board, &shown, a.who.index(&shown), &p, |ix| Box::new(cx.listener(move |r, _, _, cx| r.pick_access(ix, cx))));
+                            body = body.child(list);
+                        }
                         body = body.child(caption(match page {
                             Some(_) => "Sealed in the vault; nobody sees it, you included.".into(),
                             None => super::secret_form::credential_footnote(&f, &label),

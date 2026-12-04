@@ -13,7 +13,6 @@ use std::time::Duration;
 use gpui::{AppContext, Context, Entity, Focusable, WeakEntity, Window};
 use next_board::agents_writes::{self as aw, FormSignIn, SAVE, start_page};
 use next_board::ext_forms::{ExtensionForm, OpenRows};
-use next_board::vault::handles;
 use next_ui::text_input::TextInput;
 
 use super::Root;
@@ -33,6 +32,8 @@ pub struct Asked {
     pub rows: Option<OpenRows>,
     /// an open form that signs in: Sign in yourself's side shown (else Enter values'), which it opens on
     pub yourself: bool,
+    /// VEL-231: who else may use it, picked from the @ list
+    pub who: next_reply::access::Access,
 }
 
 /// EXT-197: Sign in yourself under way (EXT-156): the form and label it signs in, the thread it came from, and whether
@@ -575,6 +576,17 @@ impl Root {
             };
             (out, at)
         });
+        asked.who.load(&*self.board.borrow());
+        // VEL-231: what's typed in who else may use it narrows its list
+        if let Some(who) = asked.fields().and_then(|(_, _, w)| fields.as_ref()?.0.get(w).cloned()) {
+            cx.subscribe(&who, |r: &mut Root, f, _: &next_ui::text_input::Changed, cx| {
+                let typed = f.read(cx).value().to_string();
+                if let Some(a) = r.sheet.as_mut().and_then(|s| s.secret.as_mut()) {
+                    a.who.typed(&typed);
+                }
+            })
+            .detach();
+        }
         if let Some(s) = self.sheet.as_mut() {
             if let Some((out, at)) = fields {
                 window.focus(&out[at].focus_handle(cx));
@@ -582,6 +594,51 @@ impl Root {
                 s.at = at;
             }
             s.secret = Some(asked);
+        }
+        cx.notify();
+    }
+
+    /// VEL-231: a key in who else may use it while its list or chips are there: ↑↓ highlight, Tab or Return picks, Esc
+    /// closes the list, ⌫ in an empty field takes the last chip off. False: the sheet's as ever.
+    pub(crate) fn access_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.sheet.as_mut() else { return false };
+        let Some((_, _, w)) = s.secret.as_ref().filter(|a| !a.browser()).and_then(Asked::fields).filter(|f| f.2 == s.at) else { return false };
+        let field = s.fields[w].clone();
+        let typed = field.read(cx).value().to_string();
+        let Some(a) = s.secret.as_mut().filter(|_| !field.read(cx).is_composing()) else { return false };
+        let done = match key {
+            "up" | "down" => a.who.step(if key == "up" { -1 } else { 1 }, &typed),
+            "tab" | "enter" => a.who.accept(&typed),
+            "escape" => a.who.cancel(&typed),
+            "backspace" => typed.is_empty() && a.who.pop(),
+            _ => false,
+        };
+        if done && matches!(key, "tab" | "enter") {
+            field.update(cx, |f, cx| f.set_text("", cx));
+        }
+        if done {
+            cx.notify();
+        }
+        done
+    }
+
+    /// VEL-231: a click on a row of the list: picked, the field emptied, the keys still there.
+    pub(crate) fn pick_access(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.sheet.as_mut() else { return };
+        let Some((_, _, w)) = s.secret.as_ref().and_then(Asked::fields) else { return };
+        let field = s.fields[w].clone();
+        let typed = field.read(cx).value().to_string();
+        let Some(a) = s.secret.as_mut() else { return };
+        let Some(pick) = a.who.shown(&typed).get(ix).cloned() else { return };
+        a.who.pick(&pick);
+        field.update(cx, |f, cx| f.set_text("", cx));
+        cx.notify();
+    }
+
+    /// VEL-231: a chip's ×: that one comes off.
+    pub(crate) fn remove_access(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(a) = self.sheet.as_mut().and_then(|s| s.secret.as_mut()).filter(|a| ix < a.who.picks.len()) {
+            a.who.picks.remove(ix);
         }
         cx.notify();
     }
@@ -633,7 +690,9 @@ impl Root {
         }
         let Some((_, value_ix, who_ix)) = a.fields() else { return };
         let label = a.label(&v);
-        let access = handles(v.get(who_ix).map(String::as_str).unwrap_or_default());
+        // VEL-231: member ids only; a handle typed that's no one's is said under the field, and nothing goes
+        let typed = v.get(who_ix).cloned().unwrap_or_default();
+        let Some(Ok(access)) = self.sheet.as_mut().and_then(|s| s.secret.as_mut()).map(|a| a.who.ids(&typed)) else { return cx.notify() };
         let draft = match a.typed(&v) {
             Some(rows) => f.open_draft(&label, &rows, access, a.thread.clone()),
             None => f.draft(&label, v.get(value_ix).map(String::as_str).unwrap_or_default(), access, a.thread.clone()),
@@ -920,6 +979,35 @@ mod tests {
         root.update(cx, |r, cx| r.open_link(&other, cx));
         draw(cx);
         assert_eq!(fixture.borrow().agents.form_acts.len(), 2, "another board's asks nothing");
+    }
+
+    /// VEL-231: who else may use it: typing lists the board's members, Return picks one as a chip, Esc closes the list
+    /// (not the form); Add sends member ids only, a handle typed in full counting, and one that's no one's stops it.
+    #[gpui::test]
+    fn who_else_is_picked_from_the_at_list_and_sent_by_id(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        root.update(cx, |r, cx| r.want_credential_form(next_board::ext_forms::fixture().remove(1), None, None, cx));
+        draw(cx);
+        cx.simulate_input("xai-1");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("vel29-r");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        let who = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.sheet.as_ref().and_then(|s| s.secret.as_ref()).map(|a| (a.who.picks.clone(), a.who.problem.clone())));
+        assert_eq!(who(&root, cx), Some((vec![("mem_21026".into(), "vel29-reply".into())], None)), "Return picked it; nothing sent");
+        cx.simulate_input("zzz");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(who(&root, cx).and_then(|w| w.1).as_deref(), Some("No one here is @zzz"));
+        assert!(!fixture.borrow().acts().iter().any(|a| a.starts_with("StoreSecret")), "nothing sent");
+        cx.simulate_keystrokes("backspace backspace backspace");
+        cx.simulate_input("velocity");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.sheet.is_some()), "Esc closed the list, not the form");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some("StoreSecret grok.key access mem_21026,mem_20805"));
     }
 
     /// A fixed item's form (grok's key) asks no label: the value, then who else may use it.
