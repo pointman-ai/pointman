@@ -476,8 +476,8 @@ pointman list --nodes studio  # that node's, as core last heard (this one's in f
 ```text
 $ pointman list
 Codex CLI            node       ready
-                     on mac-m4: installed, via stream
-                     on nixos: installed (0.154.0), via stream
+                     on mac-m4: installed (0.154.0), via stream, signed in
+                     on nixos: installed (0.154.0), via stream, not signed in: `pointman codex add` on nixos
 Rota                 node       ready
                      on mac-m4: running (0.13.0)
 linear               mcp        signed in
@@ -486,6 +486,9 @@ linear               mcp        signed in
 grafana              mcp        ready
                      uvx mcp-grafana, GRAFANA_API_KEY=secret:GRAFANA_KEY, on mac-m4, for @scene
 ```
+
+A harness's line says whether it's signed in on that node, as the node's health last said (hourly); one that can't
+tell (Gemini CLI) says neither. `/list` in the apps says the same, with `/<harness> add <node>` to sign it in.
 
 This node's own list (`--nodes` naming it) ends each line `up to date`, `0.5.1 → 0.6.0`, `not in core's
 catalogue` or `development copy`, with any version range it's kept to, and any version that didn't start and

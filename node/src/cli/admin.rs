@@ -25,6 +25,12 @@ pub(super) fn integration_lines(items: &[Value], agents: &dyn Fn(&Value) -> Vec<
             if !via.is_empty() {
                 line += &format!(", via {via}");
             }
+            match n["status"]["signed_in"].as_bool() {
+                // a harness, as its node's health says (AGC-65); None: it can't say
+                Some(true) => line += ", signed in",
+                Some(false) => line += &format!(", not signed in: `pointman {} add` on {where_}", s(&i["id"])),
+                None => {}
+            }
             out.push(line);
         }
         let could: Vec<&str> = list(&i["couldAdd"]).iter().map(text).collect();
@@ -131,7 +137,11 @@ mod tests {
             {"name": "Resolve", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY"},
             {"name": "karpathy", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
              "agents": [{"id": "mem_4"}, {"id": "mem_5"}]},
-            {"name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_READY"}
+            {"name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_READY"},
+            {"id": "codex", "name": "Codex CLI", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
+             "nodes": [{"machine": {"name": "studio"}, "state": "installed", "version": "0.154.0",
+                        "status": {"how": "pointman", "signed_in": false}},
+                       {"machine": {"name": "nixos"}, "state": "installed", "status": {"signed_in": true}}]}
         ]);
         let handles = |ids: &Value| -> Vec<String> {
             let ids = ids.as_array().map(Vec::as_slice).unwrap_or(&[]);
@@ -142,6 +152,9 @@ mod tests {
             got,
             [
                 format!("{:<20} {:<10} ready", "blender", "node"),
+                format!("{:<20} {:<10} ready", "Codex CLI", "node"),
+                format!("{:<20} on studio: installed (0.154.0), not signed in: `pointman codex add` on studio", ""),
+                format!("{:<20} on nixos: installed, signed in", ""),
                 format!("{:<20} on studio: on (0.3.0), via heartbeat", ""),
                 format!("{:<20} on node_2: ?", ""),
                 format!("{:<20} could add on nixos", ""),
