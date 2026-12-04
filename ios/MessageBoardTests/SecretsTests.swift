@@ -1029,6 +1029,7 @@ final class SecretAccessRenderTests: XCTestCase {
             ("list", SecretSheet(draft: draft, others: "@pa")),
             ("chips", SecretSheet(draft: draft, picked: picks)),
             ("error", SecretSheet(draft: draft, others: "@xyz ", picked: [picks[0]], noOne: ["xyz"])),
+            ("unchecked", SecretSheet(draft: draft, others: "@patchbay ", unchecked: true)),
         ]
         for (name, sheet) in cases {
             for (style, size) in [(UIUserInterfaceStyle.light, DynamicTypeSize.large), (.dark, .large), (.light, .accessibility5)] {

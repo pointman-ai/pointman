@@ -977,8 +977,11 @@ struct MentionSuggestions: View {
     var onPick: ((MentionCandidate) -> Void)? = nil
     var picked: Set<Int> = []
     @State private var candidates: [MentionCandidate]?
-    /// a row's height, grown with the text (the largest sizes clipped the list to a row and a half)
+    /// a row's height, grown with the text, and the rows' as drawn: the list is as tall as they are, up to five rows
+    /// (a fixed 49 pt a row clipped it to a row and a half at the largest sizes)
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 49
+    @State private var rowsHeight: CGFloat?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loadedAt = Date.distantPast
 
     private var query: String? {
@@ -1015,9 +1018,10 @@ struct MentionSuggestions: View {
                             if c.id != shown.last?.id { Divider().padding(.leading, 46) }
                         }
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: min(CGFloat(shown.count) * rowHeight + (shown.contains(where: \.isRobot) ? 26 : 0), 5 * rowHeight))
+                .frame(height: min(rowsHeight ?? CGFloat(shown.count) * rowHeight, 5 * rowHeight))
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityIdentifier("mention-suggestions")
             }
@@ -1033,16 +1037,18 @@ struct MentionSuggestions: View {
     }
 
     private func row(_ c: MentionCandidate) -> some View {
-        Button { if let onPick { onPick(c) } else { insert(c) } } label: {
-            HStack(spacing: 10) {
+        // the largest sizes: the face over the words, so the handle has the row's width, its marks under it, words wrapped
+        let big = typeSize.isAccessibilitySize
+        return Button { if let onPick { onPick(c) } else { insert(c) } } label: {
+            (big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))) {
                 Avatar(member: c.member, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text("@\(c.typed)").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
+                    (big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(spacing: 5))) {
+                        Text("@\(c.typed)").font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: big)
                         if c.isRobot { RobotMark(member: c.member) }
                         statusBadge(c)
                     }
-                    Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(big ? nil : 1).fixedSize(horizontal: false, vertical: big)
                 }
                 Spacer(minLength: 0)
             }

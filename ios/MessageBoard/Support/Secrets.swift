@@ -311,6 +311,8 @@ struct SecretSheet: View {
     @State var picked: [MentionCandidate] = []
     /// typed handles nobody here has, as Store found them: nothing's sent
     @State var noOne: [String] = []
+    /// who's here couldn't be loaded (offline): typed handles weren't judged, nothing's sent
+    @State var unchecked = false
     @FocusState private var othersFocused: Bool
     #if os(macOS)
     @State private var picker = MentionPicker()
@@ -799,7 +801,7 @@ struct SecretSheet: View {
             #if os(iOS)
             if !picked.isEmpty { FlowRow { ForEach(picked) { accessChip($0) } } }
             #endif
-            TextField("@handles, e.g. @boardsmith", text: $others)
+            TextField("Type a name", text: $others)
                 .focused($othersFocused)
                 .autocorrectionDisabled()
                 #if os(iOS)
@@ -812,6 +814,7 @@ struct SecretSheet: View {
                     let tidy = HandleList.formatted(now)
                     if tidy != now { others = tidy }
                     noOne = []
+                    unchecked = false
                 }
                 .accessibilityIdentifier("secret-access")
             #if os(macOS)
@@ -830,6 +833,12 @@ struct SecretSheet: View {
                 if !noOne.isEmpty {
                     Text("No one here is \(noOne.map { "@" + $0 }.joined(separator: ", "))").foregroundStyle(Tone.needsYou)
                         .accessibilityIdentifier("secret-access-no-one")
+                }
+                if unchecked {
+                    HStack {
+                        Text("Couldn't check who's here.").foregroundStyle(Tone.needsYou)
+                        Button("Retry") { Task { await store() } }.accessibilityIdentifier("secret-access-retry")
+                    }
                 }
                 Text("Agents use it by name: save_secret or use_secret.")
             }
@@ -869,7 +878,14 @@ struct SecretSheet: View {
         defer { storing = false }
         var d = draft
         if let form = d.form?.form { d.name = form.name(label: d.label) }
-        let typed = HandleList.ids(for: HandleList.handles(in: others), in: model.members)
+        let handles = HandleList.handles(in: others)
+        var members = model.members
+        if !handles.isEmpty, members.isEmpty {          // not loaded yet: load them, never "No one here" on a guess
+            members = (try? await api.members()) ?? []
+        }
+        unchecked = !handles.isEmpty && members.isEmpty
+        guard !unchecked else { return }
+        let typed = HandleList.ids(for: handles, in: members)
         noOne = typed.nobody
         guard noOne.isEmpty else { return }
         var seen = Set<String>()
