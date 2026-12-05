@@ -178,7 +178,7 @@ pub struct Link {
     pub tls: Option<Arc<rustls::ClientConfig>>,
 }
 
-/// TLS with the system's trusted roots (the keychain on a Mac), and ring for the cryptography.
+/// TLS with the system's trusted roots (the keychain on a Mac), and aws-lc-rs for the cryptography: the hybrid post-quantum key exchange first.
 pub fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
     let found = rustls_native_certs::load_native_certs();
     for e in &found.errors {
@@ -189,7 +189,7 @@ pub fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
     if added == 0 {
         bail!("no trusted root certificates on this machine");
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
@@ -1036,6 +1036,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// The stream offers the hybrid post-quantum key exchange first, so a recorded session can't be opened later.
+    #[test]
+    fn tls_offers_the_post_quantum_key_exchange_first() {
+        let first = tls_config().unwrap().crypto_provider().kx_groups[0].name();
+        assert_eq!(first, rustls::NamedGroup::X25519MLKEM768);
+    }
 
     fn raw(s: &str) -> Box<RawValue> {
         RawValue::from_string(s.to_string()).unwrap()

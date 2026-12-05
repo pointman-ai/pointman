@@ -701,14 +701,14 @@ impl Part {
     }
 }
 
-/// HTTPS on the node's TLS config (the system's roots, ring), HTTP/1.1.
+/// HTTPS on the node's TLS config (the system's roots, aws-lc-rs), HTTP/1.1.
 pub(crate) fn http_client(parallel: usize) -> reqwest::Client {
     let tls = stream::tls_config().unwrap_or_else(|e| {
         warn!("files: {e:#}; uploads over HTTPS will fail");
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
-            .expect("ring has TLS 1.2 and 1.3")
+            .expect("aws-lc-rs has TLS 1.2 and 1.3")
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_no_client_auth();
         Arc::new(config)

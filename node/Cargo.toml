@@ -33,7 +33,7 @@ pointman-client = { path = "../crates/pointman-client" }
 pointman-themes = { path = "../crates/pointman-themes" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: `pointman add|remove` edit Gemini's settings keeping its keys in order (pointman-vault turns
@@ -56,7 +56,7 @@ zune-jpeg = "0.5"
 # files.rs: parts PUT to the bucket's presigned URLs side by side, and the few calls to core that carry
 # raw bytes; on the node's TLS config (stream::tls_config)
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider"] }
-# the CLI's calls to core's /v1: blocking, on the node's rustls (ring) and the system's root certificates
+# the CLI's calls to core's /v1: blocking, on the node's rustls (aws-lc-rs) and the system's root certificates
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "json"] }
 # P3 (cli/board.rs): `pointman pair`'s QR code in the terminal, and the page references `push` bundles
 regex = "1"
