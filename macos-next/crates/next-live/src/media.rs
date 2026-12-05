@@ -353,7 +353,7 @@ fn fetch(url: &str, to: &Path, came: &AtomicU64, idle: Duration, copy: bool) -> 
     Ok(came.load(Ordering::Relaxed))
 }
 
-/// The one agent for files' bytes: the system's root certificates and ring, as pointman-client's; no token, and a
+/// The one agent for files' bytes: the system's root certificates and aws-lc-rs, as pointman-client's; no token, and a
 /// status is an answer, not an error. Built the first time a fetch needs it.
 pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
@@ -381,7 +381,7 @@ fn tls() -> Option<ureq::tls::TlsConfig> {
         TlsConfig::builder()
             .provider(TlsProvider::Rustls)
             .root_certs(RootCerts::Specific(Arc::new(roots)))
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .build(),
     )
 }

@@ -1,5 +1,5 @@
 //! Core's /v1 for the CLI: one blocking call at a time, with a token, on the node's own TLS (rustls
-//! with ring, the system's root certificates). Every path a command calls is in [`PATHS`], which
+//! with aws-lc-rs, the system's root certificates). Every path a command calls is in [`PATHS`], which
 //! core's tests check against its routes (tests/test_rust_cli.py), so the two can't drift apart.
 
 use std::io::{BufRead, BufReader, Write};
@@ -428,7 +428,7 @@ pub(crate) fn tls() -> Result<TlsConfig> {
     Ok(TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::Specific(Arc::new(roots)))
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .build())
 }
 

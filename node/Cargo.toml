@@ -33,7 +33,7 @@ pointman-client = { path = "../crates/pointman-client" }
 pointman-themes = { path = "../crates/pointman-themes" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: `pointman add|remove` edit Gemini's settings keeping its keys in order (pointman-vault turns

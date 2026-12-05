@@ -1,5 +1,5 @@
 //! One /v1 call, blocking (it runs on the runtime's blocking pool): the node CLI's own client (cli/api.rs) as a
-//! library, on ureq with the system's root certificates and ring.
+//! library, on ureq with the system's root certificates and aws-lc-rs.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, PoisonError};
@@ -38,7 +38,7 @@ pub fn door_of(method: &str) -> Result<&'static Door, Error> {
     found.ok_or_else(|| Error::Request(format!("no {method} in the API's descriptors")))
 }
 
-/// The stream's TLS: the system's roots, ring.
+/// The stream's TLS: the system's roots, aws-lc-rs, the hybrid post-quantum key exchange (X25519MLKEM768) first.
 pub(crate) fn stream_tls() -> Result<Arc<rustls::ClientConfig>, Error> {
     let found = rustls_native_certs::load_native_certs();
     let mut roots = rustls::RootCertStore::empty();
@@ -46,7 +46,7 @@ pub(crate) fn stream_tls() -> Result<Arc<rustls::ClientConfig>, Error> {
     if added == 0 {
         return Err(Error::Request("no trusted root certificates on this machine".into()));
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| Error::Request(e.to_string()))?
@@ -65,7 +65,7 @@ fn tls() -> Result<TlsConfig, Error> {
     Ok(TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::Specific(Arc::new(roots)))
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .build())
 }
 
@@ -247,6 +247,13 @@ pub(crate) fn call_timed(inner: &Inner, method: &str, mut req: Value, what: &cra
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stream offers the hybrid post-quantum key exchange first, so a recorded session can't be opened later.
+    #[test]
+    fn tls_offers_the_post_quantum_key_exchange_first() {
+        let first = stream_tls().unwrap().crypto_provider().kx_groups[0].name();
+        assert_eq!(first, rustls::NamedGroup::X25519MLKEM768);
+    }
 
     fn routed(method: &str, req: Value) -> (String, String, bool) {
         let d = door_of(method).unwrap();

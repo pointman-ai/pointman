@@ -28,7 +28,7 @@ tungstenite = "0.30"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # files' bytes (media.rs): pointman-client's own ureq and TLS, so nothing new is built
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8"
 # this machine's offset from UTC (telemetry.rs: localtime_r); already built for the rest
 libc = "0.2"
