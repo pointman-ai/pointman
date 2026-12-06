@@ -36,6 +36,7 @@ mod python;
 pub mod refs;
 pub mod runs;
 mod schema;
+pub mod stream;
 pub mod tasks;
 pub mod themes;
 pub mod timing;
@@ -460,6 +461,8 @@ pub struct Core {
     secret: Vec<u8>,
     /// What X-MB-As is signed with (auth.rs `claimed`): app.py `derive("x-mb-as/v1")`, never the secret itself.
     signs_as: Vec<u8>,
+    /// What X-MB-Stream-Serves is signed with (stream.rs): `derive("x-mb-stream-serves/v1")`.
+    signs_stream: Vec<u8>,
     /// Python's core, for what only it answers (`to_python`): MB_PYTHON_URL, else http://127.0.0.1:8787.
     python: String,
     themes: Arc<themes::Files>,
@@ -1085,7 +1088,15 @@ pub fn router(core: Arc<Core>) -> Router {
     let doors = pointman_client::doors::doors(pointman_types::pool());
     let mut r = Router::new()
         .route("/v1/_core/calls", get(|| async { axum::Json(json!({"core": "rust", "calls": calls()})) }))
-        .route("/v1/health", get(|| async { axum::Json(json!({"ok": true, "core": "rust"})) }));
+        .route("/v1/health", get(|| async { axum::Json(json!({"ok": true, "core": "rust"})) }))
+        .route("/v1/stream", {
+            let core = core.clone();
+            get(
+                move |ws: axum::extract::ws::WebSocketUpgrade,
+                      ConnectInfo(peer): ConnectInfo<SocketAddr>,
+                      h: HeaderMap| { stream::open(core.clone(), ws, peer, h) },
+            )
+        });
     // each path and method's calls: more than one when they differ only by a custom verb (`:cancel`, `:retry`)
     type Group = Vec<(Option<(String, String)>, Arc<Route>)>;
     let mut routes: BTreeMap<(String, Method), Group> = BTreeMap::new();
@@ -1225,6 +1236,7 @@ impl Core {
             pool,
             buckets: Buckets::default(),
             signs_as: derive(&secret, "x-mb-as/v1"),
+            signs_stream: derive(&secret, "x-mb-stream-serves/v1"),
             secret,
             python,
             themes,

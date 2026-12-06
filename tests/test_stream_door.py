@@ -1,0 +1,164 @@
+"""The Rust core's front door to /v1/stream (crates/pointman-core/src/stream.rs, docs/dev/rust-core.md "The stream"):
+behind each stream it keeps a leg to Python's core. Here Python's end of the leg is a socket the test holds, so what
+the leg carries, and what a client sees when it ends, are looked at directly. Only with MB_TEST_CORE=rust."""
+
+import hashlib
+import hmac
+import os
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.sync.client import connect
+from websockets.sync.server import serve
+
+from messageboard.server import db
+from messageboard.server.app import create_app, load_secret
+from tests import both_cores
+from tests.test_server import make_token
+
+pytestmark = pytest.mark.skipif(both_cores.CORE != "rust", reason="the Rust core's own door (MB_TEST_CORE=rust)")
+
+
+class Python:
+    """Python's end of the legs: each one's handshake headers kept, then `then(ws)` run on it."""
+
+    def __init__(self, then, refuse: int | None = None):
+        self.legs, self.then = [], then
+
+        def handler(ws):
+            self.legs.append(ws.request.headers)
+            then(ws)
+
+        def process_request(_, request):
+            if refuse:
+                self.legs.append(request.headers)
+                return _.respond(refuse, "")
+            return None
+
+        self.server = serve(handler, "127.0.0.1", 0, process_request=process_request)
+        self.url = f"http://127.0.0.1:{self.server.socket.getsockname()[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def door(tmp_path, monkeypatch):
+    """The Rust core on a board's database, its Python a socket of the test's (`open(then)`): its address, and the
+    tokens."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    with TestClient(create_app(tmp_path)):
+        pass                                                      # the schema, and the secret
+    started = []
+
+    def open(then, refuse=None):
+        python = Python(then, refuse)
+        rust = both_cores.RustCore(os.environ["MB_CORE_RS_BIN"], db.postgres_url(tmp_path / "board.db"), tmp_path,
+                                   env={"MB_PYTHON_URL": python.url})
+        started.extend([rust.stop, python.server.shutdown])
+        python.rust = rust
+        return python, "ws" + rust.base.removeprefix("http") + "/v1/stream"
+
+    yield {"open": open, "data": tmp_path, "mac": make_token(tmp_path, "mac", "agent"),
+           "scene": make_token(tmp_path, "scene", "member", "agent")}
+    for stop in started:
+        stop()
+
+
+def serves(data, token: str, whose: str, kinds: str, at: int) -> str:
+    """X-MB-Stream-Serves, as Python's core checks it (stream.rs has the same vector in `serves_is_signed…`)."""
+    key = hmac.new(load_secret(data), b"derive:x-mb-stream-serves/v1", hashlib.sha256).digest()
+    said = "\n".join(("x-mb-stream/v1", hashlib.sha256(token.encode()).hexdigest(), whose, kinds, str(at)))
+    return f"{kinds}.{at}.{hmac.new(key, said.encode(), hashlib.sha256).hexdigest()}"
+
+
+def test_the_signature_is_the_rust_cores():
+    key, token = b"k", hashlib.sha256(b"tok").hexdigest()
+    said = f"x-mb-stream/v1\n{token}\nnode\ncalls,jobs\n1796540400".encode()
+    assert hmac.new(key, said, hashlib.sha256).hexdigest() == \
+        "ce21dd8cde77ee580bdc97a5f8925df23c992eea565bf3897afee56af959e3a5"
+
+
+def test_the_leg_is_the_clients_own_request_and_says_what_rust_serves(door):
+    python, url = door["open"](lambda ws: ws.send(ws.recv()))               # an echo
+    token = door["mac"]["Authorization"]
+    mine = {"Authorization": token, "X-MB-Conn": "203.0.113.9:4411", "X-Forwarded-For": "203.0.113.9",
+            "X-Forwarded-Proto": "https", "X-MB-Stream-Serves": "jobs.1.forged"}
+    with connect(url, additional_headers=mine, user_agent_header="pointman-node/9.9") as ws:
+        ws.send('{"nodeHello":{}}')
+        assert ws.recv(timeout=10) == '{"nodeHello":{}}'                    # as it came, both ways
+    leg = python.legs[0]
+    assert leg["Authorization"] == token and leg["X-MB-Conn"] == "203.0.113.9:4411"
+    assert leg["X-Forwarded-For"] == "203.0.113.9" and leg["X-Forwarded-Proto"] == "https"
+    assert leg["User-Agent"] == "pointman-node/9.9" and leg["X-Forwarded-Host"].startswith("127.0.0.1:")
+    # ours alone: the client's own is dropped, and this one checks (a node's, no kinds yet)
+    kinds, at, _ = leg["X-MB-Stream-Serves"].split(".")
+    assert kinds == "" and abs(int(at) - time.time()) < 30
+    assert leg.get_all("X-MB-Stream-Serves") == [serves(door["data"], token.split()[1], "node", "", int(at))]
+
+    with connect(url, additional_headers=door["mac"]):                      # no proxy before us: the address it came from
+        pass
+    assert python.legs[1]["X-Forwarded-For"] == "127.0.0.1"
+    with connect(url, additional_headers=door["scene"]):                    # not a node's or an app's: unsigned, for
+        pass                                                                # Python to refuse
+    assert "X-MB-Stream-Serves" not in python.legs[2]
+
+
+def test_pythons_refusal_and_its_close_are_the_clients(door):
+    python, url = door["open"](lambda ws: None, refuse=403)
+    with pytest.raises(InvalidStatus) as refused:
+        connect(url, additional_headers=door["mac"])
+    assert refused.value.response.status_code == 403 and len(python.legs) == 1
+
+    python, url = door["open"](lambda ws: ws.close(4403, "this token speaks for another machine"))
+    with connect(url, additional_headers=door["mac"]) as ws:
+        with pytest.raises(ConnectionClosed) as closed:
+            ws.recv(timeout=10)
+    assert (closed.value.rcvd.code, closed.value.rcvd.reason) == (4403, "this token speaks for another machine")
+
+
+def test_a_leg_that_drops_closes_the_stream_as_a_restart_and_is_never_dialled_again(door):
+    python, url = door["open"](lambda ws: (ws.recv(), ws.socket.close()))   # Python gone mid-stream, no close said
+    with connect(url, additional_headers=door["mac"]) as ws:
+        ws.send('{"nodeHello":{}}')
+        with pytest.raises(ConnectionClosed) as closed:
+            ws.recv(timeout=10)
+    assert closed.value.rcvd.code == 1012
+    time.sleep(0.5)
+    assert len(python.legs) == 1                                            # the client reconnects; this core doesn't
+
+    python, url = door["open"](lambda ws: None, refuse=None)
+    python.server.shutdown()                                                # Python down before the stream opens
+    with pytest.raises(InvalidStatus) as refused:
+        connect(url, additional_headers=door["mac"])
+    assert refused.value.response.status_code == 503
+
+
+def test_a_client_that_goes_takes_its_leg_with_it(door):
+    gone = threading.Event()
+
+    def until_closed(ws):
+        try:
+            while True:
+                ws.recv()
+        except ConnectionClosed:
+            gone.set()
+
+    _, url = door["open"](until_closed)
+    with connect(url, additional_headers=door["mac"]):
+        pass
+    assert gone.wait(10)
+
+    # (a client that stops answering pings: test_stream_keepalive.py, whose node is a bare socket)
+
+
+def test_stopping_the_rust_core_drops_its_streams_and_doesnt_wait_for_them(door):
+    python, url = door["open"](lambda ws: [None for _ in ws])
+    with connect(url, additional_headers=door["mac"]) as ws:
+        t0 = time.monotonic()
+        python.rust.process.terminate()                                     # SIGTERM, as a deploy stops it
+        python.rust.process.wait(5)
+        with pytest.raises(ConnectionClosed):
+            ws.recv(timeout=10)
+        assert time.monotonic() - t0 < 5

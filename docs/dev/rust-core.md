@@ -57,6 +57,27 @@ bucket. It never passes a signed call to Python over HTTP: it answers 409 `to_py
 The board runs it itself otherwise only when board-rs refused the connection; anything else is the tool's error, as
 a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes refuse one, and nothing logs it.
 
+## The stream
+
+`/v1/stream` (docs/dev/stream.md) opens on the Rust core too (`stream.rs`), which keeps a WebSocket of its own to
+Python's core behind each, its leg, and passes every frame on as it came, either way. Python's stream serves it
+whole, in its own memory: who's on the stream, the job list, the terminals', panes' and calls' relays.
+
+- **The leg is the client's own request,** dialled before the client's handshake is answered: its token,
+  `X-Forwarded-For` (the address it came from, where no proxy said), `X-MB-Conn` and `User-Agent`, to `MB_PYTHON_URL`.
+  What Python refuses (a token that isn't a node's or an app's, a ninth stream for one token) is refused with Python's
+  status; Python out of reach is a 503, and the client tries again.
+- **`X-MB-Stream-Serves`** on the leg says which kinds of frame the Rust core serves itself on that stream, for
+  Python to leave to it: `<kinds>.<unix time>.<hex HMAC-SHA256>`, the kinds sorted and joined with commas, signed
+  under `derive("x-mb-stream-serves/v1")` over `x-mb-stream/v1`, the token's sha256, `node` or `app`, the kinds and the
+  time, a line each. None has moved yet: the list is empty. A stream with no header is Python's alone, as before.
+- **A leg that ends closes its stream:** with Python's own close code and reason (4400, 4403, 1009), or 1012 when
+  Python went without one (a restart). The leg is never dialled again behind an open stream, since Python's hello went
+  with it: the client reconnects, as it does to Python. Stopping the Rust core drops its streams without a close.
+- **Pings:** the Rust core pings each client every 20 s and drops one that hasn't answered by the next (`MB_STREAM_PING`,
+  in seconds), as Python's server does (`stream.keepalive`); Python hears with the leg.
+- One line a stream when it ends: `stream: <node|app> from <address> <seconds> s closed <code>` (0: the client went).
+
 ## Not the same yet
 
 - Which nodes are on the stream, and the harnesses each has, are in Python's memory; Python copies them to

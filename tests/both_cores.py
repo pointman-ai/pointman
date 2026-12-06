@@ -2,11 +2,15 @@
 database (MB_TEST_CORE=rust, with MB_CORE_RS_BIN naming its binary). With rust, each test marked `both_cores` starts
 the binary against its own board's database on the first request its test client makes, and the calls the binary says
 it answers (GET /v1/_core/calls) go to it over HTTP; every other request (sign-in tokens, /api, the node's /v1/node
-calls) is still Python's, in the process. The binary is stopped after the test."""
+calls) is still Python's, in the process. /v1/stream is opened on the binary too, over a real socket (Socket), and
+its leg to Python comes back to the test's app in the test client's own loop (Served). The binary is stopped after
+the test."""
 
 from __future__ import annotations
 
+import json
 import os
+import queue
 import re
 import selectors
 import subprocess
@@ -17,6 +21,7 @@ from functools import cache
 import httpx
 from starlette import testclient
 from starlette.testclient import _TestClientTransport
+from starlette.websockets import WebSocketDisconnect
 
 CORE = os.environ.get("MB_TEST_CORE", "python")
 LIVE: dict[str, RustCore] = {}               # the cores `routed` started, by database URL
@@ -44,10 +49,10 @@ class RustCore:
     secret (MB_DATA, its folder), and passes what only Python answers to the test's app, served over HTTP for it
     (MB_PYTHON_URL)."""
 
-    def __init__(self, binary: str, database_url: str, data_dir=None, app=None):
-        self.python = Served(app) if app is not None else None
+    def __init__(self, binary: str, database_url: str, data_dir=None, app=None, portal_factory=None, env=None):
+        self.python = Served(app, portal_factory) if app is not None else None
         env = {**os.environ, **({"MB_DATA": str(data_dir)} if data_dir is not None else {}),
-               **({"MB_PYTHON_URL": self.python.url} if self.python is not None else {})}
+               **({"MB_PYTHON_URL": self.python.url} if self.python is not None else {}), **(env or {})}
         self.process = subprocess.Popen([binary, "--database-url", database_url, "--listen", "127.0.0.1:0"],
                                         stdout=subprocess.PIPE, text=True, env=env)
         try:
@@ -100,18 +105,43 @@ class RustCore:
 
 class Served:
     """The test's app over HTTP on a port of its own, for the Rust core to pass requests to (uvicorn in a thread, its
-    lifespan off: the test client ran it)."""
+    lifespan off: the test client ran it). A stream's leg is run in the test client's own loop (`portal_factory`), as
+    the client runs a stream it opens itself: the app's watchers (the job list, the change feed) live in that loop."""
 
-    def __init__(self, app):
+    def __init__(self, app, portal_factory=None):
         import asyncio
         import socket
 
         import uvicorn
 
+        async def served(scope, receive, send):
+            if scope["type"] != "websocket" or portal_factory is None:
+                return await app(scope, receive, send)
+            loop, taken = asyncio.get_running_loop(), queue.Queue()
+
+            async def take():
+                return await asyncio.to_thread(taken.get)
+
+            async def give(message):
+                await asyncio.to_thread(asyncio.run_coroutine_threadsafe(send(message), loop).result)
+
+            with portal_factory() as portal:
+                done = asyncio.wrap_future(portal.start_task_soon(app, scope, take, give))
+                while True:
+                    got = asyncio.ensure_future(receive())
+                    await asyncio.wait({got, done}, return_when=asyncio.FIRST_COMPLETED)
+                    if not got.done():
+                        got.cancel()
+                        break
+                    taken.put(got.result())
+                    if got.result()["type"] == "websocket.disconnect":
+                        break
+                await asyncio.wait({done}, timeout=5)
+
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}"
-        self.server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="warning"))
+        self.server = uvicorn.Server(uvicorn.Config(served, lifespan="off", log_level="warning"))
         self.thread = threading.Thread(target=lambda: asyncio.run(self.server.serve(sockets=[self.sock])), daemon=True)
         self.thread.start()
 
@@ -119,6 +149,52 @@ class Served:
         self.server.should_exit = True
         self.thread.join(5)
         self.sock.close()
+
+
+class Socket:
+    """/v1/stream on the Rust core, over a real socket, as the test client's own session reads (what the stream's
+    tests use of WebSocketTestSession). A refused handshake, or a close, is a WebSocketDisconnect, as there."""
+
+    def __init__(self, base: str, request: httpx.Request):
+        self.url = "ws" + base.removeprefix("http") + request.url.raw_path.decode("ascii")
+        skip = ("host", "connection", "upgrade", "content-length", "accept-encoding")
+        self.headers = [(k, v) for k, v in request.headers.multi_items()
+                        if k.lower() not in skip and not k.lower().startswith("sec-websocket-")]
+        self.headers.append(("X-Forwarded-Host", request.headers.get("host", "testserver")))   # the client's name
+
+    def __enter__(self):
+        from websockets.exceptions import InvalidStatus
+        from websockets.sync.client import connect
+
+        try:
+            self.ws = connect(self.url, additional_headers=self.headers, max_size=None, open_timeout=30)
+        except InvalidStatus as e:
+            raise WebSocketDisconnect(code=1006, reason=f"HTTP {e.response.status_code}") from None
+        return self
+
+    def __exit__(self, *args) -> None:
+        self.ws.close()
+
+    def send_text(self, data: str) -> None:
+        self.ws.send(data)
+
+    def send_json(self, data) -> None:
+        self.send_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+
+    def receive_text(self) -> str:
+        from websockets.exceptions import ConnectionClosed
+
+        try:
+            return self.ws.recv(timeout=60)
+        except ConnectionClosed as e:
+            raise WebSocketDisconnect(code=e.rcvd.code if e.rcvd else 1006, reason=e.rcvd.reason if e.rcvd else "") \
+                from None
+
+    def receive_json(self):
+        return json.loads(self.receive_text())
+
+    def close(self, code: int = 1000, reason: str | None = None) -> None:
+        self.ws.close(code, reason or "")
 
 
 @contextmanager
@@ -139,7 +215,9 @@ def routed(binary: str):
             return handle(self, request)
         url = db.postgres_url(data_dir / "board.db")
         if url not in cores:
-            cores[url] = RustCore(binary, url, data_dir, self.app)
+            cores[url] = RustCore(binary, url, data_dir, self.app, self.portal_factory)
+        if request.url.scheme in ("ws", "wss") and request.url.path == "/v1/stream":
+            raise testclient._Upgrade(Socket(cores[url].base, request))
         if cores[url].answers(request):
             return cores[url].send(request)
         return handle(self, request)

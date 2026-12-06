@@ -15,6 +15,8 @@ from messageboard.server.app import create_app
 from tests.stream_wire import Typed
 from tests.test_server import make_token
 
+pytestmark = pytest.mark.both_cores     # the stream opens on the Rust core too (tests/both_cores.py)
+
 HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
          "kinds": ["node_ping"]}
 
