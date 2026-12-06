@@ -284,7 +284,8 @@ class Connection:
 
     # db.transaction: BEGIN with the writer lock (SQLite's BEGIN IMMEDIATE), COMMIT or ROLLBACK;
     # db.snapshot: a read-only transaction that sees one moment (SQLite's deferred BEGIN, read only)
-    def begin(self, *, write: bool = True) -> None:
+    def begin(self, *, write: bool = True, moving: bool = False) -> None:
+        """`moving`: a write that may go on while the board is frozen (a move's load, boardcopy.py)."""
         if self._tx is not None:
             raise psycopg.ProgrammingError("cannot start a transaction within a transaction")
         raw = self._pool.get()
@@ -297,7 +298,8 @@ class Connection:
                 if self._locked - asked >= SLOW_LOCK:
                     log.warning("writer lock: %s waited %d ms", _caller(), (self._locked - asked) * 1000)
                 # in a statement of its own, after the lock: a write that waited while a freeze committed sees it
-                if row := _timed(raw.execute, "SELECT state, moved_to FROM core_move").fetchone():
+                row = _timed(raw.execute, "SELECT state, moved_to FROM core_move").fetchone()
+                if row and not (moving and row[0] == "moving"):
                     raise refused(*row)
             else:
                 _timed(raw.execute, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
