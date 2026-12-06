@@ -116,6 +116,14 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
+- **GetChannel with `include_available`** (whom the reply box suggests for @) goes to Python, which ranks them from
+  its registry. Rust draws the rest: the channel, who's in it, its status lines, posts, pins and runs. Among agents
+  watching a channel, Python's order comes from a set; Rust gives them by member id. A face's `until` is the core's own
+  clock plus two minutes, so two cores' answers differ there by the time between them. ListChannelFiles goes to Python
+  for a note whose timecode isn't a number, the status lines for an `expect_by` that isn't a number, a `waiting_on`
+  that isn't member ids or a node never seen, and ListUnreadMentions for a cursor in digits past ASCII or 64 bits.
+- The read-state writes hold the writer lock, which Python's take without (one autocommitted statement each): the
+  rows and the events their triggers make are the same.
 - **A node reading its owner's Needs you or records** (`Pointman-Reads-As: owner`) goes to Python, as its events do:
   Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou and ListNeedRecords for
   everyone else.
