@@ -26,7 +26,8 @@ pytestmark = pytest.mark.both_cores
 # what's kept of each table, in order; times are left out (the boards are built seconds apart)
 TABLES = {"items": "id", "item_moves": "id", "item_refs": "workspace_id, ref", "item_runs": "item_id, run_id",
           "item_people": "item_id, role, member_id", "item_links": "id", "mirror_items": "item_id, tool",
-          "mirror_released": "tool, remote_id", "mirror_pending": "item_id, tool"}
+          "mirror_released": "tool, remote_id", "mirror_pending": "item_id, tool",
+          "text_refs": "owner, owner_id, field, start", "text_refs_done": "owner, owner_id"}
 # the events a write here sends (a watch's own, like needs_you.changed, come when they like)
 KINDS = "(kind LIKE 'item.%' OR kind LIKE 'channel.%' OR kind LIKE 'post.%' OR kind IN ('work.updated', 'run.updated'))"
 

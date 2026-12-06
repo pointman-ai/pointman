@@ -326,7 +326,7 @@ async fn fields(call: &Call, ws: i64, _level: &str, msg: &Value, names: &[String
 }
 
 /// projects.py `kind`, `like` worked out: its level and its states (name, category); none where Python refuses it.
-async fn kind_of<C: GenericClient>(db: &Timed<C>, ws: i64, name: &str) -> Result<Option<(String, Vec<(String, String)>)>, ApiError> {
+pub(crate) async fn kind_of<C: GenericClient>(db: &Timed<C>, ws: i64, name: &str) -> Result<Option<(String, Vec<(String, String)>)>, ApiError> {
     let task = json!({"level": "task", "states": [
         {"name": "Triage", "category": "triage"}, {"name": "Backlog", "category": "backlog"},
         {"name": "Todo", "category": "todo"}, {"name": "In progress", "category": "active"},
