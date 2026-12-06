@@ -1525,6 +1525,7 @@
     "run",
     "node",
     "restart",
+    "connect",
     "gc",
     "hook",
     "allow",

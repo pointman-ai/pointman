@@ -16,7 +16,7 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
 - **Changed together:** a change to one is made to the other in the same change, with a test of each, and this
   page and the "/" menu say both.
 
-What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `gc`, `hook`,
+What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `connect`, `gc`, `hook`,
 `allow`, `channel`, `machine fingerprint|key`, `devices list|add|remove`, `import-mcp` (this machine's ~/.claude.json),
 `push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it),
 `agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
@@ -190,6 +190,9 @@ pointman init --server https://james.pointman.network --token mb_… --node stud
   gets a line saying so.
 - **`pointman restart`**: restarts this machine's node; its service starts it again within about 10
   seconds. Agents' runs carry on through it.
+- **`pointman connect URL`**: connects this node to another core with the same token (https, or http on this
+  machine). Once that core takes the token, agent.toml names it and the node restarts there. A node does this by
+  itself when its core answers that the board moved (410, `X-MB-Moved-To`).
 - **`pointman run`**: the node in the foreground. Its service runs this, so you rarely need to.
 
 ### `pm` alone: the view
