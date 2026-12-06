@@ -1836,7 +1836,16 @@ pub fn follow(agent_toml: &Path, to: &str, token: &str) -> Result<String> {
         }
         None => doc["server"] = toml_edit::value(to),
     }
-    std::fs::write(agent_toml, doc.to_string()).with_context(|| format!("writing {}", agent_toml.display()))?;
+    // written whole beside it, with its mode, then renamed over it: a node that dies mid-write keeps its token
+    let new = agent_toml.with_extension("toml.new");
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&new)?;
+        f.set_permissions(std::fs::metadata(agent_toml)?.permissions())?;
+        f.write_all(doc.to_string().as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&new, agent_toml)
+    };
+    write().with_context(|| format!("writing {}", agent_toml.display()))?;
     Ok(to.to_string())
 }
 
@@ -2035,6 +2044,8 @@ mod tests {
         let toml = scratch("follow").join("agent.toml");
         let was = "# this node\nserver = \"https://old.example\" # core\ntoken = \"t\"\nname = \"studio\"\n";
         std::fs::write(&toml, was).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&toml, std::fs::Permissions::from_mode(0o600)).unwrap();
         let (refusing, _) = core_answering(401);
         let e = follow(&toml, &refusing, "t").unwrap_err();
         assert!(format!("{e:#}").contains("didn't take this node's token"), "{e:#}");
@@ -2045,6 +2056,9 @@ mod tests {
         let (new, heads) = core_answering(200);
         assert_eq!(follow(&toml, &format!("{new}/"), "t").unwrap(), new);
         assert_eq!(std::fs::read_to_string(&toml).unwrap(), was.replace("https://old.example", &new));
+        #[cfg(unix)]
+        assert_eq!(std::fs::metadata(&toml).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!toml.with_extension("toml.new").exists());
         let head = heads.lock().unwrap()[0].to_lowercase();
         assert!(head.starts_with("get /v1/me ") && head.contains("authorization: bearer t"), "{head}");
     }
