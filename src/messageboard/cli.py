@@ -231,12 +231,20 @@ def cmd_move(args) -> None:
             return move_to(_data_dir(args), args.url, api, account,
                            lambda url, token: httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"},
                                                            timeout=120))
+    if args.hosted and args.action != "load":
+        raise SystemExit("--hosted is for `load` only")
     if args.action in ("dump", "load"):     # a frozen board's rows into a file, or into a new board (boardcopy.py)
+        import json
+
         from .server import boardcopy
 
         if not args.url:
             raise SystemExit(f"`{args.action}` takes the dump's file")
-        m = getattr(boardcopy, args.action)(conn, Path(args.url))
+        m = boardcopy.load(conn, Path(args.url), hosted=args.hosted) if args.action == "load" else \
+            boardcopy.dump(conn, Path(args.url))
+        if args.hosted:         # the last line, which the hosted provisioner reads (deploy/cells/provisioner.py)
+            print(json.dumps({"report": m.get("report", [])}))
+            return
         print(f"{args.action}ed {sum(t['rows'] for t in m['tables'].values())} rows in {len(m['tables'])} tables; "
               f"files to copy: {len(m['blobs'])}")
         return
@@ -261,6 +269,7 @@ def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> st
     checked by its sha256, then this core says the board moved there and its nodes follow. `api`: the cloud, signed in
     with `account`; `cell(url, token)`: a client for the cell. Any step failing leaves this board as it was: unfrozen,
     the import aborted (the cell emptied) and the dump deleted. The new core's address."""
+    import hashlib
     import shutil
     import tempfile
     import time
@@ -293,7 +302,9 @@ def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> st
         say(f"frozen (reads still work): {sum(t['rows'] for t in m['tables'].values())} rows; files: {len(m['blobs'])}")
         step = "sending it up"
         secret = (data_dir / "secret").read_text(encoding="utf-8").strip()
-        imp = ok(api.post(f"/v1/workspaces/{name}/imports", json={"secret": secret}, headers=signed), step)
+        with open(here / "board.dump", "rb") as f:      # the cloud checks what it got against these
+            up = {"size": os.fstat(f.fileno()).st_size, "sha256": hashlib.file_digest(f, "sha256").hexdigest()}
+        imp = ok(api.post(f"/v1/workspaces/{name}/imports", json={"secret": secret, **up}, headers=signed), step)
         if not sealed(imp["uploadUrl"]):     # it gets the dump
             raise SystemExit(f"{step}: the upload address must be https://")
         with open(here / "board.dump", "rb") as f:
@@ -321,6 +332,9 @@ def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> st
                                                                                   "mime": mime}), step)["exists"]:
                     raise SystemExit(f"{step}: {sha[:12]} isn't in the cell")
             ok(b.delete(f"/v1/me/apps/{ok(b.get('/v1/me'), step)['me']['app']['id']}"), step)
+        step = "finishing the import"       # after it the cloud's abort can't empty the cell: the board is there
+        ok(api.post(f"/v1/workspaces/{name}/imports/{imp['id']}:done", headers=signed), step)
+        imp = None
         step = "saying where it went"
         pg.set_move(conn, "moved", ws["url"])
     except BaseException as e:
@@ -336,6 +350,8 @@ def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> st
         shutil.rmtree(here)
     say(f"moved to {ws['url']} after {time.monotonic() - frozen:.0f} s frozen" + (
         f"; {missing} files weren't on this core either" if missing else "") + ": this board's nodes follow it there")
+    for line in got.get("report") or []:      # what the hosted import changed (cleared, switched off)
+        say(f"  {line}")
     return ws["url"]
 
 
@@ -710,6 +726,8 @@ def main(argv: list[str] | None = None) -> None:
                                                                     "load: the file; to: the hosted workspace")
     mv.add_argument("--account-token-file", default="~/.config/pointman/hosted.token",
                     help="to: your hosted account's sign-in (a file only you read)")
+    mv.add_argument("--hosted", action="store_true", help="load: as a hosted import (MB-1086): clear what was the "
+                    "old core's to act on, and print what changed as JSON")
     mv.add_argument("--data")
     mv.set_defaults(func=cmd_move)
 
