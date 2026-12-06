@@ -5,9 +5,10 @@
 //! Python in `X-MB-Stream-Serves`: deploy/caddy/rust-stream names the kinds, and `calls` is the first ([`Stream::call`]).
 //!
 //! The leg is dialled before the client's handshake is answered: what Python refuses (a token that isn't a node's or
-//! an app's, a ninth stream) is refused here with Python's status. When the leg ends, the client's stream is closed
-//! with Python's own close code, or 1012 when Python went without one (a restart); the leg is never dialled again
-//! behind an open stream, since Python's hello went with it. The client reconnects, as it does to Python.
+//! an app's, a ninth stream, a board that moved) is refused here with Python's status, body and `X-MB-Moved-To`. When
+//! the leg ends, the client's stream is closed with Python's own close code, or 1012 when Python went without one (a
+//! restart); the leg is never dialled again behind an open stream, since Python's hello went with it. The client
+//! reconnects, as it does to Python.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -188,8 +189,18 @@ async fn dial(req: Request<()>) -> Result<Leg, Response> {
     };
     match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::client_async(req, tcp)).await {
         Ok(Ok((leg, _))) => Ok(leg),
-        // Python's own refusal (403: a close before it accepted), passed on as its status
-        Ok(Err(tungstenite::Error::Http(r))) => Err(r.status().into_response()),
+        // Python's own refusal, passed on as it was: its status (403: a close before it accepted), the board it moved
+        // to (a 410's X-MB-Moved-To, which a node follows) and its body
+        Ok(Err(tungstenite::Error::Http(r))) => {
+            let (parts, body) = (*r).into_parts();
+            let mut out = (parts.status, body.unwrap_or_default()).into_response();
+            for name in ["content-type", "x-mb-moved-to"] {
+                if let Some(v) = parts.headers.get(name) {
+                    out.headers_mut().insert(name, v.clone());
+                }
+            }
+            Err(out)
+        }
         Ok(Err(e)) => Err(down(&e)),
         Err(_) => Err(down(&"no answer in 15 s")),
     }

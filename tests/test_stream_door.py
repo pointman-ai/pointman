@@ -37,7 +37,9 @@ class Python:
         def process_request(_, request):
             if refuse:
                 self.legs.append(request.headers)
-                return _.respond(refuse, "")
+                refusal = _.respond(refuse, "where it went\n" if refuse == 410 else "")
+                refusal.headers["X-MB-Moved-To"] = "https://new.example"
+                return refusal
             return None
 
         self.server = serve(handler, "127.0.0.1", 0, process_request=process_request)
@@ -112,6 +114,12 @@ def test_pythons_refusal_and_its_close_are_the_clients(door):
     with pytest.raises(InvalidStatus) as refused:
         connect(url, additional_headers=door["mac"])
     assert refused.value.response.status_code == 403 and len(python.legs) == 1
+
+    python, url = door["open"](lambda ws: None, refuse=410)                  # a board that moved: where, and its words
+    with pytest.raises(InvalidStatus) as moved:
+        connect(url, additional_headers=door["mac"])
+    said = moved.value.response
+    assert (said.status_code, said.headers["X-MB-Moved-To"], said.body) == (410, "https://new.example", b"where it went\n")
 
     python, url = door["open"](lambda ws: ws.close(4403, "this token speaks for another machine"))
     with connect(url, additional_headers=door["mac"]) as ws:
