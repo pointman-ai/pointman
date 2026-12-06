@@ -9,6 +9,7 @@ from starlette.testclient import WebSocketDenialResponse
 
 from messageboard import cli
 from messageboard.server import db, pg
+from messageboard.server.v1.common import ApiError
 from tests import both_cores
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_stream import HELLO, connect, core  # noqa: F401  (core is a fixture)
@@ -21,6 +22,15 @@ NEW = "https://new.example"
 
 def move(data, *args):
     cli.main(["core", "move", *args, "--data", str(data)])
+
+
+def waiting(c) -> None:
+    """Until some statement waits on a lock."""
+    for _ in range(100):
+        if c.execute("SELECT 1 FROM pg_locks WHERE NOT granted").fetchone():
+            return
+        time.sleep(0.05)
+    pytest.fail("nothing waited on a lock")
 
 
 def test_frozen_reads_answer_and_writes_are_refused_until_unfrozen(env, capsys):
@@ -48,12 +58,7 @@ def test_a_write_waiting_on_the_lock_while_a_freeze_commits_is_refused(env):
         freeze.execute("INSERT INTO core_move (id, state, at) VALUES (1, 'moving', 0)")
         writer = threading.Thread(target=lambda: got.append(c.patch("/v1/me", json=NAME, headers=james)))
         writer.start()
-        for _ in range(100):        # until the write waits on the lock
-            if freeze.execute("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted").fetchone():
-                break
-            time.sleep(0.05)
-        else:
-            pytest.fail("the write never waited on the writer lock")
+        waiting(freeze)             # on the writer lock
         freeze.execute("COMMIT")
         writer.join(10)
     assert got[0].status_code == 409, got[0].text
@@ -89,3 +94,29 @@ def test_a_node_on_the_stream_is_sent_away_and_its_handshake_told_where(core):
         with c.websocket_connect("/v1/stream", headers=mac):
             pass
     assert (denied.value.status_code, denied.value.headers["x-mb-moved-to"]) == (410, NEW)
+
+
+def test_a_write_outside_a_transaction_is_refused_while_moving_and_a_freeze_waits_for_one_under_way(env):
+    """A write no transaction holds (pg Connection._alone) is refused while the board moves, but for presence and what
+    people read (pg.WHILE_MOVING); a freeze returns only once one already past its check has landed."""
+    path = env["data"] / "board.db"
+    conn = db.connect(path)
+    me = conn.execute("SELECT min(id) FROM members").fetchone()[0]
+    with psycopg.connect(db.postgres_url(path), autocommit=True) as holder:
+        holder.execute("BEGIN")
+        holder.execute("SELECT 1 FROM members WHERE id = %s FOR UPDATE", (me,))     # the write waits on its row
+        writer = threading.Thread(target=conn.execute, args=("UPDATE members SET name = 'Before' WHERE id = ?", (me,)))
+        writer.start()
+        waiting(holder)
+        freeze = threading.Thread(target=pg.set_move, args=(conn, "moving"))
+        freeze.start()
+        freeze.join(0.5)
+        assert freeze.is_alive()        # until the write under way lands
+        holder.execute("COMMIT")
+        writer.join(10)
+        freeze.join(10)
+    assert conn.execute("SELECT name FROM members WHERE id = ?", (me,)).fetchone()[0] == "Before"
+    with pytest.raises(ApiError) as refused:
+        conn.execute("UPDATE members SET name = 'After' WHERE id = ?", (me,))
+    assert refused.value.code == "moving"
+    conn.execute("UPDATE members SET last_seen = 1 WHERE id = ?", (me,))      # presence goes on
