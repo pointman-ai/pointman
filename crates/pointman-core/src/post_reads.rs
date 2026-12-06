@@ -21,7 +21,7 @@ static POST_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^post_[1-9][0-9]
 static CHANNEL_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ch_[1-9][0-9]*$").unwrap());
 
 /// A post the caller may read in `w` (conversations.py `post_row`): (its id, its thread's first post), else 404.
-async fn post_row(call: &Call, w: &Workspace, post: &str) -> Result<(i64, i64), ApiError> {
+pub(crate) async fn post_row(call: &Call, w: &Workspace, post: &str) -> Result<(i64, i64), ApiError> {
     let n = decode("post", "post", post)?;
     let row = call
         .db
@@ -116,22 +116,30 @@ pub async fn list_post_pins(call: Call, given: Value) -> Result<Value, ApiError>
         Some(a) => Some(decode("pin", "pin", a)?),
         None => None,
     };
-    let me = call.p.member_id;
-    let mut rows = call
-        .db
-        .query(
-            "SELECT p.id, p.post_id, p.with_thread, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id, \
-                    m.in_thread, m.created_at, m.reply_count, m.last_reply_at \
-             FROM post_pins p JOIN messages m ON m.id = p.post_id JOIN channels ch ON ch.id = m.channel_id \
-             WHERE p.member_id = $1 AND p.workspace_id = $2 AND ch.workspace_id = p.workspace_id \
-               AND (ch.kind = 'channel' \
-                    OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = p.member_id)) \
-               AND ($3::bigint IS NULL OR p.id < $3) ORDER BY p.id DESC LIMIT $4",
-            &[&me, &w.id, &before, &(i64::from(limit) + 1)],
-        )
-        .await?;
+    let sql = format!("{PINS_SEEN} AND ($3::bigint IS NULL OR p.id < $3) ORDER BY p.id DESC LIMIT $4");
+    let mut rows = call.db.query(&sql, &[&call.p.member_id, &w.id, &before, &(i64::from(limit) + 1)]).await?;
     let more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
+    let pins = pins_out(&call, &rows).await?;
+    let mut out = json!({"postPins": pins});
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.ListPostPinsResponse")]).await?;
+    if more {
+        out["page"] = json!({"next": format!("pin_{}", rows[rows.len() - 1].get::<_, i64>(0))});
+    }
+    call.answer::<pointman_types::pb::ListPostPinsResponse>(out)
+}
+
+/// Your pins in workspace `$2` that you (`$1`) can see, a deleted post's too (post_pins.py `SEEN`).
+pub(crate) const PINS_SEEN: &str =
+    "SELECT p.id, p.post_id, p.with_thread, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id, m.in_thread, \
+            m.created_at, m.reply_count, m.last_reply_at \
+     FROM post_pins p JOIN messages m ON m.id = p.post_id JOIN channels ch ON ch.id = m.channel_id \
+     WHERE p.member_id = $1 AND p.workspace_id = $2 AND ch.workspace_id = p.workspace_id \
+       AND (ch.kind = 'channel' OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = p.member_id))";
+
+/// PINS_SEEN's rows as PostPins (post_pins.py `out`): `activeAt` and `unread` are their threads' (replies.threads).
+pub(crate) async fn pins_out(call: &Call, rows: &[tokio_postgres::Row]) -> Result<Vec<Value>, ApiError> {
+    let me = call.p.member_id;
     // each live post's thread: its replies by others past where you've read it (replies.threads)
     let threads: Vec<i64> =
         rows.iter().filter(|r| r.get::<_, i32>(6) == 0 && r.get::<_, i64>(10) != 0).map(|r| r.get(1)).collect();
@@ -149,7 +157,7 @@ pub async fn list_post_pins(call: Call, given: Value) -> Result<Value, ApiError>
         .map(|r| (r.get(0), r.get(1)))
         .collect();
     let mut pins = vec![];
-    for r in &rows {
+    for r in rows {
         let (post, deleted, created): (i64, bool, f64) = (r.get(1), r.get::<_, i32>(6) != 0, r.get(9));
         let words = if deleted { String::new() } else { excerpt(r.get::<_, Option<&str>>(5).unwrap_or("")) };
         // its thread's last reply, else when it was posted
@@ -165,10 +173,5 @@ pub async fn list_post_pins(call: Call, given: Value) -> Result<Value, ApiError>
         }
         pins.push(pin);
     }
-    let mut out = json!({"postPins": pins});
-    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.ListPostPinsResponse")]).await?;
-    if more {
-        out["page"] = json!({"next": format!("pin_{}", rows[rows.len() - 1].get::<_, i64>(0))});
-    }
-    call.answer::<pointman_types::pb::ListPostPinsResponse>(out)
+    Ok(pins)
 }

@@ -7,7 +7,8 @@ and time; the Rust core checks it (auth.rs `claimed`). Never logged: it would ho
 This core runs the call itself only when the Rust core never got it (a refused connection) or says it did nothing
 (409 `to_python`). Anything else (an error, no answer in time, a connection cut mid-answer) is the tool's error,
 since a create can't safely be sent twice. A read (GET) writes nothing, so it runs here whenever the Rust core didn't
-answer it. A GET's request goes in its query, as an app sends it (`query`), signed with the path; DELETE isn't sent yet."""
+answer it. A GET's or DELETE's request goes in its query, as an app sends it (`query`), signed with the path; a
+DELETE writes, so it's never run here once the Rust core may have it."""
 
 from __future__ import annotations
 
@@ -57,8 +58,8 @@ def signature(key: bytes, token: str, member_id: int, method: str, target: str, 
 
 
 def target(door: dict, req) -> str | None:
-    """The door's path with the request's values in it ({workspace.id}), or None when one is missing. No query: only
-    POST and PATCH are sent, and a GET's would have to be signed with it, as the Rust core checks path and query."""
+    """The door's path with the request's values in it ({workspace.id}), or None when one is missing. No query: a
+    GET's or DELETE's comes from `query`, and is signed with the path, as the Rust core checks path and query."""
     filled = []
     for name in VAR.findall(door["path"]):
         value = req
@@ -119,20 +120,21 @@ async def send(core, headers: dict, door: dict, req, out_cls, member_id: int):
     global _client
     url = env("RUST_URL")
     reads = door["http"] == "GET"
-    if not url or door["http"] not in ("POST", "PATCH", "GET") or (path := target(door, req)) is None \
-            or not routed(door["http"], path) or (reads and (q := query(door, req)) is None):
+    queried = door["http"] in ("GET", "DELETE")   # its request in its query, as routes.py reads one
+    if not url or door["http"] not in ("POST", "PATCH", "GET", "DELETE") or (path := target(door, req)) is None \
+            or not routed(door["http"], path) or (queried and (q := query(door, req)) is None):
         return None
     auth = headers.get("authorization") or headers.get("Authorization") or ""
     if not auth.lower().startswith("bearer "):
         return None
     token = auth.split(" ", 1)[1].strip()
-    body = b"" if reads else json_format.MessageToJson(req, indent=None).encode()
-    sent = {"authorization": auth} | ({} if reads else {"content-type": "application/json"})
+    body = b"" if queried else json_format.MessageToJson(req, indent=None).encode()
+    sent = {"authorization": auth} | ({} if queried else {"content-type": "application/json"})
     if client := headers.get("x-forwarded-for"):
         sent["x-forwarded-for"] = client
     if _client is None:
         _client = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(35, connect=2))
-    call = _client.build_request(door["http"], f"{path}?{q}" if reads and q else path, content=body or None,
+    call = _client.build_request(door["http"], f"{path}?{q}" if queried and q else path, content=body or None,
                                  headers=sent)
     if call.url.raw_path.split(b"?")[0].decode() != path:
         return None                       # httpx would send another path (a `..` value): only the path rust-calls named

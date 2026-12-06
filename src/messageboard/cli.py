@@ -219,6 +219,15 @@ def cmd_move(args) -> None:
     from .server import db, pg
 
     conn = db.connect(_data_dir(args) / "board.db")
+    if args.action in ("dump", "load"):     # a frozen board's rows into a file, or into a new board (boardcopy.py)
+        from .server import boardcopy
+
+        if not args.url:
+            raise SystemExit(f"`{args.action}` takes the dump's file")
+        m = getattr(boardcopy, args.action)(conn, Path(args.url))
+        print(f"{args.action}ed {sum(t['rows'] for t in m['tables'].values())} rows in {len(m['tables'])} tables; "
+              f"{len(m['blobs'])} files to copy")
+        return
     if args.action != "status":
         if (args.action == "moved") != bool(args.url):
             raise SystemExit("`moved` and only it takes the new core's URL")
@@ -581,8 +590,10 @@ def main(argv: list[str] | None = None) -> None:
 
     mv = cosub.add_parser("move", help="freeze the board for a move (reads answer, writes are refused), say where it "
                                        "moved (every call answers with it, and nodes follow), or unfreeze")
-    mv.add_argument("action", choices=["freeze", "moved", "unfreeze", "status"])
-    mv.add_argument("url", nargs="?", help="moved: the core that has the board now")
+    mv.add_argument("action", choices=["freeze", "moved", "unfreeze", "status", "dump", "load"],
+                    help="dump: a frozen board's rows into a file; load: them into a new, frozen board")
+    mv.add_argument("url", nargs="?", metavar="url|file", help="moved: the core that has the board now; dump, load: "
+                                                               "the file")
     mv.add_argument("--data")
     mv.set_defaults(func=cmd_move)
 

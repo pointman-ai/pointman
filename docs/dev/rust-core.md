@@ -56,15 +56,16 @@ came from (Caddy's, or the board's for a stream call it relayed) and `rust`, or 
 
 ## Agents' tool calls
 
-An agent's MCP tool call for a call in `rust-calls` goes to the Rust core too (`typed/rust.py`; POST and PATCH only for
-now), from the board straight to board-rs on the `cores` network (`MB_RUST_URL`, `MB_RUST_CALLS`). The call is made
-as the agent the board placed it on (`identify` in `server/mcp_tools.py`), not the token's member, so the board says
-which in `X-MB-As`: `<member>.<unix time>.<hex HMAC-SHA256>` under `derive("x-mb-as/v1")`, over the token's sha256, the
-member, method, path, body's sha256 and time. The Rust core (`auth.rs` `claimed`) refuses a header that doesn't
-check or is over 30 s old (401), or that names anyone but an agent (403), and counts the call in the agent's own
-bucket. It never passes a signed call to Python over HTTP: it answers 409 `to_python` and the board runs it itself.
-The board runs it itself otherwise only when board-rs refused the connection; anything else is the tool's error, as
-a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes refuse one, and nothing logs it.
+An agent's MCP tool call for a call in `rust-calls` goes to the Rust core too (`typed/rust.py`: POST, PATCH, GET and
+DELETE, a GET's and a DELETE's request in its query), from the board straight to board-rs on the `cores` network
+(`MB_RUST_URL`, `MB_RUST_CALLS`). The call is made as the agent the board placed it on (`identify` in
+`server/mcp_tools.py`), not the token's member, so the board says which in `X-MB-As`: `<member>.<unix time>.<hex
+HMAC-SHA256>` under `derive("x-mb-as/v1")`, over the token's sha256, the member, method, path, body's sha256 and time.
+The Rust core (`auth.rs` `claimed`) refuses a header that doesn't check or is over 30 s old (401), or that names anyone
+but an agent (403), and counts the call in the agent's own bucket. It never passes a signed call to Python over HTTP: it
+answers 409 `to_python` and the board runs it itself. The board runs it itself otherwise only when board-rs refused the
+connection; anything else is the tool's error, as a create can't be sent twice. Caddy drops a client's `X-MB-As`,
+Python's routes refuse one, and nothing logs it.
 
 ## The stream
 
@@ -130,6 +131,18 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
+- **GetChannel with `include_available`** (whom the reply box suggests for @) goes to Python, which ranks them from
+  its registry. Rust draws the rest: the channel, who's in it, its status lines, posts, pins and runs. Among agents
+  watching a channel, Python's order comes from a set; Rust gives them by member id. A face's `until` is the core's own
+  clock plus two minutes, so two cores' answers differ there by the time between them. ListChannelFiles goes to Python
+  for a note whose timecode isn't a number, the status lines for an `expect_by` that isn't a number, a `waiting_on`
+  that isn't member ids or a node never seen, and ListUnreadMentions for a cursor in digits past ASCII or 64 bits.
+- The read-state writes hold the writer lock, which Python's take without (one autocommitted statement each): the
+  rows and the events their triggers make are the same.
+- **CreateChannel with a first post** (blocks), or with what a post carries (needs, waiting_on, expect), goes to
+  Python: the post is CreatePost's whole path. Rust makes a channel without one, and a `request_id` keeps its answer
+  as Python's `once` does (a ChannelOut), so a retry on either core answers what the other made. UpdateChannel goes
+  to Python when update_mask names a name it doesn't give (/v1's model refuses it there).
 - **A node reading its owner's Needs you or records** (`Pointman-Reads-As: owner`) goes to Python, as its events do:
   Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou and ListNeedRecords for
   everyone else.
@@ -142,6 +155,9 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   value that isn't text. Needs you goes there too for a run whose machine's node was never seen.
 - ListPosts of a task's posts (`task`) goes to Python (v1/items.py `item_posts`) until tasks' calls move; a
   channel's and a thread's are Rust's, as are GetPost and ListPostPins.
+- DeletePost of a post whose runs kept logs goes to Python, which drops the logs' bytes from storage at once
+  (`collect_logs`); Rust would leave them for the hourly prune, and a signed link would serve them till then. An emoji
+  that's only whitespace goes to Python too (board.py refuses it in its own words).
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs

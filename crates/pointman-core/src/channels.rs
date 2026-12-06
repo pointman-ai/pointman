@@ -97,8 +97,9 @@ async fn item_channels(call: &Call, item: i64) -> Result<Vec<i64>, ApiError> {
     Ok(call.db.query(sql, &[&item]).await?.iter().map(|r| r.get(0)).collect())
 }
 
-/// board.py `channels_for`'s rows, with what channels_out adds that a Channel shows: newest post first.
-const CHANNELS: &str = "WITH mentioned_in AS MATERIALIZED (
+/// board.py `channels_for`'s rows, with what channels_out adds that a Channel shows: newest post first. `$10`: the
+/// channels in `$5` whatever they are (GetChannel's one), archived or a DM with no posts too.
+pub(crate) const CHANNELS: &str = "WITH mentioned_in AS MATERIALIZED (
     SELECT r.channel_id, COUNT(*) AS n FROM mentions x JOIN messages r ON r.id = x.message_id
     LEFT JOIN channel_members rm ON rm.member_id = $1 AND rm.channel_id = r.channel_id
     LEFT JOIN thread_follows rf ON rf.member_id = $1 AND rf.post_id = r.in_thread
@@ -128,13 +129,12 @@ const CHANNELS: &str = "WITH mentioned_in AS MATERIALIZED (
     AND ($4::bigint IS NULL OR gc.group_id = $4)
     AND ($5::bigint[] IS NULL OR c.id = ANY($5))
     AND (NOT $6 OR (cm.member_id IS NOT NULL AND cm.left_at IS NULL))
-    AND ((c.archived_at IS NOT NULL) = $7)
-    AND (c.kind <> 'dm' OR c.last_post_id IS NOT NULL)
+    AND ($10 OR ((c.archived_at IS NOT NULL) = $7 AND (c.kind <> 'dm' OR c.last_post_id IS NOT NULL)))
     AND ($8::bigint IS NULL OR COALESCE(c.last_post_id, c.id) < $8)
   ORDER BY COALESCE(c.last_post_id, c.id) DESC LIMIT $9";
 
 /// A channels row as typed/convert.py `channel_pb` writes it.
-fn channel(w: &Workspace, r: &tokio_postgres::Row) -> Value {
+pub(crate) fn channel(w: &Workspace, r: &tokio_postgres::Row) -> Value {
     let (id, kind): (i64, String) = (r.get(0), r.get(1));
     let others: Vec<i64> = r.get(21);
     let mut o = json!({"id": format!("ch_{id}"), "workspace": {"id": format!("ws_{}", w.id)},
@@ -245,7 +245,18 @@ pub async fn list_channels(call: Call, given: Value) -> Result<Value, ApiError> 
         .db
         .query(
             CHANNELS,
-            &[&call.p.member_id, &w.id, &kind, &group, &within, &joined, &archived, &before, &i64::from(limit + 1)],
+            &[
+                &call.p.member_id,
+                &w.id,
+                &kind,
+                &group,
+                &within,
+                &joined,
+                &archived,
+                &before,
+                &i64::from(limit + 1),
+                &false,
+            ],
         )
         .await?;
     let more = rows.len() > limit as usize;
@@ -258,4 +269,259 @@ pub async fn list_channels(call: Call, given: Value) -> Result<Value, ApiError> 
         out["page"] = json!({"next": format!("cur_{}", last.get::<_, Option<i64>>(7).unwrap_or(last.get(0)))});
     }
     call.answer::<pointman_types::pb::ListChannelsResponse>(out)
+}
+
+// ---------------------------------------------------------------- one channel's reads, and a thread's (MB-1079)
+
+/// refs.proto's ChannelRef rule at `at`: its id's shape.
+pub(crate) fn channel_rules(found: &mut Vec<(String, String)>, at: &str, r: &pointman_types::pb::ChannelRef) {
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ch_[1-9][0-9]*$").unwrap());
+    pattern(found, &format!("{at}.id"), &r.id, &ID);
+}
+
+/// refs.proto's PostRef rule at `at`: its id's shape.
+pub(crate) fn post_rules(found: &mut Vec<(String, String)>, at: &str, r: &pointman_types::pb::PostRef) {
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^post_[1-9][0-9]*$").unwrap());
+    pattern(found, &format!("{at}.id"), &r.id, &ID);
+}
+
+/// conversations.py `visible`: a channel in the workspace the caller may read (a channel, or a DM they're in,
+/// archived ones too), by its number; 404 otherwise.
+pub(crate) async fn visible(call: &Call, w: &Workspace, id: i64) -> Result<i64, ApiError> {
+    let sql = "SELECT id FROM channels WHERE id = $1 AND workspace_id = $2 \
+               AND (kind = 'channel' OR id IN (SELECT channel_id FROM channel_members WHERE member_id = $3))";
+    let row = call.db.query_opt(sql, &[&id, &w.id, &call.p.member_id]).await?;
+    row.map(|r| r.get(0)).ok_or_else(|| crate::workspace::not_found("channel"))
+}
+
+/// conversations.py `channel_row`: `visible` for a channel by its id (ch_N).
+pub(crate) async fn channel_row(call: &Call, w: &Workspace, id: &str) -> Result<i64, ApiError> {
+    visible(call, w, decode("ch", "channel", id)?).await
+}
+
+/// conversations.py `post_row`: a post that isn't deleted, in a channel the caller may read: (its number, its
+/// channel's, the thread it's a reply in).
+pub(crate) async fn post_row(call: &Call, w: &Workspace, id: &str) -> Result<(i64, i64, Option<i64>), ApiError> {
+    let n = decode("post", "post", id)?;
+    let sql = "SELECT id, channel_id, in_thread FROM messages WHERE id = $1 AND deleted = 0";
+    let row = call.db.query_opt(sql, &[&n]).await?.ok_or_else(|| crate::workspace::not_found("post"))?;
+    visible(call, w, row.get(1)).await?;
+    Ok((row.get(0), row.get(1), row.get(2)))
+}
+
+/// CHANNELS' row for one channel the member may see, whatever it is (archived, or a DM with no posts), read on `db`
+/// (a write's own transaction, for what it's just made).
+pub(crate) async fn one(
+    db: &crate::Timed<impl deadpool_postgres::GenericClient>,
+    me: i64,
+    w: &Workspace,
+    id: i64,
+) -> Result<Option<tokio_postgres::Row>, ApiError> {
+    let within = Some(vec![id]);
+    let none: (Option<&str>, Option<i64>, Option<i64>) = (None, None, None);
+    let rows =
+        db.query(CHANNELS, &[&me, &w.id, &none.0, &none.1, &within, &false, &false, &none.2, &1i64, &true]).await?;
+    Ok(rows.into_iter().next())
+}
+
+/// GetThread: a post's thread (a reply's id means the thread it's in), replies or not: how many, who replied, what's
+/// unread for you and whether you follow it (conversations.py `thread_out`).
+pub async fn get_thread(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pointman_types::pb::GetThreadRequest = call.parse(given)?;
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    post_rules(&mut found, "post", &req.post);
+    invalid(found)?;
+    let w = call.workspace(&req.workspace).await?;
+    let (id, _, in_thread) = post_row(&call, &w, &req.post.id).await?;
+    let first = in_thread.unwrap_or(id);
+    let sql = "SELECT id, channel_id, reply_count, last_reply_id, last_reply_at FROM messages WHERE id = $1";
+    let r = call.db.query_one(sql, &[&first]).await?;
+    let head = crate::posts::Head {
+        id: r.get(0),
+        channel: r.get(1),
+        replies: r.get(2),
+        last_reply: r.get(3),
+        last_reply_at: r.get(4),
+    };
+    let thread = match crate::posts::threads(&call, std::slice::from_ref(&head)).await?.remove(&first) {
+        Some(t) => t,
+        None => {
+            let sql = "SELECT 1 FROM thread_follows WHERE member_id = $1 AND post_id = $2";
+            let following = call.db.query_opt(sql, &[&call.p.member_id, &first]).await?.is_some();
+            json!({"post": {"id": format!("post_{first}")}, "channel": {"id": format!("ch_{}", head.channel)},
+                   "replies": 0, "people": [], "unread": 0, "following": following})
+        }
+    };
+    let mut out = json!({"thread": thread});
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.GetThreadResponse")]).await?;
+    call.answer::<pointman_types::pb::GetThreadResponse>(out)
+}
+
+/// ListChannelMembers: who's in a channel now (a DM: its members), by handle, each with when they joined; 200 a page
+/// unless given (1 to 500), the next after `cur_<handle>`.
+pub async fn list_channel_members(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pointman_types::pb::ListChannelMembersRequest = call.parse(given)?;
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    channel_rules(&mut found, "channel", &req.channel);
+    invalid(found)?;
+    let w = call.workspace(&req.workspace).await?;
+    let limit = req.page.limit.unwrap_or(200);
+    if !(1..=500).contains(&limit) {
+        return Err(ApiError::new(422, "invalid_request", "page.limit: 1 to 500"));
+    }
+    let ch = channel_row(&call, &w, &req.channel.id).await?;
+    // any other cursor starts from the first, as Python's does; handles compared as Python compares them
+    let since = req.page.after.as_deref().and_then(|a| a.strip_prefix("cur_")).unwrap_or("");
+    let sql = "SELECT m.id, m.handle, cm.joined_at FROM channel_members cm JOIN members m ON m.id = cm.member_id \
+               WHERE cm.channel_id = $1 AND cm.left_at IS NULL ORDER BY m.handle";
+    let rows = call.db.query(sql, &[&ch]).await?;
+    let people: Vec<_> = rows.iter().filter(|r| r.get::<_, &str>(1) > since).collect();
+    let more = people.len() > limit as usize;
+    let people = &people[..people.len().min(limit as usize)];
+    let members: Vec<Value> = people
+        .iter()
+        .map(|r| json!({"member": {"id": format!("mem_{}", r.get::<_, i64>(0))}, "joinedAt": stamp(r.get(2))}))
+        .collect();
+    let mut out = json!({"members": members});
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.ListChannelMembersResponse")]).await?;
+    if let (true, Some(last)) = (more, people.last()) {
+        out["page"] = json!({"next": format!("cur_{}", last.get::<_, &str>(1))});
+    }
+    call.answer::<pointman_types::pb::ListChannelMembersResponse>(out)
+}
+
+/// A channel's pinned links, first first (pins.py `listing`, typed/conversations.py `pins_pb`).
+pub(crate) async fn pins(call: &Call, ch: i64) -> Result<Vec<Value>, ApiError> {
+    let sql = "SELECT p.url, p.title, p.created_at, (SELECT id FROM members WHERE handle = lower(m.handle)) \
+               FROM channel_pins p JOIN members m ON m.id = p.pinned_by WHERE p.channel_id = $1 \
+               ORDER BY p.created_at, p.id";
+    Ok(call
+        .db
+        .query(sql, &[&ch])
+        .await?
+        .iter()
+        .map(|r| {
+            let mut pin = json!({"url": r.get::<_, String>(0), "pinnedAt": stamp(r.get(2))});
+            if let Some(t) = r.get::<_, Option<String>>(1).filter(|t| !t.is_empty()) {
+                pin["title"] = t.into();
+            }
+            if let Some(m) = r.get::<_, Option<i64>>(3) {
+                pin["pinnedBy"] = json!({"id": format!("mem_{m}")});
+            }
+            pin
+        })
+        .collect())
+}
+
+/// ListChannelPins: links pinned to a channel, first first.
+pub async fn list_channel_pins(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pointman_types::pb::ListChannelPinsRequest = call.parse(given)?;
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    channel_rules(&mut found, "channel", &req.channel);
+    invalid(found)?;
+    let w = call.workspace(&req.workspace).await?;
+    let ch = channel_row(&call, &w, &req.channel.id).await?;
+    let mut out = json!({"channelPins": pins(&call, ch).await?});
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.ListChannelPinsResponse")]).await?;
+    call.answer::<pointman_types::pb::ListChannelPinsResponse>(out)
+}
+
+/// ListChannelFiles: every file posted in a channel and its threads, first to last, each version once
+/// (conversations.py `list_channel_files` over `attached`): a note's timecode with it.
+pub async fn list_channel_files(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pointman_types::pb::ListChannelFilesRequest = call.parse(given)?;
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    channel_rules(&mut found, "channel", &req.channel);
+    invalid(found)?;
+    let w = call.workspace(&req.workspace).await?;
+    let ch = channel_row(&call, &w, &req.channel.id).await?;
+    // each post's files in their order, the version it gives or the file's latest, with its number when there's one
+    let sql = "SELECT m.id, m.kind, m.meta, x.asset_id, v.id, v.number FROM messages m \
+               JOIN message_attachments x ON x.message_id = m.id JOIN assets a ON a.id = x.asset_id \
+               LEFT JOIN versions v ON v.id = COALESCE(x.version_id, a.latest_version_id) \
+               WHERE m.channel_id = $1 AND m.deleted = 0 ORDER BY m.id, x.position";
+    let mut seen = std::collections::HashSet::new();
+    let mut files = vec![];
+    for r in call.db.query(sql, &[&ch]).await? {
+        let (post, asset, version): (i64, i64, Option<i64>) = (r.get(0), r.get(3), r.get(4));
+        if !seen.insert((asset, version)) {
+            continue;
+        }
+        let mut f = json!({"post": {"id": format!("post_{post}")}, "file": {"id": format!("file_{asset}")}});
+        if let Some(v) = version {
+            f["version"] = json!({"id": format!("ver_{v}")});
+        }
+        if let Some(n) = r.get::<_, Option<i64>>(5) {
+            f["number"] = n.into();
+        }
+        if r.get::<_, String>(1) == "note" {
+            let meta: Option<String> = r.get(2);
+            let meta: Value = meta.and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
+            match meta.get("timecode") {
+                None | Some(Value::Null) => {}
+                Some(Value::Number(t)) if t.as_f64().is_some_and(f64::is_finite) => {
+                    f["timecode"] = crate::linked::duration(t.as_f64().unwrap_or_default()).into();
+                }
+                Some(_) => return Err(ApiError::to_python("channel files: a note's timecode that isn't a number")),
+            }
+        }
+        files.push(f);
+    }
+    let mut out = json!({"channelFiles": files});
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.ListChannelFilesResponse")]).await?;
+    call.answer::<pointman_types::pb::ListChannelFilesResponse>(out)
+}
+
+/// GetChannel: a channel with what's unread for you and how far you've read, who's in it now and what's going on in
+/// it; its newest posts (oldest first), its pins and the runs going on in it when asked (conversations.py
+/// `get_channel`). Whom the reply box suggests (`include_available`) is Python's.
+pub async fn get_channel(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pointman_types::pb::GetChannelRequest = call.parse(given)?;
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    channel_rules(&mut found, "channel", &req.channel);
+    if req.limit.is_some_and(|l| !(1..=200).contains(&l)) {
+        found.push(("limit".into(), "must be greater than or equal to 1 and less than or equal to 200".into()));
+    }
+    invalid(found)?;
+    if req.include_available {
+        return Err(ApiError::to_python("channel: whom the reply box suggests (include_available)"));
+    }
+    let w = call.workspace(&req.workspace).await?;
+    let id = decode("ch", "channel", &req.channel.id)?;
+    let row = one(&call.db, call.p.member_id, &w, id).await?.ok_or_else(|| crate::workspace::not_found("channel"))?;
+    let mut out = json!({"channel": channel(&w, &row), "present": crate::status::present(&call, id).await?,
+                         "status": crate::status::status(&call, id).await?});
+    if req.include_posts {
+        let limit = i64::from(req.limit.unwrap_or(50));
+        let sql = "SELECT id FROM messages WHERE channel_id = $1 AND (in_thread IS NULL OR also_in_channel) \
+                   AND deleted = 0 ORDER BY id DESC LIMIT $2";
+        let mut ids: Vec<i64> = call.db.query(sql, &[&id, &(limit + 1)]).await?.iter().map(|r| r.get(0)).collect();
+        let more = ids.len() as i64 > limit;
+        ids.truncate(limit as usize);
+        if let (true, Some(n)) = (more, ids.last()) {
+            out["earlier"] = format!("post_{n}").into();
+        }
+        ids.reverse();
+        let (posts, activity) = crate::posts::render(&call, &w, &ids).await?;
+        out["posts"] = posts.into();
+        out["activity"] = activity.into();
+    }
+    if req.include_pins {
+        out["pins"] = pins(&call, id).await?.into();
+    }
+    if req.include_runs {
+        let sql = format!(
+            "{} WHERE r.channel_id = $1 AND r.status IN ('running', 'cancelling') ORDER BY r.id DESC LIMIT 20",
+            crate::runs::SELECT
+        );
+        let rows = call.db.query(&sql, &[&id]).await?;
+        out["runs"] = crate::runs::drawn(&call, &rows, &std::collections::HashSet::from([id])).await?.into();
+    }
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.GetChannelResponse")]).await?;
+    call.answer::<pointman_types::pb::GetChannelResponse>(out)
 }
