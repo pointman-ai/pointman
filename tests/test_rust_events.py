@@ -4,6 +4,7 @@ mb_events and holds no connection while it waits; and a page with a kind it does
 
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -13,6 +14,8 @@ from tests import both_cores
 from tests.fake_waker import open_run
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
+from tests.test_needs import bind
+from tests.test_node_owner_reads import as_owner
 from tests.test_rust_attention import ms, ok, one, post
 from tests.test_today import add
 
@@ -225,3 +228,35 @@ def test_waiting_polls_hold_no_connection(env):  # noqa: F811
     for p in polls:
         p.join()
     assert answers == [200] * 12
+
+
+def test_a_node_reading_as_its_owner_waits_in_python_as_long_as_it_asked(env, monkeypatch):  # noqa: F811
+    """An owner's read is Python's from the start (its audit), so Python may hold it its whole wait: longer than the
+    30 s any other call handed over gets, and answered, not cut to a 503. (A stand-in for Python that answers in 37 s:
+    the test's own app can't wait for a request the Rust core hands it.)"""
+    c, mac = env["client"], env["mac"]
+    bind(env)
+    start = cursor(c, env["james"])
+    if not both_cores.LIVE:
+        pytest.skip("the hand-off's own limit: Python alone has none")
+
+    class Slow(BaseHTTPRequestHandler):
+        def do_GET(self):
+            time.sleep(37)
+            self.send_response(200)
+            for k, v in (("content-type", "application/json"), ("x-pointman-core", "python"), ("content-length", "2")):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    python = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=python.serve_forever, daemon=True).start()
+    monkeypatch.setenv("MB_PYTHON_URL", f"http://127.0.0.1:{python.server_port}")
+    (live,) = both_cores.LIVE.values()
+    rust = both_cores.RustCore(live.process.args[0], db.postgres_url(env["data"] / "board.db"), env["data"])
+    try:
+        r = httpx.get(rust.base + E, params={"after": start, "wait": "40s"}, headers=as_owner(mac), timeout=60)
+        assert (r.status_code, answered(r)) == (200, "python"), r.text
+    finally:
+        rust.stop()
+        python.shutdown()
