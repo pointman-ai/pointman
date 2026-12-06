@@ -50,6 +50,7 @@ class RustCore:
     (MB_PYTHON_URL)."""
 
     def __init__(self, binary: str, database_url: str, data_dir=None, app=None, portal_factory=None, env=None):
+        self.app = app
         self.python = Served(app, portal_factory) if app is not None else None
         env = {**os.environ, **({"MB_DATA": str(data_dir)} if data_dir is not None else {}),
                **({"MB_PYTHON_URL": self.python.url} if self.python is not None else {}), **(env or {})}
@@ -214,6 +215,8 @@ def routed(binary: str):
         if data_dir is None:                     # not core's app
             return handle(self, request)
         url = db.postgres_url(data_dir / "board.db")
+        if url in cores and cores[url].app is not self.app:      # the test started core again on the same board
+            cores.pop(url).stop()
         if url not in cores:
             cores[url] = RustCore(binary, url, data_dir, self.app, self.portal_factory)
         if request.url.scheme in ("ws", "wss") and request.url.path == "/v1/stream":

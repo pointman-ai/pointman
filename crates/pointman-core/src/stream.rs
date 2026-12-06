@@ -131,7 +131,8 @@ pub async fn open(core: Arc<Core>, ws: WebSocketUpgrade, peer: SocketAddr, heade
         Err(refusal) => return refusal,
     };
     let from = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).map_or(peer.ip().to_string(), Into::into);
-    let mut r = ws.on_upgrade(move |client| async move {
+    // at most uvicorn's own 16 MiB a message, held before Python can refuse it (its limit is 1 MiB, said in a frame)
+    let mut r = ws.max_message_size(16 << 20).on_upgrade(move |client| async move {
         let started = std::time::Instant::now();
         let closed = pipe(client, leg).await;
         let whose = whose.unwrap_or("?");
@@ -139,6 +140,12 @@ pub async fn open(core: Arc<Core>, ws: WebSocketUpgrade, peer: SocketAddr, heade
     });
     r.headers_mut().insert("x-pointman-core", HeaderValue::from_static("rust"));
     r
+}
+
+/// A frame to the client, given a ping's time to take it: one that doesn't (a Mac asleep, its buffer full) is gone,
+/// as for a ping it didn't answer, or the pipe would wait on it and never ping.
+async fn give(to: &mut futures_util::stream::SplitSink<WebSocket, Message>, m: Message) -> bool {
+    matches!(tokio::time::timeout(ping(), to.send(m)).await, Ok(Ok(())))
 }
 
 /// Frames passed both ways until either end goes: the close code the client was given, or 0 when it went first.
@@ -174,7 +181,7 @@ async fn pipe(client: WebSocket, leg: Leg) -> u16 {
             },
             m = from_leg.next() => match m {
                 Some(Ok(tungstenite::Message::Text(t))) => {
-                    if to_client.send(Message::text(t.as_str())).await.is_err() {
+                    if !give(&mut to_client, Message::text(t.as_str())).await {
                         break 0;
                     }
                 }
@@ -185,11 +192,13 @@ async fn pipe(client: WebSocket, leg: Leg) -> u16 {
                     return code;
                 }
                 Some(Ok(tungstenite::Message::Close(None))) | Some(Err(_)) | None => break RESTART,
-                Some(Ok(_)) => {}                         // Python's pings: tungstenite answers them
+                // Python's pings, which tungstenite answers. Bytes too: Python's core sends a client none (no
+                // send_bytes under server/), and one it ever sent would be dropped here
+                Some(Ok(_)) => {}
             },
             _ = tick.tick() => {
                 // a client that hasn't answered the last ping is gone (a Mac asleep, MB-577): Python hears with the leg
-                if unanswered || to_client.send(Message::Ping(Default::default())).await.is_err() {
+                if unanswered || !give(&mut to_client, Message::Ping(Default::default())).await {
                     break 0;
                 }
                 unanswered = true;

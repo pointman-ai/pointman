@@ -75,7 +75,8 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   Python went without one (a restart). The leg is never dialled again behind an open stream, since Python's hello went
   with it: the client reconnects, as it does to Python. Stopping the Rust core drops its streams without a close.
 - **Pings:** the Rust core pings each client every 20 s and drops one that hasn't answered by the next (`MB_STREAM_PING`,
-  in seconds), as Python's server does (`stream.keepalive`); Python hears with the leg.
+  in seconds), as Python's server does (`stream.keepalive`); Python hears with the leg. A client that doesn't take a
+  frame in that time is dropped the same way, and a message over 16 MiB (uvicorn's limit) closes its stream.
 - One line a stream when it ends: `stream: <node|app> from <address> <seconds> s closed <code>` (0: the client went).
 
 ## Not the same yet
