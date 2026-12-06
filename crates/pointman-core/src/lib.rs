@@ -509,6 +509,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("machine_sessions", &["name", "member_id", "seen_at", "ram_mb", "procs", "top", "scratch_mb", "scratch_partial"]),
     ("resident_sessions", &["state_since"]),
     ("node_settings", &["workspace_id", "machine_id", "settings", "version", "awake"]),
+    ("node_streams", &["version"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
