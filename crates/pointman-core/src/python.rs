@@ -1,7 +1,7 @@
 //! What only Python's core answers (a call's ApiError::to_python, before this core has written anything): the
 //! request goes to Python's core as it came (its method, path, query, body and headers, the client's address in
 //! X-Forwarded-For), and Python's answer comes back as Python's, `x-pointman-core: python` included. Python checks,
-//! limits and logs it as its own. Python out of reach: 503, and nothing was written. Slower than 30 s: 503, though
+//! limits and logs it as its own. Python out of reach: 503, and nothing was written. Slower than 30 s (35 for ListEvents): 503, though
 //! Python may still finish it, so only a request that's safe to send again goes to Python (a cancel is).
 
 use std::time::Duration;
@@ -24,14 +24,16 @@ pub async fn pass(
     address: &str,
     body: Bytes,
 ) -> Response {
-    match tokio::time::timeout(Duration::from_secs(30), send(python, method, uri, headers, address, body)).await {
+    // a ListEvents handed over may gather its batch kinds for up to 30 s (batch_wait) before Python answers
+    let most = Duration::from_secs(if uri.path().ends_with("/events") { 35 } else { 30 });
+    match tokio::time::timeout(most, send(python, method, uri, headers, address, body)).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             eprintln!("to python: {e}");
             ApiError::new(503, "unavailable", "core couldn't reach Python's core").into_response()
         }
         Err(_) => {
-            eprintln!("to python: no answer in 30 s");
+            eprintln!("to python: no answer in {} s", most.as_secs());
             ApiError::new(503, "unavailable", "Python's core didn't answer in time").into_response()
         }
     }

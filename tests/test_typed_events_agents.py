@@ -18,6 +18,8 @@ from tests.test_typed_events import NEXT, cursor, new_channel, of, ok, since
 from tests.test_typed_extensions import TERSE
 from tests.test_video_panes import APP, NODE, URL, core, opened  # noqa: F401  (core is a fixture)
 
+pytestmark = pytest.mark.both_cores     # ListEvents: the Rust core answers it too (events.rs)
+
 
 def members(body) -> dict[str, str]:
     """Who the page's events name, by handle: their ids (convert.linked)."""
