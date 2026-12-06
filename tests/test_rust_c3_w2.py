@@ -3,9 +3,15 @@ two boards built the same way and each write made on both, the Rust core's on th
 under rust, their answers, events and rows the same. What Python refuses, or takes alone, the Rust core hands on whole:
 those say core="python"."""
 
+import json
+import threading
+import time
+
 import pytest
 
-from tests.test_rust_c3_w1 import boards, both, built  # noqa: F401  (boards: a fixture)
+from messageboard.server import db
+from tests import both_cores
+from tests.test_rust_c3_w1 import boards, both, built, last_event, send, sql, state, timeless  # noqa: F401
 
 pytestmark = pytest.mark.both_cores
 
@@ -85,6 +91,8 @@ def test_update(boards):  # noqa: F811
     assert moved["answer"]["task"]["ref"].startswith("OPS-") and moved["audit"][-1]["action"] == "item.transfer"
     both(boards, "james", "PATCH", "tasks/MB-6", {"changes": {}})                 # nothing: touched only
     both(boards, "james", "PATCH", "tasks/MB-6", {"changes": {"work": {"body": "now names MB-2 and @editor"}}})
+    both(boards, "james", "PATCH", "tasks/MB-6", {"changes": {"work": {"body": "twice", "labels": ["l"]}},
+                                                  "updateMask": "work.body,work.body,work.labels,labels"})
     for who, path, body in (
             ("james", "tasks/MB-6", {"changes": {"work": {"slug": "under"}}}),          # MB-8's: handed over
             ("james", "tasks/MB-8", {"changes": {"parentTask": {"name": "MB-10"}}}),     # under itself: handed over
@@ -100,3 +108,59 @@ def test_update(boards):  # noqa: F811
         both(boards, who, "PATCH", path, body, core="python")
     for path in ("tasks/MB-1", "tasks/NOPE-1", "epics/MB-2"):                       # Rust's own 404s
         assert both(boards, "james", "PATCH", path, {"changes": {"work": {"title": "x"}}})["status"] == 404
+
+
+def raced(boards, change: str, who: str, method: str, path: str, body: dict) -> dict:
+    """The write on both boards with `change` made in between: under rust, on the Rust core's board while it waits
+    for the writer lock, after its own reads (it finds that under the lock and hands the call to Python), and on
+    Python's before the write (Python reads under its lock). Their answers, events and rows the same."""
+    seen = []
+    for env in boards:
+        since = last_event(env)
+        if env["core"] == "python" or both_cores.CORE != "rust":
+            sql(env, change)
+            r = send(env, who, method, path, body)
+        else:
+            got: dict = {}
+            conn = db.connect(env["data"] / "board.db")
+            try:
+                with db.transaction(conn):                       # the writer lock, held
+                    asked = threading.Thread(target=lambda: got.update(r=send(env, who, method, path, body)))
+                    asked.start()
+                    for _ in range(500):
+                        if sql(env, "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"):
+                            break
+                        time.sleep(0.01)
+                    conn.execute(change)
+                asked.join(30)
+            finally:
+                conn.close()
+            r = got["r"]
+            assert r.headers["x-pointman-core"] == "python", (path, body, r.text)
+        seen.append(json.dumps({"status": r.status_code, "answer": timeless(r.json()), **state(env, since)},
+                               indent=1, sort_keys=True, default=str).splitlines())
+    assert seen[0] == seen[1]
+    return json.loads("\n".join(seen[0]))
+
+
+BUG = json.dumps({"level": "task", "states": [{"name": "New", "category": "backlog"},
+                                             {"name": "Shipped", "category": "done"}]})
+RACES = {   # what changes while the Rust core waits for the lock, and the write that then finds it changed
+    "needs target gone": ("DELETE FROM items WHERE ref = 'MB-12'", "POST", "tasks", {
+        "project": {"name": "MB"}, "task": {"work": {"title": "Needs it", "needs": [{"name": "MB-12"}]}}}),
+    "parent moved": ("UPDATE items SET project_id = (SELECT id FROM items WHERE ref = 'OPS') WHERE ref = 'MB-7'", "POST",
+                     "tasks", {"project": {"name": "MB"}, "task": {"work": {"title": "Under"}, "epic": {"name": "MB-7"}}}),
+    "kind edited": (f"INSERT INTO kinds (workspace_id, name, spec) VALUES (1, 'bug', '{BUG}')", "POST", "tasks",
+                    {"project": {"name": "MB"}, "task": {"work": {"title": "A bug", "kind": "bug"}}}),
+    "member gone": ("DELETE FROM workspace_members WHERE member_id = (SELECT id FROM members WHERE handle = 'editor')",
+                    "PATCH", "tasks/MB-6", {"changes": {"work": {"doers": [{"name": "editor"}]}}}),
+    "item changed": ("UPDATE items SET revision = revision + 1, title = 'Retitled' WHERE ref = 'MB-6'", "PATCH",
+                     "tasks/MB-6", {"changes": {"work": {"body": "after it changed"}}})}
+
+
+@pytest.mark.parametrize("race", RACES)
+def test_changed_before_the_lock(boards, race):  # noqa: F811
+    for env in boards:
+        built(env)
+    change, method, path, body = RACES[race]
+    raced(boards, change, "james", method, path, body)

@@ -128,6 +128,7 @@ struct Fields {
     relations: Vec<(&'static str, Vec<i64>)>,
     links: Option<Vec<String>>,
     parent: Option<Option<i64>>,
+    owner: Option<i64>,
 }
 
 impl Fields {
@@ -136,6 +137,62 @@ impl Fields {
     }
     fn relation(&self, kind: &str) -> bool {
         self.relations.iter().any(|(k, _)| *k == kind)
+    }
+    /// The items and members it names (its links' targets, its owner and people).
+    fn named(&self) -> (Vec<i64>, Vec<i64>) {
+        let people = self.people.iter().flat_map(|(_, ids)| ids.iter().copied());
+        (self.relations.iter().flat_map(|(_, ts)| ts.iter().copied()).collect(), self.owner.into_iter().chain(people).collect())
+    }
+}
+
+type Kind = (String, Vec<(String, String)>);
+
+/// What a create or an update read before the writer lock, which Python reads under its own: the item's revision (an
+/// update's), its parent and the project that's in, a project it moves to still open, the items and members it names
+/// still here, its kind's level and states.
+#[derive(Default)]
+struct Read {
+    revision: Option<(i64, i64)>,
+    parent: Option<(i64, Option<i64>)>,
+    open: Option<i64>,
+    items: Vec<i64>,
+    members: Vec<i64>,
+    kind: Option<(String, Kind)>,
+}
+
+impl Read {
+    /// Whether it all holds under the lock: when it doesn't, the call is handed to Python (`tx.hand_over`), which
+    /// reads it all there.
+    async fn holds(&self, tx: &Tx<'_>, ws: i64) -> Result<bool, ApiError> {
+        let one = |sql: &'static str, n: i64| async move { tx.query_opt(sql, &[&n]).await };
+        if let Some((n, rev)) = self.revision {
+            if one("SELECT revision FROM items WHERE id = $1", n).await?.map(|r| r.get::<_, i64>(0)) != Some(rev) {
+                return Ok(false);
+            }
+        }
+        if let Some((p, project)) = self.parent {
+            if one("SELECT project_id FROM items WHERE id = $1", p).await?.map(|r| r.get::<_, Option<i64>>(0)) != Some(project) {
+                return Ok(false);
+            }
+        }
+        if let Some(n) = self.open {
+            if one("SELECT 1 FROM items WHERE id = $1 AND archived_at IS NULL", n).await?.is_none() {
+                return Ok(false);
+            }
+        }
+        let (items, members) = (dedup(&self.items), dedup(&self.members));
+        let sql = "SELECT COUNT(*) FROM items WHERE workspace_id = $1 AND id = ANY($2)";
+        if tx.query_one(sql, &[&ws, &items]).await?.get::<_, i64>(0) != items.len() as i64 {
+            return Ok(false);
+        }
+        let sql = "SELECT COUNT(*) FROM workspace_members WHERE workspace_id = $1 AND member_id = ANY($2)";
+        if tx.query_one(sql, &[&ws, &members]).await?.get::<_, i64>(0) != members.len() as i64 {
+            return Ok(false);
+        }
+        Ok(match &self.kind {
+            Some((name, k)) => kind_of(tx, ws, name).await?.as_ref() == Some(k),
+            None => true,
+        })
     }
 }
 
@@ -160,6 +217,7 @@ async fn fields(call: &Call, ws: i64, _level: &str, msg: &Value, names: &[String
                     Some(r) => Some(member(call, ws, r).await?),
                     None => None,
                 };
+                f.owner = id;
                 f.cols.push(("owner_id", Box::new(id)));
             }
             "doers" | "reviewers" => {
@@ -415,6 +473,15 @@ async fn created(mut call: Call, level: &'static str, j: Value, ws: &pb::Workspa
     };
     let kind = f.texts.get("kind").and_then(Value::as_str).unwrap_or(level).to_string();
     let Some((lvl, states)) = kind_of(&call.db, w.id, &kind).await? else { return python("a kind Python refuses") };
+    let (mut items, members) = f.named();
+    items.extend(relates.iter().flatten().copied().chain([project]));
+    let read = Read {
+        parent: (parent != project).then_some((parent, Some(project))),
+        items,
+        members,
+        kind: Some((kind.clone(), (lvl.clone(), states.clone()))),
+        ..Read::default()
+    };
     let state = match j.get("state").and_then(Value::as_str) {
         Some(to) => states
             .iter()
@@ -430,6 +497,9 @@ async fn created(mut call: Call, level: &'static str, j: Value, ws: &pb::Workspa
     let body = f.texts.get("body").and_then(Value::as_str).filter(|b| !b.is_empty()).map(String::from);
     let (me, wrote) = (call.p.member_id, call.wrote.clone());
     let tx = call.write().await?;
+    if !read.holds(&tx, w.id).await? {
+        return Err(tx.hand_over(&wrote, "item edits: what it names changed before the lock").await);
+    }
     let slug = match slug {
         Some(s) if taken(&tx, w.id, level, project, &s, 0).await? => {
             return Err(tx.hand_over(&wrote, &format!("item edits: slug {s} is taken")).await);
@@ -548,7 +618,8 @@ pub async fn create_epic(call: Call, given: Value) -> Result<Value, ApiError> {
 fn paths(level: &str, j: &Value, msg: &Value) -> Option<Vec<String>> {
     match j.get("updateMask").and_then(Value::as_str).filter(|m| !m.is_empty()) {
         Some(mask) => {
-            let names: Vec<String> = mask.split(',').map(|p| p.strip_prefix("work.").unwrap_or(p).to_string()).collect();
+            let all: Vec<String> = mask.split(',').map(|p| p.strip_prefix("work.").unwrap_or(p).to_string()).collect();
+            let names = dedup(&all); // (Python's dict: a field named twice is one)
             let known = |n: &String| WORK.contains(&n.as_str()) || own(level).contains(&n.as_str());
             names.iter().all(known).then_some(names)
         }
@@ -616,6 +687,7 @@ async fn updated(mut call: Call, level: &'static str, j: Value, ws: &pb::Workspa
     }
     let id = named(&call, w.id, level, level, id, name).await?;
     let n = found(&call, w.id, level, &key_for(&call, w.id, level, &id).await?).await?;
+    let it = read(&call, n).await?; // (its revision, before the lists it has are read)
     // the lists' adds and removes, against what it has now (typed `changes`)
     let strs = |v: &[Value]| v.iter().filter_map(|s| s.as_str().map(String::from)).collect::<Vec<_>>();
     let mut links_add: Option<(Vec<String>, Vec<String>)> = None;
@@ -663,7 +735,6 @@ async fn updated(mut call: Call, level: &'static str, j: Value, ws: &pb::Workspa
         }
     }
     // edit_item's and pj.update's checks, from what Python reads before its transaction
-    let it = read(&call, n).await?;
     let row = call.db.query_one("SELECT kind, slug, category FROM items WHERE id = $1", &[&n]).await?;
     let (kind_now, slug_now, category): (String, Option<String>, String) = (row.get(0), row.get(1), row.get(2));
     if f.texts.get("slug").is_some_and(Value::is_null) {
@@ -683,8 +754,11 @@ async fn updated(mut call: Call, level: &'static str, j: Value, ws: &pb::Workspa
         return python("a stale revision: Python answers its conflict");
     }
     let mut dest: Option<Item> = None;
+    let mut parent = None;
     if let Some(Some(p)) = f.parent {
-        if let Some(there) = read(&call, p).await?.project.filter(|t| Some(*t) != it.project) {
+        let under = read(&call, p).await?.project;
+        parent = Some((p, under));
+        if let Some(there) = under.filter(|t| Some(*t) != it.project) {
             let to = read(&call, there).await?;
             if to.archived || f.texts.contains_key("slug") {
                 return python("a move that Python refuses, or a slug changed with it");
@@ -702,8 +776,19 @@ async fn updated(mut call: Call, level: &'static str, j: Value, ws: &pb::Workspa
         }
     }
     let body = f.texts.get("body").map(|b| b.as_str().unwrap_or("").to_string());
+    let (items, members) = f.named();
+    let new_kind = f.texts.get("kind").and_then(Value::as_str).filter(|k| *k != kind_now);
+    let kind = match new_kind {
+        Some(k) => kind_of(&call.db, w.id, k).await?.map(|got| (k.to_string(), got)),
+        None => None,
+    };
+    let open = dest.as_ref().map(|d| d.id);
+    let read = Read { revision: Some((n, it.revision)), parent, open, items, members, kind };
     let (p, wrote) = (call.p.clone(), call.wrote.clone());
     let tx = call.write().await?;
+    if !read.holds(&tx, w.id).await? {
+        return Err(tx.hand_over(&wrote, "item edits: it, or what it names, changed before the lock").await);
+    }
     // what only the lock shows: a slug taken since, a parent that would put it under itself
     if let Some(s) = &new_slug {
         if taken(&tx, w.id, level, it.project.unwrap_or(0), s, n).await? {
