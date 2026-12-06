@@ -908,7 +908,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     seen_syncs = changes.syncs
                     await send(wire.Frame(syncs=wire.S.SyncsFrame()))
 
+        async def watch_move() -> None:
+            """Its board moved (`pointman core move moved`): closed, so it connects again and its handshake hears where
+            (app.Moved). Read as often as pg.move reads it, not on the node's frames: a quiet node sends none."""
+            while (await asyncio.to_thread(pg.move, db.connect(db_path)) or ("",))[0] != "moved":   # (no close: db.moving)
+                await asyncio.sleep(pg.MOVE_SECONDS)
+            await ws.close(code=1012)
+
         pusher = asyncio.create_task(push_commands())
+        mover = asyncio.create_task(watch_move())
         vault_pusher = asyncio.create_task(push_vault())
         pushed = asyncio.create_task(push_changes())
         try:
@@ -920,9 +928,6 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 if text is None:
                     continue                     # text frames only
                 node.last_seen = db.now()
-                if (pg.move(db.connect(db_path)) or ("",))[0] == "moved":       # (no close needed: db.moving)
-                    await ws.close(code=1012)        # it connects again, and its handshake hears where (app.Moved)
-                    return
                 if len(text) > MAX_FRAME:
                     await send({"t": "error", "error": f"frames are at most {MAX_FRAME:,} bytes"})
                     await ws.close(code=1009)
@@ -984,6 +989,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         finally:
             gone.closed = True
             pusher.cancel()
+            mover.cancel()
             vault_pusher.cancel()
             pushed.cancel()
             # calls in flight finish, as they would over HTTPS, and their answers are dropped: cancelling

@@ -82,13 +82,13 @@ def test_moved_every_call_says_where_until_unfrozen(env):
     assert c.get("/v1/me", headers=james).status_code == 200
 
 
-def test_a_node_on_the_stream_is_sent_away_and_its_handshake_told_where(core):
+def test_a_node_on_the_stream_is_sent_away_and_its_handshake_told_where(core, monkeypatch):
     c, mac = core["c"], core["mac"]
+    monkeypatch.setattr(pg, "MOVE_SECONDS", 0.05)
     with connect(c, mac) as (ws, welcome):
         assert welcome["t"] == "welcome"
         move(core["data"], "moved", NEW)
-        ws.send_text("{}")
-        with pytest.raises(Exception):      # closed (1012): it connects again
+        with pytest.raises(Exception):      # closed (1012), a quiet node too: it connects again
             ws.receive_text()
     with pytest.raises(WebSocketDenialResponse) as denied:
         with c.websocket_connect("/v1/stream", headers=mac):
