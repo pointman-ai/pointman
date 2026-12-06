@@ -93,23 +93,42 @@ pub fn repr_value(v: &Value) -> String {
 /// `json.dumps(v)` as Python writes it, ASCII only: `compact` is db.dumps' separators (`,` `:`), else `, ` `: `.
 pub fn dumps(v: &Value, compact: bool) -> String {
     let mut out = String::new();
-    dump(v, if compact { (",", ":") } else { (", ", ": ") }, &mut out);
+    dump(v, if compact { (",", ":") } else { (", ", ": ") }, true, &mut out);
     out
 }
 
-fn dump(v: &Value, (item, key): (&str, &str), out: &mut String) {
+/// `json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`: canonical JSON, as approvals.py
+/// `canonical_sha256` hashes it (keys in code point order, which is UTF-8's byte order).
+pub fn canonical(v: &Value) -> String {
+    fn sorted(v: &Value) -> Value {
+        match v {
+            Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
+            Value::Object(o) => {
+                let mut keys: Vec<_> = o.keys().collect();
+                keys.sort();
+                Value::Object(keys.into_iter().map(|k| (k.clone(), sorted(&o[k]))).collect())
+            }
+            v => v.clone(),
+        }
+    }
+    let mut out = String::new();
+    dump(&sorted(v), (",", ":"), false, &mut out);
+    out
+}
+
+fn dump(v: &Value, (item, key): (&str, &str), ascii: bool, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => out.push_str(&n.as_f64().filter(|_| n.is_f64()).map_or(n.to_string(), float)),
-        Value::String(s) => string(s, out),
+        Value::String(s) => string(s, ascii, out),
         Value::Array(a) => {
             out.push('[');
             for (i, x) in a.iter().enumerate() {
                 if i > 0 {
                     out.push_str(item);
                 }
-                dump(x, (item, key), out);
+                dump(x, (item, key), ascii, out);
             }
             out.push(']');
         }
@@ -119,16 +138,16 @@ fn dump(v: &Value, (item, key): (&str, &str), out: &mut String) {
                 if i > 0 {
                     out.push_str(item);
                 }
-                string(k, out);
+                string(k, ascii, out);
                 out.push_str(key);
-                dump(x, (item, key), out);
+                dump(x, (item, key), ascii, out);
             }
             out.push('}');
         }
     }
 }
 
-fn string(s: &str, out: &mut String) {
+fn string(s: &str, ascii: bool, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -140,6 +159,7 @@ fn string(s: &str, out: &mut String) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             ' '..='~' => out.push(c),
+            c if !ascii && c >= ' ' => out.push(c),
             c => {
                 let mut units = [0u16; 2];
                 for u in c.encode_utf16(&mut units) {
@@ -179,5 +199,7 @@ mod tests {
         let v = json!({"layers": {"None": {"app.x": "é😀\u{7f}"}}, "groups": [1, 0.5]});
         assert_eq!(dumps(&v, true), r#"{"layers":{"None":{"app.x":"\u00e9\ud83d\ude00\u007f"}},"groups":[1,0.5]}"#);
         assert_eq!(dumps(&json!({"a": [1, 2]}), false), r#"{"a": [1, 2]}"#);
+        let card = json!({"z": "é\u{7f}\u{1}", "a": {"y": 1.0, "b": [true]}});
+        assert_eq!(canonical(&card), "{\"a\":{\"b\":[true],\"y\":1.0},\"z\":\"é\u{7f}\\u0001\"}");
     }
 }

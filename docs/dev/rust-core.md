@@ -88,6 +88,9 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
+- **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
+  (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
+  one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
 - **A node reading its owner's Needs you or records** (`Pointman-Reads-As: owner`) goes to Python, as its events do:
   Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou and ListNeedRecords for
   everyone else.
