@@ -1,10 +1,9 @@
 """The Python `pointman`: core's own commands (MB-328 part 3). A node's commands and the board's verbs
 are the Rust `pointman`'s (node/src/cli/), which hands these on to this one.
 
-    pointman core serve | token | backup | db | storage | setup-local   core, for its admins
+    pointman core serve | token | backup | db | storage   core, for its admins
     pointman core ext list|remove   the workspace's catalogue of extensions
     pointman pair                   a QR code to connect the iPhone app (with --data, or a local core)
-    pointman launchd install        the server's background job on this Mac
     pointman projects check FILE    check a project file without a server
 """
 
@@ -539,54 +538,6 @@ def cmd_storage(args) -> None:
           + "; set MB_STORAGE=s3 and restart the server")
 
 
-def _publish_root(args) -> Path:
-    """agent.toml's `root`, the folder whose new work this machine publishes: asked for, never assumed."""
-    root = args.root
-    if root is None and sys.stdin.isatty():
-        root = input("Which folder's work should this machine publish? ").strip()
-    if not root:
-        raise SystemExit("pass --root <folder>: the folder whose new work this machine publishes")
-    path = Path(root).expanduser()
-    if not path.is_dir():
-        raise SystemExit(f"no folder at {path}")
-    return path
-
-
-def cmd_setup_local(args) -> None:
-    """Local phase: the server runs on this Mac. Creates tokens, the agent config
-    and a pairing code. Run once."""
-    from . import local
-
-    data_dir = _data_dir(args)
-    url = local_url(args.port)
-    if local.CONFIG_PATH.exists() and not args.force:
-        raise SystemExit(f"{local.CONFIG_PATH} already exists (pass --force to redo setup)")
-    root = _publish_root(args)
-    agent_token = create_token(data_dir, os.uname().nodename.split(".")[0], "daemon")
-    local.write_template(local.CONFIG_PATH, server=f"http://localhost:{args.port}", token=agent_token, root=root)
-    print(f"server data: {data_dir}\nagent config: {local.CONFIG_PATH}\n")
-    print("Next:\n  uv tool install --python 3.12 --with boto3 ~/Documents/message-board   # a copy launchd may run")
-    print("  ~/.local/bin/pointman launchd install  # the server starts now and at login")
-    print("  node/packaging/install-macos.sh  # the node (the Rust pointman), now and at login")
-    print(f"  pointman pair --url {url}   # QR code for the phone\n")
-
-
-# ---------------------------------------------------------------- launchd
-
-
-def cmd_launchd(args) -> None:
-    """The server's launchd job on this Mac (the local phase). The node's own service is the Rust
-    `pointman`'s (`pointman node service install`, node/src/cli/setup.rs)."""
-    from . import launchd
-
-    if sys.platform != "darwin":
-        raise SystemExit("launchd is the Mac's: elsewhere core runs in Docker (deploy/docker-compose.yml)")
-    if args.action == "install":
-        launchd.install(port=args.port)
-    else:
-        launchd.uninstall()
-
-
 # ---------------------------------------------------------------- projects
 
 
@@ -730,18 +681,6 @@ def main(argv: list[str] | None = None) -> None:
                     "old core's to act on, and print what changed as JSON")
     mv.add_argument("--data")
     mv.set_defaults(func=cmd_move)
-
-    sl = cosub.add_parser("setup-local", help="one-time setup with the server on this Mac")
-    sl.add_argument("--root", help="the folder whose new work this machine publishes (asked for if left out)")
-    sl.add_argument("--port", type=int, default=DEFAULT_PORT)
-    sl.add_argument("--data")
-    sl.add_argument("--force", action="store_true")
-    sl.set_defaults(func=cmd_setup_local)
-
-    ld = sub.add_parser("launchd", help="run the server in the background at login (on this Mac)")
-    ld.add_argument("action", choices=["install", "uninstall"])
-    ld.add_argument("--port", type=int, default=DEFAULT_PORT)
-    ld.set_defaults(func=cmd_launchd)
 
     args = p.parse_args(argv)
     args.func(args)
