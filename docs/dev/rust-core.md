@@ -75,8 +75,10 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 
 - **The leg is the client's own request,** dialled before the client's handshake is answered: its token,
   `X-Forwarded-For` (the address it came from, where no proxy said), `X-MB-Conn` and `User-Agent`, to `MB_PYTHON_URL`.
-  What Python refuses (a token that isn't a node's or an app's, a ninth stream for one token) is refused with Python's
-  status; Python out of reach is a 503, and the client tries again.
+  What Python refuses (a token that isn't a node's or an app's, a ninth stream for one token, a board that moved) is
+  refused with Python's status and body, and with `X-MB-Moved-To`, so a node hears where its board went (a 410).
+  While Python refuses the connection (a restart) a new stream is held and the dial tried again, for 15 s
+  (`MB_STREAM_HOLD`, in seconds), as Caddy holds one; after that it's a 503, and the client tries again.
 - **`X-MB-Stream-Serves`** on the leg says which kinds of frame the Rust core serves itself on that stream, for
   Python to leave to it: `<kinds>.<unix time>.<hex HMAC-SHA256>`, the kinds sorted and joined with commas, signed
   under `derive("x-mb-stream-serves/v1")` over `x-mb-stream/v1`, the token's sha256, `node` or `app`, the kinds and the
@@ -87,6 +89,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **Pings:** the Rust core pings each client every 20 s and drops one that hasn't answered by the next (`MB_STREAM_PING`,
   in seconds), as Python's server does (`stream.keepalive`); Python hears with the leg. A client that doesn't take a
   frame in that time is dropped the same way, and a message over 16 MiB (uvicorn's limit) closes its stream.
+- **Caddy sends every stream here** (deploy/caddy/Caddyfile `@stream`), and to Python when the Rust core is down:
+  those streams are Python's whole until they next reconnect, which may be hours. So Python keeps serving every
+  kind of frame itself: a kind that moves to the Rust core never takes Python's own handling of it away. To switch
+  back, revert that block and deploy; the streams open then stay on their legs until `docker compose restart
+  board-rs` drops them.
 - One line a stream when it ends: `stream: <node|app> from <address> <seconds> s closed <code>` (0: the client went).
 
 ## Not the same yet
