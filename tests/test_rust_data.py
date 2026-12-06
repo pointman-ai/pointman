@@ -83,6 +83,18 @@ def test_a_board_on_its_own_postgres_survives_a_killed_core_and_stops_with_it():
             c.close()
         pg.close_pools()
 
+        # a second start on the folder (two clicks, a retry) is refused and leaves the running board alone
+        again = subprocess.run([os.environ["MB_CORE_RS_BIN"], "--data", str(data), "--listen", "127.0.0.1:0"],
+                                capture_output=True, text=True, env=env, timeout=30)
+        assert again.returncode != 0 and "already running" in again.stderr, again
+        assert httpx.get(f"{base}/v1/_core/calls").json()["core"] == "rust"
+        c = pg.connect(url)
+        try:
+            assert c.execute("SELECT count(*) FROM members").fetchone()[0] == 1
+        finally:
+            c.close()
+        pg.close_pools()
+
         # Python's core beside it, as `pointman up` will start it: the board's database, its folder, its switches
         python = subprocess.Popen(
             [sys.executable, "-m", "messageboard.cli", "core", "serve", "--host", "127.0.0.1",

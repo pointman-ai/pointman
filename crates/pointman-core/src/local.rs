@@ -8,6 +8,7 @@ use std::process::{Child, Command};
 /// The board's Postgres, stopped (a fast shutdown) when this is dropped.
 pub struct Postgres {
     child: Child,
+    _lock: std::fs::File,
     /// libpq's key=value string for the board's database `mb` on the socket (tokio-postgres and psycopg read it)
     pub url: String,
 }
@@ -19,6 +20,16 @@ pub fn start(data: &Path) -> anyhow::Result<Postgres> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(data)?;
     std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700))?;
     let data = data.canonicalize()?;
+    // held for this core's life (the kernel drops it when the core dies): a second core on the folder is refused,
+    // so only a Postgres whose core is gone counts as an orphan
+    use std::os::fd::AsRawFd;
+    let lock = std::fs::File::create(data.join("lock"))?;
+    // SAFETY: flock(2) on a file we hold open
+    anyhow::ensure!(
+        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
+        "{}: a core is already running on this folder",
+        data.display()
+    );
     secret(&data)?;
     let bin = match std::env::var_os("MB_POSTGRES_BIN") {
         Some(b) => PathBuf::from(b),
@@ -44,6 +55,8 @@ pub fn start(data: &Path) -> anyhow::Result<Postgres> {
         anyhow::ensure!(out.status.success(), "initdb: {}", String::from_utf8_lossy(&out.stderr));
     }
     stop_orphan(&data);
+    let host = data.to_str().ok_or_else(|| anyhow::anyhow!("{}: not UTF-8", data.display()))?;
+    let url = format!("host='{}' user=postgres dbname=mb", host.replace('\\', "\\\\").replace('\'', "\\'"));
     let log = std::fs::File::create(data.join("postgres.log"))?;
     let child = Command::new(bin.join("postgres"))
         .args(["-D".as_ref(), pgdata.as_os_str(), "-k".as_ref(), data.as_os_str()])
@@ -51,10 +64,9 @@ pub fn start(data: &Path) -> anyhow::Result<Postgres> {
         .stdout(log.try_clone()?)
         .stderr(log)
         .spawn()?;
-    let host = data.to_str().ok_or_else(|| anyhow::anyhow!("{}: not UTF-8", data.display()))?;
-    let url = format!("host='{}' user=postgres dbname=mb", host.replace('\\', "\\\\").replace('\'', "\\'"));
-    std::fs::write(data.join("database-url"), format!("{url}\n"))?;
-    Ok(Postgres { child, url })
+    let pg = Postgres { child, _lock: lock, url }; // from here, an error stops the child
+    std::fs::write(data.join("database-url"), format!("{}\n", pg.url))?;
+    Ok(pg)
 }
 
 impl Postgres {
