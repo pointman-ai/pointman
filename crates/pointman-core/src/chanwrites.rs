@@ -633,14 +633,16 @@ pub async fn open_dm(mut call: Call, given: Value) -> Result<Value, ApiError> {
     }
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
+    // refs.py `resolve`, before the call: a name (or a handle as shown) as its handle; then typed/conversations.py
+    // OpenDm: /v1 takes handles, an id is its member's
+    let mut named = vec![];
     for (i, m) in req.members.iter().enumerate() {
-        crate::members::resolve(&call, &format!("members[{i}]"), m).await?; // refs.py `resolve`, before the call
+        named.push(crate::members::resolve(&call, &format!("members[{i}]"), m).await?);
     }
-    // typed/conversations.py OpenDm: /v1 takes handles, a name as given, an id its member's
     let mut handles = vec![];
-    for m in &req.members {
-        if !m.name.is_empty() {
-            handles.push(m.name.to_lowercase());
+    for (m, h) in req.members.iter().zip(named) {
+        if let Some(h) = h {
+            handles.push(h);
             continue;
         }
         let n = decode("mem", "member", &m.id)?;
