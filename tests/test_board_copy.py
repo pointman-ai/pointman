@@ -190,3 +190,14 @@ def test_a_move_sends_the_secret_the_dump_and_a_token_only_sealed(env, tmp_path,
         move_to(a, cell, cloud)
     assert "in.dump" not in [p.name for p in cell.iterdir()]
     assert c.patch("/v1/me", json={"changes": {"name": "Still here"}}, headers=james).status_code == 200
+
+
+def test_a_move_to_a_cell_older_than_this_board_is_refused_and_leaves_it_as_it_was(env, tmp_path, scratch):
+    c, james, a, cell = env["client"], env["james"], env["data"], tmp_path / "cell"
+    db.connect(a / "board.db").execute("ALTER TABLE members ADD COLUMN newer text")      # a core newer than the cell's
+    api, seen = fake_cloud(cell)
+    with TestClient(api, base_url="https://testserver") as cloud, \
+            pytest.raises(SystemExit, match=re.escape("members has no column ['newer']")):
+        move_to(a, cell, cloud)
+    assert seen["aborted"]
+    assert c.patch("/v1/me", json={"changes": {"name": "Still here"}}, headers=james).status_code == 200
