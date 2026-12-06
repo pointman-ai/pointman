@@ -3,6 +3,7 @@ thread 2141 [15655]): LinkPost, UnlinkPost and SuggestTasks through their routes
 post_tasks.py says them."""
 
 import httpx
+import pytest
 
 from messageboard.server import db, post_tasks
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
@@ -56,6 +57,7 @@ def board_db(env):  # noqa: F811
     return db.connect(env["data"] / "board.db")
 
 
+@pytest.mark.both_cores
 def test_a_post_is_given_tasks_and_has_them_taken_off(env):  # noqa: F811
     """Anyone who sees a post links it, by ref or id: its own task when it has none, else one of its others, or its own
     with `own` (the one it had stays among them). Each change is a post.edited with no "edited" mark; a task it has
@@ -111,6 +113,7 @@ def test_a_post_is_given_tasks_and_has_them_taken_off(env):  # noqa: F811
         conn.close()
 
 
+@pytest.mark.both_cores
 def test_what_linking_refuses(env):  # noqa: F811
     """A task its words name can't come off (409: edit the post); @board's alert posts can't change (409); an
     archived channel's posts can't either; an unknown ref, another workspace's task and a post you can't see are 404s;
@@ -166,6 +169,7 @@ def test_what_linking_refuses(env):  # noqa: F811
     assert r.status_code == 409, r.text
 
 
+@pytest.mark.both_cores
 def test_unlinked_stays_unlinked_in_its_tasks_own_channel(env):  # noqa: F811
     """A post in a task's own channel is about it as it's written; taken off, it stays off (the channel's task is only
     a new post's), and the next post there is about it as before."""

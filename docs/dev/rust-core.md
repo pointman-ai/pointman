@@ -26,7 +26,16 @@ and any call can move back.
 pointman-core-rs --database-url "$MB_DATABASE_URL" --listen 127.0.0.1:8788 --themes ./themes
 ```
 
-`--schema` makes it the board's schema owner: it applies schema.sql, seeds an empty board (workspace 1, #general, its owner: MB_OWNER, else $USER), and refuses a board that needs Python's flatten.py or db._migrate_data's backfills (no `migrate_data` row in core_moves_done). `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
+`--schema` makes it the board's schema owner: it applies schema.sql, seeds an empty board (workspace 1, #general, its owner: MB_OWNER, else $USER; Python's own seed takes the first word of the account's full name (gecos) instead, so a launcher passes MB_OWNER to pick the handle), and refuses a board that needs Python's flatten.py or db._migrate_data's backfills (no `migrate_data` row in core_moves_done). `--data <folder>` is a board on this machine alone (local.rs), and implies `--schema`: the folder (0700) holds its
+`secret` (made as Python's), `blobs/`, and its Postgres in `postgres/`, which it starts as its child (initdb with C collation, the
+socket in the folder, no port) from `MB_POSTGRES_BIN`, else `postgres/bin` beside the binary, and stops with a fast shutdown when it
+stops. A second core on the folder is refused while one runs (a lock on `lock` there); a Postgres left running by a killed core is stopped at the next start. `database-url` there is the board's database: a Python core
+beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set). It listens on a
+loopback address only (a local board has no sign-in in front of it). `--node-token <machine>` makes the node's token on
+the board's first start, as `POST /v1/me/nodes` makes one (the machine's own robot member, a daemon token bound to the
+machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
+whether or not the file is still there.
+`--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
 agent's call the board forwarded, else `call: <METHOD> <path> <status> <ms> ms from <address> <core>`, the address it
@@ -47,15 +56,16 @@ came from (Caddy's, or the board's for a stream call it relayed) and `rust`, or 
 
 ## Agents' tool calls
 
-An agent's MCP tool call for a call in `rust-calls` goes to the Rust core too (`typed/rust.py`; POST and PATCH only for
-now), from the board straight to board-rs on the `cores` network (`MB_RUST_URL`, `MB_RUST_CALLS`). The call is made
-as the agent the board placed it on (`identify` in `server/mcp_tools.py`), not the token's member, so the board says
-which in `X-MB-As`: `<member>.<unix time>.<hex HMAC-SHA256>` under `derive("x-mb-as/v1")`, over the token's sha256, the
-member, method, path, body's sha256 and time. The Rust core (`auth.rs` `claimed`) refuses a header that doesn't
-check or is over 30 s old (401), or that names anyone but an agent (403), and counts the call in the agent's own
-bucket. It never passes a signed call to Python over HTTP: it answers 409 `to_python` and the board runs it itself.
-The board runs it itself otherwise only when board-rs refused the connection; anything else is the tool's error, as
-a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes refuse one, and nothing logs it.
+An agent's MCP tool call for a call in `rust-calls` goes to the Rust core too (`typed/rust.py`: POST, PATCH, GET and
+DELETE, a GET's and a DELETE's request in its query), from the board straight to board-rs on the `cores` network
+(`MB_RUST_URL`, `MB_RUST_CALLS`). The call is made as the agent the board placed it on (`identify` in
+`server/mcp_tools.py`), not the token's member, so the board says which in `X-MB-As`: `<member>.<unix time>.<hex
+HMAC-SHA256>` under `derive("x-mb-as/v1")`, over the token's sha256, the member, method, path, body's sha256 and time.
+The Rust core (`auth.rs` `claimed`) refuses a header that doesn't check or is over 30 s old (401), or that names anyone
+but an agent (403), and counts the call in the agent's own bucket. It never passes a signed call to Python over HTTP: it
+answers 409 `to_python` and the board runs it itself. The board runs it itself otherwise only when board-rs refused the
+connection; anything else is the tool's error, as a create can't be sent twice. Caddy drops a client's `X-MB-As`,
+Python's routes refuse one, and nothing logs it.
 
 ## The stream
 
@@ -80,6 +90,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - One line a stream when it ends: `stream: <node|app> from <address> <seconds> s closed <code>` (0: the client went).
 
 ## Not the same yet
+
+- A moved board (core_move, `pointman core move`): Python answers every request 410 with where it went; Rust, every
+  call whose token it knows (a call with none, or an unknown one, is Rust's 401). A write's refusal while moving is
+  the same in both (409 `moving`), read under the writer lock. Rust reads `core_move` in every call's token lookup;
+  Python's `pg.move` keeps what it read for 5 s, so Rust answers 410 up to 5 s sooner.
 
 - Which nodes are on the stream, and the harnesses each has, are in Python's memory; Python copies them to
   `node_streams` (server/node_streams.py) for Rust, each row under its core's id (`MB_CORE_ID`). A cell provisioned
@@ -113,9 +128,26 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
+- ListMoves for an initiative given by its name (a slug, with its own length and pattern rules) goes to Python.
+- DiscussTask and DiscussEpic for an item with no channel yet go to Python: making one posts its first post, and the
+  Rust core never posts. Like Python's, Discuss checks no writer role: a guest can read an item's channel once someone
+  has made it, and only making one refuses a guest.
+- MoveTask naming an epic in the project the task is in already goes to Python: it's a parent change, an UpdateTask's.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
+- **GetChannel with `include_available`** (whom the reply box suggests for @) goes to Python, which ranks them from
+  its registry. Rust draws the rest: the channel, who's in it, its status lines, posts, pins and runs. Among agents
+  watching a channel, Python's order comes from a set; Rust gives them by member id. A face's `until` is the core's own
+  clock plus two minutes, so two cores' answers differ there by the time between them. ListChannelFiles goes to Python
+  for a note whose timecode isn't a number, the status lines for an `expect_by` that isn't a number, a `waiting_on`
+  that isn't member ids or a node never seen, and ListUnreadMentions for a cursor in digits past ASCII or 64 bits.
+- The read-state writes hold the writer lock, which Python's take without (one autocommitted statement each): the
+  rows and the events their triggers make are the same.
+- **CreateChannel with a first post** (blocks), or with what a post carries (needs, waiting_on, expect), goes to
+  Python: the post is CreatePost's whole path. Rust makes a channel without one, and a `request_id` keeps its answer
+  as Python's `once` does (a ChannelOut), so a retry on either core answers what the other made. UpdateChannel goes
+  to Python when update_mask names a name it doesn't give (/v1's model refuses it there).
 - **A node reading its owner's Needs you or records** (`Pointman-Reads-As: owner`) goes to Python, as its events do:
   Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou and ListNeedRecords for
   everyone else.
@@ -126,6 +158,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   workflow run, a pane, a terminal, a milestone, a sprint or a Needs-you record; a board address kept as a link, or a
   link that isn't https; a meta, block row or question's options that aren't what Python writes; a drawn record's
   value that isn't text. Needs you goes there too for a run whose machine's node was never seen.
+- ListPosts of a task's posts (`task`) goes to Python (v1/items.py `item_posts`) until tasks' calls move; a
+  channel's and a thread's are Rust's, as are GetPost and ListPostPins.
+- DeletePost of a post whose runs kept logs goes to Python, which drops the logs' bytes from storage at once
+  (`collect_logs`); Rust would leave them for the hourly prune, and a signed link would serve them till then. An emoji
+  that's only whitespace goes to Python too (board.py refuses it in its own words).
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs

@@ -13,6 +13,7 @@ pub mod auditlog;
 pub mod auth;
 pub mod bucket;
 pub mod channels;
+pub mod chanwrites;
 pub mod config;
 pub mod devices;
 pub mod docs;
@@ -23,22 +24,29 @@ pub mod files;
 pub mod groups;
 pub mod health;
 pub mod init;
+pub mod item_writes;
 pub mod items;
 pub mod jobs;
 pub mod launch;
 pub mod linked;
+pub mod local;
 pub mod machines;
 pub mod me;
 pub mod members;
+pub mod moves;
 pub mod panes;
+pub mod post_reads;
+pub mod post_writes;
 pub mod posts;
 pub mod projects;
 pub mod py;
 mod python;
+pub mod readstate;
 pub mod refs;
 pub mod text_refs;
 pub mod runs;
 mod schema;
+pub mod status;
 pub mod stream;
 pub mod tasks;
 pub mod themes;
@@ -144,6 +152,20 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
     ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
     ("TaskService", "ListTasks", |c, r| Box::pin(tasks::list_tasks(c, r))),
+    // batch C3: tasks, epics and moves (tasks.rs, moves.rs)
+    ("TaskService", "GetTask", |c, r| Box::pin(tasks::get_task(c, r))),
+    ("EpicService", "ListEpics", |c, r| Box::pin(tasks::list_epics(c, r))),
+    ("EpicService", "GetEpic", |c, r| Box::pin(tasks::get_epic(c, r))),
+    ("MoveService", "ListMoves", |c, r| Box::pin(moves::list_moves(c, r))),
+    // batch C3 writes W1: rank, delete, move and discuss (item_writes.rs)
+    ("TaskService", "RankTask", |c, r| Box::pin(item_writes::rank_task(c, r))),
+    ("EpicService", "RankEpic", |c, r| Box::pin(item_writes::rank_epic(c, r))),
+    ("TaskService", "DeleteTask", |c, r| Box::pin(item_writes::delete_task(c, r))),
+    ("EpicService", "DeleteEpic", |c, r| Box::pin(item_writes::delete_epic(c, r))),
+    ("TaskService", "MoveTask", |c, r| Box::pin(item_writes::move_task(c, r))),
+    ("EpicService", "MoveEpic", |c, r| Box::pin(item_writes::move_epic(c, r))),
+    ("TaskService", "DiscussTask", |c, r| Box::pin(item_writes::discuss_task(c, r))),
+    ("EpicService", "DiscussEpic", |c, r| Box::pin(item_writes::discuss_epic(c, r))),
     ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
@@ -152,7 +174,39 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 4: the apps' polled calls (attention.rs)
     ("NeedsYouService", "ListNeedRecords", |c, r| Box::pin(attention::list_need_records(c, r))),
     ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
+    // batch C2b: the channel writes, BrowseChannels and OpenDm (chanwrites.rs)
+    ("ChannelService", "BrowseChannels", |c, r| Box::pin(chanwrites::browse_channels(c, r))),
+    ("ChannelService", "CreateChannel", |c, r| Box::pin(chanwrites::create_channel(c, r))),
+    ("ChannelService", "UpdateChannel", |c, r| Box::pin(chanwrites::update_channel(c, r))),
+    ("ChannelService", "ArchiveChannel", |c, r| Box::pin(chanwrites::archive_channel(c, r))),
+    ("ChannelService", "RestoreChannel", |c, r| Box::pin(chanwrites::restore_channel(c, r))),
+    ("ChannelService", "JoinChannel", |c, r| Box::pin(chanwrites::join_channel(c, r))),
+    ("ChannelService", "LeaveChannel", |c, r| Box::pin(chanwrites::leave_channel(c, r))),
+    ("ChannelService", "MoveChannel", |c, r| Box::pin(chanwrites::move_channel(c, r))),
+    ("DmService", "OpenDm", |c, r| Box::pin(chanwrites::open_dm(c, r))),
+    // batch C2a: a channel's and a thread's reads (channels.rs, status.rs) and read states (readstate.rs)
+    ("ThreadService", "GetThread", |c, r| Box::pin(channels::get_thread(c, r))),
+    ("ChannelService", "GetChannel", |c, r| Box::pin(channels::get_channel(c, r))),
+    ("ChannelService", "ListChannelMembers", |c, r| Box::pin(channels::list_channel_members(c, r))),
+    ("ChannelPinService", "ListChannelPins", |c, r| Box::pin(channels::list_channel_pins(c, r))),
+    ("ChannelFileService", "ListChannelFiles", |c, r| Box::pin(channels::list_channel_files(c, r))),
+    ("InboxService", "ListUnreadMentions", |c, r| Box::pin(readstate::list_unread_mentions(c, r))),
+    ("ReadStateService", "UpdateInboxReadState", |c, r| Box::pin(readstate::update_inbox_read_state(c, r))),
+    ("ReadStateService", "UpdateThreadReadState", |c, r| Box::pin(readstate::update_thread_read_state(c, r))),
+    ("ReadStateService", "UpdateChannelReadState", |c, r| Box::pin(readstate::update_channel_read_state(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
+    // batch C1-a: posts' reads (post_reads.rs)
+    ("PostService", "GetPost", |c, r| Box::pin(post_reads::get_post(c, r))),
+    ("PostService", "ListPosts", |c, r| Box::pin(post_reads::list_posts(c, r))),
+    ("PostPinService", "ListPostPins", |c, r| Box::pin(post_reads::list_post_pins(c, r))),
+    // batch C1-b: posts' small writes (post_writes.rs)
+    ("ReactionService", "CreateReaction", |c, r| Box::pin(post_writes::create_reaction(c, r))),
+    ("ReactionService", "DeleteReaction", |c, r| Box::pin(post_writes::delete_reaction(c, r))),
+    ("PostService", "PinPost", |c, r| Box::pin(post_writes::pin_post(c, r))),
+    ("PostService", "UnpinPost", |c, r| Box::pin(post_writes::unpin_post(c, r))),
+    ("PostService", "DeletePost", |c, r| Box::pin(post_writes::delete_post(c, r))),
+    ("PostService", "LinkPost", |c, r| Box::pin(post_writes::link_post(c, r))),
+    ("PostService", "UnlinkPost", |c, r| Box::pin(post_writes::unlink_post(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
@@ -409,6 +463,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("item_people", &["item_id", "role", "member_id"]),
     ("item_links", &["id", "item_id", "kind", "target_id", "url"]),
     ("item_moves", &["id", "from_category", "to_category", "undone_at", "undo_of", "to_ref"]),
+    ("item_moves", &["from_state", "to_state", "reason", "evidence", "from_ref"]),
     ("post_tasks", &["post_id", "item_id"]),
     ("text_refs", &["owner", "owner_id", "field", "start", "stop", "kind", "target", "written"]),
     ("kinds", &["workspace_id", "name", "spec"]),
@@ -431,6 +486,8 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("milestones", &["id", "workspace_id", "slug"]),
     // TodayService.GetToday (today.rs): pg.py adds node_streams.kinds before the Rust core starts (compose waits on it)
     ("node_streams", &["bound", "workspace_id", "kinds"]),
+    // a board moving to another core (write, auth.rs caller)
+    ("core_move", &["state", "moved_to"]),
     ("todos", &["id", "member_id", "text", "link", "position", "created_at", "done_at"]),
     ("post_pins", &["id", "member_id", "post_id", "workspace_id", "with_thread", "pinned_at"]),
     ("events", &["id", "workspace_id", "kind", "member_id", "channel_id"]),
@@ -461,6 +518,17 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("members", &["wake_machine_id", "spawned_machine_id"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
+    // batch C2a (channels.rs, status.rs, readstate.rs)
+    ("channel_members", &["joined_at", "left_at", "last_read"]),
+    ("channels", &["last_post_id", "item_id"]),
+    ("channel_pins", &["id", "channel_id", "url", "title", "pinned_by", "created_at"]),
+    ("channel_presence", &["channel_id", "member_id", "seen_at", "doing"]),
+    ("message_attachments", &["message_id", "asset_id", "version_id", "position"]),
+    ("agent_runs", &["id", "member_id", "channel_id", "status", "started_at", "activity", "activity_at"]),
+    ("members", &["session_id", "session_status", "machine_id"]),
+    ("items", &["channel_id", "owner_id"]),
+    ("item_people", &["item_id", "member_id", "role"]),
+    ("item_runs", &["item_id", "run_id"]),
     // workflow cards (linked.rs)
     ("workflows", &["id", "workspace_id", "name", "text", "enabled", "revision", "live_revision", "rejected_revision"]),
     ("workflow_runs", &["id", "workflow_id", "state", "started_at", "updated_at"]),
@@ -475,6 +543,11 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
     ("node_streams", &["bound", "machine", "token_name"]),
     ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
+    ("items", &["counter"]),
+    ("item_evidence", &["item_id"]),
+    ("mirror_items", &["item_id", "tool", "remote_id"]),
+    ("mirror_released", &["tool", "remote_id", "item_id", "at"]),
+    ("mirror_pending", &["item_id"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -550,6 +623,10 @@ impl Call {
         let spent = self.db.spent.clone();
         let tx = Timed { c: spent.time(self.db.c.transaction()).await?, spent };
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITER_LOCK]).await?;
+        // in a statement of its own, after the lock: a write that waited while a freeze committed sees it (pg.py begin)
+        if let Some(row) = tx.query_opt("SELECT moved_to FROM core_move", &[]).await? {
+            return Err(ApiError::moving(row.get(0)));
+        }
         Ok(tx)
     }
 

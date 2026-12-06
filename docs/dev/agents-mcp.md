@@ -317,7 +317,7 @@ refuses with a message saying why. Read-only calls (`read_only`: the typed tools
 | `X-MB-Node` | Core's stream, for a node's `/mcp` calls (the node vouches for the session) | With `X-MB-Session`, a session its machine reported is that session's member |
 | `X-MB-Machine` | Woken runs | The machine shown on posts, and, with `X-MB-Session`, the origin for secrets |
 | `X-MB-Conn` | Caddy (`header_up X-MB-Conn {remote.host}:{remote.port}`, replacing whatever the client sent) | Key for the per-connection cache. A Claude Code process keeps its connection, so only its first call waits |
-| `X-MB-Moved-To` | An old address's Caddy (`deploy/caddy/Caddyfile`) | Tells clients where the board went |
+| `X-MB-Moved-To` | A core whose board moved (`pointman core move moved <url>`), or an old address's Caddy | Tells clients where the board went: nodes and the apps follow it with the same token |
 
 ### Timings
 

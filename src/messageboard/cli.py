@@ -214,6 +214,144 @@ def cmd_serve(args) -> None:
                 **stream.keepalive())    # and a node that stops answering its pings dropped (MB-577)
 
 
+def cmd_move(args) -> None:
+    """`pointman core move`: freeze this board for a move to another core, say where it went, or undo either."""
+    from .server import db, pg
+
+    conn = db.connect(_data_dir(args) / "board.db")
+    if args.action == "to":
+        import httpx
+
+        from .env import env
+
+        if not args.url:
+            raise SystemExit("`to` takes your hosted workspace's name")
+        account = Path(args.account_token_file).expanduser().read_text(encoding="utf-8").strip()
+        with httpx.Client(base_url=env("CLOUD_URL") or "https://api.pointman.ai", timeout=120) as api:
+            return move_to(_data_dir(args), args.url, api, account,
+                           lambda url, token: httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"},
+                                                           timeout=120))
+    if args.action in ("dump", "load"):     # a frozen board's rows into a file, or into a new board (boardcopy.py)
+        from .server import boardcopy
+
+        if not args.url:
+            raise SystemExit(f"`{args.action}` takes the dump's file")
+        m = getattr(boardcopy, args.action)(conn, Path(args.url))
+        print(f"{args.action}ed {sum(t['rows'] for t in m['tables'].values())} rows in {len(m['tables'])} tables; "
+              f"files to copy: {len(m['blobs'])}")
+        return
+    if args.action != "status":
+        if (args.action == "moved") != bool(args.url):
+            raise SystemExit("`moved` and only it takes the new core's URL")
+        if args.url and not sealed(args.url):     # nodes and the apps send it their token
+            raise SystemExit("the new core must be an https:// address (plain http only on this machine)")
+        pg.set_move(conn, {"freeze": "moving", "moved": "moved"}.get(args.action), args.url)
+    state, to = pg.move(conn) or ("as usual", None)
+    print(f"the board: {state}" + (f", to {to}" if to else ""))
+
+
+def sealed(url: str) -> bool:
+    """Whether what's sent to `url` is sealed on its way: https, or plain http to this machine."""
+    return bool(re.match(r"https://|http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)", url))
+
+
+def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> str:
+    """`pointman core move to <name>` (MB-1087): this board to the hosted workspace `name`. Frozen, its rows go up as a
+    dump with this core's secret, which the cloud loads into the cell (an import); its files follow to the cell, each
+    checked by its sha256, then this core says the board moved there and its nodes follow. `api`: the cloud, signed in
+    with `account`; `cell(url, token)`: a client for the cell. Any step failing leaves this board as it was: unfrozen,
+    the import aborted (the cell emptied) and the dump deleted. The new core's address."""
+    import shutil
+    import tempfile
+    import time
+
+    from .server import boardcopy, db, pg, storage
+
+    signed = {"Authorization": f"Bearer {account}"}
+
+    def ok(r, step: str) -> dict:
+        if r.status_code >= 400:
+            raise SystemExit(f"{step}: {r.status_code} {r.text[:300]}")
+        return r.json() if r.content else {}
+
+    if not sealed(str(api.base_url)):       # it gets core's secret
+        raise SystemExit(f"the cloud must be an https:// address, not {api.base_url}")
+    ws = ok(api.get(f"/v1/workspaces/{name}", headers=signed), "your hosted workspace")
+    if (ws.get("role"), ws.get("state")) != ("owner", "ready"):
+        raise SystemExit(f"{name} can't take a board yet: it's {ws.get('state')}, and you're its {ws.get('role')}")
+    if not sealed(ws["url"]):               # it gets the move's token
+        raise SystemExit(f"{name}'s address must be https://, not {ws['url']}")
+    conn, here = db.connect(data_dir / "board.db"), Path(tempfile.mkdtemp())
+    # made before the freeze, the load takes it to the cell: it sends the files there, then signs itself out
+    token_name = f"move-{name}-{int(time.time())}"
+    token = create_token(data_dir, token_name, "member")
+    imp, step, frozen = None, "freezing this board", time.monotonic()
+    try:
+        pg.set_move(conn, "moving")
+        step = "dumping it"
+        m = boardcopy.dump(conn, here / "board.dump")
+        say(f"frozen (reads still work): {sum(t['rows'] for t in m['tables'].values())} rows; files: {len(m['blobs'])}")
+        step = "sending it up"
+        secret = (data_dir / "secret").read_text(encoding="utf-8").strip()
+        imp = ok(api.post(f"/v1/workspaces/{name}/imports", json={"secret": secret}, headers=signed), step)
+        if not sealed(imp["uploadUrl"]):     # it gets the dump
+            raise SystemExit(f"{step}: the upload address must be https://")
+        with open(here / "board.dump", "rb") as f:
+            ok(api.put(imp["uploadUrl"], content=f), step)     # a URL of its own, signed: not the account's token
+        ok(api.post(f"/v1/workspaces/{name}/imports/{imp['id']}:load", headers=signed), step)
+        step = "loading it into the cell"
+        while (got := ok(api.get(f"/v1/workspaces/{name}/imports/{imp['id']}", headers=signed), step))["state"] \
+                == "loading":
+            time.sleep(2)
+        if got["state"] != "loaded":
+            raise SystemExit(f"{step}: {got.get('error') or got['state']}")
+        say(f"loaded into {ws['url']} ({time.monotonic() - frozen:.0f} s frozen)")
+        step, files, missing = "sending the files", storage.LocalStorage(data_dir / "blobs"), 0
+        with cell(ws["url"], token) as b:
+            for i, (sha, size, mime) in enumerate(m["blobs"], 1):
+                if (path := files.local_path(sha)) is None:
+                    missing += 1        # not on this core either (lost, or held on a machine)
+                    continue
+                _send(b, path, sha, size, mime or "application/octet-stream", ok)
+                if i % 100 == 0:
+                    say(f"  {i} of {len(m['blobs'])} files ({time.monotonic() - frozen:.0f} s frozen)")
+            step = "checking the files"
+            for sha, size, mime in m["blobs"]:
+                if files.local_path(sha) and not ok(b.post("/api/uploads", json={"sha256": sha, "size": size,
+                                                                                  "mime": mime}), step)["exists"]:
+                    raise SystemExit(f"{step}: {sha[:12]} isn't in the cell")
+            ok(b.delete(f"/v1/me/apps/{ok(b.get('/v1/me'), step)['me']['app']['id']}"), step)
+        step = "saying where it went"
+        pg.set_move(conn, "moved", ws["url"])
+    except BaseException as e:
+        pg.set_move(conn, None)
+        LocalAdmin(data_dir).revoke_token(token_name)
+        if imp:
+            try:
+                api.post(f"/v1/workspaces/{name}/imports/{imp['id']}:abort", headers=signed).raise_for_status()
+            except Exception as gone:  # noqa: BLE001 - this board is as it was; the cell is the cloud's to empty
+                say(f"the cloud didn't take the abort ({gone}): its import of {name} may still hold this board's rows")
+        raise SystemExit(f"the move stopped {step}, so this board is as it was: {e}") from None
+    finally:
+        shutil.rmtree(here)
+    say(f"moved to {ws['url']} after {time.monotonic() - frozen:.0f} s frozen" + (
+        f"; {missing} files weren't on this core either" if missing else "") + ": this board's nodes follow it there")
+    return ws["url"]
+
+
+def _send(b, path: Path, sha: str, size: int, mime: str, ok, chunk: int = 8 << 20) -> None:
+    """One file to the cell by the resumable upload: what it has already is skipped."""
+    up = ok(b.post("/api/uploads", json={"sha256": sha, "size": size, "mime": mime}), "sending the files")
+    if up["exists"]:
+        return
+    with open(path, "rb") as f:
+        f.seek(at := up["received"])
+        while at < size:
+            at = ok(b.put(f"/api/uploads/{up['id']}", params={"offset": at}, content=f.read(chunk)),
+                    "sending the files")["received"]
+    ok(b.post(f"/api/uploads/{up['id']}/complete"), "sending the files")
+
+
 def cmd_token(args) -> None:
     if args.action in ("keep", "forget"):
         return token_keychain(args.action)
@@ -562,6 +700,18 @@ def main(argv: list[str] | None = None) -> None:
     so.add_argument("--data")
     so.add_argument("--jobs", type=int, default=8, help="parallel uploads for push-s3")
     so.set_defaults(func=cmd_storage)
+
+    mv = cosub.add_parser("move", help="freeze the board for a move (reads answer, writes are refused), say where it "
+                                       "moved (every call answers with it, and nodes follow), or unfreeze")
+    mv.add_argument("action", choices=["freeze", "moved", "unfreeze", "status", "dump", "load", "to"],
+                    help="dump: a frozen board's rows into a file; load: them into a new, frozen board; to: this "
+                         "board to your hosted workspace, all of it, and its nodes after it")
+    mv.add_argument("url", nargs="?", metavar="url|file|name", help="moved: the core that has the board now; dump, "
+                                                                    "load: the file; to: the hosted workspace")
+    mv.add_argument("--account-token-file", default="~/.config/pointman/hosted.token",
+                    help="to: your hosted account's sign-in (a file only you read)")
+    mv.add_argument("--data")
+    mv.set_defaults(func=cmd_move)
 
     sl = cosub.add_parser("setup-local", help="one-time setup with the server on this Mac")
     sl.add_argument("--root", help="the folder whose new work this machine publishes (asked for if left out)")
