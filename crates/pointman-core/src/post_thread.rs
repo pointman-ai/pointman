@@ -285,6 +285,22 @@ fn settles(meta: &Value, author: i64, body: &str) -> Option<usize> {
     option_named(&options, body)
 }
 
+/// Why settling decision `id` (its `meta`) runs Python (`on_decided`): an ask for one thing, or a workflow run waiting
+/// on it; None for a plain decision.
+async fn python_settles<C: deadpool_postgres::GenericClient>(
+    db: &crate::Timed<C>,
+    id: i64,
+    meta: &Value,
+) -> Result<Option<&'static str>, ApiError> {
+    if SUBJECTS.iter().any(|k| meta.get(k).is_some_and(truthy)) {
+        return Ok(Some("a reply settling a decision for a secret, an MCP server, a permission or a workflow"));
+    }
+    if db.query_opt("SELECT 1 FROM workflow_waits WHERE ask = $1 LIMIT 1", &[&id]).await?.is_some() {
+        return Ok(Some("a reply settling a decision a workflow run waits on"));
+    }
+    Ok(None)
+}
+
 /// Read-only, before the write: why a reply by `author` saying `body` in `channel` is Python's to post, because it
 /// settles a decision whose settling runs Python (decisions.settle's `on_decided`: a secret, an MCP server, a
 /// permission, a workflow); None when it settles only plain decisions or none. A reply in a thread settles decisions
@@ -304,45 +320,43 @@ pub async fn decision_python_only(
         if settles(&meta, author, body).is_none() {
             continue;
         }
-        if SUBJECTS.iter().any(|k| meta.get(k).is_some_and(truthy)) {
-            return Ok(Some("a reply settling a decision for a secret, an MCP server, a permission or a workflow"));
-        }
-        let waits = "SELECT 1 FROM workflow_waits WHERE ask = $1 LIMIT 1";
-        if call.db.query_opt(waits, &[&id]).await?.is_some() {
-            return Ok(Some("a reply settling a decision a workflow run waits on"));
+        if let Some(why) = python_settles(&call.db, id, &meta).await? {
+            return Ok(Some(why));
         }
     }
     Ok(None)
 }
 
 /// decisions.on_reply for plain decisions: post `mid`, naming an option of an open decision before it that it's for,
-/// settles it (how "reply"). `decision_python_only` sent every reply that would settle anything else to Python before
-/// the write; a decision with a subject that came between that check and the lock is left open (answerable by a tap)
-/// rather than settled without its `on_decided`. Only for a post of kind "message" (board.post's rule: the caller's).
-pub async fn decide_on_reply(tx: &Tx<'_>, mid: i64) -> Result<(), ApiError> {
+/// settles it (how "reply"). Under the lock it checks again what `decision_python_only` checked before the write: a
+/// decision whose settling runs Python that came in between gives `Some(why)` with nothing written, for the caller to
+/// hand the call over (`tx.hand_over`), as Python would settle it. Only for a post of kind "message" (board.post's
+/// rule: the caller's).
+pub async fn decide_on_reply(tx: &Tx<'_>, mid: i64) -> Result<Option<&'static str>, ApiError> {
     let r = tx.query_one("SELECT channel_id, author_id, body, meta FROM messages WHERE id = $1", &[&mid]).await?;
     let (channel, author, body, meta): (i64, i64, String, Option<String>) = (r.get(0), r.get(1), r.get(2), r.get(3));
     let own: Value = meta.as_deref().and_then(|m| serde_json::from_str(m).ok()).unwrap_or(json!({}));
     if own.get("answer").is_some_and(truthy) || own.get("decision").is_some_and(truthy) {
-        return Ok(());
+        return Ok(None);
     }
-    let mut handle: Option<String> = None;
+    let mut settling = vec![];
     for (id, meta) in open_decisions(tx, channel, Some(mid)).await? {
-        let Some(mut meta) = meta.as_deref().and_then(|m| serde_json::from_str::<Value>(m).ok()) else {
-            continue;
+        let Ok(meta) = meta.as_deref().map_or(Ok(json!({})), serde_json::from_str::<Value>) else {
+            return Ok(Some("a decision's meta serde can't read"));
         };
         let Some(n) = settles(&meta, author, &body) else {
             continue;
         };
-        let waits = tx.query_opt("SELECT 1 FROM workflow_waits WHERE ask = $1 LIMIT 1", &[&id]).await?;
-        if SUBJECTS.iter().any(|k| meta.get(k).is_some_and(truthy)) || waits.is_some() {
-            eprintln!("post_thread: decision post_{id} has a subject now; left open for Python's tap");
-            continue;
+        if let Some(why) = python_settles(tx, id, &meta).await? {
+            return Ok(Some(why));
         }
-        if handle.is_none() {
-            let h = tx.query_one("SELECT handle FROM members WHERE id = $1", &[&author]).await?;
-            handle = Some(h.get(0));
-        }
+        settling.push((id, meta, n));
+    }
+    if settling.is_empty() {
+        return Ok(None);
+    }
+    let handle: String = tx.query_one("SELECT handle FROM members WHERE id = $1", &[&author]).await?.get(0);
+    for (id, mut meta, n) in settling {
         let d = &mut meta["decision"];
         let text = d["options"][n - 1].as_str().map_or_else(|| d["options"][n - 1].to_string(), str::to_string);
         let at = now();
@@ -355,7 +369,7 @@ pub async fn decide_on_reply(tx: &Tx<'_>, mid: i64) -> Result<(), ApiError> {
         )
         .await?;
     }
-    Ok(())
+    Ok(None)
 }
 
 /// board.ANY_SCHEME's links, and the web's (decisions._URL): left out of a reply before it's read for an option.
