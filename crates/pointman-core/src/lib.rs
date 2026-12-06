@@ -36,6 +36,7 @@ pub mod members;
 pub mod panes;
 pub mod posts;
 pub mod projects;
+pub mod pushes;
 pub mod py;
 mod python;
 pub mod readstate;

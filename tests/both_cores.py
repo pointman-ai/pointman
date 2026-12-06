@@ -52,7 +52,8 @@ class RustCore:
     def __init__(self, binary: str, database_url: str, data_dir=None, app=None, portal_factory=None, env=None):
         self.app = app
         self.python = Served(app, portal_factory) if app is not None else None
-        # with the test's app behind it, a stream's calls are run here too (rust-stream), the ones it answers (rust-calls)
+        # with the test's app behind it, a stream's calls are run here too, the ones it answers (rust-calls), and a node's
+        # pushes sent from here (rust-stream)
         lists = {"MB_RUST_CALLS": f"{data_dir}/rust-calls", "MB_RUST_STREAM": f"{data_dir}/rust-stream"} \
             if app is not None and data_dir is not None else {}
         env = {**os.environ, **({"MB_DATA": str(data_dir)} if data_dir is not None else {}),
@@ -77,7 +78,7 @@ class RustCore:
                 with open(lists["MB_RUST_CALLS"], "w") as f:
                     f.writelines(f'"~^{method} {path.pattern}$" yes\n' for method, path in self.routes)
                 with open(lists["MB_RUST_STREAM"], "w") as f:
-                    f.write("node calls\napp calls\n")
+                    f.write("node calls\napp calls\nnode pushes\n")
         except BaseException:
             self.stop()
             raise

@@ -563,6 +563,32 @@ def frames_up_to_a_reply(ws, cid: int) -> list[dict]:
     return out
 
 
+def test_a_nodes_vault_settings_and_themes_are_pushed_to_the_node_that_keeps_them(core):
+    """On either core: a `vault` frame for its workspace's vault, and `config` and `themes` for the person who approved
+    its machine's key, to the node whose token that key is; a node of a machine nobody approved for them gets the
+    vault's alone."""
+    from messageboard.server import db
+    from tests.test_node_vault_cache import stored
+    from tests.test_themes import bind
+
+    c, james = core["c"], core["james"]
+    conn = db.connect(core["data"] / "board.db")
+    bind(conn, "mac", "studio", "james")
+    jid = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    box = make_token(core["data"], "box", "agent")
+    with connect(c, core["mac"], {**HELLO, "kinds": []}) as (ws, _), \
+            connect(c, box, {**HELLO, "node": "box-rs", "machine": "box", "kinds": []}) as (other, _):
+        stored(conn, "rota.work", jid)
+        assert c.patch("/v1/me/config", headers=james,
+                       json={"version": 0, "values": {"app.panes.agents": False}}).status_code == 200
+        conn.execute("INSERT INTO person_themes (member_id, version, updated_at) VALUES (?, 3, ?)", (jid, time.time()))
+        got = frames_up_to_a_reply(ws, 1)
+        assert sorted(m["t"] for m in got) == ["config", "themes", "vault"], got
+        assert next(m for m in got if m["t"] == "config")["version"] == 1
+        assert [m["t"] for m in frames_up_to_a_reply(other, 1)] == ["vault"]
+    conn.close()
+
+
 def test_notes_and_syncs_are_pushed_when_they_change_and_only_then(core):
     """VEL-9: a node's extensions read the notes and syncs when core says they changed, so nothing polls them. A note
     added, changed or deleted is a `notes` frame; a sync added, paused or removed a `syncs` frame. What an extension
@@ -623,6 +649,7 @@ def test_a_workspace_a_node_joins_while_connected_is_a_notes_frame_and_then_its_
     from messageboard.server import db, stream
 
     monkeypatch.setattr(stream, "WORKSPACES_RECHECK", 0.2)
+    monkeypatch.setenv("MB_STREAM_RECHECK", "0.2")      # the Rust core's, started with this test's first request
     c, mac = core["c"], core["mac"]
     conn = db.connect(core["data"] / "board.db")
     try:

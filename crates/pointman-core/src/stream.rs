@@ -100,7 +100,8 @@ pub fn rust_calls(text: &str) -> Vec<regex::Regex> {
 /// kinds this build serves: one it doesn't know is never said to Python, which would leave it to nobody.
 pub fn rust_stream(text: &str) -> Vec<(String, String)> {
     let lines = text.lines().filter_map(|l| l.trim().split_once(' '));
-    lines.filter(|l| matches!(l, ("node" | "app", "calls"))).map(|(w, k)| (w.into(), k.into())).collect()
+    let serves = |l: &(&str, &str)| matches!(l, ("node" | "app", "calls") | ("node", "pushes"));
+    lines.filter(serves).map(|(w, k)| (w.into(), k.into())).collect()
 }
 
 /// The kinds this core serves on a node's or an app's stream now, as the header says them: sorted, joined by commas.
@@ -428,10 +429,18 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
     let (replies, mut answered) = mpsc::unbounded_channel();
     // nothing of this core's own goes to the client before Python's welcome has: a node skips what comes before it
     let mut welcomed = false;
+    // the machine a node's hello names, for its pushes (pushes.rs), which start once it's welcomed
+    let mut machine = None;
+    let mut pushes: Option<tokio::task::JoinHandle<()>> = None;
     let code = loop {
         tokio::select! {
             m = from_client.next() => match m {
                 Some(Ok(Message::Text(t))) => {
+                    if !welcomed && t.starts_with("{\"nodeHello\"") {
+                        let hello: Value = serde_json::from_str(&t).unwrap_or_default();
+                        let name = hello["nodeHello"]["machine"]["name"].as_str();
+                        machine = name.map(|m| m.chars().take(64).collect::<String>());
+                    }
                     match stream.call(&t).filter(|_| welcomed) {
                         Some(call) => stream.run(call, &replies),
                         None if to_leg.send(tungstenite::Message::text(t.as_str())).await.is_err() => break RESTART,
@@ -457,9 +466,14 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
             },
             m = from_leg.next() => match m {
                 Some(Ok(tungstenite::Message::Text(t))) => {
-                    welcomed = welcomed || t.starts_with("{\"nodeWelcome\"") || t.starts_with("{\"appWelcome\"");
+                    let first = !welcomed && (t.starts_with("{\"nodeWelcome\"") || t.starts_with("{\"appWelcome\""));
+                    welcomed = welcomed || first;
                     if !give(&mut to_client, Message::text(t.as_str())).await {
                         break 0;
+                    }
+                    if first && stream.whose == Some("node") && stream.serves("pushes") {
+                        let (core, token) = (stream.core.clone(), stream.token.clone());
+                        pushes = Some(tokio::spawn(crate::pushes::push(core, token, machine.take(), replies.clone())));
                     }
                 }
                 Some(Ok(tungstenite::Message::Close(Some(f)))) => {
@@ -492,6 +506,9 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
             }
         }
     };
+    if let Some(pushes) = pushes {
+        pushes.abort();
+    }
     if code != 0 {
         let said = CloseFrame { code, reason: "core restarted: connect again".into() };
         let _ = to_client.send(Message::Close(Some(said))).await;
