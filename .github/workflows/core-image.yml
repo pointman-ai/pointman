@@ -77,8 +77,23 @@ jobs:
           docker run --rm -e MB_DOMAIN=board.example.com -e CLOUDFLARE_API_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
             -v "$PWD/deploy/caddy:/etc/caddy:ro" ghcr.io/pointman-ai/pointman-caddy:${{ env.SHA }} \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-      # the local core's bundles for Linux and NixOS (MB-1074): this image's static pointman-core-rs with Postgres 16
-      # (none for NixOS) and the themes, each unpacked, initdb'd and started on a socket; kept as this run's artifacts
+
+  # the local core's bundles for Linux and NixOS (MB-1074): the image's static pointman-core-rs with Postgres 16 (none
+  # for NixOS) and the themes, each unpacked, initdb'd and started on a socket; kept as this run's artifacts. Its own
+  # job, not in result's needs: a download hiccup here doesn't turn pointman/core-image red for a file nothing installs
+  bundles:
+    needs: image
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - run: |
           docker create --name core ghcr.io/pointman-ai/pointman-core:${{ env.SHA }}
           docker cp core:/usr/local/bin/pointman-core-rs /tmp/pointman-core-rs && docker rm core
