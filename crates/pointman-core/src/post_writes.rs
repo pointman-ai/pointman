@@ -183,13 +183,15 @@ pub async fn delete_post(mut call: Call, given: Value) -> Result<Value, ApiError
     }
     let (me, admin) = (call.p.member_id, w.role == "owner" || w.role == "admin");
     let tx = call.write().await?;
+    // read again under the lock: a delete that got there first leaves nothing to delete (404, not a second audit row)
     let m = tx
-        .query_one(
+        .query_opt(
             "SELECT m.author_id, m.channel_id, m.in_thread, c.workspace_id FROM messages m \
-             JOIN channels c ON c.id = m.channel_id WHERE m.id = $1",
+             JOIN channels c ON c.id = m.channel_id WHERE m.id = $1 AND m.deleted = 0",
             &[&id],
         )
-        .await?;
+        .await?
+        .ok_or_else(|| not_found("post"))?;
     let (author, channel, in_thread, ws): (i64, i64, Option<i64>, i64) = (m.get(0), m.get(1), m.get(2), m.get(3));
     if author != me && !admin {
         return Err(ApiError::bad("you can only delete your own messages"));
