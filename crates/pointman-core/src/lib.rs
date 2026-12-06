@@ -164,6 +164,8 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("PostService", "PinPost", |c, r| Box::pin(post_writes::pin_post(c, r))),
     ("PostService", "UnpinPost", |c, r| Box::pin(post_writes::unpin_post(c, r))),
     ("PostService", "DeletePost", |c, r| Box::pin(post_writes::delete_post(c, r))),
+    ("PostService", "LinkPost", |c, r| Box::pin(post_writes::link_post(c, r))),
+    ("PostService", "UnlinkPost", |c, r| Box::pin(post_writes::unlink_post(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),

@@ -27,7 +27,7 @@ static CHANNEL_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ch_[1-9][0-9
 static ENGAGEMENT_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^eng_[1-9][0-9]*$").unwrap());
 
 /// refs.proto's TaskRef rules, at `at`.
-fn task_rules(found: &mut Vec<(String, String)>, at: &str, r: &pointman_types::pb::TaskRef) {
+pub(crate) fn task_rules(found: &mut Vec<(String, String)>, at: &str, r: &pointman_types::pb::TaskRef) {
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^task_[1-9][0-9]*$").unwrap());
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$").unwrap());
     static ID_SHAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z]+_[0-9]+$").unwrap());
@@ -161,7 +161,7 @@ pub(crate) async fn visible(call: &Call, w: &Workspace, ch: &str) -> Result<i64,
 
 /// A task named by its ref in the workspace (projects.py `item`): a live ref before one it had (item_refs), with its
 /// level.
-async fn by_ref(call: &Call, ws: i64, name: &str) -> Result<Option<(i64, String)>, ApiError> {
+pub(crate) async fn by_ref(call: &Call, ws: i64, name: &str) -> Result<Option<(i64, String)>, ApiError> {
     let r = name.to_uppercase();
     let live =
         call.db.query_opt("SELECT id, level FROM items WHERE ref = $1 AND workspace_id = $2", &[&r, &ws]).await?;
