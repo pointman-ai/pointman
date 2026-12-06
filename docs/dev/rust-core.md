@@ -124,6 +124,7 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
+- ListMoves for an initiative given by its name (a slug, with its own length and pattern rules) goes to Python.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
