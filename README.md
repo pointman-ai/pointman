@@ -367,19 +367,17 @@ node/packaging/install-macos.sh --alone
 
 Logs are in `~/Library/Logs/`.
 
-**Starting from scratch on a new Mac** with a local server:
+**Starting from scratch on a new Mac** with a board on it alone, with the Rust
+`pointman` from the build above, the local bundle (`scripts/local-bundle.sh`) and
+this checkout:
 
 ```bash
-cd ~/Documents/message-board && uv sync
-uv run pointman core setup-local
-uv tool install --python 3.12 --with boto3 ~/Documents/message-board
-~/.local/bin/pointman launchd install
-~/.local/bin/pointman pair
+pointman up --bundle pointman-local-macos-arm64-<sha>.tar.gz --python ~/Documents/message-board
 ```
 
-`setup-local` creates the Mac token and `agent.toml`. `launchd install` starts
-the server now and at login, and `pair` shows a QR code for the phone. The
-node is `pointman init` from the Rust build ([node/README.md](node/README.md)).
+`up` starts the board (the Rust core, with Python's core beside it) now and at
+login, and sets this Mac's node up on it; run again, it does what's missing.
+`pointman down` stops the board and keeps its data.
 
 ## Everyday commands
 

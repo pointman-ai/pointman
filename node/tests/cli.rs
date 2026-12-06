@@ -423,10 +423,12 @@ fn old_names_and_cores_commands_never_reach_python() {
     // here, or where core is (tests/cli_core.rs)
     let (ok, said) = run(&["core", "ext", "list"]);
     assert!(!ok && !said.contains("PYTHON") && said.contains("no agent config"), "{said}");
-    for own in [&["core", "serve"][..], &["core", "token", "list"], &["pair"], &["launchd", "install"]] {
+    for own in [&["core", "serve"][..], &["core", "token", "list"], &["pair"]] {
         let (ok, said) = run(own);
         assert!(!ok && !said.contains("PYTHON") && said.contains("runs where core is"), "{own:?}: {said}");
     }
+    let (ok, said) = run(&["launchd", "install"]);
+    assert!(!ok && !said.contains("PYTHON") && said.contains("`pointman up`"), "{said}");
     std::fs::remove_dir_all(&dir).ok();
 }
 

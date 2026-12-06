@@ -17,9 +17,9 @@ from messageboard import cli, local
 SRC = Path(cli.__file__).resolve().parents[1]
 
 # every verb that stays, as core's image runs it and the Rust `pointman` passes it on (node/src/cli/)
-KEPT = [[], ["pair"], ["projects"], ["launchd"],
+KEPT = [[], ["pair"], ["projects"],
         ["core"], ["core", "serve"], ["core", "token"], ["core", "backup"],
-        ["core", "storage"], ["core", "setup-local"], ["core", "ext"],
+        ["core", "storage"], ["core", "ext"],
         ["core", "ext", "list"], ["core", "ext", "remove"]]
 
 
@@ -78,7 +78,9 @@ GONE = [["push", "x"], ["post", "#general", "hi"], ["add", "rota"], ["upgrade"],
         ["projects", "export", "MB"], ["projects", "apply", "MB.toml"], ["projects", "list"],
         # core's own by their one name, `pointman core …` (James, thread 868 [5730])
         ["serve"], ["token", "list"], ["backup"], ["storage", "stats"],
-        ["setup-local"], ["core", "ext", "add", "o/r"]]
+        ["setup-local"], ["core", "ext", "add", "o/r"],
+        # a board on this machine is `pointman up`'s now (MB-1011)
+        ["core", "setup-local"], ["launchd", "install"]]
 
 
 @pytest.mark.parametrize("verb", GONE)
@@ -105,36 +107,6 @@ def test_core_homes_run_the_old_commands(calls):
     assert [(n, getattr(a, "port", None) or getattr(a, "action", None) or a.keep) for n, a in calls] == [
         ("cmd_serve", 9999), ("cmd_token", "list"), ("cmd_token", "create"), ("cmd_backup", 3),
         ("cmd_storage", "stats")]
-
-
-def test_launchd_has_one_name_and_only_the_servers_job(monkeypatch):
-    """`launchd install|uninstall` is the server's background job, by that name only (James, thread 868
-    [5730]): no `node service … --server` for it, no `--server` flag, and no node job (the Rust `pointman`'s)."""
-    got = []
-    monkeypatch.setattr(cli, "cmd_launchd", got.append)
-    cli.main(["launchd", "install"])
-    cli.main(["launchd", "uninstall", "--port", "8788"])
-    assert [(a.action, a.port) for a in got] == [("install", 8787), ("uninstall", 8788)]
-    for old in (["node", "service", "install", "--server"], ["launchd", "install", "--server"],
-                ["launchd", "install", "--agent"]):
-        with pytest.raises(SystemExit) as e:
-            cli.main(old)
-        assert e.value.code == 2, old
-
-
-def test_launchd_is_the_servers_job_on_a_mac(monkeypatch):
-    from messageboard import launchd
-
-    got = []
-    monkeypatch.setattr(launchd, "install", lambda **k: got.append(("install", k)))
-    monkeypatch.setattr(launchd, "uninstall", lambda **k: got.append(("uninstall", k)))
-    monkeypatch.setattr(cli.sys, "platform", "darwin")
-    cli.main(["launchd", "install", "--port", "9000"])
-    cli.main(["launchd", "uninstall"])
-    assert got == [("install", {"port": 9000}), ("uninstall", {})]
-    monkeypatch.setattr(cli.sys, "platform", "linux")
-    with pytest.raises(SystemExit, match="launchd is the Mac's: elsewhere core runs in Docker"):
-        cli.main(["launchd", "install"])
 
 
 def test_core_ext_goes_to_cores_catalogue(monkeypatch, capsys):

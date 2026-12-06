@@ -110,7 +110,8 @@ fn secret(data: &Path) -> anyhow::Result<()> {
 /// `--node-token <machine>`: the node's machine and its token, made as machines.add makes them (POST /v1/me/nodes):
 /// the machine's own robot member, an agent in workspace 1, a daemon token bound to the machine from the start, the
 /// machine its owner's. The token goes into `node-token` (0600), and only its hash into the board. Made once: with
-/// the file there, or a machine, member or token of that name on the board, nothing changes.
+/// the board knowing the file's token, or a machine, member or token of that name on the board, nothing changes.
+/// A file whose token the board doesn't know (a first start stopped between the file and the commit) is made again.
 pub async fn node_token(db: &mut tokio_postgres::Client, data: &Path, machine: &str) -> anyhow::Result<()> {
     use base64::Engine;
     let name_ok = (1..=32).contains(&machine.len())
@@ -118,8 +119,14 @@ pub async fn node_token(db: &mut tokio_postgres::Client, data: &Path, machine: &
         && !machine.eq_ignore_ascii_case("all");
     anyhow::ensure!(name_ok, "--node-token: a machine's name is letters, digits, - and _ (up to 32), and not `all`");
     let path = data.join("node-token");
-    if path.exists() {
-        return Ok(());
+    if let Ok(had) = std::fs::read_to_string(&path) {
+        let known = "SELECT EXISTS (SELECT 1 FROM tokens WHERE token_hash = $1)";
+        if db.query_one(known, &[&crate::auth::hash_token(had.trim())]).await?.get::<_, bool>(0) {
+            return Ok(());
+        }
+        let cut = "(a first start cut short), so it's made again";
+        eprintln!("--node-token: the board doesn't know {}'s token {cut}", path.display());
+        std::fs::remove_file(&path)?;
     }
     let tx = db.transaction().await?;
     tx.execute("SELECT pg_advisory_xact_lock($1)", &[&crate::WRITER_LOCK]).await?;
