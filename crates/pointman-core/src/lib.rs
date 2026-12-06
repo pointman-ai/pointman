@@ -41,6 +41,7 @@ pub mod moves;
 pub mod panes;
 pub mod post_reads;
 pub mod post_create;
+pub mod post_display;
 pub mod post_extras;
 pub mod post_thread;
 pub mod post_words;

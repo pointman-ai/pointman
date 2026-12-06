@@ -1,19 +1,20 @@
-//! CreatePost for a post of words and files (typed/posts.py CreatePost over v1/conversations.py `post_in` and
-//! board.py `post`): its rows written in one transaction under Python's writer lock, and everything it sets off after
-//! (wakes, stream events, search, Needs you) from the tables' triggers and the change feed, as a Python commit does.
-//! What this file doesn't write goes to Python, decided before the write opens: a `request_id`, an extension's or a
-//! node's post, words starting with `/`, display blocks, an Ask, `needs`, `expect`, `waiting_on`, `tasks` and `links`,
-//! files or words outside what's checked here, a reply that would settle a decision Python settles, and words naming
-//! what only Python resolves (text_refs.rs `python_only`).
+//! CreatePost (typed/posts.py CreatePost over v1/conversations.py `post_in` and board.py `post`): its rows written in
+//! one transaction under Python's writer lock, and everything it sets off after (wakes, stream events, search, Needs
+//! you) from the tables' triggers and the change feed, as a Python commit does. Its blocks are post_display.rs's, its
+//! decision, needs, promise, tasks and links post_extras.rs's. What this file doesn't write goes to Python, decided
+//! before the write opens: a `request_id`, an extension's or a node's post, words starting with `/`, blocks Python
+//! checks or refuses, files or words outside what's checked here, a reply that would settle a decision Python settles,
+//! and words naming what only Python resolves (text_refs.rs `python_only`).
 
 use serde_json::{json, Value};
 
-use pointman_types::pb::block::Family;
 use pointman_types::pb::create_post_request::Where;
 
 use crate::engage::{by_ref, visible};
 use crate::error::ApiError;
 use crate::linked::linked;
+use crate::post_display::{self, images_here, Display, Row};
+use crate::post_extras;
 use crate::post_thread::{after_post, decide_on_reply, decision_python_only, on_reply, place};
 use crate::post_words::{linked_assets, member_sees_file, mentioned};
 use crate::post_writes::writable;
@@ -40,58 +41,7 @@ fn python_only_request(call: &Call, req: &pointman_types::pb::CreatePostRequest)
     if req.request_id.is_some() {
         return Some("a post with a request_id (idempotency)");
     }
-    if !req.needs.is_empty() || req.expect.is_set() || !req.waiting_on.is_empty() {
-        return Some("a post's needs, expect or waiting_on");
-    }
-    if !req.tasks.is_empty() || !req.links.is_empty() {
-        return Some("a post's other tasks or links");
-    }
     None
-}
-
-/// A post's words and its rows' JSON (blockrows.py `check`, `words` and `stored`) when every block is a text block of
-/// words or a files block of file ids; None for anything else, which Python checks (display blocks, headings, ids,
-/// names, an image's size). Its files, each (asset, pinned version), in order, once.
-type Checked = (String, Vec<Value>, Vec<(i64, Option<i64>)>);
-
-fn checked(blocks: &[pointman_types::pb::Block]) -> Result<Option<Checked>, ApiError> {
-    let (mut words, mut rows, mut files) = (vec![], vec![], vec![]);
-    for b in blocks {
-        if !b.id.is_empty() || b.name.is_some() {
-            return Ok(None);
-        }
-        match &b.family {
-            Some(Family::Text(t)) if !t.heading.is_set() && !t.markdown.trim_matches(crate::today::py_space).is_empty() => {
-                words.push(t.markdown.trim_matches(crate::today::py_space).to_string());
-                rows.push(json!({"text": {"markdown": t.markdown}}));
-            }
-            Some(Family::Files(f)) if !f.files.is_empty() => {
-                let mut refs = vec![];
-                for r in &f.files {
-                    let (Some(file), version) = (r.file.as_option(), r.version.as_option()) else { return Ok(None) };
-                    if r.width.is_some() || r.height.is_some() {
-                        return Ok(None);
-                    }
-                    let Ok(asset) = decode("file", "file", &file.id) else { return Ok(None) };
-                    let Ok(ver) = version.map(|v| decode("ver", "version", &v.id)).transpose() else { return Ok(None) };
-                    let mut one = json!({"file": {"id": file.id}});
-                    if let Some(v) = version {
-                        one["version"] = json!({"id": v.id});
-                    }
-                    if let Some(alt) = &r.alt {
-                        one["alt"] = alt.clone().into();
-                    }
-                    refs.push(one);
-                    if !files.contains(&(asset, ver)) {
-                        files.push((asset, ver));
-                    }
-                }
-                rows.push(json!({"files": {"files": refs}}));
-            }
-            _ => return Ok(None),
-        }
-    }
-    Ok(Some((words.join("\n\n"), rows, files)))
 }
 
 /// Each file one the author can see in this workspace, its pinned version one of its own (blockrows.check through
@@ -103,7 +53,8 @@ async fn files_seen<C: deadpool_postgres::GenericClient>(
     files: &[(i64, Option<i64>)],
 ) -> Result<bool, ApiError> {
     for &(asset, version) in files {
-        let here = "SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = $1 AND p.workspace_id = $2";
+        let here =
+            "SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = $1 AND p.workspace_id = $2";
         if db.query_opt(here, &[&asset, &ws]).await?.is_none() || !member_sees_file(db, author, asset).await? {
             return Ok(false);
         }
@@ -171,8 +122,8 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
     if let Some(why) = python_only_request(&call, &req) {
         return Err(ApiError::to_python(why));
     }
-    let Some((text, rows, files)) = checked(&req.blocks)? else {
-        return Err(ApiError::to_python("blocks other than words and files"));
+    let Some(Display { text, rows, files, images, .. }) = post_display::checked(&req.blocks) else {
+        return Err(ApiError::to_python("blocks Python checks or refuses"));
     };
     if text.is_empty() && files.is_empty() {
         return Err(ApiError::to_python("a post of no words or files (Python's 422)"));
@@ -195,9 +146,10 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
         Some(t) => Some(task(&call, &w, t).await?),
         None => None,
     };
-    if !files_seen(&call.db, w.id, me, &files).await? {
-        return Err(ApiError::to_python("a file the author may not attach (Python's 404 or 422)"));
+    if !files_seen(&call.db, w.id, me, &files).await? || !images_here(&call.db, w.id, &images).await? {
+        return Err(ApiError::to_python("a file the author may not attach or show (Python's 404 or 422)"));
     }
+    let extras = post_extras::extras(&call, &w, &req).await?;
     // in a channel, or in a post's thread (the channel that post is in)
     let (channel, in_thread) = match &req.r#where {
         Some(Where::Channel(c)) => (visible(&call, &w, &c.id).await?, None),
@@ -214,7 +166,7 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
     if let Some(t) = req.task.as_option().filter(|t| t.name.is_empty()) {
         item = Some(task(&call, &w, t).await?);
     }
-    let reply_to = req.reply_to.as_option().map(|r| decode("post", "reply_to", &r.id)).transpose()?;   // (shaped above)
+    let reply_to = req.reply_to.as_option().map(|r| decode("post", "reply_to", &r.id)).transpose()?; // (shaped above)
     if let Some(why) = decision_python_only(&call, channel, in_thread, me, &text).await? {
         return Err(ApiError::to_python(why));
     }
@@ -278,17 +230,10 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
                 None => json!({"file": {"id": format!("file_{a}")}}),
             })
             .collect();
-        rows.push(json!({"files": {"files": refs}}));
+        let body = stored(&json!({"files": {"files": refs}}));
+        rows.push(Row { family: "files".into(), body, slot: String::new(), children: vec![] });
     }
-    for (i, row) in rows.iter().enumerate() {
-        let family = row.as_object().and_then(|o| o.keys().next()).cloned().unwrap_or_default();
-        tx.execute(
-            "INSERT INTO post_blocks (message_id, parent_id, slot, position, family, body) \
-             VALUES ($1, NULL, '', $2, $3, $4)",
-            &[&mid, &(i as i32), &family, &stored(row)],
-        )
-        .await?;
-    }
+    post_display::write(&tx, mid, &rows).await?;
     let mut named = vec![];
     for m in mentioned(&tx, ws, &text).await? {
         if m != me && !named.contains(&m) {
@@ -307,6 +252,10 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
     after_post(&tx, mid, channel, me, in_thread, also, kind == "dm", author_kind == "robot").await?;
     // one that came after the check above, under the lock now: Python's, with nothing kept
     if let Some(why) = decide_on_reply(&tx, mid).await? {
+        return Err(tx.hand_over(&wrote, why).await);
+    }
+    // its decision, tasks, links, needs and promise (typed/posts.py `extras`), in the same transaction
+    if let Some(why) = post_extras::then(&tx, mid, &extras).await? {
         return Err(tx.hand_over(&wrote, why).await);
     }
     tx.commit().await?;
