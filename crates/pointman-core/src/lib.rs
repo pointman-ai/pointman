@@ -629,6 +629,14 @@ impl Call {
         Ok(tx)
     }
 
+    /// A read mark (board.read_channel, replies.read, the inbox cursor): one UPDATE on the call's own connection, as
+    /// Python's run outside a transaction, so no writer lock, and let through while the board moves (pg.py WHILE_MOVING).
+    pub async fn mark(&self, sql: &str, params: &[&(dyn tokio_postgres::types::ToSql + Sync)]) -> Result<(), ApiError> {
+        self.wrote.store(true, Ordering::SeqCst);
+        self.db.execute(sql, params).await?;
+        Ok(())
+    }
+
     /// The answer as the response message `T` writes it: protobuf's standard JSON, whole numbers as integers (Python's
     /// jsonout.as_json). Built as JSON by the call, read back through `T`, so a field the message hasn't fails here.
     pub fn answer<T: serde::Serialize + serde::de::DeserializeOwned>(&self, built: Value) -> Result<Value, ApiError> {
