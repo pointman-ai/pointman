@@ -47,15 +47,16 @@ came from (Caddy's, or the board's for a stream call it relayed) and `rust`, or 
 
 ## Agents' tool calls
 
-An agent's MCP tool call for a call in `rust-calls` goes to the Rust core too (`typed/rust.py`; POST and PATCH only for
-now), from the board straight to board-rs on the `cores` network (`MB_RUST_URL`, `MB_RUST_CALLS`). The call is made
-as the agent the board placed it on (`identify` in `server/mcp_tools.py`), not the token's member, so the board says
-which in `X-MB-As`: `<member>.<unix time>.<hex HMAC-SHA256>` under `derive("x-mb-as/v1")`, over the token's sha256, the
-member, method, path, body's sha256 and time. The Rust core (`auth.rs` `claimed`) refuses a header that doesn't
-check or is over 30 s old (401), or that names anyone but an agent (403), and counts the call in the agent's own
-bucket. It never passes a signed call to Python over HTTP: it answers 409 `to_python` and the board runs it itself.
-The board runs it itself otherwise only when board-rs refused the connection; anything else is the tool's error, as
-a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes refuse one, and nothing logs it.
+An agent's MCP tool call for a call in `rust-calls` goes to the Rust core too (`typed/rust.py`: POST, PATCH, GET and
+DELETE, a GET's and a DELETE's request in its query), from the board straight to board-rs on the `cores` network
+(`MB_RUST_URL`, `MB_RUST_CALLS`). The call is made as the agent the board placed it on (`identify` in
+`server/mcp_tools.py`), not the token's member, so the board says which in `X-MB-As`: `<member>.<unix time>.<hex
+HMAC-SHA256>` under `derive("x-mb-as/v1")`, over the token's sha256, the member, method, path, body's sha256 and time.
+The Rust core (`auth.rs` `claimed`) refuses a header that doesn't check or is over 30 s old (401), or that names anyone
+but an agent (403), and counts the call in the agent's own bucket. It never passes a signed call to Python over HTTP: it
+answers 409 `to_python` and the board runs it itself. The board runs it itself otherwise only when board-rs refused the
+connection; anything else is the tool's error, as a create can't be sent twice. Caddy drops a client's `X-MB-As`,
+Python's routes refuse one, and nothing logs it.
 
 ## The stream
 
@@ -128,6 +129,9 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   value that isn't text. Needs you goes there too for a run whose machine's node was never seen.
 - ListPosts of a task's posts (`task`) goes to Python (v1/items.py `item_posts`) until tasks' calls move; a
   channel's and a thread's are Rust's, as are GetPost and ListPostPins.
+- DeletePost of a post whose runs kept logs goes to Python, which drops the logs' bytes from storage at once
+  (`collect_logs`); Rust would leave them for the hourly prune, and a signed link would serve them till then. An emoji
+  that's only whitespace goes to Python too (board.py refuses it in its own words).
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs

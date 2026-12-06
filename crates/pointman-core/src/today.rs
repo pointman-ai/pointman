@@ -547,7 +547,7 @@ async fn done_today(call: &Call, d: &Day) -> Result<Vec<Value>, ApiError> {
 }
 
 /// Python's str.split()'s whitespace: Unicode's, and the four separators \x1c to \x1f.
-fn py_space(c: char) -> bool {
+pub(crate) fn py_space(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 
