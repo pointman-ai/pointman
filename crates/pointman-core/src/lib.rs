@@ -1031,6 +1031,7 @@ async fn endpoint(
     member: &OnceLock<i64>,
     spent: &Arc<timing::Spent>,
 ) -> Result<Response, ApiError> {
+    let begun = tokio::time::Instant::now(); // what's handed to Python must be answered by a deadline from here
     let query = match Query::<Vec<(String, String)>>::try_from_uri(&uri) {
         Ok(Query(q)) => q,
         Err(_) => return Err(ApiError::bad("the query isn't readable")), // never as no query: a list unfiltered
@@ -1054,7 +1055,7 @@ async fn endpoint(
         )
         && !signed
     {
-        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
     }
     // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
     let json = headers
@@ -1069,7 +1070,7 @@ async fn endpoint(
                 if signed {
                     return Err(pass("a body this core can't read"));
                 }
-                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
             }
             Ok(v) => {
                 if let Some(why) = unbounded(&v) {
@@ -1077,7 +1078,7 @@ async fn endpoint(
                         if signed {
                             return Err(pass("a number past 64 bits"));
                         }
-                        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
                     }
                     return Err(ApiError::bad(why));
                 }
@@ -1156,7 +1157,7 @@ async fn endpoint(
         Err(e) if e.code == "to_python" => {
             eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
             handed(wrote.load(Ordering::SeqCst), signed, &e.message)?;
-            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
         }
         out => out?,
     };
