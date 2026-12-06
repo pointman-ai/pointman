@@ -71,6 +71,13 @@ pub(crate) async fn key_of(
     id: &str,
     name: &str,
 ) -> Result<String, ApiError> {
+    let id = named(call, ws, at, level, id, name).await?;
+    key_for(call, ws, level, &id).await
+}
+
+/// refs.py `resolve` for one Ref: its id, from its name when it has one (404 when nothing has it or it's another
+/// level's, 422 for a pair that disagrees).
+pub(crate) async fn named(call: &Call, ws: i64, at: &str, level: &str, id: &str, name: &str) -> Result<String, ApiError> {
     let mut id = id.to_string();
     if !name.is_empty() {
         let Some((n, lvl)) = item(call, ws, name).await? else {
@@ -89,6 +96,11 @@ pub(crate) async fn key_of(
         }
         id = want;
     }
+    Ok(id)
+}
+
+/// projects.py `Names.item` for a resolved id: the item's /v1 key, a 404 when it's another level's item.
+pub(crate) async fn key_for(call: &Call, ws: i64, level: &str, id: &str) -> Result<String, ApiError> {
     let key = format!("item_{}", id.rsplit_once('_').map_or("", |(_, n)| n));
     if let Some((_, lvl)) = item(call, ws, &key).await? {
         if lvl != level {
@@ -602,10 +614,16 @@ async fn got(
     let (id, name) = r.unwrap_or_default();
     let key = key_of(call, w.id, level, level, id, name).await?;
     let n = found(call, w.id, level, &key).await?;
-    let mut items = items_out(call, &w, level, &[n]).await?;
+    answered(call, &w, level, n).await
+}
+
+/// typed/projects.py `one`: a task or epic as its level's Get answers it, with what it links (each call that changes
+/// one answers it so).
+pub(crate) async fn answered(call: &Call, w: &Workspace, level: &str, n: i64) -> Result<Value, ApiError> {
+    let mut items = items_out(call, w, level, &[n]).await?;
     let one = items.pop().ok_or_else(|| not_found("item"))?;
     let message = if level == "task" { "pointman.v1.Task" } else { "pointman.v1.Epic" };
-    let cards = linked(call, &w, &[(&one, message)]).await?;
+    let cards = linked(call, w, &[(&one, message)]).await?;
     let out = json!({level: one, "linked": cards});
     if level == "task" {
         call.answer::<pointman_types::pb::GetTaskResponse>(out)

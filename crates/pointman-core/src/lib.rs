@@ -24,6 +24,7 @@ pub mod files;
 pub mod groups;
 pub mod health;
 pub mod init;
+pub mod item_writes;
 pub mod items;
 pub mod jobs;
 pub mod launch;
@@ -155,6 +156,15 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("EpicService", "ListEpics", |c, r| Box::pin(tasks::list_epics(c, r))),
     ("EpicService", "GetEpic", |c, r| Box::pin(tasks::get_epic(c, r))),
     ("MoveService", "ListMoves", |c, r| Box::pin(moves::list_moves(c, r))),
+    // batch C3 writes W1: rank, delete, move and discuss (item_writes.rs)
+    ("TaskService", "RankTask", |c, r| Box::pin(item_writes::rank_task(c, r))),
+    ("EpicService", "RankEpic", |c, r| Box::pin(item_writes::rank_epic(c, r))),
+    ("TaskService", "DeleteTask", |c, r| Box::pin(item_writes::delete_task(c, r))),
+    ("EpicService", "DeleteEpic", |c, r| Box::pin(item_writes::delete_epic(c, r))),
+    ("TaskService", "MoveTask", |c, r| Box::pin(item_writes::move_task(c, r))),
+    ("EpicService", "MoveEpic", |c, r| Box::pin(item_writes::move_epic(c, r))),
+    ("TaskService", "DiscussTask", |c, r| Box::pin(item_writes::discuss_task(c, r))),
+    ("EpicService", "DiscussEpic", |c, r| Box::pin(item_writes::discuss_epic(c, r))),
     ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
@@ -532,6 +542,11 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
     ("node_streams", &["bound", "machine", "token_name"]),
     ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
+    ("items", &["counter"]),
+    ("item_evidence", &["item_id"]),
+    ("mirror_items", &["item_id", "tool", "remote_id"]),
+    ("mirror_released", &["tool", "remote_id", "item_id", "at"]),
+    ("mirror_pending", &["item_id"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
