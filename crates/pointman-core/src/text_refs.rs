@@ -26,7 +26,7 @@ const S: &str =
     r"\t\n\x0B\x0C\r\x1C-\x1F \x{85}\x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}";
 const SCHEMES: &str = "(?:pointman|messageboard|dailies)";
 
-fn re(pattern: &str) -> Regex {
+pub(crate) fn re(pattern: &str) -> Regex {
     RegexBuilder::new(pattern).backtrack_limit(10_000_000).build().unwrap()
 }
 
@@ -35,7 +35,8 @@ static FENCE: LazyLock<Regex> = LazyLock::new(|| re(r"```(?s:.)*?(?:```|(?=\n?\z
 static MDLINK: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"\[([^\]\n]{{1,300}})\]\(({SCHEMES}://[^){S}]+|https://[^){S}]+)\)")));
 static URL: LazyLock<Regex> = LazyLock::new(|| re(&format!(r#"{SCHEMES}://[^{S})\]>"'`]+|https://[^{S})\]>"'`]+"#)));
-static MENTION: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)(?<![{W}@/.:])@([a-z0-9][a-z0-9_-]{{0,31}})")));
+pub(crate) static MENTION: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?i)(?<![{W}@/.:])@([a-z0-9][a-z0-9_-]{{0,31}})")));
 static ITEM: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"(?<![{W}/\[#=?&.:-])([A-Z][A-Z0-9]{{0,9}})-([1-9]\d{{0,5}})(?![{W}-])")));
 // three digits at least: [1]–[99] are a list's citations far more often than a post
@@ -61,13 +62,13 @@ static FLOW: LazyLock<Regex> = LazyLock::new(|| re(r"\Aflow_([1-9]\d{0,17})\z"))
 static FLOWRUN: LazyLock<Regex> = LazyLock::new(|| re(r"\Aflowrun_([1-9]\d{0,17})\z"));
 // board.SHOWN: a handle as it's shown
 static SHOWN: LazyLock<Regex> = LazyLock::new(|| re(r"\A[A-Za-z0-9](?:[A-Za-z0-9_.()\[\]-]| (?! ))*\z"));
-// board.ASSET_LINK, for python_only's numbers
-static ASSET_LINK: LazyLock<Regex> =
+// board.ASSET_LINK: a board file's link, and its version
+pub(crate) static ASSET_LINK: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"{SCHEMES}://asset/(?:file_)?(\d+)(?:\?([^{S})\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")));
-static VERSION: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|&)v=(\d+)"));
+pub(crate) static VERSION: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|&)v=(\d+)"));
 
 /// A regex that gave up (its backtracking limit): core's fault, a 500. python_only runs every pattern first.
-fn gave_up(e: fancy_regex::Error) -> ApiError {
+pub(crate) fn gave_up(e: fancy_regex::Error) -> ApiError {
     eprintln!("text_refs: {e}");
     ApiError::new(500, "internal", "core couldn't read the text's references")
 }
