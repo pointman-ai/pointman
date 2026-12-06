@@ -4,7 +4,6 @@ and Linked)."""
 
 import json
 
-import httpx
 import pytest
 
 from tests import both_cores
@@ -15,8 +14,8 @@ from tests.test_server import make_token
 from tests.test_typed_workflows import CI
 
 
-def record(env, rid: str, source: str, members: list[int], *, state="blocked", version=1, at=1.0, action=None,
-           **more) -> None:
+def record(env, rid: str, source: str, members: list[int], *, state="blocked", version=1,  # noqa: F811
+           at=1.0, action=None, **more) -> None:
     """A Needs you record as needs.put_one keeps one, straight into its table."""
     cols = {"workspace_id": 1, "id": rid, "source": source, "state": state, "members": json.dumps(members),
             "action": json.dumps(action) if action else None, "version": version, "updated_at": at, **more}
@@ -56,7 +55,8 @@ def test_need_records_on_both_cores(env):  # noqa: F811
     record(env, "workflows/missing/run_1", "workflows", [me], at=3, state="error")
     # done ones: seen at this version (gone), seen at an older one (shown); one dismissed at this version (gone)
     for rid, version in (("agents/scene/seen", 4), ("agents/scene/newer", 6), ("agents/scene/dismissed", 2)):
-        record(env, rid, "agent:scene", [me], state="done" if "dismissed" not in rid else "error", version=version, at=2)
+        state = "error" if rid.endswith("dismissed") else "done"
+        record(env, rid, "agent:scene", [me], state=state, version=version, at=2)
     for table, rid, version in (("needs_seen", "agents/scene/seen", 4), ("needs_seen", "agents/scene/newer", 5),
                                 ("needs_dismissed", "agents/scene/dismissed", 2)):
         sql(env, f"INSERT INTO {table} (member_id, workspace_id, id, version, at) VALUES (?, 1, ?, ?, 0)",
@@ -96,6 +96,8 @@ def test_a_records_link_past_ascii_is_pythons(env):  # noqa: F811
     r = c.get(f"{W}/needRecords", headers=james)
     assert r.status_code == 200 and r.json()["needRecords"][0]["channel"] == {"id": "ch_12"}, r.text
     if both_cores.LIVE:
+        (core,) = both_cores.LIVE.values()
+        assert "pointman.v1.NeedsYouService.ListNeedRecords" in core.calls       # Rust's call, handed to Python
         assert r.headers["x-pointman-core"] == "python"
 
 

@@ -546,7 +546,8 @@ pub async fn list_need_records(call: Call, given: Value) -> Result<Value, ApiErr
             &[&w.id],
         )
         .await?;
-    let (mut online, mut terminals): (Option<HashSet<String>>, Option<HashSet<(String, i64)>>) = (None, None);
+    let mut online: Option<HashSet<String>> = None;
+    let mut terminals: Option<HashSet<(String, i64)>> = None;
     let mut kept = vec![];
     for r in &rows {
         let (id, source, state, version): (String, String, String, i64) = (r.get(0), r.get(1), r.get(2), r.get(10));
@@ -723,17 +724,16 @@ fn about(id: &str, source: &str, action: Option<&Value>) -> Result<About, ApiErr
     let open = action.and_then(|a| a.get("open"));
     if let Some(open) = open.filter(|o| !o.is_null() && *o != "") {
         let Some(open) = open.as_str() else { return Err(ApiError::to_python("a record's open that isn't text")) };
-        if let Some((channel, thread, post)) = channel_link(open)? {
-            out.channel = Some(channel);
-            out.post = post.or(thread);
+        if let Some((channel, post)) = channel_link(open)? {
+            (out.channel, out.post) = (Some(channel), post);
         }
     }
     Ok(out)
 }
 
-/// board_links.parse: a channel link's channel, thread and post. Past ASCII, where Python's `\d` and `\w` read
+/// board_links.parse: a channel link's channel, and its post (else the post whose thread it opens). Past ASCII, where Python's `\d` and `\w` read
 /// otherwise, it's Python's.
-fn channel_link(url: &str) -> Result<Option<(i64, Option<i64>, Option<i64>)>, ApiError> {
+fn channel_link(url: &str) -> Result<Option<(i64, Option<i64>)>, ApiError> {
     static CHANNEL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"^(?:pointman|messageboard)://channel/([1-9][0-9]{0,17})/?",
@@ -754,7 +754,7 @@ fn channel_link(url: &str) -> Result<Option<(i64, Option<i64>, Option<i64>)>, Ap
         q.insert(k, v);
     }
     let id = |k: &str| q.get(k).filter(|v| ID.is_match(v)).and_then(|v| v.parse().ok());
-    Ok(Some((m[1].parse().unwrap(), id("thread"), id("post"))))
+    Ok(Some((m[1].parse().unwrap(), id("post").or(id("thread")))))
 }
 
 /// v1/needs.py `workflow_of`: the workflow a record of workflows' is from, by name.
