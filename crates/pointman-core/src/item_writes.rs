@@ -85,7 +85,7 @@ async fn start(
 }
 
 /// items.py `writer`: guests read projects.
-fn writer(w: &Workspace) -> Result<(), ApiError> {
+pub(crate) fn writer(w: &Workspace) -> Result<(), ApiError> {
     if w.role == "guest" {
         return Err(ApiError::new(403, "forbidden", "guests read projects; members and agents change them"));
     }
@@ -98,7 +98,7 @@ async fn row(call: &Call, ws: i64, key: &str) -> Result<i64, ApiError> {
 }
 
 /// projects.py `touched`: an agent with a live run that changed these items is at work on them (item_runs).
-async fn touched(tx: &Tx<'_>, member: i64, items: &[i64]) -> Result<(), ApiError> {
+pub(crate) async fn touched(tx: &Tx<'_>, member: i64, items: &[i64]) -> Result<(), ApiError> {
     let runs = tx.query("SELECT id FROM agent_runs WHERE member_id = $1 AND status = 'running'", &[&member]).await?;
     for run in runs {
         let run: i64 = run.get(0);
@@ -271,16 +271,16 @@ pub async fn discuss_epic(call: Call, given: Value) -> Result<Value, ApiError> {
 // ---------------------------------------------------------------- move to another project
 
 /// An item's row, as the move reads it.
-struct Item {
-    id: i64,
-    level: String,
-    reference: Option<String>,
-    project: Option<i64>,
-    revision: i64,
-    archived: bool,
+pub(crate) struct Item {
+    pub(crate) id: i64,
+    pub(crate) level: String,
+    pub(crate) reference: Option<String>,
+    pub(crate) project: Option<i64>,
+    pub(crate) revision: i64,
+    pub(crate) archived: bool,
 }
 
-async fn read(call: &Call, n: i64) -> Result<Item, ApiError> {
+pub(crate) async fn read(call: &Call, n: i64) -> Result<Item, ApiError> {
     let r = call
         .db
         .query_one("SELECT id, level, ref, project_id, revision, archived_at IS NOT NULL FROM items WHERE id = $1", &[&n])
@@ -296,7 +296,7 @@ async fn read(call: &Call, n: i64) -> Result<Item, ApiError> {
 }
 
 /// Python's f-string of a ref that may be None.
-fn said(r: &Option<String>) -> String {
+pub(crate) fn said(r: &Option<String>) -> String {
     r.clone().unwrap_or_else(|| "None".into())
 }
 
@@ -365,7 +365,7 @@ async fn moved(
 /// there (its old one kept in item_refs), its slug made free there, its sprint and milestone cleared, let go by the old
 /// project's mirror, and a move in its history with its refs before and after. Each one's (ref before, ref after),
 /// the item first.
-async fn transfer(
+pub(crate) async fn transfer(
     tx: &Tx<'_>,
     ws: i64,
     it: &Item,
@@ -448,7 +448,7 @@ async fn transfer(
 }
 
 /// projects.py `_next_ref`: the project's next ref, past any an item has or had (a ref is handed out once).
-async fn next_ref(tx: &Tx<'_>, ws: i64, project: i64, key: &str) -> Result<String, ApiError> {
+pub(crate) async fn next_ref(tx: &Tx<'_>, ws: i64, project: i64, key: &str) -> Result<String, ApiError> {
     loop {
         let sql = "UPDATE items SET counter = counter + 1 WHERE id = $1 RETURNING counter";
         let n: i64 = tx.query_one(sql, &[&project]).await?.get(0);
@@ -462,7 +462,7 @@ async fn next_ref(tx: &Tx<'_>, ws: i64, project: i64, key: &str) -> Result<Strin
 }
 
 /// projects.py `_taken`: a slug names one item in its file (an epic or task in its project).
-async fn taken(tx: &Tx<'_>, ws: i64, level: &str, project: i64, slug: &str, but: i64) -> Result<bool, ApiError> {
+pub(crate) async fn taken(tx: &Tx<'_>, ws: i64, level: &str, project: i64, slug: &str, but: i64) -> Result<bool, ApiError> {
     let row = if level == "epic" || level == "task" {
         let sql = "SELECT 1 FROM items WHERE project_id = $1 AND level IN ('epic', 'task') AND slug = $2 AND id != $3 LIMIT 1";
         tx.query_opt(sql, &[&project, &slug, &but]).await?
