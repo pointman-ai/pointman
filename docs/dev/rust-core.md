@@ -72,8 +72,8 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **The leg is the client's own request,** dialled before the client's handshake is answered: its token,
   `X-Forwarded-For` (the address it came from, where no proxy said), `X-MB-Conn` and `User-Agent`, to `MB_PYTHON_URL`.
   What Python refuses (a token that isn't a node's or an app's, a ninth stream for one token, a board that moved) is
-  refused as Python refused it: its status, headers and body, so a node hears where its board went (410 with
-  `X-MB-Moved-To`). While Python refuses the connection (a restart) a new stream is held and the dial tried again, for 15 s
+  refused with Python's status and body, and with `X-MB-Moved-To`, so a node hears where its board went (a 410).
+  While Python refuses the connection (a restart) a new stream is held and the dial tried again, for 15 s
   (`MB_STREAM_HOLD`, in seconds), as Caddy holds one; after that it's a 503, and the client tries again.
 - **`X-MB-Stream-Serves`** on the leg says which kinds of frame the Rust core serves itself on that stream, for
   Python to leave to it: `<kinds>.<unix time>.<hex HMAC-SHA256>`, the kinds sorted and joined with commas, signed
