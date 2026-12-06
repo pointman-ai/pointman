@@ -991,9 +991,13 @@ async fn endpoint(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
-    // a node reading its owner's Needs you (`Pointman-Reads-As: owner`) is Python's: its read is kept in the audit
+    // a node reading its owner's Needs you, records or events (`Pointman-Reads-As: owner`) is Python's: its read is
+    // kept in the audit
     if headers.contains_key("pointman-reads-as")
-        && matches!(route.input.as_str(), "pointman.v1.ListNeedsYouRequest" | "pointman.v1.ListNeedRecordsRequest")
+        && matches!(
+            route.input.as_str(),
+            "pointman.v1.ListNeedsYouRequest" | "pointman.v1.ListNeedRecordsRequest" | "pointman.v1.ListEventsRequest"
+        )
         && !signed
     {
         return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
