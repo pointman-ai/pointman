@@ -30,6 +30,8 @@ def test_a_frozen_board_s_rows_load_into_a_new_frozen_board_and_nothing_else_is_
     with pytest.raises(SystemExit, match="freeze the board first"):
         move(a, "dump", str(dump))
     move(a, "freeze")
+    dump.write_text("an older file anyone reads")
+    dump.chmod(0o644)
     move(a, "dump", str(dump))
     assert dump.stat().st_mode & 0o777 == 0o600
     with pytest.raises(SystemExit, match="freeze this board first"):

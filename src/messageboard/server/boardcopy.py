@@ -35,8 +35,9 @@ def dump(conn, out: Path) -> dict:
         if not conn.execute("SELECT 1 FROM core_move").fetchone():
             raise SystemExit("freeze the board first (pointman core move freeze): a dump is of a board nobody changes")
         tables = {}
-        with open(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f, \
-                tarfile.open(fileobj=f, mode="w") as tar:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)        # over a file that was there too, before a byte: the dump holds token hashes
+        with open(fd, "wb") as f, tarfile.open(fileobj=f, mode="w") as tar:
             for t in pg.tables(conn):
                 if t in LEFT_OUT:
                     continue
