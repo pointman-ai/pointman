@@ -222,6 +222,9 @@ def cmd_move(args) -> None:
     if args.action != "status":
         if (args.action == "moved") != bool(args.url):
             raise SystemExit("`moved` and only it takes the new core's URL")
+        # nodes and the apps send it their token: https, or http to this machine
+        if args.url and not re.match(r"https://|http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)", args.url):
+            raise SystemExit("the new core must be an https:// address (plain http only on this machine)")
         pg.set_move(conn, {"freeze": "moving", "moved": "moved"}.get(args.action), args.url)
     state, to = pg.move(conn) or ("as usual", None)
     print(f"the board: {state}" + (f", to {to}" if to else ""))

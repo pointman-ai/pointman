@@ -110,6 +110,7 @@ async def moving(path: Path) -> bool:
 
     from . import pg
 
+    # (a Connection holds no Postgres connection between statements, and close() only ends a transaction: none here)
     if await asyncio.to_thread(lambda: pg.move(connect(path))) is None:
         return False
     await asyncio.sleep(5)

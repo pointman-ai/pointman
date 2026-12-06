@@ -920,7 +920,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 if text is None:
                     continue                     # text frames only
                 node.last_seen = db.now()
-                if (pg.move(db.connect(db_path)) or ("",))[0] == "moved":
+                if (pg.move(db.connect(db_path)) or ("",))[0] == "moved":       # (no close needed: db.moving)
                     await ws.close(code=1012)        # it connects again, and its handshake hears where (app.Moved)
                     return
                 if len(text) > MAX_FRAME:

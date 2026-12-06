@@ -61,8 +61,9 @@ def test_a_write_waiting_on_the_lock_while_a_freeze_commits_is_refused(env):
 
 def test_moved_every_call_says_where_until_unfrozen(env):
     c, james = env["client"], env["james"]
-    with pytest.raises(SystemExit):
-        move(env["data"], "moved")                       # where to
+    for wrong in ([], ["http://new.example"], ["http://localhost@evil.example"]):    # where to, over https
+        with pytest.raises(SystemExit):
+            move(env["data"], "moved", *wrong)
     move(env["data"], "moved", NEW)
     for r in (c.get("/v1/me", headers=james), c.patch("/v1/me", json=NAME, headers=james),
               c.get("/api/channels", headers=james)):

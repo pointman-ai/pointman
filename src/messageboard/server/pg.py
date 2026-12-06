@@ -418,7 +418,7 @@ def set_move(conn, state: str | None, moved_to: str | None = None) -> None:
                         (state, moved_to, time.time()))
         raw.execute("COMMIT")
     finally:
-        conn._pool.put(raw)
+        conn._pool.put(raw)     # (which rolls back a transaction a failed statement left open, and so its lock)
     _moves.pop(conn.url, None)
 
 
