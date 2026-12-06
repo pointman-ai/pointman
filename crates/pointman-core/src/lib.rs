@@ -18,7 +18,10 @@ pub mod devices;
 pub mod docs;
 pub mod engage;
 pub mod error;
+pub mod event_nodes;
+pub mod events;
 pub mod extensions;
+pub mod feed;
 pub mod files;
 pub mod groups;
 pub mod health;
@@ -35,9 +38,11 @@ pub mod posts;
 pub mod projects;
 pub mod py;
 mod python;
+pub mod readstate;
 pub mod refs;
 pub mod runs;
 mod schema;
+pub mod status;
 pub mod stream;
 pub mod tasks;
 pub mod themes;
@@ -151,10 +156,21 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 4: the apps' polled calls (attention.rs)
     ("NeedsYouService", "ListNeedRecords", |c, r| Box::pin(attention::list_need_records(c, r))),
     ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
+    // batch C2a: a channel's and a thread's reads (channels.rs, status.rs) and read states (readstate.rs)
+    ("ThreadService", "GetThread", |c, r| Box::pin(channels::get_thread(c, r))),
+    ("ChannelService", "GetChannel", |c, r| Box::pin(channels::get_channel(c, r))),
+    ("ChannelService", "ListChannelMembers", |c, r| Box::pin(channels::list_channel_members(c, r))),
+    ("ChannelPinService", "ListChannelPins", |c, r| Box::pin(channels::list_channel_pins(c, r))),
+    ("ChannelFileService", "ListChannelFiles", |c, r| Box::pin(channels::list_channel_files(c, r))),
+    ("InboxService", "ListUnreadMentions", |c, r| Box::pin(readstate::list_unread_mentions(c, r))),
+    ("ReadStateService", "UpdateInboxReadState", |c, r| Box::pin(readstate::update_inbox_read_state(c, r))),
+    ("ReadStateService", "UpdateThreadReadState", |c, r| Box::pin(readstate::update_thread_read_state(c, r))),
+    ("ReadStateService", "UpdateChannelReadState", |c, r| Box::pin(readstate::update_channel_read_state(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
+    ("EventService", "ListEvents", |c, r| Box::pin(events::list_events(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -460,6 +476,17 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("members", &["wake_machine_id", "spawned_machine_id"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
+    // batch C2a (channels.rs, status.rs, readstate.rs)
+    ("channel_members", &["joined_at", "left_at", "last_read"]),
+    ("channels", &["last_post_id", "item_id"]),
+    ("channel_pins", &["id", "channel_id", "url", "title", "pinned_by", "created_at"]),
+    ("channel_presence", &["channel_id", "member_id", "seen_at", "doing"]),
+    ("message_attachments", &["message_id", "asset_id", "version_id", "position"]),
+    ("agent_runs", &["id", "member_id", "channel_id", "status", "started_at", "activity", "activity_at"]),
+    ("members", &["session_id", "session_status", "machine_id"]),
+    ("items", &["channel_id", "owner_id"]),
+    ("item_people", &["item_id", "member_id", "role"]),
+    ("item_runs", &["item_id", "run_id"]),
     // workflow cards (linked.rs)
     ("workflows", &["id", "workspace_id", "name", "text", "enabled", "revision", "live_revision", "rejected_revision"]),
     ("workflow_runs", &["id", "workflow_id", "state", "started_at", "updated_at"]),
@@ -474,6 +501,15 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
     ("node_streams", &["bound", "machine", "token_name"]),
     ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
+    // EventService.ListEvents (events.rs)
+    ("events", &["at", "subject"]),
+    ("devices", &["member_id", "token_id", "share_panes"]),
+    // node.updated's node (event_nodes.rs)
+    ("machine_keys", &["opens"]),
+    ("machine_sessions", &["name", "member_id", "seen_at", "ram_mb", "procs", "top", "scratch_mb", "scratch_partial"]),
+    ("resident_sessions", &["state_since"]),
+    ("node_settings", &["workspace_id", "machine_id", "settings", "version", "awake"]),
+    ("node_streams", &["version"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -506,6 +542,8 @@ pub struct Core {
     themes: Arc<themes::Files>,
     /// The bucket MB_STORAGE=s3 names, when its keys are set too: big files' stream links are signed here.
     pub bucket: Option<bucket::Bucket>,
+    /// What Postgres NOTIFYs, for whatever waits on it (feed.rs): ListEvents' long polls.
+    pub feed: Arc<feed::Feed>,
 }
 
 /// One call's database connection and caller, with what every implementation does to its request and answer.
@@ -947,6 +985,7 @@ async fn endpoint(
     member: &OnceLock<i64>,
     spent: &Arc<timing::Spent>,
 ) -> Result<Response, ApiError> {
+    let begun = tokio::time::Instant::now(); // what's handed to Python must be answered by a deadline from here
     let query = match Query::<Vec<(String, String)>>::try_from_uri(&uri) {
         Ok(Query(q)) => q,
         Err(_) => return Err(ApiError::bad("the query isn't readable")), // never as no query: a list unfiltered
@@ -961,12 +1000,16 @@ async fn endpoint(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
-    // a node reading its owner's Needs you (`Pointman-Reads-As: owner`) is Python's: its read is kept in the audit
+    // a node reading its owner's Needs you, records or events (`Pointman-Reads-As: owner`) is Python's: its read is
+    // kept in the audit
     if headers.contains_key("pointman-reads-as")
-        && matches!(route.input.as_str(), "pointman.v1.ListNeedsYouRequest" | "pointman.v1.ListNeedRecordsRequest")
+        && matches!(
+            route.input.as_str(),
+            "pointman.v1.ListNeedsYouRequest" | "pointman.v1.ListNeedRecordsRequest" | "pointman.v1.ListEventsRequest"
+        )
         && !signed
     {
-        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
     }
     // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
     let json = headers
@@ -981,7 +1024,7 @@ async fn endpoint(
                 if signed {
                     return Err(pass("a body this core can't read"));
                 }
-                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
             }
             Ok(v) => {
                 if let Some(why) = unbounded(&v) {
@@ -989,7 +1032,7 @@ async fn endpoint(
                         if signed {
                             return Err(pass("a number past 64 bits"));
                         }
-                        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+                        return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
                     }
                     return Err(ApiError::bad(why));
                 }
@@ -1068,7 +1111,7 @@ async fn endpoint(
         Err(e) if e.code == "to_python" => {
             eprintln!("to python: {} {}: {}", route.method, uri.path(), e.message);
             handed(wrote.load(Ordering::SeqCst), signed, &e.message)?;
-            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
+            return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body, begun).await);
         }
         out => out?,
     };
@@ -1287,6 +1330,9 @@ impl Core {
             stream_calls: Default::default(),
             themes,
             bucket: bucket::Bucket::from_env(),
+            feed: feed::Feed::start(
+                std::env::var("MB_DATABASE_LISTEN_URL").ok().filter(|u| !u.is_empty()).unwrap_or(database_url.into()),
+            ),
         }))
     }
 

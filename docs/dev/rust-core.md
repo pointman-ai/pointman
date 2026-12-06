@@ -103,6 +103,9 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - An open pane's state, format and title are what Python's relay holds (panes.py `Relay`, in its memory); Python
   copies them to `pane_live` (server/pane_live.py) when one changes, and ListPanes reads a pane's newest row. A pane
   with none reads as Python's with no relay entry: opening, with its own row's format and title.
+- A node.updated's node on the stream (event_nodes.rs): its `lastSeenAt` is the newer of its heartbeat and its hello,
+  where Python's moves with every frame it sends (kept only in its memory). A heartbeat value pydantic would coerce
+  (a number as text) goes to Python.
 - **What only Python answers goes to Python,** decided before Rust writes anything: the request as it came, to
   `MB_PYTHON_URL` (`http://board:8787` in compose), and Python's answer back as Python's (`x-pointman-core: python`).
   Each is one line in Rust's log, `to python: <Method> <path>: <case>`. The cases: a card only Python makes (the
@@ -131,12 +134,24 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
+- **GetChannel with `include_available`** (whom the reply box suggests for @) goes to Python, which ranks them from
+  its registry. Rust draws the rest: the channel, who's in it, its status lines, posts, pins and runs. A face's
+  `until` is the core's own clock plus two minutes, so two cores' answers differ there by the time between them.
+  ListChannelFiles goes to Python for a note whose timecode isn't a number, the status lines for an `expect_by` that
+  isn't a number, a `waiting_on` that isn't member ids or a node never seen, and ListUnreadMentions for a cursor in
+  digits past ASCII or 64 bits.
+- The read-state writes hold the writer lock, which Python's take without (one autocommitted statement each): the
+  rows and the events their triggers make are the same.
 - **A node reading its owner's Needs you or records** (`Pointman-Reads-As: owner`) goes to Python, as its events do:
   Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou and ListNeedRecords for
   everyone else.
 - ListNeedRecords hides a node's records while it's offline as needs.py does, counting a node on the stream only while
   its heartbeat is fresh (its `node_streams` row, as above). A record whose button opens a channel link with a
   character past ASCII goes to Python, whose `\d` and `\w` read some of them as digits and word characters.
+- **ListEvents** (events.rs) draws the kinds in its `DRAWN`; a page holding any other kind its reader can see goes to
+  Python whole, from the request's own `after`, even after Rust has waited, so nothing is dropped or sent twice. Its
+  long poll wakes from `mb_events` on the core's one LISTEN connection (feed.rs, `MB_DATABASE_LISTEN_URL` when the
+  database URL is PgBouncer's), holds no connection of the pool while it waits, and answers at once on SIGTERM.
 - A call whose posts Rust draws (posts.rs) goes to Python when one has what Rust doesn't draw: a ref to a workflow, a
   workflow run, a pane, a terminal, a milestone, a sprint or a Needs-you record; a board address kept as a link, or a
   link that isn't https; a meta, block row or question's options that aren't what Python writes; a drawn record's

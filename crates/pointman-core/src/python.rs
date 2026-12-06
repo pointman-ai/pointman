@@ -1,10 +1,13 @@
 //! What only Python's core answers (a call's ApiError::to_python, before this core has written anything): the
 //! request goes to Python's core as it came (its method, path, query, body and headers, the client's address in
 //! X-Forwarded-For), and Python's answer comes back as Python's, `x-pointman-core: python` included. Python checks,
-//! limits and logs it as its own. Python out of reach: 503, and nothing was written. Slower than 30 s: 503, though
-//! Python may still finish it, so only a request that's safe to send again goes to Python (a cancel is).
+//! limits and logs it as its own. Python out of reach: 503, and nothing was written. No answer 30 s after the request
+//! came (92 s for ListEvents, a long poll Python may hold itself, under Caddy's 95): 503, though Python may still
+//! finish it, so only a request that's safe to send again goes to Python (a cancel is).
 
 use std::time::Duration;
+
+use tokio::time::Instant;
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, Method, Request, Uri};
@@ -23,15 +26,18 @@ pub async fn pass(
     headers: &HeaderMap,
     address: &str,
     body: Bytes,
+    begun: Instant,
 ) -> Response {
-    match tokio::time::timeout(Duration::from_secs(30), send(python, method, uri, headers, address, body)).await {
+    // a ListEvents may wait (55 s) and gather its batch kinds (30 s) in Python, or what's left of that after Rust's own
+    let most = Duration::from_secs(if uri.path().ends_with("/events") { 92 } else { 30 });
+    match tokio::time::timeout_at(begun + most, send(python, method, uri, headers, address, body)).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             eprintln!("to python: {e}");
             ApiError::new(503, "unavailable", "core couldn't reach Python's core").into_response()
         }
         Err(_) => {
-            eprintln!("to python: no answer in 30 s");
+            eprintln!("to python: no answer {} s after the request came", most.as_secs());
             ApiError::new(503, "unavailable", "Python's core didn't answer in time").into_response()
         }
     }

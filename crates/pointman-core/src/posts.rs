@@ -214,7 +214,17 @@ pub async fn render(call: &Call, w: &Workspace, ids: &[i64]) -> Result<(Vec<Valu
             .collect();
         reactions.entry(r.get(0)).or_default().push(json!({"emoji": r.get::<_, String>(1), "by": by}));
     }
-    let threads = threads(call, &rows).await?;
+    let heads: Vec<Head> = rows
+        .iter()
+        .map(|r| Head {
+            id: r.id,
+            channel: r.channel,
+            replies: r.replies,
+            last_reply: r.last_reply,
+            last_reply_at: r.last_reply_at,
+        })
+        .collect();
+    let threads = threads(call, &heads).await?;
     let pinned: HashMap<i64, bool> = db
         .query("SELECT post_id, with_thread FROM post_pins WHERE member_id = $1 AND post_id = ANY($2)", &[&me, &ids])
         .await?
@@ -774,8 +784,43 @@ async fn permissions(call: &Call, ids: Vec<i64>) -> Result<HashMap<i64, Value>, 
 
 // ---------------------------------------------------------------- threads and items
 
+/// A thread's first post, as its line under it needs it.
+pub(crate) struct Head {
+    pub id: i64,
+    pub channel: i64,
+    pub replies: i64,
+    pub last_reply: Option<i64>,
+    pub last_reply_at: Option<f64>,
+}
+
+/// Each post's thread as GetThread gives it, replies or not (conversations.py `thread_out`): a thread.updated's.
+pub(crate) async fn threads_of(call: &Call, ids: &[i64]) -> Result<HashMap<i64, Value>, ApiError> {
+    let sql = "SELECT id, channel_id, reply_count, last_reply_id, last_reply_at FROM messages WHERE id = ANY($1)";
+    let heads: Vec<Head> = (call.db.query(sql, &[&ids]).await?.iter())
+        .map(|r| Head {
+            id: r.get(0),
+            channel: r.get(1),
+            replies: r.get(2),
+            last_reply: r.get(3),
+            last_reply_at: r.get(4),
+        })
+        .collect();
+    let mut out = threads(call, &heads).await?;
+    let none: Vec<i64> = heads.iter().filter(|h| h.replies == 0).map(|h| h.id).collect();
+    let sql = "SELECT post_id FROM thread_follows WHERE member_id = $1 AND post_id = ANY($2)";
+    let followed: Vec<i64> = call.db.query(sql, &[&call.p.member_id, &none]).await?.iter().map(|r| r.get(0)).collect();
+    for h in heads.iter().filter(|h| h.replies == 0) {
+        out.insert(
+            h.id,
+            json!({"post": {"id": format!("post_{}", h.id)}, "channel": {"id": format!("ch_{}", h.channel)},
+                                "following": followed.contains(&h.id)}),
+        );
+    }
+    Ok(out)
+}
+
 /// Each post's thread line, for those with replies (replies.threads, conversations.py thread_summary).
-async fn threads(call: &Call, rows: &[&Row]) -> Result<HashMap<i64, Value>, ApiError> {
+pub(crate) async fn threads(call: &Call, rows: &[Head]) -> Result<HashMap<i64, Value>, ApiError> {
     let ids: Vec<i64> = rows.iter().filter(|r| r.replies != 0).map(|r| r.id).collect();
     if ids.is_empty() {
         return Ok(HashMap::new());

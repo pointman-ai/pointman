@@ -153,6 +153,13 @@ async fn job_row(call: &Call, w: &Workspace, job: &str) -> Result<Row, ApiError>
     call.db.query_opt(&sql, &[&n, &w.id]).await?.map(|r| row(&r)).ok_or_else(|| not_found("job"))
 }
 
+/// Jobs by id, as an event carries them (v1/jobs.py `jobs_by_id`): those a listing shows.
+pub(crate) async fn by_id(call: &Call, ids: &[i64]) -> Result<HashMap<i64, Value>, ApiError> {
+    let found = call.db.query(&format!("{JOB} WHERE id = ANY($1) AND {SHOWN}"), &[&ids]).await?;
+    let rows: Vec<Row> = found.iter().map(row).collect();
+    Ok(rows.iter().map(|r| r.id).zip(jobs_out(call, &rows).await?).collect())
+}
+
 /// GetJob's and CancelJob's rules (jobs_service.proto): the workspace's, and a job given by its id.
 fn job_rules(found: &mut Vec<(String, String)>, job: &pointman_types::pb::JobRef, given: bool) {
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^job_[1-9][0-9]*$").unwrap());

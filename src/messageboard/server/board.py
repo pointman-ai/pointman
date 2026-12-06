@@ -300,7 +300,7 @@ def present(conn, channel_id: int) -> list[dict]:
     inside = {r["member_id"] for r in recent} | {r[0] for r in conn.execute(
         "SELECT member_id FROM channel_members WHERE channel_id = ? AND left_at IS NULL", (channel_id,))}
     busy = {r[0] for r in conn.execute("SELECT member_id FROM agent_runs WHERE status = 'running'")}
-    rest = list(inside - set(out))
+    rest = sorted(inside - set(out))      # by id: a set's order isn't one another core can give
     # everyone in it at once: one by one, a busy thread's page ran 15 lookups (loupe, 2800 [5063])
     members = {m["id"]: m for m in conn.execute(
         f"SELECT *, {names.member_machines()} FROM members WHERE kind = 'agent' AND id IN ({','.join('?' * len(rest))})",

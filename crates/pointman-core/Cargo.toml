@@ -30,7 +30,7 @@ serde = { version = "1", features = ["derive"] }
 serde_urlencoded = "0.7"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "io-std", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "io-std", "io-util", "sync", "time"] }
 tokio-postgres = "0.7"
 # the stream's leg to Python's core (stream.rs): axum's own version, no TLS (it's on the `cores` network)
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }

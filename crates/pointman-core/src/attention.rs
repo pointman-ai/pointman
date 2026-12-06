@@ -197,7 +197,7 @@ const STUCK: f64 = 30.0 * 60.0; // thread_status.STUCK: a run with nothing for t
 /// decisions.waiting: (Needs you, Asked of you) in every workspace, each (post, its channel, kind): Needs you's
 /// decision, stuck and offline, newest first; Asked of you's question and request, oldest first; the newest 50 of
 /// each.
-async fn waiting(call: &Call, me: i64) -> Result<[Vec<(i64, i64, &'static str)>; 2], ApiError> {
+pub(crate) async fn waiting(call: &Call, me: i64) -> Result<[Vec<(i64, i64, &'static str)>; 2], ApiError> {
     let db = &call.db;
     let done: std::collections::HashSet<i64> = db
         .query("SELECT message_id FROM needs_you_done WHERE member_id = $1", &[&me])
