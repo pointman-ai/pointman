@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import hmac
 import json
 import logging
 import secrets
@@ -28,7 +29,7 @@ from .. import __version__
 from ..typed import jsonout, rust
 from ..typed import stream as wire
 from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, node_streams, numbers, otel,
-               panes, person_config, terminals)
+               panes, person_config, pg, terminals)
 from .v1 import events as v1_events
 from .v1.common import decode
 from .workflow_runs import RUN_KIND     # a workflow's run step: never sent to a node twice (FLOW-37)
@@ -83,6 +84,7 @@ class Node:
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
     bound: bool = False                 # its token is bound to `machine` (node_binding.py): terminals need that
     workspace_id: int | None = None     # its token's workspace: a terminal's jobs go only to a node of the same
+    serves: frozenset[str] = frozenset()    # what the Rust core sends it itself (X-MB-Stream-Serves): not sent here
     # its node.toml (NodeSettings), the file's version and its KeepAwakeStatus, as it last said them (MB-782): each
     # message's standard JSON, None until it says it; kept per machine too (node_settings.py), for when it's offline
     settings: dict | None = None
@@ -298,6 +300,23 @@ def read(text: str):
 
 
 TERMINAL_KINDS_SQL = terminals.CORE_KINDS_SQL
+SERVES_SECONDS = 30                # X-MB-Stream-Serves is good for this long either side of its time, as X-MB-As is
+
+
+def serves(header: str | None, key: bytes, token: str, kind: str) -> frozenset[str] | None:
+    """The kinds the Rust core serves itself on this stream (MB-1075), from X-MB-Stream-Serves: `<kinds>.<unix
+    time>.<hex HMAC-SHA256>` under derive("x-mb-stream-serves/v1"), signed by board-rs. No header: none (Caddy's way
+    straight here, Rust down). None when it doesn't check or is over SERVES_SECONDS old: the handshake is refused."""
+    if header is None:
+        return frozenset()
+    kinds, _, rest = header.partition(".")
+    at, _, mac = rest.partition(".")
+    if not (at.isascii() and at.isdigit()) or abs(time.time() - int(at)) > SERVES_SECONDS:
+        return None
+    said = "\n".join(("x-mb-stream/v1", hashlib.sha256(token.encode()).hexdigest(), kind, kinds, at))
+    if not hmac.compare_digest(mac, hmac.new(key, said.encode(), hashlib.sha256).hexdigest()):
+        return None
+    return frozenset(kinds.split(",")) - {""}       # a kind this core doesn't know is never asked about: ignored
 
 
 def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int) -> tuple[str, list]:
@@ -455,7 +474,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             try:
                 last, changed = await asyncio.to_thread(settings_changed, last)
                 for member_id, kind, version in changed:
-                    nodes = [n for n in list(streams.nodes.values()) if n.send is not None and n.machine]
+                    nodes = [n for n in list(streams.nodes.values())
+                             if n.send is not None and n.machine and "pushes" not in n.serves]
                     theirs = await asyncio.to_thread(keeping, member_id, nodes)
                     frame = {"t": kind.removesuffix(".updated"), "version": version}
                     for n in nodes:
@@ -506,6 +526,11 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             return
         if streams.count(p.name) >= STREAMS_PER_TOKEN:
             await ws.close(code=4429)            # too many streams for one token
+            return
+        rusts = serves(ws.headers.get("x-mb-stream-serves"), ws.app.state.ctx.derive("x-mb-stream-serves/v1"), token,
+                       "node" if is_node(p) else "app")
+        if rusts is None:
+            await ws.close(code=4403)            # a Serves header that doesn't check: refused (403)
             return
         await ws.accept()
         conn_id = secrets.token_hex(6)
@@ -615,7 +640,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             log.info("stream: %s %s %s %d %.0f ms %s", name, method, path, status, took * 1000, core)
 
         if not is_node(p):
-            await serve_app(ws, p, hello, conn_id, send, run_call, calls, gone)
+            await serve_app(ws, p, hello, conn_id, send, run_call, calls, gone, rusts)
             return
         # a node's token speaks for one machine (node_binding.py): a hello naming another is audited,
         # and refused when enforcing
@@ -648,7 +673,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
-                    harnesses=_harnesses(hello.get("harnesses")), send=send, bound=bound, workspace_id=workspace_id)
+                    harnesses=_harnesses(hello.get("harnesses")), send=send, bound=bound, workspace_id=workspace_id,
+                    serves=rusts)
         if _settings(node, hello):
             await settings_said(node)
         streams.nodes[conn_id] = node
@@ -755,7 +781,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             /api/requests/claim does; and a cancel for any of its jobs someone cancels."""
 
             def mine() -> list[tuple[dict, wire.Frame]]:
-                if not node.kinds:
+                if not node.kinds or "jobs" in rusts:
                     return []
                 conn = db.connect(db_path)
                 try:
@@ -772,6 +798,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             def claim() -> tuple[dict, wire.Frame] | None:
                 # a terminal's jobs only for a node whose token is bound to its machine (B4)
                 kinds = [k for k in node.kinds if node.bound or not k.startswith(terminals.CORE_KINDS)]
+                if "jobs" in rusts:      # Rust claims the rest; opening a terminal or pane stays here, with its relay
+                    kinds = [k for k in kinds if k in (terminals.OPEN_KIND, panes.OPEN_KIND)]
                 if not kinds:
                     return None
                 where, args = _claim_sql(kinds, node.machine, node.workspace_id)
@@ -835,7 +863,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             it keeps of the vault until it has asked which of it is stale (POST /v1/node/vault/sync). A change before
             this starts is caught by the sync the node makes on every connect."""
             ws = node.workspace_id
-            if ws is None:
+            if ws is None or "pushes" in rusts:
                 return
             seen = changes.vault.get(ws, 0)
             while not changes.closing:
@@ -850,6 +878,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             never poll. Nothing at the welcome: the node tells its extensions itself each time its stream comes up,
             for what changed while it was away. Its workspaces are read again at each wake (WORKSPACES_RECHECK at the
             latest), and one it has joined since is a `notes` frame too: its notes are new to the node."""
+            if "pushes" in rusts:
+                return
 
             def workspaces() -> set[int]:
                 conn = db.connect(db_path)
@@ -890,6 +920,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 if text is None:
                     continue                     # text frames only
                 node.last_seen = db.now()
+                if (pg.move(db.connect(db_path)) or ("",))[0] == "moved":       # (no close needed: db.moving)
+                    await ws.close(code=1012)        # it connects again, and its handshake hears where (app.Moved)
+                    return
                 if len(text) > MAX_FRAME:
                     await send({"t": "error", "error": f"frames are at most {MAX_FRAME:,} bytes"})
                     await ws.close(code=1009)
@@ -973,7 +1006,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             except Exception:  # noqa: BLE001 - shutting down
                 log.exception("stream: closing %s's terminals and panes failed", node.name)
 
-    async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set, gone) -> None:
+    async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set, gone,
+                        rusts: frozenset[str]) -> None:
         """An app: its calls, as a node's (with its own token), and the events of its person's
         workspaces pushed from its cursor (`after`), then as they happen. Far behind: a `gap`, so it
         reloads rather than replay everything. No commands, whatever it says it takes."""
@@ -1029,6 +1063,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         log.info("stream: app %s (%s) connected as %s", app_conn.name, app_conn.version, p.name)
 
         async def push_events() -> None:
+            if "events" in rusts:       # the Rust core sends them, from the same `after`
+                return
             cursor = start if after is None else after
             while True:
                 seen = dict(changes.spaces)

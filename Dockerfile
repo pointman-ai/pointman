@@ -57,8 +57,8 @@ COPY node ./node
 RUN cd node && cargo zigbuild --release --locked --target "$(cat /target)" \
     && mkdir -p /out && cp "target/$(cat /target)/release/pointman" "/out/pointman-$(cut -d- -f1 /target)-linux"
 # the Rust core (crates/pointman-core, docs/dev/rust-core.md), which compose runs beside Python's as board-rs: it builds
-# in the kinds core takes beside extensions' commands (server/request_kinds.json)
-COPY src/messageboard/server/request_kinds.json ./src/messageboard/server/request_kinds.json
+# in the kinds core takes beside extensions' commands (server/request_kinds.json) and the board's schema (schema.sql)
+COPY src/messageboard/server/request_kinds.json src/messageboard/server/schema.sql ./src/messageboard/server/
 # its own sources again: the cook above wrote cargo-chef's skeleton (`fn main() {}`) over them, as it does for the crate
 # it cooks, and touched so cargo builds them rather than taking the skeleton's build as fresh (MB-1024)
 COPY crates/pointman-core/src ./crates/pointman-core/src

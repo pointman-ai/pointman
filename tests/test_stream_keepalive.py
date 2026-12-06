@@ -13,9 +13,9 @@ import httpx
 import pytest
 import uvicorn
 
-from messageboard.server import stream
+from messageboard.server import db, stream
 from messageboard.server.app import create_app
-from tests import stream_wire
+from tests import both_cores, stream_wire
 from tests.test_server import make_token
 from tests.test_stream import job, nodes
 
@@ -38,9 +38,16 @@ def core(tmp_path, monkeypatch):
     while not server.started:
         assert thread.is_alive() and time.monotonic() - t0 < 60, "core didn't start"
         time.sleep(0.05)
+    rust = None
+    if both_cores.CORE == "rust":       # the node's socket opens on the Rust core, which pings it as Python's server does
+        rust = both_cores.RustCore(os.environ["MB_CORE_RS_BIN"], db.postgres_url(tmp_path / "board.db"), tmp_path,
+                                   env={"MB_PYTHON_URL": f"http://127.0.0.1:{port}", "MB_STREAM_PING": str(PING)})
     with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10) as http:
-        yield {"http": http, "port": port, "node": make_token(tmp_path, "air", "agent")["Authorization"],
+        yield {"http": http, "port": int(rust.base.rsplit(":", 1)[1]) if rust else port,
+               "node": make_token(tmp_path, "air", "agent")["Authorization"],
                "james": make_token(tmp_path, "james", "admin")}
+    if rust:
+        rust.stop()
     server.should_exit = True
     thread.join(10)
 

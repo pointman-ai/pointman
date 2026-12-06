@@ -6,12 +6,14 @@
 #![allow(clippy::result_large_err)]
 
 pub mod agents;
+pub mod approvals;
 pub mod at_work;
 pub mod attention;
 pub mod auditlog;
 pub mod auth;
 pub mod bucket;
 pub mod channels;
+pub mod chanwrites;
 pub mod config;
 pub mod devices;
 pub mod docs;
@@ -21,21 +23,28 @@ pub mod extensions;
 pub mod files;
 pub mod groups;
 pub mod health;
+pub mod init;
 pub mod items;
 pub mod jobs;
 pub mod launch;
 pub mod linked;
+pub mod local;
 pub mod machines;
 pub mod me;
 pub mod members;
 pub mod panes;
+pub mod post_reads;
+pub mod post_writes;
 pub mod posts;
 pub mod projects;
 pub mod py;
 mod python;
+pub mod readstate;
 pub mod refs;
 pub mod runs;
 mod schema;
+pub mod status;
+pub mod stream;
 pub mod tasks;
 pub mod themes;
 pub mod timing;
@@ -134,6 +143,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 3: reads
     ("AgentService", "ListAgents", |c, r| Box::pin(agents::list_agents(c, r))),
     ("PaneLayoutService", "GetPaneLayout", |c, r| Box::pin(panes::get_pane_layout(c, r))),
+    ("PaneService", "ListPanes", |c, r| Box::pin(panes::list_panes(c, r))),
     ("ProjectService", "ListProjects", |c, r| Box::pin(projects::list_projects(c, r))),
     // batch 3: work
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
@@ -144,8 +154,45 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
     ("NeedsYouService", "ListNeedsYou", |c, r| Box::pin(attention::list_needs_you(c, r))),
     ("NeedsYouService", "ListAsked", |c, r| Box::pin(attention::list_asked(c, r))),
+    // batch 4: the apps' polled calls (attention.rs)
+    ("NeedsYouService", "ListNeedRecords", |c, r| Box::pin(attention::list_need_records(c, r))),
+    ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
+    // batch C2b: the channel writes, BrowseChannels and OpenDm (chanwrites.rs)
+    ("ChannelService", "BrowseChannels", |c, r| Box::pin(chanwrites::browse_channels(c, r))),
+    ("ChannelService", "CreateChannel", |c, r| Box::pin(chanwrites::create_channel(c, r))),
+    ("ChannelService", "UpdateChannel", |c, r| Box::pin(chanwrites::update_channel(c, r))),
+    ("ChannelService", "ArchiveChannel", |c, r| Box::pin(chanwrites::archive_channel(c, r))),
+    ("ChannelService", "RestoreChannel", |c, r| Box::pin(chanwrites::restore_channel(c, r))),
+    ("ChannelService", "JoinChannel", |c, r| Box::pin(chanwrites::join_channel(c, r))),
+    ("ChannelService", "LeaveChannel", |c, r| Box::pin(chanwrites::leave_channel(c, r))),
+    ("ChannelService", "MoveChannel", |c, r| Box::pin(chanwrites::move_channel(c, r))),
+    ("DmService", "OpenDm", |c, r| Box::pin(chanwrites::open_dm(c, r))),
+    // batch C2a: a channel's and a thread's reads (channels.rs, status.rs) and read states (readstate.rs)
+    ("ThreadService", "GetThread", |c, r| Box::pin(channels::get_thread(c, r))),
+    ("ChannelService", "GetChannel", |c, r| Box::pin(channels::get_channel(c, r))),
+    ("ChannelService", "ListChannelMembers", |c, r| Box::pin(channels::list_channel_members(c, r))),
+    ("ChannelPinService", "ListChannelPins", |c, r| Box::pin(channels::list_channel_pins(c, r))),
+    ("ChannelFileService", "ListChannelFiles", |c, r| Box::pin(channels::list_channel_files(c, r))),
+    ("InboxService", "ListUnreadMentions", |c, r| Box::pin(readstate::list_unread_mentions(c, r))),
+    ("ReadStateService", "UpdateInboxReadState", |c, r| Box::pin(readstate::update_inbox_read_state(c, r))),
+    ("ReadStateService", "UpdateThreadReadState", |c, r| Box::pin(readstate::update_thread_read_state(c, r))),
+    ("ReadStateService", "UpdateChannelReadState", |c, r| Box::pin(readstate::update_channel_read_state(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
+    // batch C1-a: posts' reads (post_reads.rs)
+    ("PostService", "GetPost", |c, r| Box::pin(post_reads::get_post(c, r))),
+    ("PostService", "ListPosts", |c, r| Box::pin(post_reads::list_posts(c, r))),
+    ("PostPinService", "ListPostPins", |c, r| Box::pin(post_reads::list_post_pins(c, r))),
+    // batch C1-b: posts' small writes (post_writes.rs)
+    ("ReactionService", "CreateReaction", |c, r| Box::pin(post_writes::create_reaction(c, r))),
+    ("ReactionService", "DeleteReaction", |c, r| Box::pin(post_writes::delete_reaction(c, r))),
+    ("PostService", "PinPost", |c, r| Box::pin(post_writes::pin_post(c, r))),
+    ("PostService", "UnpinPost", |c, r| Box::pin(post_writes::unpin_post(c, r))),
+    ("PostService", "DeletePost", |c, r| Box::pin(post_writes::delete_post(c, r))),
+    ("PostService", "LinkPost", |c, r| Box::pin(post_writes::link_post(c, r))),
+    ("PostService", "UnlinkPost", |c, r| Box::pin(post_writes::unlink_post(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
+    // batch 4: the apps' polled calls
+    ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -182,6 +229,27 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("call_members", &["call_id", "member_id", "joined_at"]),
     ("call_joined", &["id", "call_id", "member_id"]),
     ("approvals", &["id", "workspace_id", "person_id", "kind", "summary", "state", "expires_at", "ends_at"]),
+    // ApprovalService (approvals.rs)
+    (
+        "approvals",
+        &[
+            "machine_id",
+            "machines",
+            "asked_by",
+            "command",
+            "routes",
+            "lim",
+            "created_at",
+            "approved_at",
+            "decided_by_device",
+            "calls",
+            "lasts",
+            "asker",
+            "setup",
+            "upgrade",
+            "plan",
+        ],
+    ),
     ("vault_items", &["id", "name", "workspace_id", "created_by", "revoked_at"]),
     ("vault_access", &["item_id", "member_id"]),
     ("secrets", &["id", "item_id", "version", "status", "expires_at"]),
@@ -366,6 +434,10 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("layouts", &["member_id", "workspace_id", "version", "layout", "updated_at", "updated_by", "device_id"]),
     ("layouts", &["unclaimed"]),
     ("devices", &["share_panes"]),
+    // PaneService.ListPanes (panes.rs): pane_live is what Python's relay holds of each open pane (pane_live.py)
+    ("panes", &["id", "workspace_id", "member_id", "machine_id", "extension", "pane", "format", "title"]),
+    ("panes", &["opened_at", "closed_at", "close_reason"]),
+    ("pane_live", &["pane_id", "away", "format", "title", "at"]),
     // ProjectService.ListProjects (projects.rs)
     ("items", &["kind", "body", "outcome", "held", "owner_id", "lead_id", "parent_id", "project_id", "channel_id"]),
     ("items", &["team", "goal", "priority", "start", "target", "deadline", "why", "appetite", "hill", "labels"]),
@@ -396,6 +468,8 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("milestones", &["id", "workspace_id", "slug"]),
     // TodayService.GetToday (today.rs): pg.py adds node_streams.kinds before the Rust core starts (compose waits on it)
     ("node_streams", &["bound", "workspace_id", "kinds"]),
+    // a board moving to another core (write, auth.rs caller)
+    ("core_move", &["state", "moved_to"]),
     ("todos", &["id", "member_id", "text", "link", "position", "created_at", "done_at"]),
     ("post_pins", &["id", "member_id", "post_id", "workspace_id", "with_thread", "pinned_at"]),
     ("events", &["id", "workspace_id", "kind", "member_id", "channel_id"]),
@@ -426,9 +500,31 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("members", &["wake_machine_id", "spawned_machine_id"]),
     // LaunchService (launch.rs)
     ("events_head", &["last"]),
+    // batch C2a (channels.rs, status.rs, readstate.rs)
+    ("channel_members", &["joined_at", "left_at", "last_read"]),
+    ("channels", &["last_post_id", "item_id"]),
+    ("channel_pins", &["id", "channel_id", "url", "title", "pinned_by", "created_at"]),
+    ("channel_presence", &["channel_id", "member_id", "seen_at", "doing"]),
+    ("message_attachments", &["message_id", "asset_id", "version_id", "position"]),
+    ("agent_runs", &["id", "member_id", "channel_id", "status", "started_at", "activity", "activity_at"]),
+    ("members", &["session_id", "session_status", "machine_id"]),
+    ("items", &["channel_id", "owner_id"]),
+    ("item_people", &["item_id", "member_id", "role"]),
+    ("item_runs", &["item_id", "run_id"]),
     // workflow cards (linked.rs)
     ("workflows", &["id", "workspace_id", "name", "text", "enabled", "revision", "live_revision", "rejected_revision"]),
     ("workflow_runs", &["id", "workflow_id", "state", "started_at", "updated_at"]),
+    // batch 4: Needs you records and follows (attention.rs)
+    (
+        "needs_records",
+        &["workspace_id", "id", "source", "state", "kind", "app", "title", "msg", "progress", "members", "action"],
+    ),
+    ("needs_records", &["version", "updated_at"]),
+    ("needs_seen", &["member_id", "workspace_id", "id", "version"]),
+    ("needs_dismissed", &["member_id", "workspace_id", "id", "version"]),
+    ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
+    ("node_streams", &["bound", "machine", "token_name"]),
+    ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -446,6 +542,8 @@ pub struct Core {
     secret: Vec<u8>,
     /// What X-MB-As is signed with (auth.rs `claimed`): app.py `derive("x-mb-as/v1")`, never the secret itself.
     signs_as: Vec<u8>,
+    /// What X-MB-Stream-Serves is signed with (stream.rs): `derive("x-mb-stream-serves/v1")`.
+    signs_stream: Vec<u8>,
     /// Python's core, for what only it answers (`to_python`): MB_PYTHON_URL, else http://127.0.0.1:8787.
     python: String,
     themes: Arc<themes::Files>,
@@ -502,6 +600,10 @@ impl Call {
         let spent = self.db.spent.clone();
         let tx = Timed { c: spent.time(self.db.c.transaction()).await?, spent };
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITER_LOCK]).await?;
+        // in a statement of its own, after the lock: a write that waited while a freeze committed sees it (pg.py begin)
+        if let Some(row) = tx.query_opt("SELECT moved_to FROM core_move", &[]).await? {
+            return Err(ApiError::moving(row.get(0)));
+        }
         Ok(tx)
     }
 
@@ -675,6 +777,8 @@ fn from_text(f: &FieldDescriptor, text: &str) -> Value {
             let upper = format!("{prefix}{}", text.to_uppercase());
             if names.contains(&upper.as_str()) && !names.contains(&text) {
                 upper.into()
+            } else if let Ok(n) = text.parse::<i32>() {
+                n.into() // json_format reads digits as the enum's number, which protovalidate's defined_only checks
             } else {
                 text.into()
             }
@@ -905,7 +1009,10 @@ async fn endpoint(
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
     // a node reading its owner's Needs you (`Pointman-Reads-As: owner`) is Python's: its read is kept in the audit
-    if headers.contains_key("pointman-reads-as") && route.input == "pointman.v1.ListNeedsYouRequest" && !signed {
+    if headers.contains_key("pointman-reads-as")
+        && matches!(route.input.as_str(), "pointman.v1.ListNeedsYouRequest" | "pointman.v1.ListNeedRecordsRequest")
+        && !signed
+    {
         return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
     }
     // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
@@ -1068,7 +1175,15 @@ pub fn router(core: Arc<Core>) -> Router {
     let doors = pointman_client::doors::doors(pointman_types::pool());
     let mut r = Router::new()
         .route("/v1/_core/calls", get(|| async { axum::Json(json!({"core": "rust", "calls": calls()})) }))
-        .route("/v1/health", get(|| async { axum::Json(json!({"ok": true, "core": "rust"})) }));
+        .route("/v1/health", get(|| async { axum::Json(json!({"ok": true, "core": "rust"})) }))
+        .route("/v1/stream", {
+            let core = core.clone();
+            get(
+                move |ws: axum::extract::ws::WebSocketUpgrade,
+                      ConnectInfo(peer): ConnectInfo<SocketAddr>,
+                      h: HeaderMap| { stream::open(core.clone(), ws, peer, h) },
+            )
+        });
     // each path and method's calls: more than one when they differ only by a custom verb (`:cancel`, `:retry`)
     type Group = Vec<(Option<(String, String)>, Arc<Route>)>;
     let mut routes: BTreeMap<(String, Method), Group> = BTreeMap::new();
@@ -1208,6 +1323,7 @@ impl Core {
             pool,
             buckets: Buckets::default(),
             signs_as: derive(&secret, "x-mb-as/v1"),
+            signs_stream: derive(&secret, "x-mb-stream-serves/v1"),
             secret,
             python,
             themes,

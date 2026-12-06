@@ -55,7 +55,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from ..typed import jobparams
-from . import audit, db, names, numbers, otel, terminals
+from . import audit, db, names, numbers, otel, pane_live, terminals
 
 log = logging.getLogger("messageboard.panes")
 
@@ -305,6 +305,7 @@ def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: 
                         title = COALESCE(?, title), bytes_down = COALESCE(?, bytes_down),
                         bytes_up = COALESCE(?, bytes_up) WHERE id = ?""",
                      (t, reason, fmt, title, bytes_down, bytes_up, pid))
+        pane_live.drop(conn, pid)               # every core's copy for the Rust core goes with it
         if row["request_id"]:
             req = conn.execute("SELECT params FROM requests WHERE id = ?", (row["request_id"],)).fetchone()
             kept = {k: v for k, v in (db.loads(req["params"], {}) if req else {}).items() if k != "sealed_key"}
@@ -610,6 +611,7 @@ class Relay:
         self.lock = threading.Lock()
         self.loop: asyncio.AbstractEventLoop | None = None
         self.restored = asyncio.Event()       # what the last core left open is back (run): claims wait for it
+        self.copies = 0                       # pane_live's count: a copy that lands late never undoes a newer one
 
     def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str, token_id: int | None = None,
             extension: str = "", pane: str = "", person: str = "", direct_only: bool = False,
@@ -750,10 +752,12 @@ class Relay:
                 if fmt != VIDEO:
                     self._format_soon(p)
             p.format, p.title = out["format"], out["title"]
+            self._copy(p)
             if p.format in ("page", *DIRECT_ONLY):
                 self._filled(p)               # a page's files come as it asks for them, a direct one's frames elsewhere
         elif out["op"] == "title":
             p.title = out["title"]
+            self._copy(p)
         elif out["op"] == "direct":
             if not p.direct_only:
                 return                        # only a direct-only pane has paths of its own
@@ -840,6 +844,23 @@ class Relay:
         control = {"machine": p.machine, "extension": p.extension, "pane": f"pane_{p.id}", "by": out["by"],
                    "until": out["until"], "reason": out.get("reason")}
         self._control_soon(p.id, control)
+
+    def _copy(self, p: Live) -> None:
+        """Its away, format and title as they are now, copied for the Rust core (pane_live.py), on a thread."""
+        if self.loop is None:
+            return
+        self.copies += 1
+        args = (p.id, self.copies, p.away is not None, p.format, p.title)
+        task = asyncio.ensure_future(asyncio.to_thread(self._put_copy, *args))
+        task.add_done_callback(lambda f: f.cancelled() or f.exception() is None or log.error(
+            "pane pane_%d: copying it for the Rust core failed: %s", p.id, f.exception()))
+
+    def _put_copy(self, *args) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            pane_live.put(conn, *args)
+        finally:
+            conn.close()
 
     def _control_soon(self, pid: int, control: dict) -> None:
         if self.loop is None:
@@ -946,6 +967,7 @@ class Relay:
         for p in list(self.live.values()):
             if p.node == conn_id:
                 p.node, p.away, p.away_reason, p.direct = None, now, "node_gone", False
+                self._copy(p)
 
     def node_back(self, node) -> None:
         """A node said hello: its machine's panes that were waiting are claimed within CLAIM_SECONDS (a node
@@ -1031,6 +1053,7 @@ class Relay:
                 continue
             p.node, p.away, p.seen = node.conn_id, None, now     # its own count goes on: the apps drop any seq
                                                                  # not above the last they had (loupe, 6216 [6315])
+            self._copy(p)
             up = claim.get("up")                  # the last input seq it had: core counts on from there
             if _seq(up):
                 p.up_next = max(p.up_next, up + 1)
@@ -1098,16 +1121,21 @@ class Relay:
             def found() -> list[dict]:
                 conn = db.connect(self.db_path)
                 try:
+                    pane_live.started(conn)
                     return left_open(conn)
                 finally:
                     conn.close()
             if rows := await asyncio.to_thread(found):
                 self.restore(rows)
+                for p in list(self.live.values()):
+                    self._copy(p)             # away, each: what the Rust core reads of them too
                 log.info("%d pane(s) left open by the last core wait for their nodes", len(rows))
         except Exception:  # noqa: BLE001
             log.exception("restoring panes left open failed")
         self.restored.set()
         while not changes.closing:
+            if await db.moving(self.db_path):
+                continue
             try:
                 await self.sweep_once()
             except Exception:  # noqa: BLE001 - one bad pass mustn't stop the sweep

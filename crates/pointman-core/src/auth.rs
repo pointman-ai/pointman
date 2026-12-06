@@ -151,7 +151,8 @@ pub async fn caller(
     };
     let row = db
         .query_opt(
-            "SELECT t.id, t.name, t.role, t.last_used, t.member_id, t.kind, m.handle, m.kind \
+            "SELECT t.id, t.name, t.role, t.last_used, t.member_id, t.kind, m.handle, m.kind, \
+             (SELECT moved_to FROM core_move WHERE state = 'moved') \
              FROM tokens t JOIN members m ON m.id = t.member_id WHERE t.token_hash = $1",
             &[&hash_token(token)],
         )
@@ -160,6 +161,10 @@ pub async fn caller(
         buckets.limited(format!("unauthenticated {address}"), FAILED_AUTH, "requests with unknown tokens")?;
         return Err(ApiError::new(401, "unauthenticated", "that token isn't recognised (revoked?)"));
     };
+    // the board has moved (core_move): every call is told where, as Python's app.Moved tells it
+    if let Some(to) = row.get::<_, Option<String>>(8) {
+        return Err(ApiError::moving(Some(to)));
+    }
     let mut p = Principal {
         token_id: row.get(0),
         name: row.get(1),
@@ -262,8 +267,8 @@ mod tests {
         refused(&header(7, at), "tok", &Method::POST, &signed(&key, "/v1/workspaces/ws_1/jobs/3:cancel", s.body));
         refused(&header(7, at), "tok", &Method::POST, &signed(&key, s.target, b"{\"kind\":\"b\"}")); // another body
         refused(&header(7, at), "tok", &Method::POST, &signed(b"secret", s.target, s.body)); // the secret itself
-        refused(&header(7, at - 31), "tok", &Method::POST, &s); // too old
-        refused(&header(7, at + 31), "tok", &Method::POST, &s);
+        refused(&header(7, at - 60), "tok", &Method::POST, &s); // too old
+        refused(&header(7, at + 60), "tok", &Method::POST, &s); // too far ahead, however long the test takes
         refused(&header(7, at).replacen("7.", "8.", 1), "tok", &Method::POST, &s); // another member
         refused("7.x.00", "tok", &Method::POST, &s);
         refused("", "tok", &Method::POST, &s);

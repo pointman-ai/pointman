@@ -103,6 +103,20 @@ def connect(path: Path):
     return pg.connect(postgres_url(path))
 
 
+async def moving(path: Path) -> bool:
+    """Whether a move has the board (pg.move), having waited 5 s if so: each background pass asks first, so none sends
+    something it can't then record, to send it again every pass. Read in a thread, at most every pg.MOVE_SECONDS."""
+    import asyncio
+
+    from . import pg
+
+    # (a Connection holds no Postgres connection between statements, and close() only ends a transaction: none here)
+    if await asyncio.to_thread(lambda: pg.move(connect(path))) is None:
+        return False
+    await asyncio.sleep(5)
+    return True
+
+
 def has_board(path: Path) -> bool:
     """Postgres holds a board: its members table, with someone in it."""
     conn = connect(path)
@@ -288,6 +302,9 @@ def _migrate_data(conn) -> None:
     # everything above has written its rows; finds nothing after the first start
     from ..typed import storedrefs
     storedrefs.move(conn)
+    # every backfill above has run: the Rust core owning a board's schema refuses one without this row (init.rs). A
+    # new backfill here renames it, in both, so Rust waits for Python to have run it
+    conn.execute("INSERT INTO core_moves_done (move, at) VALUES ('migrate_data', ?) ON CONFLICT DO NOTHING", (now(),))
 
 
 def reset_id_sequence(conn, table: str) -> None:
