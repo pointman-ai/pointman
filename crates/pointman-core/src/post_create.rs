@@ -202,8 +202,7 @@ pub async fn create_post(mut call: Call, given: Value) -> Result<Value, ApiError
     let (channel, in_thread) = match &req.r#where {
         Some(Where::Channel(c)) => (visible(&call, &w, &c.id).await?, None),
         Some(Where::InThread(p)) => {
-            let (n, _) = crate::post_reads::post_row(&call, &w, &p.id).await?;
-            let ch: i64 = call.db.query_one("SELECT channel_id FROM messages WHERE id = $1", &[&n]).await?.get(0);
+            let (n, ch, _) = crate::channels::post_row(&call, &w, &p.id).await?;
             (ch, Some(n))
         }
         None => return Err(ApiError::to_python("a post with no channel or thread (Python's 422)")),
