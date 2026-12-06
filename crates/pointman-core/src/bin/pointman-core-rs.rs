@@ -35,11 +35,13 @@ async fn main() -> anyhow::Result<()> {
     let core = pointman_core::Core::connect(&url, pool, &themes).await?;
     let listener = tokio::net::TcpListener::bind(listen.as_deref().unwrap_or("127.0.0.1:8788")).await?;
     println!("listening http://{}", listener.local_addr()?);
+    let feed = core.feed.clone();
     let app = pointman_core::router(core).into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
+        .with_graceful_shutdown(async move {
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
             tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+            feed.close(); // long polls answer now, rather than holding the shutdown up to 55 s
         })
         .await?;
     Ok(())

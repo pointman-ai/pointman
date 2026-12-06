@@ -2,11 +2,14 @@
 are left out with the cursor moving past them (`except`), and kinds that can wait gather into one page every
 few seconds (`batch`) while a post still answers at once."""
 
+import pytest
 import threading
 import time
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
+
+pytestmark = pytest.mark.both_cores     # ListEvents: the Rust core answers it too (events.rs)
 
 E = "/v1/workspaces/ws_1/events"
 

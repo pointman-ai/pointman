@@ -18,7 +18,10 @@ pub mod devices;
 pub mod docs;
 pub mod engage;
 pub mod error;
+pub mod event_nodes;
+pub mod events;
 pub mod extensions;
+pub mod feed;
 pub mod files;
 pub mod groups;
 pub mod health;
@@ -167,6 +170,7 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
+    ("EventService", "ListEvents", |c, r| Box::pin(events::list_events(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -497,6 +501,14 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
     ("node_streams", &["bound", "machine", "token_name"]),
     ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
+    // EventService.ListEvents (events.rs)
+    ("events", &["at", "subject"]),
+    ("devices", &["member_id", "token_id", "share_panes"]),
+    // node.updated's node (event_nodes.rs)
+    ("machine_keys", &["opens"]),
+    ("machine_sessions", &["name", "member_id", "seen_at", "ram_mb", "procs", "top", "scratch_mb", "scratch_partial"]),
+    ("resident_sessions", &["state_since"]),
+    ("node_settings", &["workspace_id", "machine_id", "settings", "version", "awake"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -521,6 +533,8 @@ pub struct Core {
     themes: Arc<themes::Files>,
     /// The bucket MB_STORAGE=s3 names, when its keys are set too: big files' stream links are signed here.
     pub bucket: Option<bucket::Bucket>,
+    /// What Postgres NOTIFYs, for whatever waits on it (feed.rs): ListEvents' long polls.
+    pub feed: Arc<feed::Feed>,
 }
 
 /// One call's database connection and caller, with what every implementation does to its request and answer.
@@ -1296,6 +1310,9 @@ impl Core {
             python,
             themes,
             bucket: bucket::Bucket::from_env(),
+            feed: feed::Feed::start(
+                std::env::var("MB_DATABASE_LISTEN_URL").ok().filter(|u| !u.is_empty()).unwrap_or(database_url.into()),
+            ),
         }))
     }
 
