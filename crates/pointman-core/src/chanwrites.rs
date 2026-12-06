@@ -32,6 +32,19 @@ fn at_most(found: &mut Vec<(String, String)>, at: &str, s: Option<&str>, most: u
     }
 }
 
+/// An ItemRef given by name, looked up before the call runs as refs.py `resolve` does (404 when nothing has it, 422
+/// for an id beside it that isn't its own): its item. One by id alone waits for the call (conversations.py `task`).
+async fn named_item(
+    call: &Call,
+    w: &Workspace,
+    r: Option<&pointman_types::pb::ItemRef>,
+) -> Result<Option<i64>, ApiError> {
+    match r {
+        Some(i) if !i.name.is_empty() => Ok(Some(item_of(call, w, "item", i).await?)),
+        _ => Ok(None),
+    }
+}
+
 /// A required ChannelRef's rules at `at`: given, its id of its shape.
 fn required(found: &mut Vec<(String, String)>, given: &Value, at: &str, r: &pointman_types::pb::ChannelRef) {
     if given.get(at).is_none() {
@@ -237,6 +250,7 @@ pub async fn create_channel(mut call: Call, given: Value) -> Result<Value, ApiEr
     at_most(&mut found, "request_id", req.request_id.as_deref(), 200);
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
+    let named = named_item(&call, &w, req.item.as_option()).await?;
     if strip(&req.name).is_empty() {
         // models.py NewChannel's own check, as v1bits.py `checked` words a model-wide error
         return Err(ApiError::new(422, "invalid_request", "invalid"));
@@ -244,9 +258,10 @@ pub async fn create_channel(mut call: Call, given: Value) -> Result<Value, ApiEr
     if w.role == "guest" {
         return Err(ApiError::forbidden("guests can't make channels"));
     }
-    let item = match req.item.as_option() {
-        Some(i) => Some(item_of(&call, &w, "item", i).await?),
-        None => None,
+    let item = match (named, req.item.as_option()) {
+        (Some(n), _) => Some(n),
+        (None, Some(i)) => Some(item_of(&call, &w, "item", i).await?),
+        (None, None) => None,
     };
     // made once per request_id (conversations.py `once`): a retry within a day gets the first answer
     let me = call.p.member_id;
@@ -343,6 +358,7 @@ pub async fn update_channel(mut call: Call, given: Value) -> Result<Value, ApiEr
     }
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
+    let named_as = named_item(&call, &w, req.item.as_option()).await?;
     let mut paths: Vec<String> = req.update_mask.as_option().map(|m| m.paths.clone()).unwrap_or_default();
     if paths.is_empty() {
         let given = [("name", req.name.is_some()), ("topic", req.topic.is_some()), ("item", req.item.is_set())];
@@ -371,9 +387,10 @@ pub async fn update_channel(mut call: Call, given: Value) -> Result<Value, ApiEr
             "only whoever made a channel, or the workspace's owners and admins, change it",
         ));
     }
-    let item = match req.item.as_option().filter(|_| named("item")) {
-        Some(i) => Some(item_of(&call, &w, "item", i).await?),
-        None => None,
+    let item = match (named_as, req.item.as_option().filter(|_| named("item"))) {
+        (_, None) => None,
+        (Some(n), Some(_)) => Some(n),
+        (None, Some(i)) => Some(item_of(&call, &w, "item", i).await?),
     };
     let p = call.p.clone();
     let tx = call.write().await?;

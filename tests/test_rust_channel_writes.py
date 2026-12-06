@@ -83,7 +83,8 @@ def test_create_and_update_a_channel_on_both_cores(env):  # noqa: F811
     for who, payload, status in ((james, {"name": "   "}, 422), (james, {"name": "mem_5"}, 400),
                                  (james, {"name": "x" * 201}, 422), (james, {"name": "x", "topic": "t" * 501}, 422),
                                  (james, {"name": "x", "item": {"name": "NOPE-9"}}, 404),
-                                 (env["scene"], {"name": "Guest's"}, 403)):
+                                 (env["scene"], {"name": "Guest's"}, 403),
+                                 (env["scene"], {"name": "x", "item": {"name": "NOPE-9"}}, 404)):
         assert both(c, who, "POST", f"{W}/channels", json=payload).status_code == status, payload
     # a first post is Python's
     r = c.post(f"{W}/channels", headers=james, json={"name": "With a post", "blocks": [{"text": {"markdown": "Hi"}}]})
@@ -105,7 +106,8 @@ def test_create_and_update_a_channel_on_both_cores(env):  # noqa: F811
             (james, f"{W}/channels/{ida}", {"name": "x", "updateMask": "name,folded"}, 422),
             (james, f"{W}/channels/{ida}", {"name": "user_9"}, 400),
             (james, f"{W}/channels/{ida}", {"item": {"name": "NOPE-9"}}, 404),
-            (james, f"{W}/channels/ch_999999", {"name": "x"}, 404)):
+            (james, f"{W}/channels/ch_999999", {"name": "x"}, 404),
+            (editor, f"{W}/channels/{ida}", {"item": {"name": "NOPE-9"}}, 404)):
         assert both(c, who, "PATCH", path, json=payload).status_code == status, (path, payload)
     ok(rust(c, james, "POST", f"{W}/channels/{ida}:archive", json={}))
     assert both(c, james, "PATCH", f"{W}/channels/{ida}", json={"name": "Late"}).status_code == 409
