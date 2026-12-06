@@ -6,6 +6,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod agents;
+pub mod approvals;
 pub mod at_work;
 pub mod attention;
 pub mod auditlog;
@@ -149,6 +150,8 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
     ("LaunchService", "GetLaunch", launch::get_launch),
+    // batch 4: the apps' polled calls
+    ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
 ];
 
 /// The tables and columns the calls above read and write: checked at start, since core keeps no schema version.
@@ -185,6 +188,27 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("call_members", &["call_id", "member_id", "joined_at"]),
     ("call_joined", &["id", "call_id", "member_id"]),
     ("approvals", &["id", "workspace_id", "person_id", "kind", "summary", "state", "expires_at", "ends_at"]),
+    // ApprovalService (approvals.rs)
+    (
+        "approvals",
+        &[
+            "machine_id",
+            "machines",
+            "asked_by",
+            "command",
+            "routes",
+            "lim",
+            "created_at",
+            "approved_at",
+            "decided_by_device",
+            "calls",
+            "lasts",
+            "asker",
+            "setup",
+            "upgrade",
+            "plan",
+        ],
+    ),
     ("vault_items", &["id", "name", "workspace_id", "created_by", "revoked_at"]),
     ("vault_access", &["item_id", "member_id"]),
     ("secrets", &["id", "item_id", "version", "status", "expires_at"]),
@@ -689,6 +713,8 @@ fn from_text(f: &FieldDescriptor, text: &str) -> Value {
             let upper = format!("{prefix}{}", text.to_uppercase());
             if names.contains(&upper.as_str()) && !names.contains(&text) {
                 upper.into()
+            } else if let Ok(n) = text.parse::<i32>() {
+                n.into() // json_format reads digits as the enum's number, which protovalidate's defined_only checks
             } else {
                 text.into()
             }
