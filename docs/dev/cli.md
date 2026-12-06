@@ -1039,6 +1039,7 @@ For whoever runs the server. These run where core is: inside its container on th
 | Command | What it does |
 |---|---|
 | `pointman core serve [--port 8787] [--data D] [--keep-awake]` | Runs core |
+| `pointman core move freeze\|moved <url>\|unfreeze\|status` | A board moving to another core: `freeze` answers reads and refuses every write transaction (409 `moving`); `moved` answers every call 410 with `X-MB-Moved-To`, which nodes and the apps follow; `unfreeze` undoes either |
 | `pointman core backup [--keep 60]` | Copies core's database dumps into the bucket (cron, every 6 hours; 60 is 15 days) |
 | `pointman core storage stats\|verify\|push-s3 [--jobs 8]` | Blob storage: totals, a check that every blob is there, or a copy of local blobs to S3 |
 | `pointman core setup-local [--root DIR] [--port 8787]` | One-time setup for a board on this Mac: a token, agent.toml and the next steps |

@@ -430,6 +430,8 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("milestones", &["id", "workspace_id", "slug"]),
     // TodayService.GetToday (today.rs): pg.py adds node_streams.kinds before the Rust core starts (compose waits on it)
     ("node_streams", &["bound", "workspace_id", "kinds"]),
+    // a board moving to another core (write, auth.rs caller)
+    ("core_move", &["state", "moved_to"]),
     ("todos", &["id", "member_id", "text", "link", "position", "created_at", "done_at"]),
     ("post_pins", &["id", "member_id", "post_id", "workspace_id", "with_thread", "pinned_at"]),
     ("events", &["id", "workspace_id", "kind", "member_id", "channel_id"]),
@@ -549,6 +551,10 @@ impl Call {
         let spent = self.db.spent.clone();
         let tx = Timed { c: spent.time(self.db.c.transaction()).await?, spent };
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITER_LOCK]).await?;
+        // in a statement of its own, after the lock: a write that waited while a freeze committed sees it (pg.py begin)
+        if let Some(row) = tx.query_opt("SELECT moved_to FROM core_move", &[]).await? {
+            return Err(ApiError::moving(row.get(0)));
+        }
         Ok(tx)
     }
 

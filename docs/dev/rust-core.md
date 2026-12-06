@@ -81,6 +81,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 
 ## Not the same yet
 
+- A moved board (core_move, `pointman core move`): Python answers every request 410 with where it went; Rust, every
+  call whose token it knows (a call with none, or an unknown one, is Rust's 401). A write's refusal while moving is
+  the same in both (409 `moving`), read under the writer lock. Rust reads `core_move` in every call's token lookup;
+  Python's `pg.move` keeps what it read for 5 s, so Rust answers 410 up to 5 s sooner.
+
 - Which nodes are on the stream, and the harnesses each has, are in Python's memory; Python copies them to
   `node_streams` (server/node_streams.py) for Rust, each row under its core's id (`MB_CORE_ID`). A cell provisioned
   before that id existed keeps its hostname as its id, so its old rows stay until it's provisioned again: clear them

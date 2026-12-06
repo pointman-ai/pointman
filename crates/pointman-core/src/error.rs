@@ -24,6 +24,24 @@ impl ApiError {
     pub fn forbidden(message: impl Into<String>) -> Self {
         Self::new(403, "forbidden", message)
     }
+    /// What a call gets while the board moves (core_move, pg.py `refused`): 409 moving, or once it has moved, 410
+    /// moved and where to (X-MB-Moved-To), which nodes and the apps follow with the same token.
+    pub fn moving(moved_to: Option<String>) -> Self {
+        let Some(to) = moved_to else {
+            let mut e = Self::new(
+                409,
+                "moving",
+                "the board is moving to another core, so nothing can change until it's there: try again in a few \
+                 minutes",
+            );
+            e.headers.push(("retry-after", "60".into()));
+            return e;
+        };
+        let mut e = Self::new(410, "moved", format!("the board moved to {to}"));
+        e.more.insert("movedTo".into(), to.clone().into());
+        e.headers.push(("x-mb-moved-to", to));
+        e
+    }
     /// Not this core's to answer: Python's core answers the request instead, as it came (lib.rs `to_python`).
     /// `what`: the case, for the log line that counts them. Only before this core has written anything.
     pub fn to_python(what: &str) -> Self {
