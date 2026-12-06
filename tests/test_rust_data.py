@@ -61,9 +61,9 @@ def test_a_board_on_its_own_postgres_survives_a_killed_core_and_stops_with_it():
     env.pop("MB_SECRET", None)
     env.pop("MB_DATABASE_URL", None)
 
-    def start() -> tuple[subprocess.Popen, str]:
+    def start(machine: str = "box1") -> tuple[subprocess.Popen, str]:
         p = subprocess.Popen([os.environ["MB_CORE_RS_BIN"], "--data", str(data), "--listen", "127.0.0.1:0",
-                              "--node-token", "box1"], stdout=subprocess.PIPE, text=True, env=env, cwd=Path(__file__).parent.parent)
+                              "--node-token", machine], stdout=subprocess.PIPE, text=True, env=env, cwd=Path(__file__).parent.parent)
         line = p.stdout.readline()
         assert line.startswith("listening "), (line, p.wait(10))
         return p, line.split()[1]
@@ -149,6 +149,16 @@ def test_a_board_on_its_own_postgres_survives_a_killed_core_and_stops_with_it():
         finally:
             c.close()
         pg.close_pools()
+
+        # a file whose token the board never kept (a first start stopped before its commit) is made again
+        rust.send_signal(signal.SIGTERM)
+        rust.wait(30)
+        (data / "node-token").write_text("mb_never_kept")
+        rust, base = start("box2")
+        made = (data / "node-token").read_text()
+        assert made != "mb_never_kept" and stat.S_IMODE((data / "node-token").stat().st_mode) == 0o600
+        me = httpx.get(f"{base}/v1/me", headers={"Authorization": f"Bearer {made}"})
+        assert me.status_code == 200 and "box2" in me.text, me.text
         second = postmaster(data)
     finally:
         rust.send_signal(signal.SIGTERM)
