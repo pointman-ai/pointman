@@ -8,12 +8,13 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
+use crate::channels::post_row;
 use crate::engage::{by_ref, task_rules};
 use crate::error::ApiError;
 use crate::extensions::truthy;
 use crate::linked::linked;
 use crate::machines::audit;
-use crate::post_reads::{pins_out, post_row, PINS_SEEN};
+use crate::post_reads::{pins_out, PINS_SEEN};
 use crate::posts::render;
 use crate::today::py_space;
 use crate::workspace::{decode, invalid, not_found, pattern, rules, Workspace};
@@ -72,7 +73,7 @@ pub async fn create_reaction(mut call: Call, given: Value) -> Result<Value, ApiE
     }
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
-    let (id, _) = post_row(&call, &w, &req.post.id).await?;
+    let (id, _, _) = post_row(&call, &w, &req.post.id).await?;
     let emoji = emoji_of(&req.emoji)?.to_string();
     let me = call.p.member_id;
     let tx = call.write().await?;
@@ -115,7 +116,7 @@ pub async fn delete_reaction(mut call: Call, given: Value) -> Result<Value, ApiE
     }
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
-    let (id, _) = post_row(&call, &w, &req.post.id).await?;
+    let (id, _, _) = post_row(&call, &w, &req.post.id).await?;
     let emoji = req.emoji.trim_matches(py_space).to_string();
     let me = call.p.member_id;
     let tx = call.write().await?;
@@ -133,7 +134,7 @@ pub async fn pin_post(mut call: Call, given: Value) -> Result<Value, ApiError> {
     post_rule(&mut found, req.post.as_option());
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
-    let (id, _) = post_row(&call, &w, &req.post.id).await?;
+    let (id, _, _) = post_row(&call, &w, &req.post.id).await?;
     let (me, ws) = (call.p.member_id, w.id);
     let tx = call.write().await?;
     tx.execute(
@@ -180,7 +181,7 @@ pub async fn delete_post(mut call: Call, given: Value) -> Result<Value, ApiError
     }
     invalid(found)?;
     let w: Workspace = call.workspace(&req.workspace).await?;
-    let (id, _) = post_row(&call, &w, req.post.as_option().map_or("", |p| p.id.as_str())).await?;
+    let (id, _, _) = post_row(&call, &w, req.post.as_option().map_or("", |p| p.id.as_str())).await?;
     let runs = "SELECT id FROM agent_runs WHERE trigger_message_id = $1";
     if call.db.query_opt(&format!("SELECT 1 FROM run_logs WHERE run_id IN ({runs}) LIMIT 1"), &[&id]).await?.is_some() {
         return Err(ApiError::to_python("a deleted post's runs' logs, whose bytes Python drops at once"));
@@ -356,7 +357,7 @@ async fn relink(mut call: Call, given: Value, link: bool) -> Result<Value, ApiEr
     }
     invalid(found)?;
     let w = call.workspace(&ws_ref).await?;
-    let (id, _) = post_row(&call, &w, &post.id).await?;
+    let (id, _, _) = post_row(&call, &w, &post.id).await?;
     let item = task_of(&call, &w, &task).await?;
     let p = call.p.clone();
     let tx = call.write().await?;

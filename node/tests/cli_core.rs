@@ -208,6 +208,7 @@ fn cores_own_commands_say_where_they_run() {
         (&["core", "token", "revoke", "iphone"], "core token"),
         (&["core", "token", "device", "iPhone"], "core token"),
         (&["core", "token", "keep"], "core token"),
+        (&["core", "move", "to", "loft"], "core move"),
         (&["pair", "--name", "phone"], "pair"),
         (&["launchd", "install"], "launchd"),
     ] {

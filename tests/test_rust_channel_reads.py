@@ -191,3 +191,32 @@ def test_read_states_on_both_cores(env):  # noqa: F811
             (env["mac"], f"{W}/inbox/readState", {"through": {"id": newest}}, 403)):
         r = both(c, who, "PATCH", path, json=body)
         assert r.status_code == status, (path, body, r.text)
+
+
+@pytest.mark.both_cores
+def test_read_marks_answer_while_the_board_moves(env):  # noqa: F811
+    """A read mark is one UPDATE outside a transaction, which pg.py's WHILE_MOVING lets through a freeze (#402): the
+    Rust core's too (MB-1088), so marking something read never shows an app an error while a board moves."""
+    from tests.test_core_move import NAME, move
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    made = board(env)
+    ch = made["channel"]
+    me = one(env, "SELECT id FROM members WHERE handle = 'james'")
+    ok(c.post(f"{W}/follows", headers=scene, json={"post": {"id": made["reply"]}}), 201)
+    sql(env, f"UPDATE channel_members SET last_read = 0 WHERE member_id = {me} AND channel_id = {ch[3:]}")
+    sql(env, "UPDATE thread_follows SET last_read_id = 0 WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')")
+    oldest = same(c, james, f"{W}/inbox")["items"][-1]["post"]["id"]
+    move(env["data"], "freeze")
+    try:
+        assert c.patch("/v1/me", json=NAME, headers=james).status_code == 409        # a write is refused
+        ok(both(c, james, "PATCH", f"{W}/channels/{ch}/readState", json={"readThrough": {"id": made["rich"]}}))
+        assert one(env, f"SELECT last_read FROM channel_members WHERE member_id = {me} AND channel_id = {ch[3:]}") == \
+            int(made["rich"][5:])
+        ok(both(c, scene, "PATCH", f"{W}/threads/{made['reply']}/readState", json={}))
+        assert one(env, "SELECT last_read_id FROM thread_follows WHERE member_id = "
+                        "(SELECT id FROM members WHERE handle = 'scene')") > 0
+        seen = ok(both(c, james, "PATCH", f"{W}/inbox/readState", json={"through": {"id": oldest}}))["readState"]
+        assert seen["through"]["id"] == oldest, seen
+    finally:
+        move(env["data"], "unfreeze")

@@ -1376,6 +1376,7 @@ mod tests {
             name: "files-e2e".into(),
             machine: "files-e2e".into(),
             tls: None,
+            config: None,
         };
         let (orders, _orders) = tokio::sync::mpsc::unbounded_channel();
         let (stop, shutdown) = tokio::sync::watch::channel(false);
