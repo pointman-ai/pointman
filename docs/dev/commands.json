@@ -1554,6 +1554,9 @@
     "projects apply",
     "projects check",
     "workflows edit",
-    "traces backfill"
+    "traces backfill",
+    "up",
+    "down",
+    "core run"
   ]
 }
