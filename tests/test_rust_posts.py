@@ -2,9 +2,14 @@
 gives is checked against Python's for the same request on the same database, status and JSON, for a person, agents
 and a node: a channel's posts and a thread's, both orders and their pages, one post, your pins, and the refusals."""
 
+from pathlib import Path
+
 import pytest
 
-from tests.test_board import env  # noqa: F401  (a fixture)
+from messageboard.typed import rust
+from tests import both_cores
+from tests.test_board import call, channel_posts, env  # noqa: F401  (a fixture)
+from tests.test_rust_forward import placed
 from tests.test_rust_attention import W, board, ok, post
 from tests.test_rust_work_reads import same
 
@@ -90,3 +95,41 @@ def test_your_pins_on_both_cores(env):  # noqa: F811
     same(c, james, "pins", limit=2, after=page["page"]["next"])
     for params in ({"limit": 0}, {"limit": 201}, {"after": "post_1"}, {"after": "pin_x"}):
         assert "error" in same(c, james, "pins", **params), params
+
+
+def forwarded(env, tmp_path, monkeypatch) -> list:
+    """With the Rust core, agents' tool calls go to it as rust-calls' post, pin and reaction lines say (typed/rust.py):
+    what each `send` gave back, None for one it didn't answer."""
+    sent: list = []
+    if both_cores.CORE != "rust":
+        return sent
+    env["client"].get(f"{W}/pins", headers=env["james"])     # (starts the Rust core)
+    (core,) = both_cores.LIVE.values()
+    lines = (Path(__file__).parents[1] / "deploy/caddy/rust-calls").read_text().splitlines(True)
+    calls = tmp_path / "rust-calls"
+    calls.write_text("".join(x for x in lines if any(k in x for k in ("/posts", "/pins", "/reactions"))))
+    monkeypatch.setenv("MB_RUST_URL", core.base)
+    monkeypatch.setenv("MB_RUST_CALLS", str(calls))
+    monkeypatch.setattr(rust, "_client", None)
+    send = rust.send
+
+    async def spied(*a, **k):
+        sent.append(out := await send(*a, **k))
+        return out
+    monkeypatch.setattr(rust, "send", spied)
+    return sent
+
+
+def test_an_agents_post_reads_through_its_tools_on_both_cores(env, tmp_path, monkeypatch):  # noqa: F811
+    c, run = env["client"], placed(env)
+    ch = next(x for x in ok(c.get(f"{W}/channels", headers=env["james"]))["channels"] if x.get("name") == "Cut")["id"]
+    first = channel_posts(c, env["james"], ch)[0]["id"]
+    sent = forwarded(env, tmp_path, monkeypatch)
+    text, err = call(c, run, "list_posts", channel=ch)
+    assert not err and "cut it" in text, text
+    text, err = call(c, run, "get_post", post=first)
+    assert not err and first in text, text
+    text, err = call(c, run, "list_post_pins")
+    assert not err, text
+    if both_cores.CORE == "rust":
+        assert len(sent) == 3 and None not in sent, sent      # each one Rust's
