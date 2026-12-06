@@ -34,6 +34,7 @@ pub mod me;
 pub mod members;
 pub mod panes;
 pub mod post_reads;
+pub mod post_writes;
 pub mod posts;
 pub mod projects;
 pub mod py;
@@ -181,6 +182,12 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("PostService", "GetPost", |c, r| Box::pin(post_reads::get_post(c, r))),
     ("PostService", "ListPosts", |c, r| Box::pin(post_reads::list_posts(c, r))),
     ("PostPinService", "ListPostPins", |c, r| Box::pin(post_reads::list_post_pins(c, r))),
+    // batch C1-b: posts' small writes (post_writes.rs)
+    ("ReactionService", "CreateReaction", |c, r| Box::pin(post_writes::create_reaction(c, r))),
+    ("ReactionService", "DeleteReaction", |c, r| Box::pin(post_writes::delete_reaction(c, r))),
+    ("PostService", "PinPost", |c, r| Box::pin(post_writes::pin_post(c, r))),
+    ("PostService", "UnpinPost", |c, r| Box::pin(post_writes::unpin_post(c, r))),
+    ("PostService", "DeletePost", |c, r| Box::pin(post_writes::delete_post(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
