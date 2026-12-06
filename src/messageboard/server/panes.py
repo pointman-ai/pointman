@@ -1108,6 +1108,8 @@ class Relay:
             log.exception("restoring panes left open failed")
         self.restored.set()
         while not changes.closing:
+            if await db.moving(self.db_path):
+                continue
             try:
                 await self.sweep_once()
             except Exception:  # noqa: BLE001 - one bad pass mustn't stop the sweep

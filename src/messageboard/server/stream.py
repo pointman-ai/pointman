@@ -29,7 +29,7 @@ from .. import __version__
 from ..typed import jsonout, rust
 from ..typed import stream as wire
 from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, node_streams, numbers, otel,
-               panes, person_config, terminals)
+               panes, person_config, pg, terminals)
 from .v1 import events as v1_events
 from .v1.common import decode
 from .workflow_runs import RUN_KIND     # a workflow's run step: never sent to a node twice (FLOW-37)
@@ -920,6 +920,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 if text is None:
                     continue                     # text frames only
                 node.last_seen = db.now()
+                if (pg.move(db.connect(db_path)) or ("",))[0] == "moved":
+                    await ws.close(code=1012)        # it connects again, and its handshake hears where (app.Moved)
+                    return
                 if len(text) > MAX_FRAME:
                     await send({"t": "error", "error": f"frames are at most {MAX_FRAME:,} bytes"})
                     await ws.close(code=1009)

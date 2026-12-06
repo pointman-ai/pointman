@@ -281,6 +281,9 @@ class Connection:
                 self._locked = time.perf_counter()
                 if self._locked - asked >= SLOW_LOCK:
                     log.warning("writer lock: %s waited %d ms", _caller(), (self._locked - asked) * 1000)
+                # in a statement of its own, after the lock: a write that waited while a freeze committed sees it
+                if row := _timed(raw.execute, "SELECT state, moved_to FROM core_move").fetchone():
+                    raise refused(*row)
             else:
                 _timed(raw.execute, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         except BaseException:
@@ -371,6 +374,52 @@ def _timed(call, *args):
 
 def connect(url: str) -> Connection:
     return Connection(url)
+
+
+# ---------------------------------------------------------------- a board moving to another core (core_move)
+
+
+MOVE_SECONDS = 5.0      # how long a core goes by what it last read of core_move (move())
+_moves: dict[str, tuple[float, tuple | None]] = {}      # what it read, and when, by database
+
+
+def move(conn) -> tuple | None:
+    """The board's move: ('moving', None), ('moved', the core that has it now), or None as usual. Read at most every
+    MOVE_SECONDS, for every call's answer (app.Moved) and background passes (which wait while there's one). A write
+    transaction reads it itself, under the writer lock (begin)."""
+    at, row = _moves.get(conn.url, (float("-inf"), None))
+    if time.monotonic() - at >= MOVE_SECONDS:
+        row = conn.execute("SELECT state, moved_to FROM core_move").fetchone()
+        _moves[conn.url] = (time.monotonic(), row and tuple(row))
+    return row and tuple(row)
+
+
+def refused(state: str, moved_to: str | None):
+    """What a write gets while the board moves: 409 moving (try again later), or 410 moved, saying where."""
+    from .v1.common import ApiError
+
+    if state == "moved":
+        return ApiError(410, "moved", f"the board moved to {moved_to}", {"X-MB-Moved-To": moved_to},
+                        {"movedTo": moved_to})
+    return ApiError(409, "moving", "the board is moving to another core, so nothing can change until it's there: "
+                    "try again in a few minutes", {"Retry-After": "60"})
+
+
+def set_move(conn, state: str | None, moved_to: str | None = None) -> None:
+    """`pointman core move`: freeze ('moving'), moved (to `moved_to`), or back as usual (None). Under the writer lock,
+    so a write already in its transaction commits first, and every one after it reads the new state."""
+    raw = conn._pool.get()
+    try:
+        raw.execute("BEGIN")
+        raw.execute(f"SELECT pg_advisory_xact_lock({WRITER_LOCK})")
+        raw.execute("DELETE FROM core_move")
+        if state:
+            raw.execute("INSERT INTO core_move (id, state, moved_to, at) VALUES (1, %s, %s, %s)",
+                        (state, moved_to, time.time()))
+        raw.execute("COMMIT")
+    finally:
+        conn._pool.put(raw)
+    _moves.pop(conn.url, None)
 
 
 # ---------------------------------------------------------------- the change feed

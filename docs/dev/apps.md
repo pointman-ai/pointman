@@ -707,7 +707,7 @@ simulator against the script, a screenshot a step.
 
 | Trigger | What happens |
 |---|---|
-| Any response carries `X-MB-Moved-To: <url>` (an old address's Caddy sends it) | `.boardMoved` → `follow(to:)` tries `GET /api/me` there with the same token; if accepted, saves the new URL and shows "Moved to …". If not: "Pair again from Settings". |
+| Any response carries `X-MB-Moved-To: <url>` (a moved core, or an old address's Caddy, sends it) | `.boardMoved` → `follow(to:)` tries `GET /api/me` there with the same token; if accepted, saves the new URL and shows "Moved to …". If not: "Pair again from Settings". |
 | Launch with a saved `*.local` address | `preferFallback()` moves to `MBFallbackServer` without waiting for the local address to fail |
 | `refreshBoard` fails with `cannotFindHost`, `cannotConnectToHost`, `timedOut`, `dnsLookupFailed` or `networkConnectionLost` | `tryFallback(after:)` tries `MBFallbackServer` quietly, once per launch |
 

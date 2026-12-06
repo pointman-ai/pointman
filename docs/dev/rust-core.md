@@ -59,6 +59,10 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
 
 ## Not the same yet
 
+- A moved board (core_move, `pointman core move`): Python answers every request 410 with where it went; Rust, every
+  call whose token it knows (a call with none, or an unknown one, is Rust's 401). A write's refusal while moving is
+  the same in both (409 `moving`), read under the writer lock.
+
 - Which nodes are on the stream, and the harnesses each has, are in Python's memory; Python copies them to
   `node_streams` (server/node_streams.py) for Rust, each row under its core's id (`MB_CORE_ID`). A cell provisioned
   before that id existed keeps its hostname as its id, so its old rows stay until it's provisioned again: clear them
