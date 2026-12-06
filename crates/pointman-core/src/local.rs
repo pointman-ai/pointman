@@ -1,6 +1,7 @@
 //! `--data <folder>`: a board on this machine alone. The folder (0700) holds its signing secret, its Postgres (a child
 //! of this core, initdb'd with C collation, on a socket in the folder and no port) and its files (blobs/, as Python's
-//! LocalStorage). `database-url` there names the board's database, for a Python core beside it.
+//! LocalStorage). `database-url` there names the board's database, for a Python core beside it. `node-token` there
+//! (0600, `--node-token <machine>`) is the token its node signs in with, made once on the board's first start.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -99,15 +100,76 @@ impl Drop for Postgres {
 
 /// `secret` (0600), made as Python's app.py load_secret makes one: 32 random bytes in hex.
 fn secret(data: &Path) -> anyhow::Result<()> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
     let path = data.join("secret");
     if !path.exists() {
-        let mut bytes = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
-        std::io::Write::write_all(&mut f, hex::encode(bytes).as_bytes())?;
+        private_file(&path, &hex::encode(random::<32>()?))?;
     }
+    Ok(())
+}
+
+/// `--node-token <machine>`: the node's machine and its token, made as machines.add makes them (POST /v1/me/nodes):
+/// the machine's own robot member, an agent in workspace 1, a daemon token bound to the machine from the start, the
+/// machine its owner's. The token goes into `node-token` (0600), and only its hash into the board. Made once: with
+/// the file there, or a machine, member or token of that name on the board, nothing changes.
+pub async fn node_token(db: &mut tokio_postgres::Client, data: &Path, machine: &str) -> anyhow::Result<()> {
+    use base64::Engine;
+    let name_ok = (1..=32).contains(&machine.len())
+        && machine.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && !machine.eq_ignore_ascii_case("all");
+    anyhow::ensure!(name_ok, "--node-token: a machine's name is letters, digits, - and _ (up to 32), and not `all`");
+    let path = data.join("node-token");
+    if path.exists() {
+        return Ok(());
+    }
+    let tx = db.transaction().await?;
+    tx.execute("SELECT pg_advisory_xact_lock($1)", &[&crate::WRITER_LOCK]).await?;
+    let taken = "SELECT EXISTS (SELECT 1 FROM machines WHERE lower(name) = lower($1)) \
+                 OR EXISTS (SELECT 1 FROM members WHERE handle = lower($1)) \
+                 OR EXISTS (SELECT 1 FROM tokens WHERE lower(name) = lower($1))";
+    if tx.query_one(taken, &[&machine]).await?.get::<_, bool>(0) {
+        eprintln!("--node-token: the board has a machine called {machine} already, so no token is made");
+        return Ok(());
+    }
+    // secrets.token_urlsafe(24) after mb_, as machines.add makes one
+    let token = format!("mb_{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random::<24>()?));
+    let made = tx
+        .execute(
+            "WITH n AS (INSERT INTO members (handle, name, kind, description, created_at) \
+             VALUES (lower($1), $1, 'robot', 'The node on ' || $1 || ', made with its local board', mb_now()) RETURNING id), \
+             w AS (INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) \
+             SELECT 1, id, 'agent', mb_now() FROM n), \
+             t AS (INSERT INTO tokens (name, role, token_hash, member_id, created_at, kind) \
+             SELECT $1, 'daemon', $2, id, mb_now(), 'node' FROM n RETURNING id), \
+             m AS (INSERT INTO machines (name, created_at) VALUES ($1, mb_now()) RETURNING id), \
+             b AS (INSERT INTO node_machines (token_id, machine_id, bound_at) SELECT t.id, m.id, mb_now() FROM t, m) \
+             INSERT INTO owned_machines (machine_id, workspace_id, member_id, node_id, token_id, created_at) \
+             SELECT m.id, 1, o.member_id, n.id, t.id, mb_now() FROM m, n, t, \
+             (SELECT member_id FROM workspace_members WHERE workspace_id = 1 AND role = 'owner' LIMIT 1) o",
+            &[&machine, &crate::auth::hash_token(&token)],
+        )
+        .await?;
+    anyhow::ensure!(made == 1, "--node-token: the board has no owner to own {machine}");
+    // the file first and the rows after it, so a token is never in the board without its file
+    private_file(&path, &token)?;
+    if let Err(e) = tx.commit().await {
+        let _ = std::fs::remove_file(&path);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
+    use std::io::Read;
+    let mut bytes = [0u8; N];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// A new file (never one already there) only its owner can read.
+fn private_file(path: &Path, text: &str) -> anyhow::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+    std::io::Write::write_all(&mut f, text.as_bytes())?;
     Ok(())
 }
 

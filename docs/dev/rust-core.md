@@ -30,7 +30,11 @@ pointman-core-rs --database-url "$MB_DATABASE_URL" --listen 127.0.0.1:8788 --the
 `secret` (made as Python's), `blobs/`, and its Postgres in `postgres/`, which it starts as its child (initdb with C collation, the
 socket in the folder, no port) from `MB_POSTGRES_BIN`, else `postgres/bin` beside the binary, and stops with a fast shutdown when it
 stops. A second core on the folder is refused while one runs (a lock on `lock` there); a Postgres left running by a killed core is stopped at the next start. `database-url` there is the board's database: a Python core
-beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set).
+beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set). It listens on a
+loopback address only (a local board has no sign-in in front of it). `--node-token <machine>` makes the node's token on
+the board's first start, as `POST /v1/me/nodes` makes one (the machine's own robot member, a daemon token bound to the
+machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
+whether or not the file is still there.
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
@@ -131,6 +135,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
+- ListMoves for an initiative given by its name (a slug, with its own length and pattern rules) goes to Python.
+- DiscussTask and DiscussEpic for an item with no channel yet go to Python: making one posts its first post, and the
+  Rust core never posts. Like Python's, Discuss checks no writer role: a guest can read an item's channel once someone
+  has made it, and only making one refuses a guest.
+- MoveTask naming an epic in the project the task is in already goes to Python: it's a parent change, an UpdateTask's.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.

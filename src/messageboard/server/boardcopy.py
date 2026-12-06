@@ -1,7 +1,7 @@
 """A board's rows from one core to another, for a move (`pointman core move dump|load`, MB-1076).
 
 `dump` writes a frozen board's rows: each table as COPY writes it, its sequences' values, and a manifest (each table's
-columns and rows, each blob's sha256 and size), in a tar only its owner reads. No schema, function or trigger: the
+columns and rows, each blob's sha256, size and type), in a tar only its owner reads. No schema, function or trigger: the
 core it goes to builds its own from its schema.sql.
 
 `load` trusts nothing in the file. It names only what the board it loads into has (a table or column it hasn't is
@@ -56,7 +56,7 @@ def dump(conn, out: Path) -> dict:
                 "sequences": {r[0]: r[1] for r in conn.execute(
                     "SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = current_schema() "
                     "AND last_value IS NOT NULL")},
-                "blobs": [[r[0], r[1]] for r in conn.execute("SELECT sha256, size FROM blobs ORDER BY sha256")]}
+                "blobs": [list(r) for r in conn.execute("SELECT sha256, size, mime FROM blobs ORDER BY sha256")]}
             body = json.dumps(manifest).encode()
             info = tarfile.TarInfo("manifest.json")
             info.size = len(body)

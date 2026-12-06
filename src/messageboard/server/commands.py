@@ -93,7 +93,7 @@ HAND_WRITTEN: list[dict] = [
 
 # what only a machine does for itself, so `pointman` has it and "/" doesn't (docs/dev/cli.md): a command, or
 # "command verb" when only that verb is
-LOCAL = ["init", "run", "node", "restart", "gc", "hook", "allow", "channel", "push", "post", "import-mcp", "mcp",
+LOCAL = ["init", "run", "node", "restart", "connect", "gc", "hook", "allow", "channel", "push", "post", "import-mcp", "mcp",
          "agents restart", "agents export", "agents add", "agents remove", "machine fingerprint", "machine key",
          "devices add", "devices remove", "secrets run", "permissions add", "permissions remove", "config list",
          "config edit", "config set", "config unset", "themes check", "projects export", "projects apply",
