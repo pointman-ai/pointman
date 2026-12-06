@@ -16,7 +16,7 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
 - **Changed together:** a change to one is made to the other in the same change, with a test of each, and this
   page and the "/" menu say both.
 
-What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `gc`, `hook`,
+What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `connect`, `gc`, `hook`,
 `allow`, `channel`, `machine fingerprint|key`, `devices list|add|remove`, `import-mcp` (this machine's ~/.claude.json),
 `push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it),
 `agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
