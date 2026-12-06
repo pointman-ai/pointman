@@ -34,6 +34,9 @@ pub mod me;
 pub mod members;
 pub mod panes;
 pub mod post_reads;
+pub mod post_create;
+pub mod post_thread;
+pub mod post_words;
 pub mod post_writes;
 pub mod posts;
 pub mod projects;
@@ -191,6 +194,8 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("PostService", "DeletePost", |c, r| Box::pin(post_writes::delete_post(c, r))),
     ("PostService", "LinkPost", |c, r| Box::pin(post_writes::link_post(c, r))),
     ("PostService", "UnlinkPost", |c, r| Box::pin(post_writes::unlink_post(c, r))),
+    // batch C1-c: a post of words and files (post_create.rs)
+    ("PostService", "CreatePost", |c, r| Box::pin(post_create::create_post(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
