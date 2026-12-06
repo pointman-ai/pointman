@@ -13,6 +13,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
 use crate::feed::Channel;
+use crate::stream::Reply;
 use crate::{auth, workspace, Core};
 
 /// A node's workspaces are read again at least this often, for its `notes` frames (stream.py WORKSPACES_RECHECK):
@@ -41,7 +42,7 @@ fn keeps() -> String {
 
 /// A node's pushes for as long as its stream is open: each frame's text given to `out`. It ends when the stream
 /// drops `out`'s other end, or core stops.
-pub async fn push(core: Arc<Core>, token: String, machine: Option<String>, out: mpsc::UnboundedSender<String>) {
+pub async fn push(core: Arc<Core>, token: String, machine: Option<String>, out: mpsc::UnboundedSender<Reply>) {
     if let Err(e) = pushed(&core, &token, machine.as_deref(), &out).await {
         eprintln!("stream: a node's pushes ended: {e}"); // (its stream goes on: it reads everything when it's back)
     }
@@ -58,7 +59,7 @@ async fn pushed(
     core: &Core,
     token: &str,
     machine: Option<&str>,
-    out: &mpsc::UnboundedSender<String>,
+    out: &mpsc::UnboundedSender<Reply>,
 ) -> anyhow::Result<()> {
     let feed = &core.feed;
     // (watched before anything is read, so a change while this starts is seen)
@@ -78,7 +79,7 @@ async fn pushed(
         mine.iter().map(|w| (*w, feed.watch_in(Channel::Notes, *w))).collect();
     let mut synced = *syncs.borrow();
     let mut again = tokio::time::interval_at(tokio::time::Instant::now() + recheck(), recheck());
-    let send = |frame: serde_json::Value| out.send(frame.to_string()).is_ok();
+    let send = |frame: serde_json::Value| out.send((frame.to_string(), None)).is_ok();
     loop {
         let mut look = false; // at its workspaces and their notes
         tokio::select! {

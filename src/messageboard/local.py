@@ -38,64 +38,9 @@ def load(path: Path | None = None) -> Config:
     """agent.toml (CONFIG_PATH as it is when called, so tests can move it)."""
     path = path or CONFIG_PATH
     if not path.exists():
-        raise SystemExit(f"No agent config at {path}. Run `pointman init` (or `pointman core setup-local`).")
+        raise SystemExit(f"No agent config at {path}. Run `pointman init`, or `pointman up` for a board on this machine.")
     d = tomllib.loads(path.read_text(encoding="utf-8"))
     return Config(server=d["server"].rstrip("/"), token=d["token"], admin_token=d.get("admin_token", ""))
-
-
-TEMPLATE = """\
-# Message Board Mac agent: publishes new work under `root` to the board (the "dailies").
-server = "{server}"
-token = "{token}"
-root = "{root}"
-
-# A file is published once its size and modified time have held still this long
-# (so OBS recordings and renders in progress are left alone until they finish).
-stable_seconds = 20
-# Full rescan interval in seconds. File system events catch most changes sooner.
-scan_interval = 300
-
-# Nothing publishes by itself: a folder or file someone syncs from the board posts
-# when it changes, and `pointman push <path>` or share_file publishes one now. Video, images,
-# audio, pages and 3D models can be published; of documents, only these extensions.
-auto_documents = ["pdf"]
-
-# Folder or file names to skip anywhere in the tree (shell-style patterns).
-extra_ignore = []
-
-# Comments from the app are written to <project>/{notes_file}
-# so Claude sessions and you can read them. Set to "" to turn off.
-notes_file = "review-notes.md"
-
-# DaVinci Resolve: render a preview of the open timeline by itself once the edit
-# has changed and nobody has touched the timeline or the Mac for this many
-# minutes (so it never interrupts you mid-edit). 0 = only when asked from the app.
-auto_render_idle_minutes = 0
-
-# Video proxies: the short side is scaled down to `height`; HEVC via VideoToolbox.
-[video]
-height = 1080
-bitrate = "4M"
-
-# Raw camera footage is long and heavy: smaller proxies.
-[[rules]]
-match = "*/raw/*"
-video = {{ height = 720, bitrate = "2500k" }}
-
-# Stock library: uncomment so it never publishes, even in a synced folder.
-# [[rules]]
-# match = "assets/*"
-# skip = true
-"""
-
-
-def write_template(path: Path, *, server: str, token: str, root: Path) -> None:
-    """A starting agent.toml (`pointman core setup-local`): everything but server, token and root has a
-    default."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(TEMPLATE.format(server=server, token=token, root=root, notes_file="review-notes.md"),
-                    encoding="utf-8")
-    path.chmod(0o600)
 
 
 # ---------------------------------------------------------------- the Keychain

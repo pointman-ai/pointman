@@ -31,6 +31,8 @@ pub mod slash; // thread 7431 [13755]: the slash commands, in the same words
 pub mod themes; // MB-382: `pointman themes`
 pub mod tree; // tests/cli_mirror.rs
 pub mod typed; // TYPES-4, TYPES-8: every method's command, read from the .proto files
+#[cfg(unix)]
+pub mod up; // MB-1011: `pointman up` and `down`, a board on this machine alone
 pub mod vault;
 pub mod view; // PT-4: plain `pm` on a terminal
 pub mod workflows; // FLOW-5: `pointman workflows`
@@ -177,14 +179,17 @@ fn admin_token_line(line: &str) -> bool {
     line.trim_start().strip_prefix("admin_token").is_some_and(|r| r.trim_start().starts_with('='))
 }
 
-/// A command clap doesn't know: the server's background job (`launchd`) and `pair` run where core is; an extension's
+/// A command clap doesn't know: `pair` runs where core is, and `launchd` is `pointman up` now; an extension's
 /// own (`pointman rota usage`, as /rota usage) runs from core's table ([`slash::extension_here`]); anything else isn't
 /// a command (an old name included: there are none, James, thread 868 [5730]).
 pub fn other(args: &[String]) -> Result<()> {
     let first = args.first().map(String::as_str).unwrap_or("");
     // `pair` makes a token: only where core is (thread 10562 [11241]), or /pair in the apps (thread 7431 [13870])
-    if first == "launchd" || first == "pair" {
+    if first == "pair" {
         return Err(core::where_core_is(first));
+    }
+    if first == "launchd" {
+        return Err(core::now_up(first));
     }
     if first.is_empty() || first.starts_with('-') {
         bail!("no command `{first}`: pointman --help lists them")

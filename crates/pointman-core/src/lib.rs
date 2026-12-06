@@ -28,6 +28,7 @@ pub mod groups;
 pub mod health;
 pub mod init;
 pub mod item_writes;
+pub mod item_edits;
 pub mod items;
 pub mod jobs;
 pub mod launch;
@@ -173,6 +174,15 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("EpicService", "MoveEpic", |c, r| Box::pin(item_writes::move_epic(c, r))),
     ("TaskService", "DiscussTask", |c, r| Box::pin(item_writes::discuss_task(c, r))),
     ("EpicService", "DiscussEpic", |c, r| Box::pin(item_writes::discuss_epic(c, r))),
+    // batch C3 writes W2: create and update (item_edits.rs)
+    ("TaskService", "CreateTask", |c, r| Box::pin(item_edits::create_task(c, r))),
+    ("EpicService", "CreateEpic", |c, r| Box::pin(item_edits::create_epic(c, r))),
+    ("TaskService", "UpdateTask", |c, r| Box::pin(item_edits::update_task(c, r))),
+    ("EpicService", "UpdateEpic", |c, r| Box::pin(item_edits::update_epic(c, r))),
+    // batch C3 writes W3: transitions and their undo (item_writes.rs)
+    ("TaskService", "TransitionTask", |c, r| Box::pin(item_writes::transition_task(c, r))),
+    ("EpicService", "TransitionEpic", |c, r| Box::pin(item_writes::transition_epic(c, r))),
+    ("MoveService", "UndoMove", |c, r| Box::pin(item_writes::undo_move(c, r))),
     ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
@@ -567,6 +577,18 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("mirror_items", &["item_id", "tool", "remote_id"]),
     ("mirror_released", &["tool", "remote_id", "item_id", "at"]),
     ("mirror_pending", &["item_id"]),
+    ("items", &["created_by", "todo_at", "outcome", "lead_id", "extra"]),
+    ("item_links", &["created_at"]),
+    ("text_refs_done", &["owner", "owner_id"]),
+    // EventService.ListEvents (events.rs)
+    ("events", &["at", "subject"]),
+    ("devices", &["member_id", "token_id", "share_panes"]),
+    // node.updated's node (event_nodes.rs)
+    ("machine_keys", &["opens"]),
+    ("machine_sessions", &["name", "member_id", "seen_at", "ram_mb", "procs", "top", "scratch_mb", "scratch_partial"]),
+    ("resident_sessions", &["state_since"]),
+    ("node_settings", &["workspace_id", "machine_id", "settings", "version", "awake"]),
+    ("node_streams", &["version"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).

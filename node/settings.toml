@@ -36,6 +36,7 @@ MB_RUN_LOGS = "set by the node in each Claude Code run: its runs' logs folder, w
 POINTMAN_TRACE_RETRY_MS = "tests: the first wait in ms before a run's trace tries core again (1000), doubling each time"
 MB_DATABASE_URL = "the Rust core's (crates/pointman-core, not the node's): the Postgres it reads and writes, as Python's core's"
 MB_DATABASE_POOL = "the Rust core's: how many database connections it holds at most (8)"
+MB_DATABASE_LISTEN_URL = "the Rust core's: the Postgres its long polls LISTEN on when MB_DATABASE_URL is PgBouncer's, which can't (else MB_DATABASE_URL)"
 MB_RUST_LISTEN = "the Rust core's: the address it listens on (127.0.0.1:8788)"
 MB_SECRET = "the Rust core's: what signs media links, the same as Python's core's (else MB_DATA's `secret` file)"
 MB_DATA = "the Rust core's: Python's core's data folder, where its `secret` file is"

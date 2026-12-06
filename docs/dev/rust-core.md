@@ -34,7 +34,8 @@ beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and 
 loopback address only (a local board has no sign-in in front of it). `--node-token <machine>` makes the node's token on
 the board's first start, as `POST /v1/me/nodes` makes one (the machine's own robot member, a daemon token bound to the
 machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
-whether or not the file is still there.
+whether or not the file is still there. A file whose token the board doesn't know (a first start stopped between the file
+and its commit) is made again; `pointman up` has the core check it this way until its node is on the board.
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
@@ -158,6 +159,16 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   Rust core never posts. Like Python's, Discuss checks no writer role: a guest can read an item's channel once someone
   has made it, and only making one refuses a guest.
 - MoveTask naming an epic in the project the task is in already goes to Python: it's a parent change, an UpdateTask's.
+- CreateTask, CreateEpic, UpdateTask and UpdateEpic make only what Python would: whatever Python refuses goes to it, so
+  its words are its own, and so do a sprint, a milestone or `x`. Under the writer lock, a slug taken since or a parent
+  that would put an item under itself rolls back and goes to Python (`hand_over`). A body whose words text_refs.rs
+  doesn't read as Python does goes to Python too.
+- TransitionTask, TransitionEpic and UndoMove make no move that closes an item, nor any in an auto-mode project: those
+  go to Python, decided under the writer lock (`hand_over`), since items.py `after_move` may close the parent or tell
+  agents what's ready, which posts. So does a move with an outcome or a duplicate's original, a reason whose words
+  text_refs.rs doesn't read as Python does, a state named past ASCII (Python's lower()), and an UndoMove of a project's
+  or an initiative's move. A transition's evidence is kept on its move in the same transaction (Python's typed layer
+  writes it in a second one); both send the same events.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
