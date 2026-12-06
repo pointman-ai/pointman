@@ -175,6 +175,10 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("EpicService", "CreateEpic", |c, r| Box::pin(item_edits::create_epic(c, r))),
     ("TaskService", "UpdateTask", |c, r| Box::pin(item_edits::update_task(c, r))),
     ("EpicService", "UpdateEpic", |c, r| Box::pin(item_edits::update_epic(c, r))),
+    // batch C3 writes W3: transitions and their undo (item_writes.rs)
+    ("TaskService", "TransitionTask", |c, r| Box::pin(item_writes::transition_task(c, r))),
+    ("EpicService", "TransitionEpic", |c, r| Box::pin(item_writes::transition_epic(c, r))),
+    ("MoveService", "UndoMove", |c, r| Box::pin(item_writes::undo_move(c, r))),
     ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),

@@ -9,7 +9,12 @@ use serde_json::{json, Map, Value};
 use crate::error::ApiError;
 use crate::groups::between;
 use crate::machines::audit;
-use crate::tasks::{answered, found, item, key_for, level_rules, named};
+use crate::item_edits::kind_of;
+use crate::linked::linked;
+use crate::moves::made;
+use crate::py::{dumps, repr};
+use crate::tasks::{answered, found, item, item_out, key_for, level_rules, named};
+use crate::text_refs::{python_only, store_refs};
 use crate::workspace::{invalid, not_found, rules, Workspace};
 use crate::{now, Call, Tx};
 
@@ -483,4 +488,172 @@ pub async fn move_task(call: Call, given: Value) -> Result<Value, ApiError> {
 pub async fn move_epic(call: Call, given: Value) -> Result<Value, ApiError> {
     let req: pb::MoveEpicRequest = call.parse(given)?;
     moved(call, "epic", &req.workspace, epic(&req.epic), project(&req.to), None, req.revision).await
+}
+
+// ---------------------------------------------------------------- transition and undo
+
+/// projects.py `move` under the lock: item `n` to state `to` (a name, or a category's first), logged. The Rust core
+/// makes no move that closes an item (items.py `after_move` closes its parent, Linear's way or the board's) nor any in
+/// an auto-mode project (project_auto.py tells its agents what's ready): `Ok(Err(why))`, nothing written yet, for the
+/// caller to hand over. Returns the move's id.
+#[allow(clippy::too_many_arguments)]
+async fn move_to(
+    tx: &Tx<'_>,
+    ws: i64,
+    n: i64,
+    to: &str,
+    by: i64,
+    reason: Option<&str>,
+    evidence: Option<String>,
+    undo_of: Option<i64>,
+) -> Result<Result<i64, &'static str>, ApiError> {
+    let it = tx.query_one("SELECT kind, state, category, project_id FROM items WHERE id = $1", &[&n]).await?;
+    let (kind, state, from): (Option<String>, String, String) = (it.get(0), it.get(1), it.get(2));
+    let Some((_, states)) = kind_of(tx, ws, kind.as_deref().unwrap_or_default()).await? else {
+        return Ok(Err("a kind Python refuses"));
+    };
+    let lower = to.to_lowercase();
+    let Some((name, category)) =
+        states.iter().find(|s| s.0.to_lowercase() == lower).or_else(|| states.iter().find(|s| s.1 == to)).cloned()
+    else {
+        let names: Vec<&str> = states.iter().map(|s| s.0.as_str()).collect();
+        return Err(bad(format!("no state {} here: {}", repr(to), names.join(", "))));
+    };
+    if name == state {
+        return Err(bad(format!("it's already {name}")));
+    }
+    if matches!(category.as_str(), "done" | "dropped") {
+        return Ok(Err("a move that closes it"));
+    }
+    let auto = "SELECT 1 FROM items WHERE id = $1 AND auto <> 0 AND archived_at IS NULL";
+    if tx.query_opt(auto, &[&it.get::<_, Option<i64>>(3)]).await?.is_some() {
+        return Ok(Err("a move in an auto-mode project"));
+    }
+    let (t, reason) = (now(), reason.filter(|r| !r.is_empty()));
+    let mid: i64 = tx
+        .query_one(
+            "INSERT INTO item_moves (workspace_id, item_id, from_state, to_state, from_category, to_category, by_id, \
+                                     reason, evidence, undo_of, at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+            &[&ws, &n, &state, &name, &from, &category, &by, &reason, &evidence, &undo_of, &t],
+        )
+        .await?
+        .get(0);
+    if let Some(r) = reason {
+        store_refs(tx, ws, "move", mid, r).await?;
+    }
+    tx.execute(
+        "UPDATE items SET state = $1, category = $2, outcome = NULL, closed_at = NULL, revision = revision + 1, \
+                          updated_at = $3, todo_at = CASE WHEN $2 = 'todo' THEN $3 ELSE todo_at END WHERE id = $4",
+        &[&name, &category, &t, &n],
+    )
+    .await?;
+    Ok(Ok(mid))
+}
+
+/// typed `transitioned` over items.py `move_item`: the task or epic to another state, with why and what shows it (its
+/// evidence, kept on the move in the same transaction). Closing ones, with an outcome or an original, are Python's.
+#[allow(clippy::too_many_arguments)]
+async fn transitioned(
+    mut call: Call,
+    level: &'static str,
+    ws: &pb::WorkspaceRef,
+    it: Pair<'_>,
+    to: &str,
+    reason: Option<&str>,
+    evidence: Option<&str>,
+    closing: bool,
+) -> Result<Value, ApiError> {
+    if closing {
+        return Err(to_python("an outcome or an original: a move that closes it"));
+    }
+    if to.is_empty() || !to.is_ascii() || reason.is_some_and(|r| r.chars().count() > 1000) {
+        return Err(to_python("a state or reason the rules or Python's lower() read"));
+    }
+    if let Some(why) = reason.and_then(python_only) {
+        return Err(to_python(why));
+    }
+    let (w, n, _) = start(&call, ws, &[(level, level, it, true)]).await?;
+    writer(&w)?;
+    let (me, wrote) = (call.p.member_id, call.wrote.clone());
+    let evidence = evidence.map(|e| dumps(&json!({"url": e}), true));
+    let tx = call.write().await?;
+    let mid = match move_to(&tx, w.id, n, to, me, reason, evidence, None).await? {
+        Ok(mid) => mid,
+        Err(why) => return Err(tx.hand_over(&wrote, &format!("item writes: {why}")).await),
+    };
+    touched(&tx, me, &[n]).await?;
+    tx.commit().await?;
+    let one = item_out(&call, &w, level, n).await?;
+    let mv = made(&call, w.id, level, n, mid).await?;
+    let message = if level == "task" { "pointman.v1.Task" } else { "pointman.v1.Epic" };
+    let cards = linked(&call, &w, &[(&one, message), (&mv, "pointman.v1.Move")]).await?;
+    let out = json!({level: one, "move": mv, "linked": cards});
+    if level == "task" {
+        call.answer::<pb::TransitionTaskResponse>(out)
+    } else {
+        call.answer::<pb::TransitionEpicResponse>(out)
+    }
+}
+
+/// TransitionTask: a task to another state.
+pub async fn transition_task(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pb::TransitionTaskRequest = call.parse(given)?;
+    let closing = req.outcome.is_some() || req.duplicate_of.is_set();
+    let (reason, evidence) = (req.reason.as_deref(), req.evidence.as_deref());
+    transitioned(call, "task", &req.workspace, task(&req.task), &req.to, reason, evidence, closing).await
+}
+
+/// TransitionEpic: an epic to another state.
+pub async fn transition_epic(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pb::TransitionEpicRequest = call.parse(given)?;
+    let closing = req.outcome.is_some() || req.duplicate_of.is_set();
+    let (reason, evidence) = (req.reason.as_deref(), req.evidence.as_deref());
+    transitioned(call, "epic", &req.workspace, epic(&req.epic), &req.to, reason, evidence, closing).await
+}
+
+/// UndoMove over items.py `undo_move` and projects.py `undo`: a task or epic back where a move took it from, if nothing
+/// has moved it since, logged as a move. A project's or an initiative's, and one back to closed, are Python's.
+pub async fn undo_move(mut call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pb::UndoMoveRequest = call.parse(given)?;
+    let digits = req.r#move.as_option().and_then(|m| m.id.strip_prefix("move_")).unwrap_or_default();
+    if !digits.starts_with(|c: char| ('1'..='9').contains(&c)) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(to_python("a move Ref the rules check"));
+    }
+    let id: i64 = digits.parse().map_err(|_| to_python("a move number past i64"))?;
+    let mut broken = vec![];
+    rules(&mut broken, "workspace", &req.workspace);
+    invalid(broken)?;
+    let w = call.workspace(&req.workspace).await?;
+    writer(&w)?;
+    let (me, wrote) = (call.p.member_id, call.wrote.clone());
+    let tx = call.write().await?;
+    let sql = "SELECT m.item_id, m.from_state, m.to_state, m.undone_at IS NOT NULL, m.to_ref IS NOT NULL, i.level, \
+                      i.state FROM item_moves m LEFT JOIN items i ON i.id = m.item_id \
+               WHERE m.id = $1 AND m.workspace_id = $2";
+    let Some(m) = tx.query_opt(sql, &[&id, &w.id]).await? else { return Err(not_found("move")) };
+    if m.get::<_, bool>(3) {
+        return Err(bad("that move was undone already".into()));
+    }
+    if m.get::<_, bool>(4) {
+        return Err(bad("a move to another project is undone by moving it back".into()));
+    }
+    let (n, from, level): (i64, Option<String>, Option<String>) = (m.get(0), m.get(1), m.get(5));
+    let (Some(from), Some(level @ ("task" | "epic"))) = (from, level.as_deref()) else {
+        return Err(tx.hand_over(&wrote, "item writes: a project's or an initiative's move, or one from nowhere").await);
+    };
+    let state: String = m.get(6);
+    if state != m.get::<_, String>(2) {
+        return Err(bad(format!("it's moved on since (it's {state} now)")));
+    }
+    let back = match move_to(&tx, w.id, n, &from, me, Some("undo"), None, Some(id)).await? {
+        Ok(back) => back,
+        Err(why) => return Err(tx.hand_over(&wrote, &format!("item writes: {why}")).await),
+    };
+    tx.execute("UPDATE item_moves SET undone_at = $1 WHERE id = $2", &[&now(), &id]).await?;
+    touched(&tx, me, &[n]).await?;
+    tx.commit().await?;
+    let mv = made(&call, w.id, level, n, back).await?;
+    let cards = linked(&call, &w, &[(&mv, "pointman.v1.Move")]).await?;
+    call.answer::<pb::UndoMoveResponse>(json!({"move": mv, "linked": cards}))
 }
