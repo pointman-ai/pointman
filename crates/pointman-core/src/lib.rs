@@ -31,6 +31,7 @@ pub mod machines;
 pub mod me;
 pub mod members;
 pub mod panes;
+pub mod post_reads;
 pub mod posts;
 pub mod projects;
 pub mod py;
@@ -152,6 +153,10 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("NeedsYouService", "ListNeedRecords", |c, r| Box::pin(attention::list_need_records(c, r))),
     ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
+    // batch C1-a: posts' reads (post_reads.rs)
+    ("PostService", "GetPost", |c, r| Box::pin(post_reads::get_post(c, r))),
+    ("PostService", "ListPosts", |c, r| Box::pin(post_reads::list_posts(c, r))),
+    ("PostPinService", "ListPostPins", |c, r| Box::pin(post_reads::list_post_pins(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),

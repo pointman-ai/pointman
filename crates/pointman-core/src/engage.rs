@@ -146,7 +146,7 @@ pub async fn create_engagement(mut call: Call, given: Value) -> Result<Value, Ap
 
 /// conversations.py `visible` for a channel by its id: one in the workspace the caller may read (a channel, or a DM
 /// they're in), else 404.
-async fn visible(call: &Call, w: &Workspace, ch: &str) -> Result<i64, ApiError> {
+pub(crate) async fn visible(call: &Call, w: &Workspace, ch: &str) -> Result<i64, ApiError> {
     let n = decode("ch", "channel", ch)?;
     let row = call
         .db

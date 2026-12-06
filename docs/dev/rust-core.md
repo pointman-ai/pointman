@@ -131,6 +131,8 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   workflow run, a pane, a terminal, a milestone, a sprint or a Needs-you record; a board address kept as a link, or a
   link that isn't https; a meta, block row or question's options that aren't what Python writes; a drawn record's
   value that isn't text. Needs you goes there too for a run whose machine's node was never seen.
+- ListPosts of a task's posts (`task`) goes to Python (v1/items.py `item_posts`) until tasks' calls move; a
+  channel's and a thread's are Rust's, as are GetPost and ListPostPins.
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs
