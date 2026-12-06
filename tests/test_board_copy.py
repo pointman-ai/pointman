@@ -99,7 +99,7 @@ def fake_cloud(cell) -> tuple[FastAPI, dict]:
         signed(request)
         cell.mkdir(exist_ok=True)
         (cell / "secret").write_text(seen.setdefault("secret", (await request.json())["secret"]))
-        return {"id": "imp_1", "uploadUrl": "http://testserver/uploads/imp_1"}
+        return {"id": "imp_1", "uploadUrl": seen.get("upload_url", "https://testserver/uploads/imp_1")}
 
     @app.put("/uploads/{imp}")
     async def put(imp: str, request: Request):
@@ -126,6 +126,8 @@ def fake_cloud(cell) -> tuple[FastAPI, dict]:
     def abort(name: str, imp: str, request: Request):
         signed(request)
         seen["aborted"] = True
+        if seen.get("abort_fails"):
+            raise HTTPException(503)
 
     return app, seen
 
@@ -151,7 +153,7 @@ def test_a_board_moves_to_its_hosted_workspace_files_and_all_and_says_where(env,
     sha = upload(c, james, b"a file of its own")
     posts = [p["id"] for p in channel_posts(c, james, ch)]
     api, seen = fake_cloud(cell)
-    with TestClient(api) as cloud:
+    with TestClient(api, base_url="https://testserver") as cloud:
         assert move_to(a, cell, cloud) == URL
     assert seen["secret"] == (a / "secret").read_text().strip() and not seen["aborted"]
     r = c.get("/v1/me", headers=james)      # what this board's nodes and apps follow
@@ -162,12 +164,29 @@ def test_a_board_moves_to_its_hosted_workspace_files_and_all_and_says_where(env,
     assert not db.connect(cell / "board.db").execute("SELECT 1 FROM tokens WHERE name LIKE 'move-loft-%'").fetchone()
 
 
-def test_a_move_that_fails_leaves_the_board_as_it_was_and_the_import_aborted(env, tmp_path, scratch):
+def test_a_move_that_fails_leaves_the_board_as_it_was_and_the_import_aborted(env, tmp_path, scratch, capsys):
     c, james, a, cell = env["client"], env["james"], env["data"], tmp_path / "cell"
     with TestClient(create_app(cell)) as on_cell:      # a cell that has a board already
         new_channel(on_cell, make_token(cell, "jo", "member", "human"), "theirs", "hello")
     api, seen = fake_cloud(cell)
-    with TestClient(api) as cloud, pytest.raises(SystemExit, match="stopped loading it into the cell.*has posts"):
+    seen["abort_fails"] = True          # and the cloud doesn't take the abort: said, and the board unfrozen all the same
+    with TestClient(api, base_url="https://testserver") as cloud, \
+            pytest.raises(SystemExit, match="stopped loading it into the cell.*has posts"):
         move_to(a, cell, cloud)
-    assert seen["aborted"]
+    assert seen["aborted"] and "didn't take the abort" in capsys.readouterr().out
+    assert c.patch("/v1/me", json={"changes": {"name": "Still here"}}, headers=james).status_code == 200
+    assert not db.connect(a / "board.db").execute("SELECT 1 FROM tokens WHERE name LIKE 'move-loft-%'").fetchone()
+
+
+def test_a_move_sends_the_secret_the_dump_and_a_token_only_sealed(env, tmp_path, scratch):
+    """https, or plain http to this machine: the cloud (core's secret), the upload (the dump), the cell (a token)."""
+    c, james, a, cell = env["client"], env["james"], env["data"], tmp_path / "cell"
+    api, seen = fake_cloud(cell)
+    with TestClient(api) as cloud, pytest.raises(SystemExit, match="the cloud must be an https"):
+        move_to(a, cell, cloud)         # (http://testserver)
+    seen["upload_url"] = "http://uploads.example/imp_1"
+    with TestClient(api, base_url="https://testserver") as cloud, \
+            pytest.raises(SystemExit, match="stopped sending it up.*upload address must be https"):
+        move_to(a, cell, cloud)
+    assert "in.dump" not in [p.name for p in cell.iterdir()]
     assert c.patch("/v1/me", json={"changes": {"name": "Still here"}}, headers=james).status_code == 200

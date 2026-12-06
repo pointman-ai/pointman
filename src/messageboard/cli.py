@@ -243,12 +243,16 @@ def cmd_move(args) -> None:
     if args.action != "status":
         if (args.action == "moved") != bool(args.url):
             raise SystemExit("`moved` and only it takes the new core's URL")
-        # nodes and the apps send it their token: https, or http to this machine
-        if args.url and not re.match(r"https://|http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)", args.url):
+        if args.url and not sealed(args.url):     # nodes and the apps send it their token
             raise SystemExit("the new core must be an https:// address (plain http only on this machine)")
         pg.set_move(conn, {"freeze": "moving", "moved": "moved"}.get(args.action), args.url)
     state, to = pg.move(conn) or ("as usual", None)
     print(f"the board: {state}" + (f", to {to}" if to else ""))
+
+
+def sealed(url: str) -> bool:
+    """Whether what's sent to `url` is sealed on its way: https, or plain http to this machine."""
+    return bool(re.match(r"https://|http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)", url))
 
 
 def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> str:
@@ -270,12 +274,17 @@ def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> st
             raise SystemExit(f"{step}: {r.status_code} {r.text[:300]}")
         return r.json() if r.content else {}
 
+    if not sealed(str(api.base_url)):       # it gets core's secret
+        raise SystemExit(f"the cloud must be an https:// address, not {api.base_url}")
     ws = ok(api.get(f"/v1/workspaces/{name}", headers=signed), "your hosted workspace")
     if (ws.get("role"), ws.get("state")) != ("owner", "ready"):
         raise SystemExit(f"{name} can't take a board yet: it's {ws.get('state')}, and you're its {ws.get('role')}")
+    if not sealed(ws["url"]):               # it gets the move's token
+        raise SystemExit(f"{name}'s address must be https://, not {ws['url']}")
     conn, here = db.connect(data_dir / "board.db"), Path(tempfile.mkdtemp())
     # made before the freeze, the load takes it to the cell: it sends the files there, then signs itself out
-    token = create_token(data_dir, f"move-{name}-{int(time.time())}", "member")
+    token_name = f"move-{name}-{int(time.time())}"
+    token = create_token(data_dir, token_name, "member")
     imp, step, frozen = None, "freezing this board", time.monotonic()
     try:
         pg.set_move(conn, "moving")
@@ -285,6 +294,8 @@ def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> st
         step = "sending it up"
         secret = (data_dir / "secret").read_text(encoding="utf-8").strip()
         imp = ok(api.post(f"/v1/workspaces/{name}/imports", json={"secret": secret}, headers=signed), step)
+        if not sealed(imp["uploadUrl"]):     # it gets the dump
+            raise SystemExit(f"{step}: the upload address must be https://")
         with open(here / "board.dump", "rb") as f:
             ok(api.put(imp["uploadUrl"], content=f), step)     # a URL of its own, signed: not the account's token
         ok(api.post(f"/v1/workspaces/{name}/imports/{imp['id']}:load", headers=signed), step)
@@ -313,9 +324,13 @@ def move_to(data_dir: Path, name: str, api, account: str, cell, say=print) -> st
         step = "saying where it went"
         pg.set_move(conn, "moved", ws["url"])
     except BaseException as e:
-        if imp:
-            api.post(f"/v1/workspaces/{name}/imports/{imp['id']}:abort", headers=signed)
         pg.set_move(conn, None)
+        LocalAdmin(data_dir).revoke_token(token_name)
+        if imp:
+            try:
+                api.post(f"/v1/workspaces/{name}/imports/{imp['id']}:abort", headers=signed).raise_for_status()
+            except Exception as gone:  # noqa: BLE001 - this board is as it was; the cell is the cloud's to empty
+                say(f"the cloud didn't take the abort ({gone}): its import of {name} may still hold this board's rows")
         raise SystemExit(f"the move stopped {step}, so this board is as it was: {e}") from None
     finally:
         shutil.rmtree(here)
