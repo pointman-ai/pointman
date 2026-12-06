@@ -61,6 +61,9 @@ async fn pushed(
     out: &mpsc::UnboundedSender<String>,
 ) -> anyhow::Result<()> {
     let feed = &core.feed;
+    // (watched before anything is read, so a change while this starts is seen)
+    let (mut any_note, mut syncs, mut events) =
+        (feed.watch(Channel::Notes), feed.watch(Channel::Syncs), feed.watch(Channel::Events));
     let (name, member, mut last): (String, i64, i64) = {
         let db = core.pool.get().await?;
         let sql = "SELECT name, member_id, (SELECT COALESCE(MAX(id), 0) FROM events) FROM tokens WHERE token_hash = $1";
@@ -71,8 +74,6 @@ async fn pushed(
     // its own workspace (audit.py `workspace_of`): its first, the first's with none
     let own = mine.iter().copied().filter(|w| *w != 0).min().unwrap_or(1);
     let mut vault = feed.watch_in(Channel::Vault, own);
-    let (mut any_note, mut syncs, mut events) =
-        (feed.watch(Channel::Notes), feed.watch(Channel::Syncs), feed.watch(Channel::Events));
     let mut notes: HashMap<i64, watch::Receiver<u64>> =
         mine.iter().map(|w| (*w, feed.watch_in(Channel::Notes, *w))).collect();
     let mut synced = *syncs.borrow();
