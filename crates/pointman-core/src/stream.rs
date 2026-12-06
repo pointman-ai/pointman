@@ -5,7 +5,7 @@
 //! Python in `X-MB-Stream-Serves`; none has yet, so the header's list is empty.
 //!
 //! The leg is dialled before the client's handshake is answered: what Python refuses (a token that isn't a node's or
-//! an app's, a ninth stream) is refused here with Python's status. When the leg ends, the client's stream is closed
+//! an app's, a ninth stream, a board that moved) is refused here as Python refused it: its status, headers and body. When the leg ends, the client's stream is closed
 //! with Python's own close code, or 1012 when Python went without one (a restart); the leg is never dialled again
 //! behind an open stream, since Python's hello went with it. The client reconnects, as it does to Python.
 
@@ -117,8 +117,16 @@ async fn dial(req: Request<()>) -> Result<Leg, Response> {
     };
     match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::client_async(req, tcp)).await {
         Ok(Ok((leg, _))) => Ok(leg),
-        // Python's own refusal (403: a close before it accepted), passed on as its status
-        Ok(Err(tungstenite::Error::Http(r))) => Err(r.status().into_response()),
+        // Python's own refusal, passed on whole: its status (403: a close before it accepted), its headers and its
+        // body, so a node whose board moved hears where (410 with X-MB-Moved-To, app.py `Moved`)
+        Ok(Err(tungstenite::Error::Http(r))) => {
+            let (said, body) = r.into_parts();
+            let mut refusal = (said.status, body.unwrap_or_default()).into_response();
+            let ours = ["connection", "upgrade", "transfer-encoding", "content-length"];
+            let theirs = said.headers.iter().filter(|(k, _)| !ours.contains(&k.as_str()));
+            refusal.headers_mut().extend(theirs.map(|(k, v)| (k.clone(), v.clone())));
+            Err(refusal)
+        }
         Ok(Err(e)) => Err(down(&e)),
         Err(_) => Err(down(&"no answer in 15 s")),
     }

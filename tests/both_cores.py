@@ -170,7 +170,11 @@ class Socket:
         try:
             self.ws = connect(self.url, additional_headers=self.headers, max_size=None, open_timeout=30)
         except InvalidStatus as e:
-            raise WebSocketDisconnect(code=1006, reason=f"HTTP {e.response.status_code}") from None
+            r = e.response
+            if r.status_code != 403:        # a refusal with an answer of its own (a board that moved): as the client's
+                raise testclient.WebSocketDenialResponse(status_code=r.status_code, headers=list(r.headers.raw_items()),
+                                                         content=r.body or b"") from None
+            raise WebSocketDisconnect(code=1006, reason=f"HTTP {r.status_code}") from None
         return self
 
     def __exit__(self, *args) -> None:
