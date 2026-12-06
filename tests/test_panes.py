@@ -642,7 +642,9 @@ def test_opening_a_pane_and_saving_a_layout_stay_quick(core):
         # 13 before TYPES-19's machine lookup, 14 before TYPES-20: its context's task and machine Refs (2), the
         # extension's summary (refkinds' catalogue; GitHub's own catalogue, installations, follows, MCP servers)
         saved = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
-        assert statements(saved) <= 8                     # Linked takes its saver as the call read them (TYPES-15)
+        # (9: Linked takes its saver as the call read them, TYPES-15; and a write transaction reads core_move after
+        # the writer lock, MB-1076)
+        assert statements(saved) <= 9
         assert statements(c.get("/v1/workspaces/ws_1/layout", headers=james)) <= 5
 
 

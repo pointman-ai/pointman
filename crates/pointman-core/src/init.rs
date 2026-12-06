@@ -50,8 +50,11 @@ pub async fn own_schema(db: &mut tokio_postgres::Client, owner: &str) -> anyhow:
              'Anything that isn''t about one project', mb_now() WHERE NOT EXISTS (SELECT 1 FROM channels);",
         )
         .await?;
-        tx.execute("INSERT INTO core_moves_done (move, at) VALUES ($1, mb_now()) ON CONFLICT DO NOTHING", &[&BACKFILLED])
-            .await?;
+        tx.execute(
+            "INSERT INTO core_moves_done (move, at) VALUES ($1, mb_now()) ON CONFLICT DO NOTHING",
+            &[&BACKFILLED],
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(())

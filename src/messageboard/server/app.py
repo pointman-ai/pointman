@@ -533,6 +533,32 @@ class CoreHeader:
         await self.app(scope, receive, said)
 
 
+class Moved:
+    """Once the board has moved to another core (`pointman core move moved <url>`, pg.move), every call and stream
+    handshake is told where: 410 `moved` with X-MB-Moved-To, which nodes and the apps follow with the same token.
+    /api/health still answers, ok false."""
+
+    def __init__(self, app, db_path):
+        self.app, self.db_path = app, db_path
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        conn = db.connect(self.db_path)
+        try:
+            state, to = pg.move(conn) or (None, None)
+        finally:
+            conn.close()
+        if state != "moved":
+            return await self.app(scope, receive, send)
+        e, health = pg.refused(state, to), scope["path"] == "/api/health"
+        body = {"ok": False, "moved_to": to} if health else {"error": {"code": e.code, "message": e.message, **e.more}}
+        kind = "websocket.http.response" if scope["type"] == "websocket" else "http.response"
+        await send({"type": f"{kind}.start", "status": 200 if health else 410,
+                    "headers": [(b"content-type", b"application/json"), (b"x-mb-moved-to", to.encode())]})
+        await send({"type": f"{kind}.body", "body": json.dumps(body).encode()})
+
+
 class ServerTiming:
     """Each /v1 response says core's own time in a Server-Timing header (MB-198): `db`, its time in
     the database and how many statements it ran, and `total`, from the request's arrival to its
@@ -642,6 +668,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     conn.close()
                 return recheck
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 seen, recheck = changes.version, []
                 try:
                     recheck = await asyncio.to_thread(look)
@@ -651,6 +679,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         async def janitor():
             while True:
+                if await db.moving(db_path):
+                    continue
                 try:
                     if n := await asyncio.to_thread(app.state.clean_stale_uploads):
                         log.info("dropped %d unfinished uploads", n)
@@ -704,6 +734,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 log.exception("extensions: backfilling extensions' scopes failed")
             await asyncio.sleep(60)
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 await fill()
                 try:
                     taken = extension_releases.taken(getattr(app.state.ctx, "registry", None))
@@ -730,6 +762,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                      routing.KIND, version, ", ".join(routing.app_nodes()) or "none", routing.LIMIT)
             cursor = None
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 seen = changes.version
                 try:
                     cursor, asked = await asyncio.to_thread(routing.ask_once, db_path, cursor)
@@ -747,6 +781,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             log.info("search: indexing into %s", ctx.search_service.url)
             empty = True                 # an empty index (the first start, a new model) gets every post and item
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 seen = changes.version
                 try:
                     def drain_all():
@@ -782,6 +818,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             log.info("notes: written by %s (thinking %s), at most $%.2f a UTC day", ctx.notes["model"],
                      ctx.notes["thinking"], ctx.notes["daily_usd"])
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 def once():
                     conn = db.connect(db_path)
                     try:
@@ -799,6 +837,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             """Projects' copies on GitHub for board-led ones (github_mirror.py). The board's changes go out on
             every change."""
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 seen = changes.version
                 for name, sync in (("github", github_mirror.sync_once), ("github links", github_links.sync_once),
                                    ("github watches", lambda path: github_watch.sync_once(path, notifier))):
@@ -814,6 +854,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             a reminder from @board once an agent's promised time has passed. Every 30 s, as quiet runs and
             missed promises happen with nothing changing."""
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 try:
                     changed, reminded = await asyncio.to_thread(thread_status.tick, db_path)
                     if reminded:
@@ -842,6 +884,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 finally:
                     conn.close()
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 seen = changes.inbox
                 try:
                     await asyncio.to_thread(look)
@@ -866,6 +910,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 finally:
                     conn.close()
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 try:
                     for line in await asyncio.to_thread(once):
                         log.info("relays: %s", line)
@@ -878,6 +924,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             webhook's run or an answered ask goes on at once; schedules and board events once a minute."""
             last_minute = 0.0
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 minute = time.time() - last_minute >= 60
                 if minute:
                     last_minute = time.time()
@@ -900,6 +948,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 finally:
                     conn.close()
             while not changes.closing:
+                if await db.moving(db_path):
+                    continue
                 try:
                     if n := await asyncio.to_thread(once):
                         log.info("calls: %d call(s) ended by core", n)
@@ -957,6 +1007,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     app = FastAPI(title="Pointman", version=__version__, lifespan=lifespan)
     app.state.ctx = ctx          # (the stream serves apps /v1's events, which draw posts with it)
+    app.add_middleware(Moved, db_path=db_path)
     app.add_middleware(TimeMCP)
     app.add_middleware(ReadOnlyTokens)
     app.add_middleware(ServerTiming)

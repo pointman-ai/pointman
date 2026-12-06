@@ -547,12 +547,12 @@ async fn done_today(call: &Call, d: &Day) -> Result<Vec<Value>, ApiError> {
 }
 
 /// Python's str.split()'s whitespace: Unicode's, and the four separators \x1c to \x1f.
-fn py_space(c: char) -> bool {
+pub(crate) fn py_space(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 
 /// The post's text on one line, at most EXCERPT characters (post_pins.excerpt).
-fn excerpt(body: &str) -> String {
+pub(crate) fn excerpt(body: &str) -> String {
     let line = body.split(py_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     if line.chars().count() <= EXCERPT {
         return line;

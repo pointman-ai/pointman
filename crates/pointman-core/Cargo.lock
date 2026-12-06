@@ -1380,6 +1380,7 @@ dependencies = [
  "hyper-util",
  "jiff 1.1.0",
  "jsonschema",
+ "libc",
  "p256",
  "pointman-client",
  "pointman-themes",

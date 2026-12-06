@@ -13,6 +13,7 @@ pub mod auditlog;
 pub mod auth;
 pub mod bucket;
 pub mod channels;
+pub mod chanwrites;
 pub mod config;
 pub mod devices;
 pub mod docs;
@@ -30,10 +31,13 @@ pub mod items;
 pub mod jobs;
 pub mod launch;
 pub mod linked;
+pub mod local;
 pub mod machines;
 pub mod me;
 pub mod members;
 pub mod panes;
+pub mod post_reads;
+pub mod post_writes;
 pub mod posts;
 pub mod projects;
 pub mod pushes;
@@ -157,6 +161,16 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 4: the apps' polled calls (attention.rs)
     ("NeedsYouService", "ListNeedRecords", |c, r| Box::pin(attention::list_need_records(c, r))),
     ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
+    // batch C2b: the channel writes, BrowseChannels and OpenDm (chanwrites.rs)
+    ("ChannelService", "BrowseChannels", |c, r| Box::pin(chanwrites::browse_channels(c, r))),
+    ("ChannelService", "CreateChannel", |c, r| Box::pin(chanwrites::create_channel(c, r))),
+    ("ChannelService", "UpdateChannel", |c, r| Box::pin(chanwrites::update_channel(c, r))),
+    ("ChannelService", "ArchiveChannel", |c, r| Box::pin(chanwrites::archive_channel(c, r))),
+    ("ChannelService", "RestoreChannel", |c, r| Box::pin(chanwrites::restore_channel(c, r))),
+    ("ChannelService", "JoinChannel", |c, r| Box::pin(chanwrites::join_channel(c, r))),
+    ("ChannelService", "LeaveChannel", |c, r| Box::pin(chanwrites::leave_channel(c, r))),
+    ("ChannelService", "MoveChannel", |c, r| Box::pin(chanwrites::move_channel(c, r))),
+    ("DmService", "OpenDm", |c, r| Box::pin(chanwrites::open_dm(c, r))),
     // batch C2a: a channel's and a thread's reads (channels.rs, status.rs) and read states (readstate.rs)
     ("ThreadService", "GetThread", |c, r| Box::pin(channels::get_thread(c, r))),
     ("ChannelService", "GetChannel", |c, r| Box::pin(channels::get_channel(c, r))),
@@ -168,6 +182,18 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("ReadStateService", "UpdateThreadReadState", |c, r| Box::pin(readstate::update_thread_read_state(c, r))),
     ("ReadStateService", "UpdateChannelReadState", |c, r| Box::pin(readstate::update_channel_read_state(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
+    // batch C1-a: posts' reads (post_reads.rs)
+    ("PostService", "GetPost", |c, r| Box::pin(post_reads::get_post(c, r))),
+    ("PostService", "ListPosts", |c, r| Box::pin(post_reads::list_posts(c, r))),
+    ("PostPinService", "ListPostPins", |c, r| Box::pin(post_reads::list_post_pins(c, r))),
+    // batch C1-b: posts' small writes (post_writes.rs)
+    ("ReactionService", "CreateReaction", |c, r| Box::pin(post_writes::create_reaction(c, r))),
+    ("ReactionService", "DeleteReaction", |c, r| Box::pin(post_writes::delete_reaction(c, r))),
+    ("PostService", "PinPost", |c, r| Box::pin(post_writes::pin_post(c, r))),
+    ("PostService", "UnpinPost", |c, r| Box::pin(post_writes::unpin_post(c, r))),
+    ("PostService", "DeletePost", |c, r| Box::pin(post_writes::delete_post(c, r))),
+    ("PostService", "LinkPost", |c, r| Box::pin(post_writes::link_post(c, r))),
+    ("PostService", "UnlinkPost", |c, r| Box::pin(post_writes::unlink_post(c, r))),
     ("LaunchService", "GetLaunch", launch::get_launch),
     // batch 4: the apps' polled calls
     ("ApprovalService", "ListApprovals", |c, r| Box::pin(approvals::list_approvals(c, r))),
@@ -447,6 +473,8 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("milestones", &["id", "workspace_id", "slug"]),
     // TodayService.GetToday (today.rs): pg.py adds node_streams.kinds before the Rust core starts (compose waits on it)
     ("node_streams", &["bound", "workspace_id", "kinds"]),
+    // a board moving to another core (write, auth.rs caller)
+    ("core_move", &["state", "moved_to"]),
     ("todos", &["id", "member_id", "text", "link", "position", "created_at", "done_at"]),
     ("post_pins", &["id", "member_id", "post_id", "workspace_id", "with_thread", "pinned_at"]),
     ("events", &["id", "workspace_id", "kind", "member_id", "channel_id"]),
@@ -596,6 +624,10 @@ impl Call {
         let spent = self.db.spent.clone();
         let tx = Timed { c: spent.time(self.db.c.transaction()).await?, spent };
         tx.execute("SELECT pg_advisory_xact_lock($1)", &[&WRITER_LOCK]).await?;
+        // in a statement of its own, after the lock: a write that waited while a freeze committed sees it (pg.py begin)
+        if let Some(row) = tx.query_opt("SELECT moved_to FROM core_move", &[]).await? {
+            return Err(ApiError::moving(row.get(0)));
+        }
         Ok(tx)
     }
 

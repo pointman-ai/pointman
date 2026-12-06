@@ -163,7 +163,8 @@ class Served:
 
 class Socket:
     """/v1/stream on the Rust core, over a real socket, as the test client's own session reads (what the stream's
-    tests use of WebSocketTestSession). A refused handshake, or a close, is a WebSocketDisconnect, as there."""
+    tests use of WebSocketTestSession). A refused handshake, or a close, is a WebSocketDisconnect, as there: a denial
+    with its own status (the 410 of a moved board) the WebSocketDenialResponse the test client raises for one."""
 
     def __init__(self, base: str, request: httpx.Request):
         self.url = "ws" + base.removeprefix("http") + request.url.raw_path.decode("ascii")
@@ -178,8 +179,12 @@ class Socket:
 
         try:
             self.ws = connect(self.url, additional_headers=self.headers, max_size=None, open_timeout=30)
-        except InvalidStatus as e:
-            raise WebSocketDisconnect(code=1006, reason=f"HTTP {e.response.status_code}") from None
+        except InvalidStatus as e:            # a 403 is Python closing before accept; any other, a denial it sent
+            r = e.response
+            if r.status_code == 403:
+                raise WebSocketDisconnect(code=1006, reason="HTTP 403") from None
+            raise testclient.WebSocketDenialResponse(r.status_code, headers=list(r.headers.raw_items()),
+                                                     content=r.body) from None
         return self
 
     def __exit__(self, *args) -> None:

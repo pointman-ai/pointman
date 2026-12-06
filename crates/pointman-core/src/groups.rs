@@ -17,7 +17,7 @@ const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
 /// projects.py `between`: a rank strictly between `a` and `b` (None: an open end) that never ends in "0". None where
 /// Python raises (ranks out of order, a place that isn't a digit).
-fn between(a: Option<&str>, b: Option<&str>) -> Option<String> {
+pub(crate) fn between(a: Option<&str>, b: Option<&str>) -> Option<String> {
     let a = a.unwrap_or("").as_bytes();
     if b.is_some_and(|b| a >= b.as_bytes()) {
         return None;
@@ -47,7 +47,7 @@ fn between(a: Option<&str>, b: Option<&str>) -> Option<String> {
 }
 
 /// Python's `" ".join(name.split())`: runs of whitespace (str.isspace, which counts \x1c-\x1f too) as one space.
-fn squeeze(name: &str) -> String {
+pub(crate) fn squeeze(name: &str) -> String {
     name.split(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
@@ -55,7 +55,7 @@ fn squeeze(name: &str) -> String {
 }
 
 /// conversations.py `person`: groups are a person's.
-fn person(call: &Call) -> Result<(), ApiError> {
+pub(crate) fn person(call: &Call) -> Result<(), ApiError> {
     if call.p.kind != "human" {
         return Err(ApiError::forbidden("groups are people's own: an agent has none"));
     }
@@ -63,7 +63,7 @@ fn person(call: &Call) -> Result<(), ApiError> {
 }
 
 /// refs.proto's GroupRef rules at `at`: given (when `required`), its id of its shape.
-fn group_rules(found: &mut Vec<(String, String)>, at: &str, r: Option<&pointman_types::pb::GroupRef>) {
+pub(crate) fn group_rules(found: &mut Vec<(String, String)>, at: &str, r: Option<&pointman_types::pb::GroupRef>) {
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^grp_[1-9][0-9]*$").unwrap());
     match r {
         None => found.push((at.into(), "value is required".into())),
@@ -72,7 +72,7 @@ fn group_rules(found: &mut Vec<(String, String)>, at: &str, r: Option<&pointman_
 }
 
 /// A name's length rules (min_len 1, max_len 200), as protovalidate words them.
-fn name_rules(found: &mut Vec<(String, String)>, name: &str) {
+pub(crate) fn name_rules(found: &mut Vec<(String, String)>, name: &str) {
     match name.chars().count() {
         0 => found.push(("name".into(), "must be at least 1 characters".into())),
         201.. => found.push(("name".into(), "must be at most 200 characters".into())),
@@ -90,7 +90,7 @@ fn name_fits(name: &str) -> Result<(), ApiError> {
 
 /// conversations.py `groups_out`: the person's groups in the workspace (or only the one numbered `only`), in their
 /// order, each with its channels in order.
-async fn groups_out(call: &Call, w: &Workspace, only: Option<i64>) -> Result<Vec<Value>, ApiError> {
+pub(crate) async fn groups_out(call: &Call, w: &Workspace, only: Option<i64>) -> Result<Vec<Value>, ApiError> {
     let rows = call
         .db
         .query(
@@ -139,7 +139,7 @@ async fn one(call: &Call, w: &Workspace, id: i64) -> Result<Value, ApiError> {
     Ok(json!({"group": g, "linked": cards}))
 }
 
-fn out_of_order() -> ApiError {
+pub(crate) fn out_of_order() -> ApiError {
     ApiError::new(500, "internal", "ranks out of order")
 }
 
