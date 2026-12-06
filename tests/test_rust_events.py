@@ -36,14 +36,19 @@ def answered(r) -> str:
 
 def same(c, who, **params) -> dict:
     """A page of events; on the Rust core, Rust's and the same as Python's core gives for the request."""
-    r = c.get(E, params=params, headers=who)
-    got = ok(r)
-    if both_cores.LIVE:
+    for _ in range(5):   # an event written between the two reads (a late Today ring): both again
+        r = c.get(E, params=params, headers=who)
+        got = ok(r)
+        if not both_cores.LIVE:
+            return got
         (core,) = both_cores.LIVE.values()
         assert answered(r) == "rust", got
         python = httpx.get(core.python.url + E, params=params, headers=who)
         assert answered(python) == "python"
-        assert ms(got) == ms(python.json())
+        if ms(got) == ms(python.json()):
+            return got
+        time.sleep(0.3)
+    assert ms(got) == ms(python.json())
     return got
 
 
@@ -97,7 +102,8 @@ def test_each_kind_drawn_here_is_the_same_on_both_cores(env):  # noqa: F811
         if part["next"]["id"] == at or not part.get("events"):
             break
         at = part["next"]["id"]
-    assert [e["id"] for e in seen] == [e["id"] for e in page["events"]]
+    end = int(page["next"]["id"][4:])  # what's written since (a late Today ring) isn't in the page
+    assert [e["id"] for e in seen if int(e["id"][4:]) <= end] == [e["id"] for e in page["events"]]
 
 
 def test_jobs_on_both_cores(tally):  # noqa: F811
