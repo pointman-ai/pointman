@@ -35,16 +35,8 @@ def pytest_report_header(config):
 @pytest.fixture(autouse=True)
 def _no_real_services(monkeypatch):
     """No test installs, removes or restarts this machine's real background jobs: on 2026-10-06 a test
-    of `pointman init` ran launchd.install for real and moved the Mac's running node onto a worktree.
-    A test that wants one patches it with its own fake."""
-    from messageboard import launchd
-
-    def refuse(*a, **k):
-        raise AssertionError("a test tried to change this machine's launchd jobs: patch launchd in the test")
-
-    monkeypatch.setattr(launchd, "install", refuse)
-    monkeypatch.setattr(launchd, "uninstall", refuse)
-    # nor restarts its node (`pointman upgrade`, `node restart`): launchctl and systemctl may only look
+    of `pointman init` ran launchd's install for real and moved the Mac's running node onto a worktree.
+    launchctl and systemctl may only look; a test that wants more fakes subprocess.run itself."""
     import subprocess
 
     run = subprocess.run

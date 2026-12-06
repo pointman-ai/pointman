@@ -34,7 +34,8 @@ beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and 
 loopback address only (a local board has no sign-in in front of it). `--node-token <machine>` makes the node's token on
 the board's first start, as `POST /v1/me/nodes` makes one (the machine's own robot member, a daemon token bound to the
 machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
-whether or not the file is still there.
+whether or not the file is still there. A file whose token the board doesn't know (a first start stopped between the file
+and its commit) is made again; `pointman up` has the core check it this way until its node is on the board.
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
