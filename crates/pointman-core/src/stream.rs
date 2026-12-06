@@ -277,6 +277,19 @@ struct Stream {
     calls: Arc<AtomicUsize>,
 }
 
+/// One of a stream's calls, counted until its reply has gone to the client or been dropped with the stream, as
+/// stream.py counts a call until its reply is sent: a client that reads slowly is held to that many answers.
+struct Held(Arc<AtomicUsize>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// A ReplyFrame's text, with the call it answers still counted (none for a call refused before it ran).
+type Reply = (String, Option<Held>);
+
 /// One CallFrame this core answers itself.
 struct Call {
     id: u64,
@@ -376,7 +389,7 @@ impl Stream {
 
     /// A call run on this core's own routes, as over HTTPS, its ReplyFrame given to `replies` (stream.py `run_call`).
     /// It finishes whether or not the stream is still there, as a call over HTTPS would.
-    fn run(&self, call: Call, replies: &mpsc::UnboundedSender<String>) {
+    fn run(&self, call: Call, replies: &mpsc::UnboundedSender<Reply>) {
         let id = call.id;
         let reply = move |status: u16, body: Option<String>| {
             let mut reply = json!({"id": id.to_string(), "status": status});
@@ -388,11 +401,11 @@ impl Stream {
         if self.calls.load(Ordering::Relaxed) >= most {
             let which = if most == 64 { "an app's" } else { "one" };
             let said = json!({"detail": format!("at most {most} calls at once on {which} stream")});
-            let _ = replies.send(reply(429, Some(said.to_string())));
+            let _ = replies.send((reply(429, Some(said.to_string())), None));
             return;
         }
         self.calls.fetch_add(1, Ordering::Relaxed);
-        let (core, calls, replies) = (self.core.clone(), self.calls.clone(), replies.clone());
+        let (core, held, replies) = (self.core.clone(), Held(self.calls.clone()), replies.clone());
         tokio::spawn(async move {
             let _running = core.stream_calls.read().await; // (stopping waits for it: `drained`)
             let router = core.router.get().expect("the router serves this stream").clone();
@@ -404,7 +417,8 @@ impl Stream {
                     let grouped: Vec<&str> =
                         digits.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap()).collect();
                     let detail = format!("the answer is {} bytes; fetch it over HTTPS", grouped.join(","));
-                    reply(413, Some(json!({ "detail": detail }).to_string()))
+                    // (with the space json.dumps writes, so the body is Python's byte for byte)
+                    reply(413, Some(format!("{{\"detail\": {}}}", Value::String(detail))))
                 }
                 // the answer's JSON text as the route wrote it; one that isn't JSON as a JSON string of its text
                 Ok(raw) if raw.is_empty() => reply(status, None),
@@ -417,8 +431,7 @@ impl Stream {
                 ),
                 Err(_) => reply(500, Some(json!({"detail": "core failed this call"}).to_string())),
             };
-            calls.fetch_sub(1, Ordering::Relaxed);
-            let _ = replies.send(said);
+            let _ = replies.send((said, Some(held)));
         });
     }
 }
@@ -484,7 +497,7 @@ async fn pipe(client: WebSocket, leg: Leg, stream: &Stream) -> u16 {
                 // send_bytes under server/), and one it ever sent would be dropped here
                 Some(Ok(_)) => {}
             },
-            Some(reply) = answered.recv() => {
+            Some((reply, _held)) = answered.recv() => {
                 if !give(&mut to_client, Message::text(reply)).await {
                     break 0;
                 }
