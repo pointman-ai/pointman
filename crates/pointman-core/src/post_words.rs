@@ -108,7 +108,8 @@ pub async fn linked_assets(db: &Timed<impl GenericClient>, body: &str) -> Result
         if db.query_opt("SELECT 1 FROM assets WHERE id = $1", &[&asset]).await?.is_none() {
             continue;
         }
-        if let Some(v) = version {
+        if let Some(v) = version.filter(|v| *v != 0) {
+            // a version of 0 is kept without a look, as Python's `if version_id and …` keeps it
             let sql = "SELECT 1 FROM versions WHERE id = $1 AND asset_id = $2";
             if db.query_opt(sql, &[&v, &asset]).await?.is_none() {
                 version = None;
