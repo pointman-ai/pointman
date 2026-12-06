@@ -16,7 +16,7 @@ and any call can move back.
 | Errors | `{"error": {code, message, …}}` with Python's status and code |
 | Writes | one transaction that takes Python's writer lock first, with its `FOR UPDATE` reads and audit rows; rows' JSON as Python's `json.dumps` writes it (`py.rs`) |
 | Themes | checked by `crates/pointman-themes`, the node's checks too, against `themes/schema.toml` |
-| Schema | Python's: Rust changes none. At start it checks the tables and columns its calls use, and refuses to start without them |
+| Schema | `src/messageboard/server/schema.sql`, which both cores read. Beside Python, Rust changes none; with `--schema` (a board with no Python core) it applies it at start under the writer lock and seeds a fresh board (init.rs). Either way it checks the tables and columns its calls use, and refuses to start without them |
 | Which core | every answer carries `x-pointman-core: rust` (Python's: `python`) |
 | Timing | `Server-Timing`'s `db` (time and statements) and `total`, as Python's ServerTiming writes them (timing.rs): the call's connection and write transaction time each statement, as pg.py `_timed` does |
 
@@ -26,7 +26,7 @@ and any call can move back.
 pointman-core-rs --database-url "$MB_DATABASE_URL" --listen 127.0.0.1:8788 --themes ./themes
 ```
 
-`--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
+`--schema` makes it the board's schema owner: it applies schema.sql, seeds an empty board (workspace 1, #general, its owner: MB_OWNER, else $USER), and refuses a board that needs Python's flatten.py or db._migrate_data's backfills (no `migrate_data` row in core_moves_done). `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
 agent's call the board forwarded, else `call: <METHOD> <path> <status> <ms> ms from <address> <core>`, the address it
