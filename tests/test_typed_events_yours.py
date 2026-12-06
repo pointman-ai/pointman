@@ -3,6 +3,8 @@
 through ListEvents under /next: what changed as step 2's resources, the summaries of what they link beside them,
 and a yours-only kind for its own person and nobody else."""
 
+import pytest
+
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_device_network import register
@@ -12,6 +14,8 @@ from tests.test_terminals import device, eventually
 from tests.test_themes import MINE, builtins  # noqa: F401  (builtins is a fixture)
 from tests.test_typed_events import NEXT, cursor, linked_ids, new_channel, of, ok, since
 from tests.test_v1 import machine_ref
+
+pytestmark = pytest.mark.both_cores     # ListEvents: the Rust core answers it too (events.rs)
 
 ON_EXIT = "app.panes.terminal.on_exit"
 

@@ -3347,6 +3347,8 @@ CREATE TABLE IF NOT EXISTS node_streams (
 );
 -- the request kinds it takes (its pane.open decides Today's extension sections): a row from before it reads as none
 ALTER TABLE node_streams ADD COLUMN IF NOT EXISTS kinds text NOT NULL DEFAULT '[]';
+-- the version its hello said (people.py takes it before its heartbeat's): a row from before it reads as none
+ALTER TABLE node_streams ADD COLUMN IF NOT EXISTS version text NOT NULL DEFAULT '';
 -- each pane open now as a core process's relay holds it, copied for the Rust core (pane_live.py): whether its node
 -- is away, and the format and title its node said; `n` orders one process's writes. Out of the change feed, as above
 CREATE TABLE IF NOT EXISTS pane_live (

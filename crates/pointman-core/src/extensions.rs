@@ -82,7 +82,7 @@ impl Manifest {
 }
 
 /// manifest.py `_version_tuple`: x.y.z before any `-` or `+`, short ones padded; one that isn't numbers sorts first.
-fn version_key(v: &str) -> (i64, i64, i64) {
+pub(crate) fn version_key(v: &str) -> (i64, i64, i64) {
     let core = v.split('-').next().unwrap_or("").split('+').next().unwrap_or("");
     let nums: Option<Vec<i64>> = core.split('.').map(|x| x.trim().parse().ok()).collect();
     match nums {
