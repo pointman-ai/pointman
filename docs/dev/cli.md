@@ -190,6 +190,9 @@ pointman init --server https://james.pointman.network --token mb_… --node stud
   gets a line saying so.
 - **`pointman restart`**: restarts this machine's node; its service starts it again within about 10
   seconds. Agents' runs carry on through it.
+- **`pointman connect URL`**: connects this node to another core with the same token (https, or http on this
+  machine). Once that core takes the token, agent.toml names it and the node restarts there. A node does this by
+  itself when its core answers that the board moved (410, `X-MB-Moved-To`).
 - **`pointman run`**: the node in the foreground. Its service runs this, so you rarely need to.
 
 ### `pm` alone: the view

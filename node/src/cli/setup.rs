@@ -1812,6 +1812,63 @@ pub fn restart_here(nodes: &[String]) -> Result<()> {
     restart(&super::nodes::pick(nodes)?, &Places::here(), &mut Real, &mut std::io::stdout())
 }
 
+/// Where core has gone (X-MB-Moved-To, or `pointman connect <url>`; MB-1076): agent.toml's `server` becomes `to`, the rest
+/// of the file as it was, once `to` takes this node's token (GET /v1/me answers there). Only https, or http on this
+/// machine, so the token never goes out in the clear. The address it names now.
+pub fn follow(agent_toml: &Path, to: &str, token: &str) -> Result<String> {
+    let to = to.trim().trim_end_matches('/');
+    let here = |host: &str| {
+        !host.contains('@')
+            && ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| host == *h || host.starts_with(&format!("{h}:")))
+    };
+    if !(to.starts_with("https://") || to.strip_prefix("http://").is_some_and(|r| here(r.split('/').next().unwrap_or(""))))
+    {
+        bail!("{to:?} isn't https (nor http on this machine)");
+    }
+    Core::new(to, token)?.get("/v1/me").with_context(|| format!("{to} didn't take this node's token"))?;
+    let text = std::fs::read_to_string(agent_toml).with_context(|| format!("reading {}", agent_toml.display()))?;
+    let mut doc: toml_edit::DocumentMut = text.parse().with_context(|| format!("reading {}", agent_toml.display()))?;
+    match doc.get_mut("server").and_then(toml_edit::Item::as_value_mut) {
+        Some(v) => {
+            let decor = v.decor().clone(); // (its comment stays)
+            *v = to.into();
+            *v.decor_mut() = decor;
+        }
+        None => doc["server"] = toml_edit::value(to),
+    }
+    std::fs::write(agent_toml, doc.to_string()).with_context(|| format!("writing {}", agent_toml.display()))?;
+    Ok(to.to_string())
+}
+
+/// `pointman connect <url>`: this node follows its core to `url` by hand, as it does by itself when core says the
+/// board moved, then starts again there.
+pub fn connect_here(url: &str) -> Result<()> {
+    let p = Places::here();
+    let to = follow(&p.agent_toml, url, &super::board()?.token)?;
+    println!("This node's core is {to} now.");
+    restart(&Pick::Here, &p, &mut Real, &mut std::io::stdout())
+}
+
+/// For tests: a core on 127.0.0.1 answering every request `status` (`{}`), keeping each request's head.
+#[cfg(test)]
+pub(crate) fn core_answering(status: u16) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = heads.clone();
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().flatten() {
+            let head: Vec<String> =
+                BufReader::new(&conn).lines().map_while(|l| l.ok()).take_while(|l| !l.is_empty()).collect();
+            kept.lock().unwrap().push(head.join("\n"));
+            let answer = "Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+            let _ = write!(conn, "HTTP/1.1 {status} X\r\n{answer}");
+        }
+    });
+    (url, heads)
+}
+
 pub fn status_here(nodes: &[String]) -> Result<()> {
     let pick = super::nodes::pick(nodes)?;
     let board = super::board()?;
@@ -1972,6 +2029,25 @@ fn open_here(handle: &str, _p: &Places, _machine: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follows_a_moved_core_only_where_it_takes_the_token_over_https_or_here() {
+        let toml = scratch("follow").join("agent.toml");
+        let was = "# this node\nserver = \"https://old.example\" # core\ntoken = \"t\"\nname = \"studio\"\n";
+        std::fs::write(&toml, was).unwrap();
+        let (refusing, _) = core_answering(401);
+        let e = follow(&toml, &refusing, "t").unwrap_err();
+        assert!(format!("{e:#}").contains("didn't take this node's token"), "{e:#}");
+        for far in ["http://new.example", "http://localhost:1@evil.example", "ws://127.0.0.1:1", "new.example"] {
+            assert!(follow(&toml, far, "t").unwrap_err().to_string().contains("isn't https"), "{far}");
+        }
+        assert_eq!(std::fs::read_to_string(&toml).unwrap(), was, "nothing changed");
+        let (new, heads) = core_answering(200);
+        assert_eq!(follow(&toml, &format!("{new}/"), "t").unwrap(), new);
+        assert_eq!(std::fs::read_to_string(&toml).unwrap(), was.replace("https://old.example", &new));
+        let head = heads.lock().unwrap()[0].to_lowercase();
+        assert!(head.starts_with("get /v1/me ") && head.contains("authorization: bearer t"), "{head}");
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pointman-setup-{tag}-{}", std::process::id()));
