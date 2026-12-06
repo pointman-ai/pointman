@@ -30,7 +30,11 @@ pointman-core-rs --database-url "$MB_DATABASE_URL" --listen 127.0.0.1:8788 --the
 `secret` (made as Python's), `blobs/`, and its Postgres in `postgres/`, which it starts as its child (initdb with C collation, the
 socket in the folder, no port) from `MB_POSTGRES_BIN`, else `postgres/bin` beside the binary, and stops with a fast shutdown when it
 stops. A second core on the folder is refused while one runs (a lock on `lock` there); a Postgres left running by a killed core is stopped at the next start. `database-url` there is the board's database: a Python core
-beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set).
+beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set). It listens on a
+loopback address only (a local board has no sign-in in front of it). `--node-token <machine>` makes the node's token on
+the board's first start, as `POST /v1/me/nodes` makes one (the machine's own robot member, a daemon token bound to the
+machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
+whether or not the file is still there.
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
@@ -71,8 +75,10 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 
 - **The leg is the client's own request,** dialled before the client's handshake is answered: its token,
   `X-Forwarded-For` (the address it came from, where no proxy said), `X-MB-Conn` and `User-Agent`, to `MB_PYTHON_URL`.
-  What Python refuses (a token that isn't a node's or an app's, a ninth stream for one token) is refused with Python's
-  status; Python out of reach is a 503, and the client tries again.
+  What Python refuses (a token that isn't a node's or an app's, a ninth stream for one token, a board that moved) is
+  refused with Python's status and body, and with `X-MB-Moved-To`, so a node hears where its board went (a 410).
+  While Python refuses the connection (a restart) a new stream is held and the dial tried again, for 15 s
+  (`MB_STREAM_HOLD`, in seconds), as Caddy holds one; after that it's a 503, and the client tries again.
 - **`X-MB-Stream-Serves`** on the leg says which kinds of frame the Rust core serves itself on that stream, for
   Python to leave to it: `<kinds>.<unix time>.<hex HMAC-SHA256>`, the kinds sorted and joined with commas, signed
   under `derive("x-mb-stream-serves/v1")` over `x-mb-stream/v1`, the token's sha256, `node` or `app`, the kinds and the
@@ -83,6 +89,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - **Pings:** the Rust core pings each client every 20 s and drops one that hasn't answered by the next (`MB_STREAM_PING`,
   in seconds), as Python's server does (`stream.keepalive`); Python hears with the leg. A client that doesn't take a
   frame in that time is dropped the same way, and a message over 16 MiB (uvicorn's limit) closes its stream.
+- **Caddy sends every stream here** (deploy/caddy/Caddyfile `@stream`), and to Python when the Rust core is down:
+  those streams are Python's whole until they next reconnect, which may be hours. So Python keeps serving every
+  kind of frame itself: a kind that moves to the Rust core never takes Python's own handling of it away. To switch
+  back, revert that block and deploy; the streams open then stay on their legs until `docker compose restart
+  board-rs` drops them.
 - One line a stream when it ends: `stream: <node|app> from <address> <seconds> s closed <code>` (0: the client went).
 
 ## Not the same yet
@@ -124,6 +135,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
+- ListMoves for an initiative given by its name (a slug, with its own length and pattern rules) goes to Python.
+- DiscussTask and DiscussEpic for an item with no channel yet go to Python: making one posts its first post, and the
+  Rust core never posts. Like Python's, Discuss checks no writer role: a guest can read an item's channel once someone
+  has made it, and only making one refuses a guest.
+- MoveTask naming an epic in the project the task is in already goes to Python: it's a parent change, an UpdateTask's.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.

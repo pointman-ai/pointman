@@ -24,6 +24,7 @@ pub mod files;
 pub mod groups;
 pub mod health;
 pub mod init;
+pub mod item_writes;
 pub mod items;
 pub mod jobs;
 pub mod launch;
@@ -32,6 +33,7 @@ pub mod local;
 pub mod machines;
 pub mod me;
 pub mod members;
+pub mod moves;
 pub mod panes;
 pub mod post_reads;
 pub mod post_create;
@@ -153,6 +155,20 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("RunService", "ListRuns", |c, r| Box::pin(runs::list_runs(c, r))),
     ("ChannelService", "ListChannels", |c, r| Box::pin(channels::list_channels(c, r))),
     ("TaskService", "ListTasks", |c, r| Box::pin(tasks::list_tasks(c, r))),
+    // batch C3: tasks, epics and moves (tasks.rs, moves.rs)
+    ("TaskService", "GetTask", |c, r| Box::pin(tasks::get_task(c, r))),
+    ("EpicService", "ListEpics", |c, r| Box::pin(tasks::list_epics(c, r))),
+    ("EpicService", "GetEpic", |c, r| Box::pin(tasks::get_epic(c, r))),
+    ("MoveService", "ListMoves", |c, r| Box::pin(moves::list_moves(c, r))),
+    // batch C3 writes W1: rank, delete, move and discuss (item_writes.rs)
+    ("TaskService", "RankTask", |c, r| Box::pin(item_writes::rank_task(c, r))),
+    ("EpicService", "RankEpic", |c, r| Box::pin(item_writes::rank_epic(c, r))),
+    ("TaskService", "DeleteTask", |c, r| Box::pin(item_writes::delete_task(c, r))),
+    ("EpicService", "DeleteEpic", |c, r| Box::pin(item_writes::delete_epic(c, r))),
+    ("TaskService", "MoveTask", |c, r| Box::pin(item_writes::move_task(c, r))),
+    ("EpicService", "MoveEpic", |c, r| Box::pin(item_writes::move_epic(c, r))),
+    ("TaskService", "DiscussTask", |c, r| Box::pin(item_writes::discuss_task(c, r))),
+    ("EpicService", "DiscussEpic", |c, r| Box::pin(item_writes::discuss_epic(c, r))),
     ("TodayService", "GetToday", |c, r| Box::pin(today::get_today(c, r))),
     // batch 3: attention (attention.rs, posts.rs)
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
@@ -452,6 +468,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("item_people", &["item_id", "role", "member_id"]),
     ("item_links", &["id", "item_id", "kind", "target_id", "url"]),
     ("item_moves", &["id", "from_category", "to_category", "undone_at", "undo_of", "to_ref"]),
+    ("item_moves", &["from_state", "to_state", "reason", "evidence", "from_ref"]),
     ("post_tasks", &["post_id", "item_id"]),
     ("text_refs", &["owner", "owner_id", "field", "start", "stop", "kind", "target", "written"]),
     ("kinds", &["workspace_id", "name", "spec"]),
@@ -531,6 +548,11 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
     ("node_streams", &["bound", "machine", "token_name"]),
     ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
+    ("items", &["counter"]),
+    ("item_evidence", &["item_id"]),
+    ("mirror_items", &["item_id", "tool", "remote_id"]),
+    ("mirror_released", &["tool", "remote_id", "item_id", "at"]),
+    ("mirror_pending", &["item_id"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -611,6 +633,14 @@ impl Call {
             return Err(ApiError::moving(row.get(0)));
         }
         Ok(tx)
+    }
+
+    /// A read mark (board.read_channel, replies.read, the inbox cursor): one UPDATE on the call's own connection, as
+    /// Python's run outside a transaction, so no writer lock, and let through while the board moves (pg.py WHILE_MOVING).
+    pub async fn mark(&self, sql: &str, params: &[&(dyn tokio_postgres::types::ToSql + Sync)]) -> Result<(), ApiError> {
+        self.wrote.store(true, Ordering::SeqCst);
+        self.db.execute(sql, params).await?;
+        Ok(())
     }
 
     /// The answer as the response message `T` writes it: protobuf's standard JSON, whole numbers as integers (Python's

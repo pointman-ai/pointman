@@ -5,6 +5,7 @@ the leg carries, and what a client sees when it ends, are looked at directly. On
 import hashlib
 import hmac
 import os
+import socket
 import threading
 import time
 
@@ -35,7 +36,9 @@ class Python:
         def process_request(_, request):
             if refuse:
                 self.legs.append(request.headers)
-                return _.respond(refuse, "")
+                refusal = _.respond(refuse, "where it went\n" if refuse == 410 else "")
+                refusal.headers["X-MB-Moved-To"] = "https://new.example"
+                return refusal
             return None
 
         self.server = serve(handler, "127.0.0.1", 0, process_request=process_request)
@@ -52,10 +55,10 @@ def door(tmp_path, monkeypatch):
         pass                                                      # the schema, and the secret
     started = []
 
-    def open(then, refuse=None):
+    def open(then, refuse=None, **env):
         python = Python(then, refuse)
         rust = both_cores.RustCore(os.environ["MB_CORE_RS_BIN"], db.postgres_url(tmp_path / "board.db"), tmp_path,
-                                   env={"MB_PYTHON_URL": python.url})
+                                   env={"MB_PYTHON_URL": python.url, **env})
         started.extend([rust.stop, python.server.shutdown])
         python.rust = rust
         return python, "ws" + rust.base.removeprefix("http") + "/v1/stream"
@@ -111,6 +114,12 @@ def test_pythons_refusal_and_its_close_are_the_clients(door):
         connect(url, additional_headers=door["mac"])
     assert refused.value.response.status_code == 403 and len(python.legs) == 1
 
+    python, url = door["open"](lambda ws: None, refuse=410)                  # a board that moved: where, and its words
+    with pytest.raises(InvalidStatus) as moved:
+        connect(url, additional_headers=door["mac"])
+    said = moved.value.response
+    assert (said.status_code, said.headers["X-MB-Moved-To"], said.body) == (410, "https://new.example", b"where it went\n")
+
     python, url = door["open"](lambda ws: ws.close(4403, "this token speaks for another machine"))
     with connect(url, additional_headers=door["mac"]) as ws:
         with pytest.raises(ConnectionClosed) as closed:
@@ -128,11 +137,26 @@ def test_a_leg_that_drops_closes_the_stream_as_a_restart_and_is_never_dialled_ag
     time.sleep(0.5)
     assert len(python.legs) == 1                                            # the client reconnects; this core doesn't
 
-    python, url = door["open"](lambda ws: None, refuse=None)
+
+
+def test_a_new_stream_is_held_while_python_restarts_then_refused(door):
+    python, url = door["open"](lambda ws: None, MB_STREAM_HOLD="1")
+    port = python.server.socket.getsockname()[1]
     python.server.shutdown()                                                # Python down before the stream opens
+    t0 = time.monotonic()
     with pytest.raises(InvalidStatus) as refused:
         connect(url, additional_headers=door["mac"])
-    assert refused.value.response.status_code == 503
+    assert refused.value.response.status_code == 503 and time.monotonic() - t0 >= 1
+
+    def back():                                                             # and up again, half a second into the hold
+        time.sleep(0.5)
+        door["again"] = serve(lambda ws: ws.send("welcome"), "127.0.0.1", port)
+        door["again"].serve_forever()
+
+    threading.Thread(target=back, daemon=True).start()
+    with connect(url, additional_headers=door["mac"]) as ws:
+        assert ws.recv(timeout=10) == "welcome"
+    door["again"].shutdown()
 
 
 def test_a_client_that_goes_takes_its_leg_with_it(door):
@@ -151,6 +175,26 @@ def test_a_client_that_goes_takes_its_leg_with_it(door):
     assert gone.wait(10)
 
     # (a client that stops answering pings: test_stream_keepalive.py, whose node is a bare socket)
+
+
+def test_a_client_that_stops_reading_is_dropped_within_a_ping(door):
+    gone = threading.Event()
+
+    def flood(ws):
+        try:
+            while True:
+                ws.send("x" * (1 << 20))
+        except ConnectionClosed:
+            gone.set()
+
+    python, url = door["open"](flood, MB_STREAM_PING="1")
+    port = int(url.split(":")[2].split("/")[0])
+    with socket.create_connection(("127.0.0.1", port)) as client:           # a bare socket: it asks, and reads nothing
+        client.sendall((f"GET /v1/stream HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+                        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                        f"Sec-WebSocket-Version: 13\r\nAuthorization: {door['mac']['Authorization']}\r\n\r\n").encode())
+        # its buffers full, the frame in hand is given a ping's time (1 s), not for ever: the leg goes with it
+        assert gone.wait(15), "the Rust core kept a stream whose client takes nothing"
 
 
 def test_stopping_the_rust_core_drops_its_streams_and_doesnt_wait_for_them(door):

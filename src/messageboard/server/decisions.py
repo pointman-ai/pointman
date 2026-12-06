@@ -397,18 +397,24 @@ def refresh(conn, member_ids: list[int] | None = None) -> int:
         kept = {r["workspace_id"]: r["fingerprint"] for r in conn.execute(
             "SELECT workspace_id, fingerprint FROM needs_you_status WHERE member_id = ?", (m,))}
         for ws in {r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?", (m,))}:
-            items, waits = found.get(ws, ([], []))
-            fp = ",".join(f"{r['id']}:{kind}" for r, kind in items + waits)
-            # and their records (needs.py): a record that comes, goes or changes is a needs_you.changed too
-            rfp, rcount = needs.fingerprint(conn, m, ws)
-            fp = f"{fp}|{rfp}" if rfp else fp
+            fp, count = fingerprint(conn, m, ws, found)
             if kept.get(ws, "" if not fp else None) != fp:
                 conn.execute("""INSERT INTO needs_you_status (member_id, workspace_id, fingerprint, count, updated_at)
                                 VALUES (?, ?, ?, ?, ?) ON CONFLICT (member_id, workspace_id) DO UPDATE SET
                                 fingerprint = excluded.fingerprint, count = excluded.count, updated_at = excluded.updated_at""",
-                             (m, ws, fp, len(items) + rcount, db.now()))
+                             (m, ws, fp, count, db.now()))
                 changed += 1
     return changed
+
+
+def fingerprint(conn, member_id: int, ws: int, found: dict | None = None) -> tuple[str, int]:
+    """A person's Needs you and Asked of you in a workspace as refresh keeps them (from by_workspace, `found` when
+    read already): the fingerprint, and Needs you's count."""
+    items, waits = (found if found is not None else by_workspace(conn, member_id)).get(ws, ([], []))
+    fp = ",".join(f"{r['id']}:{kind}" for r, kind in items + waits)
+    # and their records (needs.py): a record that comes, goes or changes is a needs_you.changed too
+    rfp, rcount = needs.fingerprint(conn, member_id, ws)
+    return (f"{fp}|{rfp}" if rfp else fp), len(items) + rcount
 
 
 def mark_done(conn, member_id: int, message_id: int, *, by_person: bool = False, reason: str = "complete") -> None:

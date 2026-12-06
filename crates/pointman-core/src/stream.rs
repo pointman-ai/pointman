@@ -5,9 +5,10 @@
 //! Python in `X-MB-Stream-Serves`; none has yet, so the header's list is empty.
 //!
 //! The leg is dialled before the client's handshake is answered: what Python refuses (a token that isn't a node's or
-//! an app's, a ninth stream) is refused here with Python's status. When the leg ends, the client's stream is closed
-//! with Python's own close code, or 1012 when Python went without one (a restart); the leg is never dialled again
-//! behind an open stream, since Python's hello went with it. The client reconnects, as it does to Python.
+//! an app's, a ninth stream, a board that moved) is refused here with Python's status, body and `X-MB-Moved-To`. When
+//! the leg ends, the client's stream is closed with Python's own close code, or 1012 when Python went without one (a
+//! restart); the leg is never dialled again behind an open stream, since Python's hello went with it. The client
+//! reconnects, as it does to Python.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -34,6 +35,12 @@ type Leg = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 fn ping() -> Duration {
     let said = std::env::var("MB_STREAM_PING").ok().and_then(|s| s.parse::<f64>().ok()).filter(|s| *s > 0.0);
     Duration::from_secs_f64(said.unwrap_or(20.0))
+}
+
+/// How long a new stream waits for a Python that refuses the leg (MB_STREAM_HOLD seconds).
+fn hold() -> Duration {
+    let said = std::env::var("MB_STREAM_HOLD").ok().and_then(|s| s.parse::<f64>().ok()).filter(|s| *s >= 0.0);
+    Duration::from_secs_f64(said.unwrap_or(15.0))
 }
 
 /// `X-MB-Stream-Serves`: `<kinds>.<unix time>.<hex HMAC-SHA256>` under `derive("x-mb-stream-serves/v1")`, over the
@@ -99,11 +106,30 @@ async fn dial(req: Request<()>) -> Result<Leg, Response> {
         StatusCode::SERVICE_UNAVAILABLE.into_response()
     };
     let authority = req.uri().authority().map(|a| a.to_string()).unwrap_or_default();
-    let tcp = tokio::net::TcpStream::connect(&authority).await.map_err(|e| down(&e))?;
+    // while Python restarts (a deploy), a new stream is held and the dial tried again, as Caddy holds one sent
+    // straight to Python (lb_try_duration): a refused connection reached nobody
+    let until = tokio::time::Instant::now() + hold();
+    let tcp = loop {
+        match tokio::net::TcpStream::connect(&authority).await {
+            Ok(tcp) => break tcp,
+            Err(e) if tokio::time::Instant::now() >= until => return Err(down(&e)),
+            Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
+        }
+    };
     match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::client_async(req, tcp)).await {
         Ok(Ok((leg, _))) => Ok(leg),
-        // Python's own refusal (403: a close before it accepted), passed on as its status
-        Ok(Err(tungstenite::Error::Http(r))) => Err(r.status().into_response()),
+        // Python's own refusal, passed on as it was: its status (403: a close before it accepted), the board it moved
+        // to (a 410's X-MB-Moved-To, which a node follows) and its body
+        Ok(Err(tungstenite::Error::Http(r))) => {
+            let (parts, body) = (*r).into_parts();
+            let mut out = (parts.status, body.unwrap_or_default()).into_response();
+            for name in ["content-type", "x-mb-moved-to"] {
+                if let Some(v) = parts.headers.get(name) {
+                    out.headers_mut().insert(name, v.clone());
+                }
+            }
+            Err(out)
+        }
         Ok(Err(e)) => Err(down(&e)),
         Err(_) => Err(down(&"no answer in 15 s")),
     }

@@ -11,6 +11,7 @@
 //! frames.rs turns into Frames and back here.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -176,6 +177,38 @@ pub struct Link {
     pub machine: String,
     /// For `wss://`: built once, so a reconnect doesn't read the system's roots again.
     pub tls: Option<Arc<rustls::ClientConfig>>,
+    /// The agent.toml that named core, which follows it when it moves (config.rs `file`).
+    pub config: Option<PathBuf>,
+}
+
+/// Core's Retry-After while the board moves (pg.py `refused`; a reply over the stream carries no headers), and how many
+/// times the node sends one of its own calls before it takes the refusal: half an hour.
+const MOVING_WAIT: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(60) };
+const MOVING_TRIES: u32 = 30;
+
+/// Core refused a call while the board moves to another core: 409 `moving`.
+fn moving(r: &Reply) -> bool {
+    let code = |b: &RawValue| serde_json::from_str::<Value>(b.get()).ok().map(|v| v["error"]["code"].clone());
+    r.status == 409 && r.body.as_deref().and_then(code).is_some_and(|c| c == "moving")
+}
+
+/// Core answered the stream's handshake that the board moved (410, X-MB-Moved-To; MB-1076): agent.toml's `server`
+/// follows it (setup.rs `follow`: only where this node's token is taken), and the node starts again there. Only the
+/// node's own core is heard: the handshake follows no redirect.
+async fn moved(link: &Link, to: &str) {
+    let Some(file) = link.config.clone() else {
+        return warn!("core says the board moved to {to}; --server names core, so the node stays");
+    };
+    let (to, token) = (to.to_string(), link.token.clone());
+    match tokio::task::spawn_blocking(move || crate::cli::setup::follow(&file, &to, &token)).await {
+        Ok(Ok(to)) if crate::health::supervised() => {
+            info!("core moved to {to}: agent.toml names it now, and the node starts again there");
+            crate::health::restart_soon();
+        }
+        Ok(Ok(to)) => info!("core moved to {to}: agent.toml names it now; start the node again to connect there"),
+        Ok(Err(e)) => warn!("core says the board moved; not followed: {e:#}"),
+        Err(e) => warn!("core says the board moved; not followed: {e}"),
+    }
 }
 
 /// TLS with the system's trusted roots (the keychain on a Mac), and aws-lc-rs for the cryptography: the hybrid post-quantum key exchange first.
@@ -445,8 +478,31 @@ impl Stream {
         sent
     }
 
-    /// One request to core's HTTP API, over the stream. Waits for the stream if it's down.
+    /// One request to core's HTTP API, over the stream. Waits for the stream if it's down. One the node makes itself
+    /// (with the stream's own token) that core refuses while the board moves to another core (409 `moving`, MB-1076)
+    /// is sent again every [`MOVING_WAIT`], for half an hour; an agent's own call gets the refusal, to tell it.
     pub async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        query: &Map<String, Value>,
+        headers: &BTreeMap<String, String>,
+        body: Option<&RawValue>,
+    ) -> Result<Reply, CallError> {
+        let own_token = !headers.keys().any(|k| k.eq_ignore_ascii_case("authorization"));
+        for _ in 1..MOVING_TRIES {
+            match self.call_once(method, path, query, headers, body).await {
+                Ok(r) if own_token && moving(&r) => {
+                    info!("{method} {path}: the board is moving to another core; sent again in {MOVING_WAIT:?}");
+                    sleep(MOVING_WAIT).await;
+                }
+                out => return out,
+            }
+        }
+        self.call_once(method, path, query, headers, body).await
+    }
+
+    async fn call_once(
         &self,
         method: &str,
         path: &str,
@@ -670,6 +726,9 @@ impl Stream {
             Ok(Err(tungstenite::Error::Http(resp))) => {
                 if matches!(resp.status().as_u16(), 401 | 403) {
                     self.refused(&format!("the stream's handshake: HTTP {}", resp.status()));
+                }
+                if let (410, Some(to)) = (resp.status().as_u16(), resp.headers().get("x-mb-moved-to")) {
+                    moved(link, to.to_str().unwrap_or_default()).await;
                 }
                 bail!("core refused the stream: HTTP {}", resp.status())
             }
@@ -1114,6 +1173,7 @@ mod tests {
             name: "studio".into(),
             machine: "studio".into(),
             tls: None,
+            config: None,
         };
         let (stop_tx, stop) = watch::channel(false);
         let (orders, _) = mpsc::unbounded_channel();
@@ -1125,6 +1185,75 @@ mod tests {
         let close = |code: u16| Some(CloseFrame { code: CloseCode::from(code), reason: "".into() });
         assert!(refusal_close(&close(4401)) && refusal_close(&close(4403)));
         assert!(!refusal_close(&close(1000)) && !refusal_close(&close(4429)) && !refusal_close(&None));
+    }
+
+    /// Core answering the handshake that the board moved (410, X-MB-Moved-To): agent.toml follows it, the rest kept.
+    #[tokio::test]
+    async fn a_handshake_saying_the_board_moved_is_followed() {
+        use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+        let (new, _) = crate::cli::setup::core_answering(200);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let to = new.clone();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let to = to.clone();
+                #[allow(clippy::result_large_err)]
+                let moved = move |_: &Request, _: Response| {
+                    let mut e = ErrorResponse::new(Some("moved".into()));
+                    *e.status_mut() = tungstenite::http::StatusCode::GONE;
+                    e.headers_mut().insert("x-mb-moved-to", to.parse().unwrap());
+                    Err(e)
+                };
+                let _ = tokio_tungstenite::accept_hdr_async(tcp, moved).await;
+            }
+        });
+        let toml = std::env::temp_dir().join(format!("pointman-moved-{}.toml", std::process::id()));
+        std::fs::write(&toml, format!("server = \"http://{addr}\"\ntoken = \"t\"\n")).unwrap();
+        let link = Link {
+            url: format!("ws://{addr}/v1/stream"),
+            token: "t".into(),
+            name: "studio".into(),
+            machine: "studio".into(),
+            tls: None,
+            config: Some(toml.clone()),
+        };
+        let s = Stream::with_wait(Duration::from_millis(10), Offer::default());
+        let (stop_tx, stop) = watch::channel(false);
+        let (orders, _) = mpsc::unbounded_channel();
+        let running = tokio::spawn(s.run(link, orders, stop));
+        let followed = format!("server = \"{new}\"\ntoken = \"t\"\n");
+        for _ in 0..100 {
+            if std::fs::read_to_string(&toml).unwrap() == followed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = stop_tx.send(true);
+        let _ = tokio::time::timeout(Duration::from_secs(5), running).await;
+        assert_eq!(std::fs::read_to_string(&toml).unwrap(), followed);
+    }
+
+    /// A call of the node's own that core refuses while the board moves (409 `moving`) is sent again until it's taken;
+    /// one with an agent's own token, or any other 409, is answered at once.
+    #[tokio::test]
+    async fn the_nodes_own_calls_are_sent_again_while_the_board_moves() {
+        let s = Stream::with_wait(Duration::from_millis(200), Offer::default());
+        let mut rx = s.connect_for_test();
+        let (agents, query) = (BTreeMap::from([("Authorization".to_string(), "Bearer x".to_string())]), Map::new());
+        for (headers, code, sent) in [(BTreeMap::new(), "moving", 2), (agents, "moving", 1), (BTreeMap::new(), "conflict", 1)] {
+            let call = s.call("PUT", "/v1/node/needs", &query, &headers, None);
+            let answer = async {
+                for n in 1..=sent {
+                    let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
+                    let id = Stream::today_for_test(&raw)["id"].as_u64().unwrap();
+                    let (status, body) = if n == 1 { (409, json!({"error": {"code": code}})) } else { (200, json!({})) };
+                    assert!(s.answer_for_test(id, status, &body));
+                }
+            };
+            let (got, ()) = tokio::join!(call, answer);
+            assert_eq!(got.unwrap().status, if sent == 2 { 200 } else { 409 }, "{code}");
+        }
     }
 
     /// A call core answers 401 is a refusal of the stream's own token; one made with a session's own token isn't.

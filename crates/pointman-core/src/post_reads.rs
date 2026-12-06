@@ -8,29 +8,18 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
+use crate::channels::post_row;
 use crate::engage::visible;
 use crate::error::ApiError;
 use crate::linked::linked;
 use crate::posts::render;
 use crate::today::excerpt;
-use crate::workspace::{decode, invalid, not_found, pattern, rules, Workspace};
+use crate::workspace::{decode, invalid, pattern, rules};
 use crate::{stamp, Call};
 use pointman_types::pb::list_posts_request::Where;
 
 static POST_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^post_[1-9][0-9]*$").unwrap());
 static CHANNEL_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ch_[1-9][0-9]*$").unwrap());
-
-/// A post the caller may read in `w` (conversations.py `post_row`): (its id, its thread's first post), else 404.
-pub(crate) async fn post_row(call: &Call, w: &Workspace, post: &str) -> Result<(i64, i64), ApiError> {
-    let n = decode("post", "post", post)?;
-    let row = call
-        .db
-        .query_opt("SELECT channel_id, in_thread FROM messages WHERE id = $1 AND deleted = 0", &[&n])
-        .await?
-        .ok_or_else(|| not_found("post"))?;
-    visible(call, w, &format!("ch_{}", row.get::<_, i64>(0))).await?;
-    Ok((n, row.get::<_, Option<i64>>(1).filter(|t| *t != 0).unwrap_or(n)))
-}
 
 /// GetPost: one post by its id, with what's around it.
 pub async fn get_post(call: Call, given: Value) -> Result<Value, ApiError> {
@@ -42,7 +31,7 @@ pub async fn get_post(call: Call, given: Value) -> Result<Value, ApiError> {
     }
     invalid(found)?;
     let w = call.workspace(&req.workspace).await?;
-    let (id, _) = post_row(&call, &w, req.post.as_option().map_or("", |p| p.id.as_str())).await?;
+    let (id, _, _) = post_row(&call, &w, req.post.as_option().map_or("", |p| p.id.as_str())).await?;
     let (mut posts, mut activity) = render(&call, &w, &[id]).await?;
     let mut out = json!({"post": posts.remove(0), "activity": activity.remove(0)});
     out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.GetPostResponse")]).await?;
@@ -71,7 +60,7 @@ pub async fn list_posts(call: Call, given: Value) -> Result<Value, ApiError> {
         return Err(ApiError::new(422, "invalid_request", "elsewhere: a task's posts, not a channel's"));
     }
     let (cond, at) = match &req.r#where {
-        Some(Where::InThread(p)) => ("(id = $1 OR in_thread = $1)", post_row(&call, &w, &p.id).await?.1),
+        Some(Where::InThread(p)) => ("(id = $1 OR in_thread = $1)", post_row(&call, &w, &p.id).await?.2),
         Some(Where::Channel(c)) => {
             ("channel_id = $1 AND (in_thread IS NULL OR also_in_channel)", visible(&call, &w, &c.id).await?)
         }
