@@ -801,4 +801,25 @@ mod tests {
         assert!(python_only("@İnan").is_some() && python_only("@ſam").is_some());
         assert_eq!(python_only("½ an hour, x²"), None);
     }
+
+    /// tests/test_text_refs.py's row-for-row check against Python's store: with MB_TEXT_REFS_BOARD naming its JSON
+    /// ({url, ws, owner_id, texts}), each text's references are stored as posts `owner_id + i` and committed, for the
+    /// pytest to compare with Python's rows. Without it there's no board: nothing to do.
+    #[tokio::test]
+    async fn stores_on_a_python_board() {
+        let Ok(path) = std::env::var("MB_TEXT_REFS_BOARD") else { return };
+        let board: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let pg: tokio_postgres::Config = board["url"].as_str().unwrap().parse().unwrap();
+        let manager = deadpool_postgres::Manager::new(pg, tokio_postgres::NoTls);
+        let pool = deadpool_postgres::Pool::builder(manager).max_size(1).build().unwrap();
+        let mut conn = pool.get().await.unwrap();
+        let tx = Timed { c: conn.transaction().await.unwrap(), spent: Default::default() };
+        let (ws, owner) = (board["ws"].as_i64().unwrap(), board["owner_id"].as_i64().unwrap());
+        for (i, text) in board["texts"].as_array().unwrap().iter().enumerate() {
+            let text = text.as_str().unwrap();
+            assert_eq!(python_only(text), None, "{text}");
+            store_refs(&tx, ws, "post", owner + i as i64, text).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
 }
