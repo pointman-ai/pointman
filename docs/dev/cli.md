@@ -16,7 +16,7 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
 - **Changed together:** a change to one is made to the other in the same change, with a test of each, and this
   page and the "/" menu say both.
 
-What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `gc`, `hook`,
+What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `connect`, `gc`, `hook`,
 `allow`, `channel`, `machine fingerprint|key`, `devices list|add|remove`, `import-mcp` (this machine's ~/.claude.json),
 `push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it),
 `agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
@@ -190,6 +190,9 @@ pointman init --server https://james.pointman.network --token mb_… --node stud
   gets a line saying so.
 - **`pointman restart`**: restarts this machine's node; its service starts it again within about 10
   seconds. Agents' runs carry on through it.
+- **`pointman connect URL`**: connects this node to another core with the same token (https, or http on this
+  machine). Once that core takes the token, agent.toml names it and the node restarts there. A node does this by
+  itself when its core answers that the board moved (410, `X-MB-Moved-To`).
 - **`pointman run`**: the node in the foreground. Its service runs this, so you rarely need to.
 
 ### `pm` alone: the view
@@ -1039,7 +1042,7 @@ For whoever runs the server. These run where core is: inside its container on th
 | Command | What it does |
 |---|---|
 | `pointman core serve [--port 8787] [--data D] [--keep-awake]` | Runs core |
-| `pointman core move freeze\|moved <url>\|unfreeze\|status\|dump <file>\|load <file>` | A board moving to another core: `freeze` answers reads and refuses every write transaction (409 `moving`); `moved` answers every call 410 with `X-MB-Moved-To`, which nodes and the apps follow; `unfreeze` undoes either; `dump` writes a frozen board's rows (data only, with a manifest) to a file only its owner reads, and `load` puts them into a new, frozen board, refusing a table or column it hasn't (server/boardcopy.py) |
+| `pointman core move freeze\|moved <url>\|unfreeze\|status\|dump <file>\|load <file>\|to <name>` | A board moving to another core: `freeze` answers reads and refuses every write transaction (409 `moving`); `moved` answers every call 410 with `X-MB-Moved-To`, which nodes and the apps follow; `unfreeze` undoes either; `dump` writes a frozen board's rows (data only, with a manifest) to a file only its owner reads, and `load` puts them into a new, frozen board, refusing a table or column it hasn't (server/boardcopy.py); `to` moves this board to your hosted workspace: frozen, dumped, sent up with core's secret for the cloud's import, its files sent to the cell by sha256, then `moved` there, so its nodes follow; any step failing leaves the board as it was (signed in with `--account-token-file`, default `~/.config/pointman/hosted.token`; the cloud is `MB_CLOUD_URL`) |
 | `pointman core backup [--keep 60]` | Copies core's database dumps into the bucket (cron, every 6 hours; 60 is 15 days) |
 | `pointman core storage stats\|verify\|push-s3 [--jobs 8]` | Blob storage: totals, a check that every blob is there, or a copy of local blobs to S3 |
 | `pointman core setup-local [--root DIR] [--port 8787]` | One-time setup for a board on this Mac: a token, agent.toml and the next steps |

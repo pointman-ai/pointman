@@ -30,7 +30,11 @@ pointman-core-rs --database-url "$MB_DATABASE_URL" --listen 127.0.0.1:8788 --the
 `secret` (made as Python's), `blobs/`, and its Postgres in `postgres/`, which it starts as its child (initdb with C collation, the
 socket in the folder, no port) from `MB_POSTGRES_BIN`, else `postgres/bin` beside the binary, and stops with a fast shutdown when it
 stops. A second core on the folder is refused while one runs (a lock on `lock` there); a Postgres left running by a killed core is stopped at the next start. `database-url` there is the board's database: a Python core
-beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set).
+beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set). It listens on a
+loopback address only (a local board has no sign-in in front of it). `--node-token <machine>` makes the node's token on
+the board's first start, as `POST /v1/me/nodes` makes one (the machine's own robot member, a daemon token bound to the
+machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
+whether or not the file is still there.
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
@@ -140,6 +144,11 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
+- ListMoves for an initiative given by its name (a slug, with its own length and pattern rules) goes to Python.
+- DiscussTask and DiscussEpic for an item with no channel yet go to Python: making one posts its first post, and the
+  Rust core never posts. Like Python's, Discuss checks no writer role: a guest can read an item's channel once someone
+  has made it, and only making one refuses a guest.
+- MoveTask naming an epic in the project the task is in already goes to Python: it's a parent change, an UpdateTask's.
 - **ListApprovals goes to Python while one of the caller's newest 100 cards would change as it's read**
   (approvals.py `current`): a pending card past its expiry (Python ends it, and a setup card's spawn), or an approved
   one, live only while its token is in Python's memory. A `pm` read card is approved for up to 12 h.
@@ -170,6 +179,13 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
 - DeletePost of a post whose runs kept logs goes to Python, which drops the logs' bytes from storage at once
   (`collect_logs`); Rust would leave them for the hourly prune, and a signed link would serve them till then. An emoji
   that's only whitespace goes to Python too (board.py refuses it in its own words).
+- CreatePost is Rust's for a post of words and files (top-level text blocks with no heading, id or name, and files
+  blocks); every other block, a `request_id`, needs, expect, waiting_on, tasks, links, a node's or an extension's
+  post, words that may be a command, a post past its limits, and words `text_refs::python_only` refuses (an
+  `extension/` address, a non-ASCII digit, a number past 64 bits, `İ`/`ı`/`ſ`) go to Python before any write. So does
+  a reply that would settle a decision whose settling runs Python (a secret, an MCP server, a permission, a workflow,
+  or one a workflow run waits on), checked again under the writer lock: one that came between is rolled back and
+  handed over (`hand_over`). Its wakes, Needs you, stream events and search rows come from the tables' triggers.
 - CreateJob reads which machines run an extension as Python's `ext_commands.states` does: every node's heartbeat in
   the last two minutes, then each machine's newest `node_streams` row while its heartbeat is fresh. The kinds core
   takes beside extensions' commands are `request_kinds.json`, compiled in: a build of the crate needs

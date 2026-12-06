@@ -75,6 +75,16 @@ impl Timed<deadpool_postgres::Transaction<'_>> {
     pub async fn commit(self) -> Result<(), Error> {
         self.spent.time(self.c.commit()).await
     }
+
+    /// A write that finds under the lock that it's Python's: rolled back, so nothing was done and the lock is free,
+    /// and `wrote` (the call's) cleared, so the call goes on to Python as one that never wrote.
+    pub async fn hand_over(self, wrote: &std::sync::atomic::AtomicBool, why: &str) -> crate::error::ApiError {
+        if let Err(e) = self.spent.time(self.c.rollback()).await {
+            return e.into();
+        }
+        wrote.store(false, Ordering::SeqCst);
+        crate::error::ApiError::to_python(why)
+    }
 }
 
 #[cfg(test)]

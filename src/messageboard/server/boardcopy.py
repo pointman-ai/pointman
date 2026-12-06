@@ -1,14 +1,17 @@
 """A board's rows from one core to another, for a move (`pointman core move dump|load`, MB-1076).
 
 `dump` writes a frozen board's rows: each table as COPY writes it, its sequences' values, and a manifest (each table's
-columns and rows, each blob's sha256 and size), in a tar only its owner reads. No schema, function or trigger: the
+columns and rows, each blob's sha256, size and type), in a tar only its owner reads. No schema, function or trigger: the
 core it goes to builds its own from its schema.sql.
 
 `load` trusts nothing in the file. It names only what the board it loads into has (a table or column it hasn't is
 refused), the rows go through Postgres's COPY parser, and no SQL from the file runs. It loads only into a board that's
 frozen and has no posts, replacing every row in one transaction with the triggers off, so the load makes no events,
 wakes or search work of its own; the words index is rebuilt from what came, and each table's rows are counted
-against the manifest before it commits."""
+against the manifest before it commits.
+
+`load(hosted=True)` is the hosted import's (MB-1086): rows that would make our server act for the old core are
+cleared or switched off in the same transaction, and `report` says what, for the person who moved."""
 from __future__ import annotations
 
 import io
@@ -26,6 +29,9 @@ from . import pg
 # load rebuilds
 LEFT_OUT = {"core_move", "node_streams", "channel_presence", "words_docs", "words_terms"}
 VERSION = 1
+# a hosted import clears these: the App's installations were the old core's (the cloud mints tokens only for a
+# cell's own), and the outboxes are work for a search service the cell doesn't reach
+HOSTED_CLEARED = ("github_installations", "search_outbox", "search_outbox_items", "memory_outbox", "trace_outbox")
 
 
 def dump(conn, out: Path) -> dict:
@@ -56,7 +62,7 @@ def dump(conn, out: Path) -> dict:
                 "sequences": {r[0]: r[1] for r in conn.execute(
                     "SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = current_schema() "
                     "AND last_value IS NOT NULL")},
-                "blobs": [[r[0], r[1]] for r in conn.execute("SELECT sha256, size FROM blobs ORDER BY sha256")]}
+                "blobs": [list(r) for r in conn.execute("SELECT sha256, size, mime FROM blobs ORDER BY sha256")]}
             body = json.dumps(manifest).encode()
             info = tarfile.TarInfo("manifest.json")
             info.size = len(body)
@@ -66,8 +72,9 @@ def dump(conn, out: Path) -> dict:
     return manifest
 
 
-def load(conn, path: Path) -> dict:
-    """Every row of this board replaced by the dump's (a frozen board with no posts): the manifest."""
+def load(conn, path: Path, *, hosted: bool = False) -> dict:
+    """Every row of this board replaced by the dump's (a frozen board with no posts): the manifest, and with
+    `hosted` its `report` (hosted_rules)."""
     with tarfile.open(path, mode="r:") as tar:
         manifest = json.load(tar.extractfile("manifest.json"))
         if manifest.get("version") != VERSION:
@@ -100,6 +107,8 @@ def load(conn, path: Path) -> dict:
             for name, value in manifest["sequences"].items():
                 if name in sequences and isinstance(value, int) and value > 0:
                     conn.execute("SELECT setval(CAST(quote_ident(?) AS regclass), ?)", (name, value))
+            if hosted:      # (triggers still off: what it changes makes no events either)
+                manifest["report"] = hosted_rules(conn, have)
             for t in sorted(have):
                 conn.execute(f'ALTER TABLE "{t}" ENABLE TRIGGER USER')
             conn.execute("SELECT mb_words_rebuild()")
@@ -108,6 +117,41 @@ def load(conn, path: Path) -> dict:
             raise
         conn.commit()
     return manifest
+
+
+def hosted_rules(conn, have: set[str]) -> list[str]:
+    """What a hosted import changes in what it loaded, in plain lines: the App's installations and the search
+    outboxes cleared; workflows a webhook starts switched off (their senders still call the old core), the rest
+    listed. Schedules need nothing: one fires only in a minute its cron names, never for minutes gone by."""
+    from . import workflows as wf
+
+    report = []
+    if "github_installations" in have and (n := conn.execute("SELECT count(*) FROM github_installations").fetchone()[0]):
+        report.append(f"GitHub: {n} connection{'s' * (n != 1)} cleared; connect GitHub again in Settings")
+    for t in HOSTED_CLEARED:
+        if t in have:
+            conn.execute(f'DELETE FROM "{t}"')
+    off, on = [], []
+    for row in conn.execute("SELECT * FROM workflows WHERE enabled = 1 ORDER BY id").fetchall():
+        try:
+            kind = wf.parse(wf.live_text(conn, row)).trigger.get("kind")
+        except wf.Problems:
+            kind = None
+        if kind == "webhook":
+            conn.execute("UPDATE workflows SET enabled = 0 WHERE id = ?", (row["id"],))
+            off.append(row["name"])
+        else:
+            on.append(f"{row['name']} ({kind or 'unreadable'})")
+    if off:
+        report.append(f"Switched off, as their senders still call the old address: {_names(off)}. Give each sender "
+                      "its new address, then switch it on")
+    if on:
+        report.append(f"Workflows still on: {_names(on)}")
+    return report
+
+
+def _names(names: list[str], most: int = 20) -> str:
+    return ", ".join(n[:80] for n in names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
 def _copy(table: str, columns: list[str], way: str) -> sql.Composed:
