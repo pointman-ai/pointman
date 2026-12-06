@@ -3,9 +3,9 @@
 //! reported (node_settings.kept). A node no longer in the list is gone: its event has no `now`.
 //!
 //! Which nodes are on the stream is in Python's memory: Rust reads `node_streams` (node_streams.py), each row trusted
-//! while its node's heartbeat is fresh, as extensions.rs and today.rs do. A stream node's version is its heartbeat's
-//! (the Rust node sends the one it says on the stream), and its last_seen_at the newer of its heartbeat and its hello:
-//! Python's moves with every frame, which isn't kept anywhere.
+//! while its node's heartbeat is fresh, as extensions.rs and today.rs do, or its hello is (a node that has just joined
+//! has sent no heartbeat yet). A stream node's version is its hello's, else its heartbeat's, and its last_seen_at the
+//! newer of its heartbeat and its hello: Python's moves with every frame, which isn't kept anywhere.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
@@ -476,20 +476,21 @@ pub(crate) async fn nodes(call: &Call, w: &Workspace, ids: &[i64]) -> Result<Has
     if rows.is_empty() {
         return Ok(out);
     }
-    // the stream: each token's newest connection, while its node's heartbeat is fresh
+    // the stream: each token's newest connection, while its hello or its node's heartbeat is fresh
     let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
-    let mut stream: HashMap<String, (Option<String>, String, String, f64)> = HashMap::new();
+    let mut stream: HashMap<String, (Option<String>, String, String, f64, String)> = HashMap::new();
     for r in call
         .db
         .query(
-            "SELECT DISTINCT ON (s.token_name) s.token_name, s.machine, s.extensions, s.kinds, s.since \
-             FROM node_streams s JOIN agents a ON a.name = s.token_name AND a.last_seen > $2 \
-             WHERE s.token_name = ANY($1) ORDER BY s.token_name, s.since DESC",
+            "SELECT DISTINCT ON (s.token_name) s.token_name, s.machine, s.extensions, s.kinds, s.since, s.version \
+             FROM node_streams s LEFT JOIN agents a ON a.name = s.token_name \
+             WHERE s.token_name = ANY($1) AND (s.since > $2 OR a.last_seen > $2) \
+             ORDER BY s.token_name, s.since DESC",
             &[&names, &(t - FRESH)],
         )
         .await?
     {
-        stream.insert(r.get(0), (r.get(1), r.get(2), r.get(3), r.get(4)));
+        stream.insert(r.get(0), (r.get(1), r.get(2), r.get(3), r.get(4), r.get(5)));
     }
     let mut catalogue: Option<Vec<(String, Vec<Value>)>> = None; // read only for a node with a harness
     let mut made: Vec<(i64, Value, Option<String>)> = vec![];
@@ -554,7 +555,9 @@ pub(crate) async fn nodes(call: &Call, w: &Workspace, ids: &[i64]) -> Result<Has
         if let Some(p) = text_or_none(info.get("platform").unwrap_or(&none), "platform")? {
             node["platform"] = p.into();
         }
-        if let Some(v) = text_or_none(info.get("version").unwrap_or(&none), "version")? {
+        if let Some(v) = s.map(|s| s.4.as_str()).filter(|v| !v.is_empty()) {
+            node["version"] = v.into();
+        } else if let Some(v) = text_or_none(info.get("version").unwrap_or(&none), "version")? {
             node["version"] = v.into();
         }
         if let Some(g) = float_or_none(info.get("disk_free_gb").unwrap_or(&none), "disk_free_gb")? {

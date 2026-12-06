@@ -21,10 +21,11 @@ CORE = env("CORE_ID") or socket.gethostname()
 def said(conn, node) -> None:
     """A node's hello."""
     conn.execute("""INSERT INTO node_streams (core, conn_id, token_name, machine, bound, workspace_id, extensions,
-                                              harnesses, since, kinds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                              harnesses, since, kinds, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (core, conn_id) DO NOTHING""",
                  (CORE, node.conn_id, node.token_name, node.machine, int(node.bound), node.workspace_id,
-                  json.dumps(node.extensions), json.dumps(node.harnesses), node.since, json.dumps(node.kinds)))
+                  json.dumps(node.extensions), json.dumps(node.harnesses), node.since, json.dumps(node.kinds),
+                  node.version))
 
 
 def changed(conn, node) -> None:
