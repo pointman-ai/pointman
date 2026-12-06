@@ -30,7 +30,11 @@ pointman-core-rs --database-url "$MB_DATABASE_URL" --listen 127.0.0.1:8788 --the
 `secret` (made as Python's), `blobs/`, and its Postgres in `postgres/`, which it starts as its child (initdb with C collation, the
 socket in the folder, no port) from `MB_POSTGRES_BIN`, else `postgres/bin` beside the binary, and stops with a fast shutdown when it
 stops. A second core on the folder is refused while one runs (a lock on `lock` there); a Postgres left running by a killed core is stopped at the next start. `database-url` there is the board's database: a Python core
-beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set).
+beside it gets `MB_DATABASE_URL` from it, `MB_DATA=<folder>`, `MB_STREAM=1` and `MB_CORE_WAKES=1` (it isn't embedded, so they're off unless set). It listens on a
+loopback address only (a local board has no sign-in in front of it). `--node-token <machine>` makes the node's token on
+the board's first start, as `POST /v1/me/nodes` makes one (the machine's own robot member, a daemon token bound to the
+machine, the machine its owner's), into `node-token` (0600); only its hash goes into the board, and it's never made again,
+whether or not the file is still there.
 `--themes` is the built-in themes' folder, with their schema.toml (./themes unless given): it refuses to start
 without it. Its first line on stdout is `listening http://<address>`. `GET /v1/_core/calls` lists the calls it answers, by their
 full method names; it stops on SIGTERM. It writes one line per call to stderr: `signed call: <METHOD> <path> <status> <ms> ms member <id>` for an
