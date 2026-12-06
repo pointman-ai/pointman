@@ -2,13 +2,14 @@
 //! core answers them: typed/attention.py over v1/conversations.py `list_inbox` and `waiting_items`. Each lists posts,
 //! rendered as posts.rs renders them, with what's around them and what they link. All three only read.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::error::ApiError;
-use crate::linked::linked;
+use crate::linked::{enum_word, linked};
 use crate::posts::{render, truthy};
 use crate::workspace::{decode, invalid, rules, Workspace};
 use crate::Call;
@@ -518,4 +519,315 @@ impl Slugger {
         }
         out
     }
+}
+
+// ---------------------------------------------------------------- Needs you records (needs.for_member)
+
+/// ListNeedRecords: the records waiting on you in the workspace, newest first (v1/needs.py `my_records` over
+/// needs.for_member): blocked and error ones, and done ones you haven't seen at this version, none you've dismissed
+/// at it, and none of a node that's offline or of a terminal core has closed.
+pub async fn list_need_records(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pointman_types::pb::ListNeedRecordsRequest = call.parse(given)?;
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    invalid(found)?;
+    let w = call.workspace(&req.workspace).await?;
+    let (db, me) = (&call.db, call.p.member_id);
+    let mut marks: Vec<HashMap<String, i64>> = vec![];
+    for table in ["needs_seen", "needs_dismissed"] {
+        let sql = format!("SELECT id, version FROM {table} WHERE member_id = $1 AND workspace_id = $2");
+        marks.push(db.query(&sql, &[&me, &w.id]).await?.iter().map(|r| (r.get(0), r.get(1))).collect());
+    }
+    let rows = db
+        .query(
+            "SELECT id, source, state, kind, app, title, msg, progress, members, action, version, updated_at \
+             FROM needs_records WHERE workspace_id = $1 AND state IN ('blocked', 'error', 'done') \
+             ORDER BY updated_at DESC, id",
+            &[&w.id],
+        )
+        .await?;
+    let mut online: Option<HashSet<String>> = None;
+    let mut terminals: Option<HashSet<(String, i64)>> = None;
+    let mut kept = vec![];
+    for r in &rows {
+        let (id, source, state, version): (String, String, String, i64) = (r.get(0), r.get(1), r.get(2), r.get(10));
+        let members: Vec<Value> =
+            serde_json::from_str(&r.get::<_, String>(8)).map_err(|_| ApiError::to_python("a record's members"))?;
+        if !members.iter().any(|m| m.as_i64() == Some(me)) {
+            continue;
+        }
+        if (state == "done" && marks[0].get(&id).is_some_and(|v| *v >= version))
+            || marks[1].get(&id).is_some_and(|v| *v >= version)
+        {
+            continue;
+        }
+        if let Some(machine) = source.strip_prefix("node:") {
+            if online.is_none() {
+                online = Some(online_machines(&call).await?);
+            }
+            if !online.as_ref().unwrap().contains(machine) {
+                continue;
+            }
+            if let Some(term) = terminal_record(&id) {
+                if terminals.is_none() {
+                    terminals = Some(
+                        db.query(
+                            "SELECT mc.name, t.id FROM terminals t JOIN machines mc ON mc.id = t.machine_id \
+                             WHERE t.workspace_id = $1 AND t.closed_at IS NULL",
+                            &[&w.id],
+                        )
+                        .await?
+                        .iter()
+                        .map(|r| (r.get(0), r.get(1)))
+                        .collect(),
+                    );
+                }
+                if !terminals.as_ref().unwrap().contains(&term) {
+                    continue;
+                }
+            }
+        }
+        kept.push(r);
+    }
+    // what each is about, then the agents they name (the workspace's members of those handles) and the workflows
+    // they're from, one statement each however many
+    let mut abouts = vec![];
+    for r in &kept {
+        let action: Option<Value> = match r.get::<_, Option<String>>(9).filter(|a| !a.is_empty()) {
+            Some(a) => Some(serde_json::from_str(&a).map_err(|_| ApiError::to_python("a record's action"))?),
+            None => None,
+        };
+        let about = about(&r.get::<_, String>(0), &r.get::<_, String>(1), action.as_ref())?;
+        abouts.push((action, about));
+    }
+    let handles: Vec<String> =
+        abouts.iter().filter_map(|(_, a)| a.agent.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+    let agents: HashMap<String, i64> = if handles.is_empty() {
+        Default::default()
+    } else {
+        db.query(
+            "SELECT m.handle, m.id FROM members m JOIN workspace_members w ON w.member_id = m.id \
+             WHERE w.workspace_id = $1 AND m.handle = ANY($2)",
+            &[&w.id, &handles],
+        )
+        .await?
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect()
+    };
+    let names: Vec<String> = kept
+        .iter()
+        .filter_map(|r| workflow_of(&r.get::<_, String>(0), &r.get::<_, String>(1)))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let flows: HashMap<String, i64> = if names.is_empty() {
+        Default::default()
+    } else {
+        db.query("SELECT name, id FROM workflows WHERE workspace_id = $1 AND name = ANY($2)", &[&w.id, &names])
+            .await?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect()
+    };
+    let mut records = vec![];
+    for (r, (action, about)) in kept.iter().zip(abouts) {
+        let (id, source, state): (String, String, String) = (r.get(0), r.get(1), r.get(2));
+        let mut o = json!({"id": id, "state": format!("STATE_{}", state.to_uppercase()), "version": r.get::<_, i64>(10),
+                           "alert": state == "blocked" || state == "error", "updatedAt": crate::stamp(r.get(11))});
+        if let Some(kind) = r.get::<_, Option<String>>(3).filter(|k| !k.is_empty()) {
+            o["kind"] = enum_word("pointman.v1.NeedRecord.Kind", "KIND_", Some(&kind))
+                .unwrap_or_else(|| "KIND_UNSPECIFIED".into())
+                .into();
+        }
+        for (i, name) in [(4, "app"), (5, "title"), (6, "msg")] {
+            if let Some(text) = r.get::<_, Option<String>>(i) {
+                o[name] = text.into();
+            }
+        }
+        if let Some(progress) = r.get::<_, Option<i32>>(7) {
+            o["progress"] = progress.into();
+        }
+        if let Some(a) = action.as_ref().filter(|a| a.as_object().is_some_and(|o| !o.is_empty())) {
+            o["action"] = action_of(a)?;
+        }
+        if let Some(agent) = about.agent.as_ref().and_then(|h| agents.get(h)) {
+            o["agent"] = json!({"id": format!("mem_{agent}")});
+        }
+        if let Some(node) = about.node {
+            o["node"] = json!({"name": node});
+        }
+        if let Some(ch) = about.channel {
+            o["channel"] = json!({"id": format!("ch_{ch}")});
+        }
+        if let Some(post) = about.post {
+            o["post"] = json!({"id": format!("post_{post}")});
+        }
+        if let Some(flow) = workflow_of(&id, &source).and_then(|n| flows.get(&n)) {
+            o["workflow"] = json!({"id": format!("flow_{flow}")});
+        }
+        records.push(o);
+    }
+    let mut out = json!({"needRecords": records});
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.ListNeedRecordsResponse")]).await?;
+    call.answer::<pointman_types::pb::ListNeedRecordsResponse>(out)
+}
+
+/// needs.online_machines: machines whose node is there, on the stream (a bound stream whose heartbeat is fresh, as
+/// node_streams has it) or heard over HTTP (a heartbeat, or a report of its records) in the last OFFLINE seconds.
+async fn online_machines(call: &Call) -> Result<HashSet<String>, ApiError> {
+    let since = crate::now() - OFFLINE;
+    Ok(call
+        .db
+        .query(
+            "SELECT mc.name FROM node_machines n JOIN machines mc ON mc.id = n.machine_id \
+             JOIN tokens t ON t.id = n.token_id JOIN agents a ON a.name = t.name WHERE a.last_seen > $1 \
+             UNION SELECT prefix FROM needs_sources WHERE updated_at > $1 \
+             UNION SELECT s.machine FROM node_streams s JOIN agents a ON a.name = s.token_name AND a.last_seen > $1 \
+             WHERE s.bound <> 0 AND s.machine IS NOT NULL AND s.machine <> ''",
+            &[&since],
+        )
+        .await?
+        .iter()
+        .map(|r| r.get(0))
+        .collect())
+}
+
+/// needs.TERMINAL_RECORD: a terminal's record (`<machine>/terminals/term_<n>…`) as (its machine, the terminal).
+fn terminal_record(id: &str) -> Option<(String, i64)> {
+    static TERMINAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^([^/]+)/terminals/term_([0-9]{1,18})(/.*)?$").unwrap());
+    let m = TERMINAL.captures(id)?;
+    Some((m[1].to_string(), m[2].parse().ok()?))
+}
+
+/// What a record is about (v1/needs.py `about`): the agent and node its source is, and the channel and post its
+/// button opens.
+#[derive(Default)]
+struct About {
+    agent: Option<String>,
+    node: Option<String>,
+    channel: Option<i64>,
+    post: Option<i64>,
+}
+
+fn about(id: &str, source: &str, action: Option<&Value>) -> Result<About, ApiError> {
+    let parts: Vec<&str> = id.split('/').collect();
+    let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
+    let mut out = About::default();
+    if let Some(node) = source.strip_prefix("node:") {
+        out.node = some(node);
+        out.agent = (parts.len() > 2 && parts[1] == "sessions").then(|| some(parts[2])).flatten();
+    } else if let Some(agent) = source.strip_prefix("agent:") {
+        out.agent = some(agent);
+    }
+    let open = action.and_then(|a| a.get("open"));
+    if let Some(open) = open.filter(|o| !o.is_null() && *o != "") {
+        let Some(open) = open.as_str() else { return Err(ApiError::to_python("a record's open that isn't text")) };
+        if let Some((channel, post)) = channel_link(open)? {
+            (out.channel, out.post) = (Some(channel), post);
+        }
+    }
+    Ok(out)
+}
+
+/// board_links.parse: a channel link's channel, and its post (else the post whose thread it opens). Past ASCII, where Python's `\d` and `\w` read
+/// otherwise, it's Python's.
+fn channel_link(url: &str) -> Result<Option<(i64, Option<i64>)>, ApiError> {
+    static CHANNEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:pointman|messageboard)://channel/([1-9][0-9]{0,17})/?",
+            r"(?:\?([A-Za-z0-9_%-]+=[A-Za-z0-9_%-]*(?:&[A-Za-z0-9_%-]+=[A-Za-z0-9_%-]*)*))?$"
+        ))
+        .unwrap()
+    });
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[1-9][0-9]{0,17}$").unwrap());
+    if !url.is_ascii() {
+        let channel = url.starts_with("pointman://channel/") || url.starts_with("messageboard://channel/");
+        return if channel { Err(ApiError::to_python("a channel link past ASCII")) } else { Ok(None) };
+    }
+    let Some(m) = CHANNEL.captures(url) else { return Ok(None) };
+    // _params: each `k=v` split at its first `=`, a later key over an earlier
+    let mut q: HashMap<&str, &str> = HashMap::new();
+    for p in m.get(2).map_or("", |q| q.as_str()).split('&').filter(|_| m.get(2).is_some()) {
+        let (k, v) = p.split_once('=').unwrap_or((p, ""));
+        q.insert(k, v);
+    }
+    let id = |k: &str| q.get(k).filter(|v| ID.is_match(v)).and_then(|v| v.parse().ok());
+    Ok(Some((m[1].parse().unwrap(), id("post").or(id("thread")))))
+}
+
+/// v1/needs.py `workflow_of`: the workflow a record of workflows' is from, by name.
+fn workflow_of(id: &str, source: &str) -> Option<String> {
+    let parts: Vec<&str> = id.split('/').collect();
+    (source == "workflows" && parts.len() > 1 && parts[0] == "workflows").then(|| parts[1].to_string())
+}
+
+/// A record's button as a NeedRecord.Action (typed/attention.py `record_pb`): a link it opens, or a node's command.
+fn action_of(a: &Value) -> Result<Value, ApiError> {
+    let text = |k: &str| a.get(k).and_then(Value::as_str);
+    let Some(label) = text("label") else { return Err(ApiError::to_python("an action without a label")) };
+    if a.get("open").is_some() {
+        let Some(open) = text("open") else { return Err(ApiError::to_python("an action's open that isn't text")) };
+        return Ok(json!({"label": label, "open": open}));
+    }
+    let (Some(command), Some(machine)) = (text("command"), text("machine")) else {
+        return Err(ApiError::to_python("an action's command"));
+    };
+    let mut c = json!({"command": command, "machine": {"name": machine}});
+    match a.get("params") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(p)) if p.is_empty() => {}
+        Some(p @ Value::Object(_)) => c["params"] = p.clone(),
+        Some(_) => return Err(ApiError::to_python("an action's params")),
+    }
+    Ok(json!({"label": label, "command": c}))
+}
+
+// ---------------------------------------------------------------- threads you follow (replies.follows)
+
+/// ListFollows: the threads you follow in the workspace, the newest reply first, at most 200 (v1/conversations.py
+/// `list_follows` over replies.follows): each its first post, newest reply, channel, replies by others past where
+/// you've read, whether it's done, why you follow it and since when.
+pub async fn list_follows(call: Call, given: Value) -> Result<Value, ApiError> {
+    let req: pointman_types::pb::ListFollowsRequest = call.parse(given)?;
+    let mut found = vec![];
+    rules(&mut found, "workspace", &req.workspace);
+    invalid(found)?;
+    let w = call.workspace(&req.workspace).await?;
+    let rows = call
+        .db
+        .query(
+            "SELECT x.post_id, x.channel_id, l.id, x.unread, x.done_at IS NOT NULL, x.reason, x.followed_at FROM \
+             (SELECT f.post_id, f.done_at, f.followed_at, f.reason, c.id AS channel_id, r.last_reply_id, \
+                (SELECT COUNT(*) FROM messages s WHERE s.in_thread = f.post_id AND s.deleted = 0 \
+                 AND s.author_id != f.member_id AND s.id > COALESCE(f.last_read_id, 0)) AS unread \
+              FROM thread_follows f JOIN messages r ON r.id = f.post_id JOIN channels c ON c.id = r.channel_id \
+              WHERE f.member_id = $1 AND r.deleted = 0 AND c.workspace_id = $2 \
+                AND (c.kind = 'channel' OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = $1))) x \
+             LEFT JOIN messages l ON l.id = x.last_reply_id \
+             WHERE NOT $3 OR x.unread > 0 \
+             ORDER BY COALESCE(x.last_reply_id, x.post_id) DESC LIMIT 200",
+            &[&call.p.member_id, &w.id, &req.unread],
+        )
+        .await?;
+    let follows: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut f = json!({"post": {"id": format!("post_{}", r.get::<_, i64>(0))},
+                               "channel": {"id": format!("ch_{}", r.get::<_, i64>(1))},
+                               "unread": r.get::<_, i64>(3), "done": r.get::<_, bool>(4),
+                               "followedAt": crate::stamp(r.get(6))});
+            if let Some(latest) = r.get::<_, Option<i64>>(2) {
+                f["latest"] = json!({"id": format!("post_{latest}")});
+            }
+            if let Some(reason) = enum_word("pointman.v1.Follow.Reason", "REASON_", r.get::<_, Option<&str>>(5)) {
+                f["reason"] = reason.into();
+            }
+            f
+        })
+        .collect();
+    let mut out = json!({"follows": follows});
+    out["linked"] = linked(&call, &w, &[(&out, "pointman.v1.ListFollowsResponse")]).await?;
+    call.answer::<pointman_types::pb::ListFollowsResponse>(out)
 }

@@ -88,8 +88,12 @@ a create can't be sent twice. Caddy drops a client's `X-MB-As`, Python's routes 
   a Struct holds otherwise, a day in year 1 or 9999 (datetime's edges), a digit past ASCII or a number past 64 bits
   where Python's `\d` and int() read one (page.after, a board call's channel), and a NUL that Postgres refuses in a
   text Python doesn't clean.
-- **A node reading its owner's Needs you** (`Pointman-Reads-As: owner`) goes to Python, as its records and events do:
-  Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou for everyone else.
+- **A node reading its owner's Needs you or records** (`Pointman-Reads-As: owner`) goes to Python, as its events do:
+  Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou and ListNeedRecords for
+  everyone else.
+- ListNeedRecords hides a node's records while it's offline as needs.py does, counting a node on the stream only while
+  its heartbeat is fresh (its `node_streams` row, as above). A record whose button opens a channel link with a
+  character past ASCII goes to Python, whose `\d` and `\w` read some of them as digits and word characters.
 - A call whose posts Rust draws (posts.rs) goes to Python when one has what Rust doesn't draw: a ref to a workflow, a
   workflow run, a pane, a terminal, a milestone, a sprint or a Needs-you record; a board address kept as a link, or a
   link that isn't https; a meta, block row or question's options that aren't what Python writes; a drawn record's

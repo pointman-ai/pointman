@@ -144,6 +144,9 @@ const CALLS: &[(&str, &str, Handler)] = &[
     ("InboxService", "ListInbox", |c, r| Box::pin(attention::list_inbox(c, r))),
     ("NeedsYouService", "ListNeedsYou", |c, r| Box::pin(attention::list_needs_you(c, r))),
     ("NeedsYouService", "ListAsked", |c, r| Box::pin(attention::list_asked(c, r))),
+    // batch 4: the apps' polled calls (attention.rs)
+    ("NeedsYouService", "ListNeedRecords", |c, r| Box::pin(attention::list_need_records(c, r))),
+    ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
     // LaunchService (launch.rs): its parts by their calls above, the rest from Python's core
     ("LaunchService", "GetLaunch", launch::get_launch),
 ];
@@ -429,6 +432,17 @@ const SCHEMA: &[(&str, &[&str])] = &[
     // workflow cards (linked.rs)
     ("workflows", &["id", "workspace_id", "name", "text", "enabled", "revision", "live_revision", "rejected_revision"]),
     ("workflow_runs", &["id", "workflow_id", "state", "started_at", "updated_at"]),
+    // batch 4: Needs you records and follows (attention.rs)
+    (
+        "needs_records",
+        &["workspace_id", "id", "source", "state", "kind", "app", "title", "msg", "progress", "members", "action"],
+    ),
+    ("needs_records", &["version", "updated_at"]),
+    ("needs_seen", &["member_id", "workspace_id", "id", "version"]),
+    ("needs_dismissed", &["member_id", "workspace_id", "id", "version"]),
+    ("terminals", &["id", "workspace_id", "machine_id", "closed_at"]),
+    ("node_streams", &["bound", "machine", "token_name"]),
+    ("thread_follows", &["reason", "done_at", "followed_at", "last_read_id"]),
 ];
 
 /// Python's writer lock (pg.py WRITER_LOCK, "mb"): every write transaction takes it first (db.transaction).
@@ -905,7 +919,10 @@ async fn endpoint(
         .and_then(|v| v.split(',').next())
         .map_or(peer.ip().to_string(), |a| a.trim().to_string());
     // a node reading its owner's Needs you (`Pointman-Reads-As: owner`) is Python's: its read is kept in the audit
-    if headers.contains_key("pointman-reads-as") && route.input == "pointman.v1.ListNeedsYouRequest" && !signed {
+    if headers.contains_key("pointman-reads-as")
+        && matches!(route.input.as_str(), "pointman.v1.ListNeedsYouRequest" | "pointman.v1.ListNeedRecordsRequest")
+        && !signed
+    {
         return Ok(python::pass(&core.python, &route.http, &uri, &headers, &address, body).await);
     }
     // every number in a JSON body within ±2^53, before the sign-in, as /v1's `bounded` checks it (numbers.py)
