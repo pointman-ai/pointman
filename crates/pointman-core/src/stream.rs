@@ -36,6 +36,12 @@ fn ping() -> Duration {
     Duration::from_secs_f64(said.unwrap_or(20.0))
 }
 
+/// How long a new stream waits for a Python that refuses the leg (MB_STREAM_HOLD seconds).
+fn hold() -> Duration {
+    let said = std::env::var("MB_STREAM_HOLD").ok().and_then(|s| s.parse::<f64>().ok()).filter(|s| *s >= 0.0);
+    Duration::from_secs_f64(said.unwrap_or(15.0))
+}
+
 /// `X-MB-Stream-Serves`: `<kinds>.<unix time>.<hex HMAC-SHA256>` under `derive("x-mb-stream-serves/v1")`, over the
 /// token's hash, whose stream it is (node, app), the kinds this core serves on it and the time.
 pub fn serves(key: &[u8], token: &str, whose: &str, kinds: &str, at: i64) -> String {
@@ -99,7 +105,16 @@ async fn dial(req: Request<()>) -> Result<Leg, Response> {
         StatusCode::SERVICE_UNAVAILABLE.into_response()
     };
     let authority = req.uri().authority().map(|a| a.to_string()).unwrap_or_default();
-    let tcp = tokio::net::TcpStream::connect(&authority).await.map_err(|e| down(&e))?;
+    // while Python restarts (a deploy), a new stream is held and the dial tried again, as Caddy holds one sent
+    // straight to Python (lb_try_duration): a refused connection reached nobody
+    let until = tokio::time::Instant::now() + hold();
+    let tcp = loop {
+        match tokio::net::TcpStream::connect(&authority).await {
+            Ok(tcp) => break tcp,
+            Err(e) if tokio::time::Instant::now() >= until => return Err(down(&e)),
+            Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
+        }
+    };
     match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::client_async(req, tcp)).await {
         Ok(Ok((leg, _))) => Ok(leg),
         // Python's own refusal (403: a close before it accepted), passed on as its status
