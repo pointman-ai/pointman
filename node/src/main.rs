@@ -230,6 +230,11 @@ enum Cmd {
     /// A new node on this machine: writes agent.toml and starts the Rust node as its background service (at login, and
     /// again if it stops)
     Init(InitArgs),
+    /// A board on this machine alone, beside its node: unpacks the local core's bundle, starts the board as its own
+    /// background service, and sets this machine's node up on it. Run again, it does what's missing
+    Up(UpArgs),
+    /// Stops this machine's local board and removes its service. Its data stays
+    Down,
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
     /// Runs' traces in core (MB-669): `backfill` sends the run logs already on this machine
@@ -390,6 +395,32 @@ struct InitArgs {
     /// on it). Your other devices are trusted through it
     #[arg(long, value_name = "FINGERPRINT")]
     trust_device: Vec<String>,
+}
+
+// MB-1011: `pointman up`'s arguments (cli/up.rs)
+#[derive(Args)]
+struct UpArgs {
+    /// The local core's bundle (pointman-local-<platform>-<sha>.tar.gz), its .sha256 beside it [default: the one unpacked]
+    #[arg(long)]
+    bundle: Option<PathBuf>,
+    /// A checkout of Pointman: Python's core runs from it beside the Rust core
+    #[arg(long)]
+    python: Option<PathBuf>,
+    /// The board owner's handle [default: the first word of your account's full name]
+    #[arg(long)]
+    owner: Option<String>,
+    /// Postgres 16's bin folder, where the bundle has none (NixOS)
+    #[arg(long)]
+    postgres_bin: Option<PathBuf>,
+    /// This machine's name [default: agent.toml's, else its hostname]
+    #[arg(long)]
+    node: Option<String>,
+    /// The folder whose new work this machine publishes (asked for if left out)
+    #[arg(long)]
+    root: Option<String>,
+    /// The first port tried for the board (the Rust core takes the next free one)
+    #[arg(long, default_value_t = 8787)]
+    port: u16,
 }
 
 #[derive(Args)]
@@ -947,6 +978,20 @@ fn main() -> Result<()> {
                     .is_ok()
             })
         }
+        #[cfg(unix)]
+        Cmd::Up(a) => cli::up::up_here(&cli::up::Up {
+            bundle: a.bundle.as_deref(),
+            python: a.python.as_deref(),
+            owner: a.owner.as_deref(),
+            postgres_bin: a.postgres_bin.as_deref(),
+            node: a.node.as_deref(),
+            root: a.root.as_deref(),
+            port: a.port,
+        }),
+        #[cfg(unix)]
+        Cmd::Down => cli::up::down_here(),
+        #[cfg(not(unix))]
+        Cmd::Up(_) | Cmd::Down => anyhow::bail!("{}", crate::compat::not_yet("a local board")),
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
         Cmd::Gc { dry_run } => cli::agents::gc_here(dry_run),
         Cmd::Traces(TracesArgs { cmd: TracesCmd::Backfill { since, pause_ms } }) => backfill_here(since, pause_ms),
