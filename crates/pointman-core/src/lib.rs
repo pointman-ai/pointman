@@ -21,6 +21,7 @@ pub mod extensions;
 pub mod files;
 pub mod groups;
 pub mod health;
+pub mod init;
 pub mod items;
 pub mod jobs;
 pub mod launch;

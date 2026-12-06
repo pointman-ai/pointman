@@ -288,6 +288,9 @@ def _migrate_data(conn) -> None:
     # everything above has written its rows; finds nothing after the first start
     from ..typed import storedrefs
     storedrefs.move(conn)
+    # every backfill above has run: the Rust core owning a board's schema refuses one without this row (init.rs). A
+    # new backfill here renames it, in both, so Rust waits for Python to have run it
+    conn.execute("INSERT INTO core_moves_done (move, at) VALUES ('migrate_data', ?) ON CONFLICT DO NOTHING", (now(),))
 
 
 def reset_id_sequence(conn, table: str) -> None:
