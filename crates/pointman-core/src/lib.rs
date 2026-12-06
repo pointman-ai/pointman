@@ -13,6 +13,7 @@ pub mod auditlog;
 pub mod auth;
 pub mod bucket;
 pub mod channels;
+pub mod chanwrites;
 pub mod config;
 pub mod devices;
 pub mod docs;
@@ -155,6 +156,16 @@ const CALLS: &[(&str, &str, Handler)] = &[
     // batch 4: the apps' polled calls (attention.rs)
     ("NeedsYouService", "ListNeedRecords", |c, r| Box::pin(attention::list_need_records(c, r))),
     ("FollowService", "ListFollows", |c, r| Box::pin(attention::list_follows(c, r))),
+    // batch C2b: the channel writes, BrowseChannels and OpenDm (chanwrites.rs)
+    ("ChannelService", "BrowseChannels", |c, r| Box::pin(chanwrites::browse_channels(c, r))),
+    ("ChannelService", "CreateChannel", |c, r| Box::pin(chanwrites::create_channel(c, r))),
+    ("ChannelService", "UpdateChannel", |c, r| Box::pin(chanwrites::update_channel(c, r))),
+    ("ChannelService", "ArchiveChannel", |c, r| Box::pin(chanwrites::archive_channel(c, r))),
+    ("ChannelService", "RestoreChannel", |c, r| Box::pin(chanwrites::restore_channel(c, r))),
+    ("ChannelService", "JoinChannel", |c, r| Box::pin(chanwrites::join_channel(c, r))),
+    ("ChannelService", "LeaveChannel", |c, r| Box::pin(chanwrites::leave_channel(c, r))),
+    ("ChannelService", "MoveChannel", |c, r| Box::pin(chanwrites::move_channel(c, r))),
+    ("DmService", "OpenDm", |c, r| Box::pin(chanwrites::open_dm(c, r))),
     // batch C2a: a channel's and a thread's reads (channels.rs, status.rs) and read states (readstate.rs)
     ("ThreadService", "GetThread", |c, r| Box::pin(channels::get_thread(c, r))),
     ("ChannelService", "GetChannel", |c, r| Box::pin(channels::get_channel(c, r))),

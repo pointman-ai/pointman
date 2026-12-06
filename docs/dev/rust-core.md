@@ -134,6 +134,10 @@ whole, in its own memory: who's on the stream, the job list, the terminals', pan
   that isn't member ids or a node never seen, and ListUnreadMentions for a cursor in digits past ASCII or 64 bits.
 - The read-state writes hold the writer lock, which Python's take without (one autocommitted statement each): the
   rows and the events their triggers make are the same.
+- **CreateChannel with a first post** (blocks), or with what a post carries (needs, waiting_on, expect), goes to
+  Python: the post is CreatePost's whole path. Rust makes a channel without one, and a `request_id` keeps its answer
+  as Python's `once` does (a ChannelOut), so a retry on either core answers what the other made. UpdateChannel goes
+  to Python when update_mask names a name it doesn't give (/v1's model refuses it there).
 - **A node reading its owner's Needs you or records** (`Pointman-Reads-As: owner`) goes to Python, as its events do:
   Python keeps the read in the audit (`node.read_as_owner`). Rust answers ListNeedsYou and ListNeedRecords for
   everyone else.

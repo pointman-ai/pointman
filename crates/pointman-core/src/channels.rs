@@ -99,7 +99,7 @@ async fn item_channels(call: &Call, item: i64) -> Result<Vec<i64>, ApiError> {
 
 /// board.py `channels_for`'s rows, with what channels_out adds that a Channel shows: newest post first. `$10`: the
 /// channels in `$5` whatever they are (GetChannel's one), archived or a DM with no posts too.
-const CHANNELS: &str = "WITH mentioned_in AS MATERIALIZED (
+pub(crate) const CHANNELS: &str = "WITH mentioned_in AS MATERIALIZED (
     SELECT r.channel_id, COUNT(*) AS n FROM mentions x JOIN messages r ON r.id = x.message_id
     LEFT JOIN channel_members rm ON rm.member_id = $1 AND rm.channel_id = r.channel_id
     LEFT JOIN thread_follows rf ON rf.member_id = $1 AND rf.post_id = r.in_thread
@@ -134,7 +134,7 @@ const CHANNELS: &str = "WITH mentioned_in AS MATERIALIZED (
   ORDER BY COALESCE(c.last_post_id, c.id) DESC LIMIT $9";
 
 /// A channels row as typed/convert.py `channel_pb` writes it.
-fn channel(w: &Workspace, r: &tokio_postgres::Row) -> Value {
+pub(crate) fn channel(w: &Workspace, r: &tokio_postgres::Row) -> Value {
     let (id, kind): (i64, String) = (r.get(0), r.get(1));
     let others: Vec<i64> = r.get(21);
     let mut o = json!({"id": format!("ch_{id}"), "workspace": {"id": format!("ws_{}", w.id)},
@@ -309,6 +309,21 @@ pub(crate) async fn post_row(call: &Call, w: &Workspace, id: &str) -> Result<(i6
     Ok((row.get(0), row.get(1), row.get(2)))
 }
 
+/// CHANNELS' row for one channel the member may see, whatever it is (archived, or a DM with no posts), read on `db`
+/// (a write's own transaction, for what it's just made).
+pub(crate) async fn one(
+    db: &crate::Timed<impl deadpool_postgres::GenericClient>,
+    me: i64,
+    w: &Workspace,
+    id: i64,
+) -> Result<Option<tokio_postgres::Row>, ApiError> {
+    let within = Some(vec![id]);
+    let none: (Option<&str>, Option<i64>, Option<i64>) = (None, None, None);
+    let rows =
+        db.query(CHANNELS, &[&me, &w.id, &none.0, &none.1, &within, &false, &false, &none.2, &1i64, &true]).await?;
+    Ok(rows.into_iter().next())
+}
+
 /// GetThread: a post's thread (a reply's id means the thread it's in), replies or not: how many, who replied, what's
 /// unread for you and whether you follow it (conversations.py `thread_out`).
 pub async fn get_thread(call: Call, given: Value) -> Result<Value, ApiError> {
@@ -478,14 +493,8 @@ pub async fn get_channel(call: Call, given: Value) -> Result<Value, ApiError> {
     }
     let w = call.workspace(&req.workspace).await?;
     let id = decode("ch", "channel", &req.channel.id)?;
-    let one = Some(vec![id]);
-    let none: (Option<&str>, Option<i64>, Option<i64>) = (None, None, None);
-    let rows = call
-        .db
-        .query(CHANNELS, &[&call.p.member_id, &w.id, &none.0, &none.1, &one, &false, &false, &none.2, &1i64, &true])
-        .await?;
-    let row = rows.first().ok_or_else(|| crate::workspace::not_found("channel"))?;
-    let mut out = json!({"channel": channel(&w, row), "present": crate::status::present(&call, id).await?,
+    let row = one(&call.db, call.p.member_id, &w, id).await?.ok_or_else(|| crate::workspace::not_found("channel"))?;
+    let mut out = json!({"channel": channel(&w, &row), "present": crate::status::present(&call, id).await?,
                          "status": crate::status::status(&call, id).await?});
     if req.include_posts {
         let limit = i64::from(req.limit.unwrap_or(50));
