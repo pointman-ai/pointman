@@ -5,6 +5,7 @@ of the change feed."""
 import time
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 from messageboard.server import db, node_streams
@@ -12,6 +13,8 @@ from messageboard.server.app import create_app
 from tests.test_stream import HELLO, connect, core  # noqa: F401  (a fixture)
 
 HARNESSES = [{"id": "claude", "version": "2.1.0", "how": "pointman"}]
+
+pytestmark = pytest.mark.both_cores     # the stream opens on the Rust core too (tests/both_cores.py)
 
 
 def rows(data) -> list[dict]:
