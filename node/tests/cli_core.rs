@@ -202,7 +202,6 @@ fn cores_own_commands_say_where_they_run() {
         (&["core", "serve", "--port", "8787"][..], "core serve"),
         (&["core", "backup", "--keep", "60"], "core backup"),
         (&["core", "storage", "stats"], "core storage"),
-        (&["core", "setup-local", "--root", "/x"], "core setup-local"),
         (&["core", "token", "create", "iphone"], "core token"),
         (&["core", "token", "list"], "core token"),
         (&["core", "token", "revoke", "iphone"], "core token"),
@@ -210,7 +209,6 @@ fn cores_own_commands_say_where_they_run() {
         (&["core", "token", "keep"], "core token"),
         (&["core", "move", "to", "loft"], "core move"),
         (&["pair", "--name", "phone"], "pair"),
-        (&["launchd", "install"], "launchd"),
     ] {
         let out = pointman(&dir, args, "");
         let err = text(&out.stderr);
@@ -221,6 +219,12 @@ fn cores_own_commands_say_where_they_run() {
             )),
             "{args:?}: {err}"
         );
+    }
+    // a board on this machine is `pointman up`'s now (MB-1011)
+    for (args, cmd) in [(&["core", "setup-local", "--root", "/x"][..], "core setup-local"), (&["launchd", "install"], "launchd")] {
+        let out = pointman(&dir, args, "");
+        let err = text(&out.stderr);
+        assert!(!out.status.success() && err.contains(&format!("`pointman {cmd}` is gone: `pointman up`")), "{err}");
     }
     let out = pointman(&dir, &["core", "nope"], "");
     assert!(!out.status.success() && text(&out.stderr).contains("no command `core nope`"), "{}", text(&out.stderr));

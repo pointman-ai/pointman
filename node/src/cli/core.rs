@@ -1,8 +1,8 @@
 //! `pointman core …` (MB-379: no Python on nodes): the core commands people run from their own machine, with
 //! cli.py's arguments, help and printed lines. `ext list` reads the workspace's catalogue with this machine's
-//! token; `ext remove` acts as you, approved on your device. Core's own (serve, backup, storage,
-//! setup-local, token, and `pointman launchd`) run where core is, so here they only say so: a token, or a
-//! pairing, is never made from a machine (thread 10562 [11225], [11241]).
+//! token; `ext remove` acts as you, approved on your device. Core's own (serve, backup, storage, token)
+//! run where core is, so here they only say so: a token, or a pairing, is never made from a machine (thread
+//! 10562 [11225], [11241]). A board on this machine is `pointman up`'s (`setup-local` and `launchd` were).
 
 use anyhow::{anyhow, bail, Result};
 use clap::{Args, Subcommand};
@@ -12,8 +12,8 @@ use super::api::{self, Card, Core};
 use super::mcp_servers::text;
 
 #[derive(Args)]
-#[command(after_help = "Core's own (serve, backup, storage, setup-local, token) and `pointman launchd` run \
-                        where core is: on its server, or `uv run pointman …` in a checkout.")]
+#[command(after_help = "Core's own (serve, backup, storage, token) run where core is: on its server, or \
+                        `uv run pointman …` in a checkout. A board on this machine: `pointman up`.")]
 pub struct CoreArgs {
     #[command(subcommand)]
     cmd: CoreCmd,
@@ -24,6 +24,12 @@ enum CoreCmd {
     #[command(about = "the workspace's catalogue of extensions: list, or remove one from its own repo \
                        (`pointman add owner/repo` brings one in)")]
     Ext(ExtArgs),
+    #[command(about = "this machine's local board, in the foreground (`pointman up`'s service runs it); --once: \
+                       start it to make what a first start makes, then stop")]
+    Run {
+        #[arg(long)]
+        once: bool,
+    },
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -44,15 +50,24 @@ enum ExtCmd {
 
 /// Core's own commands, which need its data: they run on its server (or in a checkout), never here. `token`
 /// makes a lasting way to act as someone, so it's only ever made there.
-const WHERE_CORE_IS: [&str; 6] = ["serve", "backup", "storage", "setup-local", "token", "move"];
+const WHERE_CORE_IS: [&str; 5] = ["serve", "backup", "storage", "token", "move"];
 
-/// The one error for a command of core's own (`core serve`, `launchd`, …).
+/// What `pointman core setup-local` and `pointman launchd` did is `pointman up`'s now (MB-1011).
+pub fn now_up(cmd: &str) -> anyhow::Error {
+    anyhow!("`pointman {cmd}` is gone: `pointman up` sets up a board on this machine and keeps it running")
+}
+
+/// The one error for a command of core's own (`core serve`, `pair`, …).
 pub fn where_core_is(cmd: &str) -> anyhow::Error {
     anyhow!("`pointman {cmd}` runs where core is: on its server, or as `uv run pointman {cmd} …` in a checkout")
 }
 
 pub fn run(a: CoreArgs) -> Result<()> {
     match a.cmd {
+        #[cfg(unix)]
+        CoreCmd::Run { once } => super::up::core_run(&super::setup::Places::here(), once),
+        #[cfg(not(unix))]
+        CoreCmd::Run { .. } => bail!("{}", crate::compat::not_yet("a local board")),
         CoreCmd::Ext(ExtArgs { cmd: ExtCmd::List }) => {
             println!("{}", ext_list(&super::board()?.core(None)?)?);
             Ok(())
@@ -65,6 +80,9 @@ pub fn run(a: CoreArgs) -> Result<()> {
         }
         CoreCmd::Other(args) => {
             let verb = args.first().map(String::as_str).unwrap_or("");
+            if verb == "setup-local" {
+                return Err(now_up("core setup-local"));
+            }
             if WHERE_CORE_IS.contains(&verb) {
                 return Err(where_core_is(&format!("core {verb}")));
             }

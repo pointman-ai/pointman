@@ -174,15 +174,15 @@ fn here_only(here: &str, node: &str, what: &str) -> Result<()> {
 
 /// The keys of agent.toml these verbs read (config.py's).
 #[derive(serde::Deserialize, Default)]
-struct AgentToml {
-    name: Option<String>,
+pub(super) struct AgentToml {
+    pub(super) name: Option<String>,
     extensions_dir: Option<String>,
-    server: Option<String>,
+    pub(super) server: Option<String>,
 }
 
-fn agent_toml(path: &Path) -> Result<AgentToml> {
+pub(super) fn agent_toml(path: &Path) -> Result<AgentToml> {
     let text = std::fs::read_to_string(path).map_err(|_| {
-        anyhow!("No agent config at {}. Run `pointman init` (or `pointman core setup-local`).", path.display())
+        anyhow!("No agent config at {}. Run `pointman init`, or `pointman up` for a board on this machine.", path.display())
     })?;
     toml::from_str(&text).with_context(|| format!("reading {}", path.display()))
 }
@@ -628,16 +628,16 @@ pub fn expand_kinds(kinds: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn launch_agents(p: &Places) -> PathBuf {
+pub(super) fn launch_agents(p: &Places) -> PathBuf {
     p.home.join("Library/LaunchAgents")
 }
 
-fn systemd_units(p: &Places) -> PathBuf {
+pub(super) fn systemd_units(p: &Places) -> PathBuf {
     p.home.join(".config/systemd/user")
 }
 
 /// The Rust node, where `pointman upgrade` puts it (core's build for this machine).
-fn node_bin(p: &Places) -> PathBuf {
+pub(super) fn node_bin(p: &Places) -> PathBuf {
     p.home.join(".local/bin/pointman-node")
 }
 
@@ -661,7 +661,7 @@ fn service_node_name(p: &Places, m: &mut dyn Machine) -> String {
 }
 
 /// A property list's values, written as plistlib writes them (keys sorted, tabs).
-enum Plist {
+pub(super) enum Plist {
     Str(String),
     Bool(bool),
     Int(i64),
@@ -669,7 +669,7 @@ enum Plist {
     Dict(Vec<(String, Plist)>),
 }
 
-fn plist_xml(top: Plist) -> String {
+pub(super) fn plist_xml(top: Plist) -> String {
     fn esc(s: &str) -> String {
         s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
     }
@@ -745,7 +745,7 @@ fn systemd_unit(name: &str) -> String {
     )
 }
 
-fn checked(m: &mut dyn Machine, argv: &[String]) -> Result<()> {
+pub(super) fn checked(m: &mut dyn Machine, argv: &[String]) -> Result<()> {
     let r = m.run(argv).with_context(|| format!("running {}", argv[0]))?;
     if !r.ok {
         bail!("{} failed: {}", argv[0], r.stderr.trim());
@@ -753,13 +753,13 @@ fn checked(m: &mut dyn Machine, argv: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn strings(v: &[&dyn AsRef<std::ffi::OsStr>]) -> Vec<String> {
+pub(super) fn strings(v: &[&dyn AsRef<std::ffi::OsStr>]) -> Vec<String> {
     v.iter().map(|s| s.as_ref().to_string_lossy().into_owned()).collect()
 }
 
 /// The job stopped, and launchd really done with it (up to 10 s): bootout returns before launchd has let
 /// go, and a bootstrap then fails with 37 ("Operation already in progress"), leaving no node (8 Oct).
-fn bootout(p: &Places, m: &mut dyn Machine, label: &str) {
+pub(super) fn bootout(p: &Places, m: &mut dyn Machine, label: &str) {
     let target = format!("gui/{}/{label}", p.uid);
     let _ = m.run(&strings(&[&"launchctl", &"bootout", &target]));
     for _ in 0..50 {
@@ -853,14 +853,14 @@ pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
     std::fs::create_dir_all(node_log(p).parent().unwrap_or(&p.home))?;
     let plist = launch_agents(p).join(format!("{RUST_LABEL}.plist"));
     std::fs::write(&plist, node_plist(p, &name))?;
-    load_job(p, m, &plist)?;
+    load_job(p, m, &plist, RUST_LABEL)?;
     writeln!(out, "running {RUST_LABEL}: {}, taking {kinds}; log: {}", bin.display(), node_log(p).display())?;
     Ok(())
 }
 
-/// launchd's job from `plist`, in place of the one running (which stops first).
-fn load_job(p: &Places, m: &mut dyn Machine, plist: &Path) -> Result<()> {
-    bootout(p, m, RUST_LABEL);
+/// launchd's job `label` from `plist`, in place of the one running (which stops first).
+pub(super) fn load_job(p: &Places, m: &mut dyn Machine, plist: &Path, label: &str) -> Result<()> {
+    bootout(p, m, label);
     let bootstrap = strings(&[&"launchctl", &"bootstrap", &format!("gui/{}", p.uid), &plist]);
     let mut failed = String::new();
     for _ in 0..3 {
@@ -872,7 +872,7 @@ fn load_job(p: &Places, m: &mut dyn Machine, plist: &Path) -> Result<()> {
         // "Input/output error" while the old job is still shutting down
         m.sleep(Duration::from_secs(2));
     }
-    bail!("{RUST_LABEL} didn't start: launchctl bootstrap failed: {failed}")
+    bail!("{label} didn't start: launchctl bootstrap failed: {failed}")
 }
 
 /// The `--name` a service file gives the node: a launchd job's ProgramArguments, or a unit's ExecStart.
@@ -918,7 +918,7 @@ pub fn refresh_service(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
     }
     std::fs::write(&file, &want)?;
     if p.mac {
-        load_job(p, m, &file)?;
+        load_job(p, m, &file, RUST_LABEL)?;
     } else {
         checked(m, &strings(&[&"systemctl", &"--user", &"daemon-reload"]))?;
         checked(m, &strings(&[&"systemctl", &"--user", &"restart", &RUST_UNIT]))?;
