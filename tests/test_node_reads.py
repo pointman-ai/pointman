@@ -6,6 +6,7 @@ James's Needs you and DMs need his read card (test_approvals)."""
 import hashlib
 import json
 import re
+import time
 
 import pytest
 
@@ -123,6 +124,24 @@ def steady(answer) -> str:
     return re.sub(r'"until": "[^"]*"', '"until": …', json.dumps(answer, sort_keys=True))
 
 
+def settled(env) -> None:
+    """Once the board's Needs you watch (app.py `needs_you_watch`, one pass at a time) has written James's Needs you
+    as board() left it: else its needs_you.changed and today.updated can land between a node's read and an agent's,
+    and move the second one's events cursor past them. Its passes run one after another, so once it has, it writes
+    nothing more."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+        want, _ = decisions.fingerprint(conn, james, 1)
+        deadline = time.time() + 15
+        while (conn.execute("SELECT fingerprint FROM needs_you_status WHERE member_id = ? AND workspace_id = 1",
+                            (james,)).fetchone() or [None])[0] != want:
+            assert time.time() < deadline, "the Needs you watch never wrote James's Needs you"
+            time.sleep(0.05)
+    finally:
+        conn.close()
+
+
 def test_a_node_reads_what_an_agent_reads(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     # each of MB-549's reads is a node's call too (its door's callers name nodes), as it was an agent's
@@ -132,6 +151,7 @@ def test_a_node_reads_what_an_agent_reads(env):
     agent = make_token(env["data"], "bystander", "member", "agent")      # in no DM, mentioned nowhere
     start = ok(c.get(f"{W}/events", headers=james))["next"]["id"]
     s = board(env)
+    settled(env)
     ch, run = s["channel"], f"run_{s['run']}"
     for route, params in (("channels", {}), (f"channels/{ch}", {}), (f"channels/{ch}/members", {}),
                           (f"threads/{s['first']}", {}), ("posts", {"channel": ch}), (f"posts/{s['asked']}", {}),
